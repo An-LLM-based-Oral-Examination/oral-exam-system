@@ -1,10 +1,34 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-export function PortalHeader({ children, overlays }: { children: ReactNode; overlays?: ReactNode }) {
+export const portalContentGutters = 'px-4 sm:px-6 xl:px-8'
+export const portalContentWidth = 'mx-auto w-full max-w-[1380px]'
+
+export function PortalHeader({
+  children,
+  overlays,
+  alignWithContent = false,
+  headerClassName,
+}: {
+  children: ReactNode
+  overlays?: ReactNode
+  alignWithContent?: boolean
+  headerClassName?: string
+}) {
   return (
-    <header className="sticky top-0 z-30 flex h-[68px] items-stretch bg-[#EFF4F9] px-3 py-2 sm:h-[77px] sm:px-6 xl:px-8">
-      <div className="flex min-h-0 w-full flex-1 items-center justify-between gap-2 rounded-2xl border border-[#4988C4] bg-white px-2.5 sm:gap-3 sm:px-4">
+    <header
+      className={cn(
+        'sticky top-0 z-30 flex h-[68px] items-stretch py-2 sm:h-[77px]',
+        headerClassName ?? 'bg-[#EFF4F9]',
+        alignWithContent ? portalContentGutters : 'px-3 sm:px-6 xl:px-8',
+      )}
+    >
+      <div
+        className={cn(
+          'flex min-h-0 w-full flex-1 items-center justify-between gap-2 rounded-2xl border border-[#4988C4] bg-white px-2.5 sm:gap-3 sm:px-4',
+          alignWithContent && portalContentWidth,
+        )}
+      >
         {children}
       </div>
       {overlays}

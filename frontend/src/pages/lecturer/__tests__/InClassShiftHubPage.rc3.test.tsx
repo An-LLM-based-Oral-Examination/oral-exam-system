@@ -135,7 +135,7 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
 
     // Đọc được ca cũ SELECTED_POOL không lỗi
     expect(await screen.findByText('Ca kiểm tra cũ tuần trước')).toBeInTheDocument()
-    expect(screen.getByText(/Bộ câu chọn sẵn \(ca cũ\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Bộ câu chọn sẵn \(ca cũ\)/)).not.toBeInTheDocument()
 
     // Mở dialog tạo ca mới
     fireEvent.click(screen.getByRole('button', { name: /Tạo ca kiểm tra/i }))
@@ -180,34 +180,37 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
     // Đặt Số câu mỗi đề = 2 và chuyển sang chế độ SELECTED_CLOS
     fireEvent.change(countInput, { target: { value: '2' } })
     fireEvent.click(screen.getByRole('radio', { name: /Theo chuẩn đầu ra \(CLO\)/i }))
+    expect(screen.queryByTestId('pool-allocation-preview')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Tạo ca$/ }))
+    expect(screen.getByTestId('pool-allocation-preview')).toHaveTextContent(/chọn ít nhất một chuẩn đầu ra/i)
+    expect(inClassShiftService.createShift).not.toHaveBeenCalled()
 
     // Danh sách chỉ xuất hiện trong popup; Hủy không áp dụng lựa chọn tạm.
     expect(screen.queryByRole('checkbox', { name: /CLO1/i })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Chọn CLO' }))
     let picker = await screen.findByRole('dialog', { name: 'Chọn CLO' })
+    expect(within(picker).queryByRole('alert')).toBeNull()
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO1/i }))
     fireEvent.click(within(picker).getByRole('button', { name: 'Hủy' }))
     expect(screen.getByText('Đã chọn 0 CLO')).toBeInTheDocument()
+    expect(screen.getByTestId('pool-allocation-preview')).toHaveTextContent(/chọn ít nhất một chuẩn đầu ra/i)
     expect(screen.queryByRole('button', { name: 'Bỏ CLO1' })).toBeNull()
 
-    // Chặn chọn nhiều CLO hơn số câu mỗi SV và chặn CLO không có câu hợp lệ.
+    // Cho phép nhiều CLO hơn số câu mỗi SV, đồng thời chặn CLO thiếu câu hợp lệ.
     fireEvent.change(countInput, { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Chọn CLO' }))
     picker = await screen.findByRole('dialog', { name: 'Chọn CLO' })
     expect(within(picker).getByRole('checkbox', { name: /CLO1/i })).not.toBeChecked()
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO1/i }))
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO2/i }))
-    expect(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' })).toBeDisabled()
-    expect(within(picker).getByRole('alert')).toHaveTextContent(
-      'Số CLO đã chọn (2) không được lớn hơn số câu hỏi mỗi sinh viên (1)',
-    )
+    expect(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' })).toBeEnabled()
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO3/i }))
-    expect(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' })).toBeDisabled()
+    expect(within(picker).queryByRole('alert')).toBeNull()
+    fireEvent.click(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' }))
     expect(within(picker).getByRole('alert')).toHaveTextContent('CLO3 chưa có câu phù hợp')
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO3/i }))
     fireEvent.click(within(picker).getByRole('button', { name: 'Hủy' }))
 
-    fireEvent.change(countInput, { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Chọn CLO' }))
     picker = await screen.findByRole('dialog', { name: 'Chọn CLO' })
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO1/i }))
@@ -239,12 +242,54 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
     const sentPayload = vi.mocked(inClassShiftService.createShift).mock.calls[0][0]
     expect('selectedQuestionIds' in sentPayload).toBe(false)
     expect(sentPayload.questionPoolMode).toBe('SELECTED_CLOS')
-    expect(sentPayload.totalQuestionsPerStudent).toBe(2)
+    expect(sentPayload.totalQuestionsPerStudent).toBe(1)
     expect(sentPayload.selectedDifficulties).toEqual(['easy', 'medium'])
     expect(sentPayload.selectedCloIds).toEqual(['clo-1', 'clo-2'])
 
-    // Ca mới hiển thị cấu hình đã lưu trên danh sách ca
+    // Ca mới xuất hiện trong danh sách, phần cấu hình ngân hàng chỉ nằm trong chi tiết.
     expect(await screen.findByText('Kiểm tra vấn đáp Sprint 2')).toBeInTheDocument()
-    expect(screen.getByText(/Theo CLO \(CLO1, CLO2\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Theo CLO \(CLO1, CLO2\)/)).not.toBeInTheDocument()
+  })
+
+  it('sorts shifts by business priority ACTIVE -> CLOSED -> SCHEDULED -> FINALIZED and nearest time within same status', async () => {
+    const makeShift = (
+      id: string,
+      title: string,
+      status: InClassShift['status'],
+      startTime: string,
+    ): InClassShift => ({
+      ...existingLegacyShift,
+      id,
+      title,
+      status,
+      startTime,
+      createdAt: startTime,
+    })
+
+    vi.mocked(inClassShiftService.listShifts).mockResolvedValue([
+      makeShift('fin-1', 'Ca Đã Chốt', 'FINALIZED', '2026-12-05T08:00:00Z'),
+      makeShift('sch-later', 'Ca Lên Lịch Muộn', 'SCHEDULED', '2026-12-12T08:00:00Z'),
+      makeShift('closed-old', 'Ca Đóng Cũ', 'CLOSED', '2026-12-03T08:00:00Z'),
+      makeShift('sch-soon', 'Ca Lên Lịch Sớm', 'SCHEDULED', '2026-12-08T08:00:00Z'),
+      makeShift('active-1', 'Ca Đang Mở', 'ACTIVE', '2026-12-06T08:00:00Z'),
+      makeShift('closed-new', 'Ca Đóng Gần Nhất', 'CLOSED', '2026-12-05T14:00:00Z'),
+    ])
+
+    render(
+      <MemoryRouter>
+        <InClassShiftHubPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Đang Mở')).toBeInTheDocument()
+    const titles = screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent)
+    expect(titles).toEqual([
+      'Ca Đang Mở',
+      'Ca Đóng Gần Nhất',
+      'Ca Đóng Cũ',
+      'Ca Lên Lịch Sớm',
+      'Ca Lên Lịch Muộn',
+      'Ca Đã Chốt',
+    ])
   })
 })

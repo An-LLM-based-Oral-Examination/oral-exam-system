@@ -612,11 +612,13 @@ describe('Production Hardening — TBM Slice', () => {
     expect(
       screen.getByText('Hiện có 2 đã duyệt · 0 chờ duyệt · 0 cần sửa · 0 nháp · 2 đã bàn giao'),
     ).toBeInTheDocument()
+    // TBM can freely lower setCount below activePaperCount (e.g. 1 < 2)
+    fireEvent.change(screen.getByLabelText('Số bộ đề được giao'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }))
     await waitFor(() =>
       expect(examPreparationService.updateAssignment).toHaveBeenCalledWith(
         'assign-1',
-        expect.objectContaining({ setCount: 3 }),
+        expect.objectContaining({ setCount: 1 }),
       ),
     )
     expect(onSaved).toHaveBeenCalledTimes(1)

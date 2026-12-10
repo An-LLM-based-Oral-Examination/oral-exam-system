@@ -615,7 +615,7 @@ export function DepartmentLecturerAssignmentPage({
                 </button>
               </div>
             </div>
-            <div className={cn(ds.sectionBody, !loadingAssignments && assigned.length > 0 && 'py-0 sm:py-0')}>
+            <div className={cn(ds.sectionBody, !loadingAssignments && assigned.length > 0 && 'pb-0 sm:pb-0')}>
             {loadingAssignments ? (
               <p role="status">Đang tải phân công…</p>
             ) : error && assigned.length === 0 ? null : assigned.length === 0 ? (

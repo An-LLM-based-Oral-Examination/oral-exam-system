@@ -63,13 +63,15 @@ describe('portal navigation boundaries', () => {
         '/department-head/lecturer-assignments',
         '/department-head/question-review',
         '/department-head/exam-structures',
+        '/department-head/ai-calibration',
       ],
     ],
-    ['Proctor', ['/proctor/attendance']],
+    ['Proctor', ['/proctor']],
     [
       'Admin',
       [
         '/admin/dashboard',
+        '/admin/ai-calibration',
         '/admin/users',
         '/admin/semesters',
         '/admin/courses',
@@ -94,11 +96,55 @@ describe('portal navigation boundaries', () => {
 
     const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
     expect(links).toEqual(
-      expect.arrayContaining(['/student/overview', '/classes', '/practice', '/mock-exam', '/exam', '/results']),
+      expect.arrayContaining([
+        '/student/overview',
+        '/classes',
+        '/practice',
+        '/practice/live',
+        '/mock-exam',
+        '/exam',
+      ]),
     )
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
+    expect(links).not.toContain('/results')
     expect(links.some((path) => path?.startsWith('/examination-officer/'))).toBe(false)
+  })
+
+  it('highlights /practice/live and /practice mutually exclusively in student sidebar', () => {
+    const auth = createAuthValue('Student')
+    const { unmount } = render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/practice/live']}>
+          <Sidebar
+            collapsed={false}
+            mobileOpen={false}
+            onCollapse={() => undefined}
+            onMobileClose={() => undefined}
+          />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    expect(screen.getByRole('link', { name: 'Phỏng vấn trực tiếp' })).toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('link', { name: 'Luyện tập' })).not.toHaveClass('bg-[#1C4D8D]')
+    unmount()
+
+    render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/practice/session?session=abc']}>
+          <Sidebar
+            collapsed={false}
+            mobileOpen={false}
+            onCollapse={() => undefined}
+            onMobileClose={() => undefined}
+          />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    expect(screen.getByRole('link', { name: 'Luyện tập' })).toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('link', { name: 'Phỏng vấn trực tiếp' })).not.toHaveClass('bg-[#1C4D8D]')
   })
 
   it('examination officer navigation contains only MF-04 operations', () => {
@@ -115,7 +161,11 @@ describe('portal navigation boundaries', () => {
         '/examination-officer/dlq',
       ]),
     )
+    expect(links).not.toContain('/examination-officer/ai-calibration')
     expect(links).not.toContain('/examination-officer/tickets/assign')
+    expect(screen.getByText('Điều hành')).toBeInTheDocument()
+    expect(screen.getByText('Tổ chức & Coi thi')).toBeInTheDocument()
+    expect(screen.getByText('Hậu kỳ & Sự cố')).toBeInTheDocument()
     expect(links.some((path) => path?.startsWith('/lecturer/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/admin/'))).toBe(false)
     expect(links.some((path) => path?.startsWith('/department-head/'))).toBe(false)
@@ -131,7 +181,7 @@ describe('portal navigation boundaries', () => {
     expect(closeButton).toHaveClass('shrink-0', 'size-11')
 
     const navLinks = screen.getAllByRole('link')
-    expect(navLinks.length).toBe(8)
+    expect(navLinks.length).toBe(9)
     for (const link of navLinks) {
       expect(link).toHaveClass('min-h-11')
     }
@@ -146,11 +196,12 @@ describe('portal navigation boundaries', () => {
     expect(screen.getByText('Giám sát & Tài khoản')).toBeInTheDocument()
     expect(screen.getByText('Học thuật')).toBeInTheDocument()
     expect(screen.getByText('Hệ thống & Sự cố')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Hiệu chuẩn điểm AI' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Cấu hình luyện tập' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Thông báo hệ thống' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Bài chấm cần xử lý' })).toBeInTheDocument()
     expect(screen.queryByText(/MF-01|3NF/)).not.toBeInTheDocument()
-    expect(screen.getAllByRole('link')).toHaveLength(8)
+    expect(screen.getAllByRole('link')).toHaveLength(9)
   })
 
   it('uses end-user Vietnamese labels and fallback identity in ExaminationOfficerLayout', () => {

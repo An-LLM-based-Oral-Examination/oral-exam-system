@@ -266,9 +266,9 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     )
 
     expect(await screen.findByText('Ca kiểm tra giữa kỳ Sprint 2')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Vào ca' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Vào lớp' })).toHaveAttribute(
       'href',
-      '/classes/class-1?shift=shift-1',
+      '/classes/class-1',
     )
     expect(screen.getByRole('link', { name: /Tiếp tục/ })).toHaveAttribute(
       'href',
@@ -326,12 +326,14 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Phòng thi chính thức')).toBeInTheDocument()
-    expect(screen.getByText('Ca 1 · Thi cuối kỳ FE')).toBeInTheDocument()
+    expect(await screen.findByText('Ca 1 · Thi cuối kỳ FE')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Lịch kiểm tra và thi sắp tới' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Phòng thi chính thức' })).not.toBeInTheDocument()
     expect(screen.getByText(/Phòng AL-R301 · Ghế #07/)).toBeInTheDocument()
     expect(screen.queryByText(/Phòng Phòng/)).not.toBeInTheDocument()
     expect(screen.queryByText('Ca cũ đã công bố')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Vào phòng thi \(dự phòng\)/ })).toHaveAttribute(
+    expect(screen.queryByRole('link', { name: 'Xem lịch sử' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Xem lịch thi/ })).toHaveAttribute(
       'href',
       '/exam',
     )
@@ -399,7 +401,7 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
     expect(screen.getByRole('button', { name: /Thử lại/i })).toBeInTheDocument()
   })
 
-  it('marks expired official exam ticket as Đã hết giờ ca thi instead of Đang thi CTA', async () => {
+  it('excludes expired official tickets from upcoming exams', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({
       data: {
         courseQuotas: [],
@@ -425,8 +427,8 @@ describe('StudentDashboardPage (Shared Portal UI)', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Đã hết giờ ca thi')).toBeInTheDocument()
-    expect(screen.getByText('Ca thi đã kết thúc')).toBeInTheDocument()
+    expect(await screen.findByText('Chưa có lịch kiểm tra hoặc thi sắp tới')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Xem lịch thi' })).not.toBeInTheDocument()
     expect(screen.queryByText('Đang thi')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Tiếp tục thi/i })).not.toBeInTheDocument()
   })

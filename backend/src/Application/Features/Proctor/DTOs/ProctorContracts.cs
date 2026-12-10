@@ -19,6 +19,7 @@ public sealed record ProctorSeatItemDto
     public bool IsSuspended { get; init; }
     public string? SuspensionReason { get; init; }
     public DateTime? CheckedInAt { get; init; }
+    public DateTime? ExamStartedAt { get; init; }
     public DateTime? SubmittedAt { get; init; }
     public Guid? ExamSetId { get; init; }
     public string? ExamSetCode { get; init; }
@@ -27,6 +28,14 @@ public sealed record ProctorSeatItemDto
     public DateTime? DeviceLockedAt { get; init; }
     public int DeviceUnlockCount { get; init; }
     public int ViolationCount { get; init; }
+    public bool HasCheckInPhoto { get; init; }
+    public DateTime? CheckInPhotoCapturedAtUtc { get; init; }
+    public string DirectCheckInVerificationStatus { get; init; } = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None;
+    public DateTime? DirectCheckInVerificationRequestedAtUtc { get; init; }
+    public string? DirectCheckInVerificationReason { get; init; }
+    public Guid? DirectCheckInVerificationConfirmedByUserId { get; init; }
+    public DateTime? DirectCheckInVerificationConfirmedAtUtc { get; init; }
+    public string? DirectCheckInVerificationNote { get; init; }
 }
 
 public sealed record ShiftAttendanceMonitorResponseDto
@@ -40,9 +49,12 @@ public sealed record ShiftAttendanceMonitorResponseDto
     public int TotalSeats { get; init; } = OfficialExamRules.DefaultShiftCapacity;
     public int AssignedTicketsCount { get; init; }
     public int CheckedInCount { get; init; }
+    public int WaitingToStartCount { get; init; }
     public int InProgressCount { get; init; }
     public int SubmittedCount { get; init; }
     public int SuspendedCount { get; init; }
+    public string CheckInPhotoPolicy { get; init; } = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled;
+    public int PendingDirectVerificationCount { get; init; }
     public IReadOnlyList<ProctorSeatItemDto> Seats { get; init; } = Array.Empty<ProctorSeatItemDto>();
 }
 

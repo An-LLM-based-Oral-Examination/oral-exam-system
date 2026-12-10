@@ -47,10 +47,16 @@ public class PostgresSchemaReconcilerTests
         "session_set_id"
     ];
 
+    private const string AssignEntCoursesMigrationId = "20261201123810_AssignEntCourses";
     private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
+    private const string AssignSeededEnglishCoursesMigrationId = "20261201145000_AssignSeededEnglishCoursesToAcademicProgram";
     private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
     private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
     private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
+    private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
+    private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
+    private const string PracticeLiveVoiceMigrationId = "20261209091945_AddPracticeLiveVoiceMode";
+    private const string CheckInVerificationMigrationId = "20261210052744_AddShiftCheckInPhotoDirectVerificationAndFollowUpAttemptState";
 
     private static string LoadBaselineMigrationSource()
     {
@@ -170,7 +176,17 @@ public class PostgresSchemaReconcilerTests
         var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
 
         // Assert
-        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId, AssignedExamCodeMigrationId);
+        migrations.Should().Equal(
+            AssignEntCoursesMigrationId,
+            BaselineMigrationId,
+            AssignSeededEnglishCoursesMigrationId,
+            Mf04V4MigrationId,
+            KioskEmergencyExitMigrationId,
+            AssignedExamCodeMigrationId,
+            ReloadDbMigrationId,
+            TicketCheckInPhotoMigrationId,
+            PracticeLiveVoiceMigrationId,
+            CheckInVerificationMigrationId);
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -212,9 +228,60 @@ public class PostgresSchemaReconcilerTests
             await PostgresSchemaReconciler.ValidatePracticeAnswersUniquePreflightAsync(db);
             await PostgresSchemaReconciler.VerifyPracticeAnswersUniqueConstraintsAsync(db);
             await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
+            await PostgresSchemaReconciler.VerifyPracticeLiveVoiceSchemaInvariantsAsync(db);
         };
 
         // Assert
         await runAll.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public void ReconcilerSource_ShouldProbeKioskEmergencyExitChallengesTableAndIndexes()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? reconcilerSource = null;
+        string? migrationSource = null;
+        while (dir is not null)
+        {
+            var reconcilerCandidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Persistence",
+                "PostgresSchemaReconciler.cs");
+            var migrationCandidate = Path.Combine(
+                dir.FullName,
+                "src",
+                "Infrastructure",
+                "Migrations",
+                $"{KioskEmergencyExitMigrationId}.cs");
+            if (File.Exists(reconcilerCandidate) && File.Exists(migrationCandidate))
+            {
+                reconcilerSource = File.ReadAllText(reconcilerCandidate);
+                migrationSource = File.ReadAllText(migrationCandidate);
+                break;
+            }
+
+            dir = dir.Parent;
+        }
+
+        reconcilerSource.Should().NotBeNullOrWhiteSpace();
+        migrationSource.Should().NotBeNullOrWhiteSpace();
+
+        reconcilerSource.Should().Contain("53 bảng 3NF");
+        reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
+        reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");
+        reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ix_kiosk_exit_challenges_ticket_expires\", false)");
+
+        migrationSource.Should().Contain("name: \"kiosk_emergency_exit_challenges\"");
+        migrationSource.Should().Contain("name: \"ux_kiosk_exit_challenges_hash\"");
+        migrationSource.Should().Contain("name: \"ix_kiosk_exit_challenges_ticket_expires\"");
+
+        reconcilerSource.Should().Contain("VerifyPracticeLiveVoiceSchemaInvariantsAsync");
+        reconcilerSource.Should().Contain("ix_practice_sessions_student_course_mode_started");
+        reconcilerSource.Should().Contain("col1 != \"student_id\"");
+        reconcilerSource.Should().Contain("col2 != \"course_id\"");
+        reconcilerSource.Should().Contain("col3 != \"practice_mode\"");
+        reconcilerSource.Should().Contain("col4 != \"started_at\"");
     }
 }

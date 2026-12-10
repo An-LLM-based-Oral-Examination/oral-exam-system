@@ -399,7 +399,8 @@ export default function QuestionReviewRequestsPage() {
             !loading &&
               !error &&
               Boolean(requestId ? detail?.items.length : data?.items.length) &&
-              'p-0 sm:p-0',
+              'px-0 pb-0',
+            !requestId && (loading || (!error && Boolean(data?.items.length))) && 'pt-3',
           )}
         >
           {error ? (
@@ -442,6 +443,26 @@ export default function QuestionReviewRequestsPage() {
                       : status === 'IN_PROGRESS'
                         ? 'Các yêu cầu đang được duyệt sẽ xuất hiện tại đây.'
                         : 'Yêu cầu giảng viên gửi duyệt sẽ xuất hiện tại đây.'
+                }
+                action={
+                  status === 'PENDING' ? (
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        className={ds.outlineButton}
+                        onClick={() => changeFilter('status', 'COMPLETED')}
+                      >
+                        Xem các phiếu đã xử lý
+                      </button>
+                      <button
+                        type="button"
+                        className={ds.outlineButton}
+                        onClick={() => changeFilter('status', '')}
+                      >
+                        Xem tất cả yêu cầu
+                      </button>
+                    </div>
+                  ) : undefined
                 }
               />
             ) : (
@@ -595,6 +616,21 @@ export default function QuestionReviewRequestsPage() {
                       questions.length
                         ? 'Không có câu hỏi ở trạng thái này'
                         : 'Yêu cầu chưa có câu hỏi'
+                    }
+                    action={
+                      questions.length > 0 && questionFilter === 'PENDING' ? (
+                        <button
+                          type="button"
+                          className={ds.outlineButton}
+                          onClick={() => {
+                            setQuestionFilter('ALL')
+                            setSelected([])
+                            setViewing(undefined)
+                          }}
+                        >
+                          Xem các phiếu đã xử lý
+                        </button>
+                      ) : undefined
                     }
                   />
                 ) : (

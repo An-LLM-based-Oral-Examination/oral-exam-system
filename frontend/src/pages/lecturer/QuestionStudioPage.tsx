@@ -456,7 +456,6 @@ export function QuestionStudioPage() {
           setLoadError(message)
           setQuestions([])
           setTotalCount(0)
-          toast.error(message)
         }
       } finally {
         if (!controller.signal.aborted) setIsLoading(false)
@@ -1406,7 +1405,7 @@ export function QuestionStudioPage() {
             </div>
           </div>
         ) : questions.length === 0 ? (
-          <div className="p-4 sm:p-5">
+          <div className="px-4 py-5 sm:px-5">
             <EmptyState
               icon={CircleDashed}
               title="Chưa có câu hỏi phù hợp"
@@ -1475,7 +1474,7 @@ export function QuestionStudioPage() {
                   )}
                 >
                   {isViewing && (
-                    <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-[#1C4D8D] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase">
+                    <span className="pointer-events-none absolute top-3 right-3 rounded-full border border-[#0F2854] bg-[#1C4D8D] px-2 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase">
                       Đang xem
                     </span>
                   )}
@@ -1518,7 +1517,7 @@ export function QuestionStudioPage() {
                       {workspace === 'review' ? (
                         <span
                           className={cn(
-                            'rounded-full px-2 py-1 text-xs font-bold',
+                            'rounded-full border border-current/25 px-2 py-1 text-xs font-bold',
                             selfSubmitted
                               ? 'bg-[#fff4df] text-[#8d6118]'
                               : 'bg-[#f1f3f6] text-[#1E3A5F]',
@@ -1530,7 +1529,7 @@ export function QuestionStudioPage() {
                         workspace === 'mine' && (
                           <span
                             className={cn(
-                              'rounded-full px-2 py-1 text-xs font-bold',
+                              'rounded-full border border-current/25 px-2 py-1 text-xs font-bold',
                               selfSubmitted || isOwned
                                 ? 'bg-[#eaf9f4] text-[#17745b]'
                                 : 'bg-[#f1f3f6] text-[#1E3A5F]',
@@ -1892,9 +1891,16 @@ export function QuestionStudioPage() {
         onClose={() => setIsCreateOpen(false)}
         onCreated={() => {
           userSwitchedWorkspaceRef.current = true
-          setWorkspace('mine')
-          setStatusTab('DRAFT')
-          toast.success('Đã lưu bản nháp câu hỏi. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
+          if (canReviewQuestions) {
+            setWorkspace('bank')
+            setFilters((current) => ({ ...current, usageScope: 'practice', pageNumber: 1 }))
+            setPageNumber(1)
+            toast.success('Đã lưu và duyệt thẳng câu hỏi vào ngân hàng luyện tập.')
+          } else {
+            setWorkspace('mine')
+            setStatusTab('DRAFT')
+            toast.success('Đã lưu bản nháp câu hỏi. Chọn câu hỏi rồi gửi Trưởng Bộ môn duyệt.')
+          }
           setReloadKey((key) => key + 1)
         }}
       />

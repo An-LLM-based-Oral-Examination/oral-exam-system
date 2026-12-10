@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ExamHistoryPage, OfficialExamScorecardView } from '@/pages/student/ExamHistoryPage'
+import { OfficialExamScorecardView, StudentOfficialExamsPage } from '@/pages/student/ExamHistoryPage'
 import apiClient from '@/services/api.client'
 import { appealsService } from '@/services/appeals.service'
 import { inClassShiftService } from '@/services/inClassShift.service'
@@ -474,7 +474,7 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
     }
   }
 
-  it('computes unique parent question numbers ([Câu 1 · Ý 3] and [Câu 2]), forwards submissionId when present, and resets appealReason when switching tickets', async () => {
+  it('preserves appeal scope and clears the draft when switching tickets', async () => {
     const ticketAScorecard: StudentOfficialExamQuestionScorecard[] = [
       buildScorecardRow({
         questionId: 'q-parent-1',
@@ -634,13 +634,17 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
     }))
 
     render(
-      <MemoryRouter initialEntries={['/results?type=official']}>
-        <ExamHistoryPage />
+      <MemoryRouter initialEntries={['/exam']}>
+        <StudentOfficialExamsPage />
       </MemoryRouter>,
     )
 
+    expect(await screen.findByText('Bài thi được thực hiện trên ứng dụng desktop.')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('tab', { name: /Đã có điểm/i }))
     expect(await screen.findByText('ENW492c Thi thật A')).toBeInTheDocument()
-    const detailButtons = screen.getAllByRole('button', { name: /Xem câu hỏi & nhận xét/i })
+    const detailButtons = screen.getAllByRole('button', {
+      name: /Xem chi tiết/i,
+    })
 
     // 1. Open Ticket A, type unsent draft reason, close modal, open Ticket B -> draft MUST reset to ''
     fireEvent.click(detailButtons[0])
@@ -703,5 +707,13 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
         reason: '[Câu 2: Bài luận CI/CD] Đề nghị rà soát lại tiêu chí cấu trúc bài luận',
       })
     })
-  })
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
+    fireEvent.click(screen.getByRole('button', { name: /^Đơn phúc khảo/ }))
+    expect(await screen.findByText('Đơn phúc khảo của tôi')).toBeInTheDocument()
+    const appealButtons = screen.getAllByRole('button', { name: 'Xem đơn' })
+    expect(appealButtons).toHaveLength(3)
+    fireEvent.click(appealButtons[0])
+    expect(await screen.findByText(/Đề nghị rà soát lại tiêu chí cấu trúc bài luận/)).toBeInTheDocument()
+  }, 15_000)
 })

@@ -392,85 +392,26 @@ export function ExamPreparationDetailPage() {
           <BackLink to={backTo} className="mb-3">
             Về danh sách
           </BackLink>
-          <section className={cn(ds.section, ds.sectionHeader, 'rounded-b-2xl')}>
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className={ds.sectionIconWrap}>
-                    <FileCheck2 className="size-4" aria-hidden="true" />
-                  </span>
-                  <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{preparation.title}</h1>
-                  <ExamStatusBadge preparation status={preparation.status} />
+          <section className={cn(ds.section, 'overflow-hidden')}>
+            <div className={cn(ds.sectionHeader, 'space-y-4 py-4')}>
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className={ds.sectionIconWrap}>
+                      <FileCheck2 className="size-4" aria-hidden="true" />
+                    </span>
+                    <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{preparation.title}</h1>
+                    <ExamStatusBadge preparation status={preparation.status} />
+                  </div>
+                  <p className="mt-1.5 text-sm wrap-anywhere text-[#1E3A5F]">
+                    {data.course?.name ?? preparation.courseCode} ·{' '}
+                    <strong className="text-[#0F2854]">{preparation.courseCode}</strong> ·{' '}
+                    {preparation.semesterCode} ·{' '}
+                    {data.session?.examAttemptType === 'RE' ? 'Thi lại' : 'Thi cuối kỳ'}
+                  </p>
                 </div>
-                <p className="mt-2 text-sm leading-relaxed wrap-anywhere text-[#1E3A5F]">
-                  {data.course?.name ?? preparation.courseCode} ·{' '}
-                  <strong className="text-[#0F2854]">{preparation.courseCode}</strong> ·{' '}
-                  {preparation.semesterCode} ·{' '}
-                  {data.session?.examAttemptType === 'RE' ? 'Thi lại' : 'Thi cuối kỳ'}
-                </p>
-                {v3Blueprint ? (
-                  <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
-                    {v3Blueprint.sections.length} Phần · {v3Blueprint.totalQuestions} câu ·{' '}
-                    {v3Blueprint.durationMinutes} phút · Dễ {v3Blueprint.easyCount} / TB{' '}
-                    {v3Blueprint.mediumCount} / Khó {v3Blueprint.hardCount}
-                  </p>
-                ) : hasBlueprint && blueprint ? (
-                  <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
-                    {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút · Dễ{' '}
-                    {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó {blueprint.hardCount} ·{' '}
-                    {blueprint.cloIds.length > 0
-                      ? `${blueprint.cloIds.length} CLO`
-                      : 'Bất kỳ CLO hoạt động'}
-                  </p>
-                ) : (
-                  <p className="mt-2 text-sm text-[#1E3A5F]">
-                    Thiết lập Khung đề thi thật của môn học trước khi phân công giảng viên.
-                  </p>
-                )}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <span className={ds.infoChip}>
-                    {preparation.requiredSetCount} bộ đề cần chuẩn bị
-                  </span>
-                  {preparation.suggestedRequiredSetCount != null &&
-                    preparation.suggestedRequiredSetCount > 0 && (
-                      <span className={ds.infoChip}>
-                        Gợi ý: {preparation.suggestedRequiredSetCount} bộ đề
-                        {suggestedMeta.length > 0 ? ` (${suggestedMeta.join(' · ')})` : ''}
-                      </span>
-                    )}
-                  {preparation.blueprintVersion != null && (
-                    <span className={ds.infoChip}>
-                      Khung v{preparation.blueprintVersion}
-                      {preparation.blueprintDurationMinutes != null
-                        ? ` · ${preparation.blueprintDurationMinutes} phút`
-                        : ''}
-                    </span>
-                  )}
-                  <span className={ds.infoChip}>
-                    <Clock3 className="size-3.5" aria-hidden="true" />
-                    Hạn: {preparationDate(preparation.deadline)}
-                  </span>
-                  {data.session && (
-                    <span className={ds.infoChip}>
-                      <CalendarDays className="size-3.5" aria-hidden="true" />
-                      Ngày thi:{' '}
-                      {Number.isFinite(Date.parse(data.session.examDate))
-                        ? new Date(data.session.examDate).toLocaleDateString('vi-VN', {
-                            timeZone: 'Asia/Ho_Chi_Minh',
-                          })
-                        : '—'}
-                    </span>
-                  )}
-                  {samplePaper && (
-                    <span className={ds.infoChip}>
-                      Đề mẫu: {samplePaper.setCode} ({samplePaper.questions.length} câu)
-                    </span>
-                  )}
-                </div>
-              </div>
 
-              <div className="flex w-full max-w-xs flex-col gap-3 lg:w-72">
-                <div className="flex flex-wrap justify-end gap-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {samplePaper ? (
                     <button
                       type="button"
@@ -514,83 +455,175 @@ export function ExamPreparationDetailPage() {
                     </button>
                   )}
                 </div>
-                <div>
-                  <ProgressBar
-                    aria-label="Tiến độ chuẩn bị đề"
-                    value={progress}
-                    max={Math.max(1, preparation.requiredSetCount)}
-                  />
-                  <p className="mt-2 text-sm font-semibold text-[#1C4D8D]">
-                    {progress}/{preparation.requiredSetCount} đề{' '}
-                    {done ? 'đã bàn giao' : 'đã duyệt'}
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                      Tiến độ
+                    </span>
+                    <span className="text-xs font-bold text-[#1C4D8D] tabular-nums">
+                      {progress}/{preparation.requiredSetCount} đề{' '}
+                      {done ? 'đã bàn giao' : 'đã duyệt'}
+                    </span>
+                  </div>
+                  <div className="mt-2">
+                    <ProgressBar
+                      aria-label="Tiến độ chuẩn bị đề"
+                      value={progress}
+                      max={Math.max(1, preparation.requiredSetCount)}
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                    Yêu cầu bộ đề
+                  </span>
+                  <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                    {preparation.requiredSetCount} bộ đề
+                    {preparation.suggestedRequiredSetCount != null &&
+                      preparation.suggestedRequiredSetCount > 0 && (
+                        <span className="ml-1.5 text-xs font-medium text-[#1E3A5F]">
+                          (Gợi ý: {preparation.suggestedRequiredSetCount}
+                          {suggestedMeta.length > 0 ? ` · ${suggestedMeta.join(' · ')}` : ''})
+                        </span>
+                      )}
                   </p>
+                  {samplePaper && (
+                    <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
+                      Đề mẫu: {samplePaper.setCode} ({samplePaper.questions.length} câu)
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                    Khung đề
+                  </span>
+                  {v3Blueprint ? (
+                    <>
+                      <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                        v{v3Blueprint.version} · {v3Blueprint.sections.length} Phần ·{' '}
+                        {v3Blueprint.totalQuestions} câu · {v3Blueprint.durationMinutes}p
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                        Dễ {v3Blueprint.easyCount} / TB {v3Blueprint.mediumCount} / Khó{' '}
+                        {v3Blueprint.hardCount}
+                      </p>
+                    </>
+                  ) : hasBlueprint && blueprint ? (
+                    <>
+                      <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                        {blueprint.totalQuestions} câu · {blueprint.durationMinutes}p
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                        Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
+                        {blueprint.hardCount}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
+                      Chưa thiết lập Khung đề
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                    Thời hạn
+                  </span>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs font-bold text-[#0F2854]">
+                    <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    Hạn: {preparationDate(preparation.deadline)}
+                  </p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[#1E3A5F]">
+                    {data.session && (
+                      <span className="inline-flex items-center gap-1">
+                        <CalendarDays className="size-3 shrink-0 text-[#49698C]" aria-hidden="true" />
+                        Thi:{' '}
+                        {Number.isFinite(Date.parse(data.session.examDate))
+                          ? new Date(data.session.examDate).toLocaleDateString('vi-VN', {
+                              timeZone: 'Asia/Ho_Chi_Minh',
+                            })
+                          : '—'}
+                      </span>
+                    )}
+                    {preparation.handedOverAt && hasActiveHandover && (
+                      <span className="font-semibold text-[#14765e]">
+                        Đã bàn giao {preparationDate(preparation.handedOverAt)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-            {preparation.notes && (
-              <p className="mt-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
-                <strong className="text-[#0F2854]">Ghi chú Khảo thí:</strong> {preparation.notes}
-              </p>
-            )}
-            {preparation.hasShiftDurationMismatch && (
-              <div
-                role="alert"
-                className="mt-3 flex items-start gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2.5 text-sm text-[#855209]"
-              >
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <span>
-                  Có ca thi của kỳ này ngắn hơn thời lượng Khung đề thi thật
-                  {preparation.blueprintDurationMinutes != null
-                    ? ` (${preparation.blueprintDurationMinutes} phút)`
-                    : ''}
-                  . Hãy thông báo Khảo thí điều chỉnh thời lượng ca trước khi phát đề.
-                </span>
-              </div>
-            )}
-            {preparation.handedOverAt && hasActiveHandover && (
-              <p className="mt-2 text-sm font-semibold text-[#14765e]">
-                Đã bàn giao {preparationDate(preparation.handedOverAt)}
-              </p>
-            )}
-            <div
-              role="tablist"
-              aria-label="Nội dung yêu cầu chuẩn bị đề"
-              className="mt-4 grid grid-cols-2 gap-1 rounded-[18px] border border-[#82aedb]/55 bg-white/80 p-1 shadow-[0_6px_14px_rgba(15,40,84,0.12)]"
-            >
-              {(
-                [
-                  { id: 'papers', label: 'Bộ đề', icon: BookOpenCheck },
-                  { id: 'assignments', label: 'Phân công', icon: UsersRound },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  id={`preparation-tab-${t.id}`}
-                  role="tab"
-                  aria-selected={tab === t.id}
-                  aria-controls="preparation-panel"
-                  onClick={() => change('tab', t.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                      e.preventDefault()
-                      const next = t.id === 'papers' ? 'assignments' : 'papers'
-                      change('tab', next)
-                      document.getElementById(`preparation-tab-${next}`)?.focus()
-                    }
-                  }}
-                  tabIndex={tab === t.id ? 0 : -1}
-                  className={cn(
-                    'flex min-h-10 items-center justify-center gap-2 rounded-[14px] px-3 py-2 text-sm font-bold transition',
-                    tab === t.id
-                      ? 'bg-[#1C4D8D] text-white shadow-[0_8px_18px_rgba(28,77,141,0.28)]'
-                      : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+
+              {(preparation.notes || preparation.hasShiftDurationMismatch) && (
+                <div className="space-y-2">
+                  {preparation.notes && (
+                    <p className="rounded-xl border border-[#CBD8E6] bg-white/80 px-3.5 py-2 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                      <strong className="text-[#0F2854]">Ghi chú Khảo thí:</strong> {preparation.notes}
+                    </p>
                   )}
-                >
-                  <t.icon className="size-4" aria-hidden="true" />
-                  {t.label}
-                </button>
-              ))}
+                  {preparation.hasShiftDurationMismatch && (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2 text-xs font-medium text-[#855209]"
+                    >
+                      <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        Có ca thi ngắn hơn thời lượng Khung đề
+                        {preparation.blueprintDurationMinutes != null
+                          ? ` (${preparation.blueprintDurationMinutes} phút)`
+                          : ''}
+                        . Cần Khảo thí điều chỉnh trước khi phát đề.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div
+                role="tablist"
+                aria-label="Nội dung yêu cầu chuẩn bị đề"
+                className="grid grid-cols-2 gap-1 rounded-[16px] border border-[#82aedb]/55 bg-white/85 p-1 shadow-[0_4px_10px_rgba(15,40,84,0.08)]"
+              >
+                {(
+                  [
+                    { id: 'papers', label: 'Bộ đề', icon: BookOpenCheck },
+                    { id: 'assignments', label: 'Phân công', icon: UsersRound },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    id={`preparation-tab-${t.id}`}
+                    role="tab"
+                    aria-selected={tab === t.id}
+                    aria-controls="preparation-panel"
+                    onClick={() => change('tab', t.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                        e.preventDefault()
+                        const next = t.id === 'papers' ? 'assignments' : 'papers'
+                        change('tab', next)
+                        document.getElementById(`preparation-tab-${next}`)?.focus()
+                      }
+                    }}
+                    tabIndex={tab === t.id ? 0 : -1}
+                    className={cn(
+                      'flex min-h-9 items-center justify-center gap-2 rounded-[12px] px-3 py-1.5 text-sm font-bold transition',
+                      tab === t.id
+                        ? 'bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.24)]'
+                        : 'text-[#1E3A5F] hover:bg-[#F4FBFD] hover:text-[#0F2854]',
+                    )}
+                  >
+                    <t.icon className="size-4" aria-hidden="true" />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
         </div>
@@ -604,7 +637,6 @@ export function ExamPreparationDetailPage() {
                 icon={BookOpenCheck}
                 title="Danh sách bộ đề"
                 badge={`${papers.length} bộ đề`}
-                hint="Xem từng câu và quyết định ngay trong bộ đề"
                 action={
                   <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
                     <FilterDropMenu
@@ -689,20 +721,17 @@ export function ExamPreparationDetailPage() {
               </div>
               {preparation.handedOverSets && preparation.handedOverSets.length > 0 && (
                 <div className="px-4 pt-3 sm:px-5">
-                  <div className="rounded-xl border border-[#b8e3d5] bg-[#f4fbf8] p-3.5">
+                  <div className="rounded-xl border border-[#b8e3d5] bg-[#f4fbf8] p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-bold text-[#0F2854]">
-                        Bộ đề đã bàn giao cho kỳ thi ({preparation.handedOverSets.length})
+                      <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F2854]">
+                        Bộ đề đã bàn giao ({preparation.handedOverSets.length})
                       </h3>
-                      <span className="text-xs text-[#1E3A5F]">
-                        Chỉ có thể rút đề khi Khảo thí chưa phát vé sử dụng
-                      </span>
                     </div>
-                    <div className="mt-2.5 divide-y divide-[#d4ece3]">
+                    <div className="mt-2 divide-y divide-[#d4ece3]">
                       {preparation.handedOverSets.map((setItem) => (
                         <div
                           key={setItem.sessionSetId}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                          className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-sm"
                         >
                           <div className="flex flex-wrap items-center gap-2">
                             <strong className="text-[#0F2854]">{setItem.setCode}</strong>
@@ -711,7 +740,7 @@ export function ExamPreparationDetailPage() {
                               {setItem.sourceType === 'FROM_BANK' ? 'Từ kho đề' : 'Soạn theo kỳ'}
                             </span>
                             <span className="text-xs text-[#1E3A5F]">
-                              Đã phát {setItem.ticketCount} vé · {preparationDate(setItem.handedOverAt)}
+                              {setItem.ticketCount} vé · {preparationDate(setItem.handedOverAt)}
                             </span>
                           </div>
                           {isSessionScheduled && (
@@ -746,9 +775,8 @@ export function ExamPreparationDetailPage() {
               )}
               {!done && outdatedApprovedCount > 0 && (
                 <div className="px-4 pt-3 sm:px-5">
-                  <p className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] px-3.5 py-2.5 text-sm text-[#855209]">
-                    Có {outdatedApprovedCount} bộ đề đã duyệt thuộc phiên bản cấu trúc cũ nên không
-                    được tính vào danh sách đủ điều kiện bàn giao.
+                  <p className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] px-3.5 py-2 text-xs font-medium text-[#855209]">
+                    {outdatedApprovedCount} bộ đề đã duyệt thuộc khung đề cũ (không tính vào danh sách bàn giao).
                   </p>
                 </div>
               )}
@@ -763,9 +791,9 @@ export function ExamPreparationDetailPage() {
                       papers.length
                         ? 'Thử đổi trạng thái hoặc nội dung tìm kiếm.'
                         : !hasBlueprint
-                          ? 'Cấu hình cấu trúc đề thi trước khi phân công giảng viên.'
+                          ? 'Thiết lập khung đề trước khi phân công.'
                           : authors.length
-                            ? 'Bộ đề sẽ xuất hiện khi giảng viên gửi duyệt.'
+                            ? 'Chờ giảng viên gửi duyệt bộ đề.'
                             : 'Phân công giảng viên để bắt đầu soạn đề.'
                     }
                     action={
@@ -810,7 +838,6 @@ export function ExamPreparationDetailPage() {
                 icon={UsersRound}
                 title="Phân công soạn đề"
                 badge={`${authors.length} phân công`}
-                hint="Theo dõi số bộ đề được giao và tiến độ giảng viên"
                 action={
                   <div className="flex items-center gap-2">
                     <ExamRefreshButton onClick={refreshAll} busy={loading} />
@@ -888,17 +915,11 @@ export function ExamPreparationDetailPage() {
             }
             eyebrow={preparation.courseCode}
             icon={Layers}
-            size="lg"
+            size="3xl"
+            maxHeight="max-h-[min(92dvh,840px)]"
             onClose={() => setDialog(undefined)}
             footer={
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  onClick={() => setDialog(undefined)}
-                >
-                  Đóng
-                </button>
                 <Link to={courseBlueprintPath} className={ds.primaryButton}>
                   <ExternalLink className="size-4" aria-hidden="true" />
                   Chỉnh sửa tại Khung đề thi thật
@@ -906,149 +927,151 @@ export function ExamPreparationDetailPage() {
               </div>
             }
           >
-            <div className="space-y-4">
-              <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E3A5F]">
-                Khung đề thi thật được quản lý tập trung theo môn học và tự động tạo phiên bản mới
-                khi cập nhật. Để chỉnh sửa các Phần thi, trọng số điểm hoặc chế độ trả lời, vui lòng
-                mở tab <strong className="text-[#0F2854]">Khung đề thi thật</strong> của môn{' '}
-                <strong className="text-[#0F2854]">{preparation.courseCode}</strong>.
-              </div>
-
+            <div className="space-y-3.5">
               {!preparation.examStructureId ? (
                 <EmptyState
                   compact
                   icon={Layers}
                   title="Chưa gắn Khung đề thi thật"
-                  description="Kỳ thi này chưa gắn phiên bản Khung đề thi thật nào. Hãy thiết lập Khung đề trong trang chi tiết môn học."
+                  description="Hãy thiết lập Khung đề trong trang chi tiết môn học."
                 />
               ) : v3BlueprintLoading ? (
-                <LoadingState label="Đang tải chi tiết Khung đề thi thật…" />
+                <LoadingState label="Đang tải Khung đề…" />
               ) : v3Blueprint ? (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    <span className={ds.infoChip}>Phiên bản v{v3Blueprint.version}</span>
-                    <span className={ds.infoChip}>
-                      <Clock3 className="size-3.5" aria-hidden="true" />
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">
+                    <span className={ds.infoChip}>v{v3Blueprint.version}</span>
+                    <span className="inline-flex items-center gap-1 font-bold text-[#0F2854]">
+                      <Clock3 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
                       {v3Blueprint.durationMinutes} phút
                     </span>
-                    <span className={ds.infoChip}>{v3Blueprint.totalQuestions} câu hỏi</span>
-                    <span className={ds.infoChip}>
+                    <span className="text-[#9EB7D2]">·</span>
+                    <span className="font-bold text-[#0F2854]">
+                      {v3Blueprint.sections.length} Phần · {v3Blueprint.totalQuestions} câu hỏi
+                    </span>
+                    <span className="text-[#9EB7D2]">·</span>
+                    <span>
                       Dễ {v3Blueprint.easyCount} / TB {v3Blueprint.mediumCount} / Khó{' '}
                       {v3Blueprint.hardCount}
                     </span>
-                    <span className={ds.infoChip}>
-                      Mục tiêu {v3Blueprint.requiredSetCount} bộ đề
-                    </span>
+                    <span className="text-[#9EB7D2]">·</span>
+                    <span>Mục tiêu {v3Blueprint.requiredSetCount} bộ đề</span>
                   </div>
                   {v3Blueprint.sections.length === 0 ? (
-                    <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-3 text-xs text-[#1E3A5F]">
-                      Khung đề này chưa có cấu trúc Phần thi hoặc Vị trí chi tiết. Vui lòng mở
-                      tab Khung đề thi thật của môn học để hoàn thiện cấu trúc.
+                    <p className="rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-3 text-xs text-[#1E3A5F]">
+                      Khung đề chưa có Phần thi hoặc Vị trí chi tiết.
                     </p>
                   ) : (
-                    v3Blueprint.sections.map((sec) => (
                     <div
-                      key={sec.id}
-                      className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="font-bold text-[#0F2854]">
-                          {formatSectionHeading(sec.orderIndex, sec.title)}
-                        </h4>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
-                          {sec.hasStrictSlotTimers && (
-                            <span className={ds.infoChip}>
-                              Đồng hồ cứng vị trí ·{' '}
-                              {sec.allowSlotCarryOver
-                                ? 'Chuyển giờ dư trong Phần'
-                                : 'Không chuyển giờ dư'}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {sec.description && (
-                        <p className="mt-1 text-xs text-[#1E3A5F]">{sec.description}</p>
+                      className={cn(
+                        'grid gap-3.5',
+                        v3Blueprint.sections.length >= 2 && 'lg:grid-cols-2',
                       )}
-                      <div className="mt-2.5 divide-y divide-[#E2ECF5]">
-                        {sec.slots.map((slot) => {
-                          const slotArch = normalizeQuestionArchetype(slot.archetypeCode)
-                          const slotMeta = getArchetypeMeta(slotArch)
-                          const sourceRef = resolveBlueprintContextSource(v3Blueprint, slot)
-                          const minSub = slot.minSubItems ?? 0
-                          const maxSub = slot.maxSubItems ?? 0
-                          return (
-                          <div
-                            key={slot.id}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs text-[#1E3A5F]"
-                          >
-                            <div>
-                              <strong className="text-[#0F2854]">
-                                Câu {slot.globalOrderIndex}:
-                              </strong>{' '}
-                              {slot.questionTypeName} ·{' '}
-                              {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
-                              {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
-                              {slot.cloCode ?? 'Bất kỳ CLO'}
-                            </div>
+                    >
+                      {v3Blueprint.sections.map((sec) => (
+                        <div
+                          key={sec.id}
+                          className="flex flex-col rounded-xl border border-[#CBD8E6] bg-white p-3.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2ECF5] pb-2">
+                            <h4 className="text-sm font-bold text-[#0F2854]">
+                              {formatSectionHeading(sec.orderIndex, sec.title)}
+                            </h4>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={ds.successChip}>{slot.maxPoints.toFixed(2)} đ</span>
-                              {!slotMeta.isSimpleStandard && (
-                                <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
-                              )}
-                              {slot.durationSeconds != null && (
-                                <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
-                              )}
-                              {slot.prepSeconds != null && slot.prepSeconds > 0 && (
-                                <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-                              )}
-                              {maxSub > 0 && (
+                              <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
+                              {sec.hasStrictSlotTimers && (
                                 <span className={ds.infoChip}>
-                                  {minSub === maxSub
-                                    ? `${minSub} câu con`
-                                    : `${minSub}–${maxSub} câu con`}
+                                  Đồng hồ cứng vị trí ·{' '}
+                                  {sec.allowSlotCarryOver
+                                    ? 'Chuyển giờ dư trong Phần'
+                                    : 'Không chuyển giờ dư'}
                                 </span>
-                              )}
-                              {slot.maxAudioPlays != null && (
-                                <span className={ds.infoChip}>
-                                  Audio tối đa {slot.maxAudioPlays} lần
-                                </span>
-                              )}
-                              {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
-                              {!slotMeta.isSimpleStandard && slot.keepStimulusVisible === false && (
-                                <span className={ds.mutedChip}>Ẩn ngữ liệu khi trả lời</span>
-                              )}
-                              {sourceRef && (
-                                <span className={ds.infoChip}>Đối chiếu từ {sourceRef}</span>
-                              )}
-                              {slot.gradingMode &&
-                                (!slotMeta.isSimpleStandard ||
-                                  slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
-                                  <span className={ds.mutedChip}>
-                                    {getGradingModeMeta(slot.gradingMode).shortLabel}
-                                  </span>
-                                )}
-                              {slotArch !== 'TEXT_WRITING' && (
-                                <>
-                                  <span className={ds.mutedChip}>
-                                    {slot.inputMode === 'VoiceOnly'
-                                      ? 'Chỉ ghi âm'
-                                      : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
-                                  </span>
-                                  <span className={ds.mutedChip}>
-                                    {slot.hasFollowUp
-                                      ? `Câu hỏi phụ tối đa ${slot.maxFollowUpQuestions}`
-                                      : 'Không có câu hỏi phụ'}
-                                  </span>
-                                </>
                               )}
                             </div>
                           </div>
-                          )
-                        })}
-                      </div>
+                          {sec.description && (
+                            <p className="mt-1.5 text-xs text-[#1E3A5F]">{sec.description}</p>
+                          )}
+                          <div className="mt-2 divide-y divide-[#EEF3F8]">
+                            {sec.slots.map((slot) => {
+                              const slotArch = normalizeQuestionArchetype(slot.archetypeCode)
+                              const slotMeta = getArchetypeMeta(slotArch)
+                              const sourceRef = resolveBlueprintContextSource(v3Blueprint, slot)
+                              const minSub = slot.minSubItems ?? 0
+                              const maxSub = slot.maxSubItems ?? 0
+                              return (
+                                <div key={slot.id} className="space-y-1.5 py-2 text-xs text-[#1E3A5F]">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <strong className="text-[#0F2854]">
+                                        Câu {slot.globalOrderIndex}:
+                                      </strong>{' '}
+                                      {slot.questionTypeName} ·{' '}
+                                      {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                                      {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                                      {slot.cloCode ?? 'Bất kỳ CLO'}
+                                    </div>
+                                    <span className={cn(ds.successChip, 'shrink-0 tabular-nums')}>
+                                      {slot.maxPoints.toFixed(2)} đ
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {!slotMeta.isSimpleStandard && (
+                                      <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
+                                    )}
+                                    {slot.durationSeconds != null && (
+                                      <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
+                                    )}
+                                    {slot.prepSeconds != null && slot.prepSeconds > 0 && (
+                                      <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
+                                    )}
+                                    {maxSub > 0 && (
+                                      <span className={ds.infoChip}>
+                                        {minSub === maxSub
+                                          ? `${minSub} câu con`
+                                          : `${minSub}–${maxSub} câu con`}
+                                      </span>
+                                    )}
+                                    {slot.maxAudioPlays != null && (
+                                      <span className={ds.infoChip}>
+                                        Audio tối đa {slot.maxAudioPlays} lần
+                                      </span>
+                                    )}
+                                    {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
+                                    {!slotMeta.isSimpleStandard &&
+                                      slot.keepStimulusVisible === false && (
+                                        <span className={ds.mutedChip}>Ẩn ngữ liệu khi trả lời</span>
+                                      )}
+                                    {sourceRef && (
+                                      <span className={ds.infoChip}>Đối chiếu từ {sourceRef}</span>
+                                    )}
+                                    {slot.gradingMode &&
+                                      (!slotMeta.isSimpleStandard ||
+                                        slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
+                                        <span className={ds.mutedChip}>
+                                          {getGradingModeMeta(slot.gradingMode).shortLabel}
+                                        </span>
+                                      )}
+                                    {slotArch !== 'TEXT_WRITING' && (
+                                      <span className={ds.mutedChip}>
+                                        {slot.inputMode === 'VoiceOnly'
+                                          ? 'Chỉ ghi âm'
+                                          : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                                      </span>
+                                    )}
+                                    {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
+                                      <span className={ds.infoChip}>
+                                        Câu hỏi phụ tối đa {slot.maxFollowUpQuestions}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))
                   )}
                 </div>
               ) : (
@@ -1060,7 +1083,7 @@ export function ExamPreparationDetailPage() {
                     />
                   )}
                   {blueprint && (
-                    <div className="flex flex-wrap gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5">
+                    <div className="flex flex-wrap gap-2 rounded-xl border border-[#CBD8E6] bg-white p-3.5">
                       <span className={ds.infoChip}>{blueprint.totalQuestions} câu hỏi</span>
                       <span className={ds.infoChip}>{blueprint.durationMinutes} phút</span>
                       <span className={ds.infoChip}>

@@ -17,6 +17,7 @@ public partial class Course
     public int TranscriptBufferSeconds { get; set; } = 60;
     public int MaxFollowUpQuestions { get; set; } = 2;
     public int MaxMockExamsPerDay { get; set; } = 3;
+    public int? MaxLivePracticePerDay { get; set; }
     public int MockExamDurationMinutes { get; set; } = 30;
     public int MockExamTotalQuestions { get; set; } = 5;
     public string? MockExamDifficultyDistribution { get; set; }

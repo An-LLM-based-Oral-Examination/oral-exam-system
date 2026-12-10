@@ -19,7 +19,16 @@ export interface ProctorSeatItem {
   isSuspended: boolean
   suspensionReason: string | null
   checkedInAt: string | null
+  examStartedAt?: string | null
   submittedAt: string | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
+  directCheckInVerificationStatus?: 'NONE' | 'PENDING' | 'CONFIRMED'
+  directCheckInVerificationRequestedAtUtc?: string | null
+  directCheckInVerificationReason?: string | null
+  directCheckInVerificationConfirmedByUserId?: string | null
+  directCheckInVerificationConfirmedAtUtc?: string | null
+  directCheckInVerificationNote?: string | null
 }
 
 export interface ShiftAttendanceMonitor {
@@ -32,10 +41,24 @@ export interface ShiftAttendanceMonitor {
   totalSeats: number
   assignedTicketsCount: number
   checkedInCount: number
+  waitingToStartCount?: number
   inProgressCount: number
   submittedCount: number
   suspendedCount: number
+  checkInPhotoPolicy?: 'REQUIRED_WITH_PROCTOR_FALLBACK' | 'REQUIRED_PHOTO_ONLY' | 'DISABLED'
+  pendingDirectVerificationCount?: number
   seats: ProctorSeatItem[]
+}
+
+export interface DirectCheckInVerificationResponse {
+  ticketId: string
+  shiftId: string
+  status: 'PENDING' | 'CONFIRMED'
+  reason: string
+  requestedAtUtc: string
+  confirmedByUserId: string | null
+  confirmedAtUtc: string | null
+  note: string | null
 }
 
 export interface UpdateTicketAttendanceRequest {

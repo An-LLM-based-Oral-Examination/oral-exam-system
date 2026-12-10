@@ -22,6 +22,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.ImportExamRoster;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamSet;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.CourseQuestionTypes;
@@ -140,7 +141,7 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
             var sessionSet = new OfficialExamSessionSet { Session = session, SemesterId = academic.Course.SemesterId, CourseId = academic.Course.Id, ExamSet = set, Structure = structure, SourceType = SessionSetSourceType.NewAuthored, HandedOverBy = academic.Lecturer.Id };
             var cand = new OfficialExamCandidate { Session = session, StudentId = academic.Student.Id, ImportedBy = academic.Lecturer.Id };
             var shift = new RealExamSessionShift { Session = session, ShiftName = "Ca PG16", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddMinutes(-2), EndTime = DateTime.UtcNow.AddMinutes(60), Status = "in_progress", IsExamPublished = true };
-            var ticket = new StudentExamTicket { Shift = shift, StudentId = academic.Student.Id, Candidate = cand, SessionSet = sessionSet, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
+            var ticket = new StudentExamTicket { Shift = shift, StudentId = academic.Student.Id, Candidate = cand, SessionSet = sessionSet, SeatNumber = 1, Status = ExamTicketStatus.InProgress };
 
             seed.AddRange(
                 questionType, structure, sec1, sec2, sec3, slot1, slot2, slot3, q1, q2, q3, set, session, sessionSet, cand, shift, ticket,
@@ -155,14 +156,18 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
             sec3Id = sec3.Id;
         }
 
-        // 1. Check-in initializes Section 1 IN_PROGRESS, Section 2 & 3 NOT_STARTED
+        // 1. Proctor attendance is already recorded. Check-in binds the kiosk; StartExam initializes Section 1.
         await using var ctx1 = database.CreateContext();
         var checkIn = await new CheckInExamTicketCommandHandler(ctx1, new CheckInExamTicketCommandValidator()).Handle(
             new CheckInExamTicketCommand(studentId, ticketId, "127.0.0.1", DateTime.UtcNow, "PG16-DEVICE-00001", "1.0.0"),
             default);
         checkIn.IsSuccess.Should().BeTrue(checkIn.Error);
-        checkIn.Value.ActiveSectionId.Should().Be(sec1Id);
         var token = checkIn.Value.ActiveSessionToken!;
+        var started = await new StartExamTicketCommandHandler(ctx1).Handle(
+            new StartExamTicketCommand(studentId, ticketId, DateTime.UtcNow, "PG16-DEVICE-00001", token),
+            default);
+        started.IsSuccess.Should().BeTrue(started.Error);
+        started.Value.ActiveSectionId.Should().Be(sec1Id);
 
         // 2. Complete Section 1 -> 2-phase SaveChanges transitions sec1 -> COMPLETED and sec2 -> IN_PROGRESS without 23505
         // Luật v4.1: đồng hồ cấp Section cứng tuyệt đối -> carry-over giữa các Section luôn = 0

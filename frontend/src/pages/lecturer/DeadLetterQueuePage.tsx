@@ -14,7 +14,6 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner, SectionHeader } from '@/design/ui'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -181,7 +180,6 @@ export function DeadLetterQueuePage() {
         'Không thể tải danh sách bài chấm cần xử lý. Vui lòng thử lại.',
       )
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false)
@@ -218,7 +216,6 @@ export function DeadLetterQueuePage() {
           : await deadLetterQueueService.replay(task.id)
       const msg = userMessage(result.message, 'Đã gửi yêu cầu chấm lại bài nộp.')
       setNotice(msg)
-      toast.success(msg)
       await load()
     } catch (requestError) {
       const parsed = extractProblemDetails(
@@ -226,7 +223,6 @@ export function DeadLetterQueuePage() {
         'Không thể gửi yêu cầu chấm lại bài nộp. Vui lòng thử lại.',
       )
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setBusyId('')
@@ -251,7 +247,6 @@ export function DeadLetterQueuePage() {
           : await deadLetterQueueService.resolve(resolvingTask.id, notes)
       const msg = userMessage(result.message, 'Đã đánh dấu hoàn tất xử lý bài chấm.')
       setNotice(msg)
-      toast.success(msg)
       setResolvingTask(null)
       setResolutionNotes('')
       setResolveProblem(null)
@@ -262,7 +257,6 @@ export function DeadLetterQueuePage() {
         'Không thể xác nhận xử lý bài chấm. Vui lòng thử lại.',
       )
       setResolveProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setBusyId('')
@@ -288,11 +282,12 @@ export function DeadLetterQueuePage() {
         />
       ) : (
         <PageBanner
+          compact
           variant="default"
           icon={ClipboardList}
           eyebrow="Cổng Khảo thí · Thi chính thức"
           title="Bài chấm cần xử lý lại"
-          description="Theo dõi, chấm lại và xác nhận xử lý các bài nộp gặp sự cố chấm điểm trong kỳ thi chính thức."
+          description="Chấm lại hoặc xác nhận xử lý các bài thi chính thức gặp sự cố chấm điểm."
           extras={
             <>
               <BannerFact icon={RotateCcw} tone="green" surface="banner">
@@ -326,7 +321,7 @@ export function DeadLetterQueuePage() {
         {isAdmin ? (
           <div className={adminUi.sectionBar}>
             <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#1C4D8D] text-white">
+              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]">
                 <AlertTriangle className="size-4" strokeWidth={2} aria-hidden="true" />
               </span>
               <div className="min-w-0">
@@ -343,6 +338,8 @@ export function DeadLetterQueuePage() {
                 options={flowOptions}
                 onChange={(nextFlow) => setParams({ flow: nextFlow })}
                 className="w-60 max-w-full shrink-0"
+                menuMinWidth={240}
+                wrapOptions
                 buttonClassName={adminUi.filterButton}
               />
               <FilterDropMenu
@@ -353,6 +350,8 @@ export function DeadLetterQueuePage() {
                   setParams({ status: nextStatus || 'all' })
                 }}
                 className={ds.filterStatus}
+                menuMinWidth={200}
+                wrapOptions
                 buttonClassName={adminUi.filterButton}
               />
               <button
@@ -436,7 +435,10 @@ export function DeadLetterQueuePage() {
             />
           </div>
         ) : (
-          <div className="divide-y divide-[#CBD8E6]">
+          <div
+            key={isAdmin ? `${status}-${flowType}` : undefined}
+            className={cn('divide-y', isAdmin ? 'eo-panel-swap divide-[#B5D0EA]' : 'divide-[#CBD8E6]')}
+          >
             {tasks.map((task) => {
               const normalizedStatus = task.status.trim().toLowerCase()
               const isActionAllowed =

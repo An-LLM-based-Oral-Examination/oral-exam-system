@@ -33,6 +33,19 @@ vi.mock('@/layouts/ExaminationOfficerLayout', async () => {
       ),
   }
 })
+vi.mock('@/layouts/AdminLayout', async () => {
+  const { createElement } = await import('react')
+  const { Outlet } = await import('react-router-dom')
+  return {
+    AdminLayout: () =>
+      createElement(
+        'div',
+        null,
+        createElement('nav', { 'data-testid': 'portal-chrome' }, 'Sidebar'),
+        createElement(Outlet),
+      ),
+  }
+})
 
 // Mọi trang chủ của 6 vai trò đều ném lỗi lúc render.
 vi.mock('@/pages/student/StudentDashboardPage', () => ({
@@ -55,8 +68,8 @@ vi.mock('@/pages/examination-officer/ExaminationOfficerDashboardPage', () => ({
     throw new Error('boom-examination-officer')
   },
 }))
-vi.mock('@/pages/proctor/ProctorAttendancePage', () => ({
-  ProctorAttendancePage: () => {
+vi.mock('@/pages/proctor/ProctorShiftsPage', () => ({
+  ProctorShiftsPage: () => {
     throw new Error('boom-proctor')
   },
 }))

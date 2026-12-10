@@ -8,7 +8,9 @@ import { PortalHeader } from '@/components/layout/PortalChrome'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { canonicalRole } from '@/routes/routeAccess'
 import {
+  Activity,
   AlertTriangle,
+  AudioLines,
   BarChart3,
   Bell,
   Mic2,
@@ -33,9 +35,11 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { ROUTE_PATHS } from '@/routes/routePaths'
+import universityTechLogo from '@/assets/university-tech-logo.png'
 
 interface NavbarProps {
-  onOpenSidebar: () => void
+  onOpenSidebar?: () => void
+  headerClassName?: string
 }
 
 const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
@@ -44,10 +48,11 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/classes': { label: 'Lớp học của tôi', icon: UsersRound },
   '/practice': { label: 'Luyện tập vấn đáp', icon: Mic2 },
   '/practice/session': { label: 'Phiên luyện tập', icon: Mic2 },
+  '/practice/live': { label: 'Phỏng vấn trực tiếp', icon: AudioLines },
   '/mock-exam': { label: 'Thi thử tính giờ', icon: TimerReset },
   '/mock-exam/session': { label: 'Phiên thi thử', icon: TimerReset },
-  '/exam': { label: 'Phòng thi chính thức', icon: ClipboardCheck },
-  '/results': { label: 'Lịch sử & Kết quả', icon: BarChart3 },
+  '/exam': { label: 'Thi chính thức', icon: ClipboardCheck },
+
   '/dashboard': { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.lecturer.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   '/lecturer/classes': { label: 'Quản lý lớp học', icon: UsersRound },
@@ -62,13 +67,15 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
   [ROUTE_PATHS.departmentHead.appeals]: { label: 'Quản lý phúc khảo', icon: ClipboardCheck },
   [ROUTE_PATHS.departmentHead.courses]: { label: 'Quản lý môn học', icon: BookOpen },
+  [ROUTE_PATHS.departmentHead.aiCalibration]: { label: 'Hiệu chuẩn điểm AI', icon: Activity },
   '/department-head/lecturer-assignments': { label: 'Phân công giảng viên', icon: UsersRound },
   '/department-head/clos': { label: 'Chuẩn đầu ra (CLO)', icon: BookOpenCheck },
   '/lecturer/exam-authoring': { label: 'Soạn đề thi', icon: FilePenLine },
   '/department-head/exam-structures': { label: 'Chuẩn bị đề thi', icon: ClipboardList },
   '/official-exams/manage': { label: 'Kỳ thi chính thức', icon: TicketCheck },
   '/appeals': { label: 'Phúc khảo', icon: ClipboardCheck },
-  '/proctor/attendance': { label: 'Điểm danh', icon: UsersRound },
+  '/proctor': { label: 'Ca coi thi', icon: UsersRound },
+  '/proctor/attendance': { label: 'Phòng thi', icon: UsersRound },
   '/dlq': { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
   '/admin': { label: 'Tổng quan quản trị', icon: LayoutDashboard },
   [ROUTE_PATHS.admin.dashboard]: { label: 'Tổng quan quản trị', icon: LayoutDashboard },
@@ -79,22 +86,26 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.admin.notifications]: { label: 'Thông báo hệ thống', icon: Bell },
   [ROUTE_PATHS.admin.auditLogs]: { label: 'Nhật ký kiểm toán', icon: FileText },
   [ROUTE_PATHS.admin.dlq]: { label: 'Bài chấm cần xử lý', icon: AlertTriangle },
+  [ROUTE_PATHS.admin.aiCalibration]: { label: 'Hiệu chuẩn điểm AI', icon: Activity },
   '/profile': { label: 'Hồ sơ & Đổi mật khẩu', icon: UserRound },
 }
 
 function getInitials(fullName: string) {
   const words = fullName.trim().split(/\s+/).filter(Boolean)
-  return words
+  const alphaWords = words.filter((word) => !/^\d+$/.test(word))
+  const source = alphaWords.length > 0 ? alphaWords : words
+  return source
     .slice(-2)
     .map((word) => word.charAt(0).toLocaleUpperCase('vi-VN'))
     .join('')
 }
 
-export function Navbar({ onOpenSidebar }: NavbarProps) {
+export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const normalizedRole = user ? canonicalRole(user.role) : null
+  const isStandaloneProctor = normalizedRole === 'Proctor' && !onOpenSidebar
   const isStudent = normalizedRole === 'Student'
   const hasNotifications = Boolean(user)
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
@@ -184,7 +195,10 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
   }
 
   return (
-    <PortalHeader overlays={(
+    <PortalHeader
+      alignWithContent={isStandaloneProctor}
+      headerClassName={headerClassName}
+      overlays={(
       <>
         {hasNotifications && (
           <div id="student-notification-drawer">
@@ -235,29 +249,48 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
       </>
     )}>
 
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={onOpenSidebar}
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#1C4D8D] bg-[#BDE8F5] text-[#0F2854] transition-colors duration-150 hover:bg-[#4988C4]/20 focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
-            aria-label="Mở menu điều hướng"
+        {isStandaloneProctor ? (
+          <Link
+            to={ROUTE_PATHS.proctor.shifts}
+            className="flex min-w-0 w-fit items-center gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] sm:gap-3"
           >
-            <Menu className="size-5" strokeWidth={1.9} aria-hidden="true" />
-          </button>
+            <img src={universityTechLogo} alt="" className="size-9 shrink-0 object-contain sm:size-11" />
+            <span className="min-w-0">
+              <span className="block truncate text-sm leading-tight font-bold text-[#0F2854] sm:text-base">
+                OralExam AI
+              </span>
+              <span className="block truncate text-xs font-semibold text-[#1C4D8D]">
+                Cổng giám thị
+              </span>
+            </span>
+          </Link>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+            {onOpenSidebar && (
+              <button
+                type="button"
+                onClick={onOpenSidebar}
+                className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#1C4D8D] bg-[#BDE8F5] text-[#0F2854] transition-colors duration-150 hover:bg-[#4988C4]/20 focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
+                aria-label="Mở menu điều hướng"
+              >
+                <Menu className="size-5" strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            )}
 
-          <span className="hidden size-11 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.28)] sm:flex">
-            <PageIcon className="size-5" aria-hidden="true" />
-          </span>
+            <span className="hidden size-11 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.28)] sm:flex">
+              <PageIcon className="size-5" aria-hidden="true" />
+            </span>
 
-          <div className="min-w-0 flex-1">
-            <p className="hidden truncate text-xs font-bold tracking-[0.12em] text-[#1C4D8D] uppercase sm:block">
-              {isStudent ? 'Cổng sinh viên' : `Cổng ${roleLabel}`}
-            </p>
-            <h1 className="truncate text-sm leading-tight font-bold tracking-[-0.02em] text-[#0F2854] sm:text-lg sm:tracking-[-0.03em]">
-              {page.label}
-            </h1>
+            <div className="min-w-0 flex-1">
+              <p className="hidden truncate text-xs font-bold tracking-[0.12em] text-[#1C4D8D] uppercase sm:block">
+                {isStudent ? 'Cổng sinh viên' : `Cổng ${roleLabel}`}
+              </p>
+              <h1 className="truncate text-sm leading-tight font-bold tracking-[-0.02em] text-[#0F2854] sm:text-lg sm:tracking-[-0.03em]">
+                {page.label}
+              </h1>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {hasNotifications && (
@@ -277,24 +310,46 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
             ) : null}
           </button>
           )}
-          <Link
-            to="/profile"
-            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
-            aria-label="Hồ sơ & Đổi mật khẩu"
-            title="Hồ sơ & Đổi mật khẩu"
-          >
-            <div className="hidden text-right sm:block">
-              <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
-                {user?.fullName ?? roleLabel}
-              </p>
-              <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
-                {isStudent ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu' : user?.email ?? roleLabel}
-              </p>
+          {normalizedRole === 'Proctor' ? (
+            <div
+              title={`${user?.fullName ?? roleLabel} · ${roleLabel}`}
+              className="hidden max-w-52 min-w-0 items-center gap-2 rounded-full border-[1.5px] border-[#6997C6] bg-white py-1 pr-1 pl-3 sm:flex"
+            >
+              <div className="min-w-0 text-right">
+                <p className="truncate text-xs font-bold text-[#0F2854]">
+                  {user?.fullName ?? roleLabel}
+                </p>
+                <p className="truncate text-xs font-medium text-[#1C4D8D]">{roleLabel}</p>
+              </div>
+              <span
+                aria-hidden="true"
+                className="grid size-9 shrink-0 place-items-center rounded-full bg-[#0F2854] text-xs font-bold text-white"
+              >
+                {getInitials(user?.fullName ?? '') || roleInitialsFallback}
+              </span>
             </div>
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
-              {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
-            </div>
-          </Link>
+          ) : (
+            <Link
+              to="/profile"
+              className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
+              aria-label="Hồ sơ & Đổi mật khẩu"
+              title="Hồ sơ & Đổi mật khẩu"
+            >
+              <div className="hidden text-right sm:block">
+                <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
+                  {user?.fullName ?? roleLabel}
+                </p>
+                <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
+                  {isStudent
+                    ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu'
+                    : user?.email ?? roleLabel}
+                </p>
+              </div>
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
+                {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
+              </div>
+            </Link>
+          )}
 
 
           <button

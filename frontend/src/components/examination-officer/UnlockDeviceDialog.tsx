@@ -3,8 +3,8 @@ import { KeyRound, Laptop, LoaderCircle, ShieldAlert } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type { UnlockTicketDeviceResponse } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 
@@ -92,7 +92,6 @@ function UnlockDeviceDialogContent({
         'Không thể mở khóa thiết bị dự thi cho vé thi này.',
       )
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)
@@ -114,7 +113,7 @@ function UnlockDeviceDialogContent({
         <DialogFooter variant="calm">
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             onClick={handleClose}
             disabled={busy}
           >
@@ -124,7 +123,7 @@ function UnlockDeviceDialogContent({
             type="submit"
             form="eo-unlock-device-form"
             disabled={busy}
-            className={ds.primaryButton}
+            className={eoUi.btnPrimary}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
             {busy ? 'Đang mở khóa…' : 'Xác nhận mở khóa thiết bị'}
@@ -132,14 +131,14 @@ function UnlockDeviceDialogContent({
         </DialogFooter>
       }
     >
-      <form id="eo-unlock-device-form" onSubmit={handleSubmit} className="space-y-3">
-        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5 text-xs text-[#1E3A5F]">
+      <form id="eo-unlock-device-form" onSubmit={handleSubmit} className="space-y-3.5">
+        <div className={cn(eoUi.insetBox, 'p-3.5 text-xs text-[#1E3A5F]')}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-sm text-[#0F2854]">
+            <strong className="text-sm font-semibold text-[#0F2854]">
               Ghế #{String(target.seatNumber).padStart(2, '0')} · {target.studentCode}
               {target.fullName ? ` — ${target.fullName}` : ''}
             </strong>
-            <span className={ds.infoChip}>
+            <span className={eoUi.pillBrand}>
               Đã mở khóa: {target.deviceUnlockCount ?? 0} lần
             </span>
           </div>
@@ -147,7 +146,7 @@ function UnlockDeviceDialogContent({
             <Laptop className="size-3.5 shrink-0" aria-hidden="true" />
             Thiết bị hiện tại: {target.deviceId || 'Chưa gắn thiết bị'}
           </p>
-          <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-[#1E3A5F]">
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] text-[#475569]">
             <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
             Thao tác chỉ áp dụng khi vé chưa nộp bài và chưa khóa điểm. Phiên trên máy cũ sẽ được
             ngắt tức thì và lưu lại trong lịch sử thao tác.
@@ -157,19 +156,19 @@ function UnlockDeviceDialogContent({
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             {error}
           </div>
         ) : null}
 
-        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="unlock-device-reason">
+        <label className="grid gap-1.5 text-xs font-semibold text-[#334155]" htmlFor="unlock-device-reason">
           <span className="flex items-center justify-between gap-2">
             <span>Lý do mở khóa thiết bị *</span>
             <span
               className={cn(
                 'font-mono text-[11px]',
-                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#1E3A5F]',
+                trimmedLength > 0 && isLengthInvalid ? 'text-rose-700' : 'text-[#64748B]',
               )}
             >
               {trimmedLength}/{MAX_UNLOCK_REASON_LENGTH}
@@ -180,9 +179,9 @@ function UnlockDeviceDialogContent({
             rows={4}
             maxLength={550}
             className={cn(
-              ds.field,
+              eoUi.textareaField,
               'min-h-24 py-2',
-              error && 'border-[#d66474] focus:border-[#a43d4b]',
+              error && 'border-rose-400 focus:border-rose-600',
             )}
             placeholder="Ví dụ: Laptop cá nhân của thí sinh bị treo nguồn, Giám thị xác nhận chuyển sang máy dự phòng Lab 301."
             value={reason}

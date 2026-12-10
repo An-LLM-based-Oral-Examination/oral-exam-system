@@ -624,6 +624,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(2)
                         .HasColumnName("max_follow_up_questions");
 
+                    b.Property<int?>("MaxLivePracticePerDay")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_live_practice_per_day");
+
                     b.Property<int>("MaxMockExamsPerDay")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -691,6 +695,8 @@ namespace OralExamination.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_courses_input_mode", "exam_input_mode IN ('VoiceOnly', 'VoiceWithTranscriptEdit')");
 
                             t.HasCheckConstraint("ck_courses_max_follow_up", "max_follow_up_questions >= 1 AND max_follow_up_questions <= 5");
+
+                            t.HasCheckConstraint("ck_courses_max_live_practice_per_day", "max_live_practice_per_day IS NULL OR (max_live_practice_per_day >= 0 AND max_live_practice_per_day <= 20)");
 
                             t.HasCheckConstraint("ck_courses_mock_duration", "mock_exam_duration_minutes > 0");
 
@@ -1575,6 +1581,29 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("numeric(4,2)")
                         .HasColumnName("final_score");
 
+                    b.Property<int>("FollowUpCompensatedSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("follow_up_compensated_seconds");
+
+                    b.Property<Guid?>("FollowUpCorrelationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("follow_up_correlation_id");
+
+                    b.Property<DateTime?>("FollowUpGenerationCompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("follow_up_generation_completed_at");
+
+                    b.Property<DateTime?>("FollowUpGenerationStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("follow_up_generation_started_at");
+
+                    b.Property<string>("FollowUpGenerationStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("follow_up_generation_status");
+
                     b.Property<int>("FollowUpIndex")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -1692,7 +1721,11 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_exam_question_submissions_draft_version", "draft_version >= 0");
 
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_compensated_seconds", "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 15");
+
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_consistency", "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
+
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_generation_status", "follow_up_generation_status IS NULL OR follow_up_generation_status IN ('PROCESSING', 'GENERATED', 'SKIPPED_SYSTEM_ERROR', 'SKIPPED_NO_FOLLOWUP')");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_index", "follow_up_index >= 0 AND follow_up_index <= 5");
 
@@ -3753,6 +3786,36 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("last_activity_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<int?>("LiveDurationSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("live_duration_seconds");
+
+                    b.Property<int>("LiveOffTopicStrikes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("live_off_topic_strikes");
+
+                    b.Property<string>("LivePersona")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("live_persona");
+
+                    b.Property<bool>("LiveQuotaRefunded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("live_quota_refunded");
+
+                    b.Property<string>("LiveTerminationReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("live_termination_reason");
+
+                    b.Property<string>("LiveTranscriptJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("live_transcript_json");
+
                     b.Property<string>("PracticeMode")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -3812,9 +3875,22 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("StudentId", "Status", "StartedAt")
                         .HasDatabaseName("ix_practice_sessions_student_status");
 
+                    b.HasIndex("StudentId", "CourseId", "PracticeMode", "StartedAt")
+                        .HasDatabaseName("ix_practice_sessions_student_course_mode_started");
+
                     b.ToTable("practice_sessions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_practice_sessions_mode", "practice_mode IN ('per_question', 'full_session')");
+                            t.HasCheckConstraint("ck_practice_sessions_live_duration", "live_duration_seconds IS NULL OR live_duration_seconds >= 0");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_persona", "live_persona IS NULL OR live_persona IN ('se_tech_lead', 'se_client', 'ent_examiner')");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_strikes", "live_off_topic_strikes >= 0");
+
+                            t.HasCheckConstraint("ck_practice_sessions_live_termination", "live_termination_reason IS NULL OR live_termination_reason IN ('completed_by_student', 'time_limit_reached', 'idle_timeout', 'off_topic_terminated', 'prompt_injection_terminated', 'aborted', 'connection_lost')");
+
+                            t.HasCheckConstraint("ck_practice_sessions_mode", "practice_mode IN ('per_question', 'full_session', 'live_voice')");
 
                             t.HasCheckConstraint("ck_practice_sessions_score", "total_score IS NULL OR (total_score >= 0 AND total_score <= 10.00)");
 
@@ -3926,6 +4002,14 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("certificate_thumbprint");
 
+                    b.Property<string>("CheckInPhotoPolicy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("REQUIRED_WITH_PROCTOR_FALLBACK")
+                        .HasColumnName("check_in_photo_policy");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -4011,6 +4095,8 @@ namespace OralExamination.Infrastructure.Migrations
                     b.ToTable("real_exam_session_shifts", null, t =>
                         {
                             t.HasCheckConstraint("ck_shifts_certificate_hash_len", "certificate_hash IS NULL OR length(certificate_hash) = 64");
+
+                            t.HasCheckConstraint("ck_shifts_check_in_photo_policy", "check_in_photo_policy IN ('REQUIRED_WITH_PROCTOR_FALLBACK', 'REQUIRED_PHOTO_ONLY', 'DISABLED')");
 
                             t.HasCheckConstraint("ck_shifts_distinct_proctor_examiner", "proctor_user_id IS NULL OR examiner_user_id IS NULL OR proctor_user_id <> examiner_user_id");
 
@@ -4266,6 +4352,20 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("candidate_id");
 
+                    b.Property<DateTime?>("CheckInPhotoCapturedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("check_in_photo_captured_at");
+
+                    b.Property<string>("CheckInPhotoObjectKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("check_in_photo_object_key");
+
+                    b.Property<string>("CheckInPhotoSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("check_in_photo_sha256");
+
                     b.Property<DateTime>("CheckedInAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -4291,6 +4391,36 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(0)
                         .HasColumnName("device_unlock_count");
+
+                    b.Property<DateTime?>("DirectCheckInVerificationConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("direct_check_in_verification_confirmed_at");
+
+                    b.Property<Guid?>("DirectCheckInVerificationConfirmedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("direct_check_in_verification_confirmed_by");
+
+                    b.Property<string>("DirectCheckInVerificationNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("direct_check_in_verification_note");
+
+                    b.Property<string>("DirectCheckInVerificationReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("direct_check_in_verification_reason");
+
+                    b.Property<DateTime?>("DirectCheckInVerificationRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("direct_check_in_verification_requested_at");
+
+                    b.Property<string>("DirectCheckInVerificationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("NONE")
+                        .HasColumnName("direct_check_in_verification_status");
 
                     b.Property<string>("ExamCode")
                         .HasMaxLength(64)
@@ -4374,6 +4504,8 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("ix_student_exam_tickets_device_id")
                         .HasFilter("device_id IS NOT NULL");
 
+                    b.HasIndex("DirectCheckInVerificationConfirmedBy");
+
                     b.HasIndex("ExamCode")
                         .IsUnique()
                         .HasDatabaseName("uq_student_exam_tickets_exam_code")
@@ -4419,6 +4551,8 @@ namespace OralExamination.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_tickets_device_binding_consistency", "(device_id IS NULL AND device_session_token_hash IS NULL) OR (device_id IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_tickets_device_unlock_count", "device_unlock_count >= 0");
+
+                            t.HasCheckConstraint("ck_tickets_direct_check_in_verification_status", "direct_check_in_verification_status IN ('NONE', 'PENDING', 'CONFIRMED')");
 
                             t.HasCheckConstraint("ck_tickets_seat", "seat_number >= 1 AND seat_number <= 40");
 
@@ -4512,6 +4646,46 @@ namespace OralExamination.Infrastructure.Migrations
                             Key = "SessionInactivityTimeoutMinutes",
                             UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Value = "5"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000033"),
+                            Description = "Bật/tắt chế độ luyện tập phỏng vấn phản biện trực tiếp (Gemini Live) toàn hệ thống",
+                            Key = "Practice:LiveEnabled",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "true"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000034"),
+                            Description = "Số phiên luyện phỏng vấn Live tối đa mỗi ngày theo từng môn học (0-20)",
+                            Key = "Practice:LiveMaxSessionsPerCoursePerDay",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "3"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000035"),
+                            Description = "Thời lượng tối đa cho mỗi phiên luyện phỏng vấn Live (60-600 giây)",
+                            Key = "Practice:LiveMaxDurationSeconds",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "300"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000036"),
+                            Description = "Thời gian im lặng tối đa trước khi tự ngắt phiên phỏng vấn Live (15-120 giây)",
+                            Key = "Practice:LiveIdleTimeoutSeconds",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "45"
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000037"),
+                            Description = "Số lần cảnh báo lạc đề tối đa trước khi ngắt phiên phỏng vấn Live (1-5)",
+                            Key = "Practice:LiveMaxOffTopicStrikes",
+                            UpdatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Value = "2"
                         });
                 });
 
@@ -6032,6 +6206,11 @@ namespace OralExamination.Infrastructure.Migrations
 
             modelBuilder.Entity("OralExamination.Domain.Entities.StudentExamTicket", b =>
                 {
+                    b.HasOne("OralExamination.Domain.Entities.User", "DirectCheckInVerificationConfirmedByUser")
+                        .WithMany()
+                        .HasForeignKey("DirectCheckInVerificationConfirmedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("OralExamination.Domain.Entities.User", "LastDeviceUnlockedByUser")
                         .WithMany()
                         .HasForeignKey("LastDeviceUnlockedBy")
@@ -6064,6 +6243,8 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasConstraintName("fk_tickets_candidate_student");
 
                     b.Navigation("Candidate");
+
+                    b.Navigation("DirectCheckInVerificationConfirmedByUser");
 
                     b.Navigation("LastDeviceUnlockedByUser");
 

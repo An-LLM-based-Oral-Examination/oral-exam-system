@@ -33,7 +33,17 @@ public sealed class UpdateSystemConfigCommandHandler
         ["MaxPracticeFollowUpQuestions"] = "MaxPracticeFollowUpQuestions",
         ["SessionInactivityTimeoutMinutes"] = "SessionInactivityTimeoutMinutes",
         ["max_mock_exams_per_day"] = "max_mock_exams_per_day",
-        ["MaxMockExamsPerDay"] = "max_mock_exams_per_day"
+        ["MaxMockExamsPerDay"] = "max_mock_exams_per_day",
+        ["Practice:LiveEnabled"] = "Practice:LiveEnabled",
+        ["PracticeLiveEnabled"] = "Practice:LiveEnabled",
+        ["Practice:LiveMaxSessionsPerCoursePerDay"] = "Practice:LiveMaxSessionsPerCoursePerDay",
+        ["PracticeLiveMaxSessionsPerCoursePerDay"] = "Practice:LiveMaxSessionsPerCoursePerDay",
+        ["Practice:LiveMaxDurationSeconds"] = "Practice:LiveMaxDurationSeconds",
+        ["PracticeLiveMaxDurationSeconds"] = "Practice:LiveMaxDurationSeconds",
+        ["Practice:LiveIdleTimeoutSeconds"] = "Practice:LiveIdleTimeoutSeconds",
+        ["PracticeLiveIdleTimeoutSeconds"] = "Practice:LiveIdleTimeoutSeconds",
+        ["Practice:LiveMaxOffTopicStrikes"] = "Practice:LiveMaxOffTopicStrikes",
+        ["PracticeLiveMaxOffTopicStrikes"] = "Practice:LiveMaxOffTopicStrikes"
     };
 
     private readonly IApplicationDbContext _context;
@@ -78,6 +88,19 @@ public sealed class UpdateSystemConfigCommandHandler
         if (validationError is not null)
         {
             return Result<SystemConfigItemDto>.Failure($"VALIDATION: {validationError}");
+        }
+
+        if (key == "Practice:LiveEnabled" && bool.TryParse(value, out var parsedLiveEnabled))
+        {
+            value = parsedLiveEnabled ? "true" : "false";
+        }
+        else if ((key == "Practice:LiveMaxSessionsPerCoursePerDay" ||
+                  key == "Practice:LiveMaxDurationSeconds" ||
+                  key == "Practice:LiveIdleTimeoutSeconds" ||
+                  key == "Practice:LiveMaxOffTopicStrikes") &&
+                 int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLiveInt))
+        {
+            value = parsedLiveInt.ToString(CultureInfo.InvariantCulture);
         }
 
         if (key == "MinMixedPracticeQuestions" &&
@@ -218,6 +241,45 @@ public sealed class UpdateSystemConfigCommandHandler
                     maxPracticeQuestions < 1 || maxPracticeQuestions > 50)
                 {
                     return "MaxPracticeQuestionsPerSession bắt buộc là số nguyên trong khoảng từ 1 đến 50 câu.";
+                }
+                break;
+
+            case "Practice:LiveEnabled":
+                if (!bool.TryParse(value, out _))
+                {
+                    return "Practice:LiveEnabled bắt buộc là giá trị boolean hợp lệ ('true' hoặc 'false').";
+                }
+                break;
+
+            case "Practice:LiveMaxSessionsPerCoursePerDay":
+                if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveQuota) ||
+                    liveQuota < 0 || liveQuota > 20)
+                {
+                    return "Practice:LiveMaxSessionsPerCoursePerDay bắt buộc là số nguyên trong khoảng từ 0 đến 20 phiên/ngày/môn.";
+                }
+                break;
+
+            case "Practice:LiveMaxDurationSeconds":
+                if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveDuration) ||
+                    liveDuration < 60 || liveDuration > 600)
+                {
+                    return "Practice:LiveMaxDurationSeconds bắt buộc là số nguyên trong khoảng từ 60 đến 600 giây.";
+                }
+                break;
+
+            case "Practice:LiveIdleTimeoutSeconds":
+                if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveIdle) ||
+                    liveIdle < 15 || liveIdle > 120)
+                {
+                    return "Practice:LiveIdleTimeoutSeconds bắt buộc là số nguyên trong khoảng từ 15 đến 120 giây.";
+                }
+                break;
+
+            case "Practice:LiveMaxOffTopicStrikes":
+                if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var liveStrikes) ||
+                    liveStrikes < 1 || liveStrikes > 5)
+                {
+                    return "Practice:LiveMaxOffTopicStrikes bắt buộc là số nguyên trong khoảng từ 1 đến 5 lần cảnh báo.";
                 }
                 break;
         }

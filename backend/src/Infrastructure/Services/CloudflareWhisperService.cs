@@ -199,12 +199,11 @@ public class CloudflareWhisperService : ISpeechToTextService
     }
 
     /// <summary>
-    /// Tự động phát hiện ngôn ngữ: nếu vocabularyHint chứa mã môn tiếng Anh (vd: ENT001, ENT104) thì trả về "en";
-    /// ngược lại (kể cả SE và chế độ song ngữ "lang:en") mặc định trả về "vi".
+    /// Chọn tiếng Anh khi nhận gợi ý ngôn ngữ tường minh từ chương trình học.
     /// </summary>
     public static string DetectLanguage(string? vocabularyHint)
     {
-        if (SeTerminologyNormalizer.IsEnglishCourseHint(vocabularyHint))
+        if (SpeechCourseLanguage.IsEnglishHint(vocabularyHint))
         {
             return "en";
         }
@@ -285,9 +284,8 @@ public class CloudflareWhisperService : ISpeechToTextService
             }, cancellationToken);
         }
         catch (HttpRequestException ex) when (
-            ex.StatusCode is HttpStatusCode.BadRequest
-            or HttpStatusCode.NotFound
-            or HttpStatusCode.UnsupportedMediaType)
+            language != "en" &&
+            ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnsupportedMediaType)
         {
             _logger.LogWarning(
                 ex,

@@ -29,6 +29,17 @@ vi.mock('@/layouts/ExaminationOfficerLayout', async () => {
   }
 })
 
+vi.mock('@/layouts/AdminLayout', async () => {
+  const { Outlet } = await import('react-router-dom')
+  return {
+    AdminLayout: () => (
+      <div data-testid="admin-layout">
+        <Outlet />
+      </div>
+    ),
+  }
+})
+
 function createAuthForRole(role: User['role'], loginMethod: User['loginMethod'] = 'password'): AuthContextType {
   const user: User = {
     id: `user-${String(role).toLowerCase()}`,
@@ -57,7 +68,7 @@ function createAuthForRole(role: User['role'], loginMethod: User['loginMethod'] 
 }
 
 describe('All-roles profile & password access', () => {
-  it.each(['Student', 'Instructor', 'DepartmentHead', 'ExaminationOfficer', 'Proctor', 'Admin'] as const)(
+  it.each(['Student', 'Instructor', 'DepartmentHead', 'ExaminationOfficer', 'Admin'] as const)(
     'shows the "Hồ sơ & Đổi mật khẩu" Navbar link for %s',
     (role) => {
       render(
@@ -74,12 +85,25 @@ describe('All-roles profile & password access', () => {
     },
   )
 
+  it('shows the Proctor identity without a profile link in the Navbar', () => {
+    render(
+      <AuthContext.Provider value={createAuthForRole('Proctor')}>
+        <MemoryRouter initialEntries={['/proctor']}>
+          <Navbar />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    )
+
+    expect(screen.getByText('Nguyễn Văn Giảng Viên')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Hồ sơ & Đổi mật khẩu' })).not.toBeInTheDocument()
+  })
+
   it.each([
     ['Instructor', 'app-layout'],
     ['DepartmentHead', 'app-layout'],
     ['ExaminationOfficer', 'eo-layout'],
     ['Proctor', 'app-layout'],
-    ['Admin', 'app-layout'],
+    ['Admin', 'admin-layout'],
   ] as const)(
     'allows %s to access /profile in %s without student-only sections',
     (role, expectedLayoutTestId) => {

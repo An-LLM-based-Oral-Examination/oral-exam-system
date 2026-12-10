@@ -440,8 +440,8 @@ export function questionErrors(
     if (!trimmedCriterionName) errors[`criterion-${i}-name`] = 'Nhập tên tiêu chí.'
     else if (trimmedCriterionName.length > MAX_RUBRIC_NAME_LENGTH)
       errors[`criterion-${i}-name`] = 'Tên tiêu chí tối đa 200 ký tự.'
-    if (!Number.isFinite(c.maxScore) || c.maxScore < 0.1 || c.maxScore > 10)
-      errors[`criterion-${i}-score`] = 'Điểm phải từ 0.1 đến 10.'
+    if (!Number.isFinite(c.maxScore) || c.maxScore < 0.01 || c.maxScore > 10)
+      errors[`criterion-${i}-score`] = 'Điểm phải từ 0.01 đến 10.'
     else if (!hasValidScorePrecision(c.maxScore))
       errors[`criterion-${i}-score`] = 'Điểm chỉ hỗ trợ tối đa 2 chữ số thập phân.'
   })
@@ -875,6 +875,11 @@ export function placementPlan(
   options?: { emptyOnly?: boolean },
 ) {
   const emptyOnly = options?.emptyOnly ?? false
+  const aiIneligibleArchetypes = new Set([
+    'ORAL_REPRODUCTION',
+    'ORAL_CLOZE_READ_ALOUD',
+    'AI_ROLEPLAY',
+  ])
   const getCandidates = (
     item: { difficulty: QuestionDifficulty; question: PaperQuestionDraft },
     requireClo: boolean,
@@ -886,6 +891,7 @@ export function placementPlan(
     const matchingIndices = slots
       .map((slot, index) =>
         (!emptyOnly || !touched(slot.question)) &&
+        (!isAiDraft || !slot.archetypeCode || !aiIneligibleArchetypes.has(slot.archetypeCode)) &&
         slotMatchesQuestion(
           slot,
           item.difficulty,

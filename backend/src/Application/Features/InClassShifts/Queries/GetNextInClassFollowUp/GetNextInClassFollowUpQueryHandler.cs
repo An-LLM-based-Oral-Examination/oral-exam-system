@@ -95,9 +95,14 @@ public sealed class GetNextInClassFollowUpQueryHandler(
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
         }
 
-        if (IsAutoGradedWithoutFollowUp(participant, submission))
+        var autoGradedWithoutFollowUp = await TryResolveAutoGradedWithoutFollowUpAsync(
+            participant,
+            submission,
+            shift.MaxFollowUpQuestions,
+            cancellationToken);
+        if (autoGradedWithoutFollowUp is not null)
         {
-            return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(submission, shift.MaxFollowUpQuestions));
+            return autoGradedWithoutFollowUp;
         }
 
         if (participant.FinishedAt.HasValue ||
@@ -371,11 +376,14 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
                     }
 
-                    if (IsAutoGradedWithoutFollowUp(latestParticipant, latestSubmission))
+                    var lockedAutoGradedWithoutFollowUp = await TryResolveAutoGradedWithoutFollowUpAsync(
+                        latestParticipant,
+                        latestSubmission,
+                        latestSubmission.Shift.MaxFollowUpQuestions,
+                        ct);
+                    if (lockedAutoGradedWithoutFollowUp is not null)
                     {
-                        return Result<InClassNextFollowUpResponse>.Success(BuildNoFollowUpResponse(
-                            latestSubmission,
-                            latestSubmission.Shift.MaxFollowUpQuestions));
+                        return lockedAutoGradedWithoutFollowUp;
                     }
 
                     if (latestParticipant.FinishedAt.HasValue ||
@@ -435,6 +443,57 @@ public sealed class GetNextInClassFollowUpQueryHandler(
         string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) &&
         string.IsNullOrWhiteSpace(submission.FollowUpPrompt) &&
         IsGradedStatus(submission.Status);
+
+    /// <summary>
+    /// Tránh 409 CONFLICT khi participant vừa được worker nâng GRADED (không câu phụ) nhưng snapshot
+    /// submission vẫn còn SUBMITTED do TOCTOU giữa hai lần đọc AsNoTracking.
+    /// </summary>
+    private async Task<Result<InClassNextFollowUpResponse>?> TryResolveAutoGradedWithoutFollowUpAsync(
+        InClassShiftParticipant participant,
+        InClassExamSubmission submission,
+        int maxFollowUpQuestions,
+        CancellationToken cancellationToken)
+    {
+        if (IsAutoGradedWithoutFollowUp(participant, submission))
+        {
+            return Result<InClassNextFollowUpResponse>.Success(
+                BuildNoFollowUpResponse(submission, maxFollowUpQuestions));
+        }
+
+        if (participant.FinishedAt.HasValue ||
+            !string.Equals(participant.Status, "GRADED", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrWhiteSpace(submission.FollowUpPrompt))
+        {
+            return null;
+        }
+
+        if (gradingCompletionTracker is not null)
+        {
+            await gradingCompletionTracker.WaitForSettledAsync(
+                submission.Id,
+                WorkerGradingWaitBudget,
+                cancellationToken);
+        }
+
+        var freshSnapshot = await context.InClassExamSubmissions
+            .AsNoTracking()
+            .Where(s => s.Id == submission.Id)
+            .Select(s => new { s.Status, s.FollowUpPrompt })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (freshSnapshot is null)
+        {
+            return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
+        }
+
+        if (string.IsNullOrWhiteSpace(freshSnapshot.FollowUpPrompt) && IsGradedStatus(freshSnapshot.Status))
+        {
+            return Result<InClassNextFollowUpResponse>.Success(
+                BuildNoFollowUpResponse(submission, maxFollowUpQuestions));
+        }
+
+        return null;
+    }
 
     private static bool IsGradedStatus(string? status) =>
         string.Equals(status, "AI_GRADED", StringComparison.OrdinalIgnoreCase) ||

@@ -49,6 +49,7 @@ public sealed class GetCoursesQueryHandler : IRequestHandler<GetCoursesQuery, Re
                 TranscriptBufferSeconds = c.TranscriptBufferSeconds,
                 MaxFollowUpQuestions = c.MaxFollowUpQuestions,
                 MaxMockExamsPerDay = c.MaxMockExamsPerDay,
+                MaxLivePracticePerDay = c.MaxLivePracticePerDay,
                 MockExamDurationMinutes = c.MockExamDurationMinutes,
                 MockExamTotalQuestions = c.MockExamTotalQuestions,
                 MockExamBloomDistribution = c.MockExamBloomDistribution,

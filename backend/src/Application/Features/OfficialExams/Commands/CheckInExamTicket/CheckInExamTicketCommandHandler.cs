@@ -15,6 +15,9 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.CheckInExa
 
 public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExamTicketCommand, Result<ExamTicketResponse>>
 {
+    private const string CheckInPhotoRequiredError =
+        "CONFLICT: CHECK_IN_PHOTO_REQUIRED — Bạn phải chụp ảnh xác thực khuôn mặt trước khi bắt đầu làm bài thi.";
+
     private readonly IApplicationDbContext _context;
     private readonly IValidator<CheckInExamTicketCommand> _validator;
     private readonly IStorageService? _storageService;
@@ -150,6 +153,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                             }
 
+                            if (IsMissingRequiredCheckInPhotoBeforeStart(ticket))
+                            {
+                                return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
+                            }
+
                             if (!ticket.SessionSetId.HasValue)
                             {
                                 var resolvedSet = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
@@ -193,12 +201,26 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                             await SaveTicketWithExamCodeAsync(ticket, ct);
 
-                            var resumedSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
-                                ticket, nowUtc, ct);
+                            // Reconnect chỉ được đồng bộ lại clock khi sinh viên đã bấm Bắt đầu.
+                            // Vé vừa được Giám thị điểm danh có Status=IN_PROGRESS nhưng ExamStartedAt=null,
+                            // vì vậy nhánh này không được vô tình khởi chạy thời gian thi.
+                            var resumedSync = ticket.ExamStartedAt.HasValue
+                                ? await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
+                                    _context,
+                                    ticket,
+                                    ticket.Shift,
+                                    nowUtc,
+                                    ct)
+                                : EmptyClockOutcome();
                             shouldExposeMedia = CanExposeMediaForShift(ticket, resumedSync);
                             var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                             return Result<ExamTicketResponse>.Success(
-                                EnrichClockResponse(resumed, rawSessionToken, resumedSync, nowUtc));
+                                EnrichClockResponse(ticket, resumed, rawSessionToken, resumedSync, nowUtc));
+                        }
+
+                        if (IsMissingRequiredCheckInPhotoBeforeStart(ticket))
+                        {
+                            return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
                         }
 
                         var deviceTaken = await _context.StudentExamTickets
@@ -258,17 +280,29 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                         await SaveTicketWithExamCodeAsync(ticket, ct);
 
-                        var reboundSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
-                            ticket, nowUtc, ct);
+                        var reboundSync = ticket.ExamStartedAt.HasValue
+                            ? await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
+                                _context,
+                                ticket,
+                                ticket.Shift,
+                                nowUtc,
+                                ct)
+                            : EmptyClockOutcome();
                         shouldExposeMedia = CanExposeMediaForShift(ticket, reboundSync);
                         var rebound = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                         return Result<ExamTicketResponse>.Success(
-                            EnrichClockResponse(rebound, rawSessionToken, reboundSync, nowUtc));
+                            EnrichClockResponse(ticket, rebound, rawSessionToken, reboundSync, nowUtc));
                     }
 
                     if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotScheduled);
+                    }
+
+                    if (RequiresCheckInPhoto(ticket)
+                        && !HasAcceptedCheckInIdentity(ticket))
+                    {
+                        return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
                     }
 
                     if (!string.IsNullOrWhiteSpace(ticket.DeviceId)
@@ -332,17 +366,16 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         ticket.IpAddress = normalizedRemoteIp;
                     }
 
-                    ticket.Status = ExamTicketStatus.InProgress;
-                    ticket.CheckedInAt = nowUtc;
                     await SaveTicketWithExamCodeAsync(ticket, ct);
 
-                    var initialSync = await SyncSectionsIfShiftPublishedAndInProgressAsync(
-                        ticket, nowUtc, ct);
+                    // Pre-check chỉ gắn thiết bị và cấp phiên Kiosk. Vé vẫn SCHEDULED cho tới khi
+                    // Giám thị xác nhận điểm danh; đồng hồ chỉ khởi chạy khi sinh viên bấm Bắt đầu.
+                    var initialSync = EmptyClockOutcome();
                     shouldExposeMedia = CanExposeMediaForShift(ticket, initialSync);
 
                     var response = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                     return Result<ExamTicketResponse>.Success(
-                        EnrichClockResponse(response, rawSessionToken, initialSync, nowUtc));
+                        EnrichClockResponse(ticket, response, rawSessionToken, initialSync, nowUtc));
                 },
                 cancellationToken);
         }
@@ -371,6 +404,20 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
         return outcome;
     }
+
+    private bool IsMissingRequiredCheckInPhotoBeforeStart(StudentExamTicket ticket) =>
+        RequiresCheckInPhoto(ticket)
+        && !ticket.ExamStartedAt.HasValue
+        && !HasAcceptedCheckInIdentity(ticket);
+
+    private bool RequiresCheckInPhoto(StudentExamTicket ticket) =>
+        !string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal)
+        || (_kioskSecurityOptions.RequireCheckInPhoto && string.IsNullOrWhiteSpace(ticket.Shift.CheckInPhotoPolicy));
+
+    private static bool HasAcceptedCheckInIdentity(StudentExamTicket ticket) =>
+        !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey)
+        || (string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal)
+            && string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Confirmed, StringComparison.Ordinal));
 
     private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync) =>
         ticket.Shift.IsExamPublished
@@ -412,7 +459,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(_context, allocations, cancellationToken);
     }
 
-    private static ExamTicketResponse EnrichClockResponse(
+    private ExamTicketResponse EnrichClockResponse(
+        StudentExamTicket ticket,
         ExamTicketResponse baseResponse,
         string rawSessionToken,
         TicketSectionClockOutcome sync,
@@ -432,24 +480,17 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             ActiveSlotDeadlineUtc = activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds = activeSlotRemaining,
             SlotStates = TicketSlotClockHelper.ToDtos(slotStates, sync.States, nowUtc),
-            MediaPreCache = []
+            MediaPreCache = [],
+            RequireCheckInPhoto = RequiresCheckInPhoto(ticket),
+            CheckInPhotoPolicy = ticket.Shift.CheckInPhotoPolicy,
+            DirectCheckInVerificationStatus = ticket.DirectCheckInVerificationStatus,
+            DirectCheckInVerificationRequestedAtUtc = ticket.DirectCheckInVerificationRequestedAt,
+            DirectCheckInVerificationConfirmedAtUtc = ticket.DirectCheckInVerificationConfirmedAt
         };
     }
 
-    private async Task<TicketSectionClockOutcome> SyncSectionsIfShiftPublishedAndInProgressAsync(
-        StudentExamTicket ticket,
-        DateTime nowUtc,
-        CancellationToken ct)
-    {
-        if (ticket.Shift.IsExamPublished
-            && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
-        {
-            return await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
-                _context, ticket, ticket.Shift, nowUtc, ct);
-        }
-
-        return new TicketSectionClockOutcome([], null, AutoSubmittedOnTimeout: false, [], null);
-    }
+    private static TicketSectionClockOutcome EmptyClockOutcome() =>
+        new([], null, AutoSubmittedOnTimeout: false, [], null);
 
     private static bool IsShiftExamSetUniqueViolation(DbUpdateException ex)
     {

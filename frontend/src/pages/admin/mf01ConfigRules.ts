@@ -2,6 +2,7 @@ import type { SystemConfigItem } from '@/services/admin.service'
 
 export interface MF01ConfigRule {
   label: string
+  valueType?: 'integer' | 'boolean'
   min: number
   max: number
   defaultValue: string
@@ -33,7 +34,7 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     description: 'Số câu hỏi tối thiểu trong phiên luyện tập hỗn hợp (3 đến 50 câu, không vượt quá số tối đa).',
     validate: (val, allConfigs) => {
       if (!Number.isInteger(val) || val < 3 || val > 50) {
-        return 'Giá trị [MinMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.'
+        return 'Giá trị phải nằm trong khoảng từ 3 đến 50.'
       }
       const maxCfg = allConfigs.find(c => c.key === 'MaxMixedPracticeQuestions')
       if (maxCfg) {
@@ -53,7 +54,7 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     description: 'Số câu hỏi tối đa trong phiên luyện tập hỗn hợp (3 đến 50 câu, không nhỏ hơn số tối thiểu).',
     validate: (val, allConfigs) => {
       if (!Number.isInteger(val) || val < 3 || val > 50) {
-        return 'Giá trị [MaxMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.'
+        return 'Giá trị phải nằm trong khoảng từ 3 đến 50.'
       }
       const minCfg = allConfigs.find(c => c.key === 'MinMixedPracticeQuestions')
       if (minCfg) {
@@ -79,4 +80,52 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     defaultValue: '5',
     description: 'Thời gian không tương tác trước khi tự động đóng phiên (1 đến 60 phút, mặc định 5 phút).',
   },
+}
+
+export const LIVE_PRACTICE_CONFIG_RULES: Record<string, MF01ConfigRule> = {
+  'Practice:LiveEnabled': {
+    label: 'Bật chế độ phỏng vấn trực tiếp (AI Live)',
+    valueType: 'boolean',
+    min: 0,
+    max: 1,
+    defaultValue: 'true',
+    description: 'Công tắc bật/tắt toàn cục chế độ phỏng vấn giọng nói trực tiếp theo thời gian thực (true hoặc false).',
+  },
+  'Practice:LiveMaxSessionsPerCoursePerDay': {
+    label: 'Hạn ngạch phỏng vấn trực tiếp / môn / ngày',
+    valueType: 'integer',
+    min: 0,
+    max: 20,
+    defaultValue: '3',
+    description: 'Số phiên phỏng vấn trực tiếp mặc định mỗi ngày cho từng môn học theo GMT+7 (0 đến 20, mặc định 3).',
+  },
+  'Practice:LiveMaxDurationSeconds': {
+    label: 'Thời lượng tối đa mỗi phiên phỏng vấn (giây)',
+    valueType: 'integer',
+    min: 60,
+    max: 600,
+    defaultValue: '300',
+    description: 'Thời lượng tối đa của một phiên phỏng vấn trực tiếp tính bằng giây (60 đến 600 giây, mặc định 300 giây).',
+  },
+  'Practice:LiveIdleTimeoutSeconds': {
+    label: 'Thời gian im lặng tự đóng phiên phỏng vấn (giây)',
+    valueType: 'integer',
+    min: 15,
+    max: 120,
+    defaultValue: '45',
+    description: 'Số giây sinh viên im lặng liên tiếp trước khi hệ thống tự đóng phiên (15 đến 120 giây, mặc định 45 giây).',
+  },
+  'Practice:LiveMaxOffTopicStrikes': {
+    label: 'Số lần cảnh báo lạc đề tối đa',
+    valueType: 'integer',
+    min: 1,
+    max: 5,
+    defaultValue: '2',
+    description: 'Số lần nhắc lạc đề tối đa trước khi tự động đóng phiên phỏng vấn và chấm điểm (1 đến 5 lần, mặc định 2).',
+  },
+}
+
+export const ALL_PRACTICE_CONFIG_RULES: Record<string, MF01ConfigRule> = {
+  ...MF01_CONFIG_RULES,
+  ...LIVE_PRACTICE_CONFIG_RULES,
 }

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
+import { CompactPagination } from '@/components/common/CompactPagination'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { useAuth } from '@/hooks/useAuth'
@@ -139,7 +140,12 @@ function formatPracticeDate(value: string) {
   }).format(new Date(value))
 }
 
+function isCompletedWithoutAnswers(item: PracticeHistoryItem) {
+  return item.status === 'completed' && item.answeredQuestions === 0 && item.averageScore === null
+}
+
 function getPracticeModeLabel(mode: PracticeHistoryItem['practiceMode']) {
+  if (mode === 'live_voice') return 'Phỏng vấn trực tiếp'
   return mode === 'per_question' ? 'Luyện từng câu' : 'Luyện trọn gói'
 }
 
@@ -147,10 +153,11 @@ export function PracticePage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { user } = useAuth()
+  const userId = user?.id ?? ''
   const [courses, setCourses] = useState<CourseDto[]>([])
   const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryItem[]>([])
   const [selectedCourseId, setSelectedCourseId] = useState('')
-  const [feedbackMode, setFeedbackMode] = useState<PracticeMode>('PER_QUESTION')
+  const [feedbackMode, setFeedbackMode] = useState<Exclude<PracticeMode, 'LIVE_VOICE'>>('PER_QUESTION')
   const [selectedDifficulties, setSelectedDifficulties] = useState<PracticeDifficulty[]>(['medium'])
   const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
@@ -193,12 +200,18 @@ export function PracticePage() {
   const [voicePreviewMessage, setVoicePreviewMessage] = useState('')
   const speechRequestRef = useRef(0)
   const [showAllHistoryModal, setShowAllHistoryModal] = useState(false)
+  const [historyPage, setHistoryPage] = useState(1)
   const [selectedScorecardId, setSelectedScorecardId] = useState<string | null>(null)
   const [scorecardMap, setScorecardMap] = useState<Record<string, PracticeSessionDetail>>({})
   const [isLoadingScorecard, setIsLoadingScorecard] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(true)
   const [isStarting, setIsStarting] = useState(false)
   const recentPracticeHistory = practiceHistory.slice(0, 6)
+  const historyPageSize = 5
+  const historyPageCount = Math.max(1, Math.ceil(practiceHistory.length / historyPageSize))
+  const currentHistoryPage = Math.min(historyPage, historyPageCount)
+  const historyStart = (currentHistoryPage - 1) * historyPageSize
+  const visiblePracticeHistory = practiceHistory.slice(historyStart, historyStart + historyPageSize)
   const completedRecentSessions = recentPracticeHistory.filter((item) => item.status === 'completed')
   const scoredRecentSessions = completedRecentSessions.filter((item) => item.averageScore !== null)
   const recentAverageScore = scoredRecentSessions.length > 0
@@ -230,8 +243,20 @@ export function PracticePage() {
     [scorecardMap],
   )
 
+  useEffect(() => {
+    const id = searchParams.get('scorecard')
+    if (!id) return
+    const params = new URLSearchParams(searchParams)
+    params.delete('scorecard')
+    const timer = window.setTimeout(() => {
+      navigate({ search: params.toString() }, { replace: true })
+      void openPracticeScorecard(id)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [navigate, openPracticeScorecard, searchParams])
+
   const loadPracticeData = useCallback(async () => {
-    if (!user) return
+    if (!userId) return
     const epoch = ++loadEpochRef.current
     setIsLoadingData(true)
     setLoadError('')
@@ -239,7 +264,7 @@ export function PracticePage() {
     try {
       const [coursesResult, historyResult] = await Promise.allSettled([
         courseService.getEnrolledCourses(),
-        practiceService.getStudentHistory(user.id),
+        practiceService.getStudentHistory(userId),
       ])
       if (loadEpochRef.current !== epoch) return
       if (coursesResult.status === 'rejected') throw coursesResult.reason
@@ -274,11 +299,10 @@ export function PracticePage() {
       if (loadEpochRef.current !== epoch) return
       const message = userMessage(error, 'Không tải được dữ liệu luyện tập. Vui lòng thử lại.')
       setLoadError(message)
-      toast.error(message)
     } finally {
       if (loadEpochRef.current === epoch) setIsLoadingData(false)
     }
-  }, [searchParams, user])
+  }, [searchParams, userId])
 
   useEffect(() => {
     const loadTimer = window.setTimeout(() => void loadPracticeData(), 0)
@@ -346,7 +370,7 @@ export function PracticePage() {
   }, [questionCount])
 
   useEffect(() => {
-    if (!user) return
+    if (!userId) return
     const loadConfigFn = practiceService.getRuntimeConfig
     if (typeof loadConfigFn !== 'function') return
 
@@ -379,7 +403,7 @@ export function PracticePage() {
     return () => {
       cancelled = true
     }
-  }, [user, selectedCourseId])
+  }, [userId, selectedCourseId])
 
   const updateFullSessionQuestionCount = (nextValue: number) => {
     if (!Number.isFinite(nextValue)) return
@@ -388,7 +412,7 @@ export function PracticePage() {
     setQuestionCountInput(String(clamped))
   }
 
-  const selectFeedbackMode = (mode: PracticeMode) => {
+  const selectFeedbackMode = (mode: Exclude<PracticeMode, 'LIVE_VOICE'>) => {
     setFeedbackMode(mode)
     if (mode === 'FULL_SESSION') {
       const clamped = Math.min(maxMixedQuestions, Math.max(minMixedQuestions, questionCountRef.current))
@@ -527,7 +551,7 @@ export function PracticePage() {
             </button>
           </div>
 
-          <div className={cn(ds.sectionBody, 'space-y-4')}>
+          <div className={cn(ds.sectionBody, 'space-y-4 pt-2')}>
             {isLoadingData ? (
               <LoadingState label="Đang tải môn học…" className="min-h-10" />
             ) : loadError ? (
@@ -890,33 +914,34 @@ export function PracticePage() {
                 <p className={ds.sectionHint}>{practiceHistory.length > 4 ? `4 phiên gần nhất trong ${practiceHistory.length} lượt` : 'Các phiên luyện tập gần nhất'}</p>
               </div>
             </div>
-            <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4', !isLoadingData && practiceHistory.length > 0 && 'gap-2.5 pt-2 pb-3 sm:pt-2 sm:pb-3')}>
+            <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4 pt-2', !isLoadingData && practiceHistory.length > 0 && 'gap-2.5 pb-3 sm:pb-3')}>
               {isLoadingData ? (
                 <LoadingState label="Đang tải lịch sử…" className="flex-1" />
               ) : practiceHistory.length === 0 ? (
                 <EmptyState className="flex-1 justify-center" icon={History} title="Chưa có phiên luyện tập nào" description="Lịch sử và điểm sẽ hiện sau khi luyện tập." />
               ) : (
-                <ul className="grid min-h-0 flex-1 grid-rows-4 overflow-y-auto overscroll-contain">
+                <ul className="grid min-h-0 flex-1 grid-rows-[repeat(4,minmax(min-content,1fr))] overflow-y-auto overscroll-contain">
                   {recentPracticeHistory.slice(0, 4).map((item) => (
-                    <li key={item.sessionId} className="relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-b-lg border-b border-[#b7cce1] px-3 py-2 transition-shadow hover:z-10 hover:shadow-[0_5px_5px_-5px_rgba(15,40,84,0.35)] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                    <li key={item.sessionId} className="relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-[#9EB7D2] px-3 py-2 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                       <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]"><Mic2 className="size-5" aria-hidden="true" /></span>
                       <div className="min-w-0">
-                        <h3 className="break-words text-sm leading-snug font-bold text-[#0F2854]">{item.courseName}</h3>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
-                          <span className={cn('rounded-full border px-2 py-0.5 font-bold',
+                        <h3 title={item.courseName} className="truncate text-sm leading-snug font-bold text-[#0F2854]">{item.courseName}</h3>
+                        <div className="mt-1.5 flex min-w-0 items-center gap-x-2 text-xs text-[#1E3A5F]">
+                          <span className={cn('shrink-0 rounded-full border px-2 py-0.5 font-bold whitespace-nowrap',
                             item.averageScore !== null ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
                               : item.status === 'abandoned' ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
                                 : item.status === 'timed_out' ? 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]'
                                   : item.status === 'in_progress' ? 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]'
-                                    : 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]')}>
-                            {item.averageScore !== null ? `${item.averageScore.toFixed(2)}/10` : item.status === 'in_progress' ? 'Đang làm' : item.status === 'abandoned' ? 'Đã bỏ' : item.status === 'timed_out' ? 'Hết giờ' : 'Đang chấm'}
+                                    : isCompletedWithoutAnswers(item) ? 'border-[#CBD8E6] bg-[#EFF4F9] text-[#1E3A5F]'
+                                      : 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]')}>
+                            {item.averageScore !== null ? `${item.averageScore.toFixed(2)}/10` : item.status === 'in_progress' ? 'Đang làm' : item.status === 'abandoned' ? 'Đã bỏ' : item.status === 'timed_out' ? 'Hết giờ' : isCompletedWithoutAnswers(item) ? 'Không trả lời' : 'Đang chấm'}
                           </span>
-                          <time dateTime={item.startedAt}>{formatPracticeDate(item.startedAt)}</time>
-                          <span>{item.answeredQuestions}/{item.totalQuestions} câu</span>
+                          <time className="min-w-0 truncate" title={formatPracticeDate(item.startedAt)} dateTime={item.startedAt}>{formatPracticeDate(item.startedAt)}</time>
+                          <span className="shrink-0 whitespace-nowrap">{item.answeredQuestions}/{item.totalQuestions} câu</span>
                         </div>
                       </div>
                       <div className="col-start-2 min-w-0 sm:col-start-3">
-                        {item.status === 'in_progress' ? (
+                        {item.status === 'in_progress' && item.practiceMode !== 'live_voice' ? (
                           <Link to={`/practice/session?session=${encodeURIComponent(item.sessionId)}`} className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-lg px-3 text-xs')}>
                             <ArrowRight className="size-3" /> Tiếp tục
                           </Link>
@@ -932,7 +957,10 @@ export function PracticePage() {
               )}
               {!isLoadingData && practiceHistory.length > 0 && (
                 <div className="flex h-7 shrink-0 items-center justify-end text-xs">
-                  <button type="button" onClick={() => setShowAllHistoryModal(true)} className="ml-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] hover:text-[#0F2854] hover:underline focus-visible:outline-2 focus-visible:outline-[#1C4D8D]">
+                  <button type="button" onClick={() => {
+                    setHistoryPage(1)
+                    setShowAllHistoryModal(true)
+                  }} className="ml-auto inline-flex items-center gap-1 rounded-md px-1 py-0.5 font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] hover:text-[#0F2854] hover:underline focus-visible:outline-2 focus-visible:outline-[#1C4D8D]">
                     Xem tất cả <ArrowRight className="size-3.5" aria-hidden="true" />
                   </button>
                 </div>
@@ -955,30 +983,22 @@ export function PracticePage() {
           size="xl"
           align="center"
           maxHeight="max-h-[min(88vh,720px)]"
-          footer={(
-            <DialogFooter className="bg-white sm:items-center sm:justify-between">
-              <Link
-                to="/results?type=practice"
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#1C4D8D] hover:underline"
-              >
-                Mở trang Lịch sử & Kết quả đầy đủ
-                <ArrowRight className="size-3.5" />
-              </Link>
-              <button
-                type="button"
-                onClick={() => setShowAllHistoryModal(false)}
-                className={ds.primaryButton}
-              >
-                Đóng
-              </button>
+          footer={practiceHistory.length > 0 ? (
+            <DialogFooter className="justify-center bg-white sm:justify-center">
+              <CompactPagination
+                label="Phân trang lịch sử luyện tập"
+                page={currentHistoryPage}
+                pageCount={historyPageCount}
+                onPageChange={setHistoryPage}
+              />
             </DialogFooter>
-          )}
+          ) : undefined}
         >
-          <div className="divide-y divide-[#CBD8E6] px-3.5">
-            {practiceHistory.map((item) => (
+          <div className="divide-y divide-[#9EB7D2] px-5">
+            {visiblePracticeHistory.map((item) => (
               <article
                 key={item.sessionId}
-                className="flex min-w-0 flex-col justify-between gap-3 bg-white py-4 sm:flex-row sm:items-center"
+                className="relative flex min-w-0 flex-col justify-between gap-3 bg-white py-4 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:flex-row sm:items-center"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1003,7 +1023,7 @@ export function PracticePage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className={item.averageScore === null ? ds.infoChip : ds.successChip}>
+                  <span className={isCompletedWithoutAnswers(item) ? ds.mutedChip : item.averageScore === null ? ds.infoChip : ds.successChip}>
                     {item.averageScore !== null
                       ? `${item.averageScore.toFixed(1)}/10`
                       : item.status === 'abandoned'
@@ -1012,9 +1032,9 @@ export function PracticePage() {
                           ? 'Hết giờ'
                           : item.status === 'in_progress'
                             ? 'Đang làm'
-                            : 'Đang chấm'}
+                            : isCompletedWithoutAnswers(item) ? 'Không trả lời' : 'Đang chấm'}
                   </span>
-                  {item.status === 'in_progress' && (
+                  {item.status === 'in_progress' && item.practiceMode !== 'live_voice' && (
                     <Link
                       to={`/practice/session?session=${encodeURIComponent(item.sessionId)}`}
                       onClick={() => setShowAllHistoryModal(false)}
@@ -1052,17 +1072,6 @@ export function PracticePage() {
           size="2xl"
           align="center"
           maxHeight="max-h-[min(90vh,820px)]"
-          footer={(
-            <DialogFooter className="bg-white">
-              <button
-                type="button"
-                onClick={() => setSelectedScorecardId(null)}
-                className={ds.primaryButton}
-              >
-                Đóng
-              </button>
-            </DialogFooter>
-          )}
         >
           {isLoadingScorecard ? (
             <LoadingState label="Đang tải chi tiết phiên luyện tập…" />

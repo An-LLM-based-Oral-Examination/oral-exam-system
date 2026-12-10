@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AppealManagementPage } from './AppealManagementPage'
 import { DeadLetterQueuePage } from './DeadLetterQueuePage'
 import { ProctorAttendancePage } from '../proctor/ProctorAttendancePage'
-import { MemoryRouter } from 'react-router-dom'
+import { BrowserRouter, MemoryRouter } from 'react-router-dom'
+import { AppLayout } from '@/components/layout/AppLayout'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { ExaminationOfficerLayout } from '@/layouts/ExaminationOfficerLayout'
 import { AuditEvidencePage } from './AuditEvidencePage'
@@ -161,17 +162,18 @@ describe('Task 09 proctor actions', () => {
   it.each(['Admin', 'Instructor', 'DepartmentHead', 'Student'])('%s cannot load attendance', async (role) => {
     mocks.role = role
     window.history.replaceState({}, '', '/?shiftId=shift-1')
-    render(<ProctorAttendancePage />)
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
     expect(screen.getByRole('alert')).toBeTruthy()
     expect(mocks.attendance).not.toHaveBeenCalled()
   })
   it.each([['Proctor', true], ['ExaminationOfficer', false]])('%s has only its authorized controls', async (role, attendance) => {
     mocks.role = role
     window.history.replaceState({}, '', '/?shiftId=shift-1')
-    render(<ProctorAttendancePage />)
+    render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
     fireEvent.click(await screen.findByRole('button', { name: /#01/ }))
-    expect(Boolean(screen.queryByRole('button', { name: 'Điểm danh có mặt' }))).toBe(attendance)
-    expect(Boolean(screen.queryByRole('button', { name: 'Báo cáo vi phạm' }))).toBe(attendance)
+    // Seat mock is not checked in → Proctor sees Có mặt, never Báo cáo yet.
+    expect(Boolean(screen.queryByRole('button', { name: /Có mặt/i }))).toBe(attendance)
+    expect(screen.queryByRole('button', { name: 'Báo cáo vi phạm' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Đình chỉ vé' })).toBeNull()
   })
 })
@@ -415,7 +417,6 @@ describe('Task 09 sidebar portal boundaries', () => {
     ['Instructor', 'Hậu kiểm thi thật', 'Chấm phúc khảo', ['Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
     ['DepartmentHead', 'Quản lý câu hỏi', 'Chuẩn bị đề thi', ['Quản lý phúc khảo']],
     ['Admin', 'Bài chấm cần xử lý', null, ['Quản lý phúc khảo']],
-    ['Proctor', 'Điểm danh', null, ['Lỗi chấm ca lớp']],
   ] as Array<[string, string, string | null, string[]]>)('%s sees only its permitted portals in the shared sidebar', (role, primaryLink, secondaryLink, hiddenLinks) => {
     mocks.role = role
     render(<MemoryRouter><Sidebar collapsed={false} mobileOpen={false} onCollapse={vi.fn()} onMobileClose={vi.fn()} /></MemoryRouter>)
@@ -425,6 +426,15 @@ describe('Task 09 sidebar portal boundaries', () => {
       expect(screen.queryByRole('link', { name: hidden })).toBeNull()
     }
     expect(screen.queryByRole('link', { name: 'Kỳ thi chính thức' })).toBeNull()
+  })
+
+  it('Proctor uses the shared header without a sidebar or a menu button', () => {
+    mocks.role = 'Proctor'
+    render(<MemoryRouter initialEntries={['/proctor']}><AppLayout showSidebar={false} /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: /OralExam AI.*Cổng giám thị/i })).toHaveAttribute('href', '/proctor')
+    expect(screen.getByRole('button', { name: 'Thông báo' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Mở menu điều hướng' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 
   it('EO uses its dedicated layout and sees only official-exam task 09 portals', () => {

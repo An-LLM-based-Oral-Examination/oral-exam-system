@@ -69,12 +69,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 var hasStaleActiveTickets = targetStatus == ExamShiftWindow.Completed
                     && await context.StudentExamTickets.AsNoTracking().AnyAsync(
                         ticket => ticket.ShiftId == shift.Id
-                            && ticket.Status == ExamTicketStatus.InProgress
-                            && ((ticket.DeviceId != null && ticket.DeviceId != string.Empty)
-                                || ticket.DeviceUnlockCount > 0
-                                || ticket.ExamStartedAt != null
-                                || ticket.SectionStates.Any()
-                                || ticket.Submissions.Any()), ct);
+                            && ticket.Status == ExamTicketStatus.InProgress, ct);
                 if (!hasStaleActiveTickets)
                 {
                     return Result<ExamShiftResponse>.Success(await BuildShiftResponseAsync(shift, ct));
@@ -282,25 +277,48 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         $"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' sang '{ExamShiftWindow.Completed}'. Ca thi phải được mở (in_progress) trước khi kết thúc.");
                 }
 
-                var activeTickets = await context.StudentExamTickets
+                var inProgressTickets = await context.StudentExamTickets
                     .Include(ticket => ticket.SessionSet)
+                    .Include(ticket => ticket.LecturerAudit)
+                    .Include(ticket => ticket.Submissions)
                     .Include(ticket => ticket.SectionStates)
                         .ThenInclude(section => section.SlotStates)
                     .Include(ticket => ticket.SlotStates)
                     .AsSplitQuery()
                     .Where(ticket => ticket.ShiftId == shift.Id
-                        && ticket.Status == ExamTicketStatus.InProgress
-                        && ((ticket.DeviceId != null && ticket.DeviceId != string.Empty)
-                            || ticket.DeviceUnlockCount > 0
-                            || ticket.ExamStartedAt != null
-                            || ticket.SectionStates.Any()
-                            || ticket.Submissions.Any()))
+                        && ticket.Status == ExamTicketStatus.InProgress)
                     .ToListAsync(ct);
                 var closedAtUtc = DateTime.UtcNow;
-                foreach (var ticket in activeTickets)
+                foreach (var ticket in inProgressTickets)
                 {
-                    await TicketSectionClockHelper.FinalizeOnShiftCloseAsync(
-                        context, ticket, ticket.SessionSet?.ExamSetId, closedAtUtc, ct);
+                    var hasExamInteraction = !string.IsNullOrWhiteSpace(ticket.DeviceId)
+                        || ticket.DeviceUnlockCount > 0
+                        || ticket.ExamStartedAt.HasValue
+                        || ticket.SectionStates.Count > 0
+                        || ticket.Submissions.Count > 0;
+
+                    if (hasExamInteraction)
+                    {
+                        await TicketSectionClockHelper.FinalizeOnShiftCloseAsync(
+                            context, ticket, ticket.SessionSet?.ExamSetId, closedAtUtc, ct);
+                    }
+                    else if (!ticket.IsLocked && ticket.LecturerAudit is null && !ticket.SubmittedAt.HasValue)
+                    {
+                        // Vé mới chỉ được Giám thị điểm danh vật lý (chưa từng check-in Kiosk, 0 tương tác thi):
+                        // hạ sạch về SCHEDULED khi đóng ca để không gây deadlock công bố điểm và đủ điều kiện chốt vắng thi.
+                        ticket.Status = ExamTicketStatus.Scheduled;
+                        context.AuditLogs.Add(new AuditLog
+                        {
+                            Id = Guid.NewGuid(),
+                            UserId = request.ActorUserId,
+                            Action = "SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET",
+                            EntityName = "student_exam_tickets",
+                            EntityId = ticket.Id,
+                            OldValues = "status=IN_PROGRESS",
+                            NewValues = "status=SCHEDULED",
+                            CreatedAt = closedAtUtc
+                        });
+                    }
                 }
 
                 shift.Status = ExamShiftWindow.Completed;

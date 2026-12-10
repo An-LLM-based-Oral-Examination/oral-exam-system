@@ -307,15 +307,6 @@ export function ExamBlueprintDialog({
             )
           ) : (
             <DialogFooter key="blueprint-view-footer">
-              <button
-                key="blueprint-close"
-                type="button"
-                className={ds.outlineButton}
-                disabled={busy}
-                onClick={onClose}
-              >
-                Đóng
-              </button>
               {!locked && (
                 <button
                   key="blueprint-start-edit"
@@ -426,7 +417,7 @@ export function ExamBlueprintDialog({
                   <span className="text-sm font-semibold text-[#1E3A5F]">Câu hỏi phụ</span>
                   <span
                     className={cn(
-                      'rounded-full px-3 py-1 text-xs font-bold',
+                      'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
                       session.hasFollowUp
                         ? 'bg-[#E8F8F3] text-[#14765e]'
                         : 'bg-[#eef2f6] text-[#1E3A5F]',
@@ -1751,20 +1742,13 @@ export function ExamAssignmentEditDialog({
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const completedCount = Math.max(assignment.approved, assignment.handedOver)
-  const activePaperCount =
-    assignment.draft +
-    assignment.pending +
-    assignment.needsRevision +
-    completedCount
 
   async function save(event: FormEvent) {
     event.preventDefault()
     if (pending.current) return
     const next: Record<string, string> = {}
-    if (!validNumber(setCount, 1)) {
-      next.setCount = 'Nhập số bộ đề là số nguyên lớn hơn 0.'
-    } else if (activePaperCount > 0 && Number(setCount) < activePaperCount) {
-      next.setCount = `Giảng viên đã có ${activePaperCount} bộ đề; số bộ đề được giao không được nhỏ hơn ${activePaperCount}.`
+    if (!validNumber(setCount, 1) || Number(setCount) > 30) {
+      next.setCount = 'Nhập số bộ đề là số nguyên từ 1 đến 30.'
     }
     if (notes.length > 2000) next.notes = 'Ghi chú tối đa 2000 ký tự.'
     const due = new Date(deadline)
@@ -1836,7 +1820,8 @@ export function ExamAssignmentEditDialog({
               id="edit-assignment-sets"
               label="Số bộ đề được giao"
               value={setCount}
-              min={Math.max(1, activePaperCount)}
+              min={1}
+              max={30}
               unit="bộ đề"
               disabled={busy}
               onChange={(value) => {

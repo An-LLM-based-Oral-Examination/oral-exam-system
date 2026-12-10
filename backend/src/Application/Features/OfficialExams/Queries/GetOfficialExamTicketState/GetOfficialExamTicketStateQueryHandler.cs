@@ -12,9 +12,12 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 
-public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext context)
+public sealed class GetOfficialExamTicketStateQueryHandler(
+    IApplicationDbContext context,
+    KioskSecurityOptions? kioskSecurityOptions = null)
     : IRequestHandler<GetOfficialExamTicketStateQuery, Result<OfficialExamTicketStateResponse>>
 {
+    private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     public async Task<Result<OfficialExamTicketStateResponse>> Handle(
         GetOfficialExamTicketStateQuery request,
         CancellationToken cancellationToken)
@@ -165,6 +168,13 @@ public sealed class GetOfficialExamTicketStateQueryHandler(IApplicationDbContext
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
             SlotStates: slotStateDtos,
             SubmittedQuestionItemIds: submittedQuestionItemIds,
-            ExamCode: ticket.ExamCode));
+            ExamCode: ticket.ExamCode,
+            HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+            CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
+            RequireCheckInPhoto: !string.Equals(ticket.Shift!.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal),
+            CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
+            DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
+            DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt));
     }
 }

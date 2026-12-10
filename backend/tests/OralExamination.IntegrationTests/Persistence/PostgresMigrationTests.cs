@@ -78,16 +78,32 @@ public sealed class PostgresMigrationTests(PostgresFixture fixture)
         await using var database = await fixture.CreateDatabaseAsync(migrate: false);
         await using var context = database.CreateContext();
         var expected = context.Database.GetMigrations().ToArray();
-        expected.Should().HaveCount(4);
         expected.Should().Contain("20261205135105_AddAssignedExamCode");
+        expected.Should().Contain("20261207094247_AddTicketCheckInPhoto");
+        expected.Should().Contain(m => m.EndsWith("_AddPracticeLiveVoiceMode", StringComparison.Ordinal));
 
         await context.Database.MigrateAsync();
+        await PostgresSchemaReconciler.ReconcilePostMigrationAsync(context);
         (await context.Database.GetAppliedMigrationsAsync()).Should().Equal(expected);
         await context.Database.MigrateAsync();
 
         (await context.Database.GetAppliedMigrationsAsync()).Should().Equal(expected);
         (await context.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
         (await database.ScalarAsync<string>("SHOW server_version")).Should().StartWith("16.");
+
+        var seededLiveConfigKeys = await context.SystemConfigs
+            .AsNoTracking()
+            .Where(c => c.Key.StartsWith("Practice:Live"))
+            .Select(c => c.Key)
+            .ToListAsync();
+        seededLiveConfigKeys.Should().BeEquivalentTo(new[]
+        {
+            "Practice:LiveEnabled",
+            "Practice:LiveMaxSessionsPerCoursePerDay",
+            "Practice:LiveMaxDurationSeconds",
+            "Practice:LiveIdleTimeoutSeconds",
+            "Practice:LiveMaxOffTopicStrikes"
+        });
     }
 
     [Fact]

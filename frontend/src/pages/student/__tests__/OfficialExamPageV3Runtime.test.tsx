@@ -31,6 +31,8 @@ vi.mock('@/hooks/useAudioRecorder', () => ({
 
 interface MockRecorderHandle {
   isRecording: boolean
+  inputLevel: number
+  inputSpectrum: number[]
   error: string | null
   micIssue: null
   connectionState: 'idle' | 'connected' | 'disconnected' | 'reconnecting' | 'reconnected'
@@ -56,6 +58,8 @@ function createDeferred<T>() {
 function createMockRecorder(initialRecording: boolean): MockRecorderHandle {
   const handle: MockRecorderHandle = {
     isRecording: initialRecording,
+    inputLevel: 0,
+    inputSpectrum: [],
     error: null,
     micIssue: null,
     connectionState: initialRecording ? 'connected' : 'idle',
@@ -1087,6 +1091,29 @@ describe('OfficialExamPage — MF-04 v3 Runtime Guards, Heartbeat, Grace Window 
     )
     expect(masterRecorder.cancelRecording).toHaveBeenCalledTimes(1)
     expect(questionRecorder.cancelRecording).toHaveBeenCalledTimes(1)
+  })
+
+  it('locks kiosk controls when final submission returns TICKET_LOCKED', async () => {
+    const ticket = makeMultiSectionTicket({
+      activeSectionId: null,
+      sectionStates: makeSectionStates({
+        sec1: { status: 'COMPLETED', completionReason: 'MANUAL_NEXT', remainingSeconds: 0 },
+        sec2: { status: 'COMPLETED', completionReason: 'MANUAL_NEXT', remainingSeconds: 0 },
+      }),
+    })
+    vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
+    vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(makeTicketState(ticket))
+    vi.spyOn(kioskExamService, 'submitExam').mockRejectedValue({
+      response: { status: 409, data: { detail: 'CONFLICT: TICKET_LOCKED' } },
+    })
+
+    render(<OfficialExamPage />)
+    const submitButton = await screen.findByRole('button', { name: /Nộp bài và niêm phong/i })
+    fireEvent.click(submitButton)
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận nộp bài' }))
+
+    expect(await screen.findByText('Vé thi đã bị khóa do vi phạm quy chế phòng thi.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Nộp bài và niêm phong/i })).not.toBeInTheDocument()
   })
 
   it('Scenario 7: monotonic server clock resists +10 min OS NTP wall-clock jump and never fires premature SECTION_TIMEOUT', async () => {

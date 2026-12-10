@@ -18,7 +18,8 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.SubmitOffi
 public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
     IApplicationDbContext context,
     IStorageService storageService,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    IOfficialExamRecordingLeaseProtector? recordingLeaseProtector = null)
     : IRequestHandler<SubmitOfficialQuestionAnswerCommand, Result<SubmitOfficialQuestionAnswerResponse>>
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -183,6 +184,28 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         var normalizedSha256 = request.AudioHashSha256.Trim().ToLowerInvariant();
         var normalizedObjectKey = request.AudioObjectKey.Trim();
 
+        var hasRecordingLease = !string.IsNullOrWhiteSpace(request.RecordingLeaseToken);
+        var recordingLeaseIsValid = false;
+        if (hasRecordingLease)
+        {
+            if (recordingLeaseProtector is null
+                || !recordingLeaseProtector.TryUnprotect(request.RecordingLeaseToken, out var lease)
+                || lease is null
+                || lease.TicketId != preTicket.Id
+                || lease.QuestionId != request.QuestionId
+                || lease.QuestionItemId != request.QuestionItemId
+                || lease.FollowUpIndex != request.FollowUpIndex
+                || lease.StructureSlotId != slotConfig.StructureSlotId
+                || !string.Equals(lease.DeviceId, request.DeviceId?.Trim(), StringComparison.Ordinal)
+                || preNowUtc < lease.IssuedAtUtc.AddSeconds(-5)
+                || preNowUtc > lease.ExpiresAtUtc)
+            {
+                return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
+                    "CONFLICT: RECORDING_LEASE_INVALID_OR_EXPIRED - Quyền truyền bản ghi đã hết hạn hoặc không khớp câu hỏi/thiết bị.");
+            }
+            recordingLeaseIsValid = true;
+        }
+
         var expectedObjectKey = OfficialExamAudioObjectKey.CreateForQuestion(
             preTicket.ShiftId,
             preTicket.Id,
@@ -256,7 +279,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             slotConfig.StructureSlotId,
             preNowUtc,
             cancellationToken);
-        if (preClockError is not null)
+        if (preClockError is not null && !recordingLeaseIsValid)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preClockError);
         }
@@ -438,7 +461,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                if (lockedClockError is not null)
+                if (lockedClockError is not null && !recordingLeaseIsValid)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(lockedClockError);
                 }
@@ -644,8 +667,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 {
                     // Idempotent replay cho bài viết đã nộp chính thức — kiểm tra TRƯỚC đồng hồ khóa 2 tầng (khớp nhánh Oral)
                     var existingText = existing.WrittenAnswerText ?? string.Empty;
-                    if ((request.WrittenAnswerText is null || string.Equals(existingText, request.WrittenAnswerText, StringComparison.Ordinal))
-                        && (!request.DraftVersion.HasValue || request.DraftVersion.Value == existing.DraftVersion))
+                    // Sau khi đã chốt, nội dung là khóa idempotency có ý nghĩa. Một client có thể mất
+                    // response thành công rồi tăng draftVersion cục bộ trước khi retry; nếu text vẫn
+                    // giống hệt thì trả lại submission cũ thay vì biến retry an toàn thành 409.
+                    if (request.WrittenAnswerText is null
+                        || string.Equals(existingText, request.WrittenAnswerText, StringComparison.Ordinal))
                     {
                         return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                             existing.Id,
@@ -676,10 +702,14 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 if (existing is not null)
                 {
-                    if (request.DraftVersion.HasValue && request.DraftVersion.Value < existing.DraftVersion)
+                    if (existing.DraftVersion > 0
+                        && ((request.DraftVersion.HasValue && request.DraftVersion.Value < existing.DraftVersion)
+                            || (!request.DraftVersion.HasValue
+                                && request.WrittenAnswerText is not null
+                                && !string.Equals(request.WrittenAnswerText, existing.WrittenAnswerText ?? string.Empty, StringComparison.Ordinal))))
                     {
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
-                            OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion.Value, existing.DraftVersion));
+                            OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion ?? 0, existing.DraftVersion));
                     }
 
                     var finalText = request.WrittenAnswerText ?? existing.WrittenAnswerText ?? string.Empty;

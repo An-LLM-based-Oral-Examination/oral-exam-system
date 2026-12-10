@@ -4,11 +4,17 @@ import apiClient from './api.client'
 import {
   DEFAULT_ENGLISH_TTS_VOICE,
   DEFAULT_TTS_VOICE,
+  getSpeechRecognitionLangForCourse,
+  MAX_TTS_STYLE_PROMPT_LENGTH,
   getTtsVoiceForCourse,
+  hasExpressiveTtsMarkup,
   isSpeechPlaybackCancellation,
   playNaturalSpeech,
   sanitizeTextForTts,
+  speak,
+  speechService,
   stopSpeechPlayback,
+  synthesizeSpeech,
 } from './speech.service'
 
 function stubAudioPlayback() {
@@ -104,6 +110,14 @@ describe('getTtsVoiceForCourse', () => {
     expect(getTtsVoiceForCourse('ENT101', 'Academic English', '(Y1)')).toBe(
       DEFAULT_ENGLISH_TTS_VOICE,
     )
+  })
+})
+
+describe('getSpeechRecognitionLangForCourse', () => {
+  it('uses the English STT setting from the academic program', () => {
+    expect(getSpeechRecognitionLangForCourse(true)).toBe('en-US')
+    expect(getSpeechRecognitionLangForCourse(false)).toBe('vi-VN')
+    expect(getSpeechRecognitionLangForCourse()).toBe('vi-VN')
   })
 })
 
@@ -239,5 +253,104 @@ describe('playNaturalSpeech', () => {
 
     const caught = await playPromise.catch((err: unknown) => err)
     expect(isSpeechPlaybackCancellation(caught)).toBe(true)
+  })
+
+  it('auto-sets preferExpressive=true when text contains **keyword**, ||, or <short pause>', async () => {
+    stubAudioPlayback()
+    const audioBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' })
+    const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: audioBlob })
+
+    await playNaturalSpeech('Explain why **Dependency Inversion** is critical.')
+    expect(postSpy).toHaveBeenNthCalledWith(
+      1,
+      '/speech/tts',
+      {
+        text: 'Explain why **Dependency Inversion** is critical.',
+        voiceName: DEFAULT_TTS_VOICE,
+        speakingRate: 1,
+        preferExpressive: true,
+      },
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+
+    await playNaturalSpeech('Nêu khái niệm || rồi cho ví dụ cụ thể.')
+    expect(postSpy).toHaveBeenNthCalledWith(
+      2,
+      '/speech/tts',
+      {
+        text: 'Nêu khái niệm || rồi cho ví dụ cụ thể.',
+        voiceName: DEFAULT_TTS_VOICE,
+        speakingRate: 1,
+        preferExpressive: true,
+      },
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+
+    await synthesizeSpeech({
+      text: 'Pause briefly <short pause> then conclude.',
+      voiceName: DEFAULT_ENGLISH_TTS_VOICE,
+    })
+    expect(postSpy).toHaveBeenNthCalledWith(
+      3,
+      '/speech/tts',
+      {
+        text: 'Pause briefly <short pause> then conclude.',
+        voiceName: DEFAULT_ENGLISH_TTS_VOICE,
+        speakingRate: 1,
+        preferExpressive: true,
+      },
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+  })
+
+  it('forwards trimmed/capped stylePrompt and preferExpressive via synthesizeSpeech and speak', async () => {
+    stubAudioPlayback()
+    const audioBlob = new Blob([new Uint8Array([4, 5, 6])], { type: 'audio/mpeg' })
+    const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: audioBlob })
+
+    const overlongStyle = `  ${'a'.repeat(MAX_TTS_STYLE_PROMPT_LENGTH + 40)}  `
+    await speak('Explain microservices architecture.', {
+      preferExpressive: true,
+      stylePrompt: overlongStyle,
+    })
+
+    expect(postSpy).toHaveBeenCalledWith(
+      '/speech/tts',
+      {
+        text: 'Explain microservices architecture.',
+        voiceName: DEFAULT_ENGLISH_TTS_VOICE,
+        speakingRate: 1,
+        stylePrompt: 'a'.repeat(MAX_TTS_STYLE_PROMPT_LENGTH),
+        preferExpressive: true,
+      },
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+
+    await speechService.speak('Giải thích **Clean Architecture**.', {
+      preferExpressive: true,
+      stylePrompt: '  examiner_clear  ',
+    })
+    expect(postSpy).toHaveBeenLastCalledWith(
+      '/speech/tts',
+      {
+        text: 'Giải thích **Clean Architecture**.',
+        voiceName: DEFAULT_TTS_VOICE,
+        speakingRate: 1,
+        stylePrompt: 'examiner_clear',
+        preferExpressive: true,
+      },
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+  })
+})
+
+describe('hasExpressiveTtsMarkup', () => {
+  it('detects emphasis and pause markers accurately without false positives', () => {
+    expect(hasExpressiveTtsMarkup('Highlight **important** term')).toBe(true)
+    expect(hasExpressiveTtsMarkup('Part one || Part two')).toBe(true)
+    expect(hasExpressiveTtsMarkup('Take a breath <short pause> now')).toBe(true)
+    expect(hasExpressiveTtsMarkup('Plain text without markup')).toBe(false)
+    expect(hasExpressiveTtsMarkup('Empty **** or **   ** markers')).toBe(false)
+    expect(hasExpressiveTtsMarkup(null)).toBe(false)
   })
 })

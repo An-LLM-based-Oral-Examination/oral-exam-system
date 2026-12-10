@@ -44,6 +44,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
         // 1. Kiểm tra môn học tồn tại và đang hoạt động
         var course = await _context.Courses
             .AsNoTracking()
+            .Include(c => c.AcademicProgram)
             .FirstOrDefaultAsync(c => c.Id == request.CourseId && c.IsActive, cancellationToken);
 
         if (course == null)
@@ -344,7 +345,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             TranscriptBufferSeconds: transcriptBufferSeconds,
             MaxFollowUps: maxFollowUps,
             ServerNowUtc: now,
-            RemainingSeconds: remainingSeconds
+            RemainingSeconds: remainingSeconds,
+            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
         );
 
         return Result<StartMockExamResponse>.Success(response);

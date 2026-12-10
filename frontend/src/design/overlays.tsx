@@ -140,6 +140,8 @@ interface FormDialogProps {
   iconNode?: ReactNode
   /** Chip/tag hiển thị trên header, cạnh nút đóng. */
   headerExtra?: ReactNode
+  /** Thay toàn bộ nội dung header (vẫn giữ khung header chuẩn). */
+  header?: ReactNode
   headerClassName?: string
   onClose: () => void
   busy?: boolean
@@ -177,6 +179,7 @@ function FormDialogContent({
   icon: Icon,
   iconNode,
   headerExtra,
+  header,
   headerClassName,
   onClose,
   busy = false,
@@ -228,8 +231,8 @@ function FormDialogContent({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={hasChrome ? titleId : undefined}
-        aria-label={!hasChrome ? label : undefined}
+        aria-labelledby={label ? undefined : labelledBy || (!header && hasChrome) ? titleId : undefined}
+        aria-label={label ?? undefined}
         className={cn(
           isCalm
             ? 'flex w-full flex-col overflow-hidden rounded-t-2xl border border-[#94A3B8] bg-white shadow-[0_16px_40px_rgba(15,40,84,0.16)] sm:rounded-2xl'
@@ -239,7 +242,18 @@ function FormDialogContent({
           maxHeight,
         )}
       >
-        {hasChrome ? (
+        {header != null ? (
+          <header
+            className={cn(
+              isCalm
+                ? 'shrink-0 border-b border-[#CBD8E6] bg-white px-5 py-4'
+                : overlay.header,
+              headerClassName,
+            )}
+          >
+            {header}
+          </header>
+        ) : hasChrome ? (
           <header
             className={cn(
               isCalm

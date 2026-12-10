@@ -36,6 +36,7 @@ public class CompleteAndHistoryPracticeTests
             CourseId = Guid.NewGuid(),
             PracticeMode = "per_question",
             Status = "in_progress",
+            SelectedQuestionIds = [Guid.NewGuid()],
             StartedAt = DateTime.UtcNow.AddMinutes(-15)
         };
         context.PracticeSessions.Add(session);
@@ -52,6 +53,7 @@ public class CompleteAndHistoryPracticeTests
         var updatedSession = await context.PracticeSessions.FindAsync(session.Id);
         updatedSession.Should().NotBeNull();
         updatedSession!.Status.Should().Be("completed");
+        updatedSession.TotalScore.Should().Be(0m);
         updatedSession.CompletedAt.Should().NotBeNull();
         updatedSession.CompletedAt.Should().BeAfter(updatedSession.StartedAt);
     }
@@ -130,8 +132,10 @@ public class CompleteAndHistoryPracticeTests
         existing!.CompletedAt.Should().Be(completedTime); // Không bị ghi đè thời gian kết thúc cũ
     }
 
-    [Fact(DisplayName = "GetStudentPracticeHistory: Trả về lịch sử luyện tập kèm điểm số trung bình")]
-    public async Task GetStudentPracticeHistory_Should_Return_History_With_Average_Score()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetStudentPracticeHistory_Should_Include_Blank_Questions_In_Average(bool hasBlankQuestion)
     {
         // Arrange
         using var context = CreateDbContext();
@@ -191,6 +195,13 @@ public class CompleteAndHistoryPracticeTests
         };
         answer2.AiEvaluations.Add(eval2);
 
+        session.SelectedQuestionIds = [answer1.QuestionId, answer2.QuestionId];
+        if (hasBlankQuestion)
+        {
+            session.SelectedQuestionIds = [.. session.SelectedQuestionIds, Guid.NewGuid()];
+            session.TotalScore = 7.0m; // Score stored before blank questions were counted.
+        }
+
         context.PracticeAnswers.AddRange(answer1, answer2);
         await context.SaveChangesAsync();
 
@@ -210,9 +221,9 @@ public class CompleteAndHistoryPracticeTests
         item.CourseCode.Should().Be("SWP391");
         item.CourseName.Should().Be("Software Development Project");
         item.Status.Should().Be("completed");
-        item.TotalQuestions.Should().Be(2);
+        item.TotalQuestions.Should().Be(hasBlankQuestion ? 3 : 2);
         item.AnsweredQuestions.Should().Be(2);
-        item.AverageScore.Should().Be(7.0m); // (8.0 + 6.0) / 2 = 7.0
+        item.AverageScore.Should().Be(hasBlankQuestion ? 4.67m : 7.0m);
     }
 
     [Fact(DisplayName = "GetStudentPracticeHistory: Trả về danh sách rỗng khi sinh viên chưa có phiên nào")]

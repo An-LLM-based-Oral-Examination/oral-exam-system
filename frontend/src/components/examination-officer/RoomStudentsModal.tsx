@@ -4,15 +4,15 @@ import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import type { ExamShift, SessionCandidateItem } from '@/types/officialExam.types'
 import type { ProctorSeatItem } from '@/types/proctor.types'
-import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
+import { FormDialog } from '@/design/overlays'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
-import { getTicketStatusMeta } from './eoFormatters'
+import { formatRoomLabLabel, getTicketStatusMeta } from './eoFormatters'
+import { eoUi } from './eoUi'
 
 const UNALLOCATED_PAGE_SIZE = 50
 const CANDIDATE_SEARCH_DEBOUNCE_MS = 250
@@ -280,7 +280,6 @@ function RoomStudentsModalContent({
     } catch (assignError) {
       const message = userMessage(assignError, 'Không thể thêm sinh viên vào phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       addPendingRef.current = false
       setAdding(false)
@@ -378,7 +377,6 @@ function RoomStudentsModalContent({
     } catch (updateError) {
       const message = userMessage(updateError, 'Không thể cập nhật vị trí sinh viên.')
       setError(message)
-      toast.error(message)
     } finally {
       setSavingTicketId(null)
     }
@@ -404,7 +402,6 @@ function RoomStudentsModalContent({
     } catch (removeError) {
       const message = userMessage(removeError, 'Không thể gỡ sinh viên khỏi phòng thi.')
       setError(message)
-      toast.error(message)
     } finally {
       setRemovingTicketId(null)
     }
@@ -420,32 +417,20 @@ function RoomStudentsModalContent({
       size="lg"
       variant="calm"
       icon={UsersRound}
-      eyebrow={`PHÒNG ${shift.roomLab.toUpperCase()} · ${seats.length}/${maxSeats} GHẾ`}
-      title={`Thí sinh trong phòng · ${shift.shiftName || shift.roomLab}`}
+      eyebrow={`${formatRoomLabLabel(shift.roomLab).toUpperCase()} · ${seats.length}/${maxSeats} GHẾ`}
+      title={`Thí sinh trong phòng · ${shift.shiftName || formatRoomLabLabel(shift.roomLab)}`}
       busy={isBusy}
       onClose={() => !isBusy && onClose()}
-      footer={
-        <DialogFooter variant="calm" className="justify-end">
-          <button
-            type="button"
-            className={ds.outlineButton}
-            onClick={onClose}
-            disabled={isBusy}
-          >
-            Đóng
-          </button>
-        </DialogFooter>
-      }
     >
       <div className="space-y-4">
         {isShiftAssignable ? (
           <form
             onSubmit={(event) => void handleAddStudent(event)}
-            className="rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] p-4"
+            className={cn(eoUi.modalSection, 'p-4')}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold text-[#0F2854]">Thêm tay sinh viên vào phòng</p>
-              <span className="text-xs font-semibold text-[#1C4D8D]">
+              <p className="text-sm font-semibold text-[#0F2854]">Thêm tay sinh viên vào phòng</p>
+              <span className="text-xs font-semibold text-[#1C4D8D] tabular-nums">
                 Còn trống {remainingSeats}/{maxSeats} ghế
               </span>
             </div>
@@ -455,18 +440,18 @@ function RoomStudentsModalContent({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor="manual-room-candidate-select"
-                    className="block text-xs font-bold text-[#0F2854]"
+                    className="block text-xs font-semibold text-[#334155]"
                   >
                     Chọn nhanh từ thí sinh chưa xếp phòng ({candidateTotalCount} SV)
                   </label>
                   {candidatePageCount > 1 ? (
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1E3A5F]">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#475569]">
                       <button
                         type="button"
                         aria-label="Trang trước danh sách thí sinh chưa xếp phòng"
                         disabled={loadingCandidates || candidatePage <= 1 || isBusy}
                         onClick={() => setCandidatePage((current) => Math.max(1, current - 1))}
-                        className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-[#9EB7D2] bg-white px-2 text-xs font-bold text-[#1C4D8D] hover:bg-[#EDF6FD] disabled:cursor-not-allowed disabled:opacity-45"
+                        className={cn(eoUi.btnOutline, 'h-7 px-2 text-xs')}
                       >
                         <ChevronLeft className="size-3.5" aria-hidden="true" />
                         Trước
@@ -481,7 +466,7 @@ function RoomStudentsModalContent({
                         onClick={() =>
                           setCandidatePage((current) => Math.min(candidatePageCount, current + 1))
                         }
-                        className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-[#9EB7D2] bg-white px-2 text-xs font-bold text-[#1C4D8D] hover:bg-[#EDF6FD] disabled:cursor-not-allowed disabled:opacity-45"
+                        className={cn(eoUi.btnOutline, 'h-7 px-2 text-xs')}
                       >
                         Sau
                         <ChevronRight className="size-3.5" aria-hidden="true" />
@@ -493,7 +478,7 @@ function RoomStudentsModalContent({
                 <label className="relative block">
                   <span className="sr-only">Tìm thí sinh chưa xếp phòng theo MSSV hoặc họ tên</span>
                   <Search
-                    className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[#1E3A5F]"
+                    className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[#64748B]"
                     aria-hidden="true"
                   />
                   <input
@@ -504,7 +489,7 @@ function RoomStudentsModalContent({
                     value={candidateSearch}
                     disabled={isBusy || remainingSeats <= 0}
                     onChange={(event) => setCandidateSearch(event.target.value)}
-                    className={cn(ds.field, 'h-9 pl-8 text-xs')}
+                    className={cn(eoUi.inputField, 'h-9 min-h-9 pl-8 text-xs')}
                   />
                 </label>
 
@@ -523,7 +508,7 @@ function RoomStudentsModalContent({
                     setStudentCode(event.target.value)
                     if (error) setError('')
                   }}
-                  className={ds.field}
+                  className={eoUi.selectField}
                 >
                   <option value="">
                     {loadingCandidates
@@ -542,7 +527,7 @@ function RoomStudentsModalContent({
             ) : null}
 
             <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px_auto] sm:items-end">
-              <label htmlFor="manual-room-student-code" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+              <label htmlFor="manual-room-student-code" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
                 Mã sinh viên (MSSV) *
                 <input
                   id="manual-room-student-code"
@@ -555,11 +540,11 @@ function RoomStudentsModalContent({
                     setStudentCode(event.target.value)
                     if (error) setError('')
                   }}
-                  className={ds.field}
+                  className={eoUi.inputField}
                 />
               </label>
 
-              <label htmlFor="manual-room-seat-number" className="grid gap-1 text-xs font-bold text-[#0F2854]">
+              <label htmlFor="manual-room-seat-number" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
                 Số ghế *
                 <input
                   id="manual-room-seat-number"
@@ -572,14 +557,14 @@ function RoomStudentsModalContent({
                     setSeatNumber(event.target.value)
                     if (error) setError('')
                   }}
-                  className={ds.field}
+                  className={eoUi.inputField}
                 />
               </label>
 
               <button
                 type="submit"
                 disabled={loading || isBusy || remainingSeats <= 0}
-                className={ds.primaryButton}
+                className={eoUi.btnPrimary}
               >
                 {adding ? (
                   <LoaderCircle className="size-4 animate-spin" />
@@ -589,13 +574,13 @@ function RoomStudentsModalContent({
                 Xếp vào phòng
               </button>
             </div>
-            <p className="mt-2 text-xs font-medium text-[#1E3A5F]">
+            <p className="mt-2.5 text-xs text-[#64748B]">
               Có thể xếp sinh viên vào phòng ngay cả khi chưa bàn giao bộ đề; sau khi Trưởng Bộ môn
               bàn giao đề, nhấn &ldquo;Phát bộ đề&rdquo; để gán đề cho cả phòng.
             </p>
           </form>
         ) : (
-          <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-2.5 text-xs font-semibold text-[#1E3A5F]">
+          <p className={cn(eoUi.insetBox, 'px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]')}>
             Ca thi đã kết thúc hoặc đã hủy, không thể thêm thí sinh mới.
           </p>
         )}
@@ -603,15 +588,15 @@ function RoomStudentsModalContent({
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             {error}
           </div>
         ) : null}
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-sm font-medium text-[#1E3A5F]">
-            <LoaderCircle className="size-4 animate-spin" /> Đang tải danh sách thí sinh trong phòng…
+          <div className="flex items-center justify-center gap-2 py-8 text-sm font-medium text-[#64748B]">
+            <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tải danh sách thí sinh trong phòng…
           </div>
         ) : seats.length === 0 ? (
           <EmptyState
@@ -621,9 +606,9 @@ function RoomStudentsModalContent({
             description="Nhập MSSV hoặc chọn sinh viên ở khung trên để xếp tay vào phòng thi này."
           />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#CBD8E6]">
+          <div className={cn(eoUi.innerCard, 'overflow-x-auto')}>
             <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
+              <thead className={eoUi.tableHead}>
                 <tr>
                   <th className="px-3.5 py-2.5">Ghế</th>
                   <th className="px-3.5 py-2.5">MSSV</th>
@@ -633,7 +618,7 @@ function RoomStudentsModalContent({
                   <th className="px-3.5 py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#CBD8E6] bg-white">
+              <tbody className={eoUi.tableBody}>
                 {seats.map((seat) => {
                   const ticketStatus = getTicketStatusMeta(seat.status ?? 'SCHEDULED')
                   const isScheduledUntouched =
@@ -663,19 +648,19 @@ function RoomStudentsModalContent({
                           startEditTicket(seat)
                         }}
                         className={cn(
-                          'transition-colors',
-                          editable && !isBusy && !isEditingThisRow && 'cursor-pointer hover:bg-[#EEF6FD]',
+                          eoUi.tableRow,
+                          editable && !isBusy && !isEditingThisRow && 'cursor-pointer',
                         )}
                       >
-                        <td className="px-3.5 py-2.5 font-bold text-[#0F2854]">#{seat.seatNumber}</td>
-                        <td className="px-3.5 py-2.5 font-mono text-xs font-bold text-[#1C4D8D]">
+                        <td className="px-3.5 py-2.5 font-semibold text-[#0F2854] tabular-nums">#{seat.seatNumber}</td>
+                        <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-[#1C4D8D]">
                           {seat.studentCode || '—'}
                         </td>
                         <td className="px-3.5 py-2.5 font-medium text-[#0F2854]">
                           {seat.fullName || 'Chưa cập nhật'}
                         </td>
                         <td
-                          className="max-w-[160px] truncate px-3.5 py-2.5 font-mono text-xs font-semibold text-[#1C4D8D]"
+                          className="max-w-[160px] truncate px-3.5 py-2.5 font-mono text-xs font-medium text-[#1C4D8D]"
                           title={seat.examCode ?? undefined}
                         >
                           {seat.examCode || '—'}
@@ -697,7 +682,7 @@ function RoomStudentsModalContent({
                                   onClick={() =>
                                     isEditingThisRow ? cancelEditTicket() : startEditTicket(seat)
                                   }
-                                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-50"
+                                  className={cn(eoUi.btnOutline, 'h-8 px-2.5 text-xs')}
                                 >
                                   <Pencil className="size-3.5" />
                                   {isEditingThisRow ? 'Đang sửa' : 'Sửa'}
@@ -708,7 +693,7 @@ function RoomStudentsModalContent({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleRemoveTicket(seat)}
-                                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-rose-500 bg-white px-2.5 text-xs font-bold text-[#a43d4b] hover:bg-[#fdecec] disabled:opacity-50"
+                                  className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
                                 >
                                   {removingTicketId === seat.ticketId ? (
                                     <LoaderCircle className="size-3.5 animate-spin" />
@@ -720,13 +705,13 @@ function RoomStudentsModalContent({
                               ) : null}
                             </div>
                           ) : (
-                            <span className="text-xs font-medium text-[#1E3A5F]">—</span>
+                            <span className="text-xs font-medium text-[#64748B]">—</span>
                           )}
                         </td>
                       </tr>
 
                       {isEditingThisRow ? (
-                        <tr className="bg-[#F4FBFD]">
+                        <tr className="bg-[#F4F9FD]">
                           <td colSpan={6} className="px-3.5 py-3">
                             <form
                               noValidate
@@ -736,7 +721,7 @@ function RoomStudentsModalContent({
                                 {transferableShifts.length > 1 ? (
                                   <label
                                     htmlFor={`edit-ticket-shift-${seat.ticketId}`}
-                                    className="grid min-w-[200px] flex-1 gap-1 text-xs font-bold text-[#0F2854]"
+                                    className="grid min-w-[200px] flex-1 gap-1.5 text-xs font-semibold text-[#334155]"
                                   >
                                     Chuyển phòng
                                     <select
@@ -751,7 +736,7 @@ function RoomStudentsModalContent({
                                         )
                                         if (error) setError('')
                                       }}
-                                      className={ds.field}
+                                      className={eoUi.selectField}
                                     >
                                       {transferableShifts.map((candidate) => {
                                         const capacity =
@@ -777,15 +762,17 @@ function RoomStudentsModalContent({
                                     </select>
                                   </label>
                                 ) : (
-                                  <div className="min-w-[160px] text-xs font-semibold text-[#1E3A5F]">
+                                  <div className="min-w-[160px] text-xs font-medium text-[#475569]">
                                     Phòng hiện tại:{' '}
-                                    <strong className="text-[#0F2854]">{shift.roomLab}</strong>
+                                    <strong className="font-semibold text-[#0F2854]">
+                                      {formatRoomLabLabel(shift.roomLab)}
+                                    </strong>
                                   </div>
                                 )}
 
                                 <label
                                   htmlFor={`edit-ticket-seat-${seat.ticketId}`}
-                                  className="grid w-36 gap-1 text-xs font-bold text-[#0F2854]"
+                                  className="grid w-36 gap-1.5 text-xs font-semibold text-[#334155]"
                                 >
                                   {isChangingRoom ? 'Số ghế (tùy chọn)' : 'Số ghế mới *'}
                                   <input
@@ -802,7 +789,7 @@ function RoomStudentsModalContent({
                                       setEditSeatNumber(event.target.value)
                                       if (error) setError('')
                                     }}
-                                    className={ds.field}
+                                    className={eoUi.inputField}
                                   />
                                 </label>
 
@@ -810,7 +797,7 @@ function RoomStudentsModalContent({
                                   <button
                                     type="submit"
                                     disabled={isBusy}
-                                    className={ds.primaryButton}
+                                    className={eoUi.btnPrimary}
                                   >
                                     {savingTicketId === seat.ticketId ? (
                                       <LoaderCircle className="size-3.5 animate-spin" />
@@ -823,7 +810,7 @@ function RoomStudentsModalContent({
                                     type="button"
                                     disabled={isBusy}
                                     onClick={cancelEditTicket}
-                                    className={ds.outlineButton}
+                                    className={eoUi.btnOutline}
                                   >
                                     <X className="size-3.5" />
                                     Hủy
@@ -831,9 +818,9 @@ function RoomStudentsModalContent({
                                 </div>
                               </div>
                               {isChangingRoom && selectedTargetShift ? (
-                                <p className="mt-2 text-xs font-medium text-[#1E3A5F]">
-                                  Để trống ô số ghế nếu muốn hệ thống tự xếp ghế trống đầu tiên tại
-                                  phòng {selectedTargetShift.roomLab}.
+                                <p className="mt-2 text-xs text-[#64748B]">
+                                  Để trống ô số ghế nếu muốn hệ thống tự xếp ghế trống đầu tiên tại{' '}
+                                  {formatRoomLabLabel(selectedTargetShift.roomLab)}.
                                 </p>
                               ) : null}
                             </form>

@@ -62,6 +62,7 @@ $RECYCLE.BIN/
 graphify-out/
 .gemini/
 .agents/
+AGENTS.md
 .playwright-mcp/
 __pycache__/
 *.py[cod]

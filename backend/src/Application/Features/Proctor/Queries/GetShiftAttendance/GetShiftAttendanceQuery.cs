@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Enums;
 
@@ -52,21 +53,14 @@ public sealed class GetShiftAttendanceQueryHandler
             .ToListAsync(cancellationToken);
 
         var ticketIds = tickets.Select(t => t.Id).ToList();
-        var suspensionLogs = ticketIds.Count > 0
-            ? await _context.AuditLogs
-                .AsNoTracking()
-                .Where(a => a.Action == "KIOSK_TICKET_SUSPENDED" && a.EntityId.HasValue && ticketIds.Contains(a.EntityId.Value))
-                .ToListAsync(cancellationToken)
-            : [];
-
-        var suspensionMap = suspensionLogs
-            .GroupBy(a => a.EntityId!.Value)
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CreatedAt).First().NewValues);
 
         var violationCountMap = ticketIds.Count > 0
             ? await _context.ExamAntiCheatLogs
                 .AsNoTracking()
-                .Where(l => l.ShiftId == shift.Id && ticketIds.Contains(l.TicketId))
+                .Where(l =>
+                    l.ShiftId == shift.Id
+                    && ticketIds.Contains(l.TicketId)
+                    && l.EventType != AntiCheatEventType.CameraUnavailableAtCheckIn)
                 .GroupBy(l => l.TicketId)
                 .Select(g => new { TicketId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.TicketId, x => x.Count, cancellationToken)
@@ -78,18 +72,18 @@ public sealed class GetShiftAttendanceQueryHandler
 
         var seats = new List<ProctorSeatItemDto>(shift.MaxSeats);
         int checkedInCount = 0;
+        int waitingToStartCount = 0;
         int inProgressCount = 0;
         int submittedCount = 0;
         int suspendedCount = 0;
+        int pendingDirectVerificationCount = 0;
 
         for (int seatNumber = 1; seatNumber <= shift.MaxSeats; seatNumber++)
         {
             if (ticketBySeat.TryGetValue(seatNumber, out var ticket))
             {
-                var isSuspended = suspensionMap.TryGetValue(ticket.Id, out var suspReason) ||
-                                  (ticket.LecturerAudit?.OverrideReason?.StartsWith("[SUSPENDED", StringComparison.OrdinalIgnoreCase) ?? false);
-
-                var resolvedSuspReason = suspReason ?? ticket.LecturerAudit?.OverrideReason;
+                var isSuspended = OfficialExamTicketScoreHelper.IsSuspended(ticket);
+                var resolvedSuspReason = isSuspended ? ticket.LecturerAudit?.OverrideReason : null;
                 var isCheckedIn = !string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase);
 
                 if (isCheckedIn)
@@ -97,9 +91,14 @@ public sealed class GetShiftAttendanceQueryHandler
                     checkedInCount++;
                 }
 
-                if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                    && ticket.ExamStartedAt.HasValue)
                 {
                     inProgressCount++;
+                }
+                else if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase))
+                {
+                    waitingToStartCount++;
                 }
 
                 if (ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Published or ExamTicketStatus.Locked)
@@ -110,6 +109,11 @@ public sealed class GetShiftAttendanceQueryHandler
                 if (isSuspended)
                 {
                     suspendedCount++;
+                }
+
+                if (ticket.DirectCheckInVerificationStatus == DirectCheckInVerificationStatus.Pending)
+                {
+                    pendingDirectVerificationCount++;
                 }
 
                 seats.Add(new ProctorSeatItemDto
@@ -127,6 +131,7 @@ public sealed class GetShiftAttendanceQueryHandler
                     IsSuspended = isSuspended,
                     SuspensionReason = isSuspended ? resolvedSuspReason : null,
                     CheckedInAt = isCheckedIn ? ticket.CheckedInAt : null,
+                    ExamStartedAt = ticket.ExamStartedAt,
                     SubmittedAt = ticket.SubmittedAt,
                     ExamSetId = ticket.SessionSet?.ExamSetId,
                     ExamSetCode = ticket.SessionSet?.ExamSet?.SetCode,
@@ -134,7 +139,15 @@ public sealed class GetShiftAttendanceQueryHandler
                     DeviceId = ticket.DeviceId,
                     DeviceLockedAt = ticket.DeviceLockedAt,
                     DeviceUnlockCount = ticket.DeviceUnlockCount,
-                    ViolationCount = violationCountMap.TryGetValue(ticket.Id, out var vCount) ? vCount : 0
+                    ViolationCount = violationCountMap.TryGetValue(ticket.Id, out var vCount) ? vCount : 0,
+                    HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
+                    CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
+                    DirectCheckInVerificationStatus = ticket.DirectCheckInVerificationStatus,
+                    DirectCheckInVerificationRequestedAtUtc = ticket.DirectCheckInVerificationRequestedAt,
+                    DirectCheckInVerificationReason = ticket.DirectCheckInVerificationReason,
+                    DirectCheckInVerificationConfirmedByUserId = ticket.DirectCheckInVerificationConfirmedBy,
+                    DirectCheckInVerificationConfirmedAtUtc = ticket.DirectCheckInVerificationConfirmedAt,
+                    DirectCheckInVerificationNote = ticket.DirectCheckInVerificationNote
                 });
             }
             else
@@ -158,9 +171,12 @@ public sealed class GetShiftAttendanceQueryHandler
             TotalSeats = shift.MaxSeats,
             AssignedTicketsCount = tickets.Count,
             CheckedInCount = checkedInCount,
+            WaitingToStartCount = waitingToStartCount,
             InProgressCount = inProgressCount,
             SubmittedCount = submittedCount,
             SuspendedCount = suspendedCount,
+            CheckInPhotoPolicy = shift.CheckInPhotoPolicy,
+            PendingDirectVerificationCount = pendingDirectVerificationCount,
             Seats = seats
         });
     }

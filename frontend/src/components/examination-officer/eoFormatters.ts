@@ -1,4 +1,4 @@
-import { ds } from '@/design/system'
+import { eoUi } from './eoUi'
 
 export interface StatusMeta {
   label: string
@@ -67,16 +67,15 @@ export function getShiftStatusMeta(status?: string | null): StatusMeta {
     case 'in_progress':
       return {
         label: 'Đang diễn ra',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2.5 py-0.5 text-xs font-bold text-[#946200]',
+        chipClass: eoUi.pillSuccess,
       }
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: ds.successChip }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillSuccess }
     case 'cancelled':
-      return { label: 'Đã hủy', chipClass: ds.dangerChip }
+      return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
     case 'scheduled':
     default:
-      return { label: 'Đã lên lịch', chipClass: ds.infoChip }
+      return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
   }
 }
 
@@ -85,30 +84,27 @@ export function getSessionStatusMeta(status?: string | null): StatusMeta {
     case 'in_progress':
       return {
         label: 'Đang diễn ra',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2.5 py-0.5 text-xs font-bold text-[#946200]',
+        chipClass: eoUi.pillWarning,
       }
     case 'grading':
       return {
         label: 'Đang chấm bài',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#c4afe8] bg-[#f4effc] px-2.5 py-0.5 text-xs font-bold text-[#5a3b8c]',
+        chipClass: eoUi.pillBrand,
       }
     case 'auditing':
       return {
         label: 'Đang hậu kiểm',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#c4afe8] bg-[#f4effc] px-2.5 py-0.5 text-xs font-bold text-[#5a3b8c]',
+        chipClass: eoUi.pillBrand,
       }
     case 'concluded':
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: ds.successChip }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillSuccess }
     case 'cancelled':
-      return { label: 'Đã hủy', chipClass: ds.dangerChip }
+      return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
     case 'scheduled':
-      return { label: 'Đã lên lịch', chipClass: ds.infoChip }
+      return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
     default:
-      return { label: 'Chưa xác định', chipClass: ds.infoChip }
+      return { label: 'Chưa xác định', chipClass: eoUi.pillNeutral }
   }
 }
 
@@ -117,22 +113,21 @@ export function getTicketStatusMeta(status?: string | null): StatusMeta {
     case 'IN_PROGRESS':
       return {
         label: 'Đang thi',
-        chipClass:
-          'inline-flex items-center rounded-full border border-[#edca8c] bg-[#fff8e7] px-2 py-0.5 text-[11px] font-bold text-[#946200]',
+        chipClass: eoUi.pillWarning,
       }
     case 'SUBMITTED':
-      return { label: 'Đã nộp', chipClass: ds.infoChip }
+      return { label: 'Đã nộp', chipClass: eoUi.pillBrand }
     case 'AI_GRADED':
-      return { label: 'Đã chấm AI', chipClass: ds.infoChip }
+      return { label: 'Đã chấm AI', chipClass: eoUi.pillBrand }
     case 'AUDITED':
-      return { label: 'Đã hậu kiểm', chipClass: ds.successChip }
+      return { label: 'Đã hậu kiểm', chipClass: eoUi.pillSuccess }
     case 'PUBLISHED':
-      return { label: 'Đã công bố', chipClass: ds.successChip }
+      return { label: 'Đã công bố', chipClass: eoUi.pillSuccess }
     case 'LOCKED':
-      return { label: 'Đình chỉ', chipClass: ds.dangerChip }
+      return { label: 'Đình chỉ', chipClass: eoUi.pillDanger }
     case 'SCHEDULED':
     default:
-      return { label: 'Chưa vào thi', chipClass: ds.infoChip }
+      return { label: 'Chưa vào thi', chipClass: eoUi.pillNeutral }
   }
 }
 
@@ -226,12 +221,82 @@ export const OFFICIAL_ANTI_CHEAT_EVENT_LABELS: Readonly<Record<string, string>> 
   IDENTITY_MISMATCH: 'Sai lệch thẻ SV / CCCD',
   PROCTOR_REPORTED_VIOLATION: 'Giám thị lập biên bản vi phạm',
   PROCTOR_REPORT: 'Giám thị lập biên bản',
+  CAMERA_UNAVAILABLE_AT_CHECKIN: 'Thiếu camera khi vào thi (cần đối chiếu thẻ SV)',
 }
 
 export function formatAntiCheatEventLabel(eventType?: string | null): string {
   const normalized = (eventType ?? '').trim().toUpperCase()
   if (!normalized) return 'Cảnh báo quy chế'
   return OFFICIAL_ANTI_CHEAT_EVENT_LABELS[normalized] ?? 'Cảnh báo quy chế'
+}
+
+export function isSuspendedOverrideReason(reason?: string | null): boolean {
+  return /^\[SUSPENDED/i.test((reason ?? '').trim())
+}
+
+export function isAbsentOverrideReason(reason?: string | null): boolean {
+  return /^\[ABSENT\]/i.test((reason ?? '').trim())
+}
+
+export function formatAbsentReason(reason?: string | null): string {
+  const trimmed = (reason ?? '').trim()
+  if (!trimmed) return 'Sinh viên vắng thi (0.00đ)'
+  const match = /^\[ABSENT\]\s*(.*)$/i.exec(trimmed)
+  if (match) {
+    const detail = match[1]?.trim()
+    return detail ? `Vắng thi: ${detail}` : 'Sinh viên vắng thi (0.00đ)'
+  }
+  return trimmed
+}
+
+export function formatShiftAuditActionLabel(action?: string | null): string {
+  const normalized = (action ?? '').trim().toUpperCase()
+  switch (normalized) {
+    case 'OFFICIAL_SHIFT_STAFF_REASSIGNED':
+    case 'REASSIGN_SHIFT_STAFF':
+    case 'REASSIGN_STAFF':
+    case 'UPDATE_SHIFT_STAFF':
+      return 'Đổi Giám thị / Giám khảo'
+    case 'KIOSK_TICKET_UNSUSPENDED':
+    case 'UNSUSPEND_TICKET':
+    case 'UNSUSPEND_EXAM_TICKET':
+      return 'Gỡ đình chỉ vé thi'
+    case 'KIOSK_TICKET_SUSPENDED':
+    case 'SUSPEND_TICKET':
+    case 'SUSPEND_EXAM_TICKET':
+      return 'Đình chỉ thi'
+    case 'OFFICIAL_SHIFT_ABSENT_MARKED':
+    case 'MARK_ABSENT':
+    case 'MARK_ABSENT_TICKETS':
+      return 'Chốt vắng thi (0đ)'
+    case 'SHIFT_GRADING_FINALIZED':
+    case 'FINALIZE_GRADING':
+    case 'FINALIZE_SHIFT_GRADING':
+      return 'Chốt điểm toàn ca'
+    case 'PUBLISH_GRADES':
+    case 'PUBLISH_SHIFT_GRADES':
+      return 'Công bố điểm ca thi'
+    case 'OFFICIAL_TICKET_DEVICE_UNLOCKED':
+    case 'UNLOCK_DEVICE':
+    case 'UNLOCK_TICKET_DEVICE':
+      return 'Mở khóa thiết bị BYOD'
+    case 'EMERGENCY_EXIT_CHALLENGE':
+    case 'ISSUE_EMERGENCY_EXIT_CHALLENGE':
+    case 'EMERGENCY_EXIT_CHALLENGE_ISSUED':
+      return 'Cấp mã thoát khẩn cấp'
+    case 'EMERGENCY_EXIT_CHALLENGE_CONSUMED':
+      return 'Đã dùng mã thoát khẩn cấp'
+    case 'OVERRIDE_EXAM_SCORE':
+    case 'OVERRIDE_SCORE':
+      return 'Hậu kiểm điểm'
+    case 'LOCK_TICKET_GRADE':
+    case 'LOCK_TICKET':
+      return 'Khóa điểm vé thi'
+    case 'PROCTOR_ATTENDANCE_UPDATED':
+      return 'Cập nhật điểm danh phòng thi'
+    default:
+      return action?.trim() || 'Cập nhật ca thi'
+  }
 }
 
 export function formatSuspensionReason(reason?: string | null): string {
@@ -475,4 +540,46 @@ export function buildShiftRoomRecommendation(totalStudents: number): ShiftRoomRe
     suggestedMaxSeats: STANDARD_STUDENTS_PER_ROOM,
     shifts,
   }
+}
+
+function formatLocalDateIso(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function parseDateOnlyIso(value?: string | null): string | null {
+  if (!value) return null
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim())
+  return match ? match[1] : null
+}
+
+/**
+ * Tính ngày thi mặc định (`YYYY-MM-DD` theo lịch nội địa, tránh lệch ngày UTC)
+ * từ mốc tham chiếu (ví dụ hạn bàn giao bộ đề + 2 ngày) và kẹp gọn trong khoảng [startDate, endDate] của học kỳ.
+ */
+export function resolveDefaultExamDate(
+  reference: Date | string,
+  semester?: { startDate?: string | null; endDate?: string | null } | null,
+  addDays = 2,
+): string {
+  const baseDate = reference instanceof Date ? reference : new Date(reference)
+  const effectiveBase = Number.isNaN(baseDate.getTime()) ? new Date() : baseDate
+  const shifted = new Date(
+    effectiveBase.getFullYear(),
+    effectiveBase.getMonth(),
+    effectiveBase.getDate() + addDays,
+  )
+  let candidate = formatLocalDateIso(shifted)
+  const startIso = parseDateOnlyIso(semester?.startDate)
+  const endIso = parseDateOnlyIso(semester?.endDate)
+
+  if (startIso && candidate < startIso) {
+    candidate = startIso
+  }
+  if (endIso && candidate > endIso) {
+    const baseIso = formatLocalDateIso(effectiveBase)
+    candidate =
+      baseIso <= endIso && (!startIso || baseIso >= startIso) ? baseIso : endIso
+  }
+  return candidate
 }

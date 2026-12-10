@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 import { scheduleUi } from '@/lib/scheduleUi'
@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils'
 export interface FilterDropMenuOption {
   value: string
   label: string
+  disabled?: boolean
+  description?: string
 }
 
 interface FilterDropMenuProps {
@@ -18,6 +20,8 @@ interface FilterDropMenuProps {
   buttonClassName?: string
   menuMinWidth?: number
   wrapOptions?: boolean
+  /** Kiểu bo góc nút mở: 'rounded' (12px mềm hiện đại) hoặc 'pill' (bo tròn đầy). */
+  triggerShape?: 'rounded' | 'pill'
   /** Thông báo khi danh sách trống. */
   emptyText?: string
   /** Viền đỏ khi trường không hợp lệ. */
@@ -47,6 +51,7 @@ export function FilterDropMenu({
   buttonClassName,
   menuMinWidth = 176,
   wrapOptions = false,
+  triggerShape = 'rounded',
   emptyText = 'Không có dữ liệu',
   invalid = false,
   disabled = false,
@@ -56,6 +61,7 @@ export function FilterDropMenu({
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLUListElement>(null)
+  const valueId = useId()
   const isEmpty = options.length === 0
   const unavailable = disabled || isEmpty
   const multiple = typeof value !== 'string'
@@ -122,6 +128,11 @@ export function FilterDropMenu({
       setOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        if (panelRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
+        setOpen(false)
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -167,6 +178,7 @@ export function FilterDropMenu({
         ref={buttonRef}
         type="button"
         aria-label={label}
+        aria-describedby={selected ? valueId : undefined}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-disabled={unavailable || undefined}
@@ -184,18 +196,22 @@ export function FilterDropMenu({
         }}
         aria-invalid={invalid || undefined}
         className={cn(
-          'relative inline-flex h-10 w-full items-center rounded-full border bg-white py-0 pr-11 pl-4 text-left text-sm font-semibold shadow-[0_2px_8px_rgba(23,48,96,0.04)] transition motion-reduce:transition-none',
-          invalid ? 'border-[#c2415b] bg-[#fff7f8]' : 'border-[#4988C4]',
-          unavailable ? 'cursor-default text-[#1E3A5F]' : 'text-[#0F2854]',
-          open && !invalid && 'ring-2 ring-[#1C4D8D]/15',
-          open && invalid && 'ring-2 ring-[#c2415b]/20',
+          'relative inline-flex h-10 w-full items-center border bg-white py-0 pr-10 pl-3.5 text-left text-sm font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_1px_3px_rgba(15,40,84,0.05)] transition duration-200 ease-out focus-visible:outline-none motion-reduce:transition-none',
+          triggerShape === 'pill' ? 'rounded-full pl-4 pr-11' : 'rounded-xl',
+          invalid
+            ? 'border-[#c2415b] bg-[#fff7f8] focus-visible:border-[#c2415b] focus-visible:ring-3 focus-visible:ring-[#c2415b]/20'
+            : 'border-[#4988C4]/45 hover:border-[#1C4D8D]/70 hover:bg-[#F8FBFF] focus-visible:border-[#1C4D8D] focus-visible:ring-3 focus-visible:ring-[#1C4D8D]/12',
+          unavailable ? 'cursor-default opacity-65 text-[#1E3A5F]' : 'cursor-pointer text-[#0F2854]',
+          open && !invalid && 'border-[#1C4D8D] bg-white ring-3 ring-[#1C4D8D]/12',
+          open && invalid && 'ring-3 ring-[#c2415b]/20',
           buttonClassName,
         )}
       >
-        <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
+        <span id={valueId} className="min-w-0 flex-1 truncate">{triggerLabel}</span>
         <ChevronDown
           className={cn(
-            'pointer-events-none absolute right-5 size-4 text-[#1C4D8D] transition motion-reduce:transition-none',
+            'pointer-events-none absolute size-4 text-[#1C4D8D] transition-transform duration-200 ease-out motion-reduce:transition-none',
+            triggerShape === 'pill' ? 'right-4' : 'right-3.5',
             open && 'rotate-180',
             unavailable && 'opacity-50',
           )}
@@ -217,31 +233,51 @@ export function FilterDropMenu({
               width: box.width,
               maxHeight: box.maxHeight,
             }}
-            className="fixed z-[120] overflow-y-auto rounded-2xl border border-[#4988C4] bg-white p-1.5 shadow-[0_16px_36px_rgba(23,48,96,0.14)]"
+            className="fixed z-[120] overflow-y-auto rounded-2xl border border-[#4988C4]/35 bg-white/98 p-1.5 backdrop-blur-md shadow-[0_18px_40px_-12px_rgba(15,40,84,0.18),0_4px_12px_-4px_rgba(28,77,141,0.10)] animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none"
           >
             {options.map((option) => {
               const isSelected = selectedValues.includes(option.value)
+              const isOptionDisabled = Boolean(option.disabled)
               return (
                 <li key={`${option.value}::${option.label}`}>
                   <button
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    disabled={isOptionDisabled}
                     onClick={() => {
+                      if (isOptionDisabled) return
                       onChange(option.value)
-                      if (!multiple) setOpen(false)
+                      if (!multiple) {
+                        setOpen(false)
+                        buttonRef.current?.focus()
+                      }
                     }}
                     className={cn(
-                      'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-semibold transition motion-reduce:transition-none',
-                      isSelected
-                        ? 'bg-[#4988C4]/16 text-[#1C4D8D]'
-                        : 'text-[#0F2854] hover:bg-[#4988C4]/18',
+                      'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:bg-[#EDF6FE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1C4D8D]/45 motion-reduce:transition-none',
+                      isOptionDisabled
+                        ? 'cursor-not-allowed text-[#526D8F] opacity-50'
+                        : isSelected
+                          ? 'bg-[#EDF6FE] font-semibold text-[#1C4D8D]'
+                          : 'font-medium text-[#0F2854] hover:bg-[#F3F8FE] hover:text-[#1C4D8D]',
                     )}
                   >
-                    <span className={cn('min-w-0 flex-1', wrapOptions ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate')}>
-                      {option.label}
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={cn(
+                          'block',
+                          wrapOptions ? 'whitespace-normal [overflow-wrap:anywhere]' : 'truncate',
+                        )}
+                      >
+                        {option.label}
+                      </span>
+                      {option.description ? (
+                        <span className="mt-0.5 block truncate text-xs font-normal text-[#526D8F]">
+                          {option.description}
+                        </span>
+                      ) : null}
                     </span>
-                    {isSelected && <Check className="size-4 shrink-0" />}
+                    {isSelected && <Check className="size-4 shrink-0 text-[#1C4D8D]" />}
                   </button>
                 </li>
               )

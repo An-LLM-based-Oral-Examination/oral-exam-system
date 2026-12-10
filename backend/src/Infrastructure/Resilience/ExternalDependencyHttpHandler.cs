@@ -1,3 +1,6 @@
+using System.Net;
+using OralExamination.Infrastructure.Services;
+
 namespace OralExamination.Infrastructure.Resilience;
 
 /// <summary>Replays buffered provider requests, never a disposed or already-sent HttpRequestMessage.</summary>
@@ -7,6 +10,9 @@ public sealed class ExternalDependencyHttpHandler(
 {
     public static readonly HttpRequestOptionsKey<ExternalDependency> DependencyOptionKey =
         new("OralExamination.ExternalDependency");
+
+    public static readonly HttpRequestOptionsKey<bool> BypassRetryOptionKey =
+        new("OralExamination.BypassRetry");
 
     public static ExternalDependency ResolveDependency(ExternalDependency defaultDependency, Uri? requestUri)
     {
@@ -34,6 +40,12 @@ public sealed class ExternalDependencyHttpHandler(
             return ExternalDependency.GeminiStt;
         }
 
+        if (defaultDependency == ExternalDependency.GeminiLive
+            || path.Contains("/auth_tokens", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExternalDependency.GeminiLive;
+        }
+
         if (string.Equals(host, "generativelanguage.googleapis.com", StringComparison.OrdinalIgnoreCase))
         {
             return ExternalDependency.Gemini;
@@ -55,6 +67,7 @@ public sealed class ExternalDependencyHttpHandler(
         var selected = request.Options.TryGetValue(DependencyOptionKey, out var explicitDependency)
             ? explicitDependency
             : ResolveDependency(dependency, request.RequestUri);
+        var bypassRetry = request.Options.TryGetValue(BypassRetryOptionKey, out var shouldBypass) && shouldBypass;
         return await resilience.ExecuteAsync(selected, async ct =>
         {
             using var replay = new HttpRequestMessage(request.Method, request.RequestUri)
@@ -73,6 +86,24 @@ public sealed class ExternalDependencyHttpHandler(
             resilience.RecordHttpResponse(selected, response.StatusCode);
             try
             {
+                if (selected == ExternalDependency.OpenAi && response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    var bodyBytes = await response.Content.ReadAsByteArrayAsync(ct);
+                    var bodyText = System.Text.Encoding.UTF8.GetString(bodyBytes);
+                    if (bodyText.Contains("insufficient_quota", StringComparison.OrdinalIgnoreCase)
+                        || bodyText.Contains("billing_hard_limit_reached", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return response;
+                    }
+
+                    var redactedBody = ProviderKeyHealthTracker.RedactApiKeys(bodyText);
+                    var snippet = redactedBody.Length > 300 ? redactedBody[..300] : redactedBody;
+                    throw new HttpRequestException(
+                        $"Dependency {selected} returned HTTP {(int)response.StatusCode}: {snippet}",
+                        null,
+                        response.StatusCode);
+                }
+
                 if (ExternalDependencyResilience.IsTransientStatus(response.StatusCode))
                     throw new HttpRequestException($"Dependency {selected} returned HTTP {(int)response.StatusCode}.", null, response.StatusCode);
                 // Include the response body in the timeout budget, not only connection/response headers.
@@ -84,6 +115,6 @@ public sealed class ExternalDependencyHttpHandler(
                 response.Dispose();
                 throw;
             }
-        }, cancellationToken);
+        }, cancellationToken, retry: !bypassRetry);
     }
 }

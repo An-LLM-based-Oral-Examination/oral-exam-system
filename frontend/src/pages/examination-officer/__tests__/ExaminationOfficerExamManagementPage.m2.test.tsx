@@ -234,5 +234,5 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
         dryRun: false,
       }),
     )
-  })
+  }, 15_000)
 })

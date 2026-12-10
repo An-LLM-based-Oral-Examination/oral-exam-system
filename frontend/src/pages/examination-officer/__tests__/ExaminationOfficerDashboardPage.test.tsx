@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerDashboardPage } from '../ExaminationOfficerDashboardPage'
 import { officialExamService } from '@/services/officialExam.service'
@@ -149,6 +149,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(screen.getByText(/Chưa phân công bước 1 \(null\) · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Chưa phân công trạng thái bước 1 · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Đã giao giảng viên · Đã phân công/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Xem thêm 1 đơn/i }))
     expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ Khảo thí duyệt/)).toBeInTheDocument()
   })
 
@@ -208,5 +209,103 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
       'href',
       '/examination-officer/dlq',
     )
+  })
+
+  it('prioritizes unpublished completed shifts right after in_progress (before scheduled) and shows Cần xử lý ngay section capped at 5 items each', async () => {
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-future',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Sắp Tới',
+        roomLab: 'Lab 201',
+        startTime: '2099-12-01T08:00:00Z',
+        endTime: '2099-12-01T09:30:00Z',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+        proctorName: 'GT 1',
+        examinerName: 'GK 1',
+        status: 'scheduled',
+        isGradesPublished: false,
+      },
+      {
+        id: 'shift-unpublished',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Chờ Công Bố',
+        roomLab: 'Lab 202',
+        startTime: '2026-11-20T08:00:00Z',
+        endTime: '2026-11-20T09:30:00Z',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+        proctorName: 'GT 1',
+        examinerName: 'GK 1',
+        status: 'completed',
+        isGradesPublished: false,
+      },
+      {
+        id: 'shift-live',
+        sessionId: 'sess-1',
+        shiftName: 'Ca Đang Thi',
+        roomLab: 'Lab 203',
+        startTime: '2026-11-20T10:00:00Z',
+        endTime: '2026-11-20T11:30:00Z',
+        proctorUserId: 'p1',
+        examinerUserId: 'e1',
+        proctorName: 'GT 1',
+        examinerName: 'GK 1',
+        status: 'in_progress',
+        isGradesPublished: false,
+      },
+    ])
+    vi.mocked(appealsService.list).mockResolvedValue(
+      Array.from({ length: 6 }, (_, index) => ({
+        id: `appeal-urgent-${index + 1}`,
+        ticketId: `t-${index + 1}`,
+        studentId: `s-${index + 1}`,
+        studentCode: `SE18000${index + 1}`,
+        studentName: `Sinh viên ${index + 1}`,
+        sessionId: 'sess-1',
+        sessionTitle: 'PRN231 FE',
+        submissionId: null,
+        reason: `Lý do phúc khảo #${index + 1}`,
+        status: index % 2 === 0 ? 'SUBMITTED_TO_EXAM_OFFICE' : 'REGRADED_BY_LECTURER',
+        assignedTo: index % 2 === 0 ? null : 'lec-2',
+        assignedToName: '',
+        reviewedBy: null,
+        reviewedByName: null,
+        decision: null,
+        originalScore: 6,
+        proposedScore: null,
+        reviewNotes: null,
+        decisionNotes: null,
+        createdAt: '2026-11-20T08:00:00Z',
+        updatedAt: '2026-11-20T08:00:00Z',
+        resolvedAt: null,
+      })),
+    )
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerDashboardPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca Đang Thi')).toBeInTheDocument()
+
+    // Table row order: in_progress -> completed && !isGradesPublished -> scheduled
+    const rows = screen.getAllByRole('row').slice(1)
+    expect(rows[0]).toHaveTextContent('Ca Đang Thi')
+    expect(rows[1]).toHaveTextContent('Ca Chờ Công Bố')
+    expect(rows[2]).toHaveTextContent('Ca Sắp Tới')
+
+    // Urgent action section shows 1-click links, defaults to 3 items, and expands up to cap of 5
+    const urgentSection = screen.getByRole('region', { name: 'Cần xử lý ngay' })
+    const publishQuickLink = urgentSection.querySelector('a[href="/examination-officer/grades/shift-unpublished"]')
+    expect(publishQuickLink).not.toBeNull()
+    expect(
+      urgentSection.querySelectorAll('a[href^="/examination-officer/appeals/appeal-urgent-"]'),
+    ).toHaveLength(3)
+    fireEvent.click(within(urgentSection).getByRole('button', { name: /Xem thêm 2 đơn/i }))
+    const appealQuickLinks = urgentSection.querySelectorAll('a[href^="/examination-officer/appeals/appeal-urgent-"]')
+    expect(appealQuickLinks).toHaveLength(5)
   })
 })

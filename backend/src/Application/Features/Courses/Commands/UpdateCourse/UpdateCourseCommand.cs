@@ -18,6 +18,8 @@ public sealed record UpdateCourseRequestDto
     public Guid? DepartmentHeadUserId { get; init; }
     public Guid? SemesterId { get; init; }
     public int MaxMockExamsPerDay { get; init; } = 3;
+    public int? MaxLivePracticePerDay { get; init; }
+    public bool ClearMaxLivePracticePerDay { get; init; }
     public int MockExamDurationMinutes { get; init; } = 20;
     public int MockExamTotalQuestions { get; init; } = 5;
     public bool IsActive { get; init; } = true;
@@ -39,4 +41,6 @@ public sealed record UpdateCourseCommand(
     bool IsActive = true,
     Guid? SemesterId = null,
     Guid? ActorUserId = null,
-    Guid? AcademicProgramId = null) : IRequest<Result<CourseDto>>;
+    Guid? AcademicProgramId = null,
+    int? MaxLivePracticePerDay = null,
+    bool ClearMaxLivePracticePerDay = false) : IRequest<Result<CourseDto>>;

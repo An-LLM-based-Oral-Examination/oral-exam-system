@@ -14,6 +14,7 @@ public sealed class CourseConfigurationDto
     public int TranscriptBufferSeconds { get; set; }
     public int MaxFollowUpQuestions { get; set; }
     public int MaxMockExamsPerDay { get; set; } = 3;
+    public int? MaxLivePracticePerDay { get; set; }
     public int MockExamDurationMinutes { get; set; } = 30;
     public int MockExamTotalQuestions { get; set; } = 5;
     public string? MockExamDifficultyDistribution { get; set; }
@@ -33,6 +34,8 @@ public sealed class UpdateCourseConfigRequestDto
     public bool? HasFollowUp { get; set; }
     public string? ExamInputMode { get; set; }
     public int? MaxMockExamsPerDay { get; set; }
+    public int? MaxLivePracticePerDay { get; set; }
+    public bool ClearMaxLivePracticePerDay { get; set; }
     public int? MockExamDurationMinutes { get; set; }
     public int? MockExamTotalQuestions { get; set; }
     public string? MockExamDifficultyDistribution { get; set; }

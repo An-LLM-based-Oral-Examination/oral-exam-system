@@ -39,7 +39,7 @@ const commonSecurityHeaders = [
   'add_header X-Frame-Options "SAMEORIGIN" always;',
   'add_header X-Content-Type-Options "nosniff" always;',
   'add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
-  'add_header Permissions-Policy "microphone=(self), camera=(), geolocation=()" always;',
+  'add_header Permissions-Policy "microphone=(self), camera=(self), geolocation=()" always;',
   'add_header Cross-Origin-Opener-Policy "same-origin-allow-popups" always;',
 ]
 const hstsHeader =

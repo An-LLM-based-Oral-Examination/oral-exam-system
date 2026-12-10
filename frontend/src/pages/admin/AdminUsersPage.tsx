@@ -15,6 +15,7 @@ import {
   UserX,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
+import { RoleAvatar } from '@/components/examination-officer/PortalVipPrimitives'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
@@ -22,7 +23,6 @@ import { ListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -299,7 +299,6 @@ export function AdminUsersPage() {
       }
       await adminService.createUser(payload)
       const successMsg = `Đã tạo tài khoản ${normalizedEmail} (buộc đổi mật khẩu lần đầu).`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setShowCreateDialog(false)
       if (page !== 1) {
@@ -320,7 +319,6 @@ export function AdminUsersPage() {
         }),
       )
       setCreateDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsCreatingUser(false)
@@ -405,7 +403,6 @@ export function AdminUsersPage() {
           ? ' (đã thu hồi các phiên đăng nhập cũ)'
           : ''
       const successMsg = `Đã cập nhật hồ sơ cho ${updated.email}${authNotice}.`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setEditProfileUser(null)
       await loadUsers({ silent: true })
@@ -420,7 +417,6 @@ export function AdminUsersPage() {
         }),
       )
       setEditProfileProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingProfile(false)
@@ -471,7 +467,6 @@ export function AdminUsersPage() {
           : { role: nextRole },
       )
       const successMsg = `Đã đổi vai trò cho ${editRoleUser.fullName} thành ${getAdminRoleShortLabel(nextRole)} và thu hồi phiên đăng nhập cũ.`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setEditRoleUser(null)
       setNextRoleStudentCode('')
@@ -486,7 +481,6 @@ export function AdminUsersPage() {
         setNextRoleStudentCodeError(mapped.studentCode)
       }
       setRoleDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingRole(false)
@@ -508,7 +502,6 @@ export function AdminUsersPage() {
       const successMsg = targetActive
         ? `Đã mở khóa tài khoản ${statusUser.email}.`
         : `Đã khóa tài khoản ${statusUser.email} và thu hồi các phiên đăng nhập hiện tại.`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setStatusUser(null)
       setStatusReason('')
@@ -516,7 +509,6 @@ export function AdminUsersPage() {
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể cập nhật trạng thái tài khoản.')
       setStatusDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsUpdatingStatus(false)
@@ -550,7 +542,6 @@ export function AdminUsersPage() {
         reason: resetReason.trim() || undefined,
       })
       const successMsg = `Đã cấp lại mật khẩu tạm thời cho ${resetPwdUser.email} (buộc đổi mật khẩu khi đăng nhập).`
-      toast.success(successMsg)
       setStatusMessage(successMsg)
       setResetPwdUser(null)
       setTempPassword('')
@@ -561,7 +552,6 @@ export function AdminUsersPage() {
       const parsed = extractProblemDetails(err, 'Không thể cấp lại mật khẩu tạm thời.')
       setResetFieldErrors(mapProblemFieldErrors(err, RESET_FIELDS))
       setResetDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       mutationPendingRef.current = false
       setIsResettingPwd(false)
@@ -639,6 +629,7 @@ export function AdminUsersPage() {
             options={ROLE_FILTER_OPTIONS}
             onChange={(value) => setParams({ role: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -648,6 +639,7 @@ export function AdminUsersPage() {
             options={[...USER_STATUS_FILTER_OPTIONS]}
             onChange={(value) => setParams({ status: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -713,7 +705,7 @@ export function AdminUsersPage() {
             />
           </div>
         ) : (
-          <>
+          <div key={`${roleFilter}-${statusFilter}-${page}`} className="eo-panel-swap">
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={adminUi.table}>
@@ -743,17 +735,20 @@ export function AdminUsersPage() {
                           !item.isActive && 'bg-rose-50 hover:bg-rose-100',
                         )}
                       >
-                        <td className="max-w-[215px] px-3 py-3">
-                          <div className="min-w-0">
-                            <p className="text-sm leading-snug font-semibold text-[#0F2854]">
-                              {item.fullName}
-                              {isSelf ? (
-                                <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-[#0F2854] bg-[#0F2854] px-2 py-0.5 text-[11px] font-semibold text-white">
-                                  Tài khoản hiện tại
-                                </span>
-                              ) : null}
-                            </p>
-                            <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">{item.email}</p>
+                        <td className="max-w-[235px] px-3 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <RoleAvatar fullName={item.fullName} role={item.role} size="md" />
+                            <div className="min-w-0">
+                              <p className="text-sm leading-snug font-semibold text-[#0F2854]">
+                                {item.fullName}
+                                {isSelf ? (
+                                  <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-[#0F2854] bg-[#0F2854] px-2 py-0.5 text-[11px] font-semibold text-white">
+                                    Tài khoản hiện tại
+                                  </span>
+                                ) : null}
+                              </p>
+                              <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">{item.email}</p>
+                            </div>
                           </div>
                         </td>
                         <td className="px-2.5 py-3 font-mono text-xs font-medium text-[#0F2854]">
@@ -871,7 +866,7 @@ export function AdminUsersPage() {
             </div>
 
             {/* Mobile Card List (zero horizontal overflow at 375px, >= 44px touch targets) */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {users.map((item) => {
                 const isSelf = item.id === currentUser?.id
                 return (
@@ -888,9 +883,12 @@ export function AdminUsersPage() {
                     )}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#0F2854]">{item.fullName}</p>
-                        <p className="mt-0.5 text-[13px] text-[#1E3A5F] break-all">{item.email}</p>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <RoleAvatar fullName={item.fullName} role={item.role} size="md" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#0F2854]">{item.fullName}</p>
+                          <p className="mt-0.5 text-[13px] text-[#1E3A5F] break-all">{item.email}</p>
+                        </div>
                       </div>
                       <span
                         className={cn(
@@ -989,7 +987,7 @@ export function AdminUsersPage() {
                 onPageChange={(nextPage) => setParams({ page: nextPage })}
               />
             ) : null}
-          </>
+          </div>
         )}
       </section>
 
@@ -1095,8 +1093,7 @@ export function AdminUsersPage() {
                 }}
                 aria-invalid={Boolean(createFieldErrors.role)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
+                  adminUi.select,
                   'mt-1.5',
                   createFieldErrors.role && fieldInvalidClass,
                 )}
@@ -1418,7 +1415,7 @@ export function AdminUsersPage() {
                     setNextRoleStudentCode(editRoleUser.studentCode ?? '')
                   }
                 }}
-                className={cn(ds.field, adminUi.input, 'mt-1.5')}
+                className={cn(adminUi.select, 'mt-1.5')}
               >
                 {ADMIN_ROLE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>

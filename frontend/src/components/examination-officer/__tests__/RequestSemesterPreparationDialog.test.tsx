@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RequestSemesterPreparationDialog } from '../RequestSemesterPreparationDialog'
+import { resolveDefaultExamDate } from '../eoFormatters'
 import { officialExamService } from '@/services/officialExam.service'
 import { examPreparationService } from '@/services/examPreparation.service'
 
@@ -88,7 +89,7 @@ describe('RequestSemesterPreparationDialog', () => {
     })
   })
 
-  it('enforces Strict Gate Q7: disables courses with 0 shifts and only requests preparation for sessions with activeShiftCount > 0', async () => {
+  it('allows requesting preparation early: auto-creates missing sessions via batchCreateSessions and requests all selected courses', async () => {
     const onCompleted = vi.fn()
     const onClose = vi.fn()
 
@@ -142,6 +143,26 @@ describe('RequestSemesterPreparationDialog', () => {
         reSession: null,
       },
     ])
+    vi.mocked(officialExamService.batchCreateSessions).mockResolvedValue({
+      semesterId: 'sem-1',
+      createdCount: 1,
+      sessions: [
+        {
+          id: 'session-created-2',
+          courseId: 'course-2',
+          semesterId: 'sem-1',
+          examAttemptType: 'FE',
+          examStructureId: '',
+          title: 'PRN231 · FA26 · Thi lần 1',
+          examDate: '2099-11-17',
+          hasFollowUp: false,
+          maxFollowUpQuestions: 2,
+          examInputMode: 'VoiceWithTranscriptEdit',
+          transcriptBufferSeconds: 60,
+          status: 'scheduled',
+        },
+      ],
+    })
 
     render(
       <RequestSemesterPreparationDialog
@@ -173,16 +194,17 @@ describe('RequestSemesterPreparationDialog', () => {
 
     expect(await screen.findByText('SWD392')).toBeInTheDocument()
     expect(screen.getByText('PRN231')).toBeInTheDocument()
-    expect(screen.getByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/2 ca · Sẵn sàng gửi/i)).toBeInTheDocument()
+    expect(screen.getByText(/Tự tạo đợt & đặt đề sớm/i)).toBeInTheDocument()
 
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes[0]).not.toBeDisabled()
     expect(checkboxes[0]).toBeChecked()
-    expect(checkboxes[1]).toBeDisabled()
-    expect(checkboxes[1]).not.toBeChecked()
+    expect(checkboxes[1]).not.toBeDisabled()
+    expect(checkboxes[1]).toBeChecked()
 
-    expect(screen.getByLabelText(/Số bộ đề \/ môn/i)).toHaveValue(20)
-    const submitBtn = screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i })
+    expect(screen.getByLabelText(/Số bộ đề \/ môn/i)).toHaveValue(24)
+    const submitBtn = screen.getByRole('button', { name: /Gửi yêu cầu cho 2 môn/i })
     await waitFor(() => expect(submitBtn).toBeEnabled())
 
     fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
@@ -191,17 +213,32 @@ describe('RequestSemesterPreparationDialog', () => {
     fireEvent.click(submitBtn)
 
     await waitFor(() =>
-      expect(examPreparationService.request).toHaveBeenCalledWith(
-        'session-ready-1',
-        expect.objectContaining({ requiredSetCount: 20 }),
+      expect(officialExamService.batchCreateSessions).toHaveBeenCalledWith(
+        'sem-1',
+        expect.objectContaining({
+          examAttemptType: 'FE',
+          skipExisting: true,
+          courses: [{ courseId: 'course-2' }],
+        }),
       ),
     )
-    expect(officialExamService.batchCreateSessions).not.toHaveBeenCalled()
+    await waitFor(() => expect(examPreparationService.request).toHaveBeenCalledTimes(2))
+    expect(examPreparationService.request).toHaveBeenCalledWith(
+      'session-ready-1',
+      expect.objectContaining({ requiredSetCount: 24 }),
+    )
+    expect(examPreparationService.request).toHaveBeenCalledWith(
+      'session-created-2',
+      expect.objectContaining({ requiredSetCount: 24 }),
+    )
     expect(onCompleted).toHaveBeenCalled()
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('blocks submit when all semester courses have 0 shifts (prevents 422 SHIFTS_REQUIRED_BEFORE_PREPARATION)', async () => {
+  it('allows submit when semester courses have 0 shifts (early exam preparation request)', async () => {
+    const onCompleted = vi.fn()
+    const onClose = vi.fn()
+
     render(
       <RequestSemesterPreparationDialog
         open
@@ -225,19 +262,33 @@ describe('RequestSemesterPreparationDialog', () => {
           },
         ]}
         preparations={[]}
-        onClose={vi.fn()}
-        onCompleted={vi.fn()}
+        onClose={onClose}
+        onCompleted={onCompleted}
       />,
     )
 
     expect(await screen.findByText('SWD392')).toBeInTheDocument()
-    expect(screen.getByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toBeInTheDocument()
-    expect(screen.getByRole('checkbox')).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Gửi yêu cầu cho 0 môn/i })).toBeDisabled()
-    expect(examPreparationService.request).not.toHaveBeenCalled()
+    expect(screen.getByText(/Đã mở đợt · Đặt đề sớm/i)).toBeInTheDocument()
+    expect(screen.getByRole('checkbox')).not.toBeDisabled()
+    expect(screen.getByRole('checkbox')).toBeChecked()
+
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i }))
+
+    await waitFor(() =>
+      expect(examPreparationService.request).toHaveBeenCalledWith(
+        'session-no-shifts',
+        expect.objectContaining({ requiredSetCount: 20 }),
+      ),
+    )
+    expect(officialExamService.batchCreateSessions).not.toHaveBeenCalled()
+    expect(onCompleted).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
   })
 
-  it('fails closed under Strict Gate Q7 when activeShiftCount is missing/undefined on a session', async () => {
+  it('allows requesting early when activeShiftCount is omitted on scheduled sessions', async () => {
     vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
       {
         courseId: 'course-1',
@@ -314,7 +365,6 @@ describe('RequestSemesterPreparationDialog', () => {
             examInputMode: 'VoiceOnly',
             transcriptBufferSeconds: 60,
             status: 'scheduled',
-            // activeShiftCount intentionally omitted -> must fail closed!
           },
         ]}
         preparations={[]}
@@ -327,13 +377,12 @@ describe('RequestSemesterPreparationDialog', () => {
     expect(screen.getByText('PRN231')).toBeInTheDocument()
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes).toHaveLength(2)
-    expect(checkboxes[0]).toBeDisabled()
-    expect(checkboxes[0]).not.toBeChecked()
-    expect(checkboxes[1]).toBeDisabled()
-    expect(checkboxes[1]).not.toBeChecked()
-    expect(screen.getAllByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toHaveLength(2)
-    expect(screen.getByRole('button', { name: /Gửi yêu cầu cho 0 môn/i })).toBeDisabled()
-    expect(examPreparationService.request).not.toHaveBeenCalled()
+    expect(checkboxes[0]).not.toBeDisabled()
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).not.toBeDisabled()
+    expect(checkboxes[1]).toBeChecked()
+    expect(screen.getAllByText(/Đã mở đợt · Đặt đề sớm/i)).toHaveLength(2)
+    expect(screen.getByRole('button', { name: /Gửi yêu cầu cho 2 môn/i })).toBeEnabled()
   })
 
   it('excludes completed and cancelled sessions from selection even when activeShiftCount > 0', async () => {
@@ -502,7 +551,7 @@ describe('RequestSemesterPreparationDialog', () => {
     )
   })
 
-  it('falls back to activeShiftCountBySessionId when session.activeShiftCount is omitted while staying fail-closed for 0 or missing', async () => {
+  it('falls back to activeShiftCountBySessionId and allows early preparation request when 0 shifts', async () => {
     vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
       {
         courseId: 'course-1',
@@ -610,10 +659,10 @@ describe('RequestSemesterPreparationDialog', () => {
     expect(checkboxes).toHaveLength(2)
     expect(checkboxes[0]).not.toBeDisabled()
     expect(checkboxes[0]).toBeChecked()
-    expect(checkboxes[1]).toBeDisabled()
-    expect(checkboxes[1]).not.toBeChecked()
+    expect(checkboxes[1]).not.toBeDisabled()
+    expect(checkboxes[1]).toBeChecked()
     expect(screen.getByText(/2 ca · Sẵn sàng gửi/i)).toBeInTheDocument()
-    expect(screen.getByText(/Cần tạo ca thi trước \(Bước 2\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Đã mở đợt · Đặt đề sớm/i)).toBeInTheDocument()
 
     // Also verifies noValidate lets custom Vietnamese validation surface instead of native browser blocking
     fireEvent.change(screen.getByLabelText(/Số bộ đề \/ môn/i), {
@@ -622,11 +671,157 @@ describe('RequestSemesterPreparationDialog', () => {
     fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
       target: { value: '2099-11-15T17:00' },
     })
-    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 2 môn/i }))
 
     expect(
       await screen.findByText(/Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50\./i),
     ).toBeInTheDocument()
     expect(examPreparationService.request).not.toHaveBeenCalled()
+  })
+
+  it('Package A: sorts semesters newest-first and defaults to pickCurrentSemester when defaultSemesterId is omitted', async () => {
+    const oldSem = {
+      id: 'sem-old',
+      code: 'SP25',
+      name: 'Spring 2025',
+      startDate: '2025-01-01',
+      endDate: '2025-04-30',
+      isActive: false,
+    }
+    const currentSem = {
+      id: 'sem-current',
+      code: 'CURRENT',
+      name: 'Current Active Semester',
+      startDate: '2020-01-01',
+      endDate: '2099-12-31',
+      isActive: true,
+    }
+    const futureSem = {
+      id: 'sem-future',
+      code: 'FA99',
+      name: 'Fall 2099',
+      startDate: '2099-09-01',
+      endDate: '2099-12-31',
+      isActive: false,
+    }
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[oldSem, currentSem, futureSem]}
+        sessions={[]}
+        preparations={[]}
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    )
+
+    const semesterSelect = screen.getByLabelText(/Học kỳ \*/) as HTMLSelectElement
+    expect(semesterSelect.value).toBe('sem-current')
+    const optionValues = Array.from(semesterSelect.querySelectorAll('option')).map(
+      (opt) => opt.value,
+    )
+    expect(optionValues).toEqual(['sem-future', 'sem-old', 'sem-current'])
+    await waitFor(() =>
+      expect(officialExamService.getEligibleCourses).toHaveBeenCalledWith('sem-current'),
+    )
+  })
+
+  it('handles skipExisting concurrency fallback via getSessions and refreshes parent when session created before partial request failure', async () => {
+    const onCompleted = vi.fn()
+    const onClose = vi.fn()
+
+    vi.mocked(officialExamService.batchCreateSessions).mockResolvedValue({
+      semesterId: 'sem-1',
+      createdCount: 0,
+      sessions: [],
+    })
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-concurrent-1',
+        courseId: 'course-1',
+        semesterId: 'sem-1',
+        examAttemptType: 'FE',
+        examStructureId: '',
+        title: 'SWD392 · FA26 · Thi lần 1',
+        examDate: '2099-11-20',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+      },
+    ])
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[]}
+        preparations={[]}
+        onClose={onClose}
+        onCompleted={onCompleted}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.getSessions).toHaveBeenCalledWith({ semesterId: 'sem-1' }),
+    )
+    await waitFor(() =>
+      expect(examPreparationService.request).toHaveBeenCalledWith(
+        'session-concurrent-1',
+        expect.objectContaining({ requiredSetCount: 20 }),
+      ),
+    )
+    expect(onCompleted).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('calls onCompleted to sync newly created sessions even if subsequent examPreparationService.request fails, and clamps examDate to semester bounds', async () => {
+    expect(
+      resolveDefaultExamDate(new Date(2026, 10, 10, 17, 0), {
+        startDate: '2027-01-05',
+        endDate: '2027-04-30',
+      }),
+    ).toBe('2027-01-05')
+    expect(
+      resolveDefaultExamDate(new Date(2026, 11, 30, 17, 0), {
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+      }),
+    ).toBe('2026-12-30')
+
+    const onCompleted = vi.fn()
+    const onClose = vi.fn()
+    vi.mocked(examPreparationService.request).mockRejectedValueOnce(new Error('Network down'))
+
+    render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[]}
+        preparations={[]}
+        onClose={onClose}
+        onCompleted={onCompleted}
+      />,
+    )
+
+    expect(await screen.findByText('SWD392')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 1 môn/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/SWD392:/i)
+    expect(onCompleted).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

@@ -85,10 +85,17 @@ public sealed class LogAntiCheatEventCommandHandler(
             request.TicketId,
             async ct =>
             {
+                var isCameraUnavailableAtCheckIn = string.Equals(
+                    normalizedEventType,
+                    AntiCheatEventType.CameraUnavailableAtCheckIn,
+                    StringComparison.Ordinal);
+
                 var ticket = await context.StudentExamTickets
                     .Include(t => t.Student)
                     .FirstOrDefaultAsync(
-                        t => t.Id == request.TicketId && t.ShiftId == request.ShiftId && t.StudentId == request.StudentId,
+                        t => t.Id == request.TicketId
+                            && t.StudentId == request.StudentId
+                            && ((isCameraUnavailableAtCheckIn && request.ShiftId == Guid.Empty) || t.ShiftId == request.ShiftId),
                         ct);
 
                 if (ticket is null)
@@ -134,7 +141,8 @@ public sealed class LogAntiCheatEventCommandHandler(
                         request.DeviceId,
                         request.KioskSessionToken,
                         requireSessionToken: !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash),
-                        requireBoundDevice: true);
+                        requireBoundDevice: !isCameraUnavailableAtCheckIn,
+                        allowUnlockedPendingRebind: isCameraUnavailableAtCheckIn);
                     if (deviceError is not null)
                     {
                         return (Result<ExamAntiCheatLogDto>.Failure(deviceError), false);
@@ -188,9 +196,15 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                 var violationCount = previousCount + 1;
 
-                var effectiveSeverity = normalizedSeverity;
-                if (violationCount >= OfficialExamRules.MaxAllowedWindowBlurs
-                    || IsCriticalByodEvent(normalizedEventType))
+                var effectiveSeverity = isCameraUnavailableAtCheckIn
+                    ? AntiCheatSeverity.Low
+                    : normalizedSeverity;
+
+                if (!isCameraUnavailableAtCheckIn
+                    && ((isWindowBlur
+                            && violationCount >= OfficialExamRules.WindowBlurLockThreshold)
+                        || (!isWindowBlur && violationCount >= 3)
+                        || IsCriticalByodEvent(normalizedEventType)))
                 {
                     effectiveSeverity = AntiCheatSeverity.Critical;
                 }
@@ -203,7 +217,7 @@ public sealed class LogAntiCheatEventCommandHandler(
                 {
                     Id = logId,
                     TicketId = request.TicketId,
-                    ShiftId = request.ShiftId,
+                    ShiftId = ticket.ShiftId,
                     StudentId = request.StudentId,
                     EventType = normalizedEventType,
                     Severity = effectiveSeverity,
@@ -215,14 +229,17 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                 context.ExamAntiCheatLogs.Add(log);
 
-                // Server-authoritative blur > 3 (lần thứ 4) từ Kiosk sinh viên -> tự động khóa tạm vé LOCKED.
+                // Server-authoritative: lần WINDOW_BLUR thứ hai hoặc tín hiệu môi trường nghiêm trọng
+                // từ Kiosk sinh viên sẽ tự động khóa tạm vé LOCKED.
                 // Cố tình GIỮ NGUYÊN ticket_section_states & ticket_slot_states (không đóng sang COMPLETED/TICKET_LOCKED) vì đây là khóa tạm thời
                 // trên máy BYOD: khi Khảo thí mở khóa (UnlockExamTicketDevice) và thí sinh check-in lại, server sẽ tự fast-forward 2 tầng (Section -> Slot)
                 // theo đồng hồ thực tế mà bảo toàn AudioPlayCount và WrittenAnswerText thay vì đóng trắng toàn bộ bài thi. Mọi thao tác đều bị chặn bởi ticket.Status == LOCKED.
                 // Điều Cấm Kỵ 14: Proctor chỉ ghi biên bản vi phạm, TUYỆT ĐỐI không được kích hoạt khóa/đình chỉ vé thi.
-                if (actor.Role == UserRole.Student
-                    && isWindowBlur
-                    && violationCount > OfficialExamRules.MaxAllowedWindowBlurs
+                var shouldAutoLock = actor.Role == UserRole.Student
+                    && !isCameraUnavailableAtCheckIn
+                    && ((isWindowBlur && violationCount >= OfficialExamRules.WindowBlurLockThreshold)
+                        || IsCriticalByodEvent(normalizedEventType));
+                if (shouldAutoLock
                     && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
                 {
                     ticket.Status = ExamTicketStatus.Locked;
@@ -230,11 +247,15 @@ public sealed class LogAntiCheatEventCommandHandler(
                     {
                         Id = Guid.NewGuid(),
                         UserId = actor.Id,
-                        Action = "TICKET_AUTO_LOCKED_BLUR_VIOLATION",
+                        Action = isWindowBlur
+                            ? "TICKET_AUTO_LOCKED_BLUR_VIOLATION"
+                            : "TICKET_AUTO_LOCKED_CRITICAL_ENVIRONMENT",
                         EntityName = "student_exam_tickets",
                         EntityId = ticket.Id,
                         OldValues = ExamTicketStatus.InProgress,
-                        NewValues = $"status={ExamTicketStatus.Locked};blurCount={violationCount}",
+                        NewValues = isWindowBlur
+                            ? $"status={ExamTicketStatus.Locked};blurCount={violationCount}"
+                            : $"status={ExamTicketStatus.Locked};eventType={normalizedEventType}",
                         CreatedAt = now
                     });
                 }
@@ -277,6 +298,7 @@ public sealed class LogAntiCheatEventCommandHandler(
     private static bool IsCriticalByodEvent(string eventType) =>
         eventType is AntiCheatEventType.VmDetected
             or AntiCheatEventType.RemoteControl
+            or AntiCheatEventType.DeviceDisconnection
             or AntiCheatEventType.AudioTamper;
 
     private static ExamAntiCheatLogDto ToDto(

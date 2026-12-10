@@ -425,20 +425,9 @@ export function CourseExamSetBankPanel({
   async function submitEditAssignment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editingAssignment || editPendingRef.current) return
-    const activePaperCount =
-      editingAssignment.draft +
-      editingAssignment.pending +
-      editingAssignment.needsRevision +
-      editingAssignment.approved
     const parsedCount = Number(editSetCount.trim())
     if (!editSetCount.trim() || !Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 30) {
       setEditError('Số bộ đề giao phải là số nguyên từ 1 đến 30.')
-      return
-    }
-    if (activePaperCount > 0 && parsedCount < activePaperCount) {
-      setEditError(
-        `Giảng viên đã có ${activePaperCount} bộ đề; số bộ đề được giao không được nhỏ hơn ${activePaperCount}.`,
-      )
       return
     }
     const parsedDeadline = new Date(editDeadline)
@@ -1057,13 +1046,7 @@ export function CourseExamSetBankPanel({
               <input
                 id="bank-edit-set-count"
                 type="number"
-                min={Math.max(
-                  1,
-                  editingAssignment.draft +
-                    editingAssignment.pending +
-                    editingAssignment.needsRevision +
-                    editingAssignment.approved,
-                )}
+                min={1}
                 max={30}
                 step={1}
                 disabled={editBusy}

@@ -2,7 +2,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminConfigsPage } from '../AdminConfigsPage'
-import { MF01_CONFIG_RULES } from '../mf01ConfigRules'
+import { LIVE_PRACTICE_CONFIG_RULES, MF01_CONFIG_RULES } from '../mf01ConfigRules'
 import { adminService, type SystemConfigItem } from '@/services/admin.service'
 import { toast } from '@/components/common/toastStore'
 
@@ -132,13 +132,9 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     // Decimal string '2.5'
     fireEvent.change(input, { target: { value: '2.5' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
     expect(
-      screen.getByText(
-        'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-      ),
+      screen.getByText('Giá trị cấu hình phải là một số nguyên hợp lệ.'),
     ).toBeInTheDocument()
 
     // Non-numeric 'abc' (coerced to empty by number input) and explicit empty ''
@@ -146,27 +142,21 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(input, { target: { value: 'abc' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
     expect(
-      screen.getByText(
-        'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-      ),
+      screen.getByText('Giá trị cấu hình phải là một số nguyên hợp lệ.'),
     ).toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '3' } })
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
     expect(
-      screen.getByText(
-        'Giá trị cấu hình [MaxPracticeFollowUpQuestions] phải là một số nguyên hợp lệ.',
-      ),
+      screen.getByText('Giá trị cấu hình phải là một số nguyên hợp lệ.'),
     ).toBeInTheDocument()
 
     // Out-of-range '6'
     fireEvent.change(input, { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
-    expect(mockToastError).toHaveBeenCalledWith(
-      expect.stringContaining('phải nằm trong khoảng từ 1 đến 5'),
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
     expect(screen.getByText(/phải nằm trong khoảng từ 1 đến 5/i)).toBeInTheDocument()
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
 
@@ -215,9 +205,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Số câu tối đa (6) không được nhỏ hơn số câu tối thiểu (7).',
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
     expect(
       screen.getByText('Số câu tối đa (6) không được nhỏ hơn số câu tối thiểu (7).'),
     ).toBeInTheDocument()
@@ -261,9 +249,10 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
-    expect(mockToastError).toHaveBeenCalledWith(
-      'Số câu tối thiểu (6) không được lớn hơn số câu tối đa (5).',
-    )
+    expect(mockToastError).not.toHaveBeenCalled()
+    expect(
+      screen.getByText('Số câu tối thiểu (6) không được lớn hơn số câu tối đa (5).'),
+    ).toBeInTheDocument()
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
   })
 
@@ -297,9 +286,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
         value: '1',
         description: 'Số câu hỏi phụ tối đa khi điểm câu gốc trong [4.0, 8.0].',
       })
-      expect(mockToastSuccess).toHaveBeenCalledWith(
-        expect.stringContaining('Đã cập nhật cấu hình [MaxPracticeFollowUpQuestions]'),
-      )
+      expect(mockToastSuccess).not.toHaveBeenCalled()
       expect(screen.getByRole('status')).toHaveTextContent(
         'Đã cập nhật cấu hình [MaxPracticeFollowUpQuestions].',
       )
@@ -342,9 +329,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
 
     await waitFor(() => {
-      expect(mockToastError).toHaveBeenCalledWith(
-        'Giá trị cấu hình không nằm trong giới hạn cho phép của hệ thống.',
-      )
+      expect(mockToastError).not.toHaveBeenCalled()
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Giá trị cấu hình không nằm trong giới hạn cho phép của hệ thống.',
       )
@@ -484,6 +469,7 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
 
     await waitFor(() => {
       expect(mockGetSystemConfigs).toHaveBeenCalledTimes(2)
+      expect(mockToastError).not.toHaveBeenCalled()
       expect(screen.getByRole('alert')).toHaveTextContent('Vượt giới hạn tốc độ.')
     })
 
@@ -602,10 +588,10 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
 
   it('12. M1-3: Chặn cận dưới 2 cho MinMixedPracticeQuestions và MaxMixedPracticeQuestions (3..50)', async () => {
     expect(MF01_CONFIG_RULES.MinMixedPracticeQuestions.validate?.(2, initialMF01Configs)).toBe(
-      'Giá trị [MinMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.',
+      'Giá trị phải nằm trong khoảng từ 3 đến 50.',
     )
     expect(MF01_CONFIG_RULES.MaxMixedPracticeQuestions.validate?.(2, initialMF01Configs)).toBe(
-      'Giá trị [MaxMixedPracticeQuestions] phải nằm trong khoảng từ 3 đến 50.',
+      'Giá trị phải nằm trong khoảng từ 3 đến 50.',
     )
 
     render(
@@ -637,6 +623,108 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
     expect(screen.getByText(/phải nằm trong khoảng từ 3 đến 50/i)).toBeInTheDocument()
+    expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
+  })
+
+  it('13. Phase 3: Quản trị 5 khóa Gemini Live (khởi tạo mặc định, toggle boolean Practice:LiveEnabled và kiểm tra miền 60..600)', async () => {
+    expect(Object.keys(LIVE_PRACTICE_CONFIG_RULES)).toEqual([
+      'Practice:LiveEnabled',
+      'Practice:LiveMaxSessionsPerCoursePerDay',
+      'Practice:LiveMaxDurationSeconds',
+      'Practice:LiveIdleTimeoutSeconds',
+      'Practice:LiveMaxOffTopicStrikes',
+    ])
+
+    const liveConfigs: SystemConfigItem[] = [
+      ...initialMF01Configs,
+      {
+        id: 'cfg-live-1',
+        key: 'Practice:LiveEnabled',
+        value: 'true',
+        description: 'Bật/tắt phỏng vấn trực tiếp',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-2',
+        key: 'Practice:LiveMaxSessionsPerCoursePerDay',
+        value: '3',
+        description: 'Hạn ngạch mỗi môn mỗi ngày',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-3',
+        key: 'Practice:LiveMaxDurationSeconds',
+        value: '300',
+        description: 'Thời lượng tối đa',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-4',
+        key: 'Practice:LiveIdleTimeoutSeconds',
+        value: '45',
+        description: 'Thời gian im lặng',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-5',
+        key: 'Practice:LiveMaxOffTopicStrikes',
+        value: '2',
+        description: 'Số lần cảnh báo lạc đề',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+    ]
+
+    mockGetSystemConfigs
+      .mockResolvedValueOnce(initialMF01Configs)
+      .mockResolvedValueOnce(liveConfigs)
+    mockUpdateSystemConfig.mockResolvedValue(liveConfigs[6])
+
+    render(
+      <MemoryRouter>
+        <AdminConfigsPage />
+      </MemoryRouter>,
+    )
+
+    // Khởi tạo 5 tham số phỏng vấn trực tiếp còn thiếu
+    const initLiveBtn = await screen.findByRole('button', {
+      name: /Khởi tạo 5 tham số phỏng vấn trực tiếp/i,
+    })
+    fireEvent.click(initLiveBtn)
+
+    await waitFor(() => {
+      expect(mockUpdateSystemConfig).toHaveBeenCalledTimes(5)
+      expect(screen.getAllByText('Practice:LiveEnabled').length).toBeGreaterThan(0)
+    })
+
+    // Toggle boolean Practice:LiveEnabled -> false
+    mockUpdateSystemConfig.mockClear()
+    mockUpdateSystemConfig.mockResolvedValueOnce({
+      ...liveConfigs[6],
+      value: 'false',
+    })
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa Practice:LiveEnabled' })[0],
+    )
+    const boolSelect = screen.getByLabelText(/Giá trị cấu hình/i) as HTMLSelectElement
+    expect(boolSelect.tagName).toBe('SELECT')
+    fireEvent.change(boolSelect, { target: { value: 'false' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+
+    await waitFor(() => {
+      expect(mockUpdateSystemConfig).toHaveBeenCalledWith(
+        'Practice:LiveEnabled',
+        expect.objectContaining({ value: 'false' }),
+      )
+    })
+
+    // Validate Practice:LiveMaxDurationSeconds bounds (60..600)
+    mockUpdateSystemConfig.mockClear()
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa Practice:LiveMaxDurationSeconds' })[0],
+    )
+    fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '59' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+    expect(screen.getByText(/phải nằm trong khoảng từ 60 đến 600/i)).toBeInTheDocument()
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
   })
 })

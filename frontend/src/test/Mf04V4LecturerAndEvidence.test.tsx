@@ -2208,7 +2208,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     ).toBeInTheDocument()
   })
 
-  it('Wave 2B: ExamPaperAuthoringDialog loại trừ TEXT_WRITING khỏi aiEligibleRemaining và PaperBankDialog chặn chọn 2 bản sao cùng sourceQuestionId', async () => {
+  it('Wave 2B: ExamPaperAuthoringDialog cho phép AI sinh TEXT_WRITING (loại trừ STIMULUS/ORAL_REPRODUCTION) và PaperBankDialog chặn chọn 2 bản sao cùng sourceQuestionId', async () => {
     const bp = buildV4Blueprint()
     const simpleBp: ExamBlueprint = {
       id: bp.id,
@@ -2240,10 +2240,40 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
       />,
     )
 
-    // Slot 1 is STIMULUS_MULTI_ORAL (minSubItems=2 + Audio) and Slot 2 is TEXT_WRITING -> 0 AI-eligible slots
-    const aiBtn = screen.getByRole('button', { name: /Tạo bằng AI \(0\)/i })
-    expect(aiBtn).toBeDisabled()
+    // Slot 1 is STIMULUS_MULTI_ORAL (minSubItems=2 + Audio) -> excluded; Slot 2 is TEXT_WRITING (minSubItems=0, no Audio) -> AI-eligible (1)
+    const aiBtn = screen.getByRole('button', { name: /Tạo bằng AI \(1\)/i })
+    expect(aiBtn).toBeEnabled()
     unmount()
+
+    // Non-AI archetype (ORAL_REPRODUCTION) remains excluded -> 0 AI-eligible slots
+    const bpWithRepro: OfficialBlueprintDto = {
+      ...bp,
+      sections: bp.sections.map((sec) => ({
+        ...sec,
+        slots: sec.slots.map((sl) =>
+          sl.archetypeCode === 'TEXT_WRITING' ? { ...sl, archetypeCode: 'ORAL_REPRODUCTION' } : sl,
+        ),
+      })),
+    }
+    const { unmount: unmountRepro } = render(
+      <ExamPaperAuthoringDialog
+        preparation={{
+          courseId: COURSE_UUID,
+          courseCode: 'ENW492',
+          title: 'Kỳ thi FE ENW492',
+          sessionId: 'session-1',
+        }}
+        assignment={null}
+        blueprint={simpleBp}
+        officialBlueprint={bpWithRepro}
+        questionTypes={[QT_STIMULUS, QT_WRITING]}
+        clos={[CLO_1]}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tạo bằng AI \(0\)/i })).toBeDisabled()
+    unmountRepro()
 
     // PaperBankDialog blocks selecting two bank items that share the same sourceQuestionId
     const openSlots: QuestionSlot[] = [

@@ -27,6 +27,7 @@ using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
+using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.CompleteTicketSection;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateAudioUploadAuthorization;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization;
@@ -154,7 +155,11 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         db.AddRange(officer, examiner, regrader, student, semester, course, qType, structure, sec1, sec2, slot1, slot2, rubric, c1, c2, q1, q2, examSet, esq1, esq2, session, sessionSet, shift, ticket, sub1Main, sub1Fu, sub2Main, eval1Main, eval1Fu, eval2Main);
         await db.SaveChangesAsync();
 
-        // 1. PublishGrades -> computes hash with weighted slots + AiEvaluations.Details (9.70m)
+        // 1. FinalizeShiftGrading -> PublishGrades -> computes hash with weighted slots + AiEvaluations.Details (9.70m)
+        var finalize = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(db)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), default);
+        finalize.IsSuccess.Should().BeTrue(finalize.Error);
+
         var publish = await new PublishGradesCommandHandler(db).Handle(new PublishGradesCommand(shift.Id, officer.Id), default);
         publish.IsSuccess.Should().BeTrue(publish.Error);
         var certHash = (await db.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift.Id)).CertificateHash!;
@@ -724,17 +729,22 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         lobbyCheckIn.Value.SectionStates.Should().BeEmpty();
         (await db.TicketSectionStates.CountAsync(s => s.TicketId == ticket.Id)).Should().Be(0);
 
-        // 2. Now EO publishes & opens shift -> Resume check-in at 10:00 starts S1 (10:00..10:05) and ExamDeadlineUtc = 10:20
+        // 2. EO publishes/opens the shift and the proctor marks attendance. Check-in only rotates the kiosk token;
+        // the explicit StartExam command starts S1 (10:00..10:05) and ExamDeadlineUtc = 10:20.
         shift.IsExamPublished = true;
         shift.Status = ExamShiftWindow.InProgress;
+        ticket.Status = ExamTicketStatus.InProgress;
         await db.SaveChangesAsync();
 
-        var realStart = await checkInHandler.Handle(new CheckInExamTicketCommand(student.Id, ticket.Id, "10.0.0.1", t0, DeviceA), default);
+        var attendedCheckIn = await checkInHandler.Handle(new CheckInExamTicketCommand(student.Id, ticket.Id, "10.0.0.1", t0, DeviceA), default);
+        attendedCheckIn.IsSuccess.Should().BeTrue(attendedCheckIn.Error);
+        var token = attendedCheckIn.Value.ActiveSessionToken!;
+        var realStart = await new StartExamTicketCommandHandler(db).Handle(
+            new StartExamTicketCommand(student.Id, ticket.Id, t0, DeviceA, token), default);
         realStart.IsSuccess.Should().BeTrue(realStart.Error);
         realStart.Value.ExamStartedAt.Should().Be(t0);
         realStart.Value.ExamDeadlineUtc.Should().Be(t0.AddMinutes(20));
         realStart.Value.ActiveSectionId.Should().Be(sec1.Id);
-        var token = realStart.Value.ActiveSessionToken!;
 
         // 3. Recovery check-in at 10:05:03 (within 5s grace) MUST keep S1 IN_PROGRESS (no premature TIMED_OUT)
         var graceRecovery = await checkInHandler.Handle(new CheckInExamTicketCommand(student.Id, ticket.Id, "10.0.0.1", t0.AddMinutes(5).AddSeconds(3), DeviceA), default);

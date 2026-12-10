@@ -65,6 +65,8 @@ function normalizeCourse(value: unknown): CourseDto {
     return invalidResponse('API môn học trả về thiếu trường hoặc sai kiểu dữ liệu.')
   }
 
+  const maxLivePracticePerDay = readNumber(value, 'maxLivePracticePerDay')
+
   return {
     id,
     code,
@@ -75,6 +77,7 @@ function normalizeCourse(value: unknown): CourseDto {
     hasFollowUp,
     examInputMode: examInputMode as ExamInputMode,
     isActive,
+    ...(maxLivePracticePerDay !== null ? { maxLivePracticePerDay } : {}),
   }
 }
 
@@ -102,6 +105,7 @@ function normalizeConfiguration(value: unknown): CourseConfigurationDto {
     mockExamTotalQuestions: readNumber(value, 'mockExamTotalQuestions') ?? undefined,
     mockExamDifficultyDistribution: readString(value, 'mockExamDifficultyDistribution') ?? undefined,
     mockExamBloomDistribution: readString(value, 'mockExamBloomDistribution') ?? undefined,
+    maxLivePracticePerDay: readNumber(value, 'maxLivePracticePerDay'),
   }
 }
 

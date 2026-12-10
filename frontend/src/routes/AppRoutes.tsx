@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import { Navigate, Outlet, Route, createRoutesFromElements } from 'react-router-dom'
 import { AdminDashboardRouteEntry } from '@/routes/AdminDashboardRouteEntry'
 import { AppLayout } from '@/components/layout/AppLayout'
+import { AdminLayout } from '@/layouts/AdminLayout'
 import { ExaminationOfficerLayout } from '@/layouts/ExaminationOfficerLayout'
 import { RoleRouteErrorBoundary, RouterErrorElement } from '@/components/common/ErrorBoundary'
 import { LegacyRoleRouteLayout } from '@/routes/LegacyRoleRouteLayout'
@@ -15,6 +16,7 @@ import {
   AdminNotificationsPage,
   AdminSemestersPage,
   AdminUsersPage,
+  AiCalibrationDashboardPage,
   DepartmentHeadDashboardPage,
   DepartmentLecturerAssignmentPage,
   DepartmentCourseClosPage,
@@ -35,6 +37,7 @@ import {
   LecturerClassDetailPage,
   LecturerClassManagementPage,
   LecturerDashboardPage,
+  ProctorShiftsPage,
   ProctorAttendancePage,
   QuestionStudioPage,
   ExaminationOfficerDashboardPage,
@@ -54,10 +57,10 @@ import {
   InClassExamSessionPage,
   PracticePage,
   PracticeSessionPage,
+  PracticeLiveSessionPage,
   MockExamPage,
   MockExamSessionPage,
-  OfficialExamPage,
-  ExamHistoryPage,
+  StudentOfficialExamsPage,
 } from '@/routes/AppRoutePages'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 
@@ -135,16 +138,20 @@ export const appRoutes = createRoutesFromElements(
             <Route path="/in-class-exam" element={<StudentInClassExamPage />} />
             <Route path="/practice" element={<PracticePage />} />
             <Route path="/practice/session" element={<PracticeSessionPage />} />
+            <Route path="/practice/live" element={<PracticeLiveSessionPage />} />
             <Route path="/mock-exam" element={<MockExamPage />} />
-            <Route path="/exam" element={<OfficialExamPage />} />
+            <Route path="/exam" element={<StudentOfficialExamsPage />} />
             <Route path="/student/official-exam" element={<Navigate to="/exam" replace />} />
-            <Route path="/results" element={<ExamHistoryPage />} />
           </Route>
         </Route>
       </Route>
 
       {/* Cổng riêng Cán bộ Khảo thí: chỉ vận hành MF-04 */}
       <Route element={<ProtectedRoute allowedRoles={['ExaminationOfficer']} />}>
+        <Route
+          path={ROUTE_PATHS.examinationOfficer.aiCalibration}
+          element={<Navigate to="/unauthorized" replace />}
+        />
         <Route element={<ExaminationOfficerLayout />}>
           <Route
             element={
@@ -189,11 +196,7 @@ export const appRoutes = createRoutesFromElements(
               element={<ExaminationOfficerGradePublicationPage />}
             />
             <Route
-              path="/examination-officer/appeals"
-              element={<AppealManagementPage />}
-            />
-            <Route
-              path="/examination-officer/appeals/:appealId"
+              path="/examination-officer/appeals/:appealId?"
               element={<AppealManagementPage />}
             />
             <Route path="/examination-officer/dlq" element={<ExaminationOfficerDlqPage />} />
@@ -297,9 +300,8 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.lecturer.questionBank} element={<QuestionStudioPage />} />
             <Route path={ROUTE_PATHS.lecturer.createQuestion} element={<CreateQuestionPage />} />
             <Route path={ROUTE_PATHS.lecturer.audit} element={<AuditEvidencePage />} />
-            <Route path={ROUTE_PATHS.lecturer.appeals} element={<AppealManagementPage />} />
             <Route
-              path={`${ROUTE_PATHS.lecturer.appeals}/:appealId`}
+              path={`${ROUTE_PATHS.lecturer.appeals}/:appealId?`}
               element={<AppealManagementPage />}
             />
           </Route>
@@ -346,13 +348,25 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.departmentHead.questionBank} element={<QuestionStudioPage />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/bank`} element={<Navigate to={ROUTE_PATHS.departmentHead.questionBank} replace />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/:requestId`} element={<QuestionReviewRequestsPage />} />
+            <Route
+              path={ROUTE_PATHS.departmentHead.aiCalibration}
+              element={<AiCalibrationDashboardPage />}
+            />
           </Route>
         </Route>
       </Route>
 
       {/* Proctor portal: attendance, seat monitor and anti-cheat violation logging */}
       <Route element={<ProtectedRoute allowedRoles={['Proctor']} />}>
-        <Route element={<AppLayout />}>
+        <Route
+          element={
+            <AppLayout
+              showSidebar={false}
+              canvasClassName="bg-[#F1F5FA]"
+              headerClassName="bg-[#F1F5FA]/95 backdrop-blur-sm border-b border-[#D5E1EE]/70"
+            />
+          }
+        >
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Giám thị">
@@ -362,6 +376,7 @@ export const appRoutes = createRoutesFromElements(
               </RoleRouteErrorBoundary>
             }
           >
+            <Route path="/proctor" element={<ProctorShiftsPage />} />
             <Route path="/proctor/attendance" element={<ProctorAttendancePage />} />
           </Route>
         </Route>
@@ -370,7 +385,7 @@ export const appRoutes = createRoutesFromElements(
       {/* Admin Portal: User management, academic catalog, configs, notifications, audit & MF-01/02/05 DLQ */}
       <Route element={<ProtectedRoute allowedRoles={['Admin']} />}>
         <Route path="/admin" element={<Navigate to={ROUTE_PATHS.admin.dashboard} replace />} />
-        <Route element={<AppLayout />}>
+        <Route element={<AdminLayout />}>
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Quản trị viên">
@@ -388,6 +403,7 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.admin.semesters} element={<AdminSemestersPage />} />
             <Route path={ROUTE_PATHS.admin.courses} element={<AdminCoursesPage />} />
             <Route path={ROUTE_PATHS.admin.configs} element={<AdminConfigsPage />} />
+            <Route path={ROUTE_PATHS.admin.aiCalibration} element={<AiCalibrationDashboardPage />} />
           </Route>
         </Route>
       </Route>

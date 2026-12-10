@@ -236,6 +236,11 @@ public sealed class Option1NonFeReadinessRegressionTests
         overrideRes.IsSuccess.Should().BeTrue(overrideRes.Error);
         overrideRes.Value.TicketStatus.Should().Be(ExamTicketStatus.Audited);
 
+        // Giám khảo chốt điểm toàn ca trước khi Khảo thí công bố
+        var finalizeRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(context)
+            .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+        finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
+
         // PublishGrades giờ thành công cho cả 3 thí sinh
         var publishRes = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);

@@ -48,9 +48,25 @@ public sealed class AuditEvidenceItemDto
     public decimal? WeightedFinalScore { get; set; }
     public decimal? TicketTotalAiScore { get; set; }
     public decimal? TicketTotalFinalScore { get; set; }
+    public bool HasCheckInPhoto { get; set; }
+    public DateTime? CheckInPhotoCapturedAtUtc { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
+    public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+}
+
+public sealed class EvidenceTimelineMarkerDto
+{
+    public double StartSec { get; set; }
+    public double EndSec { get; set; }
+    public string Kind { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public Guid? CriterionId { get; set; }
+    public string? CriterionName { get; set; }
+    public string? Severity { get; set; }
+    public string? Quote { get; set; }
+    public string? EventType { get; set; }
 }
 
 public sealed class AuditCriterionEvidenceItemDto
@@ -100,6 +116,7 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? QuestionItemExpectedAnswer { get; set; }
     public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
+    public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -108,6 +125,23 @@ public sealed record OfficialExamAudioPlaybackUrlResponse(
     string DownloadUrl,
     string? AudioHashSha256,
     DateTime ExpiresAt);
+
+public sealed record UploadTicketCheckInPhotoResponse(
+    Guid TicketId,
+    bool HasCheckInPhoto,
+    DateTime CapturedAtUtc,
+    string Sha256,
+    string PreviewUrl,
+    DateTime PreviewExpiresAtUtc,
+    string ContentType,
+    long SizeBytes);
+
+public sealed record TicketCheckInPhotoUrlResponse(
+    Guid TicketId,
+    string PreviewUrl,
+    DateTime ExpiresAtUtc,
+    DateTime? CapturedAtUtc,
+    string? Sha256);
 
 public sealed class AuditFollowUpEvidenceItemDto
 {
@@ -118,11 +152,13 @@ public sealed class AuditFollowUpEvidenceItemDto
     public int FollowUpIndex { get; set; }
     public string? FollowUpPrompt { get; set; }
     public string? TranscriptWhisper { get; set; }
+    public string? TimestampsWhisper { get; set; }
     public string? AudioR2Url { get; set; }
     public string? AudioHashSha256 { get; set; }
     public decimal? AiScore { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
 }
 
 /// <summary>
@@ -346,6 +382,7 @@ public sealed class BatchOpenExamShiftsRequest
     public string? ShiftGroupName { get; set; }
     public DateTime StartTime { get; set; }
     public DateTime EndTime { get; set; }
+    public string CheckInPhotoPolicy { get; set; } = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback;
     public IReadOnlyList<BatchOpenExamShiftRoomDto> Rooms { get; set; } = Array.Empty<BatchOpenExamShiftRoomDto>();
 }
 
@@ -396,6 +433,7 @@ public sealed class OpenExamShiftRequest
     public Guid ProctorUserId { get; set; }
     public Guid ExaminerUserId { get; set; }
     public int MaxSeats { get; set; } = OfficialExamRules.DefaultShiftCapacity;
+    public string CheckInPhotoPolicy { get; set; } = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback;
 }
 
 public sealed record ExamShiftResponse(
@@ -417,7 +455,8 @@ public sealed record ExamShiftResponse(
     string? CertificateHash = null,
     string ExamAttemptType = OralExamination.Domain.Enums.OfficialExamAttemptType.FinalExam,
     int AssignedTicketsCount = 0,
-    int RemainingSeats = OfficialExamRules.DefaultShiftCapacity);
+    int RemainingSeats = OfficialExamRules.DefaultShiftCapacity,
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -625,7 +664,8 @@ public sealed record WorkstationExamQuestionDto(
     DateTime? AudioPresignedExpiresAt = null,
     string? AuthoringConfigJson = null,
     IReadOnlyList<KioskQuestionItemDto>? Items = null,
-    KioskWritingDraftStateDto? SavedWritingDraft = null);
+    KioskWritingDraftStateDto? SavedWritingDraft = null,
+    bool EnglishStt = false);
 
 public sealed record ExamTicketResponse(
     Guid Id,
@@ -653,7 +693,14 @@ public sealed record ExamTicketResponse(
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool RequireCheckInPhoto = false,
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
+    string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
+    DateTime? DirectCheckInVerificationRequestedAtUtc = null,
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
 
 public sealed class CheckInExamTicketRequest
 {
@@ -790,7 +837,16 @@ public sealed record StudentWorkstationTicketResponse(
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<KioskMediaPreCacheItemDto>? MediaPreCache = null,
     IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    string? CourseCode = null,
+    string? CourseName = null,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool RequireCheckInPhoto = false,
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
+    string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
+    DateTime? DirectCheckInVerificationRequestedAtUtc = null,
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
@@ -818,7 +874,28 @@ public sealed record OfficialExamTicketStateResponse(
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
     IReadOnlyList<Guid>? SubmittedQuestionItemIds = null,
-    string? ExamCode = null);
+    string? ExamCode = null,
+    bool HasCheckInPhoto = false,
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool RequireCheckInPhoto = false,
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
+    string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
+    DateTime? DirectCheckInVerificationRequestedAtUtc = null,
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+
+public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
+
+public sealed record ConfirmDirectCheckInVerificationRequest(string? Note);
+
+public sealed record DirectCheckInVerificationResponse(
+    Guid TicketId,
+    Guid ShiftId,
+    string Status,
+    string Reason,
+    DateTime RequestedAtUtc,
+    Guid? ConfirmedByUserId,
+    DateTime? ConfirmedAtUtc,
+    string? Note);
 
 public sealed record ExamStructureDto(
     Guid Id,

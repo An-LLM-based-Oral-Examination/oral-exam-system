@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { userMessage } from '@/lib/userMessage'
 import { shouldIgnoreSpaceShortcut } from '@/lib/keyboardShortcuts'
 import {
@@ -42,6 +43,7 @@ import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
+import { RecordingMicButton } from '@/components/audio/RecordingMicButton'
 import { useSignalR } from '@/hooks/useSignalR'
 import { practiceService } from '@/services/practice.service'
 import {
@@ -513,6 +515,8 @@ export const PracticeSessionPage: React.FC = () => {
   )
   const {
     isRecording,
+    inputLevel,
+    inputSpectrum,
     error: recorderError,
     micIssue: recorderMicIssue,
     connectionState: recorderConnectionState,
@@ -525,6 +529,7 @@ export const PracticeSessionPage: React.FC = () => {
   } = useAudioRecorder({
     segmentDurationMs: 20_000,
     onSegment: handleRecorderSegment,
+    monitorInputLevel: true,
   })
 
   const lastPageError = useRef('')
@@ -1567,7 +1572,6 @@ export const PracticeSessionPage: React.FC = () => {
         const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi nhận diện giọng nói. Nội dung các đoạn còn lại vẫn được giữ; vui lòng kiểm tra hoặc bấm "Thu âm lại" trước khi nộp.`
         setBufferWarning(chunkWarning)
         setSessionNotice(chunkWarning)
-        toast.warning(chunkWarning)
       } else {
         setBufferWarning('')
         setSessionNotice('Đã bóc băng xong. Hãy rà soát thuật ngữ trước khi nộp.')
@@ -2293,7 +2297,6 @@ export const PracticeSessionPage: React.FC = () => {
       if (!response.hasMoreQuestions || !response.question) {
         const exhaustedMessage =
           response.message ?? 'Kho câu hỏi phù hợp cho phiên luyện tập này đã hết.'
-        toast.info(exhaustedMessage)
         setSessionNotice(exhaustedMessage)
         await completeAndExit()
         return
@@ -2969,7 +2972,7 @@ export const PracticeSessionPage: React.FC = () => {
                       'font-semibold whitespace-pre-line text-[#0F2854]',
                     )}
                   >
-                    {formatPracticePrompt(activePrompt)}
+                    {renderTtsFormattedPrompt(formatPracticePrompt(activePrompt))}
                   </h2>
                 </div>
 
@@ -3110,35 +3113,20 @@ export const PracticeSessionPage: React.FC = () => {
                     preserveWorkNotice
                     onRetry={reconnectMicrophone}
                   />
-                  <button
-                    type="button"
-                    aria-pressed={isRecording}
-                    aria-label={isRecording ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
-                    onClick={() => void handleRecording()}
+                  <RecordingMicButton
+                    recording={isRecording}
+                    processing={isTranscribing}
+                    elapsedLabel={formatRecordingDuration(recordingElapsedSeconds)}
+                    level={inputLevel}
+                    spectrum={inputSpectrum}
                     disabled={isTranscribing || isSubmitting || isAnswerLocked}
-                    className={cn(
-                      'mx-auto flex size-[7.5rem] flex-col items-center justify-center gap-1 rounded-full border text-sm font-bold shadow-[0_12px_28px_rgba(28,77,141,0.16)] transition select-none disabled:cursor-not-allowed disabled:opacity-60',
-                      isRecording
-                        ? 'border-[#881337] bg-[#b4233c] text-white shadow-[0_12px_28px_rgba(180,35,60,0.24)]'
-                        : 'border-[#7290B0] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#BDE8F5]',
-                    )}
-                  >
-                    {isTranscribing ? (
-                      <LoaderCircle className="size-7 animate-spin motion-reduce:animate-none" />
-                    ) : (
-                      <Mic className={cn('size-7', isRecording && 'animate-pulse motion-reduce:animate-none')} />
-                    )}
-                    <span className="text-xs font-bold">
-                      {isRecording ? formatRecordingDuration(recordingElapsedSeconds) : 'Ghi âm'}
-                    </span>
-                  </button>
-                  <p className="text-center text-sm font-bold text-[#0F2854]" aria-live="polite">
-                    {isRecording
-                      ? 'Nhấn để dừng ghi âm'
-                      : isTranscribing
-                        ? 'Đang nhận diện nội dung…'
-                        : 'Nhấn để bắt đầu ghi âm'}
-                  </p>
+                    onClick={() => void handleRecording()}
+                  />
+                  {!isTranscribing && (
+                    <p className="text-center text-sm font-bold text-[#0F2854]" aria-live="polite">
+                      {isRecording ? 'Nhấn để dừng ghi âm' : 'Nhấn để bắt đầu ghi âm'}
+                    </p>
+                  )}
                   <p className="text-center text-xs leading-relaxed text-[#1E3A5F]">
                     Nhấn nút hoặc phím{' '}
                     <kbd className="rounded bg-[#F4FBFD] px-1.5 py-0.5 font-bold text-[#0F2854]">
@@ -3189,7 +3177,7 @@ export const PracticeSessionPage: React.FC = () => {
                     </div>
                   </div>
                   {currentAnswerDraft.trim() && (
-                    <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-[#eaf8f4] px-2.5 py-1 text-xs font-bold text-[#14765e] sm:self-auto">
+                    <span className="inline-flex items-center gap-1.5 self-start rounded-full border border-[#b7e4cf] bg-[#eaf8f4] px-2.5 py-1 text-xs font-bold text-[#14765e] sm:self-auto">
                       <CheckCircle2 className="size-3" />
                       {answerInputMode === 'voice'
                         ? 'Đã nhận diện'

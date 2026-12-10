@@ -1,16 +1,17 @@
+import '@/styles/eoPortal.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   Armchair,
+  CalendarClock,
   CheckCircle2,
-  Laptop,
-  LoaderCircle,
-  MonitorCheck,
+  DoorOpen,
   Radio,
   RefreshCw,
   ShieldAlert,
   UserCheck,
-  UserX,
+  UsersRound,
 } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -23,129 +24,83 @@ import type {
   ShiftAttendanceMonitor,
 } from '@/types/proctor.types'
 import { cn } from '@/lib/utils'
+import { BackLink } from '@/components/common/BackLink'
+import { Button } from '@/components/common/Button'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FieldError } from '@/components/common/formField'
-import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
-import { BannerFact, LecturerPageBanner, SectionHeader } from '@/design/ui'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { LoadingState } from '@/components/common/LoadingState'
+import { toast } from '@/components/common/toastStore'
+import { eoUi } from '@/components/examination-officer/eoUi'
+import {
+  TicketCheckInPhotoDialog,
+  type TicketCheckInPhotoTarget,
+} from '@/components/official-exams/TicketCheckInPhotoDialog'
+import { ProctorDirectVerificationDialog } from '@/components/proctor/ProctorDirectVerificationDialog'
+import { ProctorSeatDetailPanel } from '@/components/proctor/ProctorSeatDetailPanel'
+import { ProctorSeatGrid } from '@/components/proctor/ProctorSeatGrid'
+import { ProctorViolationDialog } from '@/components/proctor/ProctorViolationDialog'
+import {
+  type SeatFilterMode,
+  WIDE_ROOM_QUERY,
+  alertKey,
+  buildRoomSeats,
+  createClientEventId,
+  formatHeaderTime,
+  formatShiftStatusLabel,
+  isAssignedSeat,
+  isLockTriggeringAlert,
+  isShiftActiveStatus,
+  isShiftScheduledStatus,
+  sortProctorShiftsByPriority,
+} from '@/components/proctor/proctorUi'
+import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { attendanceRoles } from '@/lib/task09Permissions'
 import { userMessage } from '@/lib/userMessage'
+import { canonicalRole } from '@/routes/routeAccess'
 
-type ExtendedAntiCheatLog = ExamAntiCheatLog & {
-  isLocked?: boolean
-  remainingStrikes?: number
-}
-
-const ANTI_CHEAT_EVENT_LABELS: Record<string, string> = {
-  TAB_SWITCH: 'Chuyển tab trình duyệt',
-  WINDOW_BLUR: 'Rời màn hình thi',
-  FULLSCREEN_EXIT: 'Thoát toàn màn hình',
-  MULTIPLE_FACES: 'Phát hiện nhiều khuôn mặt',
-  VOICE_DETECTED: 'Phát hiện giọng nói lạ',
-  DEVICE_DISCONNECTION: 'Ngắt kết nối thiết bị',
-  DISALLOWED_PROCESS: 'Phát hiện ứng dụng bị cấm',
-  MULTI_MONITOR: 'Phát hiện nhiều màn hình',
-  VM_DETECTED: 'Phát hiện máy ảo',
-  REMOTE_CONTROL: 'Phát hiện điều khiển từ xa',
-  AUDIO_TAMPER: 'Nghi vấn can thiệp âm thanh',
-  HEARTBEAT_TIMEOUT: 'Mất tín hiệu kết nối thiết bị',
-  PROCTOR_REPORTED_VIOLATION: 'Vi phạm quy chế',
-  TAB_SWITCH_OR_BLUR: 'Chuyển cửa sổ / rời màn hình',
-  UNAUTHORIZED_DEVICE: 'Thiết bị / tài liệu cấm',
-  IDENTITY_MISMATCH: 'Sai lệch giấy tờ',
-}
-
-function isLockTriggeringAlert(alert: ExamAntiCheatLog): boolean {
-  const extended = alert as ExtendedAntiCheatLog
-  if (extended.isLocked === true) return true
-  if (typeof extended.remainingStrikes === 'number' && extended.remainingStrikes === 0) {
-    return true
+function readIsWideRoom(): boolean {
+  if (typeof window === 'undefined') return true
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia(WIDE_ROOM_QUERY).matches
   }
-  return alert.severity.trim().toUpperCase() === 'CRITICAL' && alert.violationCount >= 4
-}
-
-function createClientEventId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `proctor-${crypto.randomUUID()}`
-  }
-  return `proctor-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return window.innerWidth >= 1024
 }
 
 function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.')
 }
 
-function formatDeviceShort(deviceId?: string | null) {
-  if (!deviceId) return 'Chưa gắn thiết bị'
-  return deviceId.length > 14 ? `${deviceId.slice(0, 12)}…` : deviceId
-}
-
-function formatShiftStatusLabel(status?: string | null) {
-  const normalized = (status ?? '').trim().toUpperCase()
-  if (normalized === 'SCHEDULED') return 'Chưa bắt đầu'
-  if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 'Đang diễn ra'
-  if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 'Đã kết thúc'
-  if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
-  return status || 'Chưa xác định'
-}
-
-function formatTicketStatusLabel(status?: string | null) {
-  const normalized = (status ?? '').trim().toUpperCase()
-  if (!normalized || normalized === 'SCHEDULED') return 'Chưa vào thi'
-  if (normalized === 'IN_PROGRESS') return 'Đang thi'
-  if (normalized === 'SUBMITTED') return 'Đã nộp bài'
-  if (normalized === 'AI_GRADED') return 'Đã chấm sơ bộ'
-  if (normalized === 'AUDITED') return 'Đã hậu kiểm'
-  if (normalized === 'PUBLISHED') return 'Đã công bố'
-  if (normalized === 'LOCKED') return 'Đã khóa'
-  return status || 'Chưa vào thi'
-}
-
-function formatSeverityLabel(severity?: string | null) {
-  const normalized = (severity ?? '').trim().toUpperCase()
-  if (normalized === 'LOW') return 'Thấp'
-  if (normalized === 'MEDIUM') return 'Trung bình'
-  if (normalized === 'HIGH') return 'Cao'
-  if (normalized === 'CRITICAL') return 'Nghiêm trọng'
-  return severity || 'Trung bình'
-}
-
-function formatEventTypeLabel(eventType?: string | null) {
-  const normalized = (eventType ?? '').trim().toUpperCase()
-  return ANTI_CHEAT_EVENT_LABELS[normalized] ?? (eventType || 'Cảnh báo giám sát')
-}
-
-const NON_EDITABLE_ATTENDANCE_STATUSES = new Set([
-  'SUBMITTED',
-  'AI_GRADED',
-  'AUDITED',
-  'PUBLISHED',
-  'LOCKED',
-])
-
-const DEFAULT_VISIBLE_ALERTS = 12
-
 export function ProctorAttendancePage() {
   const { user } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [availableShifts, setAvailableShifts] = useState<ExamShift[]>([])
   const [loadingShifts, setLoadingShifts] = useState(false)
   const [shiftsError, setShiftsError] = useState('')
-  const [showAllAlerts, setShowAllAlerts] = useState(false)
   const [shiftId, setShiftId] = useState('')
   const [monitor, setMonitor] = useState<ShiftAttendanceMonitor | null>(null)
   const [historicalLogs, setHistoricalLogs] = useState<ExamAntiCheatLog[]>([])
   const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
+  const [seatSheetOpen, setSeatSheetOpen] = useState(false)
+  const [isWideRoom, setIsWideRoom] = useState<boolean>(readIsWideRoom)
+  const [seatFilter, setSeatFilter] = useState<SeatFilterMode>('all')
+  const [seatSearch, setSeatSearch] = useState('')
+  /** ticketId → alert key đã xem; cảnh báo mới hơn sẽ hiện lại trên thẻ. */
+  const [acknowledgedAlertByTicket, setAcknowledgedAlertByTicket] = useState<
+    Record<string, string>
+  >({})
+  const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
+  const [directVerificationTarget, setDirectVerificationTarget] = useState<ProctorSeatItem | null>(
+    null,
+  )
+  const [directVerificationNote, setDirectVerificationNote] = useState('')
   const [violationEventType, setViolationEventType] = useState('PROCTOR_REPORTED_VIOLATION')
   const [violationSeverity, setViolationSeverity] = useState('HIGH')
   const [violationDetails, setViolationDetails] = useState('')
   const [violationDetailsError, setViolationDetailsError] = useState('')
-  const [shiftIdError, setShiftIdError] = useState('')
-  const [targetSeatInput, setTargetSeatInput] = useState('')
-  const [seatChangeError, setSeatChangeError] = useState('')
+  const [violationDialogOpen, setViolationDialogOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const loadEpochRef = useRef(0)
   const shiftsEpochRef = useRef(0)
   const loadingShiftIdRef = useRef<string | null>(null)
@@ -154,24 +109,38 @@ export function ProctorAttendancePage() {
   const attendanceRefreshInFlightRef = useRef(false)
 
   const userId = user?.id
-  const userRole = user?.role
-  const canView = Boolean(user && attendanceRoles.includes(user.role))
-  const canRecordAttendance = userRole === 'Proctor'
+  const normalizedRole = user ? canonicalRole(user.role) : null
+  const canView = Boolean(normalizedRole && attendanceRoles.includes(normalizedRole))
+  const canRecordAttendance = normalizedRole === 'Proctor'
+  const urlShiftId = searchParams.get('shiftId') ?? ''
+  const initialUrlShiftIdRef = useRef<string>(
+    urlShiftId ||
+      (typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('shiftId') || ''
+        : ''),
+  )
+
+  const resetViolationForm = useCallback(() => {
+    setViolationEventType('PROCTOR_REPORTED_VIOLATION')
+    setViolationSeverity('HIGH')
+    setViolationDetails('')
+    setViolationDetailsError('')
+  }, [])
+
+  const resetDirectVerificationForm = useCallback(() => {
+    setDirectVerificationTarget(null)
+    setDirectVerificationNote('')
+  }, [])
 
   const loadAttendanceFor = useCallback(
     async (targetShiftId: string, options?: { force?: boolean }) => {
       if (!canView) return
       const trimmed = targetShiftId.trim()
-      if (!trimmed) {
-        setShiftIdError('Vui lòng chọn ca thi cần điểm danh.')
-        return
-      }
+      if (!trimmed) return
       if (!options?.force && loadingShiftIdRef.current === trimmed) return
       const epoch = ++loadEpochRef.current
       loadingShiftIdRef.current = trimmed
-      setShiftIdError('')
       setLoading(true)
-      setError('')
       try {
         const logsPromise =
           typeof officialExamService.getAntiCheatLogs === 'function'
@@ -182,16 +151,31 @@ export function ProctorAttendancePage() {
           logsPromise,
         ])
         if (epoch !== loadEpochRef.current) return
-        if (attendanceResult.status === 'fulfilled') {
+        if (attendanceResult.status === 'fulfilled' && attendanceResult.value) {
+          if (monitorShiftIdRef.current !== attendanceResult.value.shiftId) {
+            setAcknowledgedAlertByTicket({})
+            setSelectedSeatNumber(null)
+            setSeatSheetOpen(false)
+            setSeatFilter('all')
+            setSeatSearch('')
+            setPhotoTarget(null)
+            setViolationDialogOpen(false)
+            resetViolationForm()
+            resetDirectVerificationForm()
+          }
           setMonitor(attendanceResult.value)
           monitorShiftIdRef.current = attendanceResult.value.shiftId
-          setSelectedSeatNumber(null)
           setHistoricalLogs(logsResult.status === 'fulfilled' ? logsResult.value : [])
-        } else {
+        } else if (attendanceResult.status === 'rejected') {
           setMonitor(null)
           monitorShiftIdRef.current = null
           setHistoricalLogs([])
-          setError(getErrorMessage(attendanceResult.reason))
+          setSeatSheetOpen(false)
+          setPhotoTarget(null)
+          setViolationDialogOpen(false)
+          resetViolationForm()
+          resetDirectVerificationForm()
+          toast.error(getErrorMessage(attendanceResult.reason))
         }
       } finally {
         if (epoch === loadEpochRef.current) {
@@ -200,7 +184,7 @@ export function ProctorAttendancePage() {
         }
       }
     },
-    [canView],
+    [canView, resetDirectVerificationForm, resetViolationForm],
   )
 
   const refreshAttendanceQuietly = useCallback(async (targetShiftId: string) => {
@@ -222,7 +206,9 @@ export function ProctorAttendancePage() {
     enabled: Boolean(canView && monitor?.shiftId),
     onAlert: (alert) => {
       const activeId = monitorShiftIdRef.current
-      if (activeId && isLockTriggeringAlert(alert)) {
+      const isDirectVerificationRequest =
+        alert.eventType?.trim().toUpperCase() === 'CAMERA_UNAVAILABLE_AT_CHECKIN'
+      if (activeId && (isLockTriggeringAlert(alert) || isDirectVerificationRequest)) {
         void refreshAttendanceQuietly(activeId)
       }
     },
@@ -240,19 +226,18 @@ export function ProctorAttendancePage() {
       setLoadingShifts(true)
       setShiftsError('')
       try {
-        const query = userRole === 'Proctor' && userId ? { proctorUserId: userId } : undefined
+        const query = normalizedRole === 'Proctor' && userId ? { proctorUserId: userId } : undefined
         const list = await officialExamService.getShifts(query)
         if (epoch !== shiftsEpochRef.current) return
-        const normalizedList = Array.isArray(list) ? list : []
+        const normalizedList = Array.isArray(list) ? sortProctorShiftsByPriority(list) : []
         setAvailableShifts(normalizedList)
-        if (!initialShiftId && normalizedList.length === 1) {
-          const onlyShiftId = normalizedList[0].id
-          setShiftId(onlyShiftId)
-          void loadAttendanceFor(onlyShiftId)
+        if (!initialShiftId && normalizedList.length > 0) {
+          const priorityShiftId = normalizedList[0].id
+          setShiftId(priorityShiftId)
+          void loadAttendanceFor(priorityShiftId)
         }
       } catch (loadShiftsError) {
         if (epoch !== shiftsEpochRef.current) return
-        setAvailableShifts([])
         setShiftsError(
           userMessage(
             loadShiftsError,
@@ -265,164 +250,175 @@ export function ProctorAttendancePage() {
         }
       }
     },
-    [loadAttendanceFor, userId, userRole],
+    [loadAttendanceFor, normalizedRole, userId],
   )
 
   useEffect(() => {
     if (!canView) return
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams(window.location.search)
-      const initialShiftId = params.get('shiftId') ?? ''
-      if (initialShiftId) {
-        setShiftId(initialShiftId)
-        void loadAttendanceFor(initialShiftId)
+      const targetShiftId =
+        urlShiftId || new URLSearchParams(window.location.search).get('shiftId') || ''
+      if (targetShiftId) {
+        setShiftId(targetShiftId)
+        void loadAttendanceFor(targetShiftId)
       }
-      void loadAvailableShifts(initialShiftId)
     }, 0)
     return () => {
       window.clearTimeout(timer)
       loadEpochRef.current += 1
-      shiftsEpochRef.current += 1
       loadingShiftIdRef.current = null
     }
-  }, [canView, loadAttendanceFor, loadAvailableShifts])
+  }, [canView, loadAttendanceFor, urlShiftId])
+
+  useEffect(() => {
+    if (!canView) return
+    const timer = window.setTimeout(() => {
+      const initialShiftId =
+        initialUrlShiftIdRef.current || new URLSearchParams(window.location.search).get('shiftId') || ''
+      void loadAvailableShifts(initialShiftId)
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      shiftsEpochRef.current += 1
+    }
+  }, [canView, loadAvailableShifts])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(WIDE_ROOM_QUERY)
+    const syncViewport = () => {
+      setIsWideRoom(media.matches)
+      if (media.matches) setSeatSheetOpen(false)
+    }
+    syncViewport()
+    media.addEventListener('change', syncViewport)
+    return () => media.removeEventListener('change', syncViewport)
+  }, [])
 
   const mergedAlerts = useMemo(() => {
+    const activeShiftId = monitor?.shiftId
     const seen = new Map<string, ExamAntiCheatLog>()
     for (const item of [...antiCheatHub.alerts, ...historicalLogs]) {
+      if (activeShiftId && item.shiftId && item.shiftId !== activeShiftId) continue
       const key = item.clientEventId || item.id
       if (!seen.has(key)) seen.set(key, item)
     }
     return Array.from(seen.values()).sort(
-      (left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt),
+      (left, right) => (Date.parse(right.occurredAt) || 0) - (Date.parse(left.occurredAt) || 0),
     )
-  }, [antiCheatHub.alerts, historicalLogs])
+  }, [antiCheatHub.alerts, historicalLogs, monitor?.shiftId])
 
   const liveViolationCountByTicket = useMemo(() => {
     const map = new Map<string, number>()
     for (const alert of mergedAlerts) {
       if (!alert.ticketId) continue
+      if (alert.eventType?.toUpperCase() === 'CAMERA_UNAVAILABLE_AT_CHECKIN') continue
       const prev = map.get(alert.ticketId) ?? 0
       map.set(alert.ticketId, Math.max(prev, alert.violationCount))
     }
     return map
   }, [mergedAlerts])
 
-  const seatCapacity =
-    typeof monitor?.totalSeats === 'number' && monitor.totalSeats > 0
-      ? monitor.totalSeats
-      : monitor?.seats.length
+  const latestAlertByTicket = useMemo(() => {
+    const map = new Map<string, ExamAntiCheatLog>()
+    for (const alert of mergedAlerts) {
+      if (!alert.ticketId || map.has(alert.ticketId)) continue
+      map.set(alert.ticketId, alert)
+    }
+    return map
+  }, [mergedAlerts])
 
   const renderedSeats: ProctorSeatItem[] = useMemo(
-    () =>
-      monitor
-        ? Array.from({ length: seatCapacity ?? 0 }, (_, index) => {
-            const seatNumber = index + 1
-            const found = monitor.seats.find((item) => item.seatNumber === seatNumber)
-            return (
-              found ?? {
-                seatNumber,
-                isOccupied: false,
-                ticketId: null,
-                studentId: null,
-                studentCode: null,
-                fullName: null,
-                ipAddress: null,
-                deviceId: null,
-                violationCount: 0,
-                setCode: null,
-                examCode: null,
-                status: null,
-                isCheckedIn: false,
-                isSuspended: false,
-                suspensionReason: null,
-                checkedInAt: null,
-                submittedAt: null,
-              }
-            )
-          })
-        : [],
-    [monitor, seatCapacity],
+    () => (monitor ? buildRoomSeats(monitor) : []),
+    [monitor],
   )
 
-  const selectedSeat = useMemo(
+  const unreadAlertSeats = useMemo(() => {
+    return renderedSeats.filter((seat) => {
+      if (!seat.ticketId) return false
+      const latest = latestAlertByTicket.get(seat.ticketId)
+      if (!latest) return false
+      return acknowledgedAlertByTicket[seat.ticketId] !== alertKey(latest)
+    })
+  }, [acknowledgedAlertByTicket, latestAlertByTicket, renderedSeats])
+
+  const pendingDirectVerificationSeats = useMemo(
     () =>
-      selectedSeatNumber !== null
-        ? (renderedSeats.find((item) => item.seatNumber === selectedSeatNumber) ?? null)
-        : null,
-    [renderedSeats, selectedSeatNumber],
+      renderedSeats.filter(
+        (seat) => Boolean(seat.ticketId) && seat.directCheckInVerificationStatus === 'PENDING',
+      ),
+    [renderedSeats],
   )
+
+  const unreadAlertTicketCount = unreadAlertSeats.length
+
+  const selectedSeat =
+    renderedSeats.find((seat) => seat.seatNumber === selectedSeatNumber && isAssignedSeat(seat)) ??
+    renderedSeats.find(isAssignedSeat) ??
+    null
+  const showSeatSheet = seatSheetOpen && selectedSeat?.seatNumber === selectedSeatNumber
+
+  const selectedSeatAlerts = useMemo(() => {
+    if (!selectedSeat?.ticketId) return []
+    return mergedAlerts.filter((alert) => alert.ticketId === selectedSeat.ticketId)
+  }, [mergedAlerts, selectedSeat])
+
+  const selectedSeatViolations = selectedSeat
+    ? Math.max(
+        selectedSeat.violationCount ?? 0,
+        selectedSeat.ticketId ? (liveViolationCountByTicket.get(selectedSeat.ticketId) ?? 0) : 0,
+      )
+    : 0
+
+  const acknowledgeSeatAlerts = useCallback(
+    (ticketId: string | null | undefined) => {
+      if (!ticketId) return
+      const latest = latestAlertByTicket.get(ticketId)
+      if (!latest) return
+      const key = alertKey(latest)
+      setAcknowledgedAlertByTicket((prev) =>
+        prev[ticketId] === key ? prev : { ...prev, [ticketId]: key },
+      )
+    },
+    [latestAlertByTicket],
+  )
+
+  const handleSelectSeat = useCallback(
+    (seat: ProctorSeatItem) => {
+      setSelectedSeatNumber(seat.seatNumber)
+      resetViolationForm()
+      resetDirectVerificationForm()
+      acknowledgeSeatAlerts(seat.ticketId)
+      setSeatSheetOpen(!readIsWideRoom())
+    },
+    [acknowledgeSeatAlerts, resetDirectVerificationForm, resetViolationForm],
+  )
+
+  const handleSwitchShift = (nextShiftId: string) => {
+    if (!nextShiftId || nextShiftId === shiftId || busy || loading) return
+    setShiftId(nextShiftId)
+    setSearchParams({ shiftId: nextShiftId }, { replace: true })
+  }
 
   const updateSeat = async (seat: ProctorSeatItem, present: boolean) => {
     if (!seat.ticketId || !canRecordAttendance || actionPendingRef.current || busy) return
+    const targetShiftId = monitor?.shiftId || shiftId
     actionPendingRef.current = true
     setBusy(true)
-    setError('')
-    setNotice('')
     try {
       await proctorService.updateTicketAttendance(seat.ticketId, {
         isPresent: present,
       })
-      setNotice(
+      toast.success(
         present
           ? `Đã điểm danh ghế ${seat.seatNumber}.`
           : `Đã ghi nhận ghế ${seat.seatNumber} vắng.`,
       )
-      await loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })
+      if (monitorShiftIdRef.current === targetShiftId) {
+        await loadAttendanceFor(targetShiftId, { force: true })
+      }
     } catch (actionError) {
-      setError(getErrorMessage(actionError))
-    } finally {
-      actionPendingRef.current = false
-      setBusy(false)
-    }
-  }
-
-  const changeSeat = async () => {
-    if (!monitor || !selectedSeat?.ticketId || !canRecordAttendance || actionPendingRef.current || busy) {
-      return
-    }
-    const trimmed = targetSeatInput.trim()
-    const parsedSeat = Number(trimmed)
-    if (!trimmed || !Number.isInteger(parsedSeat) || /[.,]/.test(trimmed)) {
-      setSeatChangeError(`Số ghế mới phải là số nguyên từ 1 đến ${monitor.totalSeats}.`)
-      return
-    }
-    if (parsedSeat < 1 || parsedSeat > monitor.totalSeats) {
-      setSeatChangeError(
-        `Không thể đổi vé sang ghế ngoài phạm vi 1–${monitor.totalSeats} của ca thi.`,
-      )
-      return
-    }
-    if (parsedSeat === selectedSeat.seatNumber) {
-      setSeatChangeError('Vui lòng chọn số ghế khác với ghế hiện tại.')
-      return
-    }
-    const existingAtTarget = monitor.seats.find(
-      (item) =>
-        item.seatNumber === parsedSeat &&
-        item.isOccupied &&
-        item.ticketId !== selectedSeat.ticketId,
-    )
-    if (existingAtTarget) {
-      setSeatChangeError(`Ghế #${parsedSeat} đã được phân cho sinh viên khác.`)
-      return
-    }
-
-    actionPendingRef.current = true
-    setSeatChangeError('')
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      await proctorService.updateTicketAttendance(selectedSeat.ticketId, {
-        isPresent: selectedSeat.isCheckedIn,
-        seatNumber: parsedSeat,
-      })
-      setNotice(`Đã chuyển vé từ ghế #${selectedSeat.seatNumber} sang ghế #${parsedSeat}.`)
-      setTargetSeatInput('')
-      await loadAttendanceFor(monitor.shiftId || shiftId, { force: true })
-    } catch (actionError) {
-      setError(getErrorMessage(actionError))
+      toast.error(getErrorMessage(actionError))
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -443,11 +439,10 @@ export function ProctorAttendancePage() {
       setViolationDetailsError('Chi tiết biên bản vi phạm cần ít nhất 5 ký tự.')
       return
     }
+    const targetShiftId = monitor.shiftId
     actionPendingRef.current = true
     setViolationDetailsError('')
     setBusy(true)
-    setError('')
-    setNotice('')
     try {
       const payload: RecordProctorViolationRequest & { clientEventId: string } = {
         ticketId: selectedSeat.ticketId,
@@ -456,550 +451,489 @@ export function ProctorAttendancePage() {
         details: violationDetails.trim(),
         clientEventId: createClientEventId(),
       }
-      await proctorService.recordViolation(monitor.shiftId, payload)
-      setNotice(
+      await proctorService.recordViolation(targetShiftId, payload)
+      toast.success(
         `Đã ghi nhận biên bản vi phạm tại ghế #${selectedSeat.seatNumber} vào nhật ký giám sát phòng thi.`,
       )
-      setViolationDetails('')
-      await loadAttendanceFor(monitor.shiftId || shiftId, { force: true })
+      resetViolationForm()
+      setViolationDialogOpen(false)
+      if (monitorShiftIdRef.current === targetShiftId) {
+        await loadAttendanceFor(targetShiftId, { force: true })
+      }
     } catch (actionError) {
-      setError(getErrorMessage(actionError))
+      toast.error(getErrorMessage(actionError))
     } finally {
       actionPendingRef.current = false
       setBusy(false)
     }
   }
 
-  if (!canView) {
-    return (
-      <div role="alert">Chỉ Giám thị được phân công và Khảo thí được truy cập ca thi.</div>
-    )
+  const openViolationDialog = () => {
+    setViolationDetailsError('')
+    setViolationDialogOpen(true)
   }
 
-  const hasCurrentShiftInList = availableShifts.some((item) => item.id === shiftId)
+  const closeViolationDialog = () => {
+    if (busy) return
+    setViolationDialogOpen(false)
+    resetViolationForm()
+  }
+
+  const openDirectVerificationDialog = useCallback(
+    (seat: ProctorSeatItem) => {
+      if (!seat.ticketId || !canRecordAttendance || busy) return
+      setDirectVerificationTarget(seat)
+      setDirectVerificationNote('')
+    },
+    [busy, canRecordAttendance],
+  )
+
+  const closeDirectVerificationDialog = () => {
+    if (actionPendingRef.current || busy) return
+    resetDirectVerificationForm()
+  }
+
+  const confirmDirectVerification = async () => {
+    const seat = directVerificationTarget
+    if (!seat?.ticketId || !canRecordAttendance || actionPendingRef.current || busy) return
+    const targetShiftId = monitor?.shiftId || shiftId
+    actionPendingRef.current = true
+    setBusy(true)
+    try {
+      await proctorService.confirmDirectCheckInVerification(
+        seat.ticketId,
+        directVerificationNote.trim(),
+      )
+      toast.success(`Đã xác nhận đối chiếu trực tiếp cho ghế ${seat.seatNumber}.`)
+      resetDirectVerificationForm()
+      if (monitorShiftIdRef.current === targetShiftId) {
+        await loadAttendanceFor(targetShiftId, { force: true })
+      }
+    } catch (actionError) {
+      toast.error(getErrorMessage(actionError))
+    } finally {
+      actionPendingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const handleOpenPhoto = useCallback((seat: ProctorSeatItem) => {
+    if (!seat.ticketId) return
+    setPhotoTarget({
+      ticketId: seat.ticketId,
+      studentCode: seat.studentCode,
+      fullName: seat.fullName,
+      seatNumber: seat.seatNumber,
+      capturedAtUtc: seat.checkInPhotoCapturedAtUtc ?? null,
+    })
+  }, [])
+
+  if (!canView) {
+    return <div role="alert">Chỉ Giám thị được phân công và Khảo thí được truy cập ca thi.</div>
+  }
+
+  const currentShift = availableShifts.find((item) => item.id === shiftId) ?? null
+  const shiftHeaderName =
+    monitor?.shiftName ??
+    currentShift?.shiftName ??
+    (shiftId ? 'Đang tải thông tin ca…' : 'Phòng thi')
+  const shiftHeaderRoom = monitor?.roomLab ?? currentShift?.roomLab ?? ''
+  const shiftHeaderStart = monitor?.startTime ?? currentShift?.startTime ?? ''
+  const shiftHeaderEnd = monitor?.endTime ?? currentShift?.endTime ?? ''
+  const shiftHeaderStatus = monitor?.shiftStatus ?? currentShift?.status ?? ''
+
+  const statusBadge = isShiftActiveStatus(shiftHeaderStatus) ? (
+    <span className={eoUi.pillSuccess}>
+      <span className="size-1.5 rounded-full bg-[#10B981]" aria-hidden="true" />
+      {formatShiftStatusLabel(shiftHeaderStatus)}
+    </span>
+  ) : isShiftScheduledStatus(shiftHeaderStatus) ? (
+    <span className={eoUi.pillBrand}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
+  ) : shiftHeaderStatus ? (
+    <span className={eoUi.pillTeal}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
+  ) : null
+
+  const shiftSwitcherOptions = availableShifts.map((item) => ({
+    value: item.id,
+    label: item.shiftName,
+    description: `${item.roomLab} · ${formatHeaderTime(item.startTime)} – ${formatHeaderTime(item.endTime)}`,
+  }))
 
   return (
-    <div className={ds.page}>
-      <LecturerPageBanner
-        icon={MonitorCheck}
-        eyebrow={
-          seatCapacity ? `Giám thị phòng thi · ${seatCapacity} ghế` : 'Giám thị phòng thi'
-        }
-        title="Điểm danh & Báo cáo vi phạm phòng thi"
-        description={
-          seatCapacity
-            ? `Giám thị đối chiếu thẻ sinh viên/CCCD để điểm danh theo số ghế (1–${seatCapacity}), giám sát máy tính dự thi và ghi nhận vi phạm trong phòng thi.`
-            : 'Chọn ca thi được phân công để đối chiếu thẻ sinh viên/CCCD, theo dõi sơ đồ ghế phòng thi và nhận cảnh báo giám sát trực tiếp.'
-        }
-        extras={
-          <>
-            <BannerFact icon={Armchair}>
-              {seatCapacity ? `Sơ đồ ${seatCapacity} ghế thi` : 'Sơ đồ ghế phòng thi'}
-            </BannerFact>
-            <BannerFact icon={UserCheck} tone="green">
-              Điểm danh thẻ SV/CCCD
-            </BannerFact>
-            <BannerFact icon={ShieldAlert} tone="violet">
-              Cảnh báo giám sát trực tiếp
-            </BannerFact>
-          </>
-        }
-      />
+    <div lang="vi" className="space-y-3 pb-6 sm:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <BackLink to="/proctor">Ca coi thi</BackLink>
+        {availableShifts.length > 1 ? (
+          <div className="w-full sm:w-72">
+            <FilterDropMenu
+              label="Chuyển nhanh ca coi thi"
+              disabled={busy || loading}
+              value={shiftId}
+              options={shiftSwitcherOptions}
+              onChange={handleSwitchShift}
+              menuMinWidth={ds.filterMenuMinWidth}
+              buttonClassName="h-9 rounded-xl border border-[#B8CDE3] text-xs font-semibold sm:text-sm"
+            />
+          </div>
+        ) : null}
+      </div>
 
-      <form
-        className={cn(ds.section, 'flex flex-col gap-3 p-4 sm:flex-row sm:items-start')}
-        onSubmit={(event) => {
-          event.preventDefault()
-          void loadAttendanceFor(shiftId)
-        }}
+      <section
+        className="overflow-hidden rounded-2xl border border-[#C2D3E6] bg-white shadow-[0_1px_3px_rgba(15,40,84,0.05)]"
+        aria-labelledby="proctor-shift-title"
       >
-        <div className="min-w-0 flex-1 sm:max-w-lg">
-          <label className="sr-only" htmlFor="proctor-shift-select">
-            Chọn ca thi
-          </label>
-          <select
-            id="proctor-shift-select"
-            aria-label="Chọn ca thi"
-            className={cn(ds.field, shiftIdError && fieldInvalidClass)}
-            value={shiftId}
-            disabled={loadingShifts}
-            onChange={(event) => {
-              const nextId = event.target.value
-              setShiftId(nextId)
-              if (shiftIdError) setShiftIdError('')
-              setMonitor(null)
-              monitorShiftIdRef.current = null
-              setHistoricalLogs([])
-              setSelectedSeatNumber(null)
-              setShowAllAlerts(false)
-              setError('')
-              setNotice('')
-              const url = new URL(window.location.href)
-              if (nextId) {
-                url.searchParams.set('shiftId', nextId)
-                window.history.replaceState({}, '', `${url.pathname}${url.search}`)
-                void loadAttendanceFor(nextId)
-              } else {
-                loadEpochRef.current += 1
-                loadingShiftIdRef.current = null
-                url.searchParams.delete('shiftId')
-                window.history.replaceState({}, '', `${url.pathname}${url.search}`)
+        <div className="space-y-2.5 bg-white px-4 py-3.5 sm:px-5">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-[#C6DAEE] bg-[#EDF5FD] text-[#1C4D8D]">
+                <UserCheck className="size-4.5" strokeWidth={1.85} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h1
+                  id="proctor-shift-title"
+                  className="text-base leading-snug font-semibold tracking-[-0.015em] break-words text-[#0F2854] sm:text-lg"
+                >
+                  {shiftHeaderName}
+                </h1>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-[#3B5575] tabular-nums sm:text-sm">
+                  {shiftHeaderRoom ? (
+                    <span className="inline-flex items-center gap-1 text-[#1E3A5F]">
+                      <DoorOpen className="size-3.5 shrink-0 text-[#4988C4]" strokeWidth={1.75} aria-hidden="true" />
+                      <span>{shiftHeaderRoom}</span>
+                    </span>
+                  ) : null}
+                  {shiftHeaderRoom && shiftHeaderStart && shiftHeaderEnd ? (
+                    <span className="text-[#B8CDE3]" aria-hidden="true">
+                      ·
+                    </span>
+                  ) : null}
+                  {shiftHeaderStart && shiftHeaderEnd ? (
+                    <span className="inline-flex items-center gap-1">
+                      <CalendarClock className="size-3.5 shrink-0 text-[#4988C4]" strokeWidth={1.75} aria-hidden="true" />
+                      <span>
+                        {formatHeaderTime(shiftHeaderStart)} – {formatHeaderTime(shiftHeaderEnd)}
+                      </span>
+                    </span>
+                  ) : null}
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-9 shrink-0 border-[#B8CDE3] px-3 text-xs shadow-none hover:shadow-none sm:min-h-10 sm:px-3.5 sm:text-sm"
+              disabled={loading || !shiftId}
+              onClick={() => void loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })}
+            >
+              <RefreshCw
+                className={cn(
+                  'size-3.5 shrink-0',
+                  loading && 'animate-spin motion-reduce:animate-none',
+                )}
+                aria-hidden="true"
+              />
+              Làm mới
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {statusBadge}
+            <span
+              className={
+                antiCheatHub.status === 'connected'
+                  ? eoUi.pillSuccess
+                  : antiCheatHub.status === 'reconnecting'
+                    ? eoUi.pillWarning
+                    : eoUi.pillNeutral
               }
-            }}
-            aria-invalid={Boolean(shiftIdError)}
-          >
-            <option value="">
-              {loadingShifts
-                ? 'Đang tải danh sách ca thi được phân công…'
-                : 'Chọn ca thi phòng thi'}
-            </option>
-            {shiftId && !hasCurrentShiftInList ? (
-              <option value={shiftId}>
-                {monitor?.shiftName ? `${monitor.shiftName} · ${monitor.roomLab}` : `Ca thi (${shiftId})`}
-              </option>
-            ) : null}
-            {availableShifts.map((shift) => (
-              <option key={shift.id} value={shift.id}>
-                {shift.shiftName} · {shift.roomLab} · {formatShiftStatusLabel(shift.status)}
-              </option>
-            ))}
-          </select>
-          <FieldError message={shiftIdError} />
+            >
+              <Radio className="size-3.5 shrink-0" aria-hidden="true" />
+              {antiCheatHub.status === 'connected'
+                ? 'Giám sát trực tiếp'
+                : antiCheatHub.status === 'reconnecting'
+                  ? 'Đang kết nối lại'
+                  : 'Đồng bộ dự phòng'}
+            </span>
+          </div>
         </div>
-        <button type="submit" disabled={loading} className={ds.primaryButton}>
-          Tải sơ đồ ca thi
-        </button>
-      </form>
+
+        {monitor ? (
+          <div className="grid grid-cols-2 divide-x divide-y divide-[#D5E1EE] border-t border-[#D5E1EE] bg-[#F8FAFD] tabular-nums sm:grid-cols-5 sm:divide-y-0">
+            <span className="inline-flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-[#3A5A80] sm:px-4">
+              <span className="inline-flex items-center gap-1.5">
+                <UsersRound className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                Điểm danh
+              </span>{' '}
+              <strong className="text-sm font-bold text-[#0F2854]">
+                {monitor.checkedInCount}/{monitor.assignedTicketsCount}
+              </strong>
+            </span>
+
+            <span className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-[#3A5A80] sm:px-4">
+              Đang chờ{' '}
+              <strong className="text-sm font-bold text-[#0A5E44]">
+                {monitor.waitingToStartCount ?? 0}
+              </strong>
+            </span>
+
+            <span className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-[#3A5A80] sm:px-4">
+              Đang làm bài{' '}
+              <strong className="text-sm font-bold text-[#1C4D8D]">
+                {monitor.inProgressCount}
+              </strong>
+            </span>
+
+            <span className="inline-flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold text-[#3A5A80] sm:px-4">
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="size-3.5 shrink-0 text-[#0E7490]" aria-hidden="true" />
+                Đã nộp
+              </span>{' '}
+              <strong className="text-sm font-bold text-[#0B5A70]">
+                {monitor.submittedCount}
+              </strong>
+            </span>
+
+            <span
+              className={cn(
+                'col-span-2 inline-flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-semibold sm:col-span-1 sm:px-4',
+                unreadAlertTicketCount > 0 ? 'bg-[#FFF5F7] text-[#A61C34]' : 'text-[#3A5A80]',
+              )}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                Cảnh báo
+              </span>{' '}
+              <strong
+                className={cn(
+                  'text-sm font-bold',
+                  unreadAlertTicketCount > 0 ? 'text-[#A61C34]' : 'text-[#0F2854]',
+                )}
+              >
+                {unreadAlertTicketCount}
+              </strong>
+            </span>
+          </div>
+        ) : null}
+      </section>
+
+      {pendingDirectVerificationSeats.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E3A93E] bg-[#FFFBF0] px-3.5 py-2.5 text-xs text-[#7A4400]">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <UserCheck className="size-4 shrink-0" aria-hidden="true" />
+            Ghế chờ đối chiếu trực tiếp ({pendingDirectVerificationSeats.length}):
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {pendingDirectVerificationSeats.map((seat) => (
+              <button
+                key={seat.seatNumber}
+                type="button"
+                onClick={() => {
+                  setSeatFilter('all')
+                  setSeatSearch('')
+                  handleSelectSeat(seat)
+                }}
+                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-[#E3A93E] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#8B4B03] tabular-nums transition-colors hover:border-[#B45309] hover:bg-[#FFF5DC] focus-visible:outline-2 focus-visible:outline-[#B45309]"
+              >
+                Ghế {seat.seatNumber}
+                {seat.studentCode ? ` · ${seat.studentCode}` : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {unreadAlertSeats.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border-[1.5px] border-[#E68A9C] bg-[#FFF4F6] px-3.5 py-2.5 text-xs text-[#A61C34] shadow-[0_2px_8px_rgba(184,52,75,0.1)]">
+          <span className="inline-flex items-center gap-1.5 font-bold">
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+            Ghế có cảnh báo mới ({unreadAlertSeats.length}):
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {unreadAlertSeats.map((seat) => (
+              <button
+                key={seat.seatNumber}
+                type="button"
+                onClick={() => {
+                  setSeatFilter('all')
+                  setSeatSearch('')
+                  handleSelectSeat(seat)
+                }}
+                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-lg border border-[#E68A9C] bg-white px-2.5 py-1 text-[11px] font-bold text-[#A61C34] tabular-nums transition hover:border-[#C8233F] hover:bg-[#FDECEF] focus-visible:outline-2 focus-visible:outline-[#A61C34]"
+              >
+                Ghế {seat.seatNumber}
+                {seat.studentCode ? ` · ${seat.studentCode}` : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {shiftsError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-[1.5px] border-rose-500 bg-[#FFF4F6] px-4 py-3 text-sm font-semibold text-[#A61C34]"
         >
           <span>{shiftsError}</span>
-          <button
+          <Button
             type="button"
+            variant="outline"
             disabled={loadingShifts}
             onClick={() => void loadAvailableShifts(shiftId)}
-            className={ds.outlineButton}
+            className="min-h-10 border-[1.5px] border-rose-400 text-[#A61C34]"
           >
-            <RefreshCw className={cn('size-4', loadingShifts && 'animate-spin')} /> Thử lại
-          </button>
+            <RefreshCw
+              className={cn(
+                'size-4 shrink-0',
+                loadingShifts && 'animate-spin motion-reduce:animate-none',
+              )}
+              aria-hidden="true"
+            />
+            Thử lại
+          </Button>
         </div>
       ) : null}
 
-      {(error || notice) && (
-        <div
-          role={error ? 'alert' : 'status'}
-          className={cn(
-            'rounded-xl border px-4 py-3 text-sm font-semibold',
-            error
-              ? 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]'
-              : 'border-[#b7e4cf] bg-[#effaf6] text-[#176f58]',
-          )}
-        >
-          {error || notice}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="flex min-h-[300px] items-center justify-center rounded-2xl bg-white">
-          <LoaderCircle className="size-8 animate-spin text-[#1C4D8D]" />
-        </div>
-      ) : monitor ? (
-        <>
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-            {[
-              ['Sức chứa ca', monitor.totalSeats],
-              ['Đã cấp vé', monitor.assignedTicketsCount],
-              ['Đã điểm danh', monitor.checkedInCount],
-              ['Đang thi', monitor.inProgressCount],
-              ['Đã nộp', monitor.submittedCount],
-              ['Đình chỉ', monitor.suspendedCount],
-            ].map(([label, value]) => (
-              <div
-                key={String(label)}
-                className="rounded-2xl border border-[#9EB7D2] bg-white p-4"
-              >
-                <p className="text-xs font-bold text-[#1E3A5F]">{label}</p>
-                <p className="mt-2 font-mono text-2xl font-black text-[#0F2854]">{value}</p>
-              </div>
-            ))}
-          </section>
-
-          <section className={ds.section}>
-            <SectionHeader
-              icon={UserCheck}
-              title={`${monitor.shiftName} · ${monitor.roomLab}`}
-              badge={`${monitor.assignedTicketsCount}/${monitor.totalSeats} ghế`}
-              hint={`Điểm danh số ghế 1–${monitor.totalSeats} · Còn trống ${Math.max(0, monitor.totalSeats - monitor.assignedTicketsCount)} ghế · Trạng thái: ${formatShiftStatusLabel(monitor.shiftStatus)}`}
-              action={
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={
-                      antiCheatHub.status === 'connected'
-                        ? ds.successChip
-                        : antiCheatHub.status === 'reconnecting'
-                          ? 'rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]'
-                          : ds.infoChip
-                    }
-                  >
-                    <Radio className="mr-1 inline size-3" />
-                    {antiCheatHub.status === 'connected'
-                      ? 'Giám sát trực tiếp'
-                      : antiCheatHub.status === 'reconnecting'
-                        ? 'Đang kết nối lại'
-                        : 'Đồng bộ dự phòng'}
-                  </span>
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    onClick={() => void loadAttendanceFor(monitor.shiftId || shiftId, { force: true })}
-                  >
-                    <RefreshCw className="size-4" /> Làm mới
-                  </button>
-                </div>
-              }
-            />
-            <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 lg:grid-cols-6">
-              {renderedSeats.map((seat) => {
-                const liveViolations = Math.max(
-                  seat.violationCount ?? 0,
-                  seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
-                )
-                const hasAlert = liveViolations > 0
-                return (
-                  <button
-                    key={seat.seatNumber}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSeatNumber(seat.seatNumber)
-                      setTargetSeatInput(String(seat.seatNumber))
-                      setSeatChangeError('')
-                      setViolationDetailsError('')
-                    }}
-                    className={cn(
-                      'min-h-32 rounded-2xl border p-3 text-left transition hover:-translate-y-0.5',
-                      seat.isSuspended
-                        ? 'border-rose-500 bg-[#fff5f6]'
-                        : hasAlert
-                          ? 'border-rose-500 bg-[#fff5f6]'
-                          : seat.isCheckedIn
-                            ? 'border-emerald-600 bg-[#effaf6]'
-                            : seat.isOccupied
-                              ? 'border-amber-600 bg-[#fff9ec]'
-                              : 'border-[#7290B0] bg-white',
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-sm font-black text-[#1C4D8D]">
-                        #{String(seat.seatNumber).padStart(2, '0')}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {liveViolations > 0 ? (
-                          <span className="rounded-full bg-[#fdecec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a43d4b]">
-                            VP: {liveViolations}
-                          </span>
-                        ) : null}
-                        {seat.isSuspended ? (
-                          <AlertTriangle className="size-4 text-[#b8404b]" />
-                        ) : seat.isCheckedIn ? (
-                          <CheckCircle2 className="size-4 text-[#0f765b]" />
-                        ) : (
-                          <UserX className="size-4 text-[#1E3A5F]" />
-                        )}
-                      </div>
-                    </div>
-                    <p className="mt-2.5 truncate text-xs font-bold text-[#0F2854]">
-                      {seat.fullName || 'Ghế trống'}
-                    </p>
-                    <p className="mt-1 truncate font-mono text-[10px] text-[#1E3A5F]">
-                      {seat.studentCode || 'Chưa cấp vé'}
-                    </p>
-                    {seat.isOccupied ? (
-                      <>
-                        <p
-                          className="mt-1 truncate text-[10px] font-semibold text-[#245997]"
-                          title={seat.examCode ?? undefined}
-                        >
-                          Mã đề: {seat.examCode || '—'} · {formatTicketStatusLabel(seat.status)}
-                        </p>
-                        <p
-                          className="mt-1 flex items-center gap-1 truncate font-mono text-[10px] text-[#1E3A5F]"
-                          title={seat.deviceId ?? undefined}
-                        >
-                          <Laptop className="size-3 shrink-0" />
-                          {formatDeviceShort(seat.deviceId)}
-                        </p>
-                      </>
-                    ) : null}
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-
-          <section className={ds.section} aria-label="Cảnh báo giám sát phòng thi trực tiếp">
-            <SectionHeader
-              icon={ShieldAlert}
-              title="Cảnh báo giám sát trực tiếp"
-              badge={mergedAlerts.length}
-              hint={
-                mergedAlerts.length > DEFAULT_VISIBLE_ALERTS && !showAllAlerts
-                  ? `Đang hiển thị ${DEFAULT_VISIBLE_ALERTS}/${mergedAlerts.length} cảnh báo mới nhất.`
-                  : 'Nhận cảnh báo trực tiếp khi thí sinh thoát toàn màn hình hoặc vi phạm quy chế làm bài.'
-              }
-              action={
-                mergedAlerts.length > DEFAULT_VISIBLE_ALERTS ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllAlerts((current) => !current)}
-                    className={ds.outlineButton}
-                  >
-                    {showAllAlerts
-                      ? `Thu gọn (${DEFAULT_VISIBLE_ALERTS} mới nhất)`
-                      : `Xem tất cả (${mergedAlerts.length})`}
-                  </button>
-                ) : null
-              }
-            />
-            {mergedAlerts.length === 0 ? (
-              <div className="p-4 text-xs font-medium text-[#1E3A5F]">
-                Chưa có cảnh báo vi phạm trực tiếp trong ca thi này.
-              </div>
-            ) : (
-              <ul className="divide-y divide-[#CBD8E6] px-4 py-2">
-                {(showAllAlerts ? mergedAlerts : mergedAlerts.slice(0, DEFAULT_VISIBLE_ALERTS)).map((alert) => (
-                  <li
-                    key={alert.clientEventId || alert.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <strong className="text-[#0F2854]">
-                        {alert.studentCode || alert.studentId} · {alert.studentName || 'Thí sinh'}
-                      </strong>{' '}
-                      <span className="font-semibold text-[#1E3A5F]">
-                        [{formatEventTypeLabel(alert.eventType)}]
-                      </span>
-                      {alert.details ? (
-                        <span className="ml-2 text-[#1E3A5F]">— {alert.details}</span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={
-                          alert.severity.toUpperCase() === 'CRITICAL' ||
-                          alert.severity.toUpperCase() === 'HIGH'
-                            ? ds.dangerChip
-                            : 'rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]'
-                        }
-                      >
-                        {formatSeverityLabel(alert.severity)} · Lần {alert.violationCount}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#1E3A5F]">
-                        {new Date(alert.occurredAt).toLocaleTimeString('vi-VN')}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {selectedSeat?.ticketId && (() => {
-            const seatStatusUpper = (selectedSeat.status ?? '').trim().toUpperCase()
-            const isSeatAttendanceLocked =
-              selectedSeat.isSuspended || NON_EDITABLE_ATTENDANCE_STATUSES.has(seatStatusUpper)
-            const hasBoundDevice = Boolean(selectedSeat.deviceId)
-            const canMarkPresent = !busy && !selectedSeat.isCheckedIn && !isSeatAttendanceLocked
-            const canMarkAbsent =
-              !busy && selectedSeat.isCheckedIn && !isSeatAttendanceLocked && !hasBoundDevice
-            const canChangeSeatForTicket =
-              !busy && !isSeatAttendanceLocked && !selectedSeat.isCheckedIn
-
-            return (
-            <section className="space-y-4 rounded-2xl border border-[#9EB7D2] bg-white p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-bold text-[#0F2854]">
-                    Ghế #{selectedSeat.seatNumber} ·{' '}
-                    {selectedSeat.fullName || selectedSeat.studentCode}
-                  </h2>
-                  <p className="mt-1 text-xs text-[#1E3A5F]">
-                    MSSV: {selectedSeat.studentCode || '—'} · Trạng thái:{' '}
-                    {formatTicketStatusLabel(selectedSeat.status)} · Thiết bị:{' '}
-                    {selectedSeat.deviceId || 'Chưa gắn'} · Vi phạm:{' '}
-                    {Math.max(
-                      selectedSeat.violationCount ?? 0,
-                      liveViolationCountByTicket.get(selectedSeat.ticketId) ?? 0,
-                    )}{' '}
-                    · Mã đề: {selectedSeat.examCode || '—'}
-                  </p>
-                </div>
-                {canRecordAttendance && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={!canMarkPresent}
-                      title={
-                        isSeatAttendanceLocked
-                          ? 'Vé thi đã nộp bài hoặc bị khóa, không thể điểm danh.'
-                          : undefined
-                      }
-                      onClick={() => void updateSeat(selectedSeat, true)}
-                      className={ds.primaryButton}
-                    >
-                      <UserCheck className="size-4" /> Điểm danh có mặt
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canMarkAbsent}
-                      title={
-                        isSeatAttendanceLocked
-                          ? 'Vé thi đã nộp bài hoặc bị khóa, không thể ghi vắng.'
-                          : hasBoundDevice
-                            ? 'Vé đã gắn thiết bị BYOD, không thể hoàn tác về vắng mặt.'
-                            : undefined
-                      }
-                      onClick={() => void updateSeat(selectedSeat, false)}
-                      className={ds.outlineButton}
-                    >
-                      <UserX className="size-4" /> Ghi vắng
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {canRecordAttendance && (isSeatAttendanceLocked || selectedSeat.isCheckedIn) ? (
-                <p className="rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2 text-xs font-semibold text-[#8c5a00]">
-                  {isSeatAttendanceLocked
-                    ? 'Vé thi đã nộp bài hoặc đang bị khóa — thao tác điểm danh và đổi ghế đã được khóa để bảo toàn dữ liệu.'
-                    : hasBoundDevice
-                      ? 'Thí sinh đã điểm danh và gắn thiết bị BYOD — không thể ghi vắng hoặc đổi số ghế trực tiếp.'
-                      : 'Thí sinh đã điểm danh có mặt — không thể đổi số ghế trực tiếp.'}
-                </p>
-              ) : null}
-
-              {canRecordAttendance && (
-                <div className="rounded-xl border border-[#d6e4f2] bg-[#f8fbfd] p-4">
-                  <h3 className="text-xs font-bold tracking-wider text-[#1C4D8D] uppercase">
-                    Đổi số ghế trong ca thi · 1–{monitor.totalSeats}
-                  </h3>
-                  <div className="mt-3 flex flex-wrap items-start gap-3">
-                    <label
-                      className={cn(fieldLabelClass(Boolean(seatChangeError)), 'min-w-[200px]')}
-                    >
-                      Số ghế mới (1–{monitor.totalSeats})
-                      <input
-                        type="number"
-                        min={1}
-                        max={monitor.totalSeats}
-                        step={1}
-                        disabled={!canChangeSeatForTicket}
-                        aria-label="Số ghế mới"
-                        className={cn(ds.field, 'mt-1', seatChangeError && fieldInvalidClass)}
-                        value={targetSeatInput}
-                        onChange={(event) => {
-                          setTargetSeatInput(event.target.value)
-                          if (seatChangeError) setSeatChangeError('')
-                        }}
-                      />
-                      <FieldError message={seatChangeError} />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={!canChangeSeatForTicket}
-                      title={
-                        isSeatAttendanceLocked
-                          ? 'Vé thi đã nộp bài hoặc bị khóa, không thể đổi ghế.'
-                          : selectedSeat.isCheckedIn
-                            ? 'Thí sinh đã điểm danh có mặt, không thể đổi số ghế trực tiếp.'
-                            : undefined
-                      }
-                      onClick={() => void changeSeat()}
-                      className={cn(ds.outlineButton, 'mt-5')}
-                    >
-                      <Armchair className="size-4" /> Đổi ghế
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {canRecordAttendance && (
-                <div className="rounded-xl border border-[#d6e4f2] bg-[#f8fbfd] p-4">
-                  <h3 className="text-xs font-bold tracking-wider text-[#1C4D8D] uppercase">
-                    Báo cáo vi phạm quy chế phòng thi
-                  </h3>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-[180px_140px_1fr_auto] sm:items-start">
-                    <label className="text-xs font-bold text-[#1E3A5F]">
-                      Loại vi phạm
-                      <select
-                        className={cn(ds.field, 'mt-1')}
-                        value={violationEventType}
-                        onChange={(event) => setViolationEventType(event.target.value)}
-                      >
-                        <option value="PROCTOR_REPORTED_VIOLATION">
-                          Vi phạm quy chế phòng thi
-                        </option>
-                        <option value="TAB_SWITCH_OR_BLUR">Chuyển cửa sổ / rời màn hình thi</option>
-                        <option value="UNAUTHORIZED_DEVICE">
-                          Sử dụng tài liệu / thiết bị cấm
-                        </option>
-                        <option value="IDENTITY_MISMATCH">Sai lệch thẻ SV / CCCD</option>
-                      </select>
-                    </label>
-                    <label className="text-xs font-bold text-[#1E3A5F]">
-                      Mức độ
-                      <select
-                        className={cn(ds.field, 'mt-1')}
-                        value={violationSeverity}
-                        onChange={(event) => setViolationSeverity(event.target.value)}
-                      >
-                        <option value="MEDIUM">Trung bình</option>
-                        <option value="HIGH">Cao</option>
-                        <option value="CRITICAL">Nghiêm trọng</option>
-                      </select>
-                    </label>
-                    <label className={fieldLabelClass(Boolean(violationDetailsError))}>
-                      Nội dung biên bản vi phạm
-                      <input
-                        className={cn(
-                          ds.field,
-                          'mt-1',
-                          violationDetailsError && fieldInvalidClass,
-                        )}
-                        value={violationDetails}
-                        onChange={(event) => {
-                          setViolationDetails(event.target.value)
-                          if (violationDetailsError) setViolationDetailsError('')
-                        }}
-                        placeholder="Mô tả hành vi vi phạm trong phòng thi..."
-                        aria-invalid={Boolean(violationDetailsError)}
-                      />
-                      <FieldError message={violationDetailsError} />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void reportViolation()}
-                      className={cn(ds.primaryButton, 'bg-[#b8404b] hover:bg-[#953943] sm:mt-5')}
-                    >
-                      <ShieldAlert className="size-4" /> Báo cáo vi phạm
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
-            )
-          })()}
-        </>
-      ) : (
+      {loading && !monitor ? (
+        <LoadingState label="Đang tải sơ đồ phòng thi…" className="min-h-48" />
+      ) : !shiftId ? (
         <EmptyState
           icon={Armchair}
-          title="Chưa mở ca điểm danh"
-          description="Chọn ca thi được phân công ở thanh phía trên để xem sơ đồ ghế phòng thi và điểm danh."
+          title="Chưa chọn ca thi"
+          description="Quay lại danh sách ca của tôi và chọn một ca để mở sơ đồ ghế phòng thi."
+          action={
+            <BackLink
+              to="/proctor"
+              className={cn(eoUi.btnPrimary, 'no-underline hover:no-underline')}
+            >
+              Về danh sách ca
+            </BackLink>
+          }
         />
+      ) : !monitor ? (
+        <EmptyState
+          icon={Armchair}
+          title="Không tải được sơ đồ ca"
+          description="Thử làm mới trang hoặc quay lại danh sách ca để chọn lại."
+        />
+      ) : (
+        <div
+          className={cn(
+            'grid gap-4 lg:items-start',
+            selectedSeat && isAssignedSeat(selectedSeat) && !showSeatSheet
+              ? 'lg:grid-cols-[minmax(0,1fr)_minmax(21rem,34%)]'
+              : 'grid-cols-1',
+          )}
+        >
+          {renderedSeats.length === 0 ? (
+            <EmptyState
+              icon={Armchair}
+              title="Chưa có thí sinh được xếp ghế"
+              description="Ca này chưa có vé/ghế được phân cho sinh viên."
+              compact
+            />
+          ) : (
+            <ProctorSeatGrid
+              seats={renderedSeats}
+              seatFilter={seatFilter}
+              onSeatFilterChange={setSeatFilter}
+              searchQuery={seatSearch}
+              onSearchQueryChange={setSeatSearch}
+              selectedSeatNumber={selectedSeat?.seatNumber ?? null}
+              isWideRoom={isWideRoom}
+              seatSheetOpen={seatSheetOpen}
+              liveViolationCountByTicket={liveViolationCountByTicket}
+              latestAlertByTicket={latestAlertByTicket}
+              acknowledgedAlertByTicket={acknowledgedAlertByTicket}
+              onSelectSeat={handleSelectSeat}
+            />
+          )}
+
+          {selectedSeat && isAssignedSeat(selectedSeat) && !showSeatSheet ? (
+            <aside
+              aria-label="Chi tiết thí sinh"
+              className="hidden flex-col overflow-hidden rounded-2xl border border-[#C2D3E6] bg-white shadow-[0_1px_3px_rgba(15,40,84,0.05)] lg:sticky lg:top-[88px] lg:flex lg:max-h-[calc(100dvh-104px)]"
+            >
+              <ProctorSeatDetailPanel
+                seat={selectedSeat}
+                inSheet={false}
+                canRecordAttendance={canRecordAttendance}
+                busy={busy}
+                violationCount={selectedSeatViolations}
+                alerts={selectedSeatAlerts}
+                onMarkAttendance={(seat, present) => void updateSeat(seat, present)}
+                onOpenViolation={openViolationDialog}
+                onOpenDirectVerification={openDirectVerificationDialog}
+                onOpenPhoto={handleOpenPhoto}
+              />
+            </aside>
+          ) : null}
+        </div>
       )}
+
+      <FormDialog
+        open={showSeatSheet && Boolean(selectedSeat && isAssignedSeat(selectedSeat))}
+        title="Chi tiết thí sinh"
+        icon={Armchair}
+        size="md"
+        variant="calm"
+        headerClassName="border-b border-[#D5E1EE] bg-[#F8FAFD] px-4 py-3"
+        spacing="custom"
+        bodyClassName="p-0 pb-[env(safe-area-inset-bottom)]"
+        busy={busy}
+        onClose={() => setSeatSheetOpen(false)}
+      >
+        {selectedSeat && isAssignedSeat(selectedSeat) ? (
+          <ProctorSeatDetailPanel
+            seat={selectedSeat}
+            inSheet
+            canRecordAttendance={canRecordAttendance}
+            busy={busy}
+            violationCount={selectedSeatViolations}
+            alerts={selectedSeatAlerts}
+            onMarkAttendance={(seat, present) => void updateSeat(seat, present)}
+            onOpenViolation={openViolationDialog}
+            onOpenDirectVerification={openDirectVerificationDialog}
+            onOpenPhoto={handleOpenPhoto}
+          />
+        ) : null}
+      </FormDialog>
+
+      <ProctorDirectVerificationDialog
+        seat={directVerificationTarget}
+        nested={showSeatSheet}
+        busy={busy}
+        note={directVerificationNote}
+        onNoteChange={setDirectVerificationNote}
+        onClose={closeDirectVerificationDialog}
+        onConfirm={() => void confirmDirectVerification()}
+      />
+
+      <ProctorViolationDialog
+        open={violationDialogOpen}
+        nested={showSeatSheet}
+        busy={busy}
+        seat={selectedSeat}
+        eventType={violationEventType}
+        severity={violationSeverity}
+        details={violationDetails}
+        detailsError={violationDetailsError}
+        onEventTypeChange={setViolationEventType}
+        onSeverityChange={setViolationSeverity}
+        onDetailsChange={(value) => {
+          setViolationDetails(value)
+          if (violationDetailsError) setViolationDetailsError('')
+        }}
+        onClose={closeViolationDialog}
+        onSubmit={() => void reportViolation()}
+      />
+
+      <TicketCheckInPhotoDialog
+        key={photoTarget?.ticketId ?? 'proctor-photo-closed'}
+        open={Boolean(photoTarget)}
+        target={photoTarget}
+        onClose={() => setPhotoTarget(null)}
+      />
     </div>
   )
 }

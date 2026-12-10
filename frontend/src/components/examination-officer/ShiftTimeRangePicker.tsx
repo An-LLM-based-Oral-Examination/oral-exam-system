@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Zap } from 'lucide-react'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import {
   addMinutesToLocalDateTime,
   computeDurationMinutes,
@@ -205,14 +205,14 @@ export function ShiftTimeRangePicker({
   const exactDuration = computeDurationMinutes(startTime, endTime)
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={disabled}
             onClick={applyNowPreset}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#14765e] bg-[#effbf5] px-2 py-1 text-[11px] font-bold text-[#146c54] transition hover:border-[#0f5e4a] hover:bg-[#dff6ec] disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition-all duration-150 hover:border-emerald-300 hover:bg-emerald-50 active:scale-[0.97] disabled:opacity-50"
           >
             <Zap className="size-3" aria-hidden="true" />
             {mode === 'edit' ? 'Sau 10 phút' : 'Thi ngay'}
@@ -224,10 +224,10 @@ export function ShiftTimeRangePicker({
               disabled={disabled}
               onClick={() => applyClockPreset(preset.hour, preset.minute)}
               className={cn(
-                'rounded-lg border px-2 py-1 text-[11px] font-bold transition disabled:opacity-50',
+                'rounded-lg border-[1.5px] px-2.5 py-1 text-[11px] font-semibold transition-all duration-150 active:scale-[0.97] disabled:opacity-50',
                 activeClock === preset.label
                   ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                  : 'border-[#7290B0] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#eaf4fc]',
+                  : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:bg-[#E4F2FC]',
               )}
             >
               {preset.label}
@@ -240,7 +240,7 @@ export function ShiftTimeRangePicker({
             type="button"
             disabled={disabled}
             onClick={() => applyDayOffset(0)}
-            className="rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-semibold text-[#1E3A5F] transition hover:border-[#4988C4] hover:text-[#0F2854] disabled:opacity-50"
+            className="rounded-lg border-[1.5px] border-[#7AA5D2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A5F] transition-all duration-150 hover:border-[#1C4D8D] hover:bg-[#E4F2FC] hover:text-[#0F2854] active:scale-[0.97] disabled:opacity-50"
           >
             Hôm nay
           </button>
@@ -248,35 +248,35 @@ export function ShiftTimeRangePicker({
             type="button"
             disabled={disabled}
             onClick={() => applyDayOffset(1)}
-            className="rounded-lg border border-[#7290B0] bg-white px-2 py-1 text-[11px] font-semibold text-[#1E3A5F] transition hover:border-[#4988C4] hover:text-[#0F2854] disabled:opacity-50"
+            className="rounded-lg border-[1.5px] border-[#7AA5D2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A5F] transition-all duration-150 hover:border-[#1C4D8D] hover:bg-[#E4F2FC] hover:text-[#0F2854] active:scale-[0.97] disabled:opacity-50"
           >
             Ngày mai
           </button>
         </div>
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]" htmlFor={startId}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1.5 text-xs font-semibold text-[#334155]" htmlFor={startId}>
           {startLabel}
           <input
             id={startId}
             required
             type="datetime-local"
             aria-label={startAriaLabel}
-            className={ds.field}
+            className={eoUi.inputField}
             value={startTime}
             disabled={disabled}
             onChange={(event) => applyStartAndKeepDuration(event.target.value)}
           />
         </label>
-        <label className="grid gap-1 text-xs font-bold text-[#1E3A5F]" htmlFor={endId}>
+        <label className="grid gap-1.5 text-xs font-semibold text-[#334155]" htmlFor={endId}>
           {endLabel}
           <input
             id={endId}
             required
             type="datetime-local"
             aria-label={endAriaLabel}
-            className={ds.field}
+            className={eoUi.inputField}
             value={endTime}
             disabled={disabled}
             onChange={(event) => onChange(startTime, event.target.value)}
@@ -285,7 +285,7 @@ export function ShiftTimeRangePicker({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-        <span className="font-bold text-[#1E3A5F]">Thời lượng:</span>
+        <span className="font-semibold text-[#64748B]">Thời lượng:</span>
         {DURATION_PRESETS.map((minutes) => (
           <button
             key={minutes}
@@ -293,10 +293,10 @@ export function ShiftTimeRangePicker({
             disabled={disabled}
             onClick={() => applyDurationPreset(minutes)}
             className={cn(
-              'rounded-md border px-2 py-0.5 font-bold transition disabled:opacity-50',
+              'rounded-md border-[1.5px] px-2 py-0.5 font-semibold transition-all duration-150 active:scale-[0.97] disabled:opacity-50',
               exactDuration === minutes
-                ? 'border-[#1C4D8D] bg-[#eef7fd] text-[#1C4D8D]'
-                : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:text-[#0F2854]',
+                ? 'border-[#1C4D8D] bg-[#D8ECFD] text-[#113D75]'
+                : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:text-[#0F2854]',
             )}
           >
             {minutes}p
@@ -311,10 +311,10 @@ export function ShiftTimeRangePicker({
               key={warning.text}
               role="status"
               className={cn(
-                'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-semibold',
+                'flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium',
                 warning.tone === 'danger'
-                  ? 'border-[#f3c2c8] bg-[#fdecec] text-[#a43d4b]'
-                  : 'border-[#f2d091] bg-[#fff9eb] text-[#8c5a00]',
+                  ? 'border-rose-200 bg-rose-50 text-rose-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-800',
               )}
             >
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppealRegradeEvidenceDrawer } from '../AppealRegradeEvidenceDrawer'
 import { appealsService } from '@/services/appeals.service'
 
@@ -10,8 +10,15 @@ vi.mock('@/services/appeals.service', () => ({
 }))
 
 describe('AppealRegradeEvidenceDrawer (Single-Ticket BOLA Evidence + Follow-ups)', () => {
+  const originalFetch = globalThis.fetch
+
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
   })
 
   it('loads single-ticket evidence via GET /appeals/:id/evidence and renders SHA-256, transcript, CoT, and followUpItems', async () => {
@@ -88,5 +95,231 @@ describe('AppealRegradeEvidenceDrawer (Single-Ticket BOLA Evidence + Follow-ups)
       'Bạn không có quyền xem bằng chứng của đơn phúc khảo này.',
     )
     expect(screen.getByRole('button', { name: /Thử lại/ })).toBeInTheDocument()
+  })
+
+  it('syncs 2-way between Rubric criteria, Waveform timeline markers, and Transcript highlight', async () => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    vi.mocked(appealsService.getEvidence).mockResolvedValue({
+      ticketId: 'ticket-sync-1',
+      studentCode: 'SE180200',
+      fullName: 'Trần Phúc Khảo',
+      seatNumber: 6,
+      status: 'PUBLISHED',
+      audioR2Url: 'https://r2.example.com/06_SE180200.webm',
+      audioHashSha256: 'c'.repeat(64),
+      transcriptWhisper:
+        'Tầng Domain hoàn toàn độc lập với EF Core. Sau đó tầng Infrastructure triển khai DbContext.',
+      aiScore: 7.5,
+      confidenceScore: 0.85,
+      isSuspicious: false,
+      suspiciousReason: null,
+      cotTrace: 'Đủ ý chính.',
+      finalScore: 7.5,
+      isLocked: true,
+      criterionDetails: [
+        {
+          criterionId: 'crit-dip',
+          criterionName: 'Tách biệt tầng Domain',
+          maxScore: 5,
+          aiScore: 4.5,
+          auditedScore: null,
+          comment: 'Trình bày chính xác.',
+        },
+        {
+          criterionId: 'crit-infra',
+          criterionName: 'Cài đặt Infrastructure',
+          maxScore: 5,
+          aiScore: 3.0,
+          auditedScore: null,
+          comment: 'Nêu được DbContext.',
+        },
+      ],
+      timelineMarkers: [
+        {
+          startSec: 4,
+          endSec: 12,
+          kind: 'RUBRIC_MATCH',
+          label: 'Khớp tiêu chí: Tách biệt tầng Domain',
+          criterionId: 'CRIT-DIP',
+          criterionName: 'Tách biệt tầng Domain',
+          severity: 'info',
+          quote: 'Tầng Domain hoàn toàn độc lập với EF Core.',
+        },
+        {
+          startSec: 18,
+          endSec: 26,
+          kind: 'RUBRIC_MATCH',
+          label: 'Khớp tiêu chí: Cài đặt Infrastructure',
+          criterionId: 'crit-infra',
+          criterionName: 'Cài đặt Infrastructure',
+          severity: 'info',
+          quote: 'tầng Infrastructure triển khai DbContext.',
+        },
+      ],
+    })
+
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    const scrollIntoViewSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      const { container } = render(
+        <AppealRegradeEvidenceDrawer appealId="appeal-sync-1" open onClose={vi.fn()} />,
+      )
+
+      expect(await screen.findByText('Tách biệt tầng Domain')).toBeInTheDocument()
+
+      const audio = container.querySelector('audio') as HTMLAudioElement
+      Object.defineProperty(audio, 'duration', { configurable: true, value: 40 })
+      const playSpy = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+      fireEvent.loadedMetadata(audio)
+
+      // Direction 1: Click Rubric jump button (00:04) with mixed-case criterionId -> jumps waveform, scrolls into view & highlights transcript
+      fireEvent.click(screen.getByRole('button', { name: '00:04' }))
+      await waitFor(() => expect(audio.currentTime).toBe(4))
+      expect(screen.getByTestId('transcript-highlight')).toHaveTextContent(
+        'Tầng Domain hoàn toàn độc lập với EF Core.',
+      )
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }))
+
+      // Direction 2: Click Waveform marker chip for second criterion (00:18) -> highlights Rubric row, scrolls row & transcript
+      scrollIntoViewSpy.mockClear()
+      const markerList = screen.getByRole('list', { name: 'Danh sách mốc bằng chứng thông minh' })
+      fireEvent.click(
+        within(markerList).getByRole('button', {
+          name: /00:18.*Khớp tiêu chí: Cài đặt Infrastructure/i,
+        }),
+      )
+      await waitFor(() => expect(audio.currentTime).toBe(18))
+      const highlightMark = screen.getByTestId('transcript-highlight')
+      expect(highlightMark).toHaveTextContent('tầng Infrastructure triển khai DbContext.')
+      const activeRow = container.querySelector('tr[data-active-criterion="true"]')
+      expect(activeRow).toHaveTextContent('Cài đặt Infrastructure')
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }))
+
+      // Direction 3: Click semantic button inside <mark data-testid="transcript-highlight"> -> seeks & plays active marker
+      audio.currentTime = 0
+      playSpy.mockClear()
+      fireEvent.click(within(highlightMark).getByRole('button'))
+      await waitFor(() => expect(audio.currentTime).toBe(18))
+      expect(playSpy).toHaveBeenCalled()
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
+
+  it('clears stale timelineSelection and transcript highlight when switching Q1 -> Q2 -> Q1 in drawer', async () => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    vi.mocked(appealsService.getEvidence).mockResolvedValue({
+      ticketId: 'ticket-switch-q',
+      studentCode: 'SE180201',
+      fullName: 'Nguyễn Switch Tab',
+      seatNumber: 7,
+      status: 'PUBLISHED',
+      audioR2Url: null,
+      audioHashSha256: null,
+      transcriptWhisper: null,
+      aiScore: 7.0,
+      confidenceScore: 0.85,
+      isSuspicious: false,
+      suspiciousReason: null,
+      cotTrace: null,
+      finalScore: 7.0,
+      isLocked: true,
+      mainSubmissions: [
+        {
+          submissionId: 'sub-q1',
+          examQuestionId: 'eq-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1',
+          questionContent: 'Nội dung 1',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: 'https://r2.example.com/q1.webm',
+          audioHashSha256: 'a'.repeat(64),
+          transcriptWhisper: 'Đoạn nói về Entity trong Domain.',
+          timestampsWhisper: null,
+          aiScore: 7.0,
+          confidenceScore: 0.85,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 7.0,
+          cotTrace: 'Tốt.',
+          sectionId: 'sec-1',
+          sectionOrderIndex: 1,
+          sectionTitle: 'Phần 1',
+          questionTypeName: 'Vấn đáp chuẩn',
+          maxPoints: 5,
+          weightedAiScore: 3.5,
+          weightedFinalScore: 3.5,
+          timelineMarkers: [
+            {
+              startSec: 4,
+              endSec: 10,
+              kind: 'RUBRIC_MATCH',
+              label: 'Khớp tiêu chí: Entity',
+              criterionId: 'crit-q1',
+              criterionName: 'Entity',
+              severity: 'info',
+              quote: 'Entity trong Domain.',
+            },
+          ],
+        },
+        {
+          submissionId: 'sub-q2',
+          examQuestionId: 'eq-2',
+          orderIndex: 2,
+          questionTitle: 'Câu 2',
+          questionContent: 'Nội dung 2',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: 'https://r2.example.com/q2.webm',
+          audioHashSha256: 'b'.repeat(64),
+          transcriptWhisper: 'Đoạn nói câu 2.',
+          timestampsWhisper: null,
+          aiScore: 7.0,
+          confidenceScore: 0.85,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 7.0,
+          cotTrace: 'Ổn.',
+          sectionId: 'sec-2',
+          sectionOrderIndex: 2,
+          sectionTitle: 'Phần 2',
+          questionTypeName: 'Vấn đáp chuẩn',
+          maxPoints: 5,
+          weightedAiScore: 3.5,
+          weightedFinalScore: 3.5,
+          timelineMarkers: [],
+        },
+      ],
+    })
+
+    render(
+      <AppealRegradeEvidenceDrawer appealId="appeal-switch-q" open onClose={vi.fn()} />,
+    )
+
+    const markerList = await screen.findByRole('list', {
+      name: 'Danh sách mốc bằng chứng thông minh',
+    })
+    fireEvent.click(
+      within(markerList).getByRole('button', { name: /00:04.*Khớp tiêu chí: Entity/i }),
+    )
+    expect(screen.getByTestId('active-timeline-marker-detail')).toBeInTheDocument()
+    expect(screen.getByTestId('transcript-highlight')).toHaveTextContent('Entity trong Domain.')
+
+    // Switch Q1 -> Q2 -> Q1
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 2/i }))
+    expect(screen.getByText('Đoạn nói câu 2.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 1/i }))
+
+    expect(screen.queryByTestId('active-timeline-marker-detail')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('transcript-highlight')).not.toBeInTheDocument()
   })
 })

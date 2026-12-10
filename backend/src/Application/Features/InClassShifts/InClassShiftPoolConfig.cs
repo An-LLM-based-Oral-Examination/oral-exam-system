@@ -224,17 +224,12 @@ public static class InClassShiftPoolConfig
                 candidatesByClo[cloId] = cloCandidates;
             }
 
-            if (distinctCloIds.Count > targetCount)
-            {
-                return new List<Guid>();
-            }
-
             var cloPickedCount = distinctCloIds.ToDictionary(id => id, _ => 0);
 
-            // Pha 1: Đảm bảo mỗi CLO đã chọn nhận ít nhất 1 câu (ưu tiên CLO ít câu hợp lệ trước để tối ưu cân bằng độ khó)
-            var orderedCloIds = distinctCloIds
-                .OrderBy(id => candidatesByClo[id].Count)
-                .ToList();
+            // Phủ toàn bộ CLO khi đủ số câu. Nếu đề ngắn hơn, chọn cân bằng từ tập CLO ở pha tiếp theo.
+            var orderedCloIds = distinctCloIds.Count <= targetCount
+                ? distinctCloIds.OrderBy(id => candidatesByClo[id].Count)
+                : Enumerable.Empty<Guid>();
 
             foreach (var cloId in orderedCloIds)
             {

@@ -194,6 +194,7 @@ public sealed class CreateCourseCommandHandler : IRequestHandler<CreateCourseCom
             SemesterId = semesterId,
             DepartmentHeadUserId = deptHeadId,
             MaxMockExamsPerDay = request.MaxMockExamsPerDay,
+            MaxLivePracticePerDay = request.MaxLivePracticePerDay,
             MockExamDurationMinutes = request.MockExamDurationMinutes > 0 ? request.MockExamDurationMinutes : 30,
             MockExamTotalQuestions = request.MockExamTotalQuestions > 0 ? request.MockExamTotalQuestions : 5,
             TranscriptBufferSeconds = 60,
@@ -225,7 +226,7 @@ public sealed class CreateCourseCommandHandler : IRequestHandler<CreateCourseCom
             Action = "COURSE_CREATED",
             EntityName = "courses",
             EntityId = course.Id,
-            NewValues = $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};isActive={course.IsActive}",
+            NewValues = $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};maxLivePracticePerDay={course.MaxLivePracticePerDay?.ToString() ?? "null"};isActive={course.IsActive}",
             CreatedAt = course.CreatedAt
         });
 
@@ -263,6 +264,7 @@ public sealed class CreateCourseCommandHandler : IRequestHandler<CreateCourseCom
             TranscriptBufferSeconds = course.TranscriptBufferSeconds,
             MaxFollowUpQuestions = course.MaxFollowUpQuestions,
             MaxMockExamsPerDay = course.MaxMockExamsPerDay,
+            MaxLivePracticePerDay = course.MaxLivePracticePerDay,
             MockExamDurationMinutes = course.MockExamDurationMinutes,
             MockExamTotalQuestions = course.MockExamTotalQuestions,
             MockExamBloomDistribution = course.MockExamBloomDistribution,

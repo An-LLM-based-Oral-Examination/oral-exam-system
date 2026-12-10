@@ -246,7 +246,6 @@ export function BulkTicketImportPanel({
       setPreview(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
       setSuccessMessage(`Đã phát ${result.createdTicketCount} vé thi và phân bộ đề thành công.`)
-      toast.success(`Đã phát ${result.createdTicketCount} vé thi và phân bộ đề thành công.`)
     } catch (commitError) {
       if (previousShiftIdRef.current !== targetShiftId) return
       setShowConfirm(false)
@@ -275,7 +274,6 @@ export function BulkTicketImportPanel({
     } catch (downloadError) {
       const message = userMessage(downloadError, 'Không tải được tệp mẫu danh sách.')
       setError(message)
-      toast.error(message)
     } finally {
       setDownloadingFormat(null)
     }
@@ -356,7 +354,7 @@ export function BulkTicketImportPanel({
       !isPreviewing &&
       !isCommitting,
   )
-  const sectionClassName = embedded ? 'rounded-2xl border border-[#9EB7D2] bg-white' : ds.section
+  const sectionClassName = embedded ? 'overflow-hidden rounded-2xl border-[1.5px] border-[#6392C4] bg-white shadow-[0_2px_8px_rgba(15,40,84,0.08)]' : ds.section
 
   return (
     <div className={embedded ? 'grid gap-4' : ds.page}>
@@ -416,7 +414,7 @@ export function BulkTicketImportPanel({
           }
         />
         <div className="grid gap-4 p-5">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-[#bcd6ef] bg-[#f5fbff] px-4 py-3 text-xs font-bold text-[#0F2854]">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border-[1.5px] border-[#729FCD] bg-[#E6F1FC] px-4 py-3 text-xs font-bold text-[#0F2854]">
             <span>Sức chứa ca thi: {effectiveMaxSeats}</span>
             <span>Ghế hợp lệ: 1–{effectiveMaxSeats}</span>
             <span className="font-semibold text-[#1E3A5F]">
@@ -428,7 +426,7 @@ export function BulkTicketImportPanel({
           </div>
           <div
             className={cn(
-              'rounded-xl border border-dashed border-[#4988C4] bg-[#f7fbff] p-6 text-center',
+              'rounded-xl border-[1.5px] border-dashed border-[#5E8EC2] bg-[#EDF5FD] p-6 text-center',
               (isPreviewing || isCommitting) && 'pointer-events-none opacity-60',
             )}
             onDragOver={(event) => event.preventDefault()}
@@ -457,7 +455,7 @@ export function BulkTicketImportPanel({
             </label>
           </div>
           {selectedFile ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-[1.5px] border-[#729FCD] bg-[#E6F1FC] px-4 py-3">
               <div>
                 <strong className="block text-sm text-[#0F2854]">{selectedFile.name}</strong>
                 <span className="text-xs font-medium text-[#1E3A5F]">
@@ -500,14 +498,14 @@ export function BulkTicketImportPanel({
             ].map(([label, value]) => (
               <div
                 key={String(label)}
-                className="rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] p-3"
+                className="rounded-xl border-[1.5px] border-[#6C99C9] bg-[#EEF6FD] p-3"
               >
                 <span className="block text-xs font-semibold text-[#1E3A5F]">{label}</span>
                 <strong className="mt-1 block text-2xl text-[#0F2854]">{value}</strong>
               </div>
             ))}
           </div>
-          <div className="mx-5 mb-4 space-y-1 rounded-xl border border-[#CBD8E6] bg-[#f8fbfd] px-4 py-3 text-xs text-[#0F2854]">
+          <div className="mx-5 mb-4 space-y-1 rounded-xl border-[1.5px] border-[#729FCD] bg-[#E6F1FC] px-4 py-3 text-xs text-[#0F2854]">
             <p className="font-semibold">
               {`Danh sách mã bộ đề kho nội bộ dự kiến (${reservedSetCodes.length}): ${
                 reservedSetCodes.length > 0 ? reservedSetCodes.join(', ') : 'Chưa có bộ đề dự kiến'
@@ -532,7 +530,7 @@ export function BulkTicketImportPanel({
           <div className="max-h-96 overflow-auto px-5 pb-5">
             <table className="w-full min-w-[920px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#1E3A5F] uppercase">
+                <tr className="border-b-[1.5px] border-[#78A5D4] bg-[#E3F0FC] text-xs tracking-wide text-[#153661] uppercase">
                   <th className="px-3 py-3">Dòng</th>
                   <th className="px-3 py-3">MSSV</th>
                   <th className="px-3 py-3">Họ tên</th>
@@ -553,7 +551,7 @@ export function BulkTicketImportPanel({
                     <tr
                       key={row.sourceRow}
                       className={cn(
-                        'border-b border-[#CBD8E6] align-top',
+                        'border-b border-[#B5D0EA] align-top',
                         isRowValid ? 'bg-white' : 'bg-[#fff5f6]',
                       )}
                     >
@@ -595,7 +593,7 @@ export function BulkTicketImportPanel({
               </tbody>
             </table>
           </div>
-          <div className="flex justify-end border-t border-[#e3edf4] p-5">
+          <div className="flex justify-end border-t-[1.5px] border-[#78A5D4] bg-[#EDF5FD] p-5">
             <button
               type="button"
               onClick={() => setShowConfirm(true)}
@@ -652,7 +650,7 @@ export function BulkTicketImportPanel({
       ) : null}
 
       {isRefreshingRoster ? (
-        <div className="flex items-center gap-2 rounded-xl border border-[#9EB7D2] bg-white px-4 py-3 text-sm font-semibold text-[#1E3A5F]">
+        <div className="flex items-center gap-2 rounded-xl border-[1.5px] border-[#6C99C9] bg-white px-4 py-3 text-sm font-semibold text-[#1E3A5F]">
           <LoaderCircle className="size-4 animate-spin" /> Đang làm mới danh sách vé và sức chứa ca
           thi…
         </div>
@@ -669,7 +667,7 @@ export function BulkTicketImportPanel({
           <div className="overflow-x-auto p-5">
             <table className="w-full min-w-[820px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-[#cbddeb] text-xs tracking-wide text-[#1E3A5F] uppercase">
+                <tr className="border-b-[1.5px] border-[#78A5D4] bg-[#E3F0FC] text-xs tracking-wide text-[#153661] uppercase">
                   <th className="px-3 py-3">Ghế</th>
                   <th className="px-3 py-3">MSSV</th>
                   <th className="px-3 py-3">Họ tên</th>
@@ -686,7 +684,7 @@ export function BulkTicketImportPanel({
                     const assignedExamCode = seat.examCode || committedTicket?.examCode || '—'
                     const ticketStatusMeta = getTicketStatusMeta(seat.status)
                     return (
-                      <tr key={seat.seatNumber} className="border-b border-[#CBD8E6]">
+                      <tr key={seat.seatNumber} className="border-b border-[#B5D0EA]">
                         <td className="px-3 py-3 font-semibold text-[#0F2854]">
                           {seat.seatNumber}
                         </td>

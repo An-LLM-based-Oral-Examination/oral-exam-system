@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -25,12 +25,15 @@ import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
   CandidateImportPreviewResponse,
+  ExamShift,
   OfficialExamSession,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
+import { sortSemestersNewestFirst } from '@/lib/semester'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
+import { cn } from '@/lib/utils'
 import { preparationError } from '@/lib/examPreparation'
+import { eoUi } from './eoUi'
 import {
   DEFAULT_SHIFT_CAPACITY,
   MAX_SHIFT_CAPACITY,
@@ -46,10 +49,12 @@ import {
   type ShiftRoomRecommendation,
 } from './eoFormatters'
 import {
+  collectBusyScheduleForWindow,
   createShiftGroupRow,
   createShiftRoomRow,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
+  normalizeRoomKey,
   parseExamWaveKey,
   suggestNextShiftTimes,
   toExamWaveKey,
@@ -58,6 +63,7 @@ import {
   type CreateShiftRoomRow,
   type CreatedShiftNotice,
 } from './shiftStaffHelpers'
+import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
 const FALLBACK_EMPTY_ROOM: CreateShiftRoomRow = {
@@ -76,13 +82,106 @@ const FALLBACK_EMPTY_SHIFT: CreateShiftGroupRow = {
   rooms: [FALLBACK_EMPTY_ROOM],
 }
 
-function suggestRoomName(existingLabs: string[], startIndex: number): string {
-  const normalizedExisting = new Set(existingLabs.map((item) => item.trim().toLowerCase()))
+function suggestRoomName(
+  existingLabs: string[],
+  startIndex: number,
+  busyRoomKeys?: ReadonlySet<string>,
+): string {
+  const normalizedExisting = new Set(existingLabs.map((item) => normalizeRoomKey(item)))
   let roomNumber = 101 + startIndex
-  while (normalizedExisting.has(`phòng ${roomNumber}`)) {
+  while (
+    normalizedExisting.has(normalizeRoomKey(`Phòng ${roomNumber}`)) ||
+    busyRoomKeys?.has(normalizeRoomKey(`Phòng ${roomNumber}`))
+  ) {
     roomNumber += 1
   }
   return `Phòng ${roomNumber}`
+}
+
+function pickAvailableStaff(
+  options: readonly ShiftStaffCandidate[],
+  usedStaffIds: ReadonlySet<string>,
+  busyStaffIds: ReadonlySet<string>,
+  forbiddenId: string,
+): ShiftStaffCandidate | undefined {
+  return (
+    options.find(
+      (candidate) =>
+        !usedStaffIds.has(candidate.userId) &&
+        candidate.userId !== forbiddenId &&
+        !busyStaffIds.has(candidate.userId),
+    ) ??
+    options.find(
+      (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== forbiddenId,
+    )
+  )
+}
+
+function fillShiftRoomsWithAvailableStaff(
+  targetRooms: readonly CreateShiftRoomRow[],
+  proctorOptions: readonly ShiftStaffCandidate[],
+  examinerOptions: readonly ShiftStaffCandidate[],
+  busyStaffIds: ReadonlySet<string>,
+  manuallyEditedKeys?: ReadonlySet<string>,
+): {
+  rooms: CreateShiftRoomRow[]
+  changed: boolean
+  filledSlots: number
+  remainingEmptySlots: number
+} {
+  const usedStaffIds = new Set<string>()
+  targetRooms.forEach((room) => {
+    if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
+    if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
+  })
+
+  let changed = false
+  let filledSlots = 0
+  let remainingEmptySlots = 0
+
+  const nextRooms = targetRooms.map((room) => {
+    let nextProctor = room.proctorUserId
+    if (!nextProctor && !manuallyEditedKeys?.has(`${room.id}:proctor`)) {
+      const picked = pickAvailableStaff(
+        proctorOptions,
+        usedStaffIds,
+        busyStaffIds,
+        room.examinerUserId,
+      )
+      if (picked) {
+        nextProctor = picked.userId
+        usedStaffIds.add(picked.userId)
+        filledSlots += 1
+        changed = true
+      } else {
+        remainingEmptySlots += 1
+      }
+    }
+
+    let nextExaminer = room.examinerUserId
+    if (!nextExaminer && !manuallyEditedKeys?.has(`${room.id}:examiner`)) {
+      const picked = pickAvailableStaff(examinerOptions, usedStaffIds, busyStaffIds, nextProctor)
+      if (picked) {
+        nextExaminer = picked.userId
+        usedStaffIds.add(picked.userId)
+        filledSlots += 1
+        changed = true
+      } else {
+        remainingEmptySlots += 1
+      }
+    }
+
+    if (nextProctor === room.proctorUserId && nextExaminer === room.examinerUserId) {
+      return room
+    }
+    return {
+      ...room,
+      proctorUserId: nextProctor,
+      examinerUserId: nextExaminer,
+    }
+  })
+
+  return { rooms: nextRooms, changed, filledSlots, remainingEmptySlots }
 }
 
 function buildInlinePrepDeadlineLocal(referenceStart?: string): string {
@@ -113,6 +212,7 @@ interface CreateSingleShiftDialogProps {
   selectedCourse: SemesterCourseOffering | undefined
   selectedEligibleCourse?: SemesterEligibleExamCourse | undefined
   selectedCourseSessions: OfficialExamSession[]
+  existingShifts?: ExamShift[]
   existingAttemptActiveShiftCount?: number
   existingPreparation?: ExamPreparation | null
   proctorOptions: ShiftStaffCandidate[]
@@ -158,7 +258,7 @@ function CreateShiftWizardContent({
   selectedCourse,
   selectedEligibleCourse,
   selectedCourseSessions,
-  existingAttemptActiveShiftCount,
+  existingShifts = [],
   existingPreparation = null,
   proctorOptions,
   examinerOptions,
@@ -189,6 +289,8 @@ function CreateShiftWizardContent({
   const [inlinePrepError, setInlinePrepError] = useState('')
   const [inlinePrepBusy, setInlinePrepBusy] = useState(false)
   const inlinePrepPendingRef = useRef(false)
+  const manuallyEditedRoomStaffRef = useRef<Set<string>>(new Set())
+  const autoSelectedSemesterRef = useRef<string>(shiftForm.courseId ? shiftForm.semesterId : '')
   const candidateContextKey = `${shiftForm.semesterId}|${shiftForm.courseId}|${shiftForm.examAttemptType}|${candidateFile ? `${candidateFile.name}:${candidateFile.size}:${candidateFile.lastModified}` : ''}`
   const [prevCandidateContextKey, setPrevCandidateContextKey] = useState(candidateContextKey)
   if (prevCandidateContextKey !== candidateContextKey) {
@@ -197,8 +299,47 @@ function CreateShiftWizardContent({
     setAutoFillNotice('')
     setInlinePrepOpen(false)
   }
+  useEffect(() => {
+    manuallyEditedRoomStaffRef.current.clear()
+  }, [candidateContextKey])
+
+  const sortedSemesters = useMemo(() => sortSemestersNewestFirst(semesters), [semesters])
+  const existingRoomNames = useMemo(
+    () =>
+      existingShifts
+        .map((shift) => shift.roomLab)
+        .filter((room): room is string => Boolean(room && room.trim())),
+    [existingShifts],
+  )
+
+  useEffect(() => {
+    if (!open || !shiftForm.semesterId || isLoadingOfferings) return
+    if (shiftForm.courseId) {
+      autoSelectedSemesterRef.current = shiftForm.semesterId
+      return
+    }
+    if (offerings.length === 0) return
+    if (autoSelectedSemesterRef.current === shiftForm.semesterId) return
+    autoSelectedSemesterRef.current = shiftForm.semesterId
+    onCourseChange(offerings[0].courseId)
+  }, [
+    isLoadingOfferings,
+    offerings,
+    onCourseChange,
+    open,
+    shiftForm.courseId,
+    shiftForm.semesterId,
+  ])
+
   const candidateFileInputRef = useRef<HTMLInputElement | null>(null)
-  const shifts = shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]
+  const shifts = useMemo(
+    () => (shiftForm.shifts.length > 0 ? shiftForm.shifts : [FALLBACK_EMPTY_SHIFT]),
+    [shiftForm.shifts],
+  )
+  const shiftsRef = useRef(shifts)
+  useLayoutEffect(() => {
+    shiftsRef.current = shifts
+  }, [shifts])
   const activeShiftIndex = Math.max(
     0,
     shifts.findIndex((item) => item.id === shiftForm.activeShiftId),
@@ -206,6 +347,50 @@ function CreateShiftWizardContent({
   const activeShift = shifts[activeShiftIndex] ?? shifts[0]
   const rooms = activeShift.rooms.length > 0 ? activeShift.rooms : [FALLBACK_EMPTY_ROOM]
   const roomCount = rooms.length
+  const busySchedule = collectBusyScheduleForWindow(
+    existingShifts,
+    activeShift.startTime,
+    activeShift.endTime,
+  )
+
+  useEffect(() => {
+    if (!open || isLoadingLecturers) return
+    if (proctorOptions.length === 0 && examinerOptions.length === 0) return
+    if (shiftForm.shifts.length === 0) return
+    if (shiftsRef.current !== shiftForm.shifts) return
+
+    let anyChanged = false
+    const nextShifts = shiftForm.shifts.map((shift) => {
+      const shiftBusy = collectBusyScheduleForWindow(
+        existingShifts,
+        shift.startTime,
+        shift.endTime,
+      )
+      const filled = fillShiftRoomsWithAvailableStaff(
+        shift.rooms,
+        proctorOptions,
+        examinerOptions,
+        shiftBusy.busyStaffIds,
+        manuallyEditedRoomStaffRef.current,
+      )
+      if (!filled.changed) return shift
+      anyChanged = true
+      return { ...shift, rooms: filled.rooms }
+    })
+
+    if (anyChanged) {
+      shiftsRef.current = nextShifts
+      onChangeField('shifts', nextShifts)
+    }
+  }, [
+    examinerOptions,
+    existingShifts,
+    isLoadingLecturers,
+    onChangeField,
+    open,
+    proctorOptions,
+    shiftForm.shifts,
+  ])
 
   const totalShiftsCount = shifts.length
   const totalRoomsAllShifts = shifts.reduce((sum, item) => sum + item.rooms.length, 0)
@@ -334,11 +519,23 @@ function CreateShiftWizardContent({
     return acc
   }, [])
 
+  const resolveLatestActiveShift = (currentShifts: CreateShiftGroupRow[]) => {
+    const idx = Math.max(
+      0,
+      currentShifts.findIndex((item) => item.id === shiftForm.activeShiftId),
+    )
+    const targetShift = currentShifts[idx] ?? currentShifts[0]
+    const targetRooms = targetShift.rooms.length > 0 ? targetShift.rooms : [FALLBACK_EMPTY_ROOM]
+    return { targetShift, targetRooms }
+  }
+
   const updateShifts = (updater: (current: CreateShiftGroupRow[]) => CreateShiftGroupRow[]) => {
+    const nextShifts = updater(shiftsRef.current)
+    shiftsRef.current = nextShifts
     setHasUserCustomizedShifts(true)
     setStepError('')
     setAutoFillNotice('')
-    onChangeField('shifts', updater(shifts))
+    onChangeField('shifts', nextShifts)
   }
 
   const updateActiveShiftTimes = (nextStartTime: string, nextEndTime: string) => {
@@ -399,6 +596,11 @@ function CreateShiftWizardContent({
     field: K,
     value: CreateShiftRoomRow[K],
   ) => {
+    if (field === 'proctorUserId') {
+      manuallyEditedRoomStaffRef.current.add(`${roomId}:proctor`)
+    } else if (field === 'examinerUserId') {
+      manuallyEditedRoomStaffRef.current.add(`${roomId}:examiner`)
+    }
     updateShifts((current) =>
       current.map((item) =>
         item.id === activeShift.id
@@ -414,19 +616,50 @@ function CreateShiftWizardContent({
   }
 
   const addRoomRow = () => {
-    const fallbackSeats = rooms[rooms.length - 1]?.maxSeats || String(DEFAULT_SHIFT_CAPACITY)
+    const currentShifts = shiftsRef.current
+    const { targetShift, targetRooms } = resolveLatestActiveShift(currentShifts)
+    const targetBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      targetShift.startTime,
+      targetShift.endTime,
+    )
+    const fallbackSeats = targetRooms[targetRooms.length - 1]?.maxSeats || String(DEFAULT_SHIFT_CAPACITY)
     const suggestedName = suggestRoomName(
-      rooms.map((item) => item.roomLab),
-      rooms.length,
+      targetRooms.map((item) => item.roomLab),
+      targetRooms.length,
+      targetBusy.busyRoomKeys,
+    )
+    const usedStaffIds = new Set<string>()
+    targetRooms.forEach((room) => {
+      if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
+      if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
+    })
+    const pickedProctor = pickAvailableStaff(
+      proctorOptions,
+      usedStaffIds,
+      targetBusy.busyStaffIds,
+      '',
+    )
+    if (pickedProctor) usedStaffIds.add(pickedProctor.userId)
+    const pickedExaminer = pickAvailableStaff(
+      examinerOptions,
+      usedStaffIds,
+      targetBusy.busyStaffIds,
+      pickedProctor?.userId ?? '',
     )
     updateShifts((current) =>
       current.map((item) =>
-        item.id === activeShift.id
+        item.id === targetShift.id
           ? {
               ...item,
               rooms: [
                 ...item.rooms,
-                createShiftRoomRow({ roomLab: suggestedName, maxSeats: fallbackSeats }),
+                createShiftRoomRow({
+                  roomLab: suggestedName,
+                  maxSeats: fallbackSeats,
+                  proctorUserId: pickedProctor?.userId ?? '',
+                  examinerUserId: pickedExaminer?.userId ?? '',
+                }),
               ],
             }
           : item,
@@ -435,10 +668,11 @@ function CreateShiftWizardContent({
   }
 
   const removeRoomRow = (roomId: string) => {
-    if (rooms.length <= 1) return
+    const { targetShift, targetRooms } = resolveLatestActiveShift(shiftsRef.current)
+    if (targetRooms.length <= 1) return
     updateShifts((current) =>
       current.map((item) =>
-        item.id === activeShift.id
+        item.id === targetShift.id
           ? { ...item, rooms: item.rooms.filter((room) => room.id !== roomId) }
           : item,
       ),
@@ -446,71 +680,45 @@ function CreateShiftWizardContent({
   }
 
   const autoFillActiveShiftStaff = () => {
-    const usedStaffIds = new Set<string>()
-    rooms.forEach((room) => {
-      if (room.proctorUserId) usedStaffIds.add(room.proctorUserId)
-      if (room.examinerUserId) usedStaffIds.add(room.examinerUserId)
-    })
-
-    const usedRoomLabs = rooms
+    const currentShifts = shiftsRef.current
+    const { targetShift, targetRooms } = resolveLatestActiveShift(currentShifts)
+    const targetBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      targetShift.startTime,
+      targetShift.endTime,
+    )
+    const usedRoomLabs = targetRooms
       .map((item) => item.roomLab.trim())
       .filter((name) => name.length > 0)
-    let filledSlots = 0
-    let remainingEmptySlots = 0
 
-    const nextRooms = rooms.map((room, idx) => {
-      let nextLab = room.roomLab
-      if (!nextLab.trim()) {
-        nextLab = suggestRoomName(usedRoomLabs, idx)
-        usedRoomLabs.push(nextLab)
-      }
-
-      let nextProctor = room.proctorUserId
-      if (!nextProctor) {
-        const pickedProctor = proctorOptions.find(
-          (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== room.examinerUserId,
-        )
-        if (pickedProctor) {
-          nextProctor = pickedProctor.userId
-          usedStaffIds.add(pickedProctor.userId)
-          filledSlots += 1
-        } else {
-          remainingEmptySlots += 1
-        }
-      }
-
-      let nextExaminer = room.examinerUserId
-      if (!nextExaminer) {
-        const pickedExaminer = examinerOptions.find(
-          (candidate) => !usedStaffIds.has(candidate.userId) && candidate.userId !== nextProctor,
-        )
-        if (pickedExaminer) {
-          nextExaminer = pickedExaminer.userId
-          usedStaffIds.add(pickedExaminer.userId)
-          filledSlots += 1
-        } else {
-          remainingEmptySlots += 1
-        }
-      }
-
-      return {
-        ...room,
-        roomLab: nextLab,
-        proctorUserId: nextProctor,
-        examinerUserId: nextExaminer,
-      }
+    const roomsWithLabs = targetRooms.map((room, idx) => {
+      if (room.roomLab.trim()) return room
+      const nextLab = suggestRoomName(usedRoomLabs, idx, targetBusy.busyRoomKeys)
+      usedRoomLabs.push(nextLab)
+      return { ...room, roomLab: nextLab }
     })
 
+    const { rooms: nextRooms, filledSlots, remainingEmptySlots } =
+      fillShiftRoomsWithAvailableStaff(
+        roomsWithLabs,
+        proctorOptions,
+        examinerOptions,
+        targetBusy.busyStaffIds,
+      )
+
+    const nextShifts = currentShifts.map((item) =>
+      item.id === targetShift.id ? { ...item, rooms: nextRooms } : item,
+    )
+    shiftsRef.current = nextShifts
     setHasUserCustomizedShifts(true)
     setStepError('')
-    onChangeField(
-      'shifts',
-      shifts.map((item) => (item.id === activeShift.id ? { ...item, rooms: nextRooms } : item)),
-    )
+    onChangeField('shifts', nextShifts)
 
     if (remainingEmptySlots > 0) {
       setAutoFillNotice(
-        `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
+        filledSlots > 0
+          ? `Đã tự điền ${filledSlots} vị trí. Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`
+          : `Còn ${remainingEmptySlots} vị trí chưa đủ nhân sự khả dụng không trùng nhau — bạn có thể chọn thủ công.`,
       )
     } else if (filledSlots > 0) {
       setAutoFillNotice('Đã tự điền đầy đủ Giám thị và Giám khảo không trùng nhau cho ca hiện tại.')
@@ -520,29 +728,48 @@ function CreateShiftWizardContent({
   }
 
   const addShiftTab = () => {
+    const currentShifts = shiftsRef.current
     setHasUserCustomizedShifts(true)
     setStepError('')
     setAutoFillNotice('')
-    const lastShift = shifts[shifts.length - 1]
+    const lastShift = currentShifts[currentShifts.length - 1]
     const suggestedTimes = lastShift
       ? suggestNextShiftTimes(lastShift.startTime, lastShift.endTime)
       : { startTime: '', endTime: '' }
+    const tabBusy = collectBusyScheduleForWindow(
+      existingShifts,
+      suggestedTimes.startTime,
+      suggestedTimes.endTime,
+    )
+    const initialRoom = createShiftRoomRow({
+      roomLab: suggestRoomName([], 0, tabBusy.busyRoomKeys),
+    })
+    const filled = fillShiftRoomsWithAvailableStaff(
+      [initialRoom],
+      proctorOptions,
+      examinerOptions,
+      tabBusy.busyStaffIds,
+    )
     const newShift = createShiftGroupRow({
-      shiftName: `Ca ${shifts.length + 1}`,
+      shiftName: `Ca ${currentShifts.length + 1}`,
       startTime: suggestedTimes.startTime,
       endTime: suggestedTimes.endTime,
-      rooms: [createShiftRoomRow({ roomLab: 'Phòng 101' })],
+      rooms: filled.rooms,
     })
-    onChangeField('shifts', [...shifts, newShift])
+    const nextShifts = [...currentShifts, newShift]
+    shiftsRef.current = nextShifts
+    onChangeField('shifts', nextShifts)
     onChangeField('activeShiftId', newShift.id)
   }
 
   const removeShiftTab = (shiftId: string) => {
-    if (shifts.length <= 1) return
+    const currentShifts = shiftsRef.current
+    if (currentShifts.length <= 1) return
     setHasUserCustomizedShifts(true)
     setStepError('')
     setAutoFillNotice('')
-    const nextShifts = shifts.filter((item) => item.id !== shiftId)
+    const nextShifts = currentShifts.filter((item) => item.id !== shiftId)
+    shiftsRef.current = nextShifts
     onChangeField('shifts', nextShifts)
     if (activeShift.id === shiftId) {
       onChangeField('activeShiftId', nextShifts[0].id)
@@ -585,16 +812,23 @@ function CreateShiftWizardContent({
       return
     }
     const usedNames: string[] = []
-    const nextRooms = plan.roomCapacities.map((capacity, index) => {
+    const draftRooms = plan.roomCapacities.map((capacity, index) => {
       const existing = rooms[index]
       const roomLab = existing?.roomLab.trim()
         ? existing.roomLab
-        : suggestRoomName(usedNames, index)
+        : suggestRoomName(usedNames, index, busySchedule.busyRoomKeys)
       usedNames.push(roomLab)
       return existing
         ? { ...existing, roomLab, maxSeats: String(capacity) }
         : createShiftRoomRow({ roomLab, maxSeats: String(capacity) })
     })
+    const { rooms: nextRooms } = fillShiftRoomsWithAvailableStaff(
+      draftRooms,
+      proctorOptions,
+      examinerOptions,
+      busySchedule.busyStaffIds,
+      manuallyEditedRoomStaffRef.current,
+    )
     const baseName = plan.label.replace(/\s*\([^)]*\)\s*/g, '').trim()
     updateShifts((current) =>
       current.map((item) =>
@@ -659,21 +893,30 @@ function CreateShiftWizardContent({
       prevStart = startTime
       prevEnd = endTime
 
+      const shiftBusy = collectBusyScheduleForWindow(existingShifts, startTime, endTime)
       const usedNames: string[] = []
+      const draftRooms = capacities.map((cap, roomIdx) => {
+        const existingRoom = existingShift?.rooms[roomIdx]
+        const roomLab = existingRoom?.roomLab.trim()
+          ? existingRoom.roomLab
+          : suggestRoomName(usedNames, roomIdx, shiftBusy.busyRoomKeys)
+        usedNames.push(roomLab)
+        return existingRoom
+          ? { ...existingRoom, roomLab, maxSeats: String(cap) }
+          : createShiftRoomRow({ roomLab, maxSeats: String(cap) })
+      })
+      const { rooms: populatedRooms } = fillShiftRoomsWithAvailableStaff(
+        draftRooms,
+        proctorOptions,
+        examinerOptions,
+        shiftBusy.busyStaffIds,
+        manuallyEditedRoomStaffRef.current,
+      )
       return createShiftGroupRow({
         shiftName: `Ca ${idx + 1}`,
         startTime,
         endTime,
-        rooms: capacities.map((cap, roomIdx) => {
-          const existingRoom = existingShift?.rooms[roomIdx]
-          const roomLab = existingRoom?.roomLab.trim()
-            ? existingRoom.roomLab
-            : suggestRoomName(usedNames, roomIdx)
-          usedNames.push(roomLab)
-          return existingRoom
-            ? { ...existingRoom, roomLab, maxSeats: String(cap) }
-            : createShiftRoomRow({ roomLab, maxSeats: String(cap) })
-        }),
+        rooms: populatedRooms,
       })
     })
 
@@ -752,22 +995,23 @@ function CreateShiftWizardContent({
   const hasInsufficientExamSets =
     Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
 
-  const matchingAttemptSession = selectedCourseSessions.find(
-    (session) =>
-      session.status.trim().toLowerCase() === 'scheduled' &&
-      (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
+  const sameAttemptSessions = selectedCourseSessions.filter(
+    (session) => (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
   )
-  const effectiveActiveShiftCount =
-    typeof existingAttemptActiveShiftCount === 'number'
-      ? existingAttemptActiveShiftCount
-      : typeof matchingAttemptSession?.activeShiftCount === 'number'
-        ? matchingAttemptSession.activeShiftCount
-        : 0
+  const matchingAttemptSession =
+    sameAttemptSessions.find((session) => (session.status ?? '').trim().toLowerCase() === 'scheduled') ??
+    sameAttemptSessions[0]
+  const isMatchingAttemptNonScheduled = Boolean(
+    matchingAttemptSession &&
+      (matchingAttemptSession.status ?? '').trim().toLowerCase() !== 'scheduled',
+  )
   const canRequestInlinePreparation = Boolean(
-    matchingAttemptSession && effectiveActiveShiftCount > 0,
+    selectedSemester && selectedCourse && !isMatchingAttemptNonScheduled,
   )
   const q7GateGuidance =
-    'Hãy tạo ít nhất 1 ca thi trước, sau đó gửi yêu cầu chuẩn bị đề tại Bước 3 của trang Chi tiết kỳ thi.'
+    isMatchingAttemptNonScheduled
+      ? 'Đợt thi hiện tại không còn ở trạng thái đã lên lịch để gửi yêu cầu chuẩn bị đề.'
+      : 'Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.'
 
   const openInlinePrepDialog = () => {
     if (!canRequestInlinePreparation) return
@@ -819,10 +1063,7 @@ function CreateShiftWizardContent({
       })
       setInlinePrepOpen(false)
     } catch (requestFailure) {
-      const detail = preparationError(requestFailure)
-      setInlinePrepError(
-        /SHIFTS_REQUIRED_BEFORE_PREPARATION/i.test(detail) ? q7GateGuidance : detail,
-      )
+      setInlinePrepError(preparationError(requestFailure))
     } finally {
       inlinePrepPendingRef.current = false
       setInlinePrepBusy(false)
@@ -1077,7 +1318,8 @@ function CreateShiftWizardContent({
     <FormDialog
       open={open}
       align="center"
-      size="xl"
+      size="2xl"
+      variant="calm"
       maxHeight="max-h-[min(92dvh,860px)]"
       eyebrow="TẠO CA THI CHÍNH THỨC"
       title="Tạo ca thi"
@@ -1085,20 +1327,20 @@ function CreateShiftWizardContent({
       busy={busy || inlinePrepBusy}
       onClose={() => !busy && !inlinePrepBusy && onClose()}
       footer={
-        <DialogFooter className="flex-wrap items-center justify-between gap-3 bg-white">
-          <div className="text-xs font-semibold text-[#1E3A5F]">
+        <DialogFooter variant="calm" className="flex-wrap items-center justify-between gap-3 bg-white">
+          <div className="text-xs font-medium text-[#475569]">
             {step > 1 || totalShiftsCount > 1 || totalRoomsAllShifts > 1 || candidatePreview ? (
               <span>
                 Tổng:{' '}
-                <strong className="text-[#0F2854]">
+                <strong className="font-semibold text-[#0F2854] tabular-nums">
                   {totalShiftsCount} ca · {totalRoomsAllShifts} phòng · {totalSeatsAllShifts} ghế
                 </strong>
                 {effectiveStudentCount > 0 ? (
                   <span
                     className={
                       candidateFile && effectiveSeatsForAutoAllocate < effectiveStudentCount
-                        ? 'ml-1 font-bold text-[#a43d4b]'
-                        : 'ml-1 font-bold text-[#1C4D8D]'
+                        ? 'ml-1 font-semibold text-rose-700 tabular-nums'
+                        : 'ml-1 font-semibold text-[#1C4D8D] tabular-nums'
                     }
                   >
                     / {effectiveStudentCount} SV
@@ -1114,7 +1356,7 @@ function CreateShiftWizardContent({
               <>
                 <button
                   type="button"
-                  className={ds.outlineButton}
+                  className={eoUi.btnOutline}
                   onClick={onClose}
                   disabled={busy}
                 >
@@ -1130,7 +1372,7 @@ function CreateShiftWizardContent({
                     !selectedCourse ||
                     Boolean(candidateFile && !candidatePreview?.canCommit)
                   }
-                  className={ds.primaryButton}
+                  className={eoUi.btnPrimary}
                 >
                   Tiếp tục: Cấu hình ca &amp; phòng <ArrowRight className="size-4" />
                 </button>
@@ -1139,7 +1381,7 @@ function CreateShiftWizardContent({
               <>
                 <button
                   type="button"
-                  className={ds.outlineButton}
+                  className={eoUi.btnOutline}
                   onClick={() => {
                     setStepError('')
                     setStep(1)
@@ -1152,7 +1394,7 @@ function CreateShiftWizardContent({
                   type="button"
                   onClick={goFromStep2ToStep3}
                   disabled={busy || anyShiftHasConflict}
-                  className={ds.primaryButton}
+                  className={eoUi.btnPrimary}
                 >
                   Tiếp tục: Xem lại <ArrowRight className="size-4" />
                 </button>
@@ -1161,7 +1403,7 @@ function CreateShiftWizardContent({
               <>
                 <button
                   type="button"
-                  className={ds.outlineButton}
+                  className={eoUi.btnOutline}
                   onClick={() => {
                     setStepError('')
                     setStep(2)
@@ -1180,7 +1422,7 @@ function CreateShiftWizardContent({
                     !selectedCourse ||
                     anyShiftHasConflict
                   }
-                  className={ds.primaryButton}
+                  className={eoUi.btnPrimary}
                 >
                   {busy ? (
                     <LoaderCircle className="size-4 animate-spin" />
@@ -1195,10 +1437,10 @@ function CreateShiftWizardContent({
         </DialogFooter>
       }
     >
-      <form id="create-official-shift-form" onSubmit={handleWizardSubmit} className="grid gap-3.5">
+      <form id="create-official-shift-form" onSubmit={handleWizardSubmit} className="grid gap-4">
         <nav
           aria-label="Các bước tạo ca thi"
-          className="grid grid-cols-3 gap-2 rounded-2xl border border-[#9EB7D2] bg-[#F4F9FD] p-1.5"
+          className="grid grid-cols-3 gap-1.5 rounded-xl border-[1.5px] border-[#78A5D4] bg-[#DFEEFC] p-1.5"
         >
           {wizardSteps.map((item) => {
             const isCompleted = step > item.id
@@ -1215,22 +1457,23 @@ function CreateShiftWizardContent({
                     setStep(item.id)
                   }
                 }}
-                className={
+                className={cn(
+                  'flex items-center justify-center gap-2 rounded-lg border-[1.5px] px-3 py-2 text-xs font-semibold transition-all duration-150',
                   isCurrent
-                    ? 'flex items-center justify-center gap-2 rounded-xl border border-[#1C4D8D] bg-white px-3 py-2 text-xs font-bold text-[#0F2854] shadow-xs'
+                    ? 'border-[#1C4D8D] bg-white text-[#0F2854] shadow-[0_2px_8px_rgba(15,40,84,0.12)]'
                     : isCompleted
-                      ? 'flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-[#effbf5] px-3 py-2 text-xs font-bold text-[#146c54] transition hover:bg-[#e1f6ec]'
-                      : 'flex items-center justify-center gap-2 rounded-xl border border-transparent px-3 py-2 text-xs font-semibold text-[#1E3A5F]'
-                }
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-900 hover:bg-emerald-100/80'
+                      : 'border-transparent text-[#3A5A80]',
+                )}
               >
                 {isCompleted ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-[#146c54]" aria-hidden="true" />
+                  <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
                 ) : (
                   <span
                     className={
                       isCurrent
-                        ? 'grid size-5 shrink-0 place-items-center rounded-full bg-[#1C4D8D] text-[11px] font-black text-white'
-                        : 'grid size-5 shrink-0 place-items-center rounded-full bg-[#dbe7f2] text-[11px] font-bold text-[#0F2854]'
+                        ? 'grid size-5 shrink-0 place-items-center rounded-md bg-[#1C4D8D] text-[11px] font-semibold text-white'
+                        : 'grid size-5 shrink-0 place-items-center rounded-md bg-[#D6E8F7] text-[11px] font-semibold text-[#314C70]'
                     }
                   >
                     {item.id}
@@ -1246,7 +1489,7 @@ function CreateShiftWizardContent({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3.5 py-2 text-xs font-semibold text-[#8c5a00]"
+            className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs font-medium text-amber-800"
           >
             <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
             <span>{readinessBanner.text}</span>
@@ -1256,58 +1499,59 @@ function CreateShiftWizardContent({
         {combinedError ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-2.5 text-sm font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-medium text-rose-700"
           >
             {combinedError}
           </div>
         ) : null}
 
+        <div key={step} className="eo-step-enter">
         {step === 1 ? (
-          <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-[#F8FBFD] p-4">
+          <section className={cn(eoUi.modalSection, 'space-y-4 p-5')}>
             <div className="flex items-center gap-2.5">
-              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_4px_10px_-2px_rgba(37,99,235,0.42)]">
                 <GraduationCap className="size-4" aria-hidden="true" />
               </span>
-              <h3 className="text-sm font-black text-[#0F2854]">Chọn môn thi &amp; Đợt thi</h3>
+              <h3 className="text-sm font-bold text-[#0F2854]">Chọn môn thi &amp; Đợt thi</h3>
             </div>
 
-            <div className="grid items-start gap-3 lg:grid-cols-3">
+            <div className="grid items-start gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
               <label
-                className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                 htmlFor="exam-semester"
               >
                 Học kỳ *
                 <select
                   id="exam-semester"
                   required
-                  className={ds.field}
+                  className={eoUi.selectField}
                   value={shiftForm.semesterId}
                   disabled={isLoading}
                   onChange={(event) => onSemesterChange(event.target.value)}
                 >
                   <option value="">Chọn học kỳ đang học</option>
-                  {semesters.map((semester) => (
+                  {sortedSemesters.map((semester) => (
                     <option key={semester.id} value={semester.id}>
                       {semester.name || semester.code} · {semester.code}
                     </option>
                   ))}
                 </select>
                 {selectedSemester ? (
-                  <span className="text-[11px] font-medium text-[#1E3A5F]">
+                  <span className="text-[11px] font-medium text-[#64748B] tabular-nums">
                     {selectedSemester.startDate.slice(0, 10)} – {selectedSemester.endDate.slice(0, 10)}
                   </span>
                 ) : null}
               </label>
 
               <label
-                className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                 htmlFor="exam-attempt-type"
               >
                 Đợt thi *
                 <select
                   id="exam-attempt-type"
                   required
-                  className={ds.field}
+                  className={eoUi.selectField}
                   value={toExamWaveKey(shiftForm.examAttemptType, shiftForm.examBlock)}
                   disabled={isLoading}
                   onChange={(event) => {
@@ -1328,17 +1572,21 @@ function CreateShiftWizardContent({
               </label>
 
               <label
-                className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-[#1E3A5F]"
+                className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                 htmlFor="exam-course"
               >
                 Môn thi trong học kỳ *
                 <select
                   id="exam-course"
                   required
-                  className={ds.field}
+                  className={eoUi.selectField}
                   value={shiftForm.courseId}
                   disabled={!shiftForm.semesterId || isLoadingOfferings}
-                  onChange={(event) => onCourseChange(event.target.value)}
+                  onChange={(event) => {
+                    autoSelectedSemesterRef.current = shiftForm.semesterId
+                    if (event.target.value === shiftForm.courseId) return
+                    onCourseChange(event.target.value)
+                  }}
                 >
                   <option value="">
                     {isLoadingOfferings
@@ -1352,13 +1600,13 @@ function CreateShiftWizardContent({
                   ))}
                 </select>
                 {offeringsError ? (
-                  <span className="text-[11px] font-semibold text-[#a43d4b]">{offeringsError}</span>
+                  <span className="text-[11px] font-medium text-rose-700">{offeringsError}</span>
                 ) : null}
                 {!offeringsError &&
                 shiftForm.semesterId &&
                 !isLoadingOfferings &&
                 offerings.length === 0 ? (
-                  <span className="text-[11px] font-medium text-[#1E3A5F]">
+                  <span className="text-[11px] font-medium text-[#64748B]">
                     Học kỳ này chưa có môn được mở.
                   </span>
                 ) : null}
@@ -1367,15 +1615,15 @@ function CreateShiftWizardContent({
 
             {selectedCourse ? (
               <div className="space-y-3">
-                <div className="rounded-xl border border-[#bcd6ef] bg-white p-3.5 text-xs">
+                <div className={cn(eoUi.insetBox, 'p-4 text-xs')}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <CheckCircle2 className="size-4 shrink-0 text-[#146c54]" aria-hidden="true" />
-                      <strong className="text-sm text-[#0F2854]">
+                      <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                      <strong className="text-sm font-semibold text-[#0F2854]">
                         {selectedCourse.courseCode} · {selectedCourse.courseName}
                       </strong>
                       {selectedCourseSessions.length > 0 ? (
-                        <span className="rounded-full bg-[#eef7fd] px-2.5 py-0.5 text-[11px] font-bold text-[#1C4D8D]">
+                        <span className={eoUi.pillBrand}>
                           {selectedCourseSessions.length} đợt thi đã mở
                         </span>
                       ) : null}
@@ -1385,112 +1633,117 @@ function CreateShiftWizardContent({
                         type="button"
                         disabled={busy || isCandidateFileBlocking}
                         onClick={() => applyAllRecommendedShifts(recommendation, { goToStep2: true })}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#163f75] disabled:cursor-not-allowed disabled:opacity-50"
+                        className={cn(eoUi.btnPrimary, 'h-8 px-3 text-xs')}
                       >
                         Áp dụng đề xuất &amp; sang Bước 2 <ArrowRight className="size-3.5" />
                       </button>
                     ) : null}
                   </div>
 
-                  <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
-                    <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
-                      <span className="block text-[11px] font-bold text-[#1E3A5F]">
+                  <div className={cn(eoUi.innerCard, 'mt-3 grid divide-y divide-[#9ABCE0] overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0')}>
+                    <div className="px-4 py-3">
+                      <span className="block text-xs font-medium text-[#64748B]">
                         Sinh viên dự kiến
                       </span>
-                      <strong className="mt-0.5 block text-sm font-black text-[#0F2854]">
+                      <strong className="mt-1 block text-base font-semibold whitespace-nowrap text-[#0F2854] tabular-nums">
                         {effectiveStudentCount} SV
-                        {effectiveStudentSourceLabel ? (
-                          <span className="ml-1 text-[11px] font-semibold text-[#1E3A5F]">
-                            ({effectiveStudentSourceLabel})
-                          </span>
-                        ) : null}
                       </strong>
+                      {effectiveStudentSourceLabel ? (
+                        <span className="mt-0.5 block text-[11px] text-[#64748B]">
+                          {effectiveStudentSourceLabel}
+                        </span>
+                      ) : null}
                     </div>
                     <div
-                      className={
-                        hasInsufficientExamSets && !existingPreparation
-                          ? 'rounded-lg border border-[#edd08b] bg-[#fffaf0] px-3 py-2'
-                          : 'rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2'
-                      }
+                      className={cn(
+                        'px-4 py-3',
+                        hasInsufficientExamSets && !existingPreparation && 'bg-[#FEF5DC]',
+                      )}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="block text-[11px] font-bold text-[#1E3A5F]">
-                            Bộ đề đã bàn giao
-                          </span>
-                          <strong
-                            className={
-                              hasInsufficientExamSets && !existingPreparation
-                                ? 'mt-0.5 block text-sm font-black text-[#8c5a00]'
-                                : 'mt-0.5 block text-sm font-black text-[#0F2854]'
-                            }
-                          >
-                            {selectedEligibleCourse
-                              ? `${handedOverSetCount} / ${requiredSetsNeeded} bộ đề`
-                              : `${handedOverSetCount} bộ đề`}
-                          </strong>
-                        </div>
-                        {hasInsufficientExamSets && !existingPreparation && onRequestPreparation ? (
-                          <button
-                            type="button"
-                            disabled={
-                              busy ||
-                              inlinePrepBusy ||
-                              candidateImportBusy ||
-                              !canRequestInlinePreparation
-                            }
-                            title={!canRequestInlinePreparation ? q7GateGuidance : undefined}
-                            onClick={openInlinePrepDialog}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <Send className="size-3" aria-hidden="true" />
-                            Yêu cầu TBM
-                          </button>
-                        ) : null}
-                      </div>
+                      <span className="block text-xs font-medium text-[#64748B]">
+                        Bộ đề đã bàn giao
+                      </span>
+                      <strong
+                        className={cn(
+                          'mt-1 block text-base font-semibold whitespace-nowrap tabular-nums',
+                          hasInsufficientExamSets && !existingPreparation
+                            ? 'text-amber-800'
+                            : 'text-[#0F2854]',
+                        )}
+                      >
+                        {selectedEligibleCourse
+                          ? `${handedOverSetCount} / ${requiredSetsNeeded} bộ đề`
+                          : `${handedOverSetCount} bộ đề`}
+                      </strong>
+                      {hasInsufficientExamSets && !existingPreparation && onRequestPreparation ? (
+                        <button
+                          type="button"
+                          disabled={
+                            busy ||
+                            inlinePrepBusy ||
+                            candidateImportBusy ||
+                            !canRequestInlinePreparation
+                          }
+                          title={!canRequestInlinePreparation ? q7GateGuidance : undefined}
+                          onClick={openInlinePrepDialog}
+                          className={cn(eoUi.btnOutline, 'mt-2 h-7 px-2.5 text-[11px]')}
+                        >
+                          <Send className="size-3 text-[#1C4D8D]" aria-hidden="true" />
+                          Yêu cầu TBM
+                        </button>
+                      ) : null}
                       {hasInsufficientExamSets &&
                       !existingPreparation &&
                       onRequestPreparation &&
                       !canRequestInlinePreparation ? (
-                        <span className="mt-1 block text-[11px] font-medium text-[#8c5a00]">
+                        <span className="mt-1 block text-[11px] text-amber-800">
                           {q7GateGuidance}
                         </span>
                       ) : null}
                       {existingPreparation ? (
-                        <span className="mt-1 block text-[11px] font-semibold text-[#146c54]">
+                        <span className="mt-1 block text-[11px] font-medium text-emerald-700">
                           Đã yêu cầu {existingPreparation.requiredSetCount} đề ·{' '}
                           {formatPreparationStatusLabel(existingPreparation.status)}
                         </span>
                       ) : null}
                     </div>
-                    <div className="rounded-lg border border-[#dbe8f5] bg-[#F8FBFD] px-3 py-2">
-                      <span className="block text-[11px] font-bold text-[#1E3A5F]">
+                    <div className="px-4 py-3">
+                      <span className="block text-xs font-medium text-[#64748B]">
                         Đề xuất chia phòng
                       </span>
-                      <strong className="mt-0.5 block text-sm font-black text-[#1C4D8D]">
-                        {recommendation.recommendedShifts > 0
-                          ? `${recommendation.recommendedShifts} ca · ${recommendation.totalRooms} phòng`
-                          : 'Mở phòng thủ công (24 SV/phòng)'}
-                      </strong>
+                      {recommendation.recommendedShifts > 0 ? (
+                        <strong className="mt-1 block text-base font-semibold whitespace-nowrap text-[#1C4D8D] tabular-nums">
+                          {recommendation.recommendedShifts} ca · {recommendation.totalRooms} phòng
+                        </strong>
+                      ) : (
+                        <>
+                          <strong className="mt-1 block text-sm font-semibold text-[#1C4D8D]">
+                            Mở phòng thủ công
+                          </strong>
+                          <span className="mt-0.5 block text-[11px] text-[#64748B]">
+                            Chuẩn 24 SV/phòng
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 
                   {recommendation.shifts.length > 0 ? (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    <div className="mt-3 flex flex-wrap gap-1.5">
                       {recommendation.shifts.map((shiftPlan) => (
                         <span
                           key={shiftPlan.label}
-                          className="inline-flex items-center gap-2 rounded-lg border border-[#cfe2f3] bg-[#F4F9FD] px-2.5 py-1 text-[11px] font-semibold text-[#0F2854]"
+                          className="inline-flex items-center gap-2 rounded-lg border-[1.5px] border-[#7AA5D2] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F2854] shadow-2xs"
                         >
                           <span>
-                            <strong>{shiftPlan.label}</strong>: {shiftPlan.roomDistributionText} (
+                            <strong className="font-semibold">{shiftPlan.label}</strong>: {shiftPlan.roomDistributionText} (
                             {shiftPlan.studentsPerShift} SV{shiftPlan.shiftCount > 1 ? '/ca' : ''})
                           </span>
                           <button
                             type="button"
                             disabled={busy || isCandidateFileBlocking}
                             onClick={() => applyShiftPlan(shiftPlan, { goToStep2: true })}
-                            className="font-bold text-[#1C4D8D] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                            className="font-semibold text-[#1C4D8D] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             Áp dụng
                           </button>
@@ -1501,15 +1754,15 @@ function CreateShiftWizardContent({
                 </div>
 
                 {onSelectCandidateFile ? (
-                  <div className="rounded-xl border border-[#cfe2f3] bg-white px-4 py-3 text-xs text-[#0F2854]">
+                  <div className={cn(eoUi.innerCard, 'px-4 py-3.5 text-xs text-[#0F2854]')}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#eef7fd] text-[#1C4D8D]">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#EAF4FC] text-[#1C4D8D]">
                           <FileSpreadsheet className="size-4" aria-hidden="true" />
                         </span>
-                        <p className="font-bold text-[#0F2854]">
+                        <p className="font-semibold text-[#0F2854]">
                           Danh sách thí sinh dự thi{' '}
-                          <span className="font-medium text-[#1E3A5F]">(tùy chọn)</span>
+                          <span className="font-normal text-[#64748B]">(tùy chọn)</span>
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1529,12 +1782,12 @@ function CreateShiftWizardContent({
                           type="button"
                           disabled={busy || candidateImportBusy}
                           onClick={() => candidateFileInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#eef7fd] px-3 py-1.5 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#dfeffb] disabled:opacity-50"
+                          className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
                         >
                           {candidateImportBusy ? (
                             <LoaderCircle className="size-3.5 animate-spin" />
                           ) : (
-                            <Upload className="size-3.5" />
+                            <Upload className="size-3.5 text-[#1C4D8D]" />
                           )}
                           {candidateFile ? 'Đổi tệp Excel / CSV' : 'Tải lên Excel / CSV'}
                         </button>
@@ -1543,7 +1796,7 @@ function CreateShiftWizardContent({
                             type="button"
                             disabled={busy}
                             onClick={() => onSelectCandidateFile(null)}
-                            className="rounded-lg border border-rose-500 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec] disabled:opacity-50"
+                            className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
                           >
                             Gỡ tệp
                           </button>
@@ -1552,12 +1805,12 @@ function CreateShiftWizardContent({
                     </div>
 
                     {candidateFile ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#1E3A5F]">
-                        <span className="rounded-md bg-[#f3f8fd] px-2 py-0.5 font-semibold text-[#0F2854]">
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#64748B]">
+                        <span className="rounded-md bg-[#EAF4FC] px-2 py-0.5 font-semibold text-[#0F2854]">
                           {candidateFile.name}
                         </span>
                         {candidateImportBusy ? (
-                          <span className="font-semibold text-[#1C4D8D]">
+                          <span className="font-medium text-[#1C4D8D]">
                             Đang đọc và kiểm tra danh sách thí sinh…
                           </span>
                         ) : null}
@@ -1567,7 +1820,7 @@ function CreateShiftWizardContent({
                     {candidateImportError ? (
                       <div
                         role="alert"
-                        className="mt-2 rounded-lg border border-[#f3c2c8] bg-[#fdecec] px-3 py-2 text-[11px] font-semibold text-[#a43d4b]"
+                        className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700"
                       >
                         {candidateImportError}
                       </div>
@@ -1577,11 +1830,11 @@ function CreateShiftWizardContent({
                       <div
                         className={
                           candidatePreview.canCommit
-                            ? 'mt-2 rounded-lg border border-[#b9e7d5] bg-[#effbf5] px-3 py-2 text-[11px] font-semibold text-[#146c54]'
-                            : 'mt-2 rounded-lg border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-[11px] font-semibold text-[#8c5a00]'
+                            ? 'mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800'
+                            : 'mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800'
                         }
                       >
-                        <p className="font-bold">
+                        <p className="font-semibold">
                           {candidatePreview.canCommit
                             ? `Hợp lệ: ${candidatePreview.validCount} thí sinh · Tự chia phòng sau khi tạo.`
                             : `Đọc được ${candidatePreview.totalRows} dòng: ${candidatePreview.validCount} hợp lệ · ${candidatePreview.invalidCount} dòng lỗi${candidatePreview.duplicateCount > 0 ? ` · ${candidatePreview.duplicateCount} trùng lặp` : ''}.`}
@@ -1606,8 +1859,8 @@ function CreateShiftWizardContent({
         ) : null}
 
         {step === 2 ? (
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#F4F9FD] px-2.5 py-1.5">
+          <div className="space-y-3">
+            <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-2 px-3 py-2')}>
               <div className="flex flex-wrap items-center gap-1.5">
                 {shifts.map((shift, idx) => {
                   const analysis = shiftAnalyses[idx]
@@ -1616,11 +1869,12 @@ function CreateShiftWizardContent({
                   return (
                     <div
                       key={shift.id}
-                      className={
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg border-[1.5px] px-2.5 py-1 text-xs font-semibold transition-all duration-150',
                         isActive
-                          ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#0F2854] shadow-xs'
-                          : 'inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-transparent px-2.5 py-1 text-xs font-semibold text-[#1E3A5F] hover:bg-white'
-                      }
+                          ? 'border-[#1C4D8D] bg-white text-[#0F2854] shadow-xs'
+                          : 'border-transparent bg-transparent text-[#3A5A80] hover:bg-white',
+                      )}
                     >
                       <button
                         type="button"
@@ -1628,12 +1882,12 @@ function CreateShiftWizardContent({
                         className="inline-flex items-center gap-1.5"
                       >
                         {analysis.isComplete ? (
-                          <CheckCircle2 className="size-3.5 text-[#146c54]" aria-hidden="true" />
+                          <CheckCircle2 className="size-3.5 text-emerald-600" aria-hidden="true" />
                         ) : (
-                          <AlertCircle className="size-3.5 text-[#855209]" aria-hidden="true" />
+                          <AlertCircle className="size-3.5 text-amber-600" aria-hidden="true" />
                         )}
                         <span>{tabTitle}</span>
-                        <span className="rounded-full bg-[#eef6fd] px-1.5 py-0.5 text-[10px] font-bold text-[#1C4D8D]">
+                        <span className="rounded-md bg-[#EAF4FC] px-1.5 py-0.5 text-[10px] font-semibold text-[#1C4D8D] tabular-nums">
                           {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
                         </span>
                       </button>
@@ -1643,7 +1897,7 @@ function CreateShiftWizardContent({
                           onClick={() => removeShiftTab(shift.id)}
                           disabled={busy}
                           aria-label={`Xóa ${tabTitle}`}
-                          className="ml-0.5 rounded-md p-0.5 text-[#1E3A5F] transition hover:bg-[#fdecec] hover:text-[#a43d4b]"
+                          className="ml-0.5 rounded-md p-0.5 text-[#64748B] transition-colors hover:bg-rose-50 hover:text-rose-700"
                         >
                           <X className="size-3.5" />
                         </button>
@@ -1655,15 +1909,15 @@ function CreateShiftWizardContent({
                   type="button"
                   onClick={addShiftTab}
                   disabled={busy}
-                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#e6f3fc] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#1C4D8D]/45 bg-white px-2.5 py-1 text-xs font-semibold text-[#1C4D8D] transition-colors hover:bg-blue-50/50 disabled:opacity-50"
                 >
                   <Plus className="size-3.5" /> Thêm ca
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#1E3A5F]">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
                 <span>
-                  <strong className="text-[#0F2854]">{selectedCourse?.courseCode}</strong> ·{' '}
+                  <strong className="font-semibold text-[#0F2854]">{selectedCourse?.courseCode}</strong> ·{' '}
                   {attemptLabel}
                   {effectiveStudentCount > 0 ? ` · ${effectiveStudentCount} SV` : ''}
                 </span>
@@ -1671,7 +1925,7 @@ function CreateShiftWizardContent({
                   <button
                     type="button"
                     onClick={() => applyAllRecommendedShifts(recommendation)}
-                    className="rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd]"
+                    className={cn(eoUi.btnOutline, 'h-7 px-2.5 text-[11px]')}
                   >
                     Theo đề xuất
                   </button>
@@ -1679,11 +1933,11 @@ function CreateShiftWizardContent({
               </div>
             </div>
 
-            <section className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white p-3">
+            <section className={cn(eoUi.modalSection, 'space-y-3 p-4')}>
               {overlappingShiftLabels.length > 0 ? (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#8c5a00]"
+                  className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
                 >
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <p>
@@ -1694,7 +1948,7 @@ function CreateShiftWizardContent({
               ) : null}
 
               <label
-                className="grid max-w-xs gap-1 text-xs font-bold text-[#1E3A5F]"
+                className="grid max-w-xs gap-1.5 text-xs font-semibold text-[#334155]"
                 htmlFor="shift-name"
               >
                 Tên ca *
@@ -1702,7 +1956,7 @@ function CreateShiftWizardContent({
                   id="shift-name"
                   required
                   placeholder={`VD: Ca ${activeShiftIndex + 1}`}
-                  className={ds.field}
+                  className={eoUi.inputField}
                   value={activeShift.shiftName}
                   onChange={(event) => updateActiveShiftField('shiftName', event.target.value)}
                 />
@@ -1730,17 +1984,15 @@ function CreateShiftWizardContent({
               />
             </section>
 
-            <section className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <section className={cn(eoUi.modalSection, 'p-4')}>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#0284C7_100%)] text-white shadow-[0_4px_10px_-2px_rgba(2,132,199,0.42)]">
                     <DoorOpen className="size-4" aria-hidden="true" />
                   </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-black text-[#0F2854]">
-                      Phòng thi ({roomCount} phòng · {totalSeatsInShift} ghế)
-                    </h3>
-                  </div>
+                  <h3 className="text-sm font-bold text-[#0F2854]">
+                    Phòng thi ({roomCount} phòng · {totalSeatsInShift} ghế)
+                  </h3>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -1751,7 +2003,7 @@ function CreateShiftWizardContent({
                       isLoadingLecturers ||
                       (proctorOptions.length === 0 && examinerOptions.length === 0)
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#14765e] bg-[#effbf5] px-2.5 py-1.5 text-xs font-bold text-[#146c54] transition hover:bg-[#dff6ec] disabled:opacity-50"
+                    className={cn(eoUi.btnOutline, 'h-8 border-emerald-200 bg-emerald-50/60 px-2.5 text-xs text-emerald-800 hover:bg-emerald-50')}
                   >
                     <Wand2 className="size-3.5" aria-hidden="true" /> Tự điền nhanh Giám thị &amp;
                     Giám khảo
@@ -1761,7 +2013,7 @@ function CreateShiftWizardContent({
                       type="button"
                       onClick={copyFromFirstShift}
                       disabled={busy}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
+                      className={cn(eoUi.btnOutline, 'h-8 px-2.5 text-xs')}
                     >
                       <Copy className="size-3.5" /> Dùng lại từ Ca 1
                     </button>
@@ -1770,7 +2022,7 @@ function CreateShiftWizardContent({
                     type="button"
                     onClick={addRoomRow}
                     disabled={busy}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#eef7fd] px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#dfeffb] disabled:opacity-50"
+                    className={cn(eoUi.btnOutline, 'h-8 px-2.5 text-xs text-[#1C4D8D]')}
                   >
                     <Plus className="size-3.5" /> Thêm phòng
                   </button>
@@ -1778,7 +2030,7 @@ function CreateShiftWizardContent({
               </div>
 
               {autoFillNotice ? (
-                <p className="mb-2.5 rounded-lg border border-[#b7e4cf] bg-[#effaf6] px-3 py-1.5 text-xs font-semibold text-[#146c54]">
+                <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
                   {autoFillNotice}
                 </p>
               ) : null}
@@ -1789,7 +2041,7 @@ function CreateShiftWizardContent({
               crossRoleStaff.size > 0 ? (
                 <div
                   role="alert"
-                  className="mb-2.5 flex items-start gap-2 rounded-xl border border-[#f2d091] bg-[#fff9eb] px-3 py-2 text-xs font-semibold text-[#8c5a00]"
+                  className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
                 >
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <div className="space-y-0.5">
@@ -1817,12 +2069,9 @@ function CreateShiftWizardContent({
                 </div>
               ) : null}
 
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {rooms.map((room, index) => {
                   const capacityCheck = roomValidations[index]
-                  const isLabDuplicate =
-                    room.roomLab.trim() !== '' &&
-                    duplicateRoomLabs.has(room.roomLab.trim().toLowerCase())
                   const isProctorDuplicate =
                     room.proctorUserId !== '' &&
                     (duplicateProctors.has(room.proctorUserId) ||
@@ -1831,6 +2080,15 @@ function CreateShiftWizardContent({
                     room.examinerUserId !== '' &&
                     (duplicateExaminers.has(room.examinerUserId) ||
                       crossRoleStaff.has(room.examinerUserId))
+                  const proctorBusyLabel = room.proctorUserId
+                    ? busySchedule.busyStaffLabels.get(room.proctorUserId)
+                    : undefined
+                  const examinerBusyLabel = room.examinerUserId
+                    ? busySchedule.busyStaffLabels.get(room.examinerUserId)
+                    : undefined
+                  const sameShiftRooms = rooms
+                    .filter((other) => other.id !== room.id)
+                    .map((other) => other.roomLab)
                   const labInputId = index === 0 ? 'shift-room' : `shift-room-${index}`
                   const seatsInputId = index === 0 ? 'shift-max-seats' : `shift-max-seats-${index}`
                   const proctorSelectId = index === 0 ? 'shift-proctor' : `shift-proctor-${index}`
@@ -1839,10 +2097,10 @@ function CreateShiftWizardContent({
                   return (
                     <div
                       key={room.id}
-                      className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-2.5"
+                      className={cn(eoUi.innerCard, 'space-y-3 p-3.5')}
                     >
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-black tracking-[0.04em] text-[#1C4D8D] uppercase">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#1C4D8D]">
                           Phòng {index + 1}
                         </span>
                         {roomCount > 1 ? (
@@ -1851,38 +2109,35 @@ function CreateShiftWizardContent({
                             onClick={() => removeRoomRow(room.id)}
                             disabled={busy}
                             aria-label={`Xóa phòng ${index + 1}`}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-[#a43d4b] transition hover:bg-[#fdecec] disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-50"
                           >
                             <Trash2 className="size-3.5" /> Xóa
                           </button>
                         ) : null}
                       </div>
 
-                      <div className="grid items-start gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_minmax(0,1.25fr)_minmax(0,1.25fr)]">
+                      <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
                         <label
-                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                           htmlFor={labInputId}
                         >
                           <span className="whitespace-nowrap">Tên phòng *</span>
-                          <input
+                          <ExamRoomSelect
                             id={labInputId}
                             required
-                            placeholder={`VD: Phòng ${101 + index}`}
-                            className={ds.field}
+                            disabled={busy}
                             value={room.roomLab}
-                            onChange={(event) =>
-                              updateRoomField(room.id, 'roomLab', event.target.value)
-                            }
+                            onChange={(nextRoom) => updateRoomField(room.id, 'roomLab', nextRoom)}
+                            existingRooms={existingRoomNames}
+                            sameShiftRooms={sameShiftRooms}
+                            busyRoomKeys={busySchedule.busyRoomKeys}
+                            busyRoomLabels={busySchedule.busyRoomLabels}
+                            placeholder={`VD: Phòng ${101 + index}`}
                           />
-                          {isLabDuplicate ? (
-                            <span className="text-[11px] font-semibold text-[#a43d4b]">
-                              Trùng tên phòng trong ca
-                            </span>
-                          ) : null}
                         </label>
 
                         <label
-                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                           htmlFor={seatsInputId}
                         >
                           <span className="whitespace-nowrap">
@@ -1894,28 +2149,30 @@ function CreateShiftWizardContent({
                             min={MIN_SHIFT_CAPACITY}
                             max={MAX_SHIFT_CAPACITY}
                             step={1}
-                            className={ds.field}
+                            className={eoUi.inputField}
                             value={room.maxSeats}
                             onChange={(event) =>
                               updateRoomField(room.id, 'maxSeats', event.target.value)
                             }
                           />
                           {room.maxSeats.trim() !== '' && capacityCheck.error ? (
-                            <span role="alert" className="text-[11px] font-semibold text-[#a43d4b]">
+                            <span role="alert" className="text-[11px] font-medium text-rose-700">
                               {capacityCheck.error}
                             </span>
                           ) : null}
                         </label>
+                      </div>
 
+                      <div className="grid items-start gap-3 sm:grid-cols-2">
                         <label
-                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                           htmlFor={proctorSelectId}
                         >
                           <span className="whitespace-nowrap">Giám thị *</span>
                           <select
                             id={proctorSelectId}
                             required
-                            className={ds.field}
+                            className={eoUi.selectField}
                             value={room.proctorUserId}
                             onChange={(event) =>
                               updateRoomField(room.id, 'proctorUserId', event.target.value)
@@ -1939,6 +2196,9 @@ function CreateShiftWizardContent({
                                     other.examinerUserId === candidate.userId),
                               )
                               const isTakenInOtherRoom = assignedRoomIndex !== -1
+                              const isBusyInOtherShift = busySchedule.busyStaffIds.has(
+                                candidate.userId,
+                              )
                               return (
                                 <option
                                   key={`proctor-${room.id}-${candidate.userId}`}
@@ -1952,26 +2212,32 @@ function CreateShiftWizardContent({
                                   {isTakenInOtherRoom
                                     ? ` (Đã coi Phòng ${assignedRoomIndex + 1})`
                                     : ''}
+                                  {isBusyInOtherShift ? ' — Bận ca khác cùng giờ' : ''}
                                 </option>
                               )
                             })}
                           </select>
                           {isProctorDuplicate ? (
-                            <span className="text-[11px] font-semibold text-[#a43d4b]">
+                            <span className="text-[11px] font-medium text-rose-700">
                               Giám thị trùng phòng khác
+                            </span>
+                          ) : proctorBusyLabel ? (
+                            <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                              Đang bận ca khác cùng giờ ({proctorBusyLabel})
                             </span>
                           ) : null}
                         </label>
 
                         <label
-                          className="flex min-w-0 flex-col gap-1 text-xs font-bold text-[#1E3A5F]"
+                          className="flex min-w-0 flex-col gap-1.5 text-xs font-semibold text-[#334155]"
                           htmlFor={examinerSelectId}
                         >
                           <span className="whitespace-nowrap">Giám khảo *</span>
                           <select
                             id={examinerSelectId}
                             required
-                            className={ds.field}
+                            className={eoUi.selectField}
                             value={room.examinerUserId}
                             onChange={(event) =>
                               updateRoomField(room.id, 'examinerUserId', event.target.value)
@@ -1995,6 +2261,9 @@ function CreateShiftWizardContent({
                                     other.proctorUserId === candidate.userId),
                               )
                               const isTakenInOtherRoom = assignedRoomIndex !== -1
+                              const isBusyInOtherShift = busySchedule.busyStaffIds.has(
+                                candidate.userId,
+                              )
                               return (
                                 <option
                                   key={`examiner-${room.id}-${candidate.userId}`}
@@ -2008,13 +2277,19 @@ function CreateShiftWizardContent({
                                   {isTakenInOtherRoom
                                     ? ` (Đã chấm Phòng ${assignedRoomIndex + 1})`
                                     : ''}
+                                  {isBusyInOtherShift ? ' — Bận ca khác cùng giờ' : ''}
                                 </option>
                               )
                             })}
                           </select>
                           {isExaminerDuplicate ? (
-                            <span className="text-[11px] font-semibold text-[#a43d4b]">
+                            <span className="text-[11px] font-medium text-rose-700">
                               Giám khảo trùng phòng khác
+                            </span>
+                          ) : examinerBusyLabel ? (
+                            <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                              Đang bận ca khác cùng giờ ({examinerBusyLabel})
                             </span>
                           ) : null}
                         </label>
@@ -2025,7 +2300,7 @@ function CreateShiftWizardContent({
               </div>
 
               {selectedCourse ? (
-                <div className="mt-2 flex justify-end text-[11px] font-semibold text-[#1E3A5F]">
+                <div className="mt-2.5 flex justify-end text-[11px] font-medium text-[#64748B]">
                   <span role={lecturersError ? 'alert' : undefined}>
                     {isLoadingLecturers
                       ? 'Đang tải nhân sự…'
@@ -2039,41 +2314,47 @@ function CreateShiftWizardContent({
         ) : null}
 
         {step === 3 ? (
-          <div className="space-y-3">
-            <section className="rounded-2xl border border-[#9EB7D2] bg-[#F8FBFD] p-4">
+          <div className="space-y-3.5">
+            <section className={cn(eoUi.modalSection, 'p-4')}>
               <div className="mb-3 flex items-center gap-2.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#dbeefa] text-[#1C4D8D]">
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_4px_10px_-2px_rgba(37,99,235,0.42)]">
                   <ClipboardCheck className="size-4" aria-hidden="true" />
                 </span>
-                <h3 className="text-sm font-black text-[#0F2854]">
+                <h3 className="text-sm font-bold text-[#0F2854]">
                   Xác nhận thông tin trước khi tạo
                 </h3>
               </div>
 
-              <dl className="grid gap-3 rounded-xl border border-[#CBD8E6] bg-white p-3.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <dl className={cn(eoUi.innerCard, 'grid gap-3 p-4 text-xs sm:grid-cols-2 lg:grid-cols-4')}>
                 <div>
-                  <dt className="font-bold text-[#1E3A5F]">Học kỳ</dt>
-                  <dd className="mt-0.5 font-bold text-[#0F2854]">
+                  <dt className="font-medium text-[#64748B]">Học kỳ</dt>
+                  <dd className="mt-0.5 font-semibold text-[#0F2854]">
                     {selectedSemester?.name || selectedSemester?.code} ({selectedSemester?.code})
                   </dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-[#1E3A5F]">Đợt thi</dt>
-                  <dd className="mt-0.5 font-bold text-[#0F2854]">
+                  <dt className="font-medium text-[#64748B]">Đợt thi</dt>
+                  <dd className="mt-0.5 font-semibold text-[#0F2854]">
                     {attemptLabel} · {waveBlockLabel}
                   </dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-[#1E3A5F]">Môn thi</dt>
-                  <dd className="mt-0.5 font-bold text-[#0F2854]">
+                  <dt className="font-medium text-[#64748B]">Môn thi</dt>
+                  <dd className="mt-0.5 font-semibold text-[#0F2854]">
                     {selectedCourse?.courseCode} · {selectedCourse?.courseName}
                   </dd>
                 </div>
                 <div>
-                  <dt className="font-bold text-[#1E3A5F]">Danh sách thí sinh</dt>
-                  <dd className="mt-0.5 font-bold text-[#146c54]">
+                  <dt className="font-medium text-[#64748B]">Danh sách thí sinh</dt>
+                  <dd className="mt-0.5 font-semibold text-emerald-700">
                     {candidateFile && candidatePreview?.canCommit
-                      ? `${candidatePreview.validCount} SV (${candidateFile.name}) · Tự chia phòng ngẫu nhiên${shiftForm.assignHandedOverExamSets ? ' & phát bộ đề đã bàn giao' : ''}`
+                      ? `${candidatePreview.validCount} SV (${candidateFile.name}) · Tự chia phòng ngẫu nhiên${
+                          hasInsufficientExamSets
+                            ? ' (phát đề sau khi TBM bàn giao)'
+                            : shiftForm.assignHandedOverExamSets
+                              ? ' & phát bộ đề đã bàn giao'
+                              : ''
+                        }`
                       : 'Không đính kèm tệp (mở phòng trống)'}
                   </dd>
                 </div>
@@ -2081,16 +2362,16 @@ function CreateShiftWizardContent({
 
               {hasInsufficientExamSets && onRequestPreparation ? (
                 existingPreparation ? (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#b9e7d5] bg-[#effbf5] px-3.5 py-2.5 text-xs font-semibold text-[#146c54]">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
                     <span>
                       Đã gửi yêu cầu TBM chuẩn bị {existingPreparation.requiredSetCount} bộ đề (
                       {formatPreparationStatusLabel(existingPreparation.status)}).
                     </span>
                   </div>
                 ) : (
-                  <div className="mt-3 space-y-1.5 rounded-xl border border-[#edd08b] bg-[#fffaf0] px-3.5 py-2.5 text-xs">
+                  <div className="mt-3 space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-[#8c5a00]">
+                      <span className="font-medium text-amber-800">
                         Hiện có {handedOverSetCount}/{requiredSetsNeeded} bộ đề đã bàn giao (tối đa{' '}
                         {requiredSetsNeeded} SV/phòng).
                       </span>
@@ -2104,21 +2385,21 @@ function CreateShiftWizardContent({
                         }
                         title={!canRequestInlinePreparation ? q7GateGuidance : undefined}
                         onClick={openInlinePrepDialog}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#163f75] disabled:cursor-not-allowed disabled:opacity-50"
+                        className={cn(eoUi.btnPrimary, 'h-8 px-3 text-xs')}
                       >
                         <Send className="size-3.5" aria-hidden="true" />
                         Yêu cầu TBM làm đề
                       </button>
                     </div>
                     {!canRequestInlinePreparation ? (
-                      <p className="text-[11px] font-medium text-[#8c5a00]">{q7GateGuidance}</p>
+                      <p className="text-[11px] font-medium text-amber-800">{q7GateGuidance}</p>
                     ) : null}
                   </div>
                 )
               ) : null}
 
-              {candidateFile && candidatePreview?.canCommit ? (
-                <label className="mt-3 flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#7290B0] bg-white px-3.5 py-2.5 text-xs font-bold text-[#0F2854]">
+              {candidateFile && candidatePreview?.canCommit && !hasInsufficientExamSets ? (
+                <label className={cn(eoUi.innerCard, 'mt-3 flex cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-xs font-semibold text-[#0F2854]')}>
                   <input
                     type="checkbox"
                     checked={shiftForm.assignHandedOverExamSets}
@@ -2133,9 +2414,9 @@ function CreateShiftWizardContent({
               ) : null}
             </section>
 
-            <section className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white p-4">
+            <section className={cn(eoUi.modalSection, 'space-y-3 p-4')}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-black text-[#0F2854]">
+                <h3 className="text-sm font-bold text-[#0F2854]">
                   Danh sách ca &amp; phòng sẽ tạo ({totalShiftsCount} ca · {totalRoomsAllShifts}{' '}
                   phòng · {totalSeatsAllShifts} ghế)
                 </h3>
@@ -2143,7 +2424,7 @@ function CreateShiftWizardContent({
                   type="button"
                   onClick={() => setStep(2)}
                   disabled={busy}
-                  className="text-xs font-bold text-[#1C4D8D] hover:underline"
+                  className="text-xs font-semibold text-[#1C4D8D] hover:underline"
                 >
                   Chỉnh sửa ca / phòng
                 </button>
@@ -2153,20 +2434,20 @@ function CreateShiftWizardContent({
                 {shifts.map((shift, sIdx) => (
                   <div
                     key={shift.id}
-                    className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs"
+                    className={cn(eoUi.insetBox, 'p-3 text-xs')}
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-black text-[#0F2854]">
+                      <span className="font-semibold text-[#0F2854]">
                         {shift.shiftName.trim() || `Ca ${sIdx + 1}`}
                       </span>
-                      <span className="font-semibold text-[#1E3A5F]">
+                      <span className="font-medium text-[#3A5A80] tabular-nums">
                         {formatShiftTimeSummaryVi(shift.startTime, shift.endTime) ||
                           `${shift.startTime.replace('T', ' ')} → ${shift.endTime.replace('T', ' ')}`}
                       </span>
                     </div>
-                    <div className="overflow-x-auto rounded-lg border border-[#e2edf5] bg-white">
+                    <div className={cn(eoUi.innerCard, 'overflow-x-auto')}>
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-[#F4F9FD] text-[11px] font-bold text-[#1E3A5F]">
+                        <thead className={eoUi.tableHead}>
                           <tr>
                             <th className="px-3 py-2">Tên phòng</th>
                             <th className="px-3 py-2">Sức chứa</th>
@@ -2174,17 +2455,17 @@ function CreateShiftWizardContent({
                             <th className="px-3 py-2">Giám khảo</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#CBD8E6]">
+                        <tbody className={eoUi.tableBody}>
                           {shift.rooms.map((room) => (
-                            <tr key={room.id}>
-                              <td className="px-3 py-2 font-bold text-[#0F2854]">{room.roomLab}</td>
-                              <td className="px-3 py-2 font-semibold text-[#1C4D8D]">
+                            <tr key={room.id} className={eoUi.tableRow}>
+                              <td className="px-3 py-2 font-semibold text-[#0F2854]">{room.roomLab}</td>
+                              <td className="px-3 py-2 font-medium text-[#1C4D8D] tabular-nums">
                                 {room.maxSeats} ghế
                               </td>
-                              <td className="px-3 py-2 font-medium text-[#1E3A5F]">
+                              <td className="px-3 py-2 text-[#475569]">
                                 {resolveStaffName(room.proctorUserId, proctorOptions)}
                               </td>
-                              <td className="px-3 py-2 font-medium text-[#1E3A5F]">
+                              <td className="px-3 py-2 text-[#475569]">
                                 {resolveStaffName(room.examinerUserId, examinerOptions)}
                               </td>
                             </tr>
@@ -2198,6 +2479,7 @@ function CreateShiftWizardContent({
             </section>
           </div>
         ) : null}
+        </div>
       </form>
     </FormDialog>
     {inlinePrepOpen && selectedCourse ? (
@@ -2216,7 +2498,7 @@ function CreateShiftWizardContent({
           <DialogFooter variant="calm">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={eoUi.btnOutline}
               disabled={inlinePrepBusy}
               onClick={() => setInlinePrepOpen(false)}
             >
@@ -2225,7 +2507,7 @@ function CreateShiftWizardContent({
             <button
               type="submit"
               form="inline-request-prep-form"
-              className={ds.primaryButton}
+              className={eoUi.btnPrimary}
               disabled={inlinePrepBusy}
             >
               {inlinePrepBusy ? (
@@ -2247,7 +2529,7 @@ function CreateShiftWizardContent({
           {inlinePrepError ? (
             <div
               role="alert"
-              className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3.5 py-2.5 text-xs font-semibold text-[#a43d4b]"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
             >
               {inlinePrepError}
             </div>
@@ -2255,7 +2537,7 @@ function CreateShiftWizardContent({
           <div className="grid gap-3 sm:grid-cols-2">
             <label
               htmlFor="inline-prep-sets"
-              className="grid gap-1.5 text-xs font-bold text-[#0F2854]"
+              className="grid gap-1.5 text-xs font-semibold text-[#334155]"
             >
               Số bộ đề cần chuẩn bị *
               <input
@@ -2265,7 +2547,7 @@ function CreateShiftWizardContent({
                 max={50}
                 step={1}
                 disabled={inlinePrepBusy}
-                className={ds.field}
+                className={eoUi.inputField}
                 value={inlinePrepSets}
                 onChange={(event) => {
                   setInlinePrepSets(event.target.value)
@@ -2275,14 +2557,14 @@ function CreateShiftWizardContent({
             </label>
             <label
               htmlFor="inline-prep-deadline"
-              className="grid gap-1.5 text-xs font-bold text-[#0F2854]"
+              className="grid gap-1.5 text-xs font-semibold text-[#334155]"
             >
               Hạn bàn giao bộ đề *
               <input
                 id="inline-prep-deadline"
                 type="datetime-local"
                 disabled={inlinePrepBusy}
-                className={ds.field}
+                className={eoUi.inputField}
                 value={inlinePrepDeadline}
                 onChange={(event) => {
                   setInlinePrepDeadline(event.target.value)
@@ -2293,7 +2575,7 @@ function CreateShiftWizardContent({
           </div>
           <label
             htmlFor="inline-prep-notes"
-            className="grid gap-1.5 text-xs font-bold text-[#0F2854]"
+            className="grid gap-1.5 text-xs font-semibold text-[#334155]"
           >
             Ghi chú cho Trưởng Bộ môn (tùy chọn)
             <textarea
@@ -2301,7 +2583,7 @@ function CreateShiftWizardContent({
               rows={3}
               maxLength={2000}
               disabled={inlinePrepBusy}
-              className={`${ds.field} min-h-20 py-2`}
+              className={cn(eoUi.textareaField, 'min-h-20 py-2')}
               placeholder={`Cần ${requiredSetsNeeded} bộ đề không trùng cho mỗi phòng thi...`}
               value={inlinePrepNotes}
               onChange={(event) => {
@@ -2329,36 +2611,37 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
       open
       align="center"
       size="md"
+      variant="calm"
       titleId="created-shift-success-title"
       eyebrow="CẬP NHẬT LỊCH THI"
       title="Tạo ca thi thành công"
       icon={CheckCircle2}
       onClose={onClose}
       footer={
-        <DialogFooter className="justify-end bg-white">
-          <button type="button" className={ds.primaryButton} onClick={onClose}>
+        <DialogFooter variant="calm" className="justify-end bg-white">
+          <button type="button" className={eoUi.btnPrimary} onClick={onClose}>
             Đã hiểu
           </button>
         </DialogFooter>
       }
     >
       <div className="space-y-3">
-        <div className="rounded-xl border border-[#b9e7d5] bg-[#effbf5] px-4 py-3 text-sm font-semibold text-[#146c54]">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
           {notice.allocatedCount && notice.allocatedCount > 0
             ? `Đã tạo ca thi và chia ngẫu nhiên ${notice.allocatedCount} thí sinh vào các phòng.`
             : 'Ca thi đã được lưu và sẵn sàng để tiếp tục phân bổ vé thi.'}
         </div>
         {notice.allocatedRooms && notice.allocatedRooms.length > 0 ? (
-          <div className="rounded-xl border border-[#CBD8E6] bg-white p-3.5 text-xs">
-            <p className="mb-2 font-bold text-[#1C4D8D]">Kết quả chia phòng ngẫu nhiên</p>
+          <div className={cn(eoUi.innerCard, 'p-3.5 text-xs')}>
+            <p className="mb-2 font-semibold text-[#1C4D8D]">Kết quả chia phòng ngẫu nhiên</p>
             <ul className="grid gap-1.5 sm:grid-cols-2">
               {notice.allocatedRooms.map((room, idx) => (
                 <li
                   key={`${room.roomLab}-${idx}`}
-                  className="flex items-center justify-between rounded-lg border border-[#e3eef7] bg-[#F8FBFD] px-3 py-1.5"
+                  className="flex items-center justify-between rounded-lg border-[1.5px] border-[#7AA5D2] bg-[#EBF4FD] px-3 py-1.5"
                 >
-                  <span className="font-bold text-[#0F2854]">{room.roomLab}</span>
-                  <span className="font-semibold text-[#146c54]">
+                  <span className="font-semibold text-[#0F2854]">{room.roomLab}</span>
+                  <span className="font-semibold text-emerald-700 tabular-nums">
                     {room.assignedNow}/{room.maxSeats} SV
                   </span>
                 </li>
@@ -2366,39 +2649,39 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
             </ul>
           </div>
         ) : null}
-        <dl className="grid gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4 text-sm sm:grid-cols-2">
+        <dl className={cn(eoUi.insetBox, 'grid gap-3 p-4 text-sm sm:grid-cols-2')}>
           <div>
-            <dt className="text-xs font-bold text-[#1E3A5F]">Môn thi</dt>
-            <dd className="mt-1 font-bold text-[#0F2854]">{notice.courseCode}</dd>
+            <dt className="text-xs font-medium text-[#64748B]">Môn thi</dt>
+            <dd className="mt-1 font-semibold text-[#0F2854]">{notice.courseCode}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#1E3A5F]">
+            <dt className="text-xs font-medium text-[#64748B]">
               {notice.shiftCount && notice.shiftCount > 1
                 ? `Các ca thi (${notice.shiftCount} ca)`
                 : 'Tên ca'}
             </dt>
-            <dd className="mt-1 font-bold text-[#0F2854]">{notice.shiftName}</dd>
+            <dd className="mt-1 font-semibold text-[#0F2854]">{notice.shiftName}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#1E3A5F]">
+            <dt className="text-xs font-medium text-[#64748B]">
               {notice.roomCount && notice.roomCount > 1
                 ? `Phòng thi (${notice.roomCount} phòng)`
                 : 'Tên phòng'}
             </dt>
-            <dd className="mt-1 font-bold text-[#0F2854]">{notice.roomLab}</dd>
+            <dd className="mt-1 font-semibold text-[#0F2854]">{notice.roomLab}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#1E3A5F]">Thời gian</dt>
-            <dd className="mt-1 font-bold text-[#0F2854]">
+            <dt className="text-xs font-medium text-[#64748B]">Thời gian</dt>
+            <dd className="mt-1 font-semibold text-[#0F2854]">
               {formatShiftTimeSummaryVi(notice.startTime, notice.endTime) ||
                 `${notice.startTime} – ${notice.endTime}`}
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-bold text-[#1E3A5F]">
+            <dt className="text-xs font-medium text-[#64748B]">
               {notice.roomCount && notice.roomCount > 1 ? 'Tổng sức chứa' : 'Sức chứa tối đa'}
             </dt>
-            <dd className="mt-1 font-bold text-[#0F2854]">{notice.maxSeats} ghế</dd>
+            <dd className="mt-1 font-semibold text-[#0F2854] tabular-nums">{notice.maxSeats} ghế</dd>
           </div>
         </dl>
       </div>

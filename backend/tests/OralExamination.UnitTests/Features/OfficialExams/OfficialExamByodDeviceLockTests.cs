@@ -16,6 +16,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
+using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitOfficialExam;
 using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
 using OralExamination.Application.Features.OfficialExams.Common;
@@ -107,6 +108,22 @@ public sealed class OfficialExamByodDeviceLockTests
         return (officer, proctor, student1, student2, shift, ticket1, ticket2);
     }
 
+    private static async Task StartTicketAsync(
+        OralExamDbContext context,
+        User student,
+        StudentExamTicket ticket,
+        string deviceId,
+        string sessionToken,
+        DateTime atUtc)
+    {
+        ticket.Status = ExamTicketStatus.InProgress;
+        await context.SaveChangesAsync();
+        var started = await new StartExamTicketCommandHandler(context).Handle(
+            new StartExamTicketCommand(student.Id, ticket.Id, atUtc, deviceId, sessionToken),
+            CancellationToken.None);
+        started.IsSuccess.Should().BeTrue(started.Error);
+    }
+
     [Fact]
     public async Task CheckIn_BindsDeviceId_Hashes24ByteSessionToken_AllowsIpRoamAuditOnly_AndReturnsQuestions()
     {
@@ -119,7 +136,7 @@ public sealed class OfficialExamByodDeviceLockTests
             CancellationToken.None);
 
         checkIn.IsSuccess.Should().BeTrue();
-        checkIn.Value.Status.Should().Be(ExamTicketStatus.InProgress);
+        checkIn.Value.Status.Should().Be(ExamTicketStatus.Scheduled);
         checkIn.Value.DeviceId.Should().Be(LaptopA);
         checkIn.Value.DeviceLockedAt.Should().NotBeNull();
         checkIn.Value.ActiveSessionToken.Should().NotBeNullOrWhiteSpace();
@@ -131,6 +148,8 @@ public sealed class OfficialExamByodDeviceLockTests
         persisted.DeviceSessionTokenHash.Should().HaveLength(64);
         persisted.DeviceSessionTokenHash.Should().NotBe(checkIn.Value.ActiveSessionToken, "plaintext token must NEVER be stored in DB");
         OfficialExamDeviceGuard.VerifySessionToken(checkIn.Value.ActiveSessionToken, persisted.DeviceSessionTokenHash).Should().BeTrue();
+
+        await StartTicketAsync(context, student1, ticket1, LaptopA, checkIn.Value.ActiveSessionToken!, InsideShift);
 
         // Wi-Fi/NAT IP changes (10.10.1.5 -> 172.16.88.99) MUST succeed when DeviceId + SessionToken match
         var workstationHandler = new GetMyWorkstationTicketQueryHandler(context, new GetMyWorkstationTicketQueryValidator());
@@ -173,6 +192,7 @@ public sealed class OfficialExamByodDeviceLockTests
             CancellationToken.None);
         first.IsSuccess.Should().BeTrue();
         var token1 = first.Value.ActiveSessionToken!;
+        await StartTicketAsync(context, student1, ticket1, LaptopA, token1, InsideShift);
 
         var resume = await checkInHandler.Handle(
             new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.2", InsideShift.AddMinutes(5), LaptopA),
@@ -404,6 +424,7 @@ public sealed class OfficialExamByodDeviceLockTests
             new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", InsideShift, LaptopA),
             CancellationToken.None);
         firstCheckIn.IsSuccess.Should().BeTrue();
+        await StartTicketAsync(context, student1, ticket1, LaptopA, firstCheckIn.Value.ActiveSessionToken!, InsideShift);
 
         // Record a sealed main turn WITHOUT generated follow-up prompt (AudioVerifiedAt != null, GeneratedFollowUpPrompt == null)
         var mainSub = new ExamQuestionSubmission
@@ -491,6 +512,7 @@ public sealed class OfficialExamByodDeviceLockTests
             new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", InsideShift, LaptopA),
             CancellationToken.None);
         initial.IsSuccess.Should().BeTrue();
+        await StartTicketAsync(context, student1, ticket1, LaptopA, initial.Value.ActiveSessionToken!, InsideShift);
 
         var withinGrace = await checkInHandler.Handle(
             new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", shift.EndTime.AddMinutes(1), LaptopA),
@@ -516,6 +538,7 @@ public sealed class OfficialExamByodDeviceLockTests
             new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", InsideShift, LaptopA),
             CancellationToken.None);
         initial.IsSuccess.Should().BeTrue();
+        await StartTicketAsync(context, student1, ticket1, LaptopA, initial.Value.ActiveSessionToken!, InsideShift);
 
         var unlock = await new UnlockExamTicketDeviceCommandHandler(context).Handle(
             new UnlockExamTicketDeviceCommand(officer.Id, ticket1.Id, "Đổi máy dự phòng trong giờ thi."),

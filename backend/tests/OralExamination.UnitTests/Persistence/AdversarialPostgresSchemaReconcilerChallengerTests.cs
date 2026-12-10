@@ -18,10 +18,16 @@ namespace OralExamination.UnitTests.Persistence;
 /// </summary>
 public class AdversarialPostgresSchemaReconcilerChallengerTests
 {
+    private const string AssignEntCoursesMigrationId = "20261201123810_AssignEntCourses";
     private const string BaselineMigrationId = "20261201144056_InitialCleanBaseline";
+    private const string AssignSeededEnglishCoursesMigrationId = "20261201145000_AssignSeededEnglishCoursesToAcademicProgram";
     private const string Mf04V4MigrationId = "20261202060757_AddMf04V4MultiArchetypeAndSlotTimers";
     private const string KioskEmergencyExitMigrationId = "20261204173942_AddKioskEmergencyExitChallenge";
     private const string AssignedExamCodeMigrationId = "20261205135105_AddAssignedExamCode";
+    private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
+    private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
+    private const string PracticeLiveVoiceMigrationId = "20261209091945_AddPracticeLiveVoiceMode";
+    private const string CheckInVerificationMigrationId = "20261210052744_AddShiftCheckInPhotoDirectVerificationAndFollowUpAttemptState";
 
     private static readonly string[] RequiredCompositeForeignKeys =
     [
@@ -157,12 +163,22 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         using var db = new OralExamDbContext(options);
 
         var migrations = db.Database.GetMigrations().ToList();
-        migrations.Should().Equal(BaselineMigrationId, Mf04V4MigrationId, KioskEmergencyExitMigrationId, AssignedExamCodeMigrationId);
+        migrations.Should().Equal(
+            AssignEntCoursesMigrationId,
+            BaselineMigrationId,
+            AssignSeededEnglishCoursesMigrationId,
+            Mf04V4MigrationId,
+            KioskEmergencyExitMigrationId,
+            AssignedExamCodeMigrationId,
+            ReloadDbMigrationId,
+            TicketCheckInPhotoMigrationId,
+            PracticeLiveVoiceMigrationId,
+            CheckInVerificationMigrationId);
 
         var migrator = db.GetService<IMigrator>();
-        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: KioskEmergencyExitMigrationId);
+        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: CheckInVerificationMigrationId);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
-        var downSql = migrator.GenerateScript(fromMigration: KioskEmergencyExitMigrationId, toMigration: Migration.InitialDatabase);
+        var downSql = migrator.GenerateScript(fromMigration: CheckInVerificationMigrationId, toMigration: Migration.InitialDatabase);
 
         upSql.Should().Contain("CREATE TABLE course_question_types");
         upSql.Should().Contain("CREATE TABLE official_exam_session_sets");
@@ -171,6 +187,11 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         upSql.Should().Contain("CREATE TABLE ticket_slot_states");
         upSql.Should().Contain("CREATE TABLE kiosk_emergency_exit_challenges");
         upSql.Should().Contain("ck_users_role");
+        upSql.Should().Contain("ix_practice_sessions_student_course_mode_started");
+        upSql.Should().Contain("ck_practice_sessions_live_fields");
+        upSql.Should().Contain("ck_courses_max_live_practice_per_day");
+        upSql.Should().Contain("live_transcript_json");
+        upSql.Should().Contain("Practice:LiveEnabled");
         v4DeltaSql.Should().Contain("NULLS NOT DISTINCT");
         v4DeltaSql.Should().Contain("fillfactor=80");
         v4DeltaSql.Should().NotContain("DROP TABLE");
@@ -180,6 +201,9 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         downSql.Should().Contain("DROP TABLE ticket_slot_states");
         downSql.Should().Contain("DROP TABLE exam_question_items");
         downSql.Should().Contain("DROP TABLE kiosk_emergency_exit_challenges");
+        downSql.Should().Contain("DROP INDEX ix_practice_sessions_student_course_mode_started");
+        downSql.Should().Contain("DROP COLUMN live_quota_refunded");
+        downSql.Should().Contain("DROP COLUMN max_live_practice_per_day");
 
         var postSql = PostgresSchemaReconciler.GetPostMigrationSql();
         postSql.Should().NotContain("__EFMigrationsHistory",

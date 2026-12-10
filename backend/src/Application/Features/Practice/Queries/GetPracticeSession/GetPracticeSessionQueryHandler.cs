@@ -16,9 +16,12 @@ namespace OralExamination.Application.Features.Practice.Queries.GetPracticeSessi
 
 public sealed class GetPracticeSessionQueryHandler(
     IApplicationDbContext context,
-    ILogger<GetPracticeSessionQueryHandler>? logger = null)
+    ILogger<GetPracticeSessionQueryHandler>? logger = null,
+    TimeProvider? clock = null)
     : IRequestHandler<GetPracticeSessionQuery, Result<PracticeSessionDetailDto>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
     public async Task<Result<PracticeSessionDetailDto>> Handle(GetPracticeSessionQuery request, CancellationToken cancellationToken)
     {
         var session = await context.PracticeSessions
@@ -46,7 +49,12 @@ public sealed class GetPracticeSessionQueryHandler(
             try
             {
                 int timeoutMinutes = await PracticeSessionTimeoutHelper.GetTimeoutMinutesAsync(context, cancellationToken);
-                await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(context, session, timeoutMinutes, cancellationToken);
+                await PracticeSessionTimeoutHelper.TryAutoCloseIfTimedOutAsync(
+                    context,
+                    session,
+                    timeoutMinutes,
+                    cancellationToken,
+                    utcNow: _clock.GetUtcNow().UtcDateTime);
             }
             catch (Exception ex)
             {
@@ -55,6 +63,7 @@ public sealed class GetPracticeSessionQueryHandler(
         }
 
         var isFullSession = string.Equals(session.PracticeMode, "full_session", StringComparison.OrdinalIgnoreCase);
+        var isLiveVoice = string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase);
 
         var sessionAnswers = session.Answers ?? Array.Empty<Domain.Entities.PracticeAnswer>();
 
@@ -159,6 +168,7 @@ public sealed class GetPracticeSessionQueryHandler(
                 var isInProgress = string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase);
                 bool isBorderline = isInProgress &&
                                     !isFullSession &&
+                                    !isLiveVoice &&
                                     evaluation != null &&
                                     evaluation.TotalScore >= 4.0m &&
                                     evaluation.TotalScore <= 8.0m;
@@ -317,10 +327,15 @@ public sealed class GetPracticeSessionQueryHandler(
             StudentName = session.Student != null ? session.Student.FullName : string.Empty,
             PracticeMode = session.PracticeMode,
             Status = session.Status,
-            TotalScore = session.TotalScore ?? PracticeSessionTimeoutHelper.ComputeSessionTotalScore(session, sessionAnswers),
+            TotalScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(session, sessionAnswers),
             TranscriptBufferSeconds = bufferSeconds,
             StartedAt = session.StartedAt,
             EndedAt = session.CompletedAt,
+            LivePersona = session.LivePersona,
+            LiveDurationSeconds = session.LiveDurationSeconds,
+            LiveOffTopicStrikes = isLiveVoice ? session.LiveOffTopicStrikes : null,
+            LiveTerminationReason = session.LiveTerminationReason,
+            LiveTranscriptJson = session.LiveTranscriptJson,
             Questions = questions,
             Answers = answerDtos
         };

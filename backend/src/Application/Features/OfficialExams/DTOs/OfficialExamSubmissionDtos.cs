@@ -8,7 +8,9 @@ public sealed record OfficialExamAudioUploadAuthorizationResponse(
     string FileName,
     string UploadUrl,
     DateTime ExpiresAt,
-    IReadOnlyDictionary<string, string> RequiredHeaders);
+    IReadOnlyDictionary<string, string> RequiredHeaders,
+    string? RecordingLeaseToken = null,
+    DateTime? RecordingLeaseExpiresAtUtc = null);
 
 public sealed record SealOfficialExamAudioRequest(string? ObjectKey, string? Sha256);
 
@@ -55,7 +57,8 @@ public sealed record SubmitOfficialQuestionAnswerRequest(
     bool IsManuallyEdited = false,
     Guid? QuestionItemId = null,
     string? WrittenAnswerText = null,
-    int? DraftVersion = null);
+    int? DraftVersion = null,
+    string? RecordingLeaseToken = null);
 
 public sealed record SubmitOfficialQuestionAnswerResponse(
     Guid SubmissionId,
@@ -76,7 +79,8 @@ public sealed record OfficialExamNextFollowUpResponse(
     Guid ParentSubmissionId,
     Guid QuestionId,
     string? FollowUpPrompt,
-    Guid? QuestionItemId = null);
+    Guid? QuestionItemId = null,
+    bool IsProcessing = false);
 
 public sealed record OfficialExamSubmissionStatusResponse(
     Guid TicketId,

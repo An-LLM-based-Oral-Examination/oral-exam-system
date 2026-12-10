@@ -150,7 +150,6 @@ export function AdminImportUsersDialog({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể tải file mẫu import tài khoản.')
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setDownloadingFormat(null)
@@ -247,7 +246,6 @@ export function AdminImportUsersDialog({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể kiểm tra tệp danh sách tài khoản.')
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setIsPreviewing(false)
@@ -278,7 +276,6 @@ export function AdminImportUsersDialog({
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không thể hoàn tất import tài khoản.')
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setIsCommitting(false)
@@ -552,7 +549,7 @@ export function AdminImportUsersDialog({
             </div>
 
             {resultTab === 'created' ? (
-              <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
+              <div className={cn(adminUi.innerCard, 'max-h-72 overflow-auto')}>
                 <table className={cn(adminUi.table, 'min-w-[680px]')}>
                   <thead className={adminUi.thead}>
                     <tr>
@@ -614,7 +611,7 @@ export function AdminImportUsersDialog({
             ) : commitResult.skippedRows.length === 0 ? (
               <div className={adminUi.infoBox}>Không có dòng nào bị bỏ qua.</div>
             ) : (
-              <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
+              <div className={cn(adminUi.innerCard, 'max-h-72 overflow-auto')}>
                 <table className={cn(adminUi.table, 'min-w-[600px]')}>
                   <thead className={adminUi.thead}>
                     <tr>
@@ -732,7 +729,7 @@ export function AdminImportUsersDialog({
               </button>
             </div>
 
-            <div className="max-h-72 overflow-auto rounded-xl border border-[#9EB7D2] bg-white">
+            <div className={cn(adminUi.innerCard, 'max-h-72 overflow-auto')}>
               <table className={cn(adminUi.table, 'min-w-[700px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
@@ -892,7 +889,7 @@ export function AdminImportUsersDialog({
               </label>
               <div
                 className={cn(
-                  'mt-1.5 rounded-xl border border-dashed border-[#7290B0] bg-[#f8fbfe] p-4 transition-colors',
+                  'mt-1.5 rounded-xl border-[1.5px] border-dashed border-[#5E8EC2] bg-[#EDF5FD] p-4 transition-colors',
                   fileError && 'border-rose-500 bg-rose-50',
                 )}
               >

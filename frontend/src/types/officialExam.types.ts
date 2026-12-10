@@ -12,6 +12,24 @@ export type ExamAttemptType = 'FE' | 'RE'
 export type ExamTicketStatus =
   'SCHEDULED' | 'IN_PROGRESS' | 'SUBMITTED' | 'AI_GRADED' | 'AUDITED' | 'PUBLISHED' | 'LOCKED'
 
+export type EvidenceTimelineMarkerKind =
+  | 'RUBRIC_MATCH'
+  | 'SILENCE_GAP'
+  | 'SUSPICIOUS'
+  | 'ANTI_CHEAT'
+
+export interface EvidenceTimelineMarker {
+  startSec: number
+  endSec: number
+  kind: EvidenceTimelineMarkerKind
+  label: string
+  criterionId?: string | null
+  criterionName?: string | null
+  severity?: string | null
+  quote?: string | null
+  eventType?: string | null
+}
+
 export interface AuditCriterionEvidenceItem {
   criterionId: string
   criterionName: string
@@ -57,6 +75,7 @@ export interface AuditMainSubmissionItem {
   questionItemScoringNotes?: string | null
   writtenAnswerText?: string | null
   criterionDetails?: AuditCriterionEvidenceItem[]
+  timelineMarkers?: EvidenceTimelineMarker[]
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -66,11 +85,13 @@ export interface AuditFollowUpEvidenceItem {
   followUpIndex: number
   followUpPrompt: string | null
   transcriptWhisper: string | null
+  timestampsWhisper?: string | null
   audioR2Url: string | null
   audioHashSha256: string | null
   aiScore: number | null
   finalScore: number | null
   cotTrace: string | null
+  timelineMarkers?: EvidenceTimelineMarker[]
 }
 
 export interface AuditEvidenceItem {
@@ -108,9 +129,12 @@ export interface AuditEvidenceItem {
   weightedFinalScore?: number | null
   ticketTotalAiScore?: number | null
   ticketTotalFinalScore?: number | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
   criterionDetails?: AuditCriterionEvidenceItem[]
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
+  timelineMarkers?: EvidenceTimelineMarker[]
 }
 
 export interface ExamAntiCheatLog {
@@ -299,7 +323,13 @@ export interface ExamShift {
   maxSeats?: number
   assignedTicketsCount?: number
   remainingSeats?: number
+  checkInPhotoPolicy?: CheckInPhotoPolicy
 }
+
+export type CheckInPhotoPolicy =
+  | 'REQUIRED_WITH_PROCTOR_FALLBACK'
+  | 'REQUIRED_PHOTO_ONLY'
+  | 'DISABLED'
 
 export interface GetExamShiftsParams {
   sessionId?: string
@@ -317,6 +347,7 @@ export interface CreateExamShiftRequest {
   proctorUserId: string
   examinerUserId: string
   maxSeats?: number
+  checkInPhotoPolicy?: CheckInPhotoPolicy
 }
 
 export interface UpdateExamShiftRequest {
@@ -327,6 +358,7 @@ export interface UpdateExamShiftRequest {
   proctorUserId: string
   examinerUserId: string
   maxSeats?: number | null
+  checkInPhotoPolicy?: CheckInPhotoPolicy
 }
 
 export interface AssignExamTicketRequest {
@@ -363,6 +395,8 @@ export interface ExamTicket {
   examCode?: string | null
   examStartedAt?: string | null
   examDeadlineUtc?: string | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
 }
 
 export interface BulkExamTicketImportIssue {
@@ -406,6 +440,7 @@ export interface BulkExamTicketImportCommitResult {
 }
 
 export interface WorkstationExamQuestion {
+  englishStt?: boolean
   questionId: string
   orderIndex: number
   title: string
@@ -463,6 +498,28 @@ export interface StudentWorkstationTicket {
   maxFollowUpQuestions: number
   questions: WorkstationExamQuestion[]
   submittedQuestionItemIds?: string[] | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
+  requireCheckInPhoto?: boolean
+}
+
+export interface TicketCheckInPhotoResponse {
+  ticketId: string
+  hasCheckInPhoto: boolean
+  capturedAtUtc: string
+  sha256: string
+  previewUrl: string
+  previewExpiresAtUtc: string
+  contentType: string
+  sizeBytes: number
+}
+
+export interface CheckInPhotoUrlResponse {
+  ticketId: string
+  previewUrl: string
+  expiresAtUtc: string
+  capturedAtUtc: string
+  sha256: string
 }
 
 export interface AudioUploadAuthorization {
@@ -796,6 +853,7 @@ export interface BatchOpenShiftsRequest {
   shiftGroupName: string
   startTime: string
   endTime: string
+  checkInPhotoPolicy?: CheckInPhotoPolicy
   rooms: BatchOpenExamShiftRoomRequest[]
 }
 
@@ -917,4 +975,139 @@ export interface OfficialExamShiftStaffMember {
 export interface OfficialExamShiftStaffResponse {
   proctors: OfficialExamShiftStaffMember[]
   examiners: OfficialExamShiftStaffMember[]
+}
+
+export interface ReassignExamShiftStaffRequest {
+  proctorUserId: string
+  examinerUserId: string
+  reason?: string | null
+}
+
+export interface ReassignExamShiftStaffResponse {
+  shiftId: string
+  proctorUserId: string
+  proctorName: string
+  examinerUserId: string
+  examinerName: string
+  updatedAt: string
+}
+
+export interface ShiftOverviewSummary {
+  totalTickets: number
+  scheduledCount: number
+  inProgressCount: number
+  submittedCount: number
+  aiGradedCount: number
+  auditedCount: number
+  violationLockedCount: number
+  finalizedCount: number
+  publishedCount: number
+  absentCount: number
+  suspendedCount: number
+  canReassignStaff: boolean
+  canMarkAbsent: boolean
+  canFinalizeGrading: boolean
+  canPublishGrades: boolean
+}
+
+export interface ShiftOverviewStudent {
+  ticketId: string
+  studentId: string
+  studentCode: string
+  fullName: string
+  seatNumber: number
+  status: ExamTicketStatus | string
+  isLocked: boolean
+  isViolationLocked: boolean
+  isSuspended: boolean
+  isAbsent: boolean
+  examSetCode: string | null
+  deviceId: string | null
+  deviceUnlockCount: number
+  violationCount: number
+  aiScore: number | null
+  finalScore: number | null
+  auditedByName: string | null
+  overrideReason: string | null
+  submittedAt: string | null
+  gradesPublishedAt: string | null
+  hasCheckInPhoto?: boolean
+  checkInPhotoCapturedAtUtc?: string | null
+}
+
+export interface ShiftAuditLogItem {
+  id: string
+  action: string
+  actorName: string
+  detail: string | null
+  createdAt: string
+}
+
+export interface ShiftOverview {
+  shiftId: string
+  sessionId: string
+  semesterId?: string | null
+  semesterCode: string | null
+  semesterName: string | null
+  courseId: string
+  courseCode: string | null
+  courseName: string | null
+  examAttemptType: ExamAttemptType
+  shiftName: string
+  roomLab: string
+  maxSeats: number
+  startTime: string
+  endTime: string
+  status: string
+  isExamPublished: boolean
+  publishedAt: string | null
+  isGradesPublished: boolean
+  gradesPublishedAt: string | null
+  certificateHash: string | null
+  proctorUserId: string | null
+  proctorName: string | null
+  proctorEmail: string | null
+  examinerUserId: string | null
+  examinerName: string | null
+  examinerEmail: string | null
+  examOfficerName: string | null
+  summary: ShiftOverviewSummary
+  students: ShiftOverviewStudent[]
+  recentAuditLogs: ShiftAuditLogItem[]
+}
+
+export interface UnsuspendExamTicketRequest {
+  reason: string
+  reopenForExam?: boolean
+}
+
+export interface UnsuspendExamTicketResponse {
+  ticketId: string
+  shiftId: string
+  studentCode: string
+  fullName: string
+  seatNumber: number
+  previousStatus: string
+  newStatus: string
+  reopenedForExam: boolean
+  requeuedGradingJobs: number
+  updatedAt: string
+  message: string
+}
+
+export interface MarkAbsentTicketsResponse {
+  shiftId: string
+  markedCount: number
+  markedStudentCodes: string[]
+  updatedAt: string
+  message: string
+}
+
+export interface FinalizeShiftGradingResponse {
+  shiftId: string
+  finalizedCount: number
+  alreadyFinalizedCount: number
+  totalTickets: number
+  finalizedAt: string
+  message: string
 }

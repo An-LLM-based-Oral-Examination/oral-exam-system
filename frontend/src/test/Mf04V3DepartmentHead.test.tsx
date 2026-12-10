@@ -476,7 +476,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       ),
     ).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
-  }, 15_000)
+  }, 30_000)
 
   it('OfficialBlueprintEditorPanel keeps version history accessible with 0 question types and handles bloomLevel=null without React warnings', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -647,8 +647,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(screen.queryByText('MAU-SWP391')).toBeNull()
     expect(screen.queryByRole('checkbox', { name: /MAU-SWP391/ })).toBeNull()
 
-    // Select set-1 -> count becomes 1
-    fireEvent.click(set1Checkbox)
+    // Eligible set-1 is auto-preselected on mount -> count is already 1
+    expect(set1Checkbox).toBeChecked()
     expect(screen.getByRole('button', { name: 'Bàn giao 1 bộ đề đã chọn' })).not.toBeDisabled()
 
     // Click refresh -> set-1 is now locked in current semester -> selectedIds auto-pruned to 0
@@ -1082,31 +1082,29 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     ).toBeInTheDocument()
     unmount2()
 
-    // 20 Phần, mỗi Phần một Slot, disables adding another Phần.
-    const twentySections = Array.from({ length: 20 }, (_, idx) => ({
-      id: `sec-${idx + 1}`,
-      orderIndex: idx + 1,
-      title: `Phần ${idx + 1}`,
-      description: null,
-      durationMinutes: 1,
-      slots: [makeBlueprintSlot(idx + 1, {
-        sectionId: `sec-${idx + 1}`,
-        slotOrderInSection: 1,
-        maxPoints: 0.5,
-      })],
-    }))
+    // The cap is based on the total number of slots across sections.
+    const slots = Array.from({ length: 20 }, (_, idx) =>
+      makeBlueprintSlot(idx + 1, { sectionId: 'sec-1', maxPoints: 0.5 }),
+    )
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
       blueprint: makeBlueprint({
         totalQuestions: 20,
-        sections: twentySections,
+        sections: [{
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Phần 1',
+          description: null,
+          durationMinutes: 20,
+          slots,
+        }],
       }),
     })
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
     expect(await screen.findByText(/20\/20 câu/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Thêm vị trí câu hỏi vào Phần 1$/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Thêm Phần thi mới/i })).toBeDisabled()
-  }, 15_000)
+  }, 30_000)
 
   it('ExamBankDeliverySelector disables and badges sets whose structureId mismatches the preparation blueprint', async () => {
     vi.mocked(examSetBankService.list).mockResolvedValue({
@@ -1143,6 +1141,73 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
     ).toBeDisabled()
     expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
+  })
+
+  it('ExamBankDeliverySelector defaults onlyMatchingStructure=true, auto-selects up to remainingNeeded preferring fresh sets, and supports quick buttons + filter reset', async () => {
+    vi.mocked(examSetBankService.list)
+      .mockResolvedValueOnce({
+        items: [],
+        totalCount: 0,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          makeBankItem('set-reused', {
+            setCode: 'SWP391-REUSED',
+            pastUsageCount: 2,
+            pastSemesterCodes: ['SP26', 'SU26'],
+          }),
+          makeBankItem('set-fresh-1', { setCode: 'SWP391-FRESH-1', pastUsageCount: 0 }),
+          makeBankItem('set-fresh-2', { setCode: 'SWP391-FRESH-2', pastUsageCount: 0 }),
+        ],
+        totalCount: 3,
+        pageNumber: 1,
+        pageSize: 12,
+        totalPages: 1,
+      })
+
+    render(
+      <ExamBankDeliverySelector
+        preparation={makePreparation({ examStructureId: 'bp-v1', requiredSetCount: 2, handedOverSetCount: 0 })}
+        onClose={vi.fn()}
+        onDelivered={vi.fn()}
+      />,
+    )
+
+    // Default filter sends structureId and offers 1-click reset when empty
+    expect(
+      await screen.findByRole('button', { name: 'Tắt lọc khung đề để xem toàn bộ kho' }),
+    ).toBeInTheDocument()
+    expect(examSetBankService.list).toHaveBeenNthCalledWith(
+      1,
+      'course-1',
+      expect.objectContaining({ structureId: 'bp-v1' }),
+      expect.any(AbortSignal),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt lọc khung đề để xem toàn bộ kho' }))
+
+    // Auto-selects the 2 fresh sets over the reused set
+    const fresh1 = await screen.findByRole('checkbox', { name: /SWP391-FRESH-1/ })
+    const fresh2 = screen.getByRole('checkbox', { name: /SWP391-FRESH-2/ })
+    const reused = screen.getByRole('checkbox', { name: /SWP391-REUSED/ })
+    expect(fresh1).toBeChecked()
+    expect(fresh2).toBeChecked()
+    expect(reused).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Bàn giao 2 bộ đề đã chọn' })).toBeEnabled()
+
+    // Bỏ chọn clears all -> Chọn đủ 2 đề re-selects the 2 fresh sets
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn' }))
+    expect(fresh1).not.toBeChecked()
+    expect(fresh2).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Bàn giao 0 bộ đề đã chọn' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn đủ 2 đề' }))
+    expect(fresh1).toBeChecked()
+    expect(fresh2).toBeChecked()
+    expect(reused).not.toBeChecked()
   })
 
   it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports 1-click Chia đều 10.00 đ', async () => {

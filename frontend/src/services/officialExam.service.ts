@@ -58,6 +58,7 @@ import type {
   CandidateImportMode,
   CandidateImportPreviewResponse,
   CandidateImportPreviewRow,
+  CheckInPhotoUrlResponse,
   ConfigureOfficialExamFollowUpRequest,
   DistributeShiftTicketsItem,
   DistributeShiftTicketsRequest,
@@ -65,6 +66,8 @@ import type {
   EligibleCourseSessionSummary,
   ExamAntiCheatLog,
   ExamAttemptType,
+  EvidenceTimelineMarker,
+  EvidenceTimelineMarkerKind,
   ExamSet,
   ExamSetQuestion,
   CreateExamShiftRequest,
@@ -74,6 +77,7 @@ import type {
   ExamShift,
   ExamTicket,
   ExamTicketStatus,
+  FinalizeShiftGradingResponse,
   GetExamStructuresParams,
   GetExamSetsParams,
   GetExamShiftsParams,
@@ -81,6 +85,7 @@ import type {
   GetSessionCandidatesParams,
   IssueKioskEmergencyExitChallengeResponse,
   LockExamTicketResponse,
+  MarkAbsentTicketsResponse,
   OfficialExamAnswerSubmissionRequest,
   OfficialExamEnrollmentEstimate,
   OfficialExamAudioPlaybackUrlResponse,
@@ -95,17 +100,26 @@ import type {
   PublishGradesRequest,
   PublishGradesResponse,
   PublishExamShiftResponse,
+  ReassignExamShiftStaffRequest,
+  ReassignExamShiftStaffResponse,
   SealOfficialExamAudioRequest,
   SemesterEligibleExamCourse,
   SessionCandidateItem,
   SessionCandidatesResponse,
+  ShiftAuditLogItem,
+  ShiftOverview,
+  ShiftOverviewStudent,
+  ShiftOverviewSummary,
   StudentOfficialExamCriterionScore,
   StudentOfficialExamGrade,
   StudentOfficialExamQuestionScorecard,
   StudentWorkstationTicket,
   SubmitOfficialExamRequest,
   SubmitOfficialExamResponse,
+  TicketCheckInPhotoResponse,
   UnlockTicketDeviceResponse,
+  UnsuspendExamTicketRequest,
+  UnsuspendExamTicketResponse,
   UpdateExamShiftRequest,
   UpdateExamStructureRequest,
   WorkstationExamQuestion,
@@ -133,6 +147,42 @@ function buildOfficialKioskHeaders(
     result['X-Kiosk-Session-Token'] = sessionToken
   }
   return result
+}
+
+const TIMELINE_MARKER_KINDS = new Set<EvidenceTimelineMarkerKind>([
+  'RUBRIC_MATCH',
+  'SILENCE_GAP',
+  'SUSPICIOUS',
+  'ANTI_CHEAT',
+])
+
+function normalizeEvidenceTimelineMarkers(raw: unknown): EvidenceTimelineMarker[] {
+  if (!Array.isArray(raw)) return []
+  const markers: EvidenceTimelineMarker[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const rawKind = readString(item, 'kind')?.trim().toUpperCase()
+    if (!rawKind || !TIMELINE_MARKER_KINDS.has(rawKind as EvidenceTimelineMarkerKind)) continue
+    const rawStart = readNumber(item, 'startSec')
+    if (rawStart === null || !Number.isFinite(rawStart) || rawStart < 0) continue
+    const rawEnd = readNumber(item, 'endSec')
+    const startSec = rawStart
+    const endSec =
+      rawEnd !== null && Number.isFinite(rawEnd) && rawEnd >= startSec ? rawEnd : startSec
+    const label = readString(item, 'label') ?? rawKind
+    markers.push({
+      startSec,
+      endSec,
+      kind: rawKind as EvidenceTimelineMarkerKind,
+      label,
+      criterionId: readNullableString(item, 'criterionId'),
+      criterionName: readNullableString(item, 'criterionName'),
+      severity: readNullableString(item, 'severity'),
+      quote: readNullableString(item, 'quote'),
+      eventType: readNullableString(item, 'eventType'),
+    })
+  }
+  return markers
 }
 
 function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
@@ -197,6 +247,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     criterionDetails: Array.isArray(rawCriteria)
       ? rawCriteria.map(normalizeAuditCriterionEvidence)
       : undefined,
+    timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
 
@@ -209,11 +260,13 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     followUpIndex: readNumber(record, 'followUpIndex') ?? 1,
     followUpPrompt: readNullableString(record, 'followUpPrompt', 'generatedFollowUpPrompt'),
     transcriptWhisper: readNullableString(record, 'transcriptWhisper', 'transcript'),
+    timestampsWhisper: readNullableString(record, 'timestampsWhisper'),
     audioR2Url: readNullableString(record, 'audioR2Url', 'audioUrl'),
     audioHashSha256: readNullableString(record, 'audioHashSha256', 'audioHash'),
     aiScore: readNullableNumber(record, 'aiScore'),
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
 
@@ -250,6 +303,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const criterionDetails = Array.isArray(rawCriteria)
     ? rawCriteria.map(normalizeAuditCriterionEvidence)
     : undefined
+  const timelineMarkers = normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers'))
 
   let mainSubmissions: AuditMainSubmissionItem[]
   if (Array.isArray(rawMainSubmissions)) {
@@ -306,6 +360,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         questionItemScoringNotes: readNullableString(record, 'questionItemScoringNotes'),
         writtenAnswerText: readNullableString(record, 'writtenAnswerText'),
         criterionDetails,
+        timelineMarkers,
       },
     ]
   } else {
@@ -347,11 +402,18 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     weightedFinalScore,
     ticketTotalAiScore: readNullableNumber(record, 'ticketTotalAiScore'),
     ticketTotalFinalScore: readNullableNumber(record, 'ticketTotalFinalScore'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
     criterionDetails,
     mainSubmissions,
     followUpItems: Array.isArray(rawFollowUps)
       ? rawFollowUps.map(normalizeAuditFollowUpEvidence)
       : undefined,
+    timelineMarkers,
   }
 }
 
@@ -562,6 +624,7 @@ function normalizeShift(value: unknown): ExamShift {
     maxSeats,
     assignedTicketsCount,
     remainingSeats,
+    checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as ExamShift['checkInPhotoPolicy'],
   }
 }
 
@@ -615,6 +678,12 @@ export function normalizeTicket(value: unknown): ExamTicket {
     examCode: readNullableString(record, 'examCode'),
     examStartedAt: readNullableString(record, 'examStartedAt'),
     examDeadlineUtc: readNullableString(record, 'examDeadlineUtc'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
   }
 }
 
@@ -783,6 +852,7 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     difficulty: requiredString(record, 'difficulty', 'Câu hỏi thi thật thiếu độ khó.'),
     imageUrl: readNullableString(record, 'imageUrl'),
     imageDescription: readNullableString(record, 'imageDescription', 'imageAlt'),
+    englishStt: record.englishStt === true,
     structureSlotId: readNullableString(record, 'structureSlotId'),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
@@ -862,6 +932,54 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
     submittedQuestionItemIds: normalizeSubmittedQuestionItemIds(
       field(record, 'submittedQuestionItemIds'),
     ),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
+    checkInPhotoCapturedAtUtc: readNullableString(
+      record,
+      'checkInPhotoCapturedAtUtc',
+      'checkInPhotoCapturedAt',
+    ),
+    requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? undefined,
+  }
+}
+
+export function normalizeCheckInPhotoResponse(payload: unknown): TicketCheckInPhotoResponse {
+  const record = requireRecord(unwrapPayload(payload), 'Phản hồi tải ảnh xác thực không hợp lệ.')
+  const capturedAtUtc =
+    readString(record, 'capturedAtUtc', 'checkInPhotoCapturedAtUtc', 'capturedAt') ??
+    new Date().toISOString()
+  return {
+    ticketId: requiredString(record, 'ticketId', 'Phản hồi tải ảnh xác thực thiếu mã vé.'),
+    hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? true,
+    capturedAtUtc,
+    sha256: readString(record, 'sha256', 'checkInPhotoSha256') ?? '',
+    previewUrl: requiredString(
+      record,
+      'previewUrl',
+      'Phản hồi tải ảnh xác thực thiếu đường dẫn xem trước.',
+    ),
+    previewExpiresAtUtc:
+      readString(record, 'previewExpiresAtUtc', 'expiresAtUtc', 'expiresAt') ?? '',
+    contentType: readString(record, 'contentType') ?? 'image/jpeg',
+    sizeBytes: readNumber(record, 'sizeBytes') ?? 0,
+  }
+}
+
+export function normalizeCheckInPhotoUrlResponse(payload: unknown): CheckInPhotoUrlResponse {
+  const record = requireRecord(
+    unwrapPayload(payload),
+    'Phản hồi đường dẫn xem ảnh xác thực không hợp lệ.',
+  )
+  return {
+    ticketId: requiredString(record, 'ticketId', 'Phản hồi xem ảnh xác thực thiếu mã vé.'),
+    previewUrl: requiredString(
+      record,
+      'previewUrl',
+      'Phản hồi xem ảnh xác thực thiếu đường dẫn hình ảnh.',
+    ),
+    expiresAtUtc: readString(record, 'expiresAtUtc', 'expiresAt', 'previewExpiresAtUtc') ?? '',
+    capturedAtUtc:
+      readString(record, 'capturedAtUtc', 'checkInPhotoCapturedAtUtc', 'capturedAt') ?? '',
+    sha256: readString(record, 'sha256', 'checkInPhotoSha256') ?? '',
   }
 }
 
@@ -1685,6 +1803,34 @@ export const officialExamService = {
     return normalizeShift(unwrapPayload(response.data))
   },
 
+  async getKioskEnvironmentPolicy(
+    shiftId: string,
+  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
+    )
+    const record = requireRecord(unwrapPayload(response.data), 'Chính sách môi trường thi không hợp lệ.')
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
+      allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+    }
+  },
+
+  async updateKioskEnvironmentPolicy(
+    shiftId: string,
+    allowMultipleDisplays: boolean,
+  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+    const response = await apiClient.put<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
+      { allowMultipleDisplays },
+    )
+    const record = requireRecord(unwrapPayload(response.data), 'Chính sách môi trường thi không hợp lệ.')
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
+      allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+    }
+  },
+
   async configureFollowUp(
     sessionId: string,
     payload: ConfigureOfficialExamFollowUpRequest,
@@ -2039,6 +2185,250 @@ export const officialExamService = {
       proctors: parseStaffList(field(record, 'proctors')),
       examiners: parseStaffList(field(record, 'examiners')),
     }
+  },
+
+  async getShiftOverview(shiftId: string, signal?: AbortSignal): Promise<ShiftOverview> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/overview`,
+      ...(signal ? [{ signal }] : []),
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi hồ sơ tổng hợp ca thi không hợp lệ.',
+    )
+    const rawSummary = requireRecord(
+      field(record, 'summary'),
+      'Hồ sơ tổng hợp ca thi thiếu thông tin tóm tắt.',
+    )
+    const summary: ShiftOverviewSummary = {
+      totalTickets: readNumber(rawSummary, 'totalTickets') ?? 0,
+      scheduledCount: readNumber(rawSummary, 'scheduledCount') ?? 0,
+      inProgressCount: readNumber(rawSummary, 'inProgressCount') ?? 0,
+      submittedCount: readNumber(rawSummary, 'submittedCount') ?? 0,
+      aiGradedCount: readNumber(rawSummary, 'aiGradedCount') ?? 0,
+      auditedCount: readNumber(rawSummary, 'auditedCount') ?? 0,
+      violationLockedCount: readNumber(rawSummary, 'violationLockedCount') ?? 0,
+      finalizedCount: readNumber(rawSummary, 'finalizedCount') ?? 0,
+      publishedCount: readNumber(rawSummary, 'publishedCount') ?? 0,
+      absentCount: readNumber(rawSummary, 'absentCount') ?? 0,
+      suspendedCount: readNumber(rawSummary, 'suspendedCount') ?? 0,
+      canReassignStaff: readBoolean(rawSummary, 'canReassignStaff') ?? false,
+      canMarkAbsent: readBoolean(rawSummary, 'canMarkAbsent') ?? false,
+      canFinalizeGrading: readBoolean(rawSummary, 'canFinalizeGrading') ?? false,
+      canPublishGrades: readBoolean(rawSummary, 'canPublishGrades') ?? false,
+    }
+    const rawStudents = field(record, 'students')
+    const students: ShiftOverviewStudent[] = Array.isArray(rawStudents)
+      ? rawStudents
+          .filter(isRecord)
+          .map((item) => ({
+            ticketId: requiredString(item, 'ticketId', 'Danh sách sinh viên ca thi thiếu mã vé.'),
+            studentId: readString(item, 'studentId') ?? '',
+            studentCode: readString(item, 'studentCode') ?? '',
+            fullName: readString(item, 'fullName') ?? '',
+            seatNumber: readNumber(item, 'seatNumber') ?? 0,
+            status: normalizeStatus(field(item, 'status')),
+            isLocked: readBoolean(item, 'isLocked') ?? false,
+            isViolationLocked: readBoolean(item, 'isViolationLocked') ?? false,
+            isSuspended: readBoolean(item, 'isSuspended') ?? false,
+            isAbsent: readBoolean(item, 'isAbsent') ?? false,
+            examSetCode: readNullableString(item, 'examSetCode'),
+            deviceId: readNullableString(item, 'deviceId'),
+            deviceUnlockCount: readNumber(item, 'deviceUnlockCount') ?? 0,
+            violationCount: readNumber(item, 'violationCount') ?? 0,
+            aiScore: readNullableNumber(item, 'aiScore'),
+            finalScore: readNullableNumber(item, 'finalScore'),
+            auditedByName: readNullableString(item, 'auditedByName'),
+            overrideReason: readNullableString(item, 'overrideReason'),
+            submittedAt: readNullableString(item, 'submittedAt'),
+            gradesPublishedAt: readNullableString(item, 'gradesPublishedAt'),
+            hasCheckInPhoto: readBoolean(item, 'hasCheckInPhoto') ?? undefined,
+            checkInPhotoCapturedAtUtc: readNullableString(
+              item,
+              'checkInPhotoCapturedAtUtc',
+              'checkInPhotoCapturedAt',
+            ),
+          }))
+      : []
+    const rawAuditLogs = field(record, 'recentAuditLogs')
+    const recentAuditLogs: ShiftAuditLogItem[] = Array.isArray(rawAuditLogs)
+      ? rawAuditLogs
+          .filter(isRecord)
+          .map((item) => ({
+            id: readString(item, 'id') ?? '',
+            action: readString(item, 'action') ?? '',
+            actorName: readString(item, 'actorName') ?? '',
+            detail: readNullableString(item, 'detail') ?? readNullableString(item, 'newValues'),
+            createdAt: readString(item, 'createdAt') ?? '',
+          }))
+      : []
+
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Hồ sơ ca thi thiếu mã ca.'),
+      sessionId: readString(record, 'sessionId') ?? '',
+      semesterId: readNullableString(record, 'semesterId'),
+      semesterCode: readNullableString(record, 'semesterCode'),
+      semesterName: readNullableString(record, 'semesterName'),
+      courseId: readString(record, 'courseId') ?? '',
+      courseCode: readNullableString(record, 'courseCode'),
+      courseName: readNullableString(record, 'courseName'),
+      examAttemptType: normalizeAttemptType(field(record, 'examAttemptType')),
+      shiftName: readString(record, 'shiftName') ?? '',
+      roomLab: readString(record, 'roomLab') ?? '',
+      maxSeats: readNumber(record, 'maxSeats') ?? 24,
+      startTime: requiredDateString(record, 'startTime', 'Hồ sơ ca thi thiếu thời gian bắt đầu.'),
+      endTime: requiredDateString(record, 'endTime', 'Hồ sơ ca thi thiếu thời gian kết thúc.'),
+      status: readString(record, 'status') ?? 'scheduled',
+      isExamPublished: readBoolean(record, 'isExamPublished') ?? false,
+      publishedAt: readNullableString(record, 'publishedAt'),
+      isGradesPublished: readBoolean(record, 'isGradesPublished') ?? false,
+      gradesPublishedAt: readNullableString(record, 'gradesPublishedAt'),
+      certificateHash: readNullableString(record, 'certificateHash'),
+      proctorUserId: readNullableString(record, 'proctorUserId'),
+      proctorName: readNullableString(record, 'proctorName'),
+      proctorEmail: readNullableString(record, 'proctorEmail'),
+      examinerUserId: readNullableString(record, 'examinerUserId'),
+      examinerName: readNullableString(record, 'examinerName'),
+      examinerEmail: readNullableString(record, 'examinerEmail'),
+      examOfficerName: readNullableString(record, 'examOfficerName'),
+      summary,
+      students,
+      recentAuditLogs,
+    }
+  },
+
+  async reassignShiftStaff(
+    shiftId: string,
+    payload: ReassignExamShiftStaffRequest,
+  ): Promise<ReassignExamShiftStaffResponse> {
+    const response = await apiClient.put<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/staff`,
+      {
+        proctorUserId: payload.proctorUserId,
+        examinerUserId: payload.examinerUserId,
+        reason: payload.reason?.trim() ? payload.reason.trim() : null,
+      },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi điều chỉnh nhân sự ca thi không hợp lệ.',
+    )
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi điều chỉnh nhân sự thiếu mã ca thi.'),
+      proctorUserId: readString(record, 'proctorUserId') ?? payload.proctorUserId,
+      proctorName: readString(record, 'proctorName') ?? '',
+      examinerUserId: readString(record, 'examinerUserId') ?? payload.examinerUserId,
+      examinerName: readString(record, 'examinerName') ?? '',
+      updatedAt: readString(record, 'updatedAt') ?? new Date().toISOString(),
+    }
+  },
+
+  async unsuspendTicket(
+    ticketId: string,
+    payload: UnsuspendExamTicketRequest,
+  ): Promise<UnsuspendExamTicketResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/unsuspend`,
+      {
+        reason: payload.reason.trim(),
+        ...(payload.reopenForExam !== undefined ? { reopenForExam: payload.reopenForExam } : {}),
+      },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi gỡ đình chỉ vé thi không hợp lệ.',
+    )
+    return {
+      ticketId: requiredString(record, 'ticketId', 'Phản hồi gỡ đình chỉ thiếu mã vé thi.'),
+      shiftId: readString(record, 'shiftId') ?? '',
+      studentCode: readString(record, 'studentCode') ?? '',
+      fullName: readString(record, 'fullName') ?? '',
+      seatNumber: readNumber(record, 'seatNumber') ?? 0,
+      previousStatus: readString(record, 'previousStatus') ?? 'LOCKED',
+      newStatus: readString(record, 'newStatus') ?? 'SUBMITTED',
+      reopenedForExam: readBoolean(record, 'reopenedForExam') ?? Boolean(payload.reopenForExam),
+      requeuedGradingJobs: readNumber(record, 'requeuedGradingJobs') ?? 0,
+      updatedAt: readString(record, 'updatedAt') ?? new Date().toISOString(),
+      message: readString(record, 'message') ?? 'Đã gỡ đình chỉ vé thi.',
+    }
+  },
+
+  async markAbsentTickets(
+    shiftId: string,
+    reason?: string | null,
+  ): Promise<MarkAbsentTicketsResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/mark-absent`,
+      {
+        reason: reason?.trim() ? reason.trim() : null,
+      },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi chốt vắng thi không hợp lệ.',
+    )
+    const rawCodes = field(record, 'markedStudentCodes')
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi chốt vắng thi thiếu mã ca thi.'),
+      markedCount: readNumber(record, 'markedCount') ?? 0,
+      markedStudentCodes: Array.isArray(rawCodes)
+        ? rawCodes.filter((code): code is string => typeof code === 'string')
+        : [],
+      updatedAt: readString(record, 'updatedAt') ?? new Date().toISOString(),
+      message: readString(record, 'message') ?? 'Đã chốt vắng thi (0đ) cho thí sinh.',
+    }
+  },
+
+  async finalizeShiftGrading(shiftId: string): Promise<FinalizeShiftGradingResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/shifts/${encodeURIComponent(shiftId)}/finalize-grading`,
+      {},
+      { timeout: 90_000 },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi chốt điểm toàn ca không hợp lệ.',
+    )
+    return {
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi chốt điểm toàn ca thiếu mã ca thi.'),
+      finalizedCount: readNumber(record, 'finalizedCount') ?? 0,
+      alreadyFinalizedCount: readNumber(record, 'alreadyFinalizedCount') ?? 0,
+      totalTickets: readNumber(record, 'totalTickets') ?? 0,
+      finalizedAt: readString(record, 'finalizedAt') ?? new Date().toISOString(),
+      message:
+        readString(record, 'message') ??
+        'Đã chốt điểm toàn ca — Phòng Khảo thí có thể công bố điểm.',
+    }
+  },
+
+  async uploadCheckInPhoto(
+    ticketId: string,
+    photoBlob: Blob,
+    headers?: KioskRequestHeaders,
+  ): Promise<TicketCheckInPhotoResponse> {
+    const formData = new FormData()
+    const fileExtension = photoBlob.type.toLowerCase().includes('webp') ? 'webp' : 'jpg'
+    formData.append('photo', photoBlob, `check-in.${fileExtension}`)
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in-photo`,
+      formData,
+      {
+        headers: buildOfficialKioskHeaders(ticketId, headers),
+        timeout: 30_000,
+      },
+    )
+    return normalizeCheckInPhotoResponse(response.data)
+  },
+
+  async getCheckInPhotoUrl(
+    ticketId: string,
+    signal?: AbortSignal,
+  ): Promise<CheckInPhotoUrlResponse> {
+    const response = await apiClient.get<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/check-in-photo-url`,
+      ...(signal ? [{ signal }] : []),
+    )
+    return normalizeCheckInPhotoUrlResponse(response.data)
   },
 }
 

@@ -7,7 +7,6 @@ import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
-import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -202,12 +201,10 @@ export function AdminSemestersPage() {
       if (editingSemester) {
         await adminService.updateSemester(editingSemester.id, payload)
         const msg = `Đã cập nhật học kỳ [${normalizedCode}] thành công.`
-        toast.success(msg)
         setStatusMessage(msg)
       } else {
         await adminService.createSemester(payload)
         const msg = `Đã tạo học kỳ [${normalizedCode}] thành công.`
-        toast.success(msg)
         setStatusMessage(msg)
       }
       setShowModal(false)
@@ -223,7 +220,6 @@ export function AdminSemestersPage() {
         }),
       )
       setDialogProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       savePendingRef.current = false
       setIsSaving(false)
@@ -299,6 +295,7 @@ export function AdminSemestersPage() {
             options={STATUS_FILTER_OPTIONS}
             onChange={(value) => setParams({ status: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -356,7 +353,7 @@ export function AdminSemestersPage() {
             </div>
           )
         ) : (
-          <>
+          <div key={statusFilter} className="eo-panel-swap">
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={cn(adminUi.table, 'min-w-[780px]')}>
@@ -426,7 +423,7 @@ export function AdminSemestersPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {filteredSemesters.map((s) => (
                 <article
                   key={s.id}
@@ -488,7 +485,7 @@ export function AdminSemestersPage() {
                 </article>
               ))}
             </div>
-          </>
+          </div>
         )}
       </section>
 

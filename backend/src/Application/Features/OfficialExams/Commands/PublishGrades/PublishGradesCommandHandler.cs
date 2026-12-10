@@ -109,10 +109,17 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 }
 
                 // 5. CHỐT CHẶN 100%: Toàn bộ sinh viên trong ca thi bắt buộc phải có điểm hoàn chỉnh
-                var unscoredTickets = tickets.Where(t => !HasCompleteScore(t)).ToList();
+                var unscoredTickets = tickets.Where(t => !OfficialExamTicketScoreHelper.HasCompleteScore(t)).ToList();
                 if (unscoredTickets.Any())
                 {
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.IncompleteGrades);
+                }
+
+                // 5b. CHỐT CHẶN BẮT BUỘC: Giám khảo phải chốt điểm (IsLocked = true) toàn bộ ca thi trước khi Khảo thí công bố
+                var unfinalizedTickets = tickets.Where(t => !t.IsLocked).ToList();
+                if (unfinalizedTickets.Any())
+                {
+                    return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.GradingNotFinalized);
                 }
 
                 // 6. Kích hoạt One-Way Lock & nâng cấp tất cả vé (kể cả vé đã khóa tay LOCKED chưa công bố) sang PUBLISHED
@@ -163,58 +170,4 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
             },
             cancellationToken);
     }
-
-    /// <summary>
-    /// Kiểm tra xem vé thi của sinh viên đã có điểm hoàn chỉnh hay chưa.
-    /// Có điểm khi:
-    /// - Không phải vé bị Kiosk tự khóa do vi phạm chưa có quyết định đình chỉ của Khảo thí (Status == LOCKED &amp;&amp; !IsLocked),
-    /// - Đã được giảng viên thẩm định (LecturerAudit có điểm AuditedScore), HOẶC
-    /// - Đã có bản nộp câu hỏi và 100% bản nộp đều có điểm (FinalScore hoặc AiScore).
-    /// </summary>
-    private static bool HasCompleteScore(StudentExamTicket ticket)
-    {
-        if (ticket.Status is not (ExamTicketStatus.AiGraded or ExamTicketStatus.Audited or ExamTicketStatus.Locked))
-        {
-            return false;
-        }
-
-        // Vé bị Kiosk tự khóa do vi phạm quy chế (Status == LOCKED, IsLocked == false) bắt buộc
-        // phải qua xử lý tường minh (SuspendExamTicket -> AUDITED 0đ, hoặc hậu kiểm -> AUDITED) trước khi công bố điểm cả ca.
-        // Vé do Giám khảo khóa điểm tay (LockExamTicket -> Status == LOCKED, IsLocked == true) vẫn hợp lệ (P0-02).
-        if (ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked)
-        {
-            return false;
-        }
-
-        var nonDraftSubmissions = ticket.Submissions
-            .Where(submission => !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        var hasInFlightGradingJob = nonDraftSubmissions.Any(submission =>
-            submission.GradingJob is not null
-            && (string.Equals(submission.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(submission.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase)));
-        if (hasInFlightGradingJob)
-        {
-            return false;
-        }
-
-        if (ticket.LecturerAudit != null)
-        {
-            return IsValidScore(ticket.LecturerAudit.AuditedScore)
-                && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason);
-        }
-
-        if (nonDraftSubmissions.Any() && nonDraftSubmissions.All(submission =>
-                submission.GradingStatus is "ai_graded" or "audited"
-                && submission.GradingJob?.Status is null or "completed"
-                && IsValidScore(submission.FinalScore ?? submission.AiScore)))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsValidScore(decimal? score) => score is >= 0m and <= 10m;
 }

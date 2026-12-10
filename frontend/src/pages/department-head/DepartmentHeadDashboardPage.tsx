@@ -6,6 +6,7 @@ import {
   BookOpen,
   BookOpenCheck,
   ClipboardList,
+  Clock3,
   Compass,
   Database,
   Library,
@@ -16,12 +17,20 @@ import {
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { PageBanner, SectionHeader } from '@/design/ui'
 import { ds } from '@/design/system'
-import { EXAM_PREPARATION_PATH } from '@/lib/examPreparation'
+import {
+  EXAM_PREPARATION_PATH,
+  PREPARATION_LABELS,
+  preparationDate,
+} from '@/lib/examPreparation'
 import { cn } from '@/lib/utils'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseCloService } from '@/services/courseClo.service'
 import { examPreparationService } from '@/services/examPreparation.service'
-import { questionReviewRequestService } from '@/services/questionReviewRequest.service'
+import {
+  questionReviewRequestService,
+  type ReviewRequest,
+} from '@/services/questionReviewRequest.service'
+import type { ExamPreparation } from '@/types/examPreparation.types'
 
 interface DepartmentHeadKpis {
   managedCoursesCount: number | null
@@ -77,6 +86,12 @@ const WORKSPACE_ACTIONS: readonly WorkspaceActionItem[] = [
   },
 ]
 
+function parseDeadlineTime(value?: string | null): number {
+  if (!value) return Number.POSITIVE_INFINITY
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+}
+
 export function DepartmentHeadDashboardPage() {
   const [kpis, setKpis] = useState<DepartmentHeadKpis>({
     managedCoursesCount: null,
@@ -85,6 +100,8 @@ export function DepartmentHeadDashboardPage() {
     activePreparationsCount: null,
     totalPreparationsCount: null,
   })
+  const [pendingReviews, setPendingReviews] = useState<ReviewRequest[]>([])
+  const [activePreparations, setActivePreparations] = useState<ExamPreparation[]>([])
   const [loading, setLoading] = useState(true)
   const [partialError, setPartialError] = useState(false)
   const requestEpochRef = useRef(0)
@@ -106,21 +123,32 @@ export function DepartmentHeadDashboardPage() {
       coursesRes.status === 'fulfilled' && Array.isArray(coursesRes.value)
         ? coursesRes.value.length
         : null
+    const pendingItems =
+      pendingReviewsRes.status === 'fulfilled' && Array.isArray(pendingReviewsRes.value.items)
+        ? pendingReviewsRes.value.items
+        : []
     const pendingReviewRequestsCount =
       pendingReviewsRes.status === 'fulfilled'
-        ? (pendingReviewsRes.value.totalCount ?? pendingReviewsRes.value.items.length)
+        ? (pendingReviewsRes.value.totalCount ?? pendingItems.length)
         : null
     const pendingQuestionsCount =
       pendingReviewsRes.status === 'fulfilled'
-        ? pendingReviewsRes.value.items.reduce((sum, item) => sum + (item.pending ?? 0), 0)
+        ? pendingItems.reduce((sum, item) => sum + (item.pending ?? 0), 0)
         : null
+    const allPreparations =
+      preparationsRes.status === 'fulfilled' && Array.isArray(preparationsRes.value)
+        ? preparationsRes.value
+        : []
+    const openPreparations = allPreparations
+      .filter((item) => item.status !== 'HANDED_OVER')
+      .sort((left, right) => parseDeadlineTime(left.deadline) - parseDeadlineTime(right.deadline))
     const activePreparationsCount =
       preparationsRes.status === 'fulfilled' && Array.isArray(preparationsRes.value)
-        ? preparationsRes.value.filter((item) => item.status !== 'HANDED_OVER').length
+        ? openPreparations.length
         : null
     const totalPreparationsCount =
       preparationsRes.status === 'fulfilled' && Array.isArray(preparationsRes.value)
-        ? preparationsRes.value.length
+        ? allPreparations.length
         : null
 
     setKpis({
@@ -130,6 +158,8 @@ export function DepartmentHeadDashboardPage() {
       activePreparationsCount,
       totalPreparationsCount,
     })
+    setPendingReviews(pendingItems.slice(0, 5))
+    setActivePreparations(openPreparations.slice(0, 5))
     setPartialError(
       coursesRes.status === 'rejected' ||
         pendingReviewsRes.status === 'rejected' ||
@@ -196,9 +226,10 @@ export function DepartmentHeadDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
+        compact
         eyebrow="TRƯỞNG BỘ MÔN"
         title="Điều hành học thuật"
-        description="Quản lý môn học, duyệt câu hỏi và chuẩn bị đề thi cho các môn phụ trách."
+        description="Quản lý môn học, duyệt câu hỏi và chuẩn bị đề thi."
       />
 
       <section aria-label="Chỉ số điều hành bộ môn" className="grid gap-4 md:grid-cols-3">
@@ -274,6 +305,133 @@ export function DepartmentHeadDashboardPage() {
           </button>
         </div>
       ) : null}
+
+      <section className={ds.section} aria-labelledby="department-head-urgent-title">
+        <SectionHeader
+          icon={Clock3}
+          title={<span id="department-head-urgent-title">Cần xử lý ngay</span>}
+          badge={`${(kpis.pendingReviewRequestsCount ?? pendingReviews.length) + (kpis.activePreparationsCount ?? activePreparations.length)} mục ưu tiên`}
+          hint="Phiếu duyệt câu hỏi đang chờ và đợt chuẩn bị đề sắp tới hạn bàn giao"
+        />
+        <div className="grid gap-4 p-5 lg:grid-cols-2">
+          <div className="min-w-0 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-4">
+            <div className="flex items-center justify-between gap-2 border-b border-[#E2ECF5] pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <BookOpenCheck className="size-4 shrink-0 text-[#14765e]" aria-hidden="true" />
+                <h3 className="truncate text-sm font-bold text-[#0F2854]">
+                  Phiếu chờ duyệt câu hỏi
+                </h3>
+                <span className={ds.infoChip}>{pendingReviews.length}</span>
+              </div>
+              <Link
+                to={ROUTE_PATHS.departmentHead.questionReview}
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#1C4D8D] hover:underline"
+              >
+                Xem tất cả
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+            {loading ? (
+              <p className="py-4 text-xs font-medium text-[#1E3A5F]">Đang tải phiếu chờ duyệt…</p>
+            ) : pendingReviews.length === 0 ? (
+              <p className="py-4 text-xs font-medium text-[#1E3A5F]">
+                Hiện không có phiếu đề xuất câu hỏi nào đang chờ duyệt.
+              </p>
+            ) : (
+              <ul className="mt-2.5 space-y-2">
+                {pendingReviews.map((review) => (
+                  <li key={review.id}>
+                    <Link
+                      to={`${ROUTE_PATHS.departmentHead.questionReview}/${review.id}`}
+                      className="group flex items-start justify-between gap-3 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2.5 transition hover:border-[#1C4D8D] hover:bg-[#EDF5FD] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {review.courseCode ? (
+                            <span className="font-mono text-xs font-bold text-[#1C4D8D]">
+                              {review.courseCode}
+                            </span>
+                          ) : null}
+                          <span className="truncate text-sm font-bold text-[#0F2854] group-hover:text-[#1C4D8D]">
+                            {review.lecturerName || 'Phiếu duyệt câu hỏi'}
+                          </span>
+                        </div>
+                        {review.courseName || review.notes ? (
+                          <p className="mt-0.5 truncate text-xs text-[#1E3A5F]">
+                            {review.courseName || review.notes}
+                          </p>
+                        ) : null}
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#efdbaf] bg-[#fff8e8] px-2.5 py-0.5 text-xs font-bold text-[#925812] tabular-nums">
+                        {review.pending ?? 0} câu chờ
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="min-w-0 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-4">
+            <div className="flex items-center justify-between gap-2 border-b border-[#E2ECF5] pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <ClipboardList className="size-4 shrink-0 text-[#6d4cc4]" aria-hidden="true" />
+                <h3 className="truncate text-sm font-bold text-[#0F2854]">
+                  Đợt chuẩn bị đề sắp tới hạn
+                </h3>
+                <span className={ds.infoChip}>{activePreparations.length}</span>
+              </div>
+              <Link
+                to={EXAM_PREPARATION_PATH}
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#1C4D8D] hover:underline"
+              >
+                Xem tất cả
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+            {loading ? (
+              <p className="py-4 text-xs font-medium text-[#1E3A5F]">Đang tải tiến độ chuẩn bị đề…</p>
+            ) : activePreparations.length === 0 ? (
+              <p className="py-4 text-xs font-medium text-[#1E3A5F]">
+                Tất cả đợt chuẩn bị đề thi đã hoàn tất bàn giao cho Khảo thí.
+              </p>
+            ) : (
+              <ul className="mt-2.5 space-y-2">
+                {activePreparations.map((prep) => (
+                  <li key={prep.id}>
+                    <Link
+                      to={`${EXAM_PREPARATION_PATH}/${prep.sessionId || prep.id}`}
+                      className="group flex items-start justify-between gap-3 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2.5 transition hover:border-[#1C4D8D] hover:bg-[#EDF5FD] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {prep.courseCode ? (
+                            <span className="font-mono text-xs font-bold text-[#1C4D8D]">
+                              {prep.courseCode}
+                            </span>
+                          ) : null}
+                          <span className="truncate text-sm font-bold text-[#0F2854] group-hover:text-[#1C4D8D]">
+                            {prep.title || 'Đợt chuẩn bị đề thi'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#1E3A5F] tabular-nums">
+                          Hạn: {preparationDate(prep.deadline)}
+                          {typeof prep.requiredSetCount === 'number'
+                            ? ` · Đã duyệt ${prep.approvedSetCount ?? 0}/${prep.requiredSetCount} bộ`
+                            : ''}
+                        </p>
+                      </div>
+                      <span className={cn(ds.infoChip, 'shrink-0')}>
+                        {PREPARATION_LABELS[prep.status] ?? prep.status}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
 
       <section className={ds.section} aria-labelledby="department-head-workspace-title">
         <SectionHeader

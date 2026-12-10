@@ -5,7 +5,6 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { LoadingState } from '@/components/common/LoadingState'
-import { toast } from '@/components/common/toastStore'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
@@ -190,7 +189,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
           ? `Đã tạo chuẩn đầu ra [${saved.cloCode}] cho môn ${course.code}.`
           : `Đã cập nhật chuẩn đầu ra [${saved.cloCode}].`
       setStatusMessage(msg)
-      toast.success(msg)
       setEditing(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không lưu được chuẩn đầu ra (CLO).')
@@ -203,7 +201,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
         }),
       )
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -223,7 +220,6 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       setClos((prev) => prev.filter((item) => item.id !== target.id))
       const msg = `Đã xóa chuẩn đầu ra [${target.cloCode}].`
       setStatusMessage(msg)
-      toast.success(msg)
       setConfirmDelete(null)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(err, 'Không xóa được chuẩn đầu ra.')
@@ -237,10 +233,8 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
           isConflict: true,
           detail: conflictDetail,
         })
-        toast.error(conflictDetail)
       } else {
         setProblem(parsed)
-        toast.error(parsed.detail)
       }
     } finally {
       actionPendingRef.current = false
@@ -269,14 +263,12 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
       setConflictedClo(null)
       const msg = `Đã chuyển chuẩn đầu ra [${updated.cloCode}] sang trạng thái Ngừng hoạt động.`
       setStatusMessage(msg)
-      toast.success(msg)
     } catch (err: unknown) {
       const parsed = extractProblemDetails(
         err,
         `Không thể chuyển [${target.cloCode}] sang trạng thái Ngừng hoạt động.`,
       )
       setProblem(parsed)
-      toast.error(parsed.detail)
     } finally {
       actionPendingRef.current = false
       setBusy(false)
@@ -361,7 +353,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             <form
               onSubmit={handleSave}
               noValidate
-              className="space-y-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4"
+              className={cn(adminUi.insetBox, 'space-y-3 p-4')}
             >
               <h3 className="text-base font-bold text-[#0F2854]">
                 {editing === 'new' ? 'Thêm chuẩn đầu ra mới' : `Chỉnh sửa ${editing.cloCode}`}
@@ -402,7 +394,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                     onChange={(e) =>
                       setForm({ ...form, bloomLevel: e.target.value as CloBloomLevel })
                     }
-                    className={cn(ds.field, adminUi.input, 'mt-1.5 font-medium')}
+                    className={cn(adminUi.select, 'mt-1.5')}
                   >
                     {CLO_BLOOM_LEVELS.map((level) => (
                       <option key={level} value={level}>
@@ -494,11 +486,11 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             </form>
           ) : null}
 
-          <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+          <div className="overflow-hidden rounded-xl border-[1.5px] border-[#7EAAD6] bg-white">
             {loading ? (
               <LoadingState label="Đang tải danh sách CLO…" className="min-h-48" />
             ) : problem && clos.length === 0 ? null : clos.length === 0 ? (
-              <div className="p-4">
+              <div className="px-4 py-5">
                 <EmptyState
                   compact
                   icon={BookOpenCheck}
@@ -580,7 +572,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                   </table>
                 </div>
 
-                <div className="space-y-3 p-3.5 md:hidden">
+                <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 p-3.5 md:hidden')}>
                   {clos.map((clo) => (
                     <article
                       key={clo.id}

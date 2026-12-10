@@ -3,8 +3,8 @@ import { Ban, LoaderCircle, ShieldAlert } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
 import type { TicketProctorActionResponse } from '@/types/proctor.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 
@@ -89,7 +89,6 @@ function SuspendTicketDialogContent({
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể đình chỉ vé thi này.')
       setError(message)
-      toast.error(message)
     } finally {
       pendingRef.current = false
       setBusy(false)
@@ -111,7 +110,7 @@ function SuspendTicketDialogContent({
         <DialogFooter variant="calm">
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             onClick={handleClose}
             disabled={busy}
           >
@@ -121,7 +120,7 @@ function SuspendTicketDialogContent({
             type="submit"
             form="eo-suspend-ticket-form"
             disabled={busy}
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-xs font-bold text-white transition hover:bg-[#a43249] disabled:opacity-50"
+            className={eoUi.btnDanger}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Ban className="size-4" />}
             {busy ? 'Đang đình chỉ…' : 'Xác nhận đình chỉ thi'}
@@ -130,16 +129,16 @@ function SuspendTicketDialogContent({
       }
     >
       <form id="eo-suspend-ticket-form" onSubmit={handleSubmit} className="space-y-4">
-        <div className="rounded-xl border border-[#f3c2c8] bg-[#fff7f8] p-3.5 text-xs text-[#6f3340]">
+        <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs text-rose-800">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-sm text-[#0F2854]">
+            <strong className="text-sm font-semibold text-[#0F2854]">
               Ghế #{String(target.seatNumber).padStart(2, '0')} · {target.studentCode}
               {target.fullName ? ` — ${target.fullName}` : ''}
             </strong>
-            <span className={ds.dangerChip}>Vi phạm: {target.violationCount ?? 0}</span>
+            <span className={eoUi.pillDanger}>Vi phạm: {target.violationCount ?? 0}</span>
           </div>
-          <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-[#7b2335]">
-            <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-[#9f1239]" aria-hidden="true" />
+          <p className="mt-2 flex items-start gap-1.5 text-[11px] font-medium text-rose-800">
+            <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-rose-700" aria-hidden="true" />
             Vé thi sẽ chuyển sang trạng thái đình chỉ, thí sinh không thể tiếp tục làm bài và hệ
             thống sẽ lưu biên bản sự việc.
           </p>
@@ -148,19 +147,19 @@ function SuspendTicketDialogContent({
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             {error}
           </div>
         ) : null}
 
-        <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]" htmlFor="suspend-ticket-reason">
+        <label className="grid gap-1.5 text-xs font-semibold text-[#334155]" htmlFor="suspend-ticket-reason">
           <span className="flex items-center justify-between gap-2">
             <span>Lý do đình chỉ thi *</span>
             <span
               className={cn(
                 'font-mono text-[11px]',
-                trimmedLength > 0 && isLengthInvalid ? 'text-[#a43d4b]' : 'text-[#1E3A5F]',
+                trimmedLength > 0 && isLengthInvalid ? 'text-rose-700' : 'text-[#64748B]',
               )}
             >
               {trimmedLength}/{MAX_SUSPEND_REASON_LENGTH}
@@ -171,9 +170,9 @@ function SuspendTicketDialogContent({
             rows={4}
             maxLength={550}
             className={cn(
-              ds.field,
+              eoUi.textareaField,
               'min-h-24 py-2',
-              error && 'border-[#d66474] focus:border-[#a43d4b]',
+              error && 'border-rose-400 focus:border-rose-600',
             )}
             placeholder="Ví dụ: Thí sinh cố tình rời màn hình thi nhiều lần và sử dụng tài liệu trái phép theo biên bản của Giám thị."
             value={reason}

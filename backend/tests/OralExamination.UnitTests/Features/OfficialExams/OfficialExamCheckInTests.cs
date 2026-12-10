@@ -8,6 +8,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTick
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.OpenExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
 using OralExamination.Application.Features.OfficialExams.Queries.GetMyWorkstationTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -219,7 +220,7 @@ public class OfficialExamCheckInTests
     }
 
     [Fact]
-    public async Task CheckIn_MatchingIp_SetsInProgress()
+    public async Task CheckIn_MatchingIp_BindsDeviceAndWaitsForProctorAttendance()
     {
         await using var context = CreateDbContext();
         var student = await SeedUser(context, UserRole.Student);
@@ -230,9 +231,9 @@ public class OfficialExamCheckInTests
             .Handle(new CheckInExamTicketCommand(student.Id, ticket.Id, "::ffff:192.168.1.101", InsideShift, deviceId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.Status.Should().Be(ExamTicketStatus.InProgress);
+        result.Value.Status.Should().Be(ExamTicketStatus.Scheduled);
         result.Value.DeviceId.Should().Be(deviceId);
-        (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.InProgress);
+        (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.Scheduled);
     }
 
     [Fact]
@@ -252,7 +253,7 @@ public class OfficialExamCheckInTests
         checkIn.IsSuccess.Should().BeTrue("BYOD mode treats IP as audit-only and locks on DeviceId");
         checkIn.Value.IpAddress.Should().Be("10.0.0.8");
         checkIn.Value.DeviceId.Should().Be(deviceA);
-        (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.InProgress);
+        (await context.StudentExamTickets.SingleAsync()).Status.Should().Be(ExamTicketStatus.Scheduled);
 
         var differentDevice = await handler.Handle(
             new CheckInExamTicketCommand(student.Id, ticket.Id, "10.0.0.8", InsideShift, deviceB),
@@ -260,6 +261,44 @@ public class OfficialExamCheckInTests
 
         differentDevice.IsSuccess.Should().BeFalse();
         differentDevice.Error.Should().Be(OfficialExamErrors.DeviceMismatch);
+    }
+
+    [Fact]
+    public async Task StartExam_RequiresProctorAttendance_AndStartsClockOnlyAfterAttendance()
+    {
+        await using var context = CreateDbContext();
+        var student = await SeedUser(context, UserRole.Student);
+        var ticket = await SeedTicket(context, student.Id, "192.168.1.101");
+        var shift = await context.RealExamSessionShifts.SingleAsync();
+        shift.Status = ExamShiftWindow.InProgress;
+        shift.IsExamPublished = true;
+        await context.SaveChangesAsync();
+
+        const string deviceId = "KIOSK-START-GATE-0001";
+        var checkIn = await new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator())
+            .Handle(new CheckInExamTicketCommand(student.Id, ticket.Id, "192.168.1.101", InsideShift, deviceId), default);
+
+        checkIn.IsSuccess.Should().BeTrue();
+        checkIn.Value.Status.Should().Be(ExamTicketStatus.Scheduled);
+        ticket.ExamStartedAt.Should().BeNull();
+
+        var startHandler = new StartExamTicketCommandHandler(context);
+        var beforeAttendance = await startHandler.Handle(new StartExamTicketCommand(
+            student.Id, ticket.Id, InsideShift, deviceId, checkIn.Value.ActiveSessionToken), default);
+        beforeAttendance.IsSuccess.Should().BeFalse();
+        beforeAttendance.Error.Should().Contain("PROCTOR_ATTENDANCE_REQUIRED");
+        ticket.ExamStartedAt.Should().BeNull();
+
+        ticket.Status = ExamTicketStatus.InProgress;
+        ticket.CheckedInAt = InsideShift;
+        await context.SaveChangesAsync();
+
+        var afterAttendance = await startHandler.Handle(new StartExamTicketCommand(
+            student.Id, ticket.Id, InsideShift.AddMinutes(1), deviceId, checkIn.Value.ActiveSessionToken), default);
+
+        afterAttendance.IsSuccess.Should().BeTrue();
+        afterAttendance.Value.ExamStartedAt.Should().Be(InsideShift.AddMinutes(1));
+        (await context.StudentExamTickets.SingleAsync()).ExamStartedAt.Should().Be(InsideShift.AddMinutes(1));
     }
 
     [Fact]
@@ -362,6 +401,8 @@ public class OfficialExamCheckInTests
         result.Value.SeatNumber.Should().Be(1);
         result.Value.RoomLab.Should().Be("Lab 7.1");
         result.Value.SessionTitle.Should().Be("Kỳ thi mẫu");
+        result.Value.CourseCode.Should().Be("PRN231");
+        result.Value.CourseName.Should().Be("Building Cross-Platform Back-End Applications with .NET");
     }
 
     [Fact]
@@ -487,6 +528,7 @@ public class OfficialExamCheckInTests
             StartTime = new DateTime(2026, 10, 20, 7, 0, 0, DateTimeKind.Utc),
             EndTime = new DateTime(2026, 10, 20, 9, 0, 0, DateTimeKind.Utc),
             ProctorUserId = proctorId,
+            CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled,
             Status = "scheduled"
         };
         context.RealExamSessionShifts.Add(shift);

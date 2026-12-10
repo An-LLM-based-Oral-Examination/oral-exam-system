@@ -1026,8 +1026,9 @@ public sealed class M3OfficialExamReadinessRegressionTests
             res.Value.Severity.Should().Be(AntiCheatSeverity.High);
         }
 
-        // Kiosk AntiCheatEventType.All remains strict (12 events)
-        AntiCheatEventType.All.Should().HaveCount(12);
+        // Kiosk AntiCheatEventType.All remains strict (13 events including v2.2 CAMERA_UNAVAILABLE_AT_CHECKIN)
+        AntiCheatEventType.All.Should().HaveCount(13);
+        AntiCheatEventType.All.Should().Contain(AntiCheatEventType.CameraUnavailableAtCheckIn);
         AntiCheatEventType.All.Should().NotContain(AntiCheatEventType.ProctorReportedViolation);
     }
 
