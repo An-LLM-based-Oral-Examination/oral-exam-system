@@ -25,6 +25,7 @@ import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDeta
 import { cn } from '@/lib/utils'
 import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
+import { adminUi } from '@/pages/admin/components/adminUi'
 import { analyticsService } from '@/services/analytics.service'
 import type {
   AiCalibrationResponse,
@@ -152,6 +153,7 @@ export function AiCalibrationDashboardPage() {
   const { user } = useAuth()
   const role = user ? canonicalRole(user.role) : null
   const isDepartmentHead = role === 'DepartmentHead'
+  const isAdmin = role === 'Admin'
 
   const [semesterId, setSemesterId] = useState('')
   const [courseId, setCourseId] = useState('')
@@ -317,7 +319,11 @@ export function AiCalibrationDashboardPage() {
       {/* Thanh bộ lọc và thao tác */}
       <section
         aria-label="Bộ lọc hiệu chuẩn điểm AI"
-        className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_1px_0_#fff_inset,0_4px_12px_rgba(15,40,84,0.08)]"
+        className={
+          isAdmin
+            ? adminUi.cardPadded
+            : 'rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_1px_0_#fff_inset,0_4px_12px_rgba(15,40,84,0.08)]'
+        }
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -335,7 +341,7 @@ export function AiCalibrationDashboardPage() {
                   abortInFlightExport()
                   setSemesterId(event.target.value)
                 }}
-                className={ds.field}
+                className={isAdmin ? adminUi.select : ds.field}
                 disabled={loading && !data}
               >
                 <option value="">Tất cả học kỳ</option>
@@ -361,7 +367,7 @@ export function AiCalibrationDashboardPage() {
                   abortInFlightExport()
                   setCourseId(event.target.value)
                 }}
-                className={ds.field}
+                className={isAdmin ? adminUi.select : ds.field}
                 disabled={loading && !data}
               >
                 <option value="">Tất cả môn học</option>
@@ -387,7 +393,7 @@ export function AiCalibrationDashboardPage() {
                   abortInFlightExport()
                   setSelectedScope(event.target.value as CalibrationScope)
                 }}
-                className={ds.field}
+                className={isAdmin ? adminUi.select : ds.field}
                 disabled={loading && !data}
               >
                 <option value="all">Tất cả</option>
@@ -402,7 +408,7 @@ export function AiCalibrationDashboardPage() {
               type="button"
               onClick={handleRefresh}
               disabled={loading}
-              className={ds.outlineButton}
+              className={isAdmin ? adminUi.btnSecondary : ds.outlineButton}
             >
               <RefreshCw
                 className={cn('size-4', loading && 'animate-spin motion-reduce:animate-none')}
@@ -415,7 +421,7 @@ export function AiCalibrationDashboardPage() {
               type="button"
               onClick={() => void handleExportGoldenSet()}
               disabled={loading || exporting || totalSamples === 0}
-              className={ds.primaryButton}
+              className={isAdmin ? adminUi.btnPrimary : ds.primaryButton}
             >
               <Download className="size-4" aria-hidden="true" />
               {exporting ? 'Đang xuất JSON…' : 'Xuất Golden Set (JSON)'}
@@ -485,7 +491,7 @@ export function AiCalibrationDashboardPage() {
             className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5"
           >
             {/* 1. QWK */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Hệ số đồng thuận QWK
@@ -521,7 +527,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 2. MAE */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Sai số trung bình (MAE)
@@ -542,7 +548,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 3. Mean Bias */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Độ lệch hệ thống
@@ -560,7 +566,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 4. Agreement ±0.5 / ±1.0 */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Đồng thuận ±0,5đ / ±1,0đ
@@ -579,7 +585,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 5. Override Rate & Suspicious Rate */}
-            <article className="flex flex-col justify-between rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]">
+            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Tỷ lệ sửa điểm

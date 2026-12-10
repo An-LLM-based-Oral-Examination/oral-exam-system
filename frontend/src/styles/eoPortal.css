@@ -1,0 +1,458 @@
+@keyframes eo-view-enter-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes eo-step-enter-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 9px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes eo-panel-swap-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes eo-card-enter-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.984);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes eo-header-title-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(-8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes eo-pill-pop-kf {
+  from {
+    transform: scale(0.96);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes eo-live-pulse-kf {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes eo-bar-grow-kf {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes eo-shimmer-kf {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes eo-row-reveal-kf {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Examination Officer & Appeals scoped styles — kept out of global index.css */
+@layer components {
+  .eo-canvas {
+    background-color: #e3edf8;
+    background-image:
+      radial-gradient(640px circle at 92% 0%, rgba(56, 152, 236, 0.16), transparent 62%),
+      radial-gradient(520px circle at 6% 96%, rgba(28, 77, 141, 0.09), transparent 60%),
+      radial-gradient(rgba(28, 77, 141, 0.085) 1px, transparent 1px);
+    background-size:
+      100% 100%,
+      100% 100%,
+      24px 24px;
+  }
+
+  .eo-header-strip {
+    background-image:
+      radial-gradient(300px circle at 96% 0%, rgba(37, 99, 235, 0.15), transparent 66%),
+      linear-gradient(rgba(28, 77, 141, 0.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(28, 77, 141, 0.055) 1px, transparent 1px),
+      linear-gradient(105deg, #d2e6fa 0%, #e5f2fd 50%, #f5faff 100%);
+    background-size:
+      100% 100%,
+      24px 24px,
+      24px 24px,
+      100% 100%;
+  }
+
+  select.eo-styled-select:not([multiple]) {
+    height: 2.5rem;
+    min-height: 2.5rem;
+    line-height: 1.25rem;
+    padding-block: 0;
+    padding-right: 2.25rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%231C4D8D' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem 1rem;
+  }
+
+  @supports (appearance: base-select) {
+    select.eo-styled-select:not([multiple]),
+    select.eo-styled-select:not([multiple])::picker(select) {
+      appearance: base-select;
+    }
+
+    select.eo-styled-select:not([multiple]) {
+      display: flex;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      align-items: center;
+      gap: 0.5rem;
+      background-image: none;
+      padding-right: 0.75rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    select.eo-styled-select:not([multiple])::picker-icon {
+      content: '';
+      display: inline-block;
+      width: 1rem;
+      height: 1rem;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%231C4D8D' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: center;
+      background-size: 1rem 1rem;
+      margin-inline-start: auto;
+      flex-shrink: 0;
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    select.eo-styled-select:not([multiple]):open::picker-icon {
+      transform: rotate(180deg);
+    }
+
+    select.eo-styled-select:not([multiple])::picker(select) {
+      border: 1.5px solid #6997c6;
+      border-radius: 0.875rem;
+      background: #ffffff;
+      padding: 0.375rem;
+      margin-block: 0.375rem;
+      box-shadow:
+        0 18px 38px -10px rgba(15, 40, 84, 0.22),
+        0 4px 12px -4px rgba(28, 77, 141, 0.12);
+      min-width: anchor-size(width);
+      max-height: 17rem;
+      max-width: min(92vw, 34rem);
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: #9abce0 transparent;
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+      transition:
+        opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+        overlay 160ms allow-discrete,
+        display 160ms allow-discrete;
+    }
+
+    select.eo-styled-select:not([multiple]):open::picker(select) {
+      opacity: 1;
+      transform: none;
+    }
+
+    @starting-style {
+      select.eo-styled-select:not([multiple]):open::picker(select) {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.985);
+      }
+    }
+
+    select.eo-styled-select:not([multiple]) option {
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.5rem;
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      font-weight: 500;
+      color: #0f2854;
+      gap: 0.5rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+      transition:
+        background-color 140ms ease,
+        color 140ms ease;
+    }
+
+    select.eo-styled-select:not([multiple]) option:hover,
+    select.eo-styled-select:not([multiple]) option:focus-visible {
+      background: #eaf4fc;
+      color: #1c4d8d;
+    }
+
+    select.eo-styled-select:not([multiple]) option:checked {
+      background: #ddf0fb;
+      color: #1c4d8d;
+      font-weight: 600;
+    }
+
+    select.eo-styled-select:not([multiple]) option:disabled {
+      color: #7c96b2;
+      cursor: not-allowed;
+    }
+
+    select.eo-styled-select:not([multiple]) option::checkmark {
+      color: #1c4d8d;
+      order: 1;
+      margin-inline-start: auto;
+    }
+
+    select.eo-styled-select:not([multiple]) optgroup {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #416084;
+      padding: 0.375rem 0.5rem 0.25rem;
+    }
+  }
+
+  .eo-view-enter {
+    animation: eo-view-enter-kf 280ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .eo-step-enter {
+    animation: eo-step-enter-kf 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .eo-panel-swap {
+    animation: eo-panel-swap-kf 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .eo-header-title-enter {
+    animation: eo-header-title-kf 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .eo-nav-pill-active {
+    animation: eo-pill-pop-kf 220ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  }
+
+  .eo-stagger > * {
+    animation: eo-card-enter-kf 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .eo-stagger > :nth-child(1) {
+    animation-delay: 0ms;
+  }
+
+  .eo-stagger > :nth-child(2) {
+    animation-delay: 40ms;
+  }
+
+  .eo-stagger > :nth-child(3) {
+    animation-delay: 80ms;
+  }
+
+  .eo-stagger > :nth-child(4) {
+    animation-delay: 120ms;
+  }
+
+  .eo-stagger > :nth-child(5) {
+    animation-delay: 160ms;
+  }
+
+  .eo-stagger > :nth-child(6) {
+    animation-delay: 200ms;
+  }
+
+  .eo-stagger > :nth-child(7) {
+    animation-delay: 235ms;
+  }
+
+  .eo-stagger > :nth-child(8) {
+    animation-delay: 265ms;
+  }
+
+  .eo-stagger > :nth-child(n + 9) {
+    animation-delay: 285ms;
+  }
+
+  .eo-icon-spring {
+    transition:
+      transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 220ms ease;
+  }
+
+  .group:hover .eo-icon-spring {
+    transform: translate3d(0, -1px, 0) scale(1.08) rotate(-3deg);
+  }
+
+  .eo-live-ring {
+    position: relative;
+    display: inline-block;
+  }
+
+  .eo-live-ring::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: currentColor;
+    pointer-events: none;
+    animation: eo-live-pulse-kf 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  .eo-bar-grow {
+    transform-origin: left center;
+    animation: eo-bar-grow-kf 480ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards;
+  }
+
+  .eo-spotlight {
+    position: relative;
+  }
+
+  .eo-spotlight::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      300px circle at var(--eo-mx, -999px) var(--eo-my, -999px),
+      rgba(36, 99, 201, 0.11),
+      transparent 72%
+    );
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .eo-spotlight:hover::after {
+    opacity: 1;
+  }
+
+  .eo-btn-sheen {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .eo-btn-sheen::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      110deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.25) 48%,
+      transparent 76%
+    );
+    transform: translate3d(-130%, 0, 0);
+    transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .eo-btn-sheen:not(:disabled):not([aria-disabled='true']):hover::after {
+    transform: translate3d(130%, 0, 0);
+  }
+
+  .eo-shimmer {
+    background: linear-gradient(90deg, #e1edf9 25%, #f3f9ff 50%, #e1edf9 75%);
+    background-size: 200% 100%;
+    animation: eo-shimmer-kf 1.45s ease-in-out infinite;
+  }
+
+  .eo-row-reveal {
+    animation: eo-row-reveal-kf 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .eo-view-enter,
+    .eo-step-enter,
+    .eo-panel-swap,
+    .eo-header-title-enter,
+    .eo-nav-pill-active,
+    .eo-stagger > *,
+    .eo-bar-grow,
+    .eo-shimmer,
+    .eo-row-reveal {
+      animation: none !important;
+    }
+
+    .eo-live-ring::after {
+      animation: none !important;
+      display: none !important;
+    }
+
+    .eo-icon-spring {
+      transition: none !important;
+    }
+
+    .group:hover .eo-icon-spring {
+      transform: none !important;
+    }
+
+    .eo-spotlight::after,
+    .eo-btn-sheen::after {
+      display: none !important;
+      transition: none !important;
+    }
+
+    select.eo-styled-select:not([multiple])::picker-icon,
+    select.eo-styled-select:not([multiple])::picker(select) {
+      transition: none !important;
+      transform: none !important;
+    }
+  }
+}

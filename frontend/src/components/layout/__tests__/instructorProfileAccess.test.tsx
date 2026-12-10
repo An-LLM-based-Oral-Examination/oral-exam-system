@@ -29,6 +29,17 @@ vi.mock('@/layouts/ExaminationOfficerLayout', async () => {
   }
 })
 
+vi.mock('@/layouts/AdminLayout', async () => {
+  const { Outlet } = await import('react-router-dom')
+  return {
+    AdminLayout: () => (
+      <div data-testid="admin-layout">
+        <Outlet />
+      </div>
+    ),
+  }
+})
+
 function createAuthForRole(role: User['role'], loginMethod: User['loginMethod'] = 'password'): AuthContextType {
   const user: User = {
     id: `user-${String(role).toLowerCase()}`,
@@ -92,7 +103,7 @@ describe('All-roles profile & password access', () => {
     ['DepartmentHead', 'app-layout'],
     ['ExaminationOfficer', 'eo-layout'],
     ['Proctor', 'app-layout'],
-    ['Admin', 'app-layout'],
+    ['Admin', 'admin-layout'],
   ] as const)(
     'allows %s to access /profile in %s without student-only sections',
     (role, expectedLayoutTestId) => {

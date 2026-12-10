@@ -30,6 +30,7 @@ import { AdminCourseClosModal } from '@/pages/admin/AdminCourseClosModal'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import {
   adminService,
   type AcademicProgramItem,
@@ -681,8 +682,8 @@ export function AdminCoursesPage() {
       <section className={adminUi.card}>
         <div className={adminUi.sectionBar}>
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]">
-              <GraduationCap className="size-4" strokeWidth={1.85} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]">
+              <GraduationCap className="size-4" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <h2 className={adminUi.sectionTitle}>Chương trình đào tạo</h2>
             <span className={adminUi.sectionCount}>{programs.length}</span>
@@ -693,7 +694,7 @@ export function AdminCoursesPage() {
           </button>
         </div>
 
-        <div className="space-y-4 p-4 sm:p-5">
+        <div className={cn(adminUi.cardWell, 'space-y-4')}>
           <AdminStateBanner
             problem={programsProblem}
             onRetry={programsProblem ? () => void loadData() : undefined}
@@ -722,15 +723,19 @@ export function AdminCoursesPage() {
               />
             )
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="eo-stagger grid gap-3 md:grid-cols-2">
               {programs.map((program) => (
                 <article
                   key={program.id}
+                  {...eoSpotlightHandlers}
                   onClick={(event) => {
                     if (shouldIgnoreRowClick(event)) return
                     handleOpenEditProgram(program)
                   }}
-                  className="flex cursor-pointer flex-col justify-between gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 transition-colors duration-150 hover:border-[#4988C4] hover:bg-[#eef6fd] sm:flex-row sm:items-center"
+                  className={cn(
+                    adminUi.subCardInteractive,
+                    'group flex cursor-pointer flex-col justify-between gap-3 sm:flex-row sm:items-center',
+                  )}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -793,8 +798,8 @@ export function AdminCoursesPage() {
       <section className={adminUi.card}>
         <div className={adminUi.sectionBar}>
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-[#9EB7D2] bg-white text-[#1C4D8D]">
-              <BookOpen className="size-4" strokeWidth={1.85} aria-hidden="true" />
+            <span className="flex size-8 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#0284C7_100%)] text-white shadow-[0_5px_12px_-3px_rgba(2,132,199,0.42)]">
+              <BookOpen className="size-4" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <h2 className={adminUi.sectionTitle}>Danh sách môn học</h2>
             <span className={adminUi.sectionCount}>{filteredCourses.length}</span>
@@ -830,6 +835,8 @@ export function AdminCoursesPage() {
             options={semesterFilterOptions}
             onChange={(value) => setParams({ semester: value })}
             className="w-full sm:w-52"
+            menuMinWidth={240}
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -839,6 +846,7 @@ export function AdminCoursesPage() {
             options={STATUS_FILTER_OPTIONS}
             onChange={(value) => setParams({ status: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -900,7 +908,10 @@ export function AdminCoursesPage() {
             </div>
           )
         ) : (
-          <>
+          <div
+            key={`${programFilter}-${semesterFilter}-${statusFilter}`}
+            className="eo-panel-swap"
+          >
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={adminUi.table}>
@@ -1027,7 +1038,7 @@ export function AdminCoursesPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {filteredCourses.map((c) => {
                 const program = c.academicProgramId
                   ? programMap.get(c.academicProgramId)
@@ -1135,7 +1146,7 @@ export function AdminCoursesPage() {
                 )
               })}
             </div>
-          </>
+          </div>
         )}
       </section>
 
@@ -1261,9 +1272,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(courseFieldErrors.departmentHeadUserId)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   courseFieldErrors.departmentHeadUserId && fieldInvalidClass,
                 )}
               >
@@ -1302,9 +1312,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(courseFieldErrors.academicProgramId)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   courseFieldErrors.academicProgramId && fieldInvalidClass,
                 )}
               >
@@ -1339,9 +1348,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(courseFieldErrors.semesterId)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   courseFieldErrors.semesterId && fieldInvalidClass,
                 )}
               >
@@ -1496,9 +1504,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(assignHeadError)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   assignHeadError && fieldInvalidClass,
                 )}
               >
@@ -1570,9 +1577,8 @@ export function AdminCoursesPage() {
                 }}
                 aria-invalid={Boolean(assignProgramError)}
                 className={cn(
-                  ds.field,
-                  adminUi.input,
-                  'mt-1.5 font-medium',
+                  adminUi.select,
+                  'mt-1.5',
                   assignProgramError && fieldInvalidClass,
                 )}
               >
@@ -1686,9 +1692,8 @@ export function AdminCoursesPage() {
               }}
               aria-invalid={Boolean(programFieldErrors.departmentHeadUserId)}
               className={cn(
-                ds.field,
-                adminUi.input,
-                'mt-1.5 font-medium',
+                adminUi.select,
+                'mt-1.5',
                 programFieldErrors.departmentHeadUserId && fieldInvalidClass,
               )}
             >

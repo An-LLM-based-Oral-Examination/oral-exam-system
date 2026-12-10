@@ -28,3 +28,9 @@
   npx vitest run
   npm run build
   ```
+
+## 4. Quy Ước Cô Lập Cổng Khảo Thí / Admin & Chuẩn UI/Motion
+- **Cô lập tuyệt đối 4 vai trò còn lại:** Mọi tùy biến giao diện của Cổng Khảo thí và Admin đóng gói riêng tại `src/styles/eoPortal.css`, `src/components/examination-officer/{eoUi,eoMotion,useGlidingPill,PortalCommandPalette,PortalVipPrimitives,usePortalSidebarBadges}.*`, `src/pages/admin/components/adminUi.ts`, `src/layouts/{ExaminationOfficerLayout,AdminLayout}.tsx`. **KHÔNG** chỉnh sửa `AppLayout.tsx`, `Sidebar.tsx`, `Navbar.tsx`, `PortalChrome.tsx`, `index.css`, `FilterDropMenu.tsx` hay nhánh `variant="tabs"` của `StatusTabs.tsx` khi làm UI riêng cho Khảo thí/Admin.
+- **Độ rõ ranh giới & mật độ Tổng quan:** Duy trì khung viền `1.5px` phân tách rõ giữa Canvas (`#E3EDF8`) ↔ Card trắng (`#FFFFFF`) ↔ Khay nền (`#DFECF9`) ↔ Thẻ con/Modal; mọi danh sách trên màn Tổng quan mặc định giới hạn **3 mục** kèm nút `Xem thêm / Thu gọn` và link `Xem tất cả`; mục `Hồ sơ & Đổi mật khẩu` (`/profile`) hiển thị trực tiếp trên Sidebar (điều phối layout qua `ProfileRouteLayout.tsx`).
+- **Kỷ luật Dropdown (`<select>` & `FilterDropMenu`):** Không ghép `ds.field` chung với `eoUi.selectField` / `adminUi.select` trên thẻ `<select>`; luôn truyền `wrapOptions` khi dùng `FilterDropMenu` với nhãn môn học/học kỳ dài.
+- **Chuyển động GPU & An toàn kiểm thử:** Hiệu ứng trượt mục liền kề dùng `useGlidingPill` (thuần GPU FLIP `transform`/`opacity` + `data-gliding-ready`, cấm `setState` đồng bộ trong `useLayoutEffect`, tôn trọng `prefers-reduced-motion`). Các hook `useAnimatedNumber` và `usePortalSidebarBadges` bắt buộc short-circuit khi `import.meta.env.MODE === 'test'`; thành phần trang trí (`RoleAvatar`) gắn `aria-hidden="true"`, skeleton gắn `role="status"` + `sr-only`.

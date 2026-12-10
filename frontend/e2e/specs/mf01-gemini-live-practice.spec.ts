@@ -3,7 +3,7 @@ import { isLiveApiMode } from '../fixtures/env'
 import { E2E_IDS, makeCourse, makeSemester, makeUser, makeUuid } from '../helpers/mock-data'
 
 test.describe('Phase 3 — MF-01 Gemini 3.8 Live Real-Time Oral Interview', () => {
-  test('Student navigates from /practice 3rd card to /practice/live, runs real AudioWorklet Pre-Flight, interviews over mocked WS, and views Rubric Scorecard', async ({
+  test('Student navigates from sidebar "Phỏng vấn trực tiếp" to /practice/live, runs real AudioWorklet Pre-Flight, interviews over mocked WS, and views Rubric Scorecard', async ({
     page,
     authSession,
     apiMocks,
@@ -136,17 +136,18 @@ test.describe('Phase 3 — MF-01 Gemini 3.8 Live Real-Time Oral Interview', () =
       })
     }
 
-    // 1. Open /practice, select 3rd Live Voice card, and navigate to /practice/live
+    // 1. Open /practice, verify Live card is separated, and navigate via dedicated sidebar link to /practice/live
     await page.goto('/practice', { waitUntil: 'domcontentloaded' })
-    const liveCard = page.getByText('Phỏng vấn trực tiếp').first()
-    await expect(liveCard).toBeVisible()
-    await liveCard.click()
+    await expect(page.getByRole('radio', { name: /Phỏng vấn trực tiếp/i })).toHaveCount(0)
+    const liveSidebarLink = page.getByRole('link', { name: 'Phỏng vấn trực tiếp' })
+    await expect(liveSidebarLink).toBeVisible()
+    await liveSidebarLink.click()
+    await expect(page).toHaveURL(/\/practice\/live/)
 
     if (!isLiveApiMode()) {
-      await expect(page.getByText(/Còn 3\/3 lượt hôm nay/i)).toBeVisible()
+      await expect(page.getByText('Lượt còn lại hôm nay (môn này)')).toBeVisible()
+      await expect(page.getByText('3/3', { exact: true })).toBeVisible()
     }
-    await page.getByRole('button', { name: /Vào phòng phỏng vấn trực tiếp/i }).click()
-    await expect(page).toHaveURL(/\/practice\/live/)
 
     // 2. Run real AudioWorklet + Chromium fake mic Pre-Flight
     await page.getByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }).click()

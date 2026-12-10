@@ -7,6 +7,7 @@ import { ROUTE_PATHS } from '@/routes/routePaths'
 import type { User, UserRole } from '@/types/auth.types'
 
 const eoLayoutSpy = vi.fn()
+const adminLayoutSpy = vi.fn()
 const appLayoutSpy = vi.fn()
 
 vi.mock('@/layouts/ExaminationOfficerLayout', async () => {
@@ -16,6 +17,17 @@ vi.mock('@/layouts/ExaminationOfficerLayout', async () => {
     ExaminationOfficerLayout: () => {
       eoLayoutSpy()
       return createElement('div', { 'data-testid': 'eo-layout' }, createElement(Outlet))
+    },
+  }
+})
+
+vi.mock('@/layouts/AdminLayout', async () => {
+  const { createElement } = await import('react')
+  const { Outlet } = await import('react-router-dom')
+  return {
+    AdminLayout: () => {
+      adminLayoutSpy()
+      return createElement('div', { 'data-testid': 'admin-layout' }, createElement(Outlet))
     },
   }
 })
@@ -82,6 +94,7 @@ describe('ExaminationOfficer AI Calibration Route Isolation', () => {
     expect(await screen.findByText(/403/)).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/unauthorized')
     expect(eoLayoutSpy).not.toHaveBeenCalled()
+    expect(adminLayoutSpy).not.toHaveBeenCalled()
     expect(screen.queryByTestId('eo-layout')).not.toBeInTheDocument()
     expect(screen.queryByTestId('ai-calibration-page')).not.toBeInTheDocument()
   })
@@ -102,7 +115,11 @@ describe('ExaminationOfficer AI Calibration Route Isolation', () => {
 
     expect(await screen.findByTestId('ai-calibration-page')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe(path)
-    expect(appLayoutSpy).toHaveBeenCalled()
+    if (role === 'Admin') {
+      expect(adminLayoutSpy).toHaveBeenCalled()
+    } else {
+      expect(appLayoutSpy).toHaveBeenCalled()
+    }
     expect(eoLayoutSpy).not.toHaveBeenCalled()
   })
 })

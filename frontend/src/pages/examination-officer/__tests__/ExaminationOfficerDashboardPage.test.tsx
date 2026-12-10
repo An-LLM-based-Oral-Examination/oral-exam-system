@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerDashboardPage } from '../ExaminationOfficerDashboardPage'
 import { officialExamService } from '@/services/officialExam.service'
@@ -149,6 +149,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(screen.getByText(/Chưa phân công bước 1 \(null\) · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Chưa phân công trạng thái bước 1 · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Đã giao giảng viên · Đã phân công/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Xem thêm 1 đơn/i }))
     expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ Khảo thí duyệt/)).toBeInTheDocument()
   })
 
@@ -296,10 +297,14 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(rows[1]).toHaveTextContent('Ca Chờ Công Bố')
     expect(rows[2]).toHaveTextContent('Ca Sắp Tới')
 
-    // Urgent action section shows 1-click links and caps appeals at 5
+    // Urgent action section shows 1-click links, defaults to 3 items, and expands up to cap of 5
     const urgentSection = screen.getByRole('region', { name: 'Cần xử lý ngay' })
     const publishQuickLink = urgentSection.querySelector('a[href="/examination-officer/grades/shift-unpublished"]')
     expect(publishQuickLink).not.toBeNull()
+    expect(
+      urgentSection.querySelectorAll('a[href^="/examination-officer/appeals/appeal-urgent-"]'),
+    ).toHaveLength(3)
+    fireEvent.click(within(urgentSection).getByRole('button', { name: /Xem thêm 2 đơn/i }))
     const appealQuickLinks = urgentSection.querySelectorAll('a[href^="/examination-officer/appeals/appeal-urgent-"]')
     expect(appealQuickLinks).toHaveLength(5)
   })

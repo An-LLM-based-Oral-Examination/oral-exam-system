@@ -484,7 +484,7 @@ export function AdminConfigsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {filteredConfigs.map((c) => {
                 const rule = ALL_PRACTICE_CONFIG_RULES[c.key]
                 const isBoolRule = rule?.valueType === 'boolean'
@@ -604,9 +604,8 @@ export function AdminConfigsPage() {
                   }}
                   aria-invalid={Boolean(fieldErrors.value)}
                   className={cn(
-                    ds.field,
-                    adminUi.input,
-                    'mt-1.5 font-semibold',
+                    adminUi.select,
+                    'mt-1.5',
                     fieldErrors.value && fieldInvalidClass,
                   )}
                 >

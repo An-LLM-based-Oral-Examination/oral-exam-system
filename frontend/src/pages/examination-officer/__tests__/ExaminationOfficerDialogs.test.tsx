@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1097,6 +1097,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     // 1. Mount directly at ?step=5 -> restores Tab 5 (Giám sát & Công bố) immediately (F5 behavior)
     render(
       <MemoryRouter initialEntries={['/examination-officer/exams/session-fe?step=5']}>
+        <Link to="/examination-officer/exams/session-re">Chuyển sang đợt khác</Link>
         <Routes>
           <Route
             path="/examination-officer/exams/:sessionId"
@@ -1112,13 +1113,16 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(
       screen.getByRole('tab', { name: /Giám sát & Công bố/i }),
     ).toHaveAttribute('aria-selected', 'true')
+    // Không hiển thị nút mở đợt thi lại ngay bên trong chi tiết đợt thi khác
+    expect(screen.queryByRole('button', { name: /Mở Thi lại/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Mở Thi lần 1/i })).not.toBeInTheDocument()
 
-    // Open a dialog on session-fe, then switch via Thi lại link to session-re
+    // Open a dialog on session-fe, then navigate to session-re
     fireEvent.click(screen.getByRole('button', { name: 'Đổi trạng thái' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
-    // Click sibling attempt switcher link "Thi lại" (navigates to /examination-officer/exams/session-re without ?step=)
-    fireEvent.click(screen.getByRole('link', { name: 'Thi lại' }))
+    // Navigate to /examination-officer/exams/session-re without ?step=
+    fireEvent.click(screen.getByRole('link', { name: 'Chuyển sang đợt khác' }))
 
     // Dialog closes, step resets to Tab 1 (DSSV dự thi), and old FE shift disappears
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())

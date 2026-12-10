@@ -1,5 +1,6 @@
-import type { KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent } from 'react'
 import { cn } from '@/lib/utils'
+import { useGlidingPill } from '@/components/examination-officer/useGlidingPill'
 
 interface StatusOption<T extends string> {
   value: T
@@ -7,6 +8,109 @@ interface StatusOption<T extends string> {
   count?: number
   dotClass?: string
   countIdleClass?: string
+}
+
+function PillStatusTabs<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  onMove,
+  className,
+}: {
+  label: string
+  value: T
+  options: readonly StatusOption<T>[]
+  onChange: (value: T) => void
+  onMove: (event: KeyboardEvent<HTMLButtonElement>, index: number) => void
+  className?: string
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const activeKey = `${value}|${options.map((o) => `${o.value}:${o.count ?? ''}`).join(',')}`
+  const {
+    activePillRef,
+    hoverPillRef,
+    handleItemPointerEnter,
+    handleContainerPointerLeave,
+  } = useGlidingPill({
+    containerRef,
+    activeKey,
+    activeSelector: 'button[role="tab"][aria-selected="true"]',
+    activeDurationMs: 260,
+    hoverDurationMs: 180,
+  })
+
+  return (
+    <div
+      ref={containerRef}
+      role="tablist"
+      aria-label={label}
+      onPointerLeave={handleContainerPointerLeave}
+      className={cn(
+        'group/glide relative inline-flex min-w-0 flex-wrap items-center gap-1 rounded-xl border-[1.5px] border-[#6D9CC9] bg-[#DFEEFC] p-1',
+        className,
+      )}
+    >
+      <span
+        ref={hoverPillRef}
+        aria-hidden="true"
+        style={{ opacity: 0, transformOrigin: '0 0' }}
+        className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-white/95 shadow-[0_2px_6px_rgba(15,40,84,0.09)] transition-opacity duration-150 ease-out will-change-transform motion-reduce:transition-none"
+      />
+      <span
+        ref={activePillRef}
+        aria-hidden="true"
+        style={{ opacity: 0, transformOrigin: '0 0' }}
+        className="pointer-events-none absolute top-0 left-0 z-[1] rounded-lg bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] shadow-[0_3px_10px_-2px_rgba(28,77,141,0.42)] transition-opacity duration-150 ease-out will-change-transform motion-reduce:transition-none"
+      />
+      {options.map((option, index) => {
+        const active = option.value === value
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={
+              active || (index === 0 && !options.some((item) => item.value === value)) ? 0 : -1
+            }
+            onClick={() => onChange(option.value)}
+            onKeyDown={(event) => onMove(event, index)}
+            onPointerEnter={handleItemPointerEnter}
+            className={cn(
+              'relative z-10 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-[color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+              active
+                ? 'eo-nav-pill-active bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] font-semibold text-white shadow-[0_2px_8px_-2px_rgba(28,77,141,0.34)] group-data-[gliding-ready=true]/glide:bg-transparent group-data-[gliding-ready=true]/glide:bg-none group-data-[gliding-ready=true]/glide:shadow-none'
+                : 'text-[#28476E] hover:bg-white/90 hover:text-[#0F2854] group-data-[gliding-ready=true]/glide:hover:bg-transparent',
+            )}
+          >
+            {option.dotClass && (
+              <span
+                className={cn(
+                  'size-1.5 rounded-full transition-colors duration-200',
+                  active ? 'bg-white/90' : option.dotClass,
+                )}
+                aria-hidden="true"
+              />
+            )}
+            {option.label}
+            {option.count !== undefined && (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums transition-colors duration-200',
+                  active
+                    ? 'bg-white/20 text-white'
+                    : (option.countIdleClass ?? 'border border-[#A5C6E4] bg-white text-[#154580]'),
+                )}
+              >
+                {option.count}
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
 }
 
 export function StatusTabs<T extends string>({
@@ -26,6 +130,7 @@ export function StatusTabs<T extends string>({
 }) {
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const length = options.length
+    if (length === 0) return
     let next: number
     switch (event.key) {
       case 'ArrowRight':
@@ -51,60 +156,14 @@ export function StatusTabs<T extends string>({
 
   if (variant === 'pills') {
     return (
-      <div
-        role="tablist"
-        aria-label={label}
-        className={cn(
-          'inline-flex min-w-0 flex-wrap items-center gap-1 rounded-2xl border border-[#4988C4]/25 bg-[#E9F2FA] p-1',
-          className,
-        )}
-      >
-        {options.map((option, index) => {
-          const active = option.value === value
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              tabIndex={
-                active || (index === 0 && !options.some((item) => item.value === value)) ? 0 : -1
-              }
-              onClick={() => onChange(option.value)}
-              onKeyDown={(event) => move(event, index)}
-              className={cn(
-                'relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13px] font-medium whitespace-nowrap transition duration-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
-                active
-                  ? 'bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_2px_8px_rgba(28,77,141,0.28)]'
-                  : 'text-[#223E66] hover:bg-white/65 hover:text-[#0F2854]',
-              )}
-            >
-              {option.dotClass && (
-                <span
-                  className={cn(
-                    'size-1.5 rounded-full',
-                    active ? 'bg-white/90' : option.dotClass,
-                  )}
-                  aria-hidden="true"
-                />
-              )}
-              {option.label}
-              {option.count !== undefined && (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
-                    active
-                      ? 'bg-white/18 text-white'
-                      : (option.countIdleClass ?? 'bg-white/80 text-[#1C4D8D]'),
-                  )}
-                >
-                  {option.count}
-                </span>
-              )}
-            </button>
-          )
-        })}
-      </div>
+      <PillStatusTabs
+        label={label}
+        value={value}
+        options={options}
+        onChange={onChange}
+        onMove={move}
+        className={className}
+      />
     )
   }
 

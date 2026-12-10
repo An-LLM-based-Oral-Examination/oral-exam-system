@@ -227,7 +227,7 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(screen.getByText(/8 câu hỏi · khoảng 24 phút/i)).toBeInTheDocument()
   })
 
-  it('Phase 3: renders 3rd Live Voice card with daily remaining quota and disables CTA when liveEnabled is false', async () => {
+  it('keeps only the 2 standard practice modes on /practice while still showing historical live_voice sessions safely', async () => {
     vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
       minMixedPracticeQuestions: 3,
       maxMixedPracticeQuestions: 10,
@@ -236,13 +236,28 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
       sessionInactivityTimeoutMinutes: 5,
       transcriptBufferSeconds: 60,
       courseId: '11111111-1111-4111-8111-111111111111',
-      liveEnabled: false,
+      liveEnabled: true,
       liveMaxSessionsPerCoursePerDay: 3,
       liveRemainingSessionsTodayForCourse: 2,
       liveMaxDurationSeconds: 300,
       liveIdleTimeoutSeconds: 45,
       liveMaxOffTopicStrikes: 2,
     })
+    vi.mocked(practiceService.getStudentHistory).mockResolvedValue([
+      {
+        sessionId: '33333333-3333-4333-8333-333333333333',
+        courseId: '11111111-1111-4111-8111-111111111111',
+        courseCode: 'PRN231',
+        courseName: 'Building Cross-Platform Back-End Application With .NET',
+        practiceMode: 'live_voice',
+        status: 'in_progress',
+        totalQuestions: 1,
+        answeredQuestions: 1,
+        averageScore: null,
+        startedAt: '2026-12-10T02:00:00Z',
+        endedAt: null,
+      },
+    ])
 
     render(
       <MemoryRouter>
@@ -250,13 +265,10 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
       </MemoryRouter>,
     )
 
-    const liveRadio = await screen.findByRole('radio', { name: /Phỏng vấn trực tiếp/i })
-    fireEvent.click(liveRadio)
-
-    expect(
-      await screen.findByText(/Tính năng Phỏng vấn trực tiếp đang tạm tắt bởi Quản trị viên/i),
-    ).toBeInTheDocument()
-    const cta = screen.getByRole('button', { name: /Vào phòng phỏng vấn trực tiếp/i })
-    expect(cta).toBeDisabled()
+    expect(await screen.findByRole('radio', { name: /Luyện từng câu/i })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Luyện trọn gói/i })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /Phỏng vấn trực tiếp/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xem điểm/i })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Tiếp tục/i })).not.toBeInTheDocument()
   })
 })

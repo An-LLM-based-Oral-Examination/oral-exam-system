@@ -4,8 +4,8 @@ import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftStaffCandidate } from '@/services/course.service'
 import type { ExamShift } from '@/types/officialExam.types'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import {
@@ -417,7 +417,7 @@ function BatchShiftCreatorModalContent({
     <FormDialog
       open={open}
       align="center"
-      size="xl"
+      size="2xl"
       variant="calm"
       icon={Building2}
       eyebrow="TẠO THÊM PHÒNG THI"
@@ -428,7 +428,7 @@ function BatchShiftCreatorModalContent({
         <DialogFooter variant="calm">
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             disabled={busy}
             onClick={onClose}
           >
@@ -438,7 +438,7 @@ function BatchShiftCreatorModalContent({
             type="submit"
             form="eo-batch-shift-form"
             disabled={busy}
-            className={ds.primaryButton}
+            className={eoUi.btnPrimary}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
             {busy ? 'Đang mở phòng…' : `Mở ${rooms.length} phòng thi`}
@@ -446,23 +446,23 @@ function BatchShiftCreatorModalContent({
         </DialogFooter>
       }
     >
-      <form id="eo-batch-shift-form" onSubmit={handleSubmit} className="space-y-3">
+      <form id="eo-batch-shift-form" onSubmit={handleSubmit} className="space-y-4">
         {error ? (
           <div
             role="alert"
-            className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
           >
             {error}
           </div>
         ) : null}
 
         <div className="space-y-3">
-          <label className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]">
+          <label className="grid gap-1.5 text-xs font-semibold text-[#334155]">
             Tên ca thi *
             <input
               required
               aria-label="Tên ca thi"
-              className={ds.field}
+              className={eoUi.inputField}
               value={shiftGroupName}
               onChange={(event) => setShiftGroupName(event.target.value)}
               placeholder="Ví dụ: Ca 1 - Sáng"
@@ -485,9 +485,9 @@ function BatchShiftCreatorModalContent({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-4 py-3">
+        <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-2.5 px-4 py-3')}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-[#0F2854]">
+            <span className="text-xs font-semibold text-[#0F2854]">
               Số phòng (đề xuất {Math.max(1, recommendedRooms)} phòng):
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -497,10 +497,10 @@ function BatchShiftCreatorModalContent({
                   type="button"
                   onClick={() => applyRoomCount(preset)}
                   className={cn(
-                    'h-8 min-w-9 rounded-lg border px-2.5 text-xs font-bold transition',
+                    'h-8 min-w-9 rounded-lg border-[1.5px] px-2.5 text-xs font-semibold transition-all duration-150 active:scale-[0.97]',
                     rooms.length === preset
                       ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                      : 'border-[#7290B0] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#eaf4fc]',
+                      : 'border-[#7AA5D2] bg-white text-[#1E3A5F] hover:border-[#1C4D8D] hover:bg-[#E4F2FC]',
                   )}
                 >
                   {preset}
@@ -512,7 +512,7 @@ function BatchShiftCreatorModalContent({
                 max={50}
                 step={1}
                 aria-label="Số lượng phòng"
-                className={cn(ds.field, 'h-8 w-20 text-center text-xs font-bold')}
+                className={cn(eoUi.inputField, 'h-8 min-h-8 w-20 text-center text-xs font-semibold')}
                 value={roomCountInput}
                 onChange={(event) => {
                   const raw = event.target.value
@@ -544,9 +544,9 @@ function BatchShiftCreatorModalContent({
             type="button"
             disabled={busy || (proctors.length === 0 && examiners.length === 0)}
             onClick={autoFillStaff}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
+            className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
           >
-            <Wand2 className="size-3.5" aria-hidden="true" />
+            <Wand2 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
             Tự điền nhanh Giám thị &amp; Giám khảo
           </button>
         </div>
@@ -554,13 +554,13 @@ function BatchShiftCreatorModalContent({
         {autoFillNotice ? (
           <p
             role="status"
-            className="rounded-xl border border-[#b7e4cf] bg-[#effaf6] px-3.5 py-2 text-xs font-semibold text-[#146c54]"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800"
           >
             {autoFillNotice}
           </p>
         ) : null}
 
-        <div className="space-y-2">
+        <div className="space-y-3">
           {rooms.map((room, index) => {
             const sameShiftRooms = rooms
               .filter((_, otherIdx) => otherIdx !== index)
@@ -575,124 +575,127 @@ function BatchShiftCreatorModalContent({
             return (
               <div
                 key={index}
-                className="grid gap-2.5 rounded-xl border border-[#9EB7D2] bg-white p-2.5 sm:grid-cols-[minmax(0,1.1fr)_90px_minmax(0,1.3fr)_minmax(0,1.3fr)]"
+                className={cn(eoUi.modalSection, 'space-y-3 p-3.5')}
               >
-                <div className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                  <span>Phòng #{index + 1} *</span>
-                  <ExamRoomSelect
-                    required
-                    disabled={busy}
-                    ariaLabel={`Tên phòng ${index + 1}`}
-                    className="h-9 text-xs"
-                    value={room.roomLab}
-                    onChange={(nextRoom) => updateRoom(index, 'roomLab', nextRoom)}
-                    existingRooms={existingRoomNames}
-                    sameShiftRooms={sameShiftRooms}
-                    busyRoomKeys={busySchedule.busyRoomKeys}
-                    busyRoomLabels={busySchedule.busyRoomLabels}
-                    placeholder={`VD: Phòng ${101 + index}`}
-                  />
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
+                  <div className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                    <span>Phòng #{index + 1} *</span>
+                    <ExamRoomSelect
+                      required
+                      disabled={busy}
+                      ariaLabel={`Tên phòng ${index + 1}`}
+                      value={room.roomLab}
+                      onChange={(nextRoom) => updateRoom(index, 'roomLab', nextRoom)}
+                      existingRooms={existingRoomNames}
+                      sameShiftRooms={sameShiftRooms}
+                      busyRoomKeys={busySchedule.busyRoomKeys}
+                      busyRoomLabels={busySchedule.busyRoomLabels}
+                      placeholder={`VD: Phòng ${101 + index}`}
+                    />
+                  </div>
+
+                  <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                    Ghế ({MIN_SHIFT_CAPACITY}–{MAX_SHIFT_CAPACITY})
+                    <input
+                      required
+                      type="number"
+                      min={MIN_SHIFT_CAPACITY}
+                      max={MAX_SHIFT_CAPACITY}
+                      step={1}
+                      aria-label={`Sức chứa phòng ${index + 1}`}
+                      className={eoUi.inputField}
+                      value={room.maxSeats}
+                      onChange={(event) => updateRoom(index, 'maxSeats', event.target.value)}
+                      onBlur={() => {
+                        if (!room.maxSeats.trim()) {
+                          updateRoom(index, 'maxSeats', String(DEFAULT_SHIFT_CAPACITY))
+                        }
+                      }}
+                    />
+                  </label>
                 </div>
 
-                <label className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                  Ghế ({MIN_SHIFT_CAPACITY}–{MAX_SHIFT_CAPACITY})
-                  <input
-                    required
-                    type="number"
-                    min={MIN_SHIFT_CAPACITY}
-                    max={MAX_SHIFT_CAPACITY}
-                    step={1}
-                    aria-label={`Sức chứa phòng ${index + 1}`}
-                    className={cn(ds.field, 'h-9 text-xs')}
-                    value={room.maxSeats}
-                    onChange={(event) => updateRoom(index, 'maxSeats', event.target.value)}
-                    onBlur={() => {
-                      if (!room.maxSeats.trim()) {
-                        updateRoom(index, 'maxSeats', String(DEFAULT_SHIFT_CAPACITY))
-                      }
-                    }}
-                  />
-                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                    Giám thị phòng {index + 1} *
+                    <select
+                      required
+                      aria-label={`Giám thị phòng ${index + 1}`}
+                      className={eoUi.selectField}
+                      value={room.proctorUserId}
+                      onChange={(event) => updateRoom(index, 'proctorUserId', event.target.value)}
+                    >
+                      <option value="">Chọn Giám thị</option>
+                      {proctors.map((candidate) => {
+                        const takenIdx = rooms.findIndex(
+                          (other, otherIdx) =>
+                            otherIdx !== index &&
+                            (other.proctorUserId === candidate.userId ||
+                              other.examinerUserId === candidate.userId),
+                        )
+                        const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
+                        return (
+                          <option
+                            key={candidate.userId}
+                            value={candidate.userId}
+                            disabled={candidate.userId === room.examinerUserId || takenIdx !== -1}
+                          >
+                            {candidate.fullName}
+                            {candidate.detail ? ` · ${candidate.detail}` : ''}
+                            {takenIdx !== -1 ? ` (Đã coi Phòng #${takenIdx + 1})` : ''}
+                            {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
+                          </option>
+                        )
+                      })}
+                    </select>
+                    {proctorBusyLabel ? (
+                      <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                        Đang bận ca khác cùng giờ ({proctorBusyLabel})
+                      </span>
+                    ) : null}
+                  </label>
 
-                <label className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                  Giám thị phòng {index + 1} *
-                  <select
-                    required
-                    aria-label={`Giám thị phòng ${index + 1}`}
-                    className={cn(ds.field, 'h-9 text-xs')}
-                    value={room.proctorUserId}
-                    onChange={(event) => updateRoom(index, 'proctorUserId', event.target.value)}
-                  >
-                    <option value="">Chọn Giám thị</option>
-                    {proctors.map((candidate) => {
-                      const takenIdx = rooms.findIndex(
-                        (other, otherIdx) =>
-                          otherIdx !== index &&
-                          (other.proctorUserId === candidate.userId ||
-                            other.examinerUserId === candidate.userId),
-                      )
-                      const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
-                      return (
-                        <option
-                          key={candidate.userId}
-                          value={candidate.userId}
-                          disabled={candidate.userId === room.examinerUserId || takenIdx !== -1}
-                        >
-                          {candidate.fullName}
-                          {candidate.detail ? ` · ${candidate.detail}` : ''}
-                          {takenIdx !== -1 ? ` (Đã coi Phòng #${takenIdx + 1})` : ''}
-                          {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
-                        </option>
-                      )
-                    })}
-                  </select>
-                  {proctorBusyLabel ? (
-                    <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
-                      <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                      Đang bận ca khác cùng giờ ({proctorBusyLabel})
-                    </span>
-                  ) : null}
-                </label>
-
-                <label className="grid min-w-0 gap-1 text-[11px] font-bold text-[#1E3A5F]">
-                  Giám khảo phòng {index + 1} *
-                  <select
-                    required
-                    aria-label={`Giám khảo phòng ${index + 1}`}
-                    className={cn(ds.field, 'h-9 text-xs')}
-                    value={room.examinerUserId}
-                    onChange={(event) => updateRoom(index, 'examinerUserId', event.target.value)}
-                  >
-                    <option value="">Chọn Giám khảo</option>
-                    {examiners.map((candidate) => {
-                      const takenIdx = rooms.findIndex(
-                        (other, otherIdx) =>
-                          otherIdx !== index &&
-                          (other.examinerUserId === candidate.userId ||
-                            other.proctorUserId === candidate.userId),
-                      )
-                      const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
-                      return (
-                        <option
-                          key={candidate.userId}
-                          value={candidate.userId}
-                          disabled={candidate.userId === room.proctorUserId || takenIdx !== -1}
-                        >
-                          {candidate.fullName}
-                          {candidate.detail ? ` · ${candidate.detail}` : ''}
-                          {takenIdx !== -1 ? ` (Đã chấm Phòng #${takenIdx + 1})` : ''}
-                          {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
-                        </option>
-                      )
-                    })}
-                  </select>
-                  {examinerBusyLabel ? (
-                    <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9a630a]">
-                      <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                      Đang bận ca khác cùng giờ ({examinerBusyLabel})
-                    </span>
-                  ) : null}
-                </label>
+                  <label className="grid min-w-0 gap-1.5 text-xs font-semibold text-[#334155]">
+                    Giám khảo phòng {index + 1} *
+                    <select
+                      required
+                      aria-label={`Giám khảo phòng ${index + 1}`}
+                      className={eoUi.selectField}
+                      value={room.examinerUserId}
+                      onChange={(event) => updateRoom(index, 'examinerUserId', event.target.value)}
+                    >
+                      <option value="">Chọn Giám khảo</option>
+                      {examiners.map((candidate) => {
+                        const takenIdx = rooms.findIndex(
+                          (other, otherIdx) =>
+                            otherIdx !== index &&
+                            (other.examinerUserId === candidate.userId ||
+                              other.proctorUserId === candidate.userId),
+                        )
+                        const isBusyOtherShift = busySchedule.busyStaffIds.has(candidate.userId)
+                        return (
+                          <option
+                            key={candidate.userId}
+                            value={candidate.userId}
+                            disabled={candidate.userId === room.proctorUserId || takenIdx !== -1}
+                          >
+                            {candidate.fullName}
+                            {candidate.detail ? ` · ${candidate.detail}` : ''}
+                            {takenIdx !== -1 ? ` (Đã chấm Phòng #${takenIdx + 1})` : ''}
+                            {isBusyOtherShift ? ' (Bận ca khác cùng giờ)' : ''}
+                          </option>
+                        )
+                      })}
+                    </select>
+                    {examinerBusyLabel ? (
+                      <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                        Đang bận ca khác cùng giờ ({examinerBusyLabel})
+                      </span>
+                    ) : null}
+                  </label>
+                </div>
               </div>
             )
           })}

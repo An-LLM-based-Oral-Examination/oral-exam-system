@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Eye, FileText, RefreshCw, UserRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
+import { RoleAvatar } from '@/components/examination-officer/PortalVipPrimitives'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
@@ -283,7 +284,7 @@ export function AdminAuditLogsPage() {
 
       <section className={adminUi.card}>
         {/* Filter Bar */}
-        <div className="space-y-3 border-b border-[#CBD8E6] bg-[#f8fbfe] p-4 sm:p-5">
+        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] p-4 sm:p-5">
           <div className="grid gap-3 md:grid-cols-3">
             <FilterDropMenu
               label="Thực thể"
@@ -423,7 +424,10 @@ export function AdminAuditLogsPage() {
             />
           </div>
         ) : (
-          <>
+          <div
+            key={`${entityFilter}-${actionFilter}-${userIdFilter}-${page}`}
+            className="eo-panel-swap"
+          >
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={adminUi.table}>
@@ -451,13 +455,18 @@ export function AdminAuditLogsPage() {
                       <td className="px-3 py-3 text-xs font-medium whitespace-nowrap text-[#1E3A5F] tabular-nums">
                         {formatDateTime(log.createdAt)}
                       </td>
-                      <td className="max-w-[185px] px-2.5 py-3">
-                        <p className="text-sm leading-snug font-semibold text-[#0F2854]">
-                          {log.userFullName || 'Hệ thống'}
-                        </p>
-                        <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">
-                          {log.userEmail || log.ipAddress || '—'}
-                        </p>
+                      <td className="max-w-[205px] px-2.5 py-3">
+                        <div className="flex items-center gap-2">
+                          <RoleAvatar fullName={log.userFullName || 'Hệ thống'} size="sm" />
+                          <div className="min-w-0">
+                            <p className="text-sm leading-snug font-semibold text-[#0F2854]">
+                              {log.userFullName || 'Hệ thống'}
+                            </p>
+                            <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">
+                              {log.userEmail || log.ipAddress || '—'}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-2.5 py-3">
                         <span
@@ -506,7 +515,7 @@ export function AdminAuditLogsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {logs.map((log) => (
                 <article
                   key={log.id}
@@ -570,7 +579,7 @@ export function AdminAuditLogsPage() {
                 onPageChange={(nextPage) => setParams({ page: nextPage })}
               />
             ) : null}
-          </>
+          </div>
         )}
       </section>
 
@@ -590,7 +599,7 @@ export function AdminAuditLogsPage() {
       >
         {selectedLog && activeDiff ? (
           <div className="space-y-3">
-            <dl className="grid grid-cols-1 gap-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4 text-[13px] sm:grid-cols-2">
+            <dl className={cn(adminUi.insetBox, 'grid grid-cols-1 gap-3 p-4 text-[13px] sm:grid-cols-2')}>
               <div>
                 <dt className="text-xs font-semibold text-[#1E3A5F]">Thời điểm</dt>
                 <dd className="mt-0.5 font-semibold text-[#0F2854] tabular-nums">
@@ -625,7 +634,7 @@ export function AdminAuditLogsPage() {
             </dl>
 
             {activeDiff.oldNote || activeDiff.newNote ? (
-              <div className="space-y-1 rounded-xl border border-[#94b8da] bg-[#edf5fd] p-3.5 text-[13px] text-[#0F2854]">
+              <div className="space-y-1 rounded-xl border-[1.5px] border-[#729FCD] bg-[#E6F1FC] p-3.5 text-[13px] text-[#0F2854]">
                 {activeDiff.oldNote &&
                 activeDiff.newNote &&
                 activeDiff.oldNote !== activeDiff.newNote ? (
@@ -649,7 +658,7 @@ export function AdminAuditLogsPage() {
             ) : null}
 
             {activeDiff.rows.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-[#9EB7D2] bg-white">
+              <div className={cn(adminUi.innerCard, 'overflow-x-auto')}>
                 <table className="w-full text-left text-[13px]">
                   <thead className={adminUi.thead}>
                     <tr>
@@ -717,13 +726,13 @@ export function AdminAuditLogsPage() {
                 </button>
                 {showRawPayload ? (
                   <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                    <div className="min-w-0 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-3">
+                    <div className="min-w-0 rounded-xl border-[1.5px] border-[#78A5D4] bg-[#EDF5FD] p-3">
                       <p className="text-xs font-semibold text-[#1E3A5F]">Dữ liệu trước</p>
                       <pre className="mt-1.5 overflow-x-auto break-words [overflow-wrap:anywhere] font-mono text-xs whitespace-pre-wrap text-[#0F2854]">
                         {selectedLog.oldValues || 'null'}
                       </pre>
                     </div>
-                    <div className="min-w-0 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-3">
+                    <div className="min-w-0 rounded-xl border-[1.5px] border-[#78A5D4] bg-[#EDF5FD] p-3">
                       <p className="text-xs font-semibold text-[#1E3A5F]">Dữ liệu sau</p>
                       <pre className="mt-1.5 overflow-x-auto break-words [overflow-wrap:anywhere] font-mono text-xs whitespace-pre-wrap text-[#0F2854]">
                         {selectedLog.newValues || 'null'}

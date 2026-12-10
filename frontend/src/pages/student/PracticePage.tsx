@@ -39,10 +39,6 @@ import {
   playNaturalSpeech,
   stopSpeechPlayback,
 } from '@/services/speech.service'
-import {
-  getDefaultPersonaForCourse,
-  getLivePersonaLabel,
-} from '@/utils/livePracticeStorage'
 import { savePracticeRuntime } from '@/utils/practiceSessionStorage'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -53,11 +49,9 @@ import { PracticeSessionScorecard } from '@/components/practice/PracticeSessionS
 import { BannerFact, PageBanner } from '@/design/ui'
 import type {
   CourseDto,
-  LivePracticePersona,
   PracticeDifficulty,
   PracticeHistoryItem,
   PracticeMode,
-  PracticeRuntimeConfigDto,
   PracticeSessionConfig,
   PracticeSessionDetail,
 } from '@/types/practice.types'
@@ -163,13 +157,10 @@ export function PracticePage() {
   const [courses, setCourses] = useState<CourseDto[]>([])
   const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryItem[]>([])
   const [selectedCourseId, setSelectedCourseId] = useState('')
-  const [feedbackMode, setFeedbackMode] = useState<PracticeMode>('PER_QUESTION')
+  const [feedbackMode, setFeedbackMode] = useState<Exclude<PracticeMode, 'LIVE_VOICE'>>('PER_QUESTION')
   const [selectedDifficulties, setSelectedDifficulties] = useState<PracticeDifficulty[]>(['medium'])
   const [minMixedQuestions, setMinMixedQuestions] = useState(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
-  const [runtimeConfig, setRuntimeConfig] = useState<PracticeRuntimeConfigDto | null>(null)
-  const [livePersonaOverride, setLivePersonaOverride] = useState<LivePracticePersona | null>(null)
-  const [liveDifficulty, setLiveDifficulty] = useState<'' | PracticeDifficulty>('')
   const [questionCount, setQuestionCount] = useState(5)
   const [questionCountInput, setQuestionCountInput] = useState('5')
   const [loadError, setLoadError] = useState('')
@@ -387,7 +378,6 @@ export function PracticePage() {
     void loadConfigFn(selectedCourseId || undefined)
       .then((runtimeConfig) => {
         if (cancelled) return
-        setRuntimeConfig(runtimeConfig)
         const bounds = clampMixedQuestionBounds(
           runtimeConfig.minMixedPracticeQuestions,
           runtimeConfig.maxMixedPracticeQuestions,
@@ -400,7 +390,6 @@ export function PracticePage() {
       })
       .catch(() => {
         if (cancelled) return
-        setRuntimeConfig(null)
         setMinMixedQuestions(DEFAULT_FULL_SESSION_MIN_QUESTIONS)
         setMaxMixedQuestions(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
         const clamped = Math.min(
@@ -423,7 +412,7 @@ export function PracticePage() {
     setQuestionCountInput(String(clamped))
   }
 
-  const selectFeedbackMode = (mode: PracticeMode) => {
+  const selectFeedbackMode = (mode: Exclude<PracticeMode, 'LIVE_VOICE'>) => {
     setFeedbackMode(mode)
     if (mode === 'FULL_SESSION') {
       const clamped = Math.min(maxMixedQuestions, Math.max(minMixedQuestions, questionCountRef.current))
@@ -432,43 +421,8 @@ export function PracticePage() {
     }
   }
 
-  const livePersona = useMemo<LivePracticePersona>(
-    () =>
-      livePersonaOverride ??
-      getDefaultPersonaForCourse(selectedCourse?.code, selectedCourse?.name),
-    [livePersonaOverride, selectedCourse?.code, selectedCourse?.name],
-  )
-
-  const liveEnabled = runtimeConfig?.liveEnabled ?? true
-  const liveMaxSessionsPerDay = runtimeConfig?.liveMaxSessionsPerCoursePerDay ?? 3
-  const liveRemainingToday = runtimeConfig?.liveRemainingSessionsTodayForCourse ?? null
-  const liveMaxDurationMinutes = Math.max(
-    1,
-    Math.round((runtimeConfig?.liveMaxDurationSeconds ?? 300) / 60),
-  )
-  const isLiveQuotaExhausted = liveRemainingToday !== null && liveRemainingToday <= 0
-
   const handleStartPractice = async () => {
     if (!selectedCourse || !user || isStarting || startingRef.current) return
-
-    if (feedbackMode === 'LIVE_VOICE') {
-      if (!liveEnabled || isLiveQuotaExhausted) return
-      const params = new URLSearchParams({
-        courseId: selectedCourse.id,
-        persona: livePersona,
-      })
-      if (liveDifficulty) params.set('difficulty', liveDifficulty)
-      navigate(`/practice/live?${params.toString()}`, {
-        state: {
-          courseId: selectedCourse.id,
-          courseCode: selectedCourse.code,
-          courseName: selectedCourse.name,
-          persona: livePersona,
-          difficulty: liveDifficulty,
-        },
-      })
-      return
-    }
 
     startingRef.current = true
     setIsStarting(true)
@@ -630,10 +584,7 @@ export function PracticePage() {
                   <FilterDropMenu
                     label="Chọn môn học"
                     value={selectedCourseId}
-                    onChange={(nextId) => {
-                      setSelectedCourseId(nextId)
-                      setLivePersonaOverride(null)
-                    }}
+                    onChange={setSelectedCourseId}
                     disabled={isLoadingData || courses.length === 0}
                     options={courses.map((course) => ({ value: course.id, label: `${course.code} · ${course.name}` }))}
                     emptyText={isLoadingData ? 'Đang tải môn học…' : 'Chưa có môn từ lớp đã tham gia'}
@@ -655,7 +606,7 @@ export function PracticePage() {
               <legend className={fieldLabelClass()}>
                 Chế độ luyện tập
               </legend>
-              <div className="mt-2 grid gap-3 sm:grid-cols-3">
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
                 <label
                   className={cn(
                     ds.panelShadow,
@@ -737,60 +688,6 @@ export function PracticePage() {
                     <Clock3 className="size-3" /> {minMixedQuestions}–{maxMixedQuestions} câu · Không có câu hỏi phụ
                   </span>
                 </label>
-
-                <label
-                  className={cn(
-                    ds.panelShadow,
-                    'group relative cursor-pointer rounded-xl border p-3 transition has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#1C4D8D] motion-reduce:transition-none',
-                    feedbackMode === 'LIVE_VOICE'
-                      ? cn(coloredCardTones.green, selectedCardBackgrounds.green)
-                      : 'border-[#7290B0] bg-white',
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="feedback-mode"
-                    value="LIVE_VOICE"
-                    checked={feedbackMode === 'LIVE_VOICE'}
-                    onChange={() => selectFeedbackMode('LIVE_VOICE')}
-                    className="sr-only"
-                  />
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex size-9 items-center justify-center rounded-xl bg-[#14765e] text-white">
-                      <AudioLines className="size-4" />
-                    </div>
-                    <span
-                      className={cn(
-                        'flex size-5 items-center justify-center rounded-full border transition',
-                        feedbackMode === 'LIVE_VOICE'
-                          ? 'border-[#14765e] bg-[#14765e] text-white'
-                          : 'border-[#7290B0] bg-white text-transparent',
-                      )}
-                    >
-                      <Check className="size-3" />
-                    </span>
-                  </div>
-                  <h3 className="mt-2 text-sm font-bold text-[#0F2854]">Phỏng vấn trực tiếp</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
-                    Đối thoại giọng nói 2 chiều thời gian thực với giám khảo AI.
-                  </p>
-                  <span
-                    className={cn(
-                      ds.infoChip,
-                      'mt-2',
-                      !liveEnabled
-                        ? 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]'
-                        : 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]',
-                    )}
-                  >
-                    <AudioLines className="size-3" />
-                    {!liveEnabled
-                      ? 'Đang tạm tắt'
-                      : liveRemainingToday !== null
-                        ? `Còn ${liveRemainingToday}/${liveMaxSessionsPerDay} lượt · ${liveMaxDurationMinutes}p`
-                        : `Tối đa ${liveMaxSessionsPerDay} lượt/ngày · ${liveMaxDurationMinutes}p`}
-                  </span>
-                </label>
               </div>
             </fieldset>
 
@@ -863,7 +760,7 @@ export function PracticePage() {
                   })}
                 </div>
               </section>
-            ) : feedbackMode === 'FULL_SESSION' ? (
+            ) : (
               <section className={cn('flex flex-col justify-between gap-5 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-5 sm:min-h-[132px]', ds.panelShadow)}>
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
@@ -955,71 +852,6 @@ export function PracticePage() {
                   </div>
                 </div>
               </section>
-            ) : (
-              <section className={cn('flex flex-col justify-between gap-3 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3.5 sm:min-h-[132px]', ds.panelShadow)}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className={fieldLabelClass()}>Thiết lập Phỏng vấn trực tiếp</h3>
-                    <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                      Hệ thống sẽ kiểm tra micro trước khi tính lượt trong ngày.
-                    </p>
-                  </div>
-                  <span className={cn(ds.sectionBadge, 'shrink-0 tabular-nums')}>
-                    {liveRemainingToday !== null
-                      ? `Còn ${liveRemainingToday}/${liveMaxSessionsPerDay} lượt hôm nay`
-                      : `Tối đa ${liveMaxSessionsPerDay} lượt/ngày`}
-                  </span>
-                </div>
-
-                {!liveEnabled ? (
-                  <p role="status" className="rounded-lg border border-[#f3ddb0] bg-[#fff8eb] px-3 py-2 text-xs font-semibold text-[#8a5511]">
-                    Tính năng Phỏng vấn trực tiếp đang tạm tắt bởi Quản trị viên.
-                  </p>
-                ) : isLiveQuotaExhausted ? (
-                  <p role="status" className="rounded-lg border border-[#f0c5c9] bg-[#fff5f6] px-3 py-2 text-xs font-semibold text-[#a43c47]">
-                    Bạn đã dùng hết lượt phỏng vấn trực tiếp hôm nay cho môn này (làm mới lúc 00:00 GMT+7).
-                  </p>
-                ) : null}
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="practice-live-persona" className="block text-xs font-bold text-[#0F2854]">
-                      Vai diễn giám khảo
-                    </label>
-                    <select
-                      id="practice-live-persona"
-                      value={livePersona}
-                      onChange={(event) => {
-                        setLivePersonaOverride(event.target.value as LivePracticePersona)
-                      }}
-                      className={cn(ds.field, 'mt-1 w-full bg-white text-xs')}
-                    >
-                      <option value="se_tech_lead">{getLivePersonaLabel('se_tech_lead')}</option>
-                      <option value="se_client">{getLivePersonaLabel('se_client')}</option>
-                      <option value="ent_examiner">{getLivePersonaLabel('ent_examiner')}</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label htmlFor="practice-live-difficulty" className="block text-xs font-bold text-[#0F2854]">
-                      Mức độ câu hỏi mở đầu
-                    </label>
-                    <select
-                      id="practice-live-difficulty"
-                      value={liveDifficulty}
-                      onChange={(event) =>
-                        setLiveDifficulty(event.target.value as '' | PracticeDifficulty)
-                      }
-                      className={cn(ds.field, 'mt-1 w-full bg-white text-xs')}
-                    >
-                      <option value="">Tự động</option>
-                      <option value="easy">Dễ</option>
-                      <option value="medium">Trung bình</option>
-                      <option value="hard">Khó</option>
-                    </select>
-                  </div>
-                </div>
-              </section>
             )}
 
             <MicrophoneCheckPanel check={microphoneCheck} />
@@ -1027,12 +859,7 @@ export function PracticePage() {
             <button
               type="button"
               onClick={() => void handleStartPractice()}
-              disabled={
-                isStarting ||
-                isLoadingData ||
-                !selectedCourse ||
-                (feedbackMode === 'LIVE_VOICE' && (!liveEnabled || isLiveQuotaExhausted))
-              }
+              disabled={isStarting || isLoadingData || !selectedCourse}
               className={cn(ds.primaryButton, 'group w-full')}
             >
               {isStarting ? (
@@ -1042,11 +869,9 @@ export function PracticePage() {
               )}
               {isStarting
                 ? 'Đang khởi tạo phiên luyện tập…'
-                : feedbackMode === 'LIVE_VOICE'
-                  ? 'Vào phòng phỏng vấn trực tiếp'
-                  : feedbackMode === 'PER_QUESTION'
-                    ? 'Bắt đầu luyện từng câu'
-                    : `Bắt đầu gói ${questionCount} câu hỏi`}
+                : feedbackMode === 'PER_QUESTION'
+                  ? 'Bắt đầu luyện từng câu'
+                  : `Bắt đầu gói ${questionCount} câu hỏi`}
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none" />
             </button>
           </div>

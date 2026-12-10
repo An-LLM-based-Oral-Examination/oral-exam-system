@@ -31,6 +31,7 @@ import { userMessage } from '@/lib/userMessage'
 import {
   formatAbsentReason,
   formatEoTimeRange,
+  formatRoomLabLabel,
   formatSuspensionReason,
   getShiftStatusMeta,
   getTicketStatusMeta,
@@ -473,66 +474,63 @@ export function ExaminationOfficerGradePublicationPage() {
   return (
     <DialogScope name={shift?.shiftName}>
       <div className={eoUi.page}>
-      <header className={eoUi.cardPadded}>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] text-white shadow-[0_6px_16px_-4px_rgba(28,77,141,0.42)]">
-              <FileBarChart2 className="size-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold tracking-[0.12em] text-[#1C4D8D] uppercase">
-                Công bố điểm
-              </p>
-              <h2 className="mt-0.5 text-lg font-bold tracking-[-0.015em] text-[#0F2854]">
-                {shift ? `Hậu kiểm & khóa điểm · ${shift.shiftName}` : 'Hậu kiểm và khóa điểm'}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#526D8F]">
-                {shift
-                  ? `Phòng ${shift.roomLab} · ${formatEoTimeRange(shift.startTime, shift.endTime)} · ${getShiftStatusMeta(shift.status).label}`
-                  : 'Công bố và khóa cố định bảng điểm sau khi hoàn tất chấm & hậu kiểm.'}
-              </p>
-            </div>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>
+              {shift ? `Hậu kiểm & khóa điểm · ${shift.shiftName}` : 'Hậu kiểm và khóa điểm'}
+            </h2>
+            {shift ? (
+              <span className={eoUi.bannerPill}>
+                {getShiftStatusMeta(shift.status).label}
+              </span>
+            ) : null}
           </div>
+          <p className={cn(eoUi.pageSubtitle, 'tabular-nums')}>
+            {shift
+              ? `${formatRoomLabLabel(shift.roomLab)} · ${formatEoTimeRange(shift.startTime, shift.endTime)}`
+              : 'Công bố và khóa cố định bảng điểm sau khi hoàn tất chấm & hậu kiểm.'}
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Link to="/examination-officer/grades" className={eoUi.btnOutline}>
-              <ArrowLeft className="size-4" /> Danh sách ca
-            </Link>
-            <button
-              type="button"
-              onClick={() => void load()}
-              disabled={loading}
-              className={eoUi.btnOutline}
-            >
-              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-            </button>
-            <button
-              type="button"
-              onClick={() => void download('excel')}
-              disabled={busy || loading || !isAlreadyPublished}
-              title={
-                !isAlreadyPublished
-                  ? 'Chỉ xuất được biên bản Excel sau khi đã công bố điểm ca thi.'
-                  : undefined
-              }
-              className={eoUi.btnOutline}
-            >
-              <Download className="size-4" /> Xuất Excel
-            </button>
-            <button
-              type="button"
-              onClick={() => void download('pdf')}
-              disabled={busy || loading || !isAlreadyPublished}
-              title={
-                !isAlreadyPublished
-                  ? 'Chỉ xuất được biên bản PDF ký số sau khi đã công bố điểm ca thi.'
-                  : undefined
-              }
-              className={eoUi.btnOutline}
-            >
-              <Download className="size-4" /> Xuất PDF
-            </button>
-          </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link to="/examination-officer/grades" className={eoUi.bannerBtnOutline}>
+            <ArrowLeft className="size-4" /> Danh sách ca
+          </Link>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className={eoUi.bannerBtnOutline}
+          >
+            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
+          </button>
+          <button
+            type="button"
+            onClick={() => void download('excel')}
+            disabled={busy || loading || !isAlreadyPublished}
+            title={
+              !isAlreadyPublished
+                ? 'Chỉ xuất được biên bản Excel sau khi đã công bố điểm ca thi.'
+                : undefined
+            }
+            className={eoUi.bannerBtnOutline}
+          >
+            <Download className="size-4" /> Xuất Excel
+          </button>
+          <button
+            type="button"
+            onClick={() => void download('pdf')}
+            disabled={busy || loading || !isAlreadyPublished}
+            title={
+              !isAlreadyPublished
+                ? 'Chỉ xuất được biên bản PDF ký số sau khi đã công bố điểm ca thi.'
+                : undefined
+            }
+            className={eoUi.bannerBtnOutline}
+          >
+            <Download className="size-4" /> Xuất PDF
+          </button>
         </div>
       </header>
 
@@ -614,84 +612,165 @@ export function ExaminationOfficerGradePublicationPage() {
         />
       ) : null}
 
-      <section className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-        <article className={eoUi.statCard}>
-          <p className="text-xs font-medium text-[#526D8F]">Số bài chấm</p>
-          <strong className="mt-1.5 block text-2xl font-bold tracking-tight text-[#0F2854] tabular-nums">
-            {evidence.length}
-          </strong>
-        </article>
-        <article className={eoUi.statCard}>
-          <p className="text-xs font-medium text-[#526D8F]">Chốt điểm Giám khảo</p>
-          <strong className="mt-1.5 block text-base font-bold text-[#0F2854] tabular-nums">
-            Đã chốt điểm: {lockedCount}/{evidence.length} thí sinh
-          </strong>
-        </article>
-        <article className={eoUi.statCard}>
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#526D8F]">Cần lưu ý</p>
-            {suspiciousCount > 0 ? (
-              <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
-            ) : null}
+      <section className="eo-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <article className={cn(eoUi.statCardStatic, 'group flex-row items-center justify-between gap-3')}>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[#3A5A80]">Số bài chấm</p>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <strong className="text-2xl leading-none font-bold tracking-tight text-[#0F2854] tabular-nums">
+                {evidence.length}
+              </strong>
+              <span className="truncate text-xs text-[#416084]">Tổng hồ sơ hậu kiểm trong ca</span>
+            </div>
           </div>
-          <strong
-            className={cn(
-              'mt-1.5 block text-2xl font-bold tracking-tight tabular-nums',
-              suspiciousCount > 0 ? 'text-[#8A5307]' : 'text-[#0F2854]',
-            )}
-          >
-            {suspiciousCount}
-          </strong>
+          <span className="eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]">
+            <FileBarChart2 className="size-4" strokeWidth={2} aria-hidden="true" />
+          </span>
         </article>
-        <article className={cn(eoUi.statCard, isAlreadyPublished && eoUi.focusSuccess)}>
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-[#526D8F]">Trạng thái</p>
+        <article className={cn(eoUi.statCardStatic, 'group')}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-[#3A5A80]">Chốt điểm Giám khảo</p>
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <strong className="text-2xl leading-none font-bold tracking-tight text-[#0F2854] tabular-nums">
+                  {lockedCount}/{evidence.length}
+                </strong>
+                <span className="truncate text-xs text-[#416084] tabular-nums">
+                  Đã chốt điểm: {lockedCount}/{evidence.length} thí sinh
+                </span>
+              </div>
+            </div>
             <span
               className={cn(
-                'size-2 rounded-full',
-                isAlreadyPublished ? 'bg-emerald-600' : 'bg-[#4988C4]',
+                'eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl text-white',
+                evidence.length > 0 && lockedCount === evidence.length
+                  ? 'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]'
+                  : 'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] shadow-[0_6px_14px_-4px_rgba(14,116,144,0.42)]',
               )}
-              aria-hidden="true"
+            >
+              <LockKeyhole className="size-4" strokeWidth={2} aria-hidden="true" />
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#D5E6F6]">
+            <div
+              className={cn(
+                'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                evidence.length > 0 && lockedCount === evidence.length
+                  ? 'bg-emerald-600'
+                  : 'bg-[#1C4D8D]',
+              )}
+              style={{
+                width: `${evidence.length > 0 ? Math.min(100, Math.round((lockedCount / evidence.length) * 100)) : 0}%`,
+              }}
             />
           </div>
-          <strong
+        </article>
+        <article
+          className={cn(
+            eoUi.statCardStatic,
+            'group flex-row items-center justify-between gap-3',
+            suspiciousCount > 0 && eoUi.focusWarn,
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[#3A5A80]">Cần lưu ý</p>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <strong
+                className={cn(
+                  'text-2xl leading-none font-bold tracking-tight tabular-nums',
+                  suspiciousCount > 0 ? 'text-amber-700' : 'text-[#0F2854]',
+                )}
+              >
+                {suspiciousCount}
+              </strong>
+              <span className="truncate text-xs text-[#416084]">
+                {suspiciousCount > 0 ? 'Cần rà soát trước khi khóa sổ' : 'Không có bài bất thường'}
+              </span>
+            </div>
+          </div>
+          <span
             className={cn(
-              'mt-1.5 block text-sm font-bold',
-              isAlreadyPublished ? 'text-[#126E57]' : 'text-[#0F2854]',
+              'eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl text-white',
+              suspiciousCount > 0
+                ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]'
+                : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
             )}
           >
-            {isAlreadyPublished ? 'ĐÃ CÔNG BỐ' : 'CHƯA CÔNG BỐ'}
-          </strong>
-          {isAlreadyPublished && publishedTimestamp ? (
-            <span className="mt-1 block text-[11px] font-medium text-[#126E57] tabular-nums">
-              {new Date(publishedTimestamp).toLocaleString('vi-VN')}
-            </span>
-          ) : null}
+            <AlertTriangle className="size-4" strokeWidth={2} aria-hidden="true" />
+          </span>
+        </article>
+        <article
+          className={cn(
+            eoUi.statCardStatic,
+            'group flex-row items-center justify-between gap-3',
+            isAlreadyPublished && eoUi.focusSuccess,
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[#3A5A80]">Trạng thái</p>
+            <strong
+              className={cn(
+                'mt-1.5 inline-flex items-center gap-1.5 text-sm font-bold tracking-tight',
+                isAlreadyPublished ? 'text-emerald-700' : 'text-[#0F2854]',
+              )}
+            >
+              <span
+                className={cn(
+                  'size-2 shrink-0 rounded-full',
+                  isAlreadyPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
+                )}
+                aria-hidden="true"
+              />
+              {isAlreadyPublished ? 'ĐÃ CÔNG BỐ' : 'CHƯA CÔNG BỐ'}
+            </strong>
+            {isAlreadyPublished && publishedTimestamp ? (
+              <span className="mt-0.5 block truncate text-xs text-emerald-700 tabular-nums">
+                {new Date(publishedTimestamp).toLocaleString('vi-VN')}
+              </span>
+            ) : (
+              <p className="mt-0.5 truncate text-xs text-[#526D8F]">Đang chờ khóa bảng điểm</p>
+            )}
+          </div>
+          <span
+            className={cn(
+              'eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl text-white',
+              isAlreadyPublished
+                ? 'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]'
+                : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
+            )}
+          >
+            <ShieldCheck className="size-4" strokeWidth={2} aria-hidden="true" />
+          </span>
         </article>
       </section>
 
       {!isAlreadyPublished ? (
-        <section aria-label="Điều kiện tiên quyết trước khi công bố" className="grid gap-3 md:grid-cols-3">
+        <section
+          aria-label="Điều kiện tiên quyết trước khi công bố"
+          className="eo-stagger grid gap-3 md:grid-cols-3"
+        >
           {preflightSteps.map((step) => (
             <div
               key={step.key}
               className={cn(
-                eoUi.subCard,
-                'flex items-start gap-3 p-3.5',
+                'flex items-center gap-3 rounded-xl border-[1.5px] px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.05)]',
                 step.ready ? eoUi.focusSuccess : eoUi.focusWarn,
               )}
             >
-              {step.ready ? (
-                <CheckCircle2
-                  className="mt-0.5 size-4 shrink-0 text-emerald-600"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Clock className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
-              )}
+              <span
+                className={cn(
+                  'grid size-7 shrink-0 place-items-center rounded-full',
+                  step.ready
+                    ? 'bg-emerald-100/90 text-emerald-700'
+                    : 'bg-amber-100/90 text-amber-700',
+                )}
+                aria-hidden="true"
+              >
+                {step.ready ? <CheckCircle2 className="size-4" /> : <Clock className="size-4" />}
+              </span>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#0F2854]">{step.title}</p>
-                <p className="mt-0.5 text-xs text-[#314C70]">{step.detail}</p>
+                <p className="mt-0.5 text-xs text-[#416084]">{step.detail}</p>
               </div>
             </div>
           ))}
@@ -750,32 +829,38 @@ export function ExaminationOfficerGradePublicationPage() {
             </button>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] text-left text-sm">
-            <thead className={eoUi.tableHead}>
-              <tr>
-                <th className="px-5 py-3">Sinh viên</th>
-                <th className="px-5 py-3">Trạng thái</th>
-                <th className="px-5 py-3">Điểm AI</th>
-                <th className="px-5 py-3">Điểm cuối</th>
-                <th className="px-5 py-3">Khóa điểm</th>
-                <th className="px-5 py-3">Kiểm tra</th>
-                <th className="px-5 py-3">Lý do nghi ngờ</th>
-                {showRowActionColumn ? <th className="px-5 py-3 text-right">Thao tác</th> : null}
-              </tr>
-            </thead>
-            <tbody className={eoUi.tableBody}>
-              {loading && evidence.length === 0 ? (
+        {loading && evidence.length === 0 ? (
+          <div className="px-5 py-10 text-center text-sm font-medium text-[#526D8F]">
+            Đang tải danh sách bài chấm hậu kiểm…
+          </div>
+        ) : evidence.length === 0 ? (
+          !error ? (
+            <div className="p-6">
+              <EmptyState
+                compact
+                icon={LockKeyhole}
+                title="Chưa có dữ liệu hậu kiểm"
+                description="Hiện chưa có dữ liệu chấm bài nào cho ca thi này."
+              />
+            </div>
+          ) : null
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className={eoUi.tableHead}>
                 <tr>
-                  <td
-                    colSpan={showRowActionColumn ? 8 : 7}
-                    className="px-5 py-8 text-center text-sm font-medium text-[#526D8F]"
-                  >
-                    Đang tải danh sách bài chấm hậu kiểm…
-                  </td>
+                  <th className="px-5 py-3">Sinh viên</th>
+                  <th className="px-5 py-3">Trạng thái</th>
+                  <th className="px-5 py-3">Điểm AI</th>
+                  <th className="px-5 py-3">Điểm cuối</th>
+                  <th className="px-5 py-3">Khóa điểm</th>
+                  <th className="px-5 py-3">Kiểm tra</th>
+                  <th className="px-5 py-3">Lý do nghi ngờ</th>
+                  {showRowActionColumn ? <th className="px-5 py-3 text-right">Thao tác</th> : null}
                 </tr>
-              ) : null}
-              {evidence.map((item) => {
+              </thead>
+              <tbody className={eoUi.tableBody}>
+                {evidence.map((item) => {
                 const isSuspended = isSuspendedOverrideReason(item.overrideReason)
                 const isAbsent = isAbsentOverrideReason(item.overrideReason)
                 const isAutoLocked = isKioskAutoLockedPendingReview(item)
@@ -902,19 +987,10 @@ export function ExaminationOfficerGradePublicationPage() {
                   </tr>
                 )
               })}
-            </tbody>
-          </table>
-        </div>
-        {!loading && !error && evidence.length === 0 ? (
-          <div className="p-5">
-            <EmptyState
-              compact
-              icon={LockKeyhole}
-              title="Chưa có dữ liệu hậu kiểm"
-              description="Hiện chưa có dữ liệu chấm bài nào cho ca thi này."
-            />
+              </tbody>
+            </table>
           </div>
-        ) : null}
+        )}
       </section>
 
       {confirmPublishOpen ? (

@@ -660,8 +660,9 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('button', { name: /Hồ sơ & Nhật ký ca/i }))
     expect(await screen.findByText('Hồ sơ Tổng hợp Ca thi')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Gỡ đình chỉ/i }))
+    fireEvent.click(screen.getAllByRole('button', { name: /Gỡ đình chỉ/i })[0])
 
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/Mở lại phòng thi cho thí sinh làm tiếp/i)).toBeInTheDocument()

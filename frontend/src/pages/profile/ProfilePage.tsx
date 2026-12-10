@@ -53,14 +53,28 @@ function ProfileField({
   icon: Icon,
   label,
   value,
+  enhanced = false,
 }: {
   icon: typeof UserRound
   label: string
   value: string
+  enhanced?: boolean
 }) {
   return (
-    <div className="flex min-w-0 items-start gap-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-3.5 py-3">
-      <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
+    <div
+      className={
+        enhanced
+          ? 'flex min-w-0 items-start gap-3 rounded-xl border-[1.5px] border-[#6C99C9] bg-white px-3.5 py-3 shadow-[0_2px_6px_rgba(15,40,84,0.07)]'
+          : 'flex min-w-0 items-start gap-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-3.5 py-3'
+      }
+    >
+      <span
+        className={
+          enhanced
+            ? 'mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_4px_10px_-2px_rgba(37,99,235,0.38)]'
+            : 'mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]'
+        }
+      >
         <Icon className="size-4" aria-hidden="true" />
       </span>
       <div className="min-w-0 flex-1">
@@ -126,6 +140,10 @@ export function ProfilePage() {
   const [preferences, setPreferences] = useState<DevicePreferences>(() => readDevicePreferences())
   const fullName = user?.fullName?.trim() || 'Người dùng'
   const portalRole = (user ? canonicalRole(user.role) : null) ?? 'Student'
+  const isEnhancedPortal = portalRole === 'ExaminationOfficer' || portalRole === 'Admin'
+  const enhancedSectionClass =
+    'overflow-hidden rounded-2xl border-[1.5px] border-[#6392C4] bg-white shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_8px_24px_-12px_rgba(15,40,84,0.16),0_2px_6px_rgba(15,40,84,0.06)]'
+  const enhancedBodyWell = 'bg-[linear-gradient(180deg,#E3EFFB_0%,#EDF6FD_100%)]'
   const roleLabel = ROLE_LABELS[portalRole]
   const identityCode = portalRole === 'Student' ? (user?.studentCode || 'Chưa cập nhật') : roleLabel
   const changePreference = <Key extends keyof DevicePreferences>(
@@ -174,36 +192,42 @@ export function ProfilePage() {
 
       <div className="grid gap-4 lg:auto-rows-fr lg:grid-cols-2 lg:items-stretch">
         {portalRole !== 'Student' && (
-          <section className={cn(ds.section, 'h-full')}>
+          <section className={cn(isEnhancedPortal ? enhancedSectionClass : ds.section, 'h-full')}>
             <SectionHeader
               icon={UserRound}
               title="Thông tin cá nhân"
               hint="Thông tin định danh được đồng bộ từ tài khoản hệ thống"
             />
-            <div className={cn(ds.sectionBody, 'space-y-5')}>
-              <div className="flex flex-col gap-4 rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#eef8fc_0%,#ffffff_65%)] p-4 sm:flex-row sm:items-center">
+            <div className={cn(ds.sectionBody, isEnhancedPortal && enhancedBodyWell, 'space-y-5')}>
+              <div
+                className={
+                  isEnhancedPortal
+                    ? 'flex flex-col gap-4 rounded-2xl border-[1.5px] border-[#6C99C9] bg-white p-4 shadow-[0_2px_8px_rgba(15,40,84,0.08)] sm:flex-row sm:items-center'
+                    : 'flex flex-col gap-4 rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#eef8fc_0%,#ffffff_65%)] p-4 sm:flex-row sm:items-center'
+                }
+              >
                 <span className="grid size-20 shrink-0 place-items-center rounded-2xl bg-[#0F2854] text-2xl font-black text-white shadow-[0_10px_24px_rgba(15,40,84,0.24)]">
                   {getInitials(fullName) || 'ND'}
                 </span>
                 <div className="min-w-0 flex-1">
                   <h2 className="break-words text-xl leading-snug font-black text-[#0F2854]">{fullName}</h2>
                   <p className="mt-1 break-all text-sm text-[#1E3A5F]">{user?.email || 'Chưa cập nhật email'}</p>
-                  <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#9EB7D2] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
+                  <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#6DA3DC] bg-[#E3F1FC] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
                     <UsersRound className="size-3.5" aria-hidden="true" />
                     {roleLabel}
                   </span>
                 </div>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <ProfileField icon={UserRound} label="Họ và tên" value={fullName} />
-                <ProfileField icon={Mail} label="Email" value={user?.email || 'Chưa cập nhật'} />
-                <ProfileField icon={UsersRound} label="Vai trò" value={roleLabel} />
-                <ProfileField icon={CalendarDays} label="Ngày tạo tài khoản" value={formatCreatedAt(user?.createdAt)} />
+                <ProfileField enhanced={isEnhancedPortal} icon={UserRound} label="Họ và tên" value={fullName} />
+                <ProfileField enhanced={isEnhancedPortal} icon={Mail} label="Email" value={user?.email || 'Chưa cập nhật'} />
+                <ProfileField enhanced={isEnhancedPortal} icon={UsersRound} label="Vai trò" value={roleLabel} />
+                <ProfileField enhanced={isEnhancedPortal} icon={CalendarDays} label="Ngày tạo tài khoản" value={formatCreatedAt(user?.createdAt)} />
               </div>
             </div>
           </section>
         )}
-        <section className={cn(ds.section, 'flex h-full flex-col', portalRole === 'Student' && 'order-2')}>
+        <section className={cn(isEnhancedPortal ? enhancedSectionClass : ds.section, 'flex h-full flex-col', portalRole === 'Student' && 'order-2')}>
           <SectionHeader
             icon={ShieldCheck}
             title="Bảo mật tài khoản"
@@ -212,13 +236,16 @@ export function ProfilePage() {
           <div
             className={cn(
               ds.sectionBody,
+              isEnhancedPortal && enhancedBodyWell,
               'flex flex-1 flex-col',
               portalRole === 'Student' ? 'gap-3' : 'gap-5',
             )}
           >
             <div
               className={cn(
-                'flex items-center rounded-2xl border border-[#b7e4cf] bg-[linear-gradient(135deg,#e8f8f1_0%,#f7fcfa_100%)] p-4',
+                isEnhancedPortal
+                  ? 'flex items-center rounded-2xl border-[1.5px] border-emerald-400 bg-[linear-gradient(135deg,#E2F7EE_0%,#F6FCFA_100%)] p-4 shadow-[0_2px_6px_rgba(15,40,84,0.06)]'
+                  : 'flex items-center rounded-2xl border border-[#b7e4cf] bg-[linear-gradient(135deg,#e8f8f1_0%,#f7fcfa_100%)] p-4',
                 portalRole === 'Student' ? 'h-[88px]' : 'h-28',
               )}
             >
@@ -235,7 +262,15 @@ export function ProfilePage() {
               </div>
             </div>
 
-            <div aria-disabled={isGoogleLogin} className={cn('flex h-full flex-1 flex-col justify-between gap-4 rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#edf7fc_0%,#ffffff_72%)] p-4 sm:flex-row sm:items-center', isGoogleLogin && 'border-[#9EB7D2] bg-none bg-[#F4FBFD]')}>
+            <div
+              aria-disabled={isGoogleLogin}
+              className={cn(
+                isEnhancedPortal
+                  ? 'flex h-full flex-1 flex-col justify-between gap-4 rounded-2xl border-[1.5px] border-[#6C99C9] bg-white p-4 shadow-[0_2px_8px_rgba(15,40,84,0.08)] sm:flex-row sm:items-center'
+                  : 'flex h-full flex-1 flex-col justify-between gap-4 rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#edf7fc_0%,#ffffff_72%)] p-4 sm:flex-row sm:items-center',
+                isGoogleLogin && 'border-[#9EB7D2] bg-none bg-[#F4FBFD]',
+              )}
+            >
               <div className="flex min-w-0 items-start gap-3">
                 <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]">
                   <KeyRound className="size-5" aria-hidden="true" />

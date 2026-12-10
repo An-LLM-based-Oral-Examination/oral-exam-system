@@ -5,10 +5,11 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardList,
-  LoaderCircle,
+  DoorOpen,
   Plus,
   RefreshCw,
   Send,
+  Users,
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { classService } from '@/services/class.service'
@@ -25,6 +26,11 @@ import type {
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
 import { eoUi } from '@/components/examination-officer/eoUi'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
+import {
+  ExamCardsSkeleton,
+  SessionFiveStepProgress,
+} from '@/components/examination-officer/PortalVipPrimitives'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -1225,90 +1231,104 @@ export function ExaminationOfficerExamManagementPage() {
         </div>
       ) : null}
 
-      <section className={eoUi.card}>
-        <div
-          className={cn(
-            eoUi.cardHeader,
-            'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
-          )}
-        >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className={eoUi.cardTitle}>Đợt tổ chức kỳ thi</h2>
-              <span className={eoUi.pillBrand}>
-                {isLoading ? '…' : `${visibleSessions.length}/${sessions.length}`}
-              </span>
-            </div>
-            <p className={eoUi.cardHint}>
-              Chọn một đợt thi để quản lý đề thi, thí sinh, phòng thi (tự động hoặc thêm tay), giám sát và công bố điểm.
-            </p>
+      <header className={eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>Đợt tổ chức kỳ thi</h2>
+            <span className={eoUi.bannerPill}>
+              {isLoading ? '…' : `${visibleSessions.length}/${sessions.length}`}
+            </span>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setIsSemesterPrepOpen(true)}
-              disabled={isLoading || semesters.length === 0}
-              className={eoUi.btnOutline}
-            >
-              <Send className="size-4" /> Yêu cầu đề theo kỳ
-            </button>
-            <button
-              ref={createShiftButtonRef}
-              type="button"
-              onClick={openCreateShift}
-              className={eoUi.btnPrimary}
-            >
-              <Plus className="size-4" /> Tạo ca thi
-            </button>
-          </div>
+          <p className={eoUi.pageSubtitle}>
+            Chọn một đợt thi để quản lý đề thi, thí sinh, phòng thi (tự động hoặc thêm tay), giám sát và công bố điểm.
+          </p>
         </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsSemesterPrepOpen(true)}
+            disabled={isLoading || semesters.length === 0}
+            className={eoUi.bannerBtnOutline}
+          >
+            <Send className="size-4" /> Yêu cầu đề theo kỳ
+          </button>
+          <button
+            ref={createShiftButtonRef}
+            type="button"
+            onClick={openCreateShift}
+            className={eoUi.bannerBtnPrimary}
+          >
+            <Plus className="size-4" /> Tạo ca thi
+          </button>
+        </div>
+      </header>
 
-        <div className="grid gap-3 border-b border-[#4988C4]/16 bg-[#F7FAFE] px-5 py-3.5 sm:grid-cols-2 lg:grid-cols-4">
+      <section className={eoUi.card}>
+        <div className="eo-stagger grid gap-2.5 border-b-[1.5px] border-[#7EAAD6] bg-[linear-gradient(180deg,#DDEBF8_0%,#E8F2FC_100%)] p-3.5 sm:grid-cols-2 lg:grid-cols-4">
           {[
             {
               label: 'Tổng đợt thi',
               value: examSummary.totalSessions,
               icon: ClipboardList,
+              cardClass: 'border-[#5A8DC4] bg-[linear-gradient(135deg,#FFFFFF_0%,#E8F3FE_100%)]',
+              iconClass:
+                'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
+              valueClass: 'text-[#0F2854]',
             },
             {
               label: 'Phòng đã mở',
               value: examSummary.totalRooms,
               icon: CalendarDays,
+              cardClass: 'border-[#42A0BA] bg-[linear-gradient(135deg,#FFFFFF_0%,#E4F7FC_100%)]',
+              iconClass:
+                'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] text-white shadow-[0_6px_14px_-4px_rgba(14,116,144,0.42)]',
+              valueClass: examSummary.totalRooms > 0 ? 'text-[#0B5A70]' : 'text-[#0F2854]',
             },
             {
               label: 'Sắp diễn ra',
               value: examSummary.upcoming,
               icon: CalendarClock,
+              cardClass: 'border-[#D69628] bg-[linear-gradient(135deg,#FFFFFF_0%,#FEF5DF_100%)]',
+              iconClass:
+                'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] text-white shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]',
+              valueClass: examSummary.upcoming > 0 ? 'text-[#8B4B03]' : 'text-[#0F2854]',
             },
             {
               label: 'Đã mở đề',
               value: examSummary.published,
               icon: CheckCircle2,
+              cardClass: 'border-[#42AA80] bg-[linear-gradient(135deg,#FFFFFF_0%,#E4F9F0_100%)]',
+              iconClass:
+                'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] text-white shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]',
+              valueClass: examSummary.published > 0 ? 'text-[#0A5E44]' : 'text-[#0F2854]',
             },
-          ].map(({ label, value, icon: Icon }) => (
+          ].map(({ label, value, icon: Icon, cardClass, iconClass, valueClass }) => (
             <div
               key={label}
-              className={cn(eoUi.subCard, 'flex items-center justify-between gap-3 px-4 py-3')}
+              className={cn(
+                'group flex items-center justify-between gap-3 rounded-xl border-[1.5px] px-3.5 py-2.5 shadow-[0_3px_10px_-2px_rgba(15,40,84,0.09)] transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:shadow-[0_10px_20px_-8px_rgba(15,40,84,0.18)] motion-reduce:transform-none motion-reduce:transition-none',
+                cardClass,
+              )}
             >
               <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-[#526D8F]">{label}</p>
-                <p className="mt-0.5 text-xl leading-tight font-semibold text-[#0F2854] tabular-nums">
+                <p className="truncate text-xs font-semibold text-[#33537A]">{label}</p>
+                <p className={cn('mt-0.5 text-2xl leading-tight font-bold tabular-nums', valueClass)}>
                   {value}
                 </p>
               </div>
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-[#4988C4]/22 bg-[#EEF6FE] text-[#1C4D8D]">
-                <Icon className="size-4" aria-hidden="true" />
+              <span className={cn('eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl', iconClass)}>
+                <Icon className="size-4" strokeWidth={2} aria-hidden="true" />
               </span>
             </div>
           ))}
         </div>
 
-        <div className="flex flex-col gap-3 border-b border-[#4988C4]/16 px-5 py-3.5 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-3 border-b-[1.5px] border-[#7EAAD6] bg-white px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center">
           <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="session-search">
             <span className="sr-only">Tìm đợt thi</span>
             <SearchField
               id="session-search"
-              className={cn(eoUi.inputField, 'pl-10')}
+              className={cn(eoUi.inputField, 'pl-9')}
               value={sessionSearch}
               placeholder="Tìm theo tên môn, mã môn hoặc phòng thi"
               onChange={(event) => setSessionSearch(event.target.value)}
@@ -1322,7 +1342,9 @@ export function ExaminationOfficerExamManagementPage() {
                 options={semesterFilterOptions}
                 onChange={handleSemesterFilterChange}
                 className="w-full shrink-0 sm:w-56"
-                menuMinWidth={220}
+                menuMinWidth={240}
+                wrapOptions
+                buttonClassName={eoUi.filterButton}
               />
             ) : null}
             <FilterDropMenu
@@ -1338,6 +1360,8 @@ export function ExaminationOfficerExamManagementPage() {
               }
               className="w-full shrink-0 sm:w-44"
               menuMinWidth={184}
+              wrapOptions
+              buttonClassName={eoUi.filterButton}
             />
             <button
               type="button"
@@ -1350,12 +1374,9 @@ export function ExaminationOfficerExamManagementPage() {
           </div>
         </div>
 
-        <div className="p-5">
+        <div className={eoUi.cardGridWell}>
           {isLoading && visibleSessions.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm font-medium text-[#314C70]">
-              <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
-              Đang tải danh sách đợt thi…
-            </div>
+            <ExamCardsSkeleton count={4} label="Đang tải danh sách đợt thi…" />
           ) : visibleSessions.length === 0 && !isLoading ? (
             <EmptyState
               compact
@@ -1387,7 +1408,10 @@ export function ExaminationOfficerExamManagementPage() {
               }
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
+            <div
+              key={`${semesterFilter}-${attemptFilter}`}
+              className="eo-stagger grid gap-3.5 md:grid-cols-2"
+            >
               {visibleSessions.map((session) => {
                 const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
                 const attemptLabel = formatAttemptTypeLabel(attemptType)
@@ -1408,64 +1432,99 @@ export function ExaminationOfficerExamManagementPage() {
                 return (
                   <article
                     key={session.id}
+                    {...eoSpotlightHandlers}
                     onClick={(event) => {
                       if (shouldIgnoreRowClick(event)) return
                       navigate(`/examination-officer/exams/${session.id}`)
                     }}
-                    className={cn(eoUi.subCardInteractive, 'cursor-pointer px-4 py-4')}
+                    className={cn(
+                      eoUi.subCardInteractive,
+                      'group flex cursor-pointer flex-col justify-between overflow-hidden',
+                    )}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={attemptType === 'RE' ? eoUi.pillWarning : eoUi.pillBrand}>
-                            {attemptLabel}
-                          </span>
-                          <strong className="truncate text-sm font-semibold text-[#0F2854]">
+                    <div className="space-y-3 px-4 pt-3.5 pb-3">
+                      <div className="flex items-start gap-3">
+                        <span
+                          className={cn(
+                            'eo-icon-spring mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl text-white',
+                            attemptType === 'RE'
+                              ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_5px_12px_-3px_rgba(217,119,6,0.45)]'
+                              : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]',
+                          )}
+                          aria-hidden="true"
+                        >
+                          <CalendarDays className="size-4" strokeWidth={2} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={attemptType === 'RE' ? eoUi.pillWarning : eoUi.pillBrand}>
+                              {attemptLabel}
+                            </span>
+                            <span className="text-xs font-medium text-[#416084] tabular-nums">
+                              {formatEoDate(session.examDate)}
+                            </span>
+                          </div>
+                          <strong className="mt-1 block truncate text-[15px] font-bold text-[#0F2854]">
                             {session.title || session.id}
                           </strong>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#526D8F]">
-                          <span className="tabular-nums">{formatEoDate(session.examDate)}</span>
-                          <span>·</span>
-                          <span className="font-medium text-[#1C4D8D]">
-                            {sessionShifts.length} phòng
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={statusMeta.chipClass}>{statusMeta.label}</span>
+                        {prep ? (
+                          <span
+                            className={
+                              prep.status === 'HANDED_OVER' ? eoUi.pillSuccess : eoUi.pillBrand
+                            }
+                          >
+                            Đề: {formatPreparationStatusLabel(prep.status)}
                           </span>
-                          {typeof session.candidateCount === 'number' ? (
-                            <>
-                              <span>·</span>
-                              <span className="font-medium text-[#0F2854]">
-                                {session.candidateCount} thí sinh
-                              </span>
-                            </>
-                          ) : null}
-                          <span>·</span>
-                          <span className={statusMeta.chipClass}>{statusMeta.label}</span>
-                          {prep ? (
-                            <span
-                              className={
-                                prep.status === 'HANDED_OVER' ? eoUi.pillSuccess : eoUi.pillBrand
-                              }
-                            >
-                              Đề: {formatPreparationStatusLabel(prep.status)}
-                            </span>
-                          ) : preparationsLoadError ? (
-                            <span className={eoUi.pillNeutral}>Chưa tải trạng thái đề</span>
-                          ) : (
-                            <span className={eoUi.pillWarning}>Chưa yêu cầu đề</span>
-                          )}
-                        </div>
-                        {labList.length > 0 ? (
-                          <p className="truncate text-[11px] text-[#526D8F]">
-                            Phòng thi: {labList.slice(0, 6).join(', ')}
-                            {labList.length > 6 ? ` (+${labList.length - 6})` : ''}
-                          </p>
+                        ) : preparationsLoadError ? (
+                          <span className={eoUi.pillNeutral}>Chưa tải trạng thái đề</span>
+                        ) : (
+                          <span className={eoUi.pillWarning}>Chưa yêu cầu đề</span>
+                        )}
+                        <span className={eoUi.pillTeal}>
+                          <DoorOpen className="size-3" aria-hidden="true" />
+                          {sessionShifts.length} phòng
+                        </span>
+                        {typeof session.candidateCount === 'number' ? (
+                          <span className={eoUi.pillNeutral}>
+                            <Users className="size-3 text-[#1C4D8D]" aria-hidden="true" />
+                            {session.candidateCount} thí sinh
+                          </span>
                         ) : null}
                       </div>
+
+                      <SessionFiveStepProgress
+                        hasCandidates={(session.candidateCount ?? 0) > 0}
+                        hasShifts={sessionShifts.length > 0}
+                        isPrepHandedOver={prep?.status === 'HANDED_OVER'}
+                        hasAllocatedTickets={sessionShifts.some(
+                          (item) => (item.assignedTicketsCount ?? 0) > 0,
+                        )}
+                        isGradesPublished={
+                          sessionShifts.length > 0 &&
+                          sessionShifts.every((item) => Boolean(item.isGradesPublished))
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
+                      <p className="min-w-0 truncate text-xs font-medium text-[#3B597C]">
+                        {labList.length > 0
+                          ? `Phòng thi: ${labList.slice(0, 6).join(', ')}${labList.length > 6 ? ` (+${labList.length - 6})` : ''}`
+                          : 'Chưa gán phòng thi'}
+                      </p>
                       <Link
                         to={`/examination-officer/exams/${session.id}`}
-                        className={cn(eoUi.btnOutline, 'h-9 shrink-0 px-3 text-xs')}
+                        className={cn(
+                          eoUi.btnOutline,
+                          'h-8 shrink-0 px-3 text-xs group-hover:border-[#1C4D8D] group-hover:bg-[#1C4D8D] group-hover:text-white',
+                        )}
                       >
-                        Chi tiết <ArrowRight className="size-3.5" />
+                        Chi tiết <ArrowRight className={cn('size-3.5', eoUi.arrowGlide)} />
                       </Link>
                     </div>
                   </article>

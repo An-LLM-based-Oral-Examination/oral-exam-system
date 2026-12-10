@@ -353,7 +353,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             <form
               onSubmit={handleSave}
               noValidate
-              className="space-y-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4"
+              className={cn(adminUi.insetBox, 'space-y-3 p-4')}
             >
               <h3 className="text-base font-bold text-[#0F2854]">
                 {editing === 'new' ? 'Thêm chuẩn đầu ra mới' : `Chỉnh sửa ${editing.cloCode}`}
@@ -394,7 +394,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                     onChange={(e) =>
                       setForm({ ...form, bloomLevel: e.target.value as CloBloomLevel })
                     }
-                    className={cn(ds.field, adminUi.input, 'mt-1.5 font-medium')}
+                    className={cn(adminUi.select, 'mt-1.5')}
                   >
                     {CLO_BLOOM_LEVELS.map((level) => (
                       <option key={level} value={level}>
@@ -486,7 +486,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
             </form>
           ) : null}
 
-          <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+          <div className="overflow-hidden rounded-xl border-[1.5px] border-[#7EAAD6] bg-white">
             {loading ? (
               <LoadingState label="Đang tải danh sách CLO…" className="min-h-48" />
             ) : problem && clos.length === 0 ? null : clos.length === 0 ? (
@@ -572,7 +572,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                   </table>
                 </div>
 
-                <div className="space-y-3 p-3.5 md:hidden">
+                <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 p-3.5 md:hidden')}>
                   {clos.map((clo) => (
                     <article
                       key={clo.id}
