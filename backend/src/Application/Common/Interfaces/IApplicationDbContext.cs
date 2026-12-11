@@ -298,6 +298,47 @@ public interface IApplicationDbContext
 
         await SaveChangesAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Chuyển phiên bản hoạt động (is_active) giữa các Khung đề thi thật (OFFICIAL) đã tồn tại trong cùng một môn học.
+    /// Phải được gọi bên trong ExecuteCourseBlueprintLockAsync để đảm bảo tuần tự hóa và toàn vẹn partial unique index.
+    /// </summary>
+    async Task<List<Guid>> SwitchActiveOfficialBlueprintVersionAsync(
+        Guid courseId,
+        Guid targetStructureId,
+        CancellationToken cancellationToken = default)
+    {
+        var activeOthers = await ExamStructures
+            .Where(s => s.CourseId == courseId
+                && s.StructureKind == OralExamination.Domain.Enums.ExamStructureKind.Official
+                && s.IsActive
+                && s.Id != targetStructureId)
+            .ToListAsync(cancellationToken);
+
+        var previousIds = activeOthers.Select(s => s.Id).ToList();
+        foreach (var other in activeOthers)
+        {
+            other.IsActive = false;
+        }
+        if (activeOthers.Count > 0)
+        {
+            await SaveChangesAsync(cancellationToken);
+        }
+
+        var target = await ExamStructures
+            .FirstOrDefaultAsync(
+                s => s.Id == targetStructureId
+                    && s.CourseId == courseId
+                    && s.StructureKind == OralExamination.Domain.Enums.ExamStructureKind.Official,
+                cancellationToken);
+        if (target is not null && !target.IsActive)
+        {
+            target.IsActive = true;
+            await SaveChangesAsync(cancellationToken);
+        }
+
+        return previousIds;
+    }
 }
 
 public sealed class InClassSubmissionSnapshot

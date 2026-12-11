@@ -748,6 +748,70 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Bước 2.3b: Tìm kiếm sinh viên đang hoạt động theo MSSV / họ tên / email để Khảo thí thêm thủ công vào đợt thi.
+    /// </summary>
+    [HttpGet("students/search")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(List<OfficialExamStudentLookupDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SearchStudents(
+        [FromQuery(Name = "q")] string? query = null,
+        [FromQuery] Guid? sessionId = null,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new SearchOfficialExamStudentsQuery(actorId.Value, query, sessionId, pageSize),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
+    /// Bước 2.3c: Khảo thí thêm thủ công một hoặc nhiều thí sinh (theo MSSV hoặc studentId) vào official_exam_candidates.
+    /// </summary>
+    [HttpPost("sessions/{sessionId:guid}/candidates")]
+    [HttpPost("seasons/{sessionId:guid}/candidates")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(AddSessionCandidatesResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> AddSessionCandidates(
+        Guid sessionId,
+        [FromBody] AddSessionCandidatesRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung yêu cầu thêm thí sinh không được để trống.");
+        }
+
+        var result = await _sender.Send(
+            new AddSessionCandidatesCommand(actorId.Value, sessionId, request.StudentCodes, request.StudentIds),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
     /// Bước 2.4: Xóa một thí sinh khỏi danh sách dự thi (chặn 409 nếu thí sinh đã có vé phòng thi).
     /// </summary>
     [HttpDelete("sessions/{sessionId:guid}/candidates/{studentId:guid}")]
@@ -1140,11 +1204,17 @@ public class OfficialExamsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> DeleteShift(Guid id, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> DeleteShift(
+        Guid id,
+        [FromQuery] bool revokeUnusedTickets = false,
+        [FromQuery] bool allowPastStartIfUnopened = false,
+        CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
         if (actorId is null) return Unauthorized();
-        var result = await _sender.Send(new DeleteExamShiftCommand(actorId.Value, GetActorRole(), id), cancellationToken);
+        var result = await _sender.Send(
+            new DeleteExamShiftCommand(actorId.Value, GetActorRole(), id, revokeUnusedTickets, allowPastStartIfUnopened),
+            cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 

@@ -65,6 +65,10 @@ public static class ExamShiftCertificateHashGenerator
                 ?? submissions.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.AudioHashSha256))?.AudioHashSha256
                 ?? ticket.AudioHashSha256;
 
+            var overrideReason = !string.IsNullOrWhiteSpace(ticket.LecturerAudit?.OverrideReason)
+                ? ticket.LecturerAudit!.OverrideReason
+                : (OfficialExamTicketScoreHelper.HasNoAnswers(ticket) ? "Không làm câu nào (0.00đ)" : null);
+
             rows.Add(new ShiftGradeRowDto
             {
                 Index = i + 1,
@@ -76,7 +80,7 @@ public static class ExamShiftCertificateHashGenerator
                 FinalScore = finalScore.HasValue ? Math.Round(finalScore.Value, 2, MidpointRounding.AwayFromZero) : null,
                 TicketStatus = ticket.Status ?? string.Empty,
                 IsLocked = ticket.IsLocked,
-                OverrideReason = ticket.LecturerAudit?.OverrideReason,
+                OverrideReason = overrideReason,
                 AudioHashSha256 = audioHash
             });
         }

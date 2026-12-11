@@ -163,6 +163,12 @@ public sealed record SaveOfficialBlueprintCommand(
     Guid ActorUserId,
     string? ActorRole) : IRequest<Result<SaveOfficialBlueprintResponse>>;
 
+public sealed record ActivateOfficialBlueprintVersionCommand(
+    Guid CourseId,
+    Guid StructureId,
+    Guid ActorUserId,
+    string? ActorRole) : IRequest<Result<OfficialBlueprintDto>>;
+
 internal static class OfficialBlueprintHelpers
 {
     private static readonly string[] ReadRoles =
@@ -887,6 +893,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         ExamStructure targetStructure;
         bool createdNewVersion = false;
         Guid? previousStructureId = null;
+        var useTwoPhaseActivation = false;
 
         if (currentActive is not null && !isReferenced)
         {
@@ -936,9 +943,13 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
             if (currentActive is not null)
             {
-                currentActive.IsActive = false;
-                previousStructureId = currentActive.Id;
+                previousStructureId = latestExisting?.Id ?? currentActive.Id;
                 createdNewVersion = true;
+                useTwoPhaseActivation = previousStructureId.HasValue && currentActive.Id != previousStructureId.Value;
+                if (!useTwoPhaseActivation)
+                {
+                    currentActive.IsActive = false;
+                }
             }
             else if (latestExisting is not null)
             {
@@ -954,7 +965,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 CreatedBy = command.ActorUserId,
                 Name = req.Name.Trim(),
                 StructureKind = ExamStructureKind.Official,
-                Version = currentActive is not null ? currentActive.Version + 1 : (latestExisting?.Version ?? 0) + 1,
+                Version = (latestExisting?.Version ?? currentActive?.Version ?? 0) + 1,
                 ParentStructureId = previousStructureId,
                 TotalQuestions = totalSlots,
                 EasyCount = easyCount,
@@ -962,7 +973,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 HardCount = hardCount,
                 DurationMinutes = totalDuration,
                 RequiredSetCount = req.RequiredSetCount,
-                IsActive = true,
+                IsActive = !useTwoPhaseActivation,
                 CreatedAt = now
             };
             db.ExamStructures.Add(targetStructure);
@@ -1048,10 +1059,91 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
         await db.SaveChangesAsync(ct);
 
+        if (useTwoPhaseActivation)
+        {
+            await db.SwitchActiveOfficialBlueprintVersionAsync(course.Id, targetStructure.Id, ct);
+            targetStructure.IsActive = true;
+        }
+
         var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, targetStructure, course.Code, ct);
         return Result<SaveOfficialBlueprintResponse>.Success(new SaveOfficialBlueprintResponse(
             dto,
             createdNewVersion,
             previousStructureId));
+    }
+}
+
+public sealed class ActivateOfficialBlueprintVersionCommandHandler(IApplicationDbContext db)
+    : IRequestHandler<ActivateOfficialBlueprintVersionCommand, Result<OfficialBlueprintDto>>
+{
+    public Task<Result<OfficialBlueprintDto>> Handle(ActivateOfficialBlueprintVersionCommand command, CancellationToken ct) =>
+        command.CourseId == Guid.Empty
+            ? ActivateAsync(command, ct)
+            : db.ExecuteCourseBlueprintLockAsync(command.CourseId, token => ActivateAsync(command, token), ct);
+
+    private async Task<Result<OfficialBlueprintDto>> ActivateAsync(ActivateOfficialBlueprintVersionCommand command, CancellationToken ct)
+    {
+        if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, command.ActorUserId, command.ActorRole, UserRole.DepartmentHead, ct))
+        {
+            return Result<OfficialBlueprintDto>.Failure(OfficialExamErrors.Forbidden);
+        }
+
+        var course = await db.Courses.AsNoTracking()
+            .Include(c => c.AcademicProgram)
+            .FirstOrDefaultAsync(c => c.Id == command.CourseId && c.IsActive, ct);
+        if (course is null)
+        {
+            return Result<OfficialBlueprintDto>.Failure("NOT_FOUND: COURSE_NOT_FOUND: Không tìm thấy môn học.");
+        }
+
+        if (!AcademicCourseOwnership.IsOwnedBy(course, command.ActorUserId))
+        {
+            return Result<OfficialBlueprintDto>.Failure(OfficialExamErrors.Forbidden);
+        }
+
+        var target = await db.ExamStructures
+            .FirstOrDefaultAsync(
+                s => s.Id == command.StructureId
+                    && s.CourseId == course.Id
+                    && s.StructureKind == ExamStructureKind.Official,
+                ct);
+        if (target is null)
+        {
+            return Result<OfficialBlueprintDto>.Failure("NOT_FOUND: BLUEPRINT_NOT_FOUND: Không tìm thấy phiên bản Khung đề thi thật.");
+        }
+
+        if (target.IsActive)
+        {
+            var currentDto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct);
+            return Result<OfficialBlueprintDto>.Success(currentDto);
+        }
+
+        var previousIds = await db.SwitchActiveOfficialBlueprintVersionAsync(course.Id, target.Id, ct);
+
+        db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(),
+            UserId = command.ActorUserId,
+            Action = "ACTIVATE_OFFICIAL_BLUEPRINT_VERSION",
+            EntityName = "exam_structures",
+            EntityId = target.Id,
+            OldValues = previousIds.Count > 0
+                ? JsonSerializer.Serialize(new { PreviousActiveIds = previousIds })
+                : null,
+            NewValues = JsonSerializer.Serialize(new
+            {
+                target.CourseId,
+                target.Id,
+                target.Version,
+                target.Name
+            }),
+            CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync(ct);
+
+        var reloadedTarget = await db.ExamStructures.AsNoTracking()
+            .FirstAsync(s => s.Id == target.Id, ct);
+        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, reloadedTarget, course.Code, ct);
+        return Result<OfficialBlueprintDto>.Success(dto);
     }
 }

@@ -52,6 +52,14 @@ public sealed class OfficialBlueprintsController(ISender sender) : ControllerBas
         return result.IsSuccess ? Ok(result.Value) : ToProblem(result.Error);
     }
 
+    [HttpPost("versions/{structureId:guid}/activate")]
+    [Authorize(Roles = "department_head")]
+    public async Task<IActionResult> ActivateVersion(Guid courseId, Guid structureId, CancellationToken ct = default)
+    {
+        var result = await sender.Send(new ActivateOfficialBlueprintVersionCommand(courseId, structureId, ActorId, ActorRole), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToProblem(result.Error);
+    }
+
     private IActionResult ToProblem(string error)
     {
         var status = error == OfficialExamErrors.Forbidden || error.StartsWith("FORBIDDEN", StringComparison.OrdinalIgnoreCase) ? 403

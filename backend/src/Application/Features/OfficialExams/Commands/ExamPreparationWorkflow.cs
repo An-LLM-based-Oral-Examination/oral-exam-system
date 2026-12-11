@@ -12,11 +12,11 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands;
 
-public enum PreparationAction { Request, Configure, Assign, AssignBatch, SaveDraft, ArchiveDraft, RequestChanges, Reject, HandOver, UpdateReuse, UpdateAssignment, DeleteAssignment }
+public enum PreparationAction { Request, Configure, SwitchBlueprint, Assign, AssignBatch, SaveDraft, ArchiveDraft, RequestChanges, Reject, HandOver, UpdateReuse, UpdateAssignment, DeleteAssignment }
 public sealed record ExamPreparationCommand(Guid Id, Guid ActorId, string? ActorRole, PreparationAction Action,
     RequestExamPreparation? Request = null, ConfigureExamBlueprint? Blueprint = null, AssignExamAuthor? Assignment = null,
     SaveExamSetDraft? Draft = null, ReviewExamSet? Review = null, HandOverExamPreparation? Delivery = null, AssignExamAuthors? Assignments = null,
-    int? ReusePercent = null, UpdateExamAuthorAssignment? AssignmentUpdate = null) : IRequest<Result<object>>;
+    int? ReusePercent = null, UpdateExamAuthorAssignment? AssignmentUpdate = null, Guid? TargetStructureId = null) : IRequest<Result<object>>;
 
 public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IRequestHandler<ExamPreparationCommand, Result<object>>
 {
@@ -314,15 +314,13 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 .Select(s => new { s.Id, s.Version })
                 .FirstOrDefaultAsync(ct);
 
-            Guid? parentId = null;
-            if (activeOfficial is not null)
+            var parentId = latestExisting?.Id ?? activeOfficial?.Id;
+            var useTwoPhaseActivation = activeOfficial is not null
+                && parentId.HasValue
+                && activeOfficial.Id != parentId.Value;
+            if (activeOfficial is not null && !useTwoPhaseActivation)
             {
                 activeOfficial.IsActive = false;
-                parentId = activeOfficial.Id;
-            }
-            else if (latestExisting is not null)
-            {
-                parentId = latestExisting.Id;
             }
 
             var structure = new ExamStructure
@@ -332,7 +330,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 CreatedBy = c.ActorId,
                 Name = b.Name.Trim(),
                 StructureKind = ExamStructureKind.Official,
-                Version = activeOfficial is not null ? activeOfficial.Version + 1 : (latestExisting?.Version ?? 0) + 1,
+                Version = (latestExisting?.Version ?? activeOfficial?.Version ?? 0) + 1,
                 ParentStructureId = parentId,
                 TotalQuestions = b.TotalQuestions,
                 DurationMinutes = b.DurationMinutes,
@@ -340,13 +338,238 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 MediumCount = b.MediumCount,
                 HardCount = b.HardCount,
                 RequiredSetCount = requiredSetCount,
-                IsActive = true
+                IsActive = !useTwoPhaseActivation
             };
             BuildDefaultSectionAndSlots(db, structure, b, defaultType.Id);
             db.ExamStructures.Add(structure);
             session.ExamStructureId = structure.Id;
             await db.SaveChangesAsync(ct);
+            if (useTwoPhaseActivation)
+            {
+                await db.SwitchActiveOfficialBlueprintVersionAsync(session.CourseId, structure.Id, ct);
+            }
             return Result<object>.Success(new { StructureId = structure.Id, UpdatedInPlace = false });
+        }
+
+        if (c.Action == PreparationAction.SwitchBlueprint)
+        {
+            if (!c.TargetStructureId.HasValue || c.TargetStructureId.Value == Guid.Empty)
+            {
+                return Fail("VALIDATION: Vui lòng chọn phiên bản Khung đề thi thật hợp lệ.");
+            }
+
+            var targetStructure = await db.ExamStructures.AsNoTracking()
+                .FirstOrDefaultAsync(
+                    s => s.Id == c.TargetStructureId.Value
+                        && s.CourseId == session.CourseId
+                        && s.StructureKind == ExamStructureKind.Official,
+                    ct);
+            if (targetStructure is null)
+            {
+                return Fail("NOT_FOUND: BLUEPRINT_NOT_FOUND: Không tìm thấy phiên bản Khung đề thi thật thuộc môn học này.");
+            }
+
+            var targetSlotCount = await db.ExamStructureSlots.AsNoTracking()
+                .CountAsync(sl => sl.StructureId == targetStructure.Id, ct);
+            if (targetSlotCount == 0 || targetStructure.TotalQuestions <= 0)
+            {
+                return Fail("UNPROCESSABLE: BLUEPRINT_EMPTY: Phiên bản Khung đề chưa có Phần/Vị trí câu hỏi hợp lệ.");
+            }
+
+            if (session.ExamStructureId == targetStructure.Id)
+            {
+                return Result<object>.Success(new
+                {
+                    SessionId = session.Id,
+                    ExamStructureId = targetStructure.Id,
+                    BlueprintVersion = targetStructure.Version,
+                    BlueprintName = targetStructure.Name,
+                    MigratedAssignmentCount = 0
+                });
+            }
+
+            if (await db.OfficialExamSessionSets.AsNoTracking()
+                .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
+            {
+                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Kỳ thi đã có bộ đề được bàn giao. Hãy rút các bộ đề bàn giao trước khi đổi phiên bản Khung đề.");
+            }
+
+            var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
+                .AnyAsync(sh => sh.SessionId == session.Id && sh.Status != "cancelled" && sh.IsExamPublished, ct);
+            var hasTickets = await db.StudentExamTickets.AsNoTracking()
+                .AnyAsync(t => t.Shift != null && t.Shift.SessionId == session.Id, ct);
+            if (hasPublishedShift || hasTickets)
+            {
+                return Fail("CONFLICT: SESSION_ALREADY_PUBLISHED_OR_TICKETED: Kỳ thi đã mở ca hoặc phát vé thi, không thể đổi phiên bản Khung đề.");
+            }
+
+            var oldStructureId = session.ExamStructureId;
+            session.ExamStructureId = targetStructure.Id;
+
+            var migratedAssignmentCount = 0;
+            var sessionAssignments = await db.ExamAuthoringAssignments
+                .Where(a => a.SessionId == session.Id)
+                .ToListAsync(ct);
+
+            if (sessionAssignments.Count > 0)
+            {
+                var assignmentIds = sessionAssignments.Select(a => a.Id).ToList();
+                var assignmentIdsWithSets = (await db.ExamSets.AsNoTracking()
+                    .Where(e => e.AssignmentId.HasValue && assignmentIds.Contains(e.AssignmentId.Value)
+                        && (e.IsActive || e.Status == ExamSetStatus.Official))
+                    .Select(e => e.AssignmentId!.Value)
+                    .Distinct()
+                    .ToListAsync(ct))
+                    .ToHashSet();
+
+                var lecturersAlreadyOnTarget = sessionAssignments
+                    .Where(a => a.StructureId == targetStructure.Id)
+                    .Select(a => a.LecturerId)
+                    .ToHashSet();
+
+                var assignmentsToMigrate = new List<ExamAuthoringAssignment>();
+                foreach (var assignment in sessionAssignments)
+                {
+                    if (assignment.StructureId == targetStructure.Id
+                        || assignmentIdsWithSets.Contains(assignment.Id)
+                        || !lecturersAlreadyOnTarget.Add(assignment.LecturerId))
+                    {
+                        continue;
+                    }
+
+                    assignmentsToMigrate.Add(assignment);
+                }
+
+                if (assignmentsToMigrate.Count > 0)
+                {
+                    var candidateMigrateIds = assignmentsToMigrate.Select(a => a.Id).ToList();
+                    var archivedSets = await db.ExamSets
+                        .Where(e => e.AssignmentId.HasValue
+                            && candidateMigrateIds.Contains(e.AssignmentId.Value)
+                            && !e.IsActive)
+                        .ToListAsync(ct);
+
+                    if (archivedSets.Count > 0)
+                    {
+                        var archivedSetIds = archivedSets.Select(e => e.Id).ToList();
+                        var handedOverArchivedSetIds = (await db.OfficialExamSessionSets.AsNoTracking()
+                            .Where(ss => archivedSetIds.Contains(ss.ExamSetId))
+                            .Select(ss => ss.ExamSetId)
+                            .Distinct()
+                            .ToListAsync(ct))
+                            .ToHashSet();
+
+                        var blockedAssignmentIds = archivedSets
+                            .Where(e => e.Status == ExamSetStatus.Official || handedOverArchivedSetIds.Contains(e.Id))
+                            .Select(e => e.AssignmentId!.Value)
+                            .ToHashSet();
+
+                        if (blockedAssignmentIds.Count > 0)
+                        {
+                            assignmentsToMigrate = assignmentsToMigrate
+                                .Where(a => !blockedAssignmentIds.Contains(a.Id))
+                                .ToList();
+                        }
+
+                        var finalMigrateIds = assignmentsToMigrate.Select(a => a.Id).ToHashSet();
+                        foreach (var archived in archivedSets)
+                        {
+                            if (archived.AssignmentId.HasValue && finalMigrateIds.Contains(archived.AssignmentId.Value))
+                            {
+                                archived.AssignmentId = null;
+                            }
+                        }
+                    }
+                }
+
+                if (assignmentsToMigrate.Count > 0)
+                {
+                    // StructureId là phần của Alternate Key (Id, CourseId, StructureId) -> phải xóa bản ghi cũ chưa dùng và tạo bản thay thế trỏ targetStructure.Id trong cùng transaction.
+                    var replacements = assignmentsToMigrate
+                        .Select(old => new ExamAuthoringAssignment
+                        {
+                            Id = Guid.NewGuid(),
+                            CourseId = old.CourseId,
+                            SessionId = old.SessionId,
+                            StructureId = targetStructure.Id,
+                            LecturerId = old.LecturerId,
+                            AssignedBy = old.AssignedBy,
+                            SetCount = old.SetCount,
+                            Deadline = old.Deadline,
+                            Notes = old.Notes,
+                            AssignedAt = old.AssignedAt
+                        })
+                        .ToList();
+
+                    db.ExamAuthoringAssignments.RemoveRange(assignmentsToMigrate);
+                    await db.SaveChangesAsync(ct);
+
+                    db.ExamAuthoringAssignments.AddRange(replacements);
+                    migratedAssignmentCount = replacements.Count;
+
+                    var notifyLecturerIds = replacements
+                        .Select(r => r.LecturerId)
+                        .Where(id => id != c.ActorId)
+                        .Distinct()
+                        .ToList();
+                    var activeNotifyLecturerIds = notifyLecturerIds.Count > 0
+                        ? (await db.Users.AsNoTracking()
+                            .Where(u => notifyLecturerIds.Contains(u.Id) && u.IsActive)
+                            .Select(u => u.Id)
+                            .ToListAsync(ct))
+                            .ToHashSet()
+                        : new HashSet<Guid>();
+
+                    foreach (var replacement in replacements)
+                    {
+                        if (activeNotifyLecturerIds.Contains(replacement.LecturerId))
+                        {
+                            db.Notifications.Add(WorkflowNotificationFactory.Create(
+                                replacement.LecturerId,
+                                WorkflowNotificationTypes.ExamAuthoringAssigned,
+                                $"Cập nhật phiên bản khung đề {session.Course.Code}",
+                                $"Trưởng Bộ môn đã chuyển đợt thi \"{session.Title}\" sang Khung đề v{targetStructure.Version} ({targetStructure.Name}). Phân công soạn đề của bạn đã được cập nhật theo phiên bản mới.",
+                                "exam_authoring_assignment",
+                                replacement.Id,
+                                new Dictionary<string, string?>
+                                {
+                                    ["sessionId"] = session.Id.ToString(),
+                                    ["assignmentId"] = replacement.Id.ToString(),
+                                    ["structureId"] = targetStructure.Id.ToString(),
+                                    ["courseCode"] = session.Course.Code
+                                }));
+                        }
+                    }
+                }
+            }
+
+            db.AuditLogs.Add(new AuditLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = c.ActorId,
+                EntityName = "official_exam_sessions",
+                EntityId = session.Id,
+                Action = "SWITCH_PREPARATION_BLUEPRINT_VERSION",
+                OldValues = JsonSerializer.Serialize(new { ExamStructureId = oldStructureId }),
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    ExamStructureId = targetStructure.Id,
+                    targetStructure.Version,
+                    targetStructure.Name,
+                    MigratedAssignmentCount = migratedAssignmentCount
+                }),
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await db.SaveChangesAsync(ct);
+            return Result<object>.Success(new
+            {
+                SessionId = session.Id,
+                ExamStructureId = targetStructure.Id,
+                BlueprintVersion = targetStructure.Version,
+                BlueprintName = targetStructure.Name,
+                MigratedAssignmentCount = migratedAssignmentCount
+            });
         }
 
         if (c.Action == PreparationAction.AssignBatch)

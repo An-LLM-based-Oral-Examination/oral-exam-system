@@ -63,6 +63,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
             var oldStatus = shift.Status?.Trim().ToLowerInvariant() ?? ExamShiftWindow.Scheduled;
             var oldIsExamPublished = shift.IsExamPublished;
+            ShiftCloseFinalizationResult? closeFinalization = null;
 
             if (string.Equals(oldStatus, targetStatus, StringComparison.OrdinalIgnoreCase))
             {
@@ -277,49 +278,13 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         $"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' sang '{ExamShiftWindow.Completed}'. Ca thi phải được mở (in_progress) trước khi kết thúc.");
                 }
 
-                var inProgressTickets = await context.StudentExamTickets
-                    .Include(ticket => ticket.SessionSet)
-                    .Include(ticket => ticket.LecturerAudit)
-                    .Include(ticket => ticket.Submissions)
-                    .Include(ticket => ticket.SectionStates)
-                        .ThenInclude(section => section.SlotStates)
-                    .Include(ticket => ticket.SlotStates)
-                    .AsSplitQuery()
-                    .Where(ticket => ticket.ShiftId == shift.Id
-                        && ticket.Status == ExamTicketStatus.InProgress)
-                    .ToListAsync(ct);
                 var closedAtUtc = DateTime.UtcNow;
-                foreach (var ticket in inProgressTickets)
-                {
-                    var hasExamInteraction = !string.IsNullOrWhiteSpace(ticket.DeviceId)
-                        || ticket.DeviceUnlockCount > 0
-                        || ticket.ExamStartedAt.HasValue
-                        || ticket.SectionStates.Count > 0
-                        || ticket.Submissions.Count > 0;
-
-                    if (hasExamInteraction)
-                    {
-                        await TicketSectionClockHelper.FinalizeOnShiftCloseAsync(
-                            context, ticket, ticket.SessionSet?.ExamSetId, closedAtUtc, ct);
-                    }
-                    else if (!ticket.IsLocked && ticket.LecturerAudit is null && !ticket.SubmittedAt.HasValue)
-                    {
-                        // Vé mới chỉ được Giám thị điểm danh vật lý (chưa từng check-in Kiosk, 0 tương tác thi):
-                        // hạ sạch về SCHEDULED khi đóng ca để không gây deadlock công bố điểm và đủ điều kiện chốt vắng thi.
-                        ticket.Status = ExamTicketStatus.Scheduled;
-                        context.AuditLogs.Add(new AuditLog
-                        {
-                            Id = Guid.NewGuid(),
-                            UserId = request.ActorUserId,
-                            Action = "SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET",
-                            EntityName = "student_exam_tickets",
-                            EntityId = ticket.Id,
-                            OldValues = "status=IN_PROGRESS",
-                            NewValues = "status=SCHEDULED",
-                            CreatedAt = closedAtUtc
-                        });
-                    }
-                }
+                closeFinalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
+                    context,
+                    shift.Id,
+                    request.ActorUserId,
+                    closedAtUtc,
+                    ct);
 
                 shift.Status = ExamShiftWindow.Completed;
             }
@@ -408,7 +373,16 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 EntityName = nameof(RealExamSessionShift),
                 EntityId = shift.Id,
                 OldValues = JsonSerializer.Serialize(new { status = oldStatus, isExamPublished = oldIsExamPublished }),
-                NewValues = JsonSerializer.Serialize(new { status = shift.Status, isExamPublished = shift.IsExamPublished, publishedAt = shift.PublishedAt }),
+                NewValues = closeFinalization.HasValue
+                    ? JsonSerializer.Serialize(new
+                    {
+                        status = shift.Status,
+                        isExamPublished = shift.IsExamPublished,
+                        publishedAt = shift.PublishedAt,
+                        autoSubmittedCount = closeFinalization.Value.AutoSubmittedCount,
+                        demotedToScheduledCount = closeFinalization.Value.DemotedToScheduledCount
+                    })
+                    : JsonSerializer.Serialize(new { status = shift.Status, isExamPublished = shift.IsExamPublished, publishedAt = shift.PublishedAt }),
                 CreatedAt = DateTime.UtcNow
             });
 

@@ -595,11 +595,38 @@ public static class TicketSectionClockHelper
         return new TicketSectionClockOutcome(states, finalActive?.SectionId, AutoSubmittedOnTimeout: false, slotStates, finalActiveSlot?.SlotId);
     }
 
+    internal sealed class ShiftClosePreloadCache(
+        HashSet<Guid> existingJobSubmissionIds,
+        Dictionary<Guid, List<GradingJob>> deferredPendingJobsBySubmissionId,
+        Dictionary<Guid, List<ExamSetQuestion>> expectedQuestionsByExamSetId,
+        Dictionary<Guid, Guid> questionTypeByQuestionId,
+        Dictionary<Guid, string> archetypeByTypeId,
+        Dictionary<Guid, List<ExamQuestionItem>> itemsByQuestionId)
+    {
+        public HashSet<Guid> ExistingJobSubmissionIds { get; } = existingJobSubmissionIds;
+        public Dictionary<Guid, List<GradingJob>> DeferredPendingJobsBySubmissionId { get; } = deferredPendingJobsBySubmissionId;
+        public Dictionary<Guid, List<ExamSetQuestion>> ExpectedQuestionsByExamSetId { get; } = expectedQuestionsByExamSetId;
+        public Dictionary<Guid, Guid> QuestionTypeByQuestionId { get; } = questionTypeByQuestionId;
+        public Dictionary<Guid, string> ArchetypeByTypeId { get; } = archetypeByTypeId;
+        public Dictionary<Guid, List<ExamQuestionItem>> ItemsByQuestionId { get; } = itemsByQuestionId;
+    }
+
     public static async Task FinalizeOnShiftCloseAsync(
         IApplicationDbContext db,
         StudentExamTicket ticket,
         Guid? examSetId,
         DateTime nowUtc,
+        CancellationToken ct)
+    {
+        await FinalizeOnShiftCloseAsync(db, ticket, examSetId, nowUtc, preload: null, ct);
+    }
+
+    internal static async Task FinalizeOnShiftCloseAsync(
+        IApplicationDbContext db,
+        StudentExamTicket ticket,
+        Guid? examSetId,
+        DateTime nowUtc,
+        ShiftClosePreloadCache? preload,
         CancellationToken ct)
     {
         if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
@@ -610,7 +637,7 @@ public static class TicketSectionClockHelper
         CloseOpenSectionsOnFinalize(ticket.SectionStates, nowUtc, SectionCompletionReason.ExamSubmitted);
         var slotStates = ticket.SlotStates.ToList();
         TicketSlotClockHelper.CloseOpenSlotsOnFinalize(slotStates, nowUtc, SlotCompletionReason.ExamSubmitted);
-        await AutoSubmitExpiredTicketAsync(db, ticket, examSetId, slotStates, nowUtc, ct);
+        await AutoSubmitExpiredTicketAsync(db, ticket, examSetId, slotStates, nowUtc, ct, preload);
     }
 
     private static async Task AutoSubmitExpiredTicketAsync(
@@ -619,7 +646,8 @@ public static class TicketSectionClockHelper
         Guid? examSetId,
         List<TicketSlotState> slotStates,
         DateTime nowUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        ShiftClosePreloadCache? preload = null)
     {
         foreach (var openSlot in slotStates.Where(s =>
             string.Equals(s.Status, TicketSlotStatus.InProgress, StringComparison.Ordinal)
@@ -631,18 +659,28 @@ public static class TicketSectionClockHelper
             openSlot.UnusedSecondsCarriedOut = 0;
         }
 
-        var existingSubmissions = await db.ExamQuestionSubmissions
-            .Where(s => s.TicketId == ticket.Id)
-            .ToListAsync(ct);
+        var existingSubmissions = preload is not null
+            ? ticket.Submissions.ToList()
+            : await db.ExamQuestionSubmissions
+                .Where(s => s.TicketId == ticket.Id)
+                .ToListAsync(ct);
 
         var existingSubIds = existingSubmissions.Select(s => s.Id).ToList();
-        var existingJobSubIds = existingSubIds.Count > 0
-            ? (await db.GradingJobs.AsNoTracking()
-                .Where(j => existingSubIds.Contains(j.SubmissionId))
-                .Select(j => j.SubmissionId)
-                .ToListAsync(ct))
-                .ToHashSet()
-            : new HashSet<Guid>();
+        HashSet<Guid> existingJobSubIds;
+        if (preload is not null)
+        {
+            existingJobSubIds = preload.ExistingJobSubmissionIds;
+        }
+        else
+        {
+            existingJobSubIds = existingSubIds.Count > 0
+                ? (await db.GradingJobs.AsNoTracking()
+                    .Where(j => existingSubIds.Contains(j.SubmissionId))
+                    .Select(j => j.SubmissionId)
+                    .ToListAsync(ct))
+                    .ToHashSet()
+                : new HashSet<Guid>();
+        }
 
         foreach (var draft in existingSubmissions.Where(s =>
             string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
@@ -674,43 +712,60 @@ public static class TicketSectionClockHelper
         var addedMissingCount = 0;
         if (examSetId.HasValue)
         {
-            var expectedQuestions = await db.ExamSetQuestions
-                .AsNoTracking()
-                .Include(esq => esq.StructureSlot)
-                .Where(esq => esq.ExamSetId == examSetId.Value)
-                .OrderBy(esq => esq.OrderIndex)
-                .ToListAsync(ct);
+            List<ExamSetQuestion> expectedQuestions;
+            Dictionary<Guid, Guid> questionTypeByQuestionId;
+            Dictionary<Guid, string> archetypeByTypeId;
+            Dictionary<Guid, List<ExamQuestionItem>> itemsByQuestionId;
 
-            var expectedQuestionIds = expectedQuestions.Select(esq => esq.ExamQuestionId).ToList();
-            var questionTypeByQuestionId = expectedQuestionIds.Count > 0
-                ? await db.ExamQuestions
+            if (preload is not null)
+            {
+                expectedQuestions = preload.ExpectedQuestionsByExamSetId.TryGetValue(examSetId.Value, out var cachedQuestions)
+                    ? cachedQuestions
+                    : [];
+                questionTypeByQuestionId = preload.QuestionTypeByQuestionId;
+                archetypeByTypeId = preload.ArchetypeByTypeId;
+                itemsByQuestionId = preload.ItemsByQuestionId;
+            }
+            else
+            {
+                expectedQuestions = await db.ExamSetQuestions
                     .AsNoTracking()
-                    .Where(q => expectedQuestionIds.Contains(q.Id))
-                    .ToDictionaryAsync(q => q.Id, q => q.QuestionTypeId, ct)
-                : new Dictionary<Guid, Guid>();
-            var distinctTypeIds = expectedQuestions
-                .Select(esq => esq.StructureSlot?.QuestionTypeId is { } slotTypeId && slotTypeId != Guid.Empty
-                    ? slotTypeId
-                    : (questionTypeByQuestionId.TryGetValue(esq.ExamQuestionId, out var qTypeId) ? qTypeId : Guid.Empty))
-                .Where(id => id != Guid.Empty)
-                .Distinct()
-                .ToList();
-            var archetypeByTypeId = distinctTypeIds.Count > 0
-                ? await db.CourseQuestionTypes
-                    .AsNoTracking()
-                    .Where(qt => distinctTypeIds.Contains(qt.Id))
-                    .ToDictionaryAsync(qt => qt.Id, qt => qt.ArchetypeCode, ct)
-                : new Dictionary<Guid, string>();
+                    .Include(esq => esq.StructureSlot)
+                    .Where(esq => esq.ExamSetId == examSetId.Value)
+                    .OrderBy(esq => esq.OrderIndex)
+                    .ToListAsync(ct);
 
-            var itemsByQuestionId = expectedQuestionIds.Count > 0
-                ? (await db.ExamQuestionItems
-                    .AsNoTracking()
-                    .Where(i => expectedQuestionIds.Contains(i.ExamQuestionId))
-                    .OrderBy(i => i.OrderIndex)
-                    .ToListAsync(ct))
-                    .GroupBy(i => i.ExamQuestionId)
-                    .ToDictionary(g => g.Key, g => g.ToList())
-                : new Dictionary<Guid, List<ExamQuestionItem>>();
+                var expectedQuestionIds = expectedQuestions.Select(esq => esq.ExamQuestionId).ToList();
+                questionTypeByQuestionId = expectedQuestionIds.Count > 0
+                    ? await db.ExamQuestions
+                        .AsNoTracking()
+                        .Where(q => expectedQuestionIds.Contains(q.Id))
+                        .ToDictionaryAsync(q => q.Id, q => q.QuestionTypeId, ct)
+                    : new Dictionary<Guid, Guid>();
+                var distinctTypeIds = expectedQuestions
+                    .Select(esq => esq.StructureSlot?.QuestionTypeId is { } slotTypeId && slotTypeId != Guid.Empty
+                        ? slotTypeId
+                        : (questionTypeByQuestionId.TryGetValue(esq.ExamQuestionId, out var qTypeId) ? qTypeId : Guid.Empty))
+                    .Where(id => id != Guid.Empty)
+                    .Distinct()
+                    .ToList();
+                archetypeByTypeId = distinctTypeIds.Count > 0
+                    ? await db.CourseQuestionTypes
+                        .AsNoTracking()
+                        .Where(qt => distinctTypeIds.Contains(qt.Id))
+                        .ToDictionaryAsync(qt => qt.Id, qt => qt.ArchetypeCode, ct)
+                    : new Dictionary<Guid, string>();
+
+                itemsByQuestionId = expectedQuestionIds.Count > 0
+                    ? (await db.ExamQuestionItems
+                        .AsNoTracking()
+                        .Where(i => expectedQuestionIds.Contains(i.ExamQuestionId))
+                        .OrderBy(i => i.OrderIndex)
+                        .ToListAsync(ct))
+                        .GroupBy(i => i.ExamQuestionId)
+                        .ToDictionary(g => g.Key, g => g.ToList())
+                    : new Dictionary<Guid, List<ExamQuestionItem>>();
+            }
 
             foreach (var esq in expectedQuestions)
             {
@@ -806,17 +861,36 @@ public static class TicketSectionClockHelper
 
         if (existingSubIds.Count > 0)
         {
-            var deferredJobs = await db.GradingJobs
-                .Where(j => existingSubIds.Contains(j.SubmissionId)
-                    && j.Status == "pending"
-                    && j.NextAttemptAt != null
-                    && j.NextAttemptAt > nowUtc)
-                .ToListAsync(ct);
-
-            foreach (var job in deferredJobs)
+            if (preload is not null)
             {
-                job.NextAttemptAt = nowUtc;
-                job.UpdatedAt = nowUtc;
+                foreach (var subId in existingSubIds)
+                {
+                    if (!preload.DeferredPendingJobsBySubmissionId.TryGetValue(subId, out var jobs))
+                    {
+                        continue;
+                    }
+
+                    foreach (var job in jobs)
+                    {
+                        job.NextAttemptAt = nowUtc;
+                        job.UpdatedAt = nowUtc;
+                    }
+                }
+            }
+            else
+            {
+                var deferredJobs = await db.GradingJobs
+                    .Where(j => existingSubIds.Contains(j.SubmissionId)
+                        && j.Status == "pending"
+                        && j.NextAttemptAt != null
+                        && j.NextAttemptAt > nowUtc)
+                    .ToListAsync(ct);
+
+                foreach (var job in deferredJobs)
+                {
+                    job.NextAttemptAt = nowUtc;
+                    job.UpdatedAt = nowUtc;
+                }
             }
         }
 
