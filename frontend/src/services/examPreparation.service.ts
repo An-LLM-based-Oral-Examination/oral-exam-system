@@ -278,6 +278,19 @@ export const examPreparationService = {
       )
     ).data
   },
+  async switchBlueprintVersion(sessionId: string, structureId: string) {
+    return (
+      await apiClient.put<{
+        sessionId: string
+        examStructureId: string
+        blueprintVersion: number
+        blueprintName: string
+        migratedAssignmentCount: number
+      }>(`${root}/sessions/${encodeURIComponent(sessionId)}/preparation/blueprint-version`, {
+        structureId,
+      })
+    ).data
+  },
   async assignBatch(
     sessionId: string,
     input: {

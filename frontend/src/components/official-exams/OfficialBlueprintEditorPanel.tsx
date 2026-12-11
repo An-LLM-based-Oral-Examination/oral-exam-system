@@ -9,6 +9,7 @@ import {
   Clock3,
   Copy,
   Eye,
+  FileCheck2,
   History,
   Layers,
   Plus,
@@ -42,8 +43,14 @@ import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { courseCloService } from '@/services/courseClo.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
+import { examPreparationService } from '@/services/examPreparation.service'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
+import {
+  SamplePaperCreateDialog,
+  SamplePaperViewerDialog,
+} from '@/components/official-exams/SamplePaperDialogs'
 import type { CourseClo } from '@/types/courseClo.types'
+import type { ExamPaper } from '@/types/examPreparation.types'
 import type {
   BlueprintInputMode,
   CourseQuestionTypeDto,
@@ -329,6 +336,10 @@ export function OfficialBlueprintEditorPanel({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState<OfficialBlueprintDto | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
+  const [activatingVersionId, setActivatingVersionId] = useState<string | null>(null)
+  const [loadingIntoEditorId, setLoadingIntoEditorId] = useState<string | null>(null)
+  const [coursePapers, setCoursePapers] = useState<ExamPaper[]>([])
+  const [sampleDialog, setSampleDialog] = useState<'create' | 'view' | 'edit' | null>(null)
   const [allQuestionTypes, setAllQuestionTypes] = useState<CourseQuestionTypeDto[]>([])
   const [allClos, setAllClos] = useState<CourseClo[]>([])
   const isMountedRef = useRef(true)
@@ -355,16 +366,20 @@ export function OfficialBlueprintEditorPanel({
       setLoading(true)
       setError('')
       try {
-        const [bpRes, versionList, qtList, cloList] = await Promise.all([
+        const [bpRes, versionList, qtList, cloList, paperList] = await Promise.all([
           officialBlueprintService.getActive(courseId, controller.signal),
           officialBlueprintService.listVersions(courseId, controller.signal),
           courseQuestionTypeService.list(courseId, true, controller.signal),
           courseCloService.list(courseId),
+          Promise.resolve(
+            examPreparationService.papers?.(courseId, undefined, controller.signal),
+          ).catch(() => [] as ExamPaper[]),
         ])
         if (!isMountedRef.current || controller.signal.aborted || epoch !== loadEpochRef.current) return
 
         const activeQts = qtList.filter((item) => item.isActive)
         const activeClos = cloList.filter((item) => item.isActive)
+        setCoursePapers(Array.isArray(paperList) ? paperList : [])
         setAllQuestionTypes(qtList)
         setAllClos(cloList)
         setQuestionTypes(activeQts)
@@ -1210,7 +1225,7 @@ export function OfficialBlueprintEditorPanel({
         sections: payloadSections,
       })
       const message = response.createdNewVersion
-        ? `Đã nâng cấp Khung đề thi thật lên phiên bản v${response.blueprint.version} (bản cũ vẫn giữ nguyên cho các bộ đề trước đó).`
+        ? `Đã nâng cấp Khung đề thi thật lên phiên bản v${response.blueprint.version} và kích hoạt làm bản hoạt động (bản cũ vẫn được giữ nguyên cho bộ đề trước đó). Với các đợt thi chưa bàn giao đề, bạn có thể vào mục Chuẩn bị đề thi để chọn áp dụng v${response.blueprint.version}.`
         : `Đã lưu Khung đề thi thật phiên bản v${response.blueprint.version}.`
       if (!isMountedRef.current) return
       setSaveNotice(message)
@@ -1241,6 +1256,66 @@ export function OfficialBlueprintEditorPanel({
     }
   }
 
+  function applyVersionToEditor(detail: OfficialBlueprintDto) {
+    const mappedSections = mapBlueprintToSections(detail, allQuestionTypesMap)
+    setName(detail.name)
+    setRequiredSetCount(String(detail.requiredSetCount || 10))
+    setSections(mappedSections)
+    setActiveSectionId(mappedSections[0]?.localId ?? '')
+    setPercentDrafts({})
+    setHasEditedPoints(false)
+    clearValidation()
+    setPreviewVersion(null)
+    setHistoryOpen(false)
+    setSaveNotice(
+      `Đã nạp nội dung Khung đề v${detail.version} vào trình chỉnh sửa. Kiểm tra lại và bấm "Lưu Khung đề thi thật" để áp dụng.`,
+    )
+    toast.success(`Đã nạp Khung đề v${detail.version} vào trình chỉnh sửa.`)
+  }
+
+  async function handleLoadVersionIntoEditor(structureId: string) {
+    if (loadingIntoEditorId || activatingVersionId) return
+    setLoadingIntoEditorId(structureId)
+    try {
+      const detail = await officialBlueprintService.getVersion(courseId, structureId)
+      if (!isMountedRef.current) return
+      applyVersionToEditor(detail)
+    } catch (err) {
+      if (isMountedRef.current) {
+        toast.error(userMessage(err, 'Không nạp được phiên bản Khung đề vào trình chỉnh sửa.'))
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setLoadingIntoEditorId(null)
+      }
+    }
+  }
+
+  async function handleActivateVersion(structureId: string, versionNumber: number) {
+    if (activatingVersionId || saving) return
+    setActivatingVersionId(structureId)
+    try {
+      const activated = await officialBlueprintService.activateVersion(courseId, structureId)
+      if (!isMountedRef.current) return
+      setPreviewVersion(null)
+      setSaveNotice(
+        `Đã kích hoạt Khung đề v${activated.version} (${activated.name}) làm phiên bản hoạt động của môn ${courseCode}.`,
+      )
+      toast.success(`Đã chọn Khung đề v${versionNumber} làm bản hoạt động.`)
+      await load()
+      if (!isMountedRef.current) return
+      onChanged?.()
+    } catch (err) {
+      if (isMountedRef.current) {
+        toast.error(userMessage(err, 'Không kích hoạt được phiên bản Khung đề.'))
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setActivatingVersionId(null)
+      }
+    }
+  }
+
   async function openVersionPreview(structureId: string) {
     previewControllerRef.current?.abort()
     const controller = new AbortController()
@@ -1267,6 +1342,32 @@ export function OfficialBlueprintEditorPanel({
     }
   }
 
+  const activeSamplePaper = useMemo(
+    () =>
+      activeBlueprint
+        ? coursePapers.find(
+            (p) =>
+              Boolean(p.isSampleSet) &&
+              p.structureId === activeBlueprint.id &&
+              p.isActive &&
+              p.status !== 'REJECTED',
+          )
+        : undefined,
+    [coursePapers, activeBlueprint],
+  )
+
+  const excludedSampleQuestionIds = useMemo(
+    () =>
+      coursePapers
+        .filter((p) => !p.isSampleSet && p.isActive && p.status !== 'REJECTED')
+        .flatMap((p) =>
+          p.questions.flatMap((q) =>
+            [q.questionId, q.sourceQuestionId].filter((id): id is string => Boolean(id)),
+          ),
+        ),
+    [coursePapers],
+  )
+
   return (
     <section className={ds.section}>
       <SectionHeader
@@ -1275,6 +1376,27 @@ export function OfficialBlueprintEditorPanel({
         badge={activeBlueprint ? `Phiên bản v${activeBlueprint.version}` : 'Chưa cấu hình'}
         action={
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {activeBlueprint && activeBlueprint.sections.length > 0 && (
+              activeSamplePaper ? (
+                <button
+                  type="button"
+                  className={cn(ds.outlineButton, 'whitespace-nowrap')}
+                  onClick={() => setSampleDialog('view')}
+                >
+                  <Eye className="size-4 shrink-0" aria-hidden="true" />
+                  Xem đề mẫu (v{activeBlueprint.version})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={cn(ds.outlineButton, 'whitespace-nowrap')}
+                  onClick={() => setSampleDialog('create')}
+                >
+                  <FileCheck2 className="size-4 shrink-0" aria-hidden="true" />
+                  Tạo đề mẫu (v{activeBlueprint.version})
+                </button>
+              )
+            )}
             <button
               type="button"
               className={cn(ds.outlineButton, 'whitespace-nowrap')}
@@ -1352,15 +1474,39 @@ export function OfficialBlueprintEditorPanel({
                         phút · {preparationDate(ver.createdAt)}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={previewLoading}
-                      className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                      onClick={() => void openVersionPreview(ver.id)}
-                    >
-                      <Eye className="size-3.5" aria-hidden="true" />
-                      Xem chi tiết
-                    </button>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {!ver.isActive && (
+                        <button
+                          type="button"
+                          disabled={activatingVersionId !== null || saving}
+                          className={cn(ds.primaryButton, 'h-8 px-3 text-xs')}
+                          onClick={() => void handleActivateVersion(ver.id, ver.version)}
+                        >
+                          <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                          {activatingVersionId === ver.id
+                            ? 'Đang chọn…'
+                            : 'Chọn làm bản hoạt động'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={loadingIntoEditorId !== null || activatingVersionId !== null}
+                        className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                        onClick={() => void handleLoadVersionIntoEditor(ver.id)}
+                      >
+                        <Copy className="size-3.5" aria-hidden="true" />
+                        {loadingIntoEditorId === ver.id ? 'Đang nạp…' : 'Nạp vào trình sửa'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                        onClick={() => void openVersionPreview(ver.id)}
+                      >
+                        <Eye className="size-3.5" aria-hidden="true" />
+                        Xem chi tiết
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1408,7 +1554,11 @@ export function OfficialBlueprintEditorPanel({
               <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
               <span>
                 <strong>v{activeBlueprint.version}</strong> đã được tham chiếu — lưu thay đổi sẽ
-                tự động tạo <strong>v{activeBlueprint.version + 1}</strong>.
+                tự động tạo{' '}
+                <strong>
+                  v{Math.max(activeBlueprint.version, ...versions.map((v) => v.version)) + 1}
+                </strong>
+                .
               </span>
             </div>
           )}
@@ -1609,12 +1759,7 @@ export function OfficialBlueprintEditorPanel({
                   const secSlotSecondsSum = sec.hasStrictSlotTimers
                     ? sec.slots.reduce((sum, s) => {
                         const dur = Number(s.durationSeconds.trim())
-                        const prep = s.prepSeconds.trim() ? Number(s.prepSeconds.trim()) : 0
-                        return (
-                          sum +
-                          (Number.isFinite(dur) && dur > 0 ? dur : 0) +
-                          (Number.isFinite(prep) && prep > 0 ? prep : 0)
-                        )
+                        return sum + (Number.isInteger(dur) && dur > 0 ? dur : 0)
                       }, 0)
                     : 0
                   const secSlotTimerInvalid =
@@ -2768,12 +2913,16 @@ export function OfficialBlueprintEditorPanel({
                                     </div>
 
                                     {((archMeta.supportsAudioStimulus &&
-                                      (isLanguageCourse(courseCode) || slot.useAudioStimulus)) ||
+                                      (archetype === 'AUDIO_PROMPT_ORAL' ||
+                                        isLanguageCourse(courseCode) ||
+                                        slot.useAudioStimulus)) ||
                                       archMeta.supportsNotepad ||
                                       archMeta.supportsKeepStimulusVisible) && (
                                       <div className="flex flex-wrap items-center gap-2 text-xs">
                                         {archMeta.supportsAudioStimulus &&
-                                          (isLanguageCourse(courseCode) || slot.useAudioStimulus) && (
+                                          (archetype === 'AUDIO_PROMPT_ORAL' ||
+                                            isLanguageCourse(courseCode) ||
+                                            slot.useAudioStimulus) && (
                                           <div className="flex flex-wrap items-center gap-2">
                                             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
                                               <input
@@ -2941,6 +3090,33 @@ export function OfficialBlueprintEditorPanel({
           size="3xl"
           maxHeight="max-h-[min(92dvh,840px)]"
           onClose={() => setPreviewVersion(null)}
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                className={ds.outlineButton}
+                onClick={() => applyVersionToEditor(previewVersion)}
+              >
+                <Copy className="size-4" aria-hidden="true" />
+                Nạp vào trình sửa
+              </button>
+              {!previewVersion.isActive && (
+                <button
+                  type="button"
+                  disabled={activatingVersionId !== null || saving}
+                  className={ds.primaryButton}
+                  onClick={() =>
+                    void handleActivateVersion(previewVersion.id, previewVersion.version)
+                  }
+                >
+                  <CheckCircle2 className="size-4" aria-hidden="true" />
+                  {activatingVersionId === previewVersion.id
+                    ? 'Đang kích hoạt…'
+                    : `Chọn v${previewVersion.version} làm bản hoạt động`}
+                </button>
+              )}
+            </div>
+          }
         >
           <div className="space-y-3.5">
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">
@@ -3066,6 +3242,40 @@ export function OfficialBlueprintEditorPanel({
             </div>
           </div>
         </FormDialog>
+      )}
+      {sampleDialog && activeBlueprint && (sampleDialog === 'create' || (sampleDialog === 'edit' && activeSamplePaper)) && (
+        <SamplePaperCreateDialog
+          key={sampleDialog === 'edit' ? `bp-edit-${activeSamplePaper?.id}` : `bp-create-${activeBlueprint.id}`}
+          courseId={courseId}
+          courseCode={courseCode}
+          structureId={activeBlueprint.id}
+          blueprint={activeBlueprint}
+          clos={clos.length > 0 ? clos : allClos}
+          questionTypes={questionTypes}
+          excludedQuestionIds={excludedSampleQuestionIds}
+          initialPaper={sampleDialog === 'edit' ? activeSamplePaper : undefined}
+          onClose={() => setSampleDialog(null)}
+          onSaved={() => {
+            void load()
+            onChanged?.()
+          }}
+        />
+      )}
+
+      {sampleDialog === 'view' && activeSamplePaper && activeBlueprint && (
+        <SamplePaperViewerDialog
+          paper={activeSamplePaper}
+          blueprint={activeBlueprint}
+          clos={allClos.length > 0 ? allClos : clos}
+          canEdit
+          canDelete
+          onEdit={() => setSampleDialog('edit')}
+          onClose={() => setSampleDialog(null)}
+          onDeleted={() => {
+            void load()
+            onChanged?.()
+          }}
+        />
       )}
     </section>
   )

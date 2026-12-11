@@ -26,7 +26,13 @@ import {
   getTicketStatusMeta,
 } from './eoFormatters'
 
-type OverviewStudentFilter = 'all' | 'suspended' | 'absent' | 'violation' | 'unfinalized'
+type OverviewStudentFilter =
+  | 'all'
+  | 'no-answer'
+  | 'suspended'
+  | 'absent'
+  | 'violation'
+  | 'unfinalized'
 
 export interface ShiftOverviewPanelProps {
   overview: ShiftOverview | null
@@ -59,6 +65,9 @@ function renderStudentStatusChip(student: ShiftOverviewStudent) {
   if (student.isViolationLocked) {
     return <span className={eoUi.pillDanger}>Kiosk tự khóa</span>
   }
+  if (student.hasNoAnswers) {
+    return <span className={eoUi.pillWarning}>Không làm câu nào (0.00đ)</span>
+  }
   if (student.isLocked && student.status.trim().toUpperCase() === 'LOCKED') {
     return <span className={eoUi.pillSuccess}>Đã chốt điểm</span>
   }
@@ -75,6 +84,9 @@ function formatStudentNote(student: ShiftOverviewStudent): string {
   }
   if (student.overrideReason?.trim()) {
     return student.overrideReason.trim()
+  }
+  if (student.hasNoAnswers) {
+    return 'Đã vào thi nhưng không trả lời câu hỏi nào (0.00đ)'
   }
   if (student.auditedByName?.trim()) {
     return `Hậu kiểm: ${student.auditedByName.trim()}`
@@ -102,6 +114,8 @@ export function ShiftOverviewPanel({
 
   const filteredStudents = useMemo(() => {
     switch (studentFilter) {
+      case 'no-answer':
+        return students.filter((s) => Boolean(s.hasNoAnswers))
       case 'suspended':
         return students.filter((s) => s.isSuspended)
       case 'absent':
@@ -299,6 +313,7 @@ export function ShiftOverviewPanel({
                 [
                   ['all', `Tất cả (${students.length})`],
                   ['unfinalized', `Chưa chốt (${students.filter((s) => !s.isLocked).length})`],
+                  ['no-answer', `Không làm câu nào (${students.filter((s) => Boolean(s.hasNoAnswers)).length})`],
                   ['suspended', `Đình chỉ (${students.filter((s) => s.isSuspended).length})`],
                   ['absent', `Vắng thi (${students.filter((s) => s.isAbsent).length})`],
                   [
@@ -470,7 +485,9 @@ export function ShiftOverviewPanel({
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#0F2854]">
                         {formatShiftAuditActionLabel(log.action)}{' '}
-                        <span className="font-medium text-[#1C4D8D]">· {log.actorName}</span>
+                        <span className="font-medium text-[#1C4D8D]">
+                          · {log.actorName || 'Hệ thống tự động'}
+                        </span>
                       </p>
                       {log.detail ? (
                         <p className="mt-0.5 text-xs text-[#475569]">{log.detail}</p>

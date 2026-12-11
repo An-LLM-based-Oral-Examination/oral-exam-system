@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { CalendarDays, ClipboardCheck, UserRound } from 'lucide-react'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -254,10 +254,11 @@ describe('PortalCommandPalette & VIP Primitives', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Ca ưu tiên 1')).toBeInTheDocument()
-    expect(screen.getByText('Ca ưu tiên 2')).toBeInTheDocument()
-    expect(screen.getByText('Ca ưu tiên 3')).toBeInTheDocument()
-    expect(screen.queryByText('Ca ưu tiên 4')).toBeNull()
+    const shiftsTable = screen.getByRole('table')
+    expect(await within(shiftsTable).findByText('Ca ưu tiên 1')).toBeInTheDocument()
+    expect(within(shiftsTable).getByText('Ca ưu tiên 2')).toBeInTheDocument()
+    expect(within(shiftsTable).getByText('Ca ưu tiên 3')).toBeInTheDocument()
+    expect(within(shiftsTable).queryByText('Ca ưu tiên 4')).toBeNull()
 
     const expandButton = screen.getByRole('button', { name: /Xem thêm 3 ca thi/i })
     expect(expandButton).toHaveAttribute('aria-expanded', 'false')
