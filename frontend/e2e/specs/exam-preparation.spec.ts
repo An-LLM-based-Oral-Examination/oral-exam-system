@@ -153,6 +153,27 @@ for (const viewport of [
       if (path === '/api/v1/official-exams/exam-sets') return json(papers)
       if (path.startsWith('/api/v1/exam-structures/')) return json(blue)
       if (
+        path === `/api/v1/courses/${E2E_IDS.course}/official-blueprint/versions` &&
+        method === 'GET'
+      ) {
+        return json([
+          {
+            id: blue.id,
+            courseId: E2E_IDS.course,
+            name: blue.name,
+            version: 1,
+            parentStructureId: null,
+            totalQuestions: blue.totalQuestions,
+            durationMinutes: blue.durationMinutes,
+            sectionCount: 1,
+            requiredSetCount: prep.requiredSetCount,
+            isActive: true,
+            isReferenced: true,
+            createdAt: '2026-11-20T08:00:00Z',
+          },
+        ])
+      }
+      if (
         path === `/api/v1/courses/${E2E_IDS.course}/official-blueprint/versions/${blue.id}` &&
         method === 'GET'
       ) {

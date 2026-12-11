@@ -1054,7 +1054,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })).toBeTruthy()
   })
 
-  it('creates and deletes Sample Set without counting it toward requiredSetCount', async () => {
+  it('creates and deletes Sample Set bound to blueprint slots without counting it toward requiredSetCount', async () => {
     const { questionService } = await import('@/services/question.service')
     vi.mocked(questionService.getQuestions).mockResolvedValue({
       items: [
@@ -1062,7 +1062,26 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'q-sample-1',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu đề mẫu số 1',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+        {
+          id: 'q-sample-2',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          questionTypeId: 'qt-case',
+          title: 'Câu đề mẫu số 2',
           difficulty: 'medium',
           bloomLevel: 'Apply',
           source: 'manual',
@@ -1072,9 +1091,29 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           cloId: 'clo',
           createdAt: '2026-11-20T00:00:00Z',
           totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+        {
+          id: 'q-sample-3',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          questionTypeId: 'qt-case',
+          title: 'Câu đề mẫu số 3',
+          difficulty: 'hard',
+          bloomLevel: 'Analyze',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
         },
       ],
-      totalCount: 1,
+      totalCount: 3,
       pageNumber: 1,
       pageSize: 100,
       totalPages: 1,
@@ -1091,15 +1130,22 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount(`${base}/session`)
     fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
     const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
-    fireEvent.click(await within(createDialog).findByRole('checkbox'))
+    const autoFillBtn = await within(createDialog).findByRole('button', { name: /Tự động chọn nhanh/i })
+    await waitFor(() => expect(autoFillBtn).toBeEnabled())
+    fireEvent.click(autoFillBtn)
     fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
     await waitFor(() =>
       expect(service.createSamplePaper).toHaveBeenCalledWith({
         structureId: 'structure',
         courseId: 'course',
         sessionId: 'session',
-        setCode: 'MAU-PRN231',
-        questionIds: ['q-sample-1'],
+        setCode: 'MAU-PRN231-V2',
+        questionIds: ['q-sample-1', 'q-sample-2', 'q-sample-3'],
+        slotAssignments: [
+          { structureSlotId: 'slot-1', questionId: 'q-sample-1' },
+          { structureSlotId: 'slot-2', questionId: 'q-sample-2' },
+          { structureSlotId: 'slot-3', questionId: 'q-sample-3' },
+        ],
       }),
     )
 
@@ -1297,9 +1343,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'q-ready',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu ngân hàng chuẩn',
-          difficulty: 'medium',
-          bloomLevel: 'Apply',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
           source: 'manual',
           approvalStatus: 'APPROVED',
           submittedBy: 'head',
@@ -1314,6 +1361,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'q-curated',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu đã nạp kho',
           difficulty: 'easy',
           bloomLevel: 'Understand',
@@ -1331,9 +1379,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'q-inactive',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu đã tạm ẩn',
-          difficulty: 'medium',
-          bloomLevel: 'Apply',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
           source: 'manual',
           approvalStatus: 'APPROVED',
           submittedBy: 'head',
@@ -1348,9 +1397,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'q-pending',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu tạo tay chờ lọc',
-          difficulty: 'medium',
-          bloomLevel: 'Apply',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
           source: 'manual',
           approvalStatus: 'APPROVED',
           submittedBy: 'lecturer',
@@ -1365,9 +1415,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'q-excluded',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu đã loại khỏi kho',
-          difficulty: 'hard',
-          bloomLevel: 'Analyze',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
           source: 'manual',
           approvalStatus: 'APPROVED',
           submittedBy: 'lecturer',
@@ -1382,9 +1433,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
           id: 'source-1',
           courseId: 'course',
           courseCode: 'PRN231',
+          questionTypeId: 'qt-theory',
           title: 'Câu đã chọn ở đề thi thật',
-          difficulty: 'medium',
-          bloomLevel: 'Apply',
+          difficulty: 'easy',
+          bloomLevel: 'Understand',
           source: 'manual',
           approvalStatus: 'APPROVED',
           submittedBy: 'lecturer',
@@ -1597,7 +1649,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(screen.getByRole('checkbox', { name: /Teacher B/ })).toBeTruthy()
   })
 
-  it('allows DepartmentHead to edit an existing draft sample paper from SamplePaperViewerDialog', async () => {
+  it('allows DepartmentHead to edit an existing draft sample paper from SamplePaperViewerDialog with blueprint slots', async () => {
     const basePaper = makePaper('sample-1')
     const samplePaper: ExamPaper = {
       ...basePaper,
@@ -1606,6 +1658,10 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       status: 'DRAFT',
       isSampleSet: true,
       isActive: true,
+      questions: basePaper.questions.map((q, idx) => ({
+        ...q,
+        structureSlotId: idx === 0 ? 'slot-1' : idx === 1 ? 'slot-2' : 'slot-3',
+      })),
     }
     stored = [samplePaper]
     vi.mocked(service.updateSamplePaper).mockResolvedValue({
@@ -1614,8 +1670,27 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     })
     const { questionService } = await import('@/services/question.service')
     vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [],
-      totalCount: 0,
+      items: [
+        {
+          id: 'q-alt-slot2',
+          courseId: 'course',
+          courseCode: 'PRN231',
+          questionTypeId: 'qt-case',
+          title: 'Câu thay thế vị trí 2',
+          difficulty: 'medium',
+          bloomLevel: 'Apply',
+          source: 'manual',
+          approvalStatus: 'APPROVED',
+          submittedBy: 'head',
+          approvedBy: 'head',
+          cloId: 'clo',
+          createdAt: '2026-11-20T00:00:00Z',
+          totalRubricScore: 10,
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+      ],
+      totalCount: 1,
       pageNumber: 1,
       pageSize: 100,
       totalPages: 1,
@@ -1630,13 +1705,26 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.change(within(editDialog).getByLabelText('Mã đề mẫu'), {
       target: { value: 'MAU-PRN231-V2' },
     })
-    fireEvent.click(within(editDialog).getByRole('checkbox', { name: /Tiêu đề câu 2/ }))
+    fireEvent.click(within(editDialog).getByRole('button', { name: /Câu 2/i }))
+    const altQuestionRadio = await within(editDialog).findByRole('radio', {
+      name: /Câu thay thế vị trí 2/i,
+    })
+    fireEvent.click(altQuestionRadio)
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
 
     await waitFor(() =>
       expect(service.updateSamplePaper).toHaveBeenCalledWith('sample-1', {
         setCode: 'MAU-PRN231-V2',
-        questionIds: [basePaper.questions[0].questionId, basePaper.questions[2].questionId],
+        questionIds: [
+          basePaper.questions[0].questionId,
+          'q-alt-slot2',
+          basePaper.questions[2].questionId,
+        ],
+        slotAssignments: [
+          { structureSlotId: 'slot-1', questionId: basePaper.questions[0].questionId },
+          { structureSlotId: 'slot-2', questionId: 'q-alt-slot2' },
+          { structureSlotId: 'slot-3', questionId: basePaper.questions[2].questionId },
+        ],
       }),
     )
   })
@@ -1687,5 +1775,67 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
     expect(await within(editDialog).findByText('Mã đề mẫu đã tồn tại.')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })).toBeTruthy()
+  })
+
+  it('surfaces early legacy mismatch warnings when editing a sample paper whose pre-bound question violates updated slot constraints', async () => {
+    const basePaper = makePaper('sample-legacy-mismatch')
+    const mismatchedPaper: ExamPaper = {
+      ...basePaper,
+      assignmentId: null,
+      setCode: 'MAU-LEGACY-WARN',
+      status: 'DRAFT',
+      isSampleSet: true,
+      isActive: true,
+      questions: basePaper.questions.map((q, idx) =>
+        idx === 0
+          ? {
+              ...q,
+              structureSlotId: 'slot-1',
+              questionTypeId: 'qt-theory',
+              bloomLevel: 'Understand',
+              difficulty: 'hard', // slot-1 requires 'easy'
+            }
+          : idx === 1
+            ? {
+                ...q,
+                structureSlotId: 'slot-2',
+                questionTypeId: 'qt-case',
+                difficulty: 'medium',
+              }
+            : {
+                ...q,
+                structureSlotId: 'slot-3',
+                questionTypeId: 'qt-case',
+                bloomLevel: 'Analyze',
+                difficulty: 'hard',
+              },
+      ),
+    }
+    stored = [mismatchedPaper]
+    const { questionService } = await import('@/services/question.service')
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [],
+      totalCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+
+    mount(`${base}/session`)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
+
+    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
+    expect(await within(editDialog).findByText(/Lệch tiêu chí:/i)).toBeTruthy()
+    expect(within(editDialog).getByText('Lệch tiêu chí mới')).toBeTruthy()
+    expect(
+      within(editDialog).getByText(/Câu hỏi cũ không còn khớp tiêu chí Khung đề mới/i),
+    ).toBeTruthy()
+
+    // Unselecting the legacy mismatched question and clicking Auto-Fill must NOT pick the mismatched question back
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Bỏ chọn' }))
+    expect(within(editDialog).getByText('Đã gán 2/3 vị trí theo Khung đề')).toBeTruthy()
+    fireEvent.click(within(editDialog).getByRole('button', { name: /Tự động chọn nhanh/i }))
+    expect(within(editDialog).getByText('Đã gán 2/3 vị trí theo Khung đề')).toBeTruthy()
   })
 })

@@ -50,6 +50,8 @@ public sealed class AuditEvidenceItemDto
     public decimal? TicketTotalFinalScore { get; set; }
     public bool HasCheckInPhoto { get; set; }
     public DateTime? CheckInPhotoCapturedAtUtc { get; set; }
+    public bool HasNoAnswers { get; set; }
+    public int AnsweredSubmissionCount { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }

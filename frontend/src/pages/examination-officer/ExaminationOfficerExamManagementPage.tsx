@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
+  BookOpen,
   CalendarClock,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
   DoorOpen,
+  FileCheck2,
   Plus,
   RefreshCw,
   Send,
@@ -23,6 +26,7 @@ import type {
   CreateOfficialExamSessionRequest,
   ExamShift,
   OfficialExamSession,
+  OfficialExamStudentLookup,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
 import { eoUi } from '@/components/examination-officer/eoUi'
@@ -54,6 +58,8 @@ import {
   formatEoDate,
   formatPreparationStatusLabel,
   getSessionStatusMeta,
+  MAX_MANUAL_CANDIDATES,
+  parseManualStudentCodes,
   resolveDefaultExamDate,
 } from '@/components/examination-officer/eoFormatters'
 import {
@@ -93,6 +99,30 @@ function getSessionDate(session: OfficialExamSession) {
   return session.examDate.slice(0, 10)
 }
 
+interface CourseWorkspaceSummary {
+  courseId: string
+  courseCode: string
+  courseName: string
+  semesterId: string | null
+  academicProgramId: string | null
+  eligibleStudentCount: number
+  activeClassCount: number
+  handedOverSets: number
+  sessions: OfficialExamSession[]
+  feSessions: OfficialExamSession[]
+  reSessions: OfficialExamSession[]
+  activeRoomCount: number
+  publishedRoomCount: number
+  labList: string[]
+}
+
+function deriveCourseCodeFromTitle(title: string | null | undefined, fallbackId: string): string {
+  const trimmed = (title ?? '').trim()
+  if (!trimmed) return fallbackId
+  const firstSegment = trimmed.split(/[·\-|]/)[0]?.trim()
+  return firstSegment && firstSegment.length <= 24 ? firstSegment : trimmed
+}
+
 export function ExaminationOfficerExamManagementPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -114,13 +144,18 @@ export function ExaminationOfficerExamManagementPage() {
   const [busy, setBusy] = useState(false)
   const [isCreateShiftOpen, setIsCreateShiftOpen] = useState(false)
   const [isSemesterPrepOpen, setIsSemesterPrepOpen] = useState(false)
+  const [courseSearch, setCourseSearch] = useState('')
+  const [courseStatusFilter, setCourseStatusFilter] = useState<'ALL' | 'WITH_SESSIONS' | 'NO_SESSIONS'>('ALL')
   const [sessionSearch, setSessionSearch] = useState('')
   const [attemptFilter, setAttemptFilter] = useState<'ALL' | 'FE' | 'RE'>('ALL')
+  const selectedCourseWorkspaceId = searchParams.get('course')?.trim() ?? ''
   const [referenceTimestamp, setReferenceTimestamp] = useState(() => Date.now())
   const [createdShiftNotice, setCreatedShiftNotice] = useState<CreatedShiftNotice | null>(null)
   const [error, setError] = useState('')
   const [preparationsLoadError, setPreparationsLoadError] = useState('')
   const [offeringsError, setOfferingsError] = useState('')
+  const [isLoadingModalOfferings, setIsLoadingModalOfferings] = useState(false)
+  const [modalOfferingsError, setModalOfferingsError] = useState('')
   const [lecturersError, setLecturersError] = useState('')
   const [candidateFile, setCandidateFile] = useState<File | null>(null)
   const [candidatePreview, setCandidatePreview] = useState<CandidateImportPreviewResponse | null>(
@@ -129,8 +164,16 @@ export function ExaminationOfficerExamManagementPage() {
   const [candidateImportBusy, setCandidateImportBusy] = useState(false)
   const [candidateImportError, setCandidateImportError] = useState('')
   const [candidateSessionId, setCandidateSessionId] = useState<string | null>(null)
+  const [manualSelectedStudents, setManualSelectedStudents] = useState<OfficialExamStudentLookup[]>([])
+  const [manualCodesInput, setManualCodesInput] = useState('')
+  const [modalOfferingsState, setModalOfferingsState] = useState<{
+    semesterId: string
+    offerings: SemesterCourseOffering[]
+    eligibleCourses: SemesterEligibleExamCourse[]
+  } | null>(null)
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
+  const modalOfferingsEpochRef = useRef(0)
   const loadingOfferingsSemesterIdRef = useRef<string | null>(null)
   const pageEpochRef = useRef(0)
   const initialSemesterParamRef = useRef(searchParams.get('semester')?.trim() ?? '')
@@ -139,20 +182,41 @@ export function ExaminationOfficerExamManagementPage() {
   const createShiftButtonRef = useRef<HTMLButtonElement>(null)
   const createdShiftIdByRoomIdRef = useRef<Map<string, string>>(new Map())
   const committedCandidateKeyRef = useRef<string | null>(null)
+  const committedManualCandidateKeyRef = useRef<string | null>(null)
   const resolveSessionInFlightRef = useRef<Map<string, Promise<OfficialExamSession>>>(new Map())
   const submitShiftPendingRef = useRef(false)
+
+  const activeModalOfferings = useMemo(() => {
+    if (modalOfferingsState && modalOfferingsState.semesterId === shiftForm.semesterId) {
+      return modalOfferingsState.offerings
+    }
+    if (shiftForm.semesterId && shiftForm.semesterId === semesterFilter) {
+      return offerings
+    }
+    return []
+  }, [modalOfferingsState, offerings, semesterFilter, shiftForm.semesterId])
+
+  const activeModalEligibleCourses = useMemo(() => {
+    if (modalOfferingsState && modalOfferingsState.semesterId === shiftForm.semesterId) {
+      return modalOfferingsState.eligibleCourses
+    }
+    if (shiftForm.semesterId && shiftForm.semesterId === semesterFilter) {
+      return eligibleCourses
+    }
+    return []
+  }, [eligibleCourses, modalOfferingsState, semesterFilter, shiftForm.semesterId])
 
   const selectedSemester = useMemo(
     () => semesters.find((semester) => semester.id === shiftForm.semesterId),
     [semesters, shiftForm.semesterId],
   )
   const selectedCourse = useMemo(
-    () => offerings.find((offering) => offering.courseId === shiftForm.courseId),
-    [offerings, shiftForm.courseId],
+    () => activeModalOfferings.find((offering) => offering.courseId === shiftForm.courseId),
+    [activeModalOfferings, shiftForm.courseId],
   )
   const selectedEligibleCourse = useMemo(
-    () => eligibleCourses.find((course) => course.courseId === shiftForm.courseId),
-    [eligibleCourses, shiftForm.courseId],
+    () => activeModalEligibleCourses.find((course) => course.courseId === shiftForm.courseId),
+    [activeModalEligibleCourses, shiftForm.courseId],
   )
   const selectedCourseSessions = useMemo(
     () =>
@@ -262,9 +326,143 @@ export function ExaminationOfficerExamManagementPage() {
     })
   }, [activeFilterSemester, semesterFilter, sessions])
 
+  const courseWorkspaces = useMemo<CourseWorkspaceSummary[]>(() => {
+    const map = new Map<string, CourseWorkspaceSummary>()
+    const eligibleByCourseId = new Map(eligibleCourses.map((item) => [item.courseId, item]))
+
+    if (semesterFilter !== 'ALL') {
+      for (const offering of offerings) {
+        const eligible = eligibleByCourseId.get(offering.courseId)
+        map.set(offering.courseId, {
+          courseId: offering.courseId,
+          courseCode: offering.courseCode,
+          courseName: offering.courseName,
+          semesterId: semesterFilter,
+          academicProgramId: offering.academicProgramId ?? null,
+          eligibleStudentCount: eligible?.eligibleStudentCount ?? 0,
+          activeClassCount: eligible?.activeClassCount ?? 0,
+          handedOverSets: eligible?.handedOverExamSetCount ?? 0,
+          sessions: [],
+          feSessions: [],
+          reSessions: [],
+          activeRoomCount: 0,
+          publishedRoomCount: 0,
+          labList: [],
+        })
+      }
+    }
+
+    for (const session of semesterSessions) {
+      const existing = map.get(session.courseId)
+      const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
+      const prep = preparationBySessionId.get(session.id)
+      const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
+      const sessionHandedOver = Math.max(
+        session.handedOverSetCount ?? 0,
+        prep?.handedOverSetCount ?? 0,
+      )
+      const sessionLabs = sessionShifts.map((item) => item.roomLab).filter(Boolean)
+      const publishedCount = sessionShifts.filter(
+        (item) => item.isExamPublished || item.status.toUpperCase() === 'PUBLISHED',
+      ).length
+
+      if (existing) {
+        existing.sessions.push(session)
+        if (attemptType === 'RE') existing.reSessions.push(session)
+        else existing.feSessions.push(session)
+        existing.activeRoomCount += sessionShifts.length
+        existing.publishedRoomCount += publishedCount
+        existing.handedOverSets = Math.max(existing.handedOverSets, sessionHandedOver)
+        if (!existing.eligibleStudentCount && typeof session.candidateCount === 'number') {
+          existing.eligibleStudentCount = session.candidateCount
+        }
+        for (const lab of sessionLabs) {
+          if (!existing.labList.includes(lab)) existing.labList.push(lab)
+        }
+      } else {
+        const offeringMatch = offerings.find((item) => item.courseId === session.courseId)
+        const eligibleMatch = eligibleByCourseId.get(session.courseId)
+        const courseCode =
+          session.courseCode ||
+          offeringMatch?.courseCode ||
+          eligibleMatch?.courseCode ||
+          deriveCourseCodeFromTitle(session.title, session.courseId)
+        const courseName =
+          session.courseName ||
+          offeringMatch?.courseName ||
+          eligibleMatch?.courseName ||
+          session.title ||
+          courseCode
+        map.set(session.courseId, {
+          courseId: session.courseId,
+          courseCode,
+          courseName,
+          semesterId: session.semesterId ?? (semesterFilter !== 'ALL' ? semesterFilter : null),
+          academicProgramId: offeringMatch?.academicProgramId ?? null,
+          eligibleStudentCount:
+            eligibleMatch?.eligibleStudentCount ?? session.candidateCount ?? 0,
+          activeClassCount: eligibleMatch?.activeClassCount ?? 0,
+          handedOverSets: Math.max(eligibleMatch?.handedOverExamSetCount ?? 0, sessionHandedOver),
+          sessions: [session],
+          feSessions: attemptType === 'FE' ? [session] : [],
+          reSessions: attemptType === 'RE' ? [session] : [],
+          activeRoomCount: sessionShifts.length,
+          publishedRoomCount: publishedCount,
+          labList: Array.from(new Set(sessionLabs)),
+        })
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.courseCode.localeCompare(b.courseCode, 'vi', { sensitivity: 'base' }),
+    )
+  }, [
+    activeShiftsBySessionId,
+    eligibleCourses,
+    offerings,
+    preparationBySessionId,
+    semesterFilter,
+    semesterSessions,
+  ])
+
+  const selectedCourseWorkspace = useMemo(
+    () =>
+      selectedCourseWorkspaceId
+        ? courseWorkspaces.find((item) => item.courseId === selectedCourseWorkspaceId) ?? null
+        : null,
+    [courseWorkspaces, selectedCourseWorkspaceId],
+  )
+
+  const visibleCourseWorkspaces = useMemo(() => {
+    const normalizedSearch = courseSearch.trim().toLowerCase()
+    return courseWorkspaces.filter((course) => {
+      if (courseStatusFilter === 'WITH_SESSIONS' && course.sessions.length === 0) return false
+      if (courseStatusFilter === 'NO_SESSIONS' && course.sessions.length > 0) return false
+      if (!normalizedSearch) return true
+      const searchable = [
+        course.courseCode,
+        course.courseName,
+        ...course.labList,
+        ...course.sessions.map((s) => s.title),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return searchable.includes(normalizedSearch)
+    })
+  }, [courseSearch, courseStatusFilter, courseWorkspaces])
+
+  const scopedCourseSessions = useMemo(
+    () =>
+      selectedCourseWorkspaceId
+        ? semesterSessions.filter((session) => session.courseId === selectedCourseWorkspaceId)
+        : semesterSessions,
+    [selectedCourseWorkspaceId, semesterSessions],
+  )
+
   const visibleSessions = useMemo(() => {
     const normalizedSearch = sessionSearch.trim().toLowerCase()
-    return semesterSessions.filter((session) => {
+    return scopedCourseSessions.filter((session) => {
       const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
       if (attemptFilter !== 'ALL' && attemptType !== attemptFilter) return false
       if (!normalizedSearch) return true
@@ -282,16 +480,18 @@ export function ExaminationOfficerExamManagementPage() {
         .toLowerCase()
       return searchable.includes(normalizedSearch)
     })
-  }, [attemptFilter, semesterSessions, sessionSearch, shiftsBySessionId])
+  }, [attemptFilter, scopedCourseSessions, sessionSearch, shiftsBySessionId])
 
   const examSummary = useMemo(() => {
-    const scopedSessionIds = new Set(semesterSessions.map((session) => session.id))
+    const baseSessions = selectedCourseWorkspaceId ? scopedCourseSessions : semesterSessions
+    const scopedSessionIds = new Set(baseSessions.map((session) => session.id))
     const scopedActiveShifts =
-      semesterFilter === 'ALL' || !activeFilterSemester
+      !selectedCourseWorkspaceId && (semesterFilter === 'ALL' || !activeFilterSemester)
         ? activeShifts
         : activeShifts.filter((shift) => scopedSessionIds.has(shift.sessionId))
     return {
-      totalSessions: semesterSessions.length,
+      totalCourses: courseWorkspaces.length,
+      totalSessions: baseSessions.length,
       totalRooms: scopedActiveShifts.length,
       upcoming: scopedActiveShifts.filter((shift) => {
         const timestamp = new Date(shift.startTime).getTime()
@@ -301,7 +501,16 @@ export function ExaminationOfficerExamManagementPage() {
         (shift) => shift.isExamPublished || shift.status.toUpperCase() === 'PUBLISHED',
       ).length,
     }
-  }, [activeFilterSemester, activeShifts, referenceTimestamp, semesterFilter, semesterSessions])
+  }, [
+    activeFilterSemester,
+    activeShifts,
+    courseWorkspaces.length,
+    referenceTimestamp,
+    scopedCourseSessions,
+    selectedCourseWorkspaceId,
+    semesterFilter,
+    semesterSessions,
+  ])
 
   const loadOfferings = useCallback(async (semesterId: string) => {
     const epoch = ++offeringsEpochRef.current
@@ -359,6 +568,63 @@ export function ExaminationOfficerExamManagementPage() {
       }
     }
   }, [])
+
+  const loadModalOfferings = useCallback(
+    async (semesterId: string): Promise<SemesterCourseOffering[] | null> => {
+      const epoch = ++modalOfferingsEpochRef.current
+      if (!semesterId) {
+        setModalOfferingsState(null)
+        setModalOfferingsError('')
+        setIsLoadingModalOfferings(false)
+        return []
+      }
+      setIsLoadingModalOfferings(true)
+      setModalOfferingsError('')
+      try {
+        let result: SemesterCourseOffering[] = []
+        let eligibleList: SemesterEligibleExamCourse[] = []
+        if (typeof officialExamService.getEligibleCourses === 'function') {
+          try {
+            eligibleList = await officialExamService.getEligibleCourses(semesterId)
+            if (epoch !== modalOfferingsEpochRef.current) return null
+            result = eligibleList.map((course) => ({
+              courseOfferingId: `${course.semesterId}-${course.courseId}`,
+              courseId: course.courseId,
+              courseCode: course.courseCode,
+              courseName: course.courseName,
+              description: null,
+              credits: 3,
+              academicProgramId: null,
+              academicProgramCode: null,
+              isCourseActive: true,
+              isSelected: true,
+            }))
+          } catch {
+            if (epoch !== modalOfferingsEpochRef.current) return null
+            eligibleList = []
+            result = await classService.listSemesterCourseOfferings(semesterId)
+          }
+        } else {
+          result = await classService.listSemesterCourseOfferings(semesterId)
+        }
+        if (epoch !== modalOfferingsEpochRef.current) return null
+        setModalOfferingsState({ semesterId, offerings: result, eligibleCourses: eligibleList })
+        return result
+      } catch (loadError) {
+        if (epoch !== modalOfferingsEpochRef.current) return null
+        setModalOfferingsState({ semesterId, offerings: [], eligibleCourses: [] })
+        setModalOfferingsError(
+          userMessage(loadError, 'Không tải được danh sách môn đã được cấu hình trong học kỳ này.'),
+        )
+        return []
+      } finally {
+        if (epoch === modalOfferingsEpochRef.current) {
+          setIsLoadingModalOfferings(false)
+        }
+      }
+    },
+    [],
+  )
 
   const loadCourseLecturers = useCallback(
     async (courseId: string, semesterId: string, academicProgramId?: string | null) => {
@@ -517,6 +783,7 @@ export function ExaminationOfficerExamManagementPage() {
       window.clearTimeout(timer)
       pageEpochRef.current += 1
       offeringsEpochRef.current += 1
+      modalOfferingsEpochRef.current += 1
       loadingOfferingsSemesterIdRef.current = null
       candidatePreviewEpochRef.current += 1
     }
@@ -529,29 +796,66 @@ export function ExaminationOfficerExamManagementPage() {
     setCandidatePreview(null)
     setCandidateImportError('')
     setCandidateSessionId(null)
+    setManualSelectedStudents([])
+    setManualCodesInput('')
     committedCandidateKeyRef.current = null
+    committedManualCandidateKeyRef.current = null
   }, [])
 
   const resetCreationProgress = useCallback(() => {
     createdShiftIdByRoomIdRef.current.clear()
     committedCandidateKeyRef.current = null
+    committedManualCandidateKeyRef.current = null
   }, [])
 
   const handleSemesterChange = async (semesterId: string) => {
     const nextSemester = semesters.find((item) => item.id === semesterId)
-    setShiftForm({ ...withDefaultRoomNames(createInitialShiftForm(nextSemester)), semesterId })
-    setOfferings([])
-    setOfferingsError('')
+    const lockedId = selectedCourseWorkspaceId || ''
+    setShiftForm({
+      ...withDefaultRoomNames(createInitialShiftForm(nextSemester)),
+      semesterId,
+      courseId: lockedId,
+    })
+    setModalOfferingsError('')
     setError('')
     resetCandidateImport()
     resetCreationProgress()
-    await loadCourseLecturers('', semesterId)
-    await loadOfferings(semesterId)
+
+    if (!semesterId) {
+      modalOfferingsEpochRef.current += 1
+      setIsLoadingModalOfferings(false)
+      setModalOfferingsState(null)
+      await loadCourseLecturers('', '')
+      return
+    }
+
+    if (semesterId === semesterFilter) {
+      modalOfferingsEpochRef.current += 1
+      setIsLoadingModalOfferings(false)
+      setModalOfferingsState(null)
+      const matched = lockedId ? offerings.find((item) => item.courseId === lockedId) : undefined
+      if (lockedId && matched) {
+        await loadCourseLecturers(lockedId, semesterId, matched.academicProgramId)
+      } else {
+        await loadCourseLecturers('', semesterId)
+      }
+      return
+    }
+
+    setModalOfferingsState({ semesterId, offerings: [], eligibleCourses: [] })
+    const loadedOfferings = await loadModalOfferings(semesterId)
+    if (loadedOfferings === null) return
+    const matched = lockedId ? loadedOfferings.find((item) => item.courseId === lockedId) : undefined
+    if (lockedId && matched) {
+      await loadCourseLecturers(lockedId, semesterId, matched.academicProgramId)
+    } else {
+      await loadCourseLecturers('', semesterId)
+    }
   }
 
   const handleCourseChange = useCallback(
     (courseId: string) => {
-      const chosenOffering = offerings.find((item) => item.courseId === courseId)
+      const chosenOffering = activeModalOfferings.find((item) => item.courseId === courseId)
       resetCandidateImport()
       resetCreationProgress()
       setShiftForm((current) => ({
@@ -569,7 +873,13 @@ export function ExaminationOfficerExamManagementPage() {
       }))
       void loadCourseLecturers(courseId, shiftForm.semesterId, chosenOffering?.academicProgramId)
     },
-    [loadCourseLecturers, offerings, resetCandidateImport, resetCreationProgress, shiftForm.semesterId],
+    [
+      activeModalOfferings,
+      loadCourseLecturers,
+      resetCandidateImport,
+      resetCreationProgress,
+      shiftForm.semesterId,
+    ],
   )
 
   const handleShiftFormFieldChange = useCallback(
@@ -591,33 +901,132 @@ export function ExaminationOfficerExamManagementPage() {
       (previous) => {
         const next = new URLSearchParams(previous)
         next.set('semester', nextSemesterId)
+        next.delete('course')
         return next
       },
       { replace: true },
     )
+    if (nextSemesterId !== 'ALL') {
+      void loadOfferings(nextSemesterId)
+    }
   }
 
-  const openCreateShift = () => {
+  const enterCourseWorkspace = (courseId: string) => {
+    setSessionSearch('')
+    setAttemptFilter('ALL')
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        next.set('course', courseId)
+        return next
+      },
+      { replace: false },
+    )
+  }
+
+  const exitCourseWorkspace = () => {
+    setSessionSearch('')
+    setAttemptFilter('ALL')
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous)
+        next.delete('course')
+        return next
+      },
+      { replace: false },
+    )
+  }
+
+  const openCreateShift = (targetCourseId?: string) => {
     setError('')
     resetCreationProgress()
+    const lockedId = targetCourseId || selectedCourseWorkspaceId || ''
+    const workspaceCourse = lockedId
+      ? courseWorkspaces.find((item) => item.courseId === lockedId)
+      : undefined
+    const latestCourseSessionSemesterId = lockedId
+      ? sessions
+          .filter((item) => item.courseId === lockedId && item.semesterId)
+          .sort((a, b) => Date.parse(b.examDate) - Date.parse(a.examDate))[0]?.semesterId ?? ''
+      : ''
     const preferredSemesterId =
-      semesterFilter !== 'ALL'
-        ? semesterFilter
-        : (pickCurrentSemester(semesters)?.id ?? semesters[0]?.id ?? '')
+      (semesterFilter !== 'ALL' ? semesterFilter : '') ||
+      latestCourseSessionSemesterId ||
+      workspaceCourse?.semesterId ||
+      pickCurrentSemester(semesters)?.id ||
+      semesters[0]?.id ||
+      ''
+
+    const needsModalOfferingsFetch = Boolean(
+      preferredSemesterId &&
+        preferredSemesterId !== semesterFilter &&
+        modalOfferingsState?.semesterId !== preferredSemesterId,
+    )
+
     if (
       preferredSemesterId &&
-      preferredSemesterId !== shiftForm.semesterId &&
-      loadingOfferingsSemesterIdRef.current !== preferredSemesterId
+      (preferredSemesterId !== shiftForm.semesterId || needsModalOfferingsFetch)
     ) {
-      void handleSemesterChange(preferredSemesterId)
+      const nextSemester = semesters.find((item) => item.id === preferredSemesterId)
+      setShiftForm({
+        ...withDefaultRoomNames(createInitialShiftForm(nextSemester)),
+        semesterId: preferredSemesterId,
+        courseId: lockedId,
+      })
+      resetCandidateImport()
+      if (preferredSemesterId === semesterFilter) {
+        modalOfferingsEpochRef.current += 1
+        setIsLoadingModalOfferings(false)
+        setModalOfferingsError('')
+        setModalOfferingsState(null)
+        if (lockedId) {
+          const matched = offerings.find((item) => item.courseId === lockedId)
+          void loadCourseLecturers(
+            lockedId,
+            preferredSemesterId,
+            matched?.academicProgramId ?? workspaceCourse?.academicProgramId,
+          )
+        }
+      } else {
+        void loadModalOfferings(preferredSemesterId).then((loadedOfferings) => {
+          if (loadedOfferings === null) return
+          if (lockedId) {
+            const matched = loadedOfferings.find((item) => item.courseId === lockedId)
+            void loadCourseLecturers(
+              lockedId,
+              preferredSemesterId,
+              matched?.academicProgramId ?? workspaceCourse?.academicProgramId,
+            )
+          }
+        })
+      }
+    } else if (lockedId && shiftForm.courseId !== lockedId) {
+      const chosenOffering = activeModalOfferings.find((item) => item.courseId === lockedId)
+      resetCandidateImport()
+      setShiftForm((current) => ({
+        ...current,
+        semesterId: current.semesterId || preferredSemesterId,
+        courseId: lockedId,
+        sessionId: '',
+      }))
+      void loadCourseLecturers(
+        lockedId,
+        shiftForm.semesterId || preferredSemesterId,
+        chosenOffering?.academicProgramId ?? workspaceCourse?.academicProgramId,
+      )
     }
     setIsCreateShiftOpen(true)
   }
 
   const closeCreateShift = () => {
     if (busy) return
+    modalOfferingsEpochRef.current += 1
+    setIsLoadingModalOfferings(false)
+    setModalOfferingsError('')
     setIsCreateShiftOpen(false)
+    setModalOfferingsState(null)
     setError('')
+    resetCandidateImport()
     resetCreationProgress()
     createShiftButtonRef.current?.focus()
   }
@@ -697,6 +1106,12 @@ export function ExaminationOfficerExamManagementPage() {
     setCandidateFile(file)
     setCandidateSessionId(null)
 
+    if (file) {
+      setManualSelectedStudents([])
+      setManualCodesInput('')
+      committedManualCandidateKeyRef.current = null
+    }
+
     if (!file) {
       setCandidateImportBusy(false)
       return
@@ -737,6 +1152,46 @@ export function ExaminationOfficerExamManagementPage() {
       }
     }
   }
+
+  const clearFileCandidateOnly = useCallback(() => {
+    candidatePreviewEpochRef.current += 1
+    setCandidateImportBusy(false)
+    setCandidateFile(null)
+    setCandidatePreview(null)
+    setCandidateImportError('')
+    setCandidateSessionId(null)
+    committedCandidateKeyRef.current = null
+  }, [])
+
+  const handleToggleManualStudent = useCallback(
+    (student: OfficialExamStudentLookup) => {
+      clearFileCandidateOnly()
+      committedManualCandidateKeyRef.current = null
+      setManualSelectedStudents((current) =>
+        current.some((item) => item.studentId === student.studentId)
+          ? current.filter((item) => item.studentId !== student.studentId)
+          : [...current, student],
+      )
+    },
+    [clearFileCandidateOnly],
+  )
+
+  const handleChangeManualCodesInput = useCallback(
+    (value: string) => {
+      if (value.trim().length > 0) {
+        clearFileCandidateOnly()
+      }
+      committedManualCandidateKeyRef.current = null
+      setManualCodesInput(value)
+    },
+    [clearFileCandidateOnly],
+  )
+
+  const handleClearManualCandidates = useCallback(() => {
+    setManualSelectedStudents([])
+    setManualCodesInput('')
+    committedManualCandidateKeyRef.current = null
+  }, [])
 
   const handleInlineRequestPreparation = async (input: {
     requiredSetCount: number
@@ -983,6 +1438,36 @@ export function ExaminationOfficerExamManagementPage() {
       }
     }
 
+    const selectedManualCodeSet = new Set(
+      manualSelectedStudents.map((item) => (item.studentCode ?? '').trim().toUpperCase()),
+    )
+    const manualStudentIds = manualSelectedStudents.map((item) => item.studentId)
+    const manualExtraCodes = parseManualStudentCodes(manualCodesInput).filter(
+      (code) => !selectedManualCodeSet.has(code),
+    )
+    const manualCandidateCount = !candidateFile
+      ? manualStudentIds.length + manualExtraCodes.length
+      : 0
+
+    if (manualCandidateCount > MAX_MANUAL_CANDIDATES) {
+      setError(
+        `Mỗi lần thêm thủ công tối đa ${MAX_MANUAL_CANDIDATES} thí sinh. Với danh sách lớn hơn, hãy dùng tệp Excel/CSV.`,
+      )
+      return
+    }
+    if (manualCandidateCount > 0) {
+      const totalEffectiveSeats = validatedShifts.reduce(
+        (sum, item) => sum + item.rooms.reduce((rSum, r) => rSum + r.maxSeats, 0),
+        0,
+      )
+      if (totalEffectiveSeats < manualCandidateCount) {
+        setError(
+          `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${manualCandidateCount} thí sinh đã chọn thủ công. Hãy thêm phòng hoặc tăng sức chứa (tối đa 40 ghế/phòng).`,
+        )
+        return
+      }
+    }
+
     submitShiftPendingRef.current = true
     setBusy(true)
     setError('')
@@ -994,6 +1479,7 @@ export function ExaminationOfficerExamManagementPage() {
           (await resolveSession(validatedShifts[0].startTimeLocal))
         : await resolveSession(validatedShifts[0].startTimeLocal)
 
+      let shouldAutoAllocateManualCandidates = false
       if (candidateFile && candidatePreview?.canCommit) {
         const importMode: 'REPLACE' | 'APPEND' =
           candidatePreview.mode === 'APPEND'
@@ -1003,6 +1489,38 @@ export function ExaminationOfficerExamManagementPage() {
         if (committedCandidateKeyRef.current !== candidateKey) {
           await officialExamService.commitCandidateImport(session.id, candidateFile, importMode)
           committedCandidateKeyRef.current = candidateKey
+        }
+      } else if (
+        manualCandidateCount > 0 &&
+        typeof officialExamService.addSessionCandidates === 'function'
+      ) {
+        const manualKey = `${session.id}|${[...manualStudentIds].sort().join(',')}|${[...manualExtraCodes].sort().join(',')}`
+        if (committedManualCandidateKeyRef.current === manualKey) {
+          shouldAutoAllocateManualCandidates = true
+        } else {
+          const manualResponse = await officialExamService.addSessionCandidates(session.id, {
+            ...(manualStudentIds.length > 0 ? { studentIds: manualStudentIds } : {}),
+            ...(manualExtraCodes.length > 0 ? { studentCodes: manualExtraCodes } : {}),
+          })
+          const resolvedManualCount =
+            manualResponse.addedCount + manualResponse.alreadyExistsStudentCodes.length
+          if (resolvedManualCount === 0) {
+            const missingHint =
+              manualResponse.notFoundStudentCodes.length > 0
+                ? ` (${manualResponse.notFoundStudentCodes.slice(0, 5).join(', ')})`
+                : ''
+            setError(
+              `Không tìm thấy sinh viên hợp lệ trong danh sách MSSV đã nhập${missingHint}. Vui lòng kiểm tra lại hoặc xóa danh sách thủ công.`,
+            )
+            return
+          }
+          if (manualResponse.notFoundStudentCodes.length > 0) {
+            toast.warning(
+              `Không tìm thấy ${manualResponse.notFoundStudentCodes.length} MSSV: ${manualResponse.notFoundStudentCodes.slice(0, 5).join(', ')}. Các thí sinh hợp lệ đã được thêm.`,
+            )
+          }
+          committedManualCandidateKeyRef.current = manualKey
+          shouldAutoAllocateManualCandidates = resolvedManualCount > 0
         }
       }
 
@@ -1052,6 +1570,9 @@ export function ExaminationOfficerExamManagementPage() {
             proctorUserId: onlyRoom.proctorUserId,
             examinerUserId: onlyRoom.examinerUserId,
             maxSeats: onlyRoom.maxSeats,
+            ...(shiftForm.checkInPhotoPolicy
+              ? { checkInPhotoPolicy: shiftForm.checkInPhotoPolicy }
+              : {}),
           })
           createdAnyRoomInThisAttempt = true
           if (created?.id) {
@@ -1063,6 +1584,9 @@ export function ExaminationOfficerExamManagementPage() {
             shiftGroupName: shiftItem.shiftName,
             startTime: shiftItem.startIso,
             endTime: shiftItem.endIso,
+            ...(shiftForm.checkInPhotoPolicy
+              ? { checkInPhotoPolicy: shiftForm.checkInPhotoPolicy }
+              : {}),
             rooms: pendingRooms.map((room) => ({
               roomLab: room.roomLab,
               maxSeats: room.maxSeats,
@@ -1093,6 +1617,9 @@ export function ExaminationOfficerExamManagementPage() {
               proctorUserId: room.proctorUserId,
               examinerUserId: room.examinerUserId,
               maxSeats: room.maxSeats,
+              ...(shiftForm.checkInPhotoPolicy
+                ? { checkInPhotoPolicy: shiftForm.checkInPhotoPolicy }
+                : {}),
             })
             createdAnyRoomInThisAttempt = true
             if (created?.id) {
@@ -1106,8 +1633,7 @@ export function ExaminationOfficerExamManagementPage() {
       let allocatedCount = 0
       let allocatedRooms: Array<{ roomLab: string; assignedNow: number; maxSeats: number }> = []
       if (
-        candidateFile &&
-        candidatePreview?.canCommit &&
+        ((candidateFile && candidatePreview?.canCommit) || shouldAutoAllocateManualCandidates) &&
         typeof officialExamService.autoAllocateStudents === 'function'
       ) {
         const maxPlannedRoomSeats = validatedShifts.reduce(
@@ -1170,6 +1696,10 @@ export function ExaminationOfficerExamManagementPage() {
         courseId: shiftForm.courseId,
         sessionId: session.id,
       })
+      modalOfferingsEpochRef.current += 1
+      setIsLoadingModalOfferings(false)
+      setModalOfferingsError('')
+      setModalOfferingsState(null)
       setIsCreateShiftOpen(false)
       const [sessionResult, shiftResult] = await Promise.all([
         officialExamService.getSessions(),
@@ -1231,50 +1761,94 @@ export function ExaminationOfficerExamManagementPage() {
         </div>
       ) : null}
 
-      <header className={eoUi.pageHeader}>
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className={eoUi.pageTitle}>Đợt tổ chức kỳ thi</h2>
-            <span className={eoUi.bannerPill}>
-              {isLoading ? '…' : `${visibleSessions.length}/${sessions.length}`}
-            </span>
+      {selectedCourseWorkspaceId ? (
+        <header className={eoUi.pageHeader}>
+          <div className="flex min-w-0 items-start gap-3">
+            <button
+              type="button"
+              onClick={exitCourseWorkspace}
+              className={cn(eoUi.bannerBtnOutline, 'mt-0.5 shrink-0 px-2.5')}
+              aria-label="Quay lại danh sách môn học"
+            >
+              <ArrowLeft className="size-4" /> Danh sách môn
+            </button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={eoUi.bannerPill}>
+                  {selectedCourseWorkspace?.courseCode || selectedCourseWorkspaceId}
+                </span>
+                <h2 className={eoUi.pageTitle}>
+                  {selectedCourseWorkspace?.courseName || 'Không gian kỳ thi môn học'}
+                </h2>
+                <span className={eoUi.bannerPill}>
+                  {isLoading ? '…' : `${visibleSessions.length} đợt thi`}
+                </span>
+              </div>
+              <p className={eoUi.pageSubtitle}>
+                Quản lý riêng các đợt thi chính thức (Thi lần 1 / Thi lại), thí sinh và ca thi cho môn{' '}
+                {selectedCourseWorkspace?.courseCode || 'đã chọn'}.
+              </p>
+            </div>
           </div>
-          <p className={eoUi.pageSubtitle}>
-            Chọn một đợt thi để quản lý đề thi, thí sinh, phòng thi (tự động hoặc thêm tay), giám sát và công bố điểm.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setIsSemesterPrepOpen(true)}
-            disabled={isLoading || semesters.length === 0}
-            className={eoUi.bannerBtnOutline}
-          >
-            <Send className="size-4" /> Yêu cầu đề theo kỳ
-          </button>
-          <button
-            ref={createShiftButtonRef}
-            type="button"
-            onClick={openCreateShift}
-            className={eoUi.bannerBtnPrimary}
-          >
-            <Plus className="size-4" /> Tạo ca thi
-          </button>
-        </div>
-      </header>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              ref={createShiftButtonRef}
+              type="button"
+              onClick={() => openCreateShift(selectedCourseWorkspaceId)}
+              className={eoUi.bannerBtnPrimary}
+            >
+              <Plus className="size-4" /> Tạo ca thi
+            </button>
+          </div>
+        </header>
+      ) : (
+        <header className={eoUi.pageHeader}>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className={eoUi.pageTitle}>Kỳ thi chính thức theo môn học</h2>
+              <span className={eoUi.bannerPill}>
+                {isLoading ? '…' : `${visibleCourseWorkspaces.length}/${courseWorkspaces.length} môn`}
+              </span>
+            </div>
+            <p className={eoUi.pageSubtitle}>
+              Chọn một môn học trong học kỳ để vào không gian riêng mở đợt thi (FE / RE), thêm thí sinh và tạo ca thi mà không bị lẫn lộn giữa các môn.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsSemesterPrepOpen(true)}
+              disabled={isLoading || semesters.length === 0}
+              className={eoUi.bannerBtnOutline}
+            >
+              <Send className="size-4" /> Yêu cầu đề theo kỳ
+            </button>
+          </div>
+        </header>
+      )}
 
       <section className={eoUi.card}>
         <div className="eo-stagger grid gap-2.5 border-b-[1.5px] border-[#7EAAD6] bg-[linear-gradient(180deg,#DDEBF8_0%,#E8F2FC_100%)] p-3.5 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            {
-              label: 'Tổng đợt thi',
-              value: examSummary.totalSessions,
-              icon: ClipboardList,
-              cardClass: 'border-[#5A8DC4] bg-[linear-gradient(135deg,#FFFFFF_0%,#E8F3FE_100%)]',
-              iconClass:
-                'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
-              valueClass: 'text-[#0F2854]',
-            },
+            selectedCourseWorkspaceId
+              ? {
+                  label: 'Đợt thi của môn',
+                  value: examSummary.totalSessions,
+                  icon: ClipboardList,
+                  cardClass: 'border-[#5A8DC4] bg-[linear-gradient(135deg,#FFFFFF_0%,#E8F3FE_100%)]',
+                  iconClass:
+                    'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
+                  valueClass: 'text-[#0F2854]',
+                }
+              : {
+                  label: 'Môn trong học kỳ',
+                  value: examSummary.totalCourses,
+                  icon: BookOpen,
+                  cardClass: 'border-[#5A8DC4] bg-[linear-gradient(135deg,#FFFFFF_0%,#E8F3FE_100%)]',
+                  iconClass:
+                    'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
+                  valueClass: 'text-[#0F2854]',
+                },
             {
               label: 'Phòng đã mở',
               value: examSummary.totalRooms,
@@ -1285,13 +1859,16 @@ export function ExaminationOfficerExamManagementPage() {
               valueClass: examSummary.totalRooms > 0 ? 'text-[#0B5A70]' : 'text-[#0F2854]',
             },
             {
-              label: 'Sắp diễn ra',
-              value: examSummary.upcoming,
+              label: selectedCourseWorkspaceId ? 'Sắp diễn ra' : 'Đợt thi đã mở',
+              value: selectedCourseWorkspaceId ? examSummary.upcoming : examSummary.totalSessions,
               icon: CalendarClock,
               cardClass: 'border-[#D69628] bg-[linear-gradient(135deg,#FFFFFF_0%,#FEF5DF_100%)]',
               iconClass:
                 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] text-white shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]',
-              valueClass: examSummary.upcoming > 0 ? 'text-[#8B4B03]' : 'text-[#0F2854]',
+              valueClass:
+                (selectedCourseWorkspaceId ? examSummary.upcoming : examSummary.totalSessions) > 0
+                  ? 'text-[#8B4B03]'
+                  : 'text-[#0F2854]',
             },
             {
               label: 'Đã mở đề',
@@ -1323,216 +1900,447 @@ export function ExaminationOfficerExamManagementPage() {
           ))}
         </div>
 
-        <div className="flex flex-col gap-3 border-b-[1.5px] border-[#7EAAD6] bg-white px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center">
-          <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="session-search">
-            <span className="sr-only">Tìm đợt thi</span>
-            <SearchField
-              id="session-search"
-              className={cn(eoUi.inputField, 'pl-9')}
-              value={sessionSearch}
-              placeholder="Tìm theo tên môn, mã môn hoặc phòng thi"
-              onChange={(event) => setSessionSearch(event.target.value)}
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {semesters.length > 0 ? (
-              <FilterDropMenu
-                label="Lọc theo học kỳ"
-                value={semesterFilter}
-                options={semesterFilterOptions}
-                onChange={handleSemesterFilterChange}
-                className="w-full shrink-0 sm:w-56"
-                menuMinWidth={240}
-                wrapOptions
-                buttonClassName={eoUi.filterButton}
-              />
-            ) : null}
-            <FilterDropMenu
-              label="Lọc theo đợt thi"
-              value={attemptFilter}
-              options={[
-                { value: 'ALL', label: 'Tất cả đợt thi' },
-                { value: 'FE', label: 'Thi lần 1' },
-                { value: 'RE', label: 'Thi lại' },
-              ]}
-              onChange={(nextValue) =>
-                setAttemptFilter(nextValue === 'FE' || nextValue === 'RE' ? nextValue : 'ALL')
-              }
-              className="w-full shrink-0 sm:w-44"
-              menuMinWidth={184}
-              wrapOptions
-              buttonClassName={eoUi.filterButton}
-            />
-            <button
-              type="button"
-              onClick={() => void loadPage()}
-              disabled={isLoading}
-              className={cn(eoUi.btnOutline, 'shrink-0')}
-            >
-              <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
-            </button>
-          </div>
-        </div>
+        {!selectedCourseWorkspaceId ? (
+          <>
+            <div className="flex flex-col gap-3 border-b-[1.5px] border-[#7EAAD6] bg-white px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center">
+              <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="course-search">
+                <span className="sr-only">Tìm môn học</span>
+                <SearchField
+                  id="course-search"
+                  className={cn(eoUi.inputField, 'pl-9')}
+                  value={courseSearch}
+                  placeholder="Tìm theo mã môn, tên môn hoặc phòng thi"
+                  onChange={(event) => setCourseSearch(event.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {semesters.length > 0 ? (
+                  <FilterDropMenu
+                    label="Lọc theo học kỳ"
+                    value={semesterFilter}
+                    options={semesterFilterOptions}
+                    onChange={handleSemesterFilterChange}
+                    className="w-full shrink-0 sm:w-56"
+                    menuMinWidth={240}
+                    wrapOptions
+                    buttonClassName={eoUi.filterButton}
+                  />
+                ) : null}
+                <FilterDropMenu
+                  label="Trạng thái mở thi"
+                  value={courseStatusFilter}
+                  options={[
+                    { value: 'ALL', label: 'Tất cả môn' },
+                    { value: 'WITH_SESSIONS', label: 'Đã mở đợt thi' },
+                    { value: 'NO_SESSIONS', label: 'Chưa mở đợt thi' },
+                  ]}
+                  onChange={(nextValue) =>
+                    setCourseStatusFilter(
+                      nextValue === 'WITH_SESSIONS' || nextValue === 'NO_SESSIONS'
+                        ? nextValue
+                        : 'ALL',
+                    )
+                  }
+                  className="w-full shrink-0 sm:w-44"
+                  menuMinWidth={192}
+                  wrapOptions
+                  buttonClassName={eoUi.filterButton}
+                />
+                <button
+                  type="button"
+                  onClick={() => void loadPage()}
+                  disabled={isLoading}
+                  className={cn(eoUi.btnOutline, 'shrink-0')}
+                >
+                  <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
+                </button>
+              </div>
+            </div>
 
-        <div className={eoUi.cardGridWell}>
-          {isLoading && visibleSessions.length === 0 ? (
-            <ExamCardsSkeleton count={4} label="Đang tải danh sách đợt thi…" />
-          ) : visibleSessions.length === 0 && !isLoading ? (
-            <EmptyState
-              compact
-              icon={CalendarDays}
-              title={
-                sessions.length === 0
-                  ? 'Chưa có đợt tổ chức'
-                  : semesterFilter !== 'ALL' && semesterSessions.length === 0
-                    ? `Chưa có đợt thi trong kỳ ${activeFilterSemester?.code ?? 'đã chọn'}`
-                    : 'Không tìm thấy đợt thi phù hợp'
-              }
-              description={
-                sessions.length === 0
-                  ? 'Nhấn “Tạo ca thi” để mở đợt thi và phòng thi đầu tiên, sau đó gửi yêu cầu Trưởng BM chuẩn bị đề.'
-                  : semesterFilter !== 'ALL' && semesterSessions.length === 0
-                    ? `Hiện có ${sessions.length} đợt thi ở các học kỳ khác. Bạn có thể tạo ca thi mới hoặc xem tất cả học kỳ.`
-                    : 'Thử thay đổi từ khóa hoặc bộ lọc đợt thi.'
-              }
-              action={
-                semesterFilter !== 'ALL' && sessions.length > 0 ? (
+            <div className={eoUi.cardGridWell}>
+              {semesterFilter !== 'ALL' && semesterSessions.length === 0 && sessions.length > 0 ? (
+                <div
+                  role="status"
+                  className="mb-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs font-medium text-amber-900"
+                >
+                  <span>
+                    {`Chưa có đợt thi trong kỳ ${activeFilterSemester?.code ?? 'đã chọn'} (hiện có ${sessions.length} đợt thi ở các học kỳ khác). Chọn một môn bên dưới để mở đợt thi mới hoặc xem tất cả học kỳ.`}
+                  </span>
                   <button
                     type="button"
                     onClick={() => handleSemesterFilterChange('ALL')}
-                    className={eoUi.btnOutline}
+                    className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
                   >
                     Xem tất cả học kỳ
                   </button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <div
-              key={`${semesterFilter}-${attemptFilter}`}
-              className="eo-stagger grid gap-3.5 md:grid-cols-2"
-            >
-              {visibleSessions.map((session) => {
-                const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
-                const attemptLabel = formatAttemptTypeLabel(attemptType)
-                const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
-                const prep = preparationBySessionId.get(session.id)
-                const effectiveStatus =
-                  session.status.trim().toLowerCase() === 'scheduled' && sessionShifts.length > 0
-                    ? sessionShifts.some((item) => item.status.trim().toLowerCase() === 'in_progress')
-                      ? 'in_progress'
-                      : sessionShifts.every((item) => item.status.trim().toLowerCase() === 'completed')
-                        ? 'completed'
-                        : session.status
-                    : session.status
-                const statusMeta = getSessionStatusMeta(effectiveStatus)
-                const labList = Array.from(
-                  new Set(sessionShifts.map((item) => item.roomLab).filter(Boolean)),
-                )
-                return (
-                  <article
-                    key={session.id}
-                    {...eoSpotlightHandlers}
-                    onClick={(event) => {
-                      if (shouldIgnoreRowClick(event)) return
-                      navigate(`/examination-officer/exams/${session.id}`)
-                    }}
-                    className={cn(
-                      eoUi.subCardInteractive,
-                      'group flex cursor-pointer flex-col justify-between overflow-hidden',
-                    )}
-                  >
-                    <div className="space-y-3 px-4 pt-3.5 pb-3">
-                      <div className="flex items-start gap-3">
-                        <span
-                          className={cn(
-                            'eo-icon-spring mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl text-white',
-                            attemptType === 'RE'
-                              ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_5px_12px_-3px_rgba(217,119,6,0.45)]'
-                              : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]',
-                          )}
-                          aria-hidden="true"
-                        >
-                          <CalendarDays className="size-4" strokeWidth={2} />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={attemptType === 'RE' ? eoUi.pillWarning : eoUi.pillBrand}>
-                              {attemptLabel}
-                            </span>
-                            <span className="text-xs font-medium text-[#416084] tabular-nums">
-                              {formatEoDate(session.examDate)}
-                            </span>
-                          </div>
-                          <strong className="mt-1 block truncate text-[15px] font-bold text-[#0F2854]">
-                            {session.title || session.id}
-                          </strong>
-                        </div>
-                      </div>
+                </div>
+              ) : null}
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={statusMeta.chipClass}>{statusMeta.label}</span>
-                        {prep ? (
-                          <span
-                            className={
-                              prep.status === 'HANDED_OVER' ? eoUi.pillSuccess : eoUi.pillBrand
-                            }
-                          >
-                            Đề: {formatPreparationStatusLabel(prep.status)}
-                          </span>
-                        ) : preparationsLoadError ? (
-                          <span className={eoUi.pillNeutral}>Chưa tải trạng thái đề</span>
-                        ) : (
-                          <span className={eoUi.pillWarning}>Chưa yêu cầu đề</span>
-                        )}
-                        <span className={eoUi.pillTeal}>
-                          <DoorOpen className="size-3" aria-hidden="true" />
-                          {sessionShifts.length} phòng
-                        </span>
-                        {typeof session.candidateCount === 'number' ? (
-                          <span className={eoUi.pillNeutral}>
-                            <Users className="size-3 text-[#1C4D8D]" aria-hidden="true" />
-                            {session.candidateCount} thí sinh
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <SessionFiveStepProgress
-                        hasCandidates={(session.candidateCount ?? 0) > 0}
-                        hasShifts={sessionShifts.length > 0}
-                        isPrepHandedOver={prep?.status === 'HANDED_OVER'}
-                        hasAllocatedTickets={sessionShifts.some(
-                          (item) => (item.assignedTicketsCount ?? 0) > 0,
-                        )}
-                        isGradesPublished={
-                          sessionShifts.length > 0 &&
-                          sessionShifts.every((item) => Boolean(item.isGradesPublished))
-                        }
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
-                      <p className="min-w-0 truncate text-xs font-medium text-[#3B597C]">
-                        {labList.length > 0
-                          ? `Phòng thi: ${labList.slice(0, 6).join(', ')}${labList.length > 6 ? ` (+${labList.length - 6})` : ''}`
-                          : 'Chưa gán phòng thi'}
-                      </p>
-                      <Link
-                        to={`/examination-officer/exams/${session.id}`}
+              {isLoading && visibleCourseWorkspaces.length === 0 ? (
+                <ExamCardsSkeleton count={4} label="Đang tải danh sách môn học…" />
+              ) : visibleCourseWorkspaces.length === 0 && !isLoading ? (
+                <EmptyState
+                  compact
+                  icon={BookOpen}
+                  title={
+                    courseWorkspaces.length === 0
+                      ? semesterFilter !== 'ALL'
+                        ? `Chưa có môn hoặc đợt thi trong kỳ ${activeFilterSemester?.code ?? 'đã chọn'}`
+                        : 'Chưa có môn học nào'
+                      : 'Không tìm thấy môn học phù hợp'
+                  }
+                  description={
+                    courseWorkspaces.length === 0
+                      ? 'Hãy kiểm tra danh sách môn mở giảng dạy trong học kỳ hoặc chuyển sang xem tất cả học kỳ.'
+                      : 'Thử thay đổi từ khóa hoặc bộ lọc trạng thái môn học.'
+                  }
+                  action={
+                    semesterFilter !== 'ALL' && sessions.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSemesterFilterChange('ALL')}
+                        className={eoUi.btnOutline}
+                      >
+                        Xem tất cả học kỳ
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div
+                  key={`courses-${semesterFilter}-${courseStatusFilter}`}
+                  className="eo-stagger grid gap-3.5 md:grid-cols-2"
+                >
+                  {visibleCourseWorkspaces.map((course) => {
+                    const feSession = course.feSessions[0] ?? null
+                    const reSession = course.reSessions[0] ?? null
+                    return (
+                      <article
+                        key={course.courseId}
+                        {...eoSpotlightHandlers}
+                        onClick={(event) => {
+                          if (shouldIgnoreRowClick(event)) return
+                          enterCourseWorkspace(course.courseId)
+                        }}
                         className={cn(
-                          eoUi.btnOutline,
-                          'h-8 shrink-0 px-3 text-xs group-hover:border-[#1C4D8D] group-hover:bg-[#1C4D8D] group-hover:text-white',
+                          eoUi.subCardInteractive,
+                          'group flex cursor-pointer flex-col justify-between overflow-hidden',
                         )}
                       >
-                        Chi tiết <ArrowRight className={cn('size-3.5', eoUi.arrowGlide)} />
-                      </Link>
-                    </div>
-                  </article>
-                )
-              })}
+                        <div className="space-y-3 px-4 pt-3.5 pb-3">
+                          <div className="flex items-start gap-3">
+                            <span
+                              className="eo-icon-spring mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]"
+                              aria-hidden="true"
+                            >
+                              <BookOpen className="size-4" strokeWidth={2} />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={eoUi.pillBrand}>{course.courseCode}</span>
+                                {course.sessions.length > 0 ? (
+                                  <span className={eoUi.pillSuccess}>
+                                    {course.sessions.length} đợt đã mở
+                                  </span>
+                                ) : (
+                                  <span className={eoUi.pillNeutral}>Chưa mở đợt thi</span>
+                                )}
+                              </div>
+                              <strong className="mt-1 block truncate text-[15px] font-bold text-[#0F2854]">
+                                {course.courseName}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className={eoUi.pillNeutral}>
+                              <Users className="size-3 text-[#1C4D8D]" aria-hidden="true" />
+                              {course.eligibleStudentCount} SV dự kiến
+                            </span>
+                            <span className={eoUi.pillTeal}>
+                              <DoorOpen className="size-3" aria-hidden="true" />
+                              {course.activeRoomCount} phòng
+                            </span>
+                            <span
+                              className={
+                                course.handedOverSets > 0 ? eoUi.pillSuccess : eoUi.pillWarning
+                              }
+                            >
+                              <FileCheck2 className="size-3" aria-hidden="true" />
+                              {course.handedOverSets} bộ đề
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-xs">
+                            <div className="rounded-xl border border-[#C6DCF2] bg-[#F5FAFF] px-3 py-2">
+                              <span className="block text-[11px] font-medium text-[#526D8F]">
+                                Thi lần 1 (FE)
+                              </span>
+                              {feSession ? (
+                                <span className="mt-0.5 block truncate font-semibold text-[#0F2854]">
+                                  {getSessionStatusMeta(feSession.status).label} ·{' '}
+                                  {formatEoDate(feSession.examDate)}
+                                </span>
+                              ) : (
+                                <span className="mt-0.5 block font-medium text-[#64748B]">
+                                  Chưa mở
+                                </span>
+                              )}
+                            </div>
+                            <div className="rounded-xl border border-[#C6DCF2] bg-[#F5FAFF] px-3 py-2">
+                              <span className="block text-[11px] font-medium text-[#526D8F]">
+                                Thi lại (RE)
+                              </span>
+                              {reSession ? (
+                                <span className="mt-0.5 block truncate font-semibold text-[#0F2854]">
+                                  {getSessionStatusMeta(reSession.status).label} ·{' '}
+                                  {formatEoDate(reSession.examDate)}
+                                </span>
+                              ) : (
+                                <span className="mt-0.5 block font-medium text-[#64748B]">
+                                  Chưa mở
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
+                          <p className="min-w-0 truncate text-xs font-medium text-[#3B597C]">
+                            {course.labList.length > 0
+                              ? `Phòng thi: ${course.labList.slice(0, 4).join(', ')}${course.labList.length > 4 ? ` (+${course.labList.length - 4})` : ''}`
+                              : 'Chọn môn để mở đợt thi và xếp phòng'}
+                          </p>
+                          <button
+                            type="button"
+                            data-row-click-ignore="true"
+                            onClick={() => enterCourseWorkspace(course.courseId)}
+                            className={cn(
+                              eoUi.btnOutline,
+                              'h-8 shrink-0 px-3 text-xs group-hover:border-[#1C4D8D] group-hover:bg-[#1C4D8D] group-hover:text-white',
+                            )}
+                          >
+                            {course.sessions.length > 0 ? 'Vào môn thi' : 'Mở kỳ thi'}{' '}
+                            <ArrowRight className={cn('size-3.5', eoUi.arrowGlide)} />
+                          </button>
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-3 border-b-[1.5px] border-[#7EAAD6] bg-white px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center">
+              <label className="relative min-w-0 flex-1 lg:max-w-md" htmlFor="session-search">
+                <span className="sr-only">Tìm đợt thi</span>
+                <SearchField
+                  id="session-search"
+                  className={cn(eoUi.inputField, 'pl-9')}
+                  value={sessionSearch}
+                  placeholder="Tìm theo tên đợt thi hoặc phòng thi của môn này"
+                  onChange={(event) => setSessionSearch(event.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {semesters.length > 0 ? (
+                  <FilterDropMenu
+                    label="Lọc theo học kỳ"
+                    value={semesterFilter}
+                    options={semesterFilterOptions}
+                    onChange={handleSemesterFilterChange}
+                    className="w-full shrink-0 sm:w-56"
+                    menuMinWidth={240}
+                    wrapOptions
+                    buttonClassName={eoUi.filterButton}
+                  />
+                ) : null}
+                <FilterDropMenu
+                  label="Lọc theo đợt thi"
+                  value={attemptFilter}
+                  options={[
+                    { value: 'ALL', label: 'Tất cả đợt thi' },
+                    { value: 'FE', label: 'Thi lần 1' },
+                    { value: 'RE', label: 'Thi lại' },
+                  ]}
+                  onChange={(nextValue) =>
+                    setAttemptFilter(nextValue === 'FE' || nextValue === 'RE' ? nextValue : 'ALL')
+                  }
+                  className="w-full shrink-0 sm:w-44"
+                  menuMinWidth={184}
+                  wrapOptions
+                  buttonClassName={eoUi.filterButton}
+                />
+                <button
+                  type="button"
+                  onClick={() => void loadPage()}
+                  disabled={isLoading}
+                  className={cn(eoUi.btnOutline, 'shrink-0')}
+                >
+                  <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
+                </button>
+              </div>
+            </div>
+
+            <div className={eoUi.cardGridWell}>
+              {isLoading && visibleSessions.length === 0 ? (
+                <ExamCardsSkeleton count={2} label="Đang tải các đợt thi của môn…" />
+              ) : visibleSessions.length === 0 && !isLoading ? (
+                <EmptyState
+                  compact
+                  icon={CalendarDays}
+                  title={
+                    scopedCourseSessions.length === 0
+                      ? `Môn ${selectedCourseWorkspace?.courseCode || 'này'} chưa mở đợt thi`
+                      : 'Không tìm thấy đợt thi phù hợp'
+                  }
+                  description={
+                    scopedCourseSessions.length === 0
+                      ? 'Nhấn “Tạo ca thi” để mở đợt thi đầu tiên (Thi lần 1 hoặc Thi lại) riêng cho môn này.'
+                      : 'Thử thay đổi từ khóa hoặc bộ lọc đợt thi.'
+                  }
+                  action={
+                    scopedCourseSessions.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openCreateShift(selectedCourseWorkspaceId)}
+                        className={eoUi.btnPrimary}
+                      >
+                        <Plus className="size-4" /> Mở đợt thi &amp; Tạo ca đầu tiên
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div
+                  key={`${selectedCourseWorkspaceId}-${semesterFilter}-${attemptFilter}`}
+                  className="eo-stagger grid gap-3.5 md:grid-cols-2"
+                >
+                  {visibleSessions.map((session) => {
+                    const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
+                    const attemptLabel = formatAttemptTypeLabel(attemptType)
+                    const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
+                    const prep = preparationBySessionId.get(session.id)
+                    const effectiveStatus =
+                      session.status.trim().toLowerCase() === 'scheduled' && sessionShifts.length > 0
+                        ? sessionShifts.some((item) => item.status.trim().toLowerCase() === 'in_progress')
+                          ? 'in_progress'
+                          : sessionShifts.every((item) => item.status.trim().toLowerCase() === 'completed')
+                            ? 'completed'
+                            : session.status
+                        : session.status
+                    const statusMeta = getSessionStatusMeta(effectiveStatus)
+                    const labList = Array.from(
+                      new Set(sessionShifts.map((item) => item.roomLab).filter(Boolean)),
+                    )
+                    return (
+                      <article
+                        key={session.id}
+                        {...eoSpotlightHandlers}
+                        onClick={(event) => {
+                          if (shouldIgnoreRowClick(event)) return
+                          navigate(`/examination-officer/exams/${session.id}`)
+                        }}
+                        className={cn(
+                          eoUi.subCardInteractive,
+                          'group flex cursor-pointer flex-col justify-between overflow-hidden',
+                        )}
+                      >
+                        <div className="space-y-3 px-4 pt-3.5 pb-3">
+                          <div className="flex items-start gap-3">
+                            <span
+                              className={cn(
+                                'eo-icon-spring mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl text-white',
+                                attemptType === 'RE'
+                                  ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_5px_12px_-3px_rgba(217,119,6,0.45)]'
+                                  : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]',
+                              )}
+                              aria-hidden="true"
+                            >
+                              <CalendarDays className="size-4" strokeWidth={2} />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={attemptType === 'RE' ? eoUi.pillWarning : eoUi.pillBrand}>
+                                  {attemptLabel}
+                                </span>
+                                <span className="text-xs font-medium text-[#416084] tabular-nums">
+                                  {formatEoDate(session.examDate)}
+                                </span>
+                              </div>
+                              <strong className="mt-1 block truncate text-[15px] font-bold text-[#0F2854]">
+                                {session.title || session.id}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={statusMeta.chipClass}>{statusMeta.label}</span>
+                            {prep ? (
+                              <span
+                                className={
+                                  prep.status === 'HANDED_OVER' ? eoUi.pillSuccess : eoUi.pillBrand
+                                }
+                              >
+                                Đề: {formatPreparationStatusLabel(prep.status)}
+                              </span>
+                            ) : preparationsLoadError ? (
+                              <span className={eoUi.pillNeutral}>Chưa tải trạng thái đề</span>
+                            ) : (
+                              <span className={eoUi.pillWarning}>Chưa yêu cầu đề</span>
+                            )}
+                            <span className={eoUi.pillTeal}>
+                              <DoorOpen className="size-3" aria-hidden="true" />
+                              {sessionShifts.length} phòng
+                            </span>
+                            {typeof session.candidateCount === 'number' ? (
+                              <span className={eoUi.pillNeutral}>
+                                <Users className="size-3 text-[#1C4D8D]" aria-hidden="true" />
+                                {session.candidateCount} thí sinh
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <SessionFiveStepProgress
+                            hasCandidates={(session.candidateCount ?? 0) > 0}
+                            hasShifts={sessionShifts.length > 0}
+                            isPrepHandedOver={prep?.status === 'HANDED_OVER'}
+                            hasAllocatedTickets={sessionShifts.some(
+                              (item) => (item.assignedTicketsCount ?? 0) > 0,
+                            )}
+                            isGradesPublished={
+                              sessionShifts.length > 0 &&
+                              sessionShifts.every((item) => Boolean(item.isGradesPublished))
+                            }
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
+                          <p className="min-w-0 truncate text-xs font-medium text-[#3B597C]">
+                            {labList.length > 0
+                              ? `Phòng thi: ${labList.slice(0, 6).join(', ')}${labList.length > 6 ? ` (+${labList.length - 6})` : ''}`
+                              : 'Chưa gán phòng thi'}
+                          </p>
+                          <Link
+                            to={`/examination-officer/exams/${session.id}`}
+                            className={cn(
+                              eoUi.btnOutline,
+                              'h-8 shrink-0 px-3 text-xs group-hover:border-[#1C4D8D] group-hover:bg-[#1C4D8D] group-hover:text-white',
+                            )}
+                          >
+                            Chi tiết <ArrowRight className={cn('size-3.5', eoUi.arrowGlide)} />
+                          </Link>
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </section>
 
       <RequestSemesterPreparationDialog
@@ -1555,14 +2363,25 @@ export function ExaminationOfficerExamManagementPage() {
         open={isCreateShiftOpen}
         busy={busy}
         isLoading={isLoading}
-        isLoadingOfferings={isLoadingOfferings}
+        isLoadingOfferings={
+          shiftForm.semesterId && shiftForm.semesterId !== semesterFilter
+            ? isLoadingModalOfferings
+            : isLoadingOfferings
+        }
         isLoadingLecturers={isLoadingLecturers}
         semesters={semesters}
-        offerings={offerings}
+        offerings={activeModalOfferings}
         selectedSemester={selectedSemester}
         selectedCourse={selectedCourse}
         selectedEligibleCourse={selectedEligibleCourse}
         selectedCourseSessions={selectedCourseSessions}
+        selectedAttemptSessionId={selectedAttemptSession?.id ?? null}
+        lockedCourseId={selectedCourseWorkspaceId || undefined}
+        lockedCourseLabel={
+          selectedCourseWorkspace
+            ? `${selectedCourseWorkspace.courseCode} — ${selectedCourseWorkspace.courseName}`
+            : undefined
+        }
         existingAttemptActiveShiftCount={selectedAttemptActiveShiftCount}
         existingPreparation={selectedAttemptPreparation}
         existingShifts={shifts}
@@ -1570,13 +2389,34 @@ export function ExaminationOfficerExamManagementPage() {
         examinerOptions={examinerOptions}
         shiftForm={shiftForm}
         error={error}
-        offeringsError={offeringsError}
+        offeringsError={
+          shiftForm.semesterId && shiftForm.semesterId !== semesterFilter
+            ? modalOfferingsError
+            : offeringsError
+        }
         lecturersError={lecturersError}
         candidateFile={candidateFile}
         candidatePreview={candidatePreview}
         candidateImportBusy={candidateImportBusy}
         candidateImportError={candidateImportError}
         onSelectCandidateFile={(file) => void handleSelectCandidateFile(file)}
+        manualSelectedStudents={manualSelectedStudents}
+        manualCodesInput={manualCodesInput}
+        onToggleManualStudent={
+          typeof officialExamService.addSessionCandidates === 'function'
+            ? handleToggleManualStudent
+            : undefined
+        }
+        onChangeManualCodesInput={
+          typeof officialExamService.addSessionCandidates === 'function'
+            ? handleChangeManualCodesInput
+            : undefined
+        }
+        onClearManualCandidates={
+          typeof officialExamService.addSessionCandidates === 'function'
+            ? handleClearManualCandidates
+            : undefined
+        }
         onRequestPreparation={handleInlineRequestPreparation}
         onClose={closeCreateShift}
         onSubmit={submitShift}

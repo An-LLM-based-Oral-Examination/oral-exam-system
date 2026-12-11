@@ -99,6 +99,10 @@ export interface ExamPreparation {
   semesterId: string
   semesterCode: string
   examStructureId: string | null
+  activeCourseBlueprintId?: string | null
+  activeCourseBlueprintVersion?: number | null
+  activeCourseBlueprintName?: string | null
+  isUsingOutdatedBlueprint?: boolean
   status: PreparationStatus
   requiredSetCount: number
   suggestedRequiredSetCount?: number

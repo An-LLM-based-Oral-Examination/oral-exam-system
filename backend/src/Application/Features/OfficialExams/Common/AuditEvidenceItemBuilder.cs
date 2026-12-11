@@ -689,6 +689,8 @@ internal static class AuditEvidenceItemBuilder
             TicketTotalFinalScore = finalScore,
             HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
+            HasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket),
+            AnsweredSubmissionCount = OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket),
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
             FollowUpItems = followUpItems.Count > 0 ? followUpItems : null,

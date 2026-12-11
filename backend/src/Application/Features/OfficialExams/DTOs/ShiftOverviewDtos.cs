@@ -51,7 +51,8 @@ public sealed record ShiftOverviewSummaryDto(
     bool CanReassignStaff,
     bool CanMarkAbsent,
     bool CanFinalizeGrading,
-    bool CanPublishGrades);
+    bool CanPublishGrades,
+    int NoAnswerCount = 0);
 
 public sealed record ShiftOverviewStudentDto(
     Guid TicketId,
@@ -80,7 +81,9 @@ public sealed record ShiftOverviewStudentDto(
     DateTime? AuditedAt,
     string? OverrideReason,
     bool HasCheckInPhoto = false,
-    DateTime? CheckInPhotoCapturedAtUtc = null);
+    DateTime? CheckInPhotoCapturedAtUtc = null,
+    bool HasNoAnswers = false,
+    int AnsweredSubmissionCount = 0);
 
 public sealed record ShiftAuditLogItemDto(
     Guid Id,

@@ -5,6 +5,7 @@ namespace OralExamination.Application.Features.OfficialExams.DTOs;
 public sealed record RequestExamPreparation(int RequiredSetCount, DateTime Deadline, string? Notes = null);
 public sealed record ConfigureExamBlueprint(string Name, int TotalQuestions, int DurationMinutes,
     int EasyCount, int MediumCount, int HardCount, List<Guid> CloIds, int ReusePercent = 30, bool UpdateInPlace = false);
+public sealed record SwitchPreparationBlueprintVersion(Guid StructureId);
 public sealed record AssignExamAuthor(Guid StructureId, Guid LecturerId, int SetCount, DateTime Deadline, string? Notes = null);
 public sealed record UpdateExamAuthorAssignment(int SetCount, DateTime Deadline, string? Notes = null);
 public sealed record SaveExamSetDraft(List<Guid>? QuestionIds = null, List<ExamSetSlotAssignmentInput>? SlotAssignments = null);

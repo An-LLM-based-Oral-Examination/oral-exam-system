@@ -37,7 +37,12 @@ export interface OfficialExamTicketOverview {
   shiftName: string
   roomLab: string
   startTime: string
+  endTime?: string
   seatNumber: number
+  shiftStatus?: string
+  submittedAt?: string | null
+  isGradesPublished?: boolean
+  hasNoAnswers?: boolean
   status: string
 }
 
@@ -173,8 +178,19 @@ export const studentOverviewService = {
         shiftName: readString(item, 'shiftName', 'ShiftName'),
         roomLab: readString(item, 'roomLab', 'RoomLab'),
         startTime: readString(item, 'startTime', 'StartTime', 'examDate', 'ExamDate'),
+        endTime: readString(item, 'endTime', 'EndTime') || undefined,
         seatNumber: readNumber(item, 'seatNumber', 'SeatNumber') ?? 0,
         status: readString(item, 'status', 'Status'),
+        shiftStatus: readString(item, 'shiftStatus', 'ShiftStatus') || undefined,
+        submittedAt: readString(item, 'submittedAt', 'SubmittedAt') || null,
+        isGradesPublished:
+          typeof (item.isGradesPublished ?? item.IsGradesPublished) === 'boolean'
+            ? Boolean(item.isGradesPublished ?? item.IsGradesPublished)
+            : undefined,
+        hasNoAnswers:
+          typeof (item.hasNoAnswers ?? item.HasNoAnswers) === 'boolean'
+            ? Boolean(item.hasNoAnswers ?? item.HasNoAnswers)
+            : undefined,
       }))
       .filter((t) => Boolean(t.ticketId))
   },

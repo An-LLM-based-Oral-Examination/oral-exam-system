@@ -8,7 +8,18 @@ public partial class OralExamDbContext
     public async Task<T> ExecuteShiftMutationAsync<T>(Guid shiftId, bool isOfficial,
         Func<CancellationToken, Task<T>> mutation, CancellationToken cancellationToken = default)
     {
-        if (!Database.IsRelational()) return await mutation(cancellationToken);
+        if (!Database.IsRelational())
+        {
+            try
+            {
+                return await mutation(cancellationToken);
+            }
+            catch
+            {
+                ChangeTracker.Clear();
+                throw;
+            }
+        }
 
         // Nếu đang ở trong giao dịch đã mở (vd. ExecuteOfficialShiftScheduleBatchAsync), tái sử dụng giao dịch
         // và vẫn khóa hàng ca thi + vé theo đúng thứ tự phân cấp để tránh nested transaction và deadlock.
@@ -22,11 +33,19 @@ public partial class OralExamDbContext
         return await Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             if (attempt++ > 0) ChangeTracker.Clear();
-            await using var transaction = await Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
-            await LockShiftRowAsync(shiftId, isOfficial, cancellationToken);
-            var result = await mutation(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return result;
+            try
+            {
+                await using var transaction = await Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+                await LockShiftRowAsync(shiftId, isOfficial, cancellationToken);
+                var result = await mutation(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                ChangeTracker.Clear();
+                throw;
+            }
         });
     }
 

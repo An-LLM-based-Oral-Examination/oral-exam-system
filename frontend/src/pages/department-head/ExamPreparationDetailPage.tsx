@@ -78,7 +78,11 @@ import type {
   ExamPaper,
   PaperStatus,
 } from '@/types/examPreparation.types'
-import type { OfficialBlueprintDto, OfficialBlueprintSlotDto } from '@/types/mf04V3.types'
+import type {
+  OfficialBlueprintDto,
+  OfficialBlueprintSlotDto,
+  OfficialBlueprintVersionSummaryDto,
+} from '@/types/mf04V3.types'
 
 function resolveBlueprintContextSource(
   blueprint: OfficialBlueprintDto,
@@ -148,6 +152,15 @@ export function ExamPreparationDetailPage() {
     blueprint?: OfficialBlueprintDto
     error?: string
   }>()
+  const [blueprintVersions, setBlueprintVersions] = useState<OfficialBlueprintVersionSummaryDto[]>([])
+  const [inspectedVersionId, setInspectedVersionId] = useState<string>('')
+  const [inspectedBlueprintState, setInspectedBlueprintState] = useState<{
+    key: string
+    blueprint?: OfficialBlueprintDto
+  }>()
+  const [switchingBlueprint, setSwitchingBlueprint] = useState(false)
+  const [switchBlueprintError, setSwitchBlueprintError] = useState('')
+  const switchBlueprintPendingRef = useRef(false)
   const search = useSearchInput((query) => change('q', query), params.get('q') ?? '')
 
   function change(key: string, value: string) {
@@ -187,6 +200,64 @@ export function ExamPreparationDetailPage() {
     }
   }, [allowed, blueprintCourseId, blueprintStructureId, v3BlueprintKey])
 
+  useEffect(() => {
+    if (!allowed || !blueprintCourseId || dialog !== 'blueprint') return
+    const controller = new AbortController()
+    void Promise.resolve(
+      officialBlueprintService.listVersions?.(blueprintCourseId, controller.signal),
+    )
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setBlueprintVersions(Array.isArray(list) ? list : [])
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setBlueprintVersions([])
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [allowed, blueprintCourseId, dialog, blueprintRetry])
+
+  const effectiveInspectedVersionId = inspectedVersionId || blueprintStructureId
+  const inspectedKey =
+    allowed &&
+    blueprintCourseId &&
+    dialog === 'blueprint' &&
+    effectiveInspectedVersionId &&
+    effectiveInspectedVersionId !== blueprintStructureId
+      ? `${blueprintCourseId}:${effectiveInspectedVersionId}`
+      : ''
+
+  useEffect(() => {
+    if (!inspectedKey || !blueprintCourseId || !effectiveInspectedVersionId) return
+    const controller = new AbortController()
+    void officialBlueprintService
+      .getVersion(blueprintCourseId, effectiveInspectedVersionId, controller.signal)
+      .then((detail) => {
+        if (!controller.signal.aborted) {
+          setInspectedBlueprintState({ key: inspectedKey, blueprint: detail })
+        }
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) {
+          setSwitchBlueprintError(preparationError(failure))
+          setInspectedBlueprintState({ key: inspectedKey })
+        }
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [blueprintCourseId, effectiveInspectedVersionId, inspectedKey])
+
+  const inspectedBlueprint =
+    inspectedKey && inspectedBlueprintState?.key === inspectedKey
+      ? (inspectedBlueprintState.blueprint ?? null)
+      : null
+  const inspectedLoading = Boolean(inspectedKey && inspectedBlueprintState?.key !== inspectedKey)
+
   const v3Blueprint =
     v3BlueprintKey && v3BlueprintState?.key === v3BlueprintKey
       ? v3BlueprintState.blueprint
@@ -194,6 +265,41 @@ export function ExamPreparationDetailPage() {
   const v3BlueprintLoading = Boolean(v3BlueprintKey && v3BlueprintState?.key !== v3BlueprintKey)
   const v3BlueprintError =
     v3BlueprintKey && v3BlueprintState?.key === v3BlueprintKey ? (v3BlueprintState.error ?? '') : ''
+
+  const displayedModalBlueprint =
+    effectiveInspectedVersionId && effectiveInspectedVersionId !== blueprintStructureId
+      ? inspectedBlueprint
+      : v3Blueprint
+
+  async function handleSwitchBlueprintVersion(targetStructureId: string) {
+    if (!preparation || !targetStructureId || switchBlueprintPendingRef.current) return
+    switchBlueprintPendingRef.current = true
+    setSwitchingBlueprint(true)
+    setSwitchBlueprintError('')
+    try {
+      const res = await examPreparationService.switchBlueprintVersion(
+        preparation.sessionId,
+        targetStructureId,
+      )
+      const migratedSuffix =
+        res.migratedAssignmentCount > 0
+          ? ` (${res.migratedAssignmentCount} phân công chưa soạn đã tự chuyển sang v${res.blueprintVersion})`
+          : ''
+      toast.success(
+        `Đã áp dụng Khung đề v${res.blueprintVersion} cho đợt thi.${migratedSuffix}`,
+      )
+      setInspectedVersionId('')
+      setInspectedBlueprintState(undefined)
+      refreshAll()
+    } catch (failure) {
+      const msg = preparationError(failure)
+      setSwitchBlueprintError(msg)
+      toast.error(msg)
+    } finally {
+      switchBlueprintPendingRef.current = false
+      setSwitchingBlueprint(false)
+    }
+  }
 
   function refreshAll() {
     refresh()
@@ -559,8 +665,52 @@ export function ExamPreparationDetailPage() {
                 </div>
               </div>
 
-              {(preparation.notes || preparation.hasShiftDurationMismatch) && (
+              {(preparation.notes ||
+                preparation.hasShiftDurationMismatch ||
+                (preparation.isUsingOutdatedBlueprint && preparation.activeCourseBlueprintId)) && (
                 <div className="space-y-2">
+                  {preparation.isUsingOutdatedBlueprint && preparation.activeCourseBlueprintId && (
+                    <div
+                      role="status"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9EB7D2] bg-[#EBF5FF] px-3.5 py-2.5 text-xs font-medium text-[#0F2854]"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Layers className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                        <span>
+                          Môn <strong>{preparation.courseCode}</strong> hiện có Khung đề đang hoạt
+                          động là{' '}
+                          <strong>
+                            v{preparation.activeCourseBlueprintVersion ?? '?'}
+                            {preparation.activeCourseBlueprintName
+                              ? `: ${preparation.activeCourseBlueprintName}`
+                              : ''}
+                          </strong>
+                          , trong khi đợt thi này đang áp dụng{' '}
+                          <strong>v{preparation.blueprintVersion ?? '?'}</strong>.
+                        </span>
+                      </span>
+                      {isSessionScheduled && !hasActiveHandover ? (
+                        <button
+                          type="button"
+                          disabled={switchingBlueprint || loading}
+                          className={cn(ds.primaryButton, 'h-8 px-3 text-xs')}
+                          onClick={() =>
+                            void handleSwitchBlueprintVersion(preparation.activeCourseBlueprintId!)
+                          }
+                        >
+                          {switchingBlueprint
+                            ? 'Đang áp dụng…'
+                            : `Áp dụng Khung đề v${preparation.activeCourseBlueprintVersion ?? ''}`}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-[#1E3A5F]">
+                          {hasActiveHandover
+                            ? 'Rút các bộ đề đã bàn giao để đổi phiên bản Khung đề.'
+                            : 'Đợt thi đã khóa, không thể đổi phiên bản Khung đề.'}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {preparation.notes && (
                     <p className="rounded-xl border border-[#CBD8E6] bg-white/80 px-3.5 py-2 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                       <strong className="text-[#0F2854]">Ghi chú Khảo thí:</strong> {preparation.notes}
@@ -776,7 +926,8 @@ export function ExamPreparationDetailPage() {
               {!done && outdatedApprovedCount > 0 && (
                 <div className="px-4 pt-3 sm:px-5">
                   <p className="rounded-xl border border-[#f3d19a] bg-[#fff8eb] px-3.5 py-2 text-xs font-medium text-[#855209]">
-                    {outdatedApprovedCount} bộ đề đã duyệt thuộc khung đề cũ (không tính vào danh sách bàn giao).
+                    {outdatedApprovedCount} bộ đề đã duyệt thuộc phiên bản khung đề khác với đợt thi
+                    hiện tại (không tính vào danh sách bàn giao).
                   </p>
                 </div>
               )}
@@ -907,8 +1058,8 @@ export function ExamPreparationDetailPage() {
         {dialog === 'blueprint' && (
           <FormDialog
             title={
-              v3Blueprint
-                ? `Khung đề v${v3Blueprint.version}: ${v3Blueprint.name}`
+              displayedModalBlueprint
+                ? `Khung đề v${displayedModalBlueprint.version}: ${displayedModalBlueprint.name}`
                 : blueprint
                   ? `Khung đề: ${blueprint.name}`
                   : 'Khung đề thi thật'
@@ -917,10 +1068,43 @@ export function ExamPreparationDetailPage() {
             icon={Layers}
             size="3xl"
             maxHeight="max-h-[min(92dvh,840px)]"
-            onClose={() => setDialog(undefined)}
+            onClose={() => {
+              setDialog(undefined)
+              setInspectedVersionId('')
+              setInspectedBlueprintState(undefined)
+              setSwitchBlueprintError('')
+            }}
             footer={
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <Link to={courseBlueprintPath} className={ds.primaryButton}>
+                {isSessionScheduled &&
+                  !hasActiveHandover &&
+                  displayedModalBlueprint &&
+                  displayedModalBlueprint.id !== preparation.examStructureId && (
+                    <button
+                      type="button"
+                      disabled={switchingBlueprint}
+                      className={ds.primaryButton}
+                      onClick={() =>
+                        void handleSwitchBlueprintVersion(displayedModalBlueprint.id)
+                      }
+                    >
+                      <Layers className="size-4" aria-hidden="true" />
+                      {switchingBlueprint
+                        ? 'Đang áp dụng…'
+                        : `Áp dụng v${displayedModalBlueprint.version} cho đợt thi`}
+                    </button>
+                  )}
+                <Link
+                  to={courseBlueprintPath}
+                  className={
+                    displayedModalBlueprint &&
+                    displayedModalBlueprint.id !== preparation.examStructureId &&
+                    isSessionScheduled &&
+                    !hasActiveHandover
+                      ? ds.outlineButton
+                      : ds.primaryButton
+                  }
+                >
                   <ExternalLink className="size-4" aria-hidden="true" />
                   Chỉnh sửa tại Khung đề thi thật
                 </Link>
@@ -928,36 +1112,73 @@ export function ExamPreparationDetailPage() {
             }
           >
             <div className="space-y-3.5">
-              {!preparation.examStructureId ? (
+              {blueprintVersions.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F4F9FD] px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="prep-blueprint-version-select"
+                      className="text-xs font-bold text-[#0F2854]"
+                    >
+                      Phiên bản Khung đề:
+                    </label>
+                    <select
+                      id="prep-blueprint-version-select"
+                      value={effectiveInspectedVersionId}
+                      onChange={(e) => {
+                        setSwitchBlueprintError('')
+                        setInspectedVersionId(e.target.value)
+                      }}
+                      className={cn(ds.field, 'h-8 min-w-[240px] text-xs')}
+                    >
+                      {blueprintVersions.map((ver) => (
+                        <option key={ver.id} value={ver.id}>
+                          v{ver.version} · {ver.name}
+                          {ver.id === preparation.examStructureId ? ' (Đang áp dụng cho đợt thi)' : ''}
+                          {ver.isActive ? ' [Bản hoạt động]' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {hasActiveHandover && (
+                    <span className="text-[11px] font-medium text-[#855209]">
+                      Đã bàn giao đề — rút đề trước khi chuyển phiên bản.
+                    </span>
+                  )}
+                </div>
+              )}
+              {switchBlueprintError && <ExamLoadError message={switchBlueprintError} />}
+              {!preparation.examStructureId && !displayedModalBlueprint ? (
                 <EmptyState
                   compact
                   icon={Layers}
                   title="Chưa gắn Khung đề thi thật"
                   description="Hãy thiết lập Khung đề trong trang chi tiết môn học."
                 />
-              ) : v3BlueprintLoading ? (
+              ) : v3BlueprintLoading || inspectedLoading ? (
                 <LoadingState label="Đang tải Khung đề…" />
-              ) : v3Blueprint ? (
+              ) : displayedModalBlueprint ? (
                 <div className="space-y-3.5">
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs font-semibold text-[#1E3A5F]">
-                    <span className={ds.infoChip}>v{v3Blueprint.version}</span>
+                    <span className={ds.infoChip}>v{displayedModalBlueprint.version}</span>
                     <span className="inline-flex items-center gap-1 font-bold text-[#0F2854]">
                       <Clock3 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                      {v3Blueprint.durationMinutes} phút
+                      {displayedModalBlueprint.durationMinutes} phút
                     </span>
                     <span className="text-[#9EB7D2]">·</span>
                     <span className="font-bold text-[#0F2854]">
-                      {v3Blueprint.sections.length} Phần · {v3Blueprint.totalQuestions} câu hỏi
+                      {displayedModalBlueprint.sections.length} Phần ·{' '}
+                      {displayedModalBlueprint.totalQuestions} câu hỏi
                     </span>
                     <span className="text-[#9EB7D2]">·</span>
                     <span>
-                      Dễ {v3Blueprint.easyCount} / TB {v3Blueprint.mediumCount} / Khó{' '}
-                      {v3Blueprint.hardCount}
+                      Dễ {displayedModalBlueprint.easyCount} / TB{' '}
+                      {displayedModalBlueprint.mediumCount} / Khó{' '}
+                      {displayedModalBlueprint.hardCount}
                     </span>
                     <span className="text-[#9EB7D2]">·</span>
-                    <span>Mục tiêu {v3Blueprint.requiredSetCount} bộ đề</span>
+                    <span>Mục tiêu {displayedModalBlueprint.requiredSetCount} bộ đề</span>
                   </div>
-                  {v3Blueprint.sections.length === 0 ? (
+                  {displayedModalBlueprint.sections.length === 0 ? (
                     <p className="rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-3 text-xs text-[#1E3A5F]">
                       Khung đề chưa có Phần thi hoặc Vị trí chi tiết.
                     </p>
@@ -965,10 +1186,10 @@ export function ExamPreparationDetailPage() {
                     <div
                       className={cn(
                         'grid gap-3.5',
-                        v3Blueprint.sections.length >= 2 && 'lg:grid-cols-2',
+                        displayedModalBlueprint.sections.length >= 2 && 'lg:grid-cols-2',
                       )}
                     >
-                      {v3Blueprint.sections.map((sec) => (
+                      {displayedModalBlueprint.sections.map((sec) => (
                         <div
                           key={sec.id}
                           className="flex flex-col rounded-xl border border-[#CBD8E6] bg-white p-3.5"
@@ -996,7 +1217,10 @@ export function ExamPreparationDetailPage() {
                             {sec.slots.map((slot) => {
                               const slotArch = normalizeQuestionArchetype(slot.archetypeCode)
                               const slotMeta = getArchetypeMeta(slotArch)
-                              const sourceRef = resolveBlueprintContextSource(v3Blueprint, slot)
+                              const sourceRef = resolveBlueprintContextSource(
+                                displayedModalBlueprint,
+                                slot,
+                              )
                               const minSub = slot.minSubItems ?? 0
                               const maxSub = slot.maxSubItems ?? 0
                               return (
@@ -1192,6 +1416,7 @@ export function ExamPreparationDetailPage() {
               courseCode={preparation.courseCode}
               structureId={preparation.examStructureId}
               sessionId={preparation.sessionId}
+              blueprint={v3Blueprint}
               clos={selectedClos.length > 0 ? selectedClos : data.clos}
               excludedQuestionIds={excludedSampleQuestionIds}
               initialPaper={dialog === 'sample-edit' ? samplePaper : undefined}
@@ -1203,6 +1428,7 @@ export function ExamPreparationDetailPage() {
         {dialog === 'sample-view' && samplePaper && (
           <SamplePaperViewerDialog
             paper={samplePaper}
+            blueprint={v3Blueprint}
             clos={data.clos}
             canEdit={!locked}
             canDelete={!locked}

@@ -94,7 +94,10 @@ function isSeatHardLocked(seat: ShiftAttendanceMonitor['seats'][number]): boolea
   return (seat as SeatWithLockFlag).isLocked === true
 }
 
-function getSeatDisplayStatusMeta(seat: ShiftAttendanceMonitor['seats'][number]): {
+function getSeatDisplayStatusMeta(
+  seat: ShiftAttendanceMonitor['seats'][number],
+  hasNoAnswers = false,
+): {
   label: string
   chipClass: string
 } {
@@ -102,10 +105,14 @@ function getSeatDisplayStatusMeta(seat: ShiftAttendanceMonitor['seats'][number])
   if (seat.isSuspended) {
     return { label: 'Đình chỉ', chipClass: eoUi.pillDanger }
   }
+  if (statusUpper === 'LOCKED' && !isSeatHardLocked(seat)) {
+    return { label: 'Kiosk tự khóa', chipClass: eoUi.pillWarning }
+  }
+  if (hasNoAnswers) {
+    return { label: 'Không làm câu nào (0.00đ)', chipClass: eoUi.pillWarning }
+  }
   if (statusUpper === 'LOCKED') {
-    return isSeatHardLocked(seat)
-      ? { label: 'Đã chốt điểm', chipClass: eoUi.pillBrand }
-      : { label: 'Kiosk tự khóa', chipClass: eoUi.pillWarning }
+    return { label: 'Đã chốt điểm', chipClass: eoUi.pillBrand }
   }
   return getTicketStatusMeta(seat.status)
 }
@@ -361,6 +368,15 @@ export function ExaminationOfficerShiftMonitorPage() {
   }, [mergedLogs])
 
   const seats = useMemo(() => attendance?.seats ?? [], [attendance])
+  const noAnswerTicketIds = useMemo(
+    () =>
+      new Set(
+        (overview?.students ?? [])
+          .filter((student) => Boolean(student.hasNoAnswers))
+          .map((student) => student.ticketId),
+      ),
+    [overview],
+  )
 
   const filteredSeats = useMemo(() => {
     return seats.filter((seat) => {
@@ -839,7 +855,8 @@ export function ExaminationOfficerShiftMonitorPage() {
               )
               const statusUpper = (seat.status || 'SCHEDULED').trim().toUpperCase()
               const hardLocked = isSeatHardLocked(seat)
-              const ticketStatusMeta = getSeatDisplayStatusMeta(seat)
+              const hasNoAnswers = Boolean(seat.ticketId && noAnswerTicketIds.has(seat.ticketId))
+              const ticketStatusMeta = getSeatDisplayStatusMeta(seat, hasNoAnswers)
               const isFlagged =
                 seat.isSuspended || liveViolations > 0 || (statusUpper === 'LOCKED' && !hardLocked)
               const isSelected = selectedSeat?.seatNumber === seat.seatNumber
@@ -981,8 +998,20 @@ export function ExaminationOfficerShiftMonitorPage() {
                     : 'Chi tiết ghế'}
               </h3>
               {inspectorMode === 'seat' && selectedSeat ? (
-                <span className={getSeatDisplayStatusMeta(selectedSeat).chipClass}>
-                  {getSeatDisplayStatusMeta(selectedSeat).label}
+                <span
+                  className={
+                    getSeatDisplayStatusMeta(
+                      selectedSeat,
+                      Boolean(selectedSeat.ticketId && noAnswerTicketIds.has(selectedSeat.ticketId)),
+                    ).chipClass
+                  }
+                >
+                  {
+                    getSeatDisplayStatusMeta(
+                      selectedSeat,
+                      Boolean(selectedSeat.ticketId && noAnswerTicketIds.has(selectedSeat.ticketId)),
+                    ).label
+                  }
                 </span>
               ) : inspectorMode === 'alerts' ? (
                 <span className={mergedLogs.length > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>

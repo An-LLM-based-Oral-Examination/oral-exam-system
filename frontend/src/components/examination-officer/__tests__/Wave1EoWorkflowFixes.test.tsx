@@ -1,0 +1,240 @@
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CandidateRosterImportPanel } from '../CandidateRosterImportPanel'
+import { ExaminationOfficerExamDetailPage } from '@/pages/examination-officer/ExaminationOfficerExamDetailPage'
+import { officialExamService } from '@/services/officialExam.service'
+import { examPreparationService } from '@/services/examPreparation.service'
+import { courseService } from '@/services/course.service'
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: {
+    getSessions: vi.fn(),
+    getShifts: vi.fn(),
+    getExamSets: vi.fn(),
+    getEnrollmentEstimate: vi.fn(),
+    getSessionCandidates: vi.fn(),
+    searchStudents: vi.fn(),
+    addSessionCandidates: vi.fn(),
+    removeSessionCandidate: vi.fn(),
+    deleteShift: vi.fn(),
+    updateShiftStatus: vi.fn(),
+    updateSession: vi.fn(),
+    deleteSession: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/examPreparation.service', () => ({
+  examPreparationService: {
+    list: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/course.service', () => ({
+  courseService: {
+    getCourseLecturers: vi.fn(),
+    getShiftStaffCandidates: vi.fn(),
+  },
+}))
+
+describe('Wave 1 EO workflow fixes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(officialExamService.getSessionCandidates).mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      totalCount: 0,
+      allocatedCount: 0,
+      unallocatedCount: 0,
+      pageNumber: 1,
+      pageSize: 100,
+      items: [],
+    })
+    vi.mocked(officialExamService.searchStudents).mockResolvedValue([
+      {
+        studentId: 'stu-1',
+        studentCode: 'SE180001',
+        fullName: 'Nguyễn Văn A',
+        email: 'se180001@fpt.edu.vn',
+        isAlreadyCandidate: false,
+        isEnrolledInCourse: true,
+      },
+      {
+        studentId: 'stu-2',
+        studentCode: 'SE180002',
+        fullName: 'Trần Thị B',
+        email: 'se180002@fpt.edu.vn',
+        isAlreadyCandidate: true,
+        isEnrolledInCourse: false,
+      },
+    ])
+    vi.mocked(officialExamService.addSessionCandidates).mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      addedCount: 1,
+      addedStudentCodes: ['SE180001'],
+      alreadyExistsStudentCodes: ['SE180002'],
+      notFoundStudentCodes: ['SE999999'],
+      totalCandidateCount: 2,
+      recommendedTotalRooms: 1,
+      addedAt: '2026-12-11T10:00:00Z',
+    })
+    vi.mocked(examPreparationService.list).mockResolvedValue([])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(courseService.getCourseLecturers).mockResolvedValue([])
+    vi.mocked(courseService.getShiftStaffCandidates).mockResolvedValue({
+      proctors: [],
+      examiners: [],
+      departmentHeadIds: [],
+    })
+  })
+
+  it('CandidateRosterImportPanel supports manual student lookup selection and bulk MSSV entry', async () => {
+    const onRosterChanged = vi.fn()
+    render(
+      <CandidateRosterImportPanel
+        sessionId="session-1"
+        examAttemptType="FE"
+        onRosterChanged={onRosterChanged}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Thêm thủ công/i }))
+    expect(await screen.findByText('SE180001')).toBeInTheDocument()
+    expect(screen.getByText('Trong môn')).toBeInTheDocument()
+    expect(screen.getByText('Đã có')).toBeInTheDocument()
+
+    // Select SE180001 checkbox and submit
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes[1]).toBeDisabled()
+    fireEvent.click(checkboxes[0])
+    fireEvent.click(screen.getByRole('button', { name: /Thêm 1 thí sinh/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.addSessionCandidates).toHaveBeenCalledWith('session-1', {
+        studentIds: ['stu-1'],
+      }),
+    )
+    expect(onRosterChanged).toHaveBeenCalled()
+
+    // Enter MSSVs manually and submit
+    const textarea = screen.getByLabelText('Danh sách mã số sinh viên nhập thủ công')
+    fireEvent.change(textarea, { target: { value: 'se180001, SE999999\nSE180002' } })
+    fireEvent.click(screen.getByRole('button', { name: /Thêm theo MSSV/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.addSessionCandidates).toHaveBeenLastCalledWith('session-1', {
+        studentCodes: ['SE180001', 'SE999999', 'SE180002'],
+      }),
+    )
+    expect(await screen.findByText(/SE999999/)).toBeInTheDocument()
+  })
+
+  it('ExaminationOfficerExamDetailPage allows deleting scheduled shifts with untouched tickets, hides delete on cancelled shifts, and enables status change on in_progress', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        semesterId: 'sem-1',
+        examStructureId: 'struct-1',
+        title: 'PRN231 · FA26 · FE',
+        examDate: '2026-12-20',
+        examAttemptType: 'FE',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        candidateCount: 5,
+      },
+    ])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue({
+      sessionId: 'session-1',
+      courseId: 'course-1',
+      courseCode: 'PRN231',
+      courseName: 'Back-End',
+      semesterId: 'sem-1',
+      semesterCode: 'FA26',
+      examAttemptType: 'FE',
+      candidateSource: 'IMPORTED_CANDIDATES',
+      hasImportedCandidates: true,
+      importedCandidateCount: 5,
+      semesterEnrolledCount: 5,
+      eligibleStudentCount: 5,
+      allocatedStudentCount: 3,
+      unallocatedStudentCount: 2,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 1,
+      recommendedAdditionalRooms: 0,
+      currentShiftRoomCount: 1,
+      currentTotalCapacity: 24,
+      currentAvailableSeats: 21,
+      handedOverExamSetCount: 0,
+    })
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-with-tickets',
+        sessionId: 'session-1',
+        shiftName: 'Ca 1 Chưa Mở',
+        roomLab: 'Lab 101',
+        startTime: '2099-12-20T08:00:00Z',
+        endTime: '2099-12-20T09:00:00Z',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'scheduled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 3,
+        remainingSeats: 21,
+      },
+      {
+        id: 'shift-cancelled',
+        sessionId: 'session-1',
+        shiftName: 'Ca Đã Hủy',
+        roomLab: 'Lab 102',
+        startTime: '2099-12-20T10:00:00Z',
+        endTime: '2099-12-20T11:00:00Z',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'cancelled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 0,
+        remainingSeats: 24,
+      },
+    ])
+    vi.mocked(officialExamService.deleteShift).mockResolvedValue(undefined)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Ca 1 Chưa Mở/)).toBeInTheDocument()
+    const deleteButtons = screen.getAllByRole('button', { name: /Xóa ca/i })
+    // Only the scheduled unpublished shift has Xóa ca (NOT the cancelled shift!)
+    expect(deleteButtons).toHaveLength(1)
+
+    fireEvent.click(deleteButtons[0])
+    const confirmDialog = await screen.findByRole('alertdialog')
+    expect(confirmDialog).toHaveTextContent(/thu hồi toàn bộ ghế chưa sử dụng/i)
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /Thu hồi ghế & Xóa ca/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.deleteShift).toHaveBeenCalledWith('shift-with-tickets', {
+        revokeUnusedTickets: true,
+        allowPastStartIfUnopened: true,
+      }),
+    )
+  })
+})

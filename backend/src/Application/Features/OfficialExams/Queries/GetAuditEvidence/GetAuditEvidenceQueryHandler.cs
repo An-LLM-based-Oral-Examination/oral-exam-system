@@ -89,6 +89,8 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.QuestionItem)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.GradingJob)
+            .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)

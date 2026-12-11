@@ -4,6 +4,7 @@ using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitExamSetForReview;
 using OralExamination.Application.Features.OfficialExams.Commands.ApproveExamSet;
+using OralExamination.Application.Features.OfficialExams.OfficialBlueprints;
 using OralExamination.Application.Features.OfficialExams.Queries;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -203,5 +204,82 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         await db.Database.ExecuteSqlRawAsync(
             "CREATE UNIQUE INDEX uq_exam_sets_active_course_set_code ON exam_sets (course_id, set_code) WHERE is_active = true;");
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(db);
+    }
+
+    [Fact]
+    public async Task Wave1BlueprintReactivation_Configure_AndSwitchWithArchivedExamSet_WorkOnPostgres()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = database.CreateContext();
+        var s = await Prepare(db, 1);
+        var clo = await db.CourseClos.SingleAsync(x => x.CourseId == s.CourseId);
+        var v1 = await db.ExamStructures.AsNoTracking().SingleAsync(x => x.Id == s.StructureId);
+
+        // Attach an archived draft ExamSet to the existing assignment to exercise PG16 FK fk_exam_sets_assignment_structure (Restrict)
+        var archivedDraft = new ExamSet
+        {
+            CourseId = s.CourseId,
+            StructureId = v1.Id,
+            AssignmentId = s.AssignmentId,
+            SetCode = "PG-ARCH-DRAFT",
+            Status = ExamSetStatus.Draft,
+            IsActive = false,
+            CreatedBy = s.AuthorId
+        };
+        var officialRefV1 = new ExamSet
+        {
+            CourseId = s.CourseId,
+            StructureId = v1.Id,
+            SetCode = "PG-V1-REF",
+            Status = ExamSetStatus.Official,
+            IsActive = true,
+            CreatedBy = s.HeadId
+        };
+        db.ExamSets.AddRange(archivedDraft, officialRefV1);
+        await db.SaveChangesAsync();
+
+        var flow = new ExamPreparationCommandHandler(db);
+        // Configure while v1 is referenced -> creates v2 (active)
+        var cfgV2 = await flow.Handle(
+            new(s.SessionId, s.HeadId, UserRole.DepartmentHead, PreparationAction.Configure,
+                Blueprint: new("Blueprint v2", 1, 30, 0, 1, 0, [clo.Id])),
+            default);
+        cfgV2.IsSuccess.Should().BeTrue(cfgV2.Error);
+        var v2 = await db.ExamStructures.AsNoTracking()
+            .Where(x => x.CourseId == s.CourseId && x.StructureKind == ExamStructureKind.Official)
+            .OrderByDescending(x => x.Version)
+            .FirstAsync();
+        v2.Version.Should().Be(2);
+
+        // Switch session blueprint to v2 -> must detach archived draft set and migrate assignment cleanly under PG16 Restrict FK
+        var session = await db.OfficialExamSessions.SingleAsync(x => x.Id == s.SessionId);
+        session.ExamStructureId = v1.Id;
+        await db.SaveChangesAsync();
+
+        var sw = await flow.Handle(
+            new(s.SessionId, s.HeadId, UserRole.DepartmentHead, PreparationAction.SwitchBlueprint, TargetStructureId: v2.Id),
+            default);
+        sw.IsSuccess.Should().BeTrue(sw.Error);
+        (await db.ExamSets.AsNoTracking().SingleAsync(x => x.Id == archivedDraft.Id)).AssignmentId.Should().BeNull();
+
+        // Reactivate v1 (partial unique index uq_exam_structures_active_official_course) -> then Configure creates v3 chained off v2 (uq_exam_structures_parent_linear)
+        var reactivate = await new ActivateOfficialBlueprintVersionCommandHandler(db).Handle(
+            new ActivateOfficialBlueprintVersionCommand(s.CourseId, v1.Id, s.HeadId, UserRole.DepartmentHead),
+            default);
+        reactivate.IsSuccess.Should().BeTrue(reactivate.Error);
+
+        var cfgV3 = await flow.Handle(
+            new(s.SessionId, s.HeadId, UserRole.DepartmentHead, PreparationAction.Configure,
+                Blueprint: new("Blueprint v3", 1, 30, 0, 1, 0, [clo.Id])),
+            default);
+        cfgV3.IsSuccess.Should().BeTrue(cfgV3.Error);
+
+        var v3 = await db.ExamStructures.AsNoTracking()
+            .Where(x => x.CourseId == s.CourseId && x.StructureKind == ExamStructureKind.Official)
+            .OrderByDescending(x => x.Version)
+            .FirstAsync();
+        v3.Version.Should().Be(3);
+        v3.ParentStructureId.Should().Be(v2.Id);
+        v3.IsActive.Should().BeTrue();
     }
 }

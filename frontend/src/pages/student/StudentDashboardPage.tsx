@@ -356,6 +356,10 @@ function readNumberField(record: JsonRecord, ...keys: string[]) {
 
 type DashboardOfficialTicket = OfficialExamTicketOverview & {
   endTime?: string
+  shiftStatus?: string
+  submittedAt?: string | null
+  isGradesPublished?: boolean
+  hasNoAnswers?: boolean
 }
 
 function extractDashboardOverview(payload: unknown): {
@@ -383,6 +387,16 @@ function extractDashboardOverview(payload: unknown): {
           endTime: readStringField(item, 'endTime', 'EndTime') || undefined,
           seatNumber: readNumberField(item, 'seatNumber', 'SeatNumber') ?? 0,
           status: readStringField(item, 'status', 'Status'),
+          shiftStatus: readStringField(item, 'shiftStatus', 'ShiftStatus') || undefined,
+          submittedAt: readStringField(item, 'submittedAt', 'SubmittedAt') || null,
+          isGradesPublished:
+            typeof (item.isGradesPublished ?? item.IsGradesPublished) === 'boolean'
+              ? Boolean(item.isGradesPublished ?? item.IsGradesPublished)
+              : undefined,
+          hasNoAnswers:
+            typeof (item.hasNoAnswers ?? item.HasNoAnswers) === 'boolean'
+              ? Boolean(item.hasNoAnswers ?? item.HasNoAnswers)
+              : undefined,
         }))
         .filter((ticket) => Boolean(ticket.ticketId))
     : []
@@ -631,21 +645,34 @@ export function StudentDashboardPage() {
     ...officialTickets
       .filter((ticket) => {
         const status = ticket.status.trim().toUpperCase()
+        const shiftStatus = (ticket.shiftStatus ?? '').trim().toLowerCase()
+        if (shiftStatus === 'completed' || shiftStatus === 'closed' || shiftStatus === 'cancelled') {
+          return false
+        }
+        if (ticket.submittedAt || ticket.isGradesPublished) {
+          return false
+        }
         const end = Date.parse(ticket.endTime ?? '')
         return (status === 'SCHEDULED' || status === 'IN_PROGRESS') &&
           (!Number.isFinite(end) || end > now.getTime())
       })
-      .map((ticket) => ({
-        id: `official-${ticket.ticketId}`,
-        kind: 'Thi chính thức',
-        title: ticket.shiftName || ticket.courseName || ticket.courseCode,
-        place: `${formatRoomLabel(ticket.roomLab)} · Ghế #${String(ticket.seatNumber).padStart(2, '0')}`,
-        startTime: ticket.startTime,
-        active: ticket.status.trim().toUpperCase() === 'IN_PROGRESS' ||
-          Date.parse(ticket.startTime) <= now.getTime(),
-        destination: '/exam',
-        action: 'Xem lịch thi',
-      })),
+      .map((ticket) => {
+        const shiftStatus = (ticket.shiftStatus ?? '').trim().toLowerCase()
+        const isLive = shiftStatus
+          ? shiftStatus === 'in_progress' || ticket.status.trim().toUpperCase() === 'IN_PROGRESS'
+          : ticket.status.trim().toUpperCase() === 'IN_PROGRESS' ||
+            Date.parse(ticket.startTime) <= now.getTime()
+        return {
+          id: `official-${ticket.ticketId}`,
+          kind: 'Thi chính thức',
+          title: ticket.shiftName || ticket.courseName || ticket.courseCode,
+          place: `${formatRoomLabel(ticket.roomLab)} · Ghế #${String(ticket.seatNumber).padStart(2, '0')}`,
+          startTime: ticket.startTime,
+          active: isLive,
+          destination: '/exam',
+          action: 'Xem lịch thi',
+        }
+      }),
   ].sort((left, right) => Number(right.active) - Number(left.active) ||
     (Date.parse(left.startTime) || 0) - (Date.parse(right.startTime) || 0))
   const shiftPageCount = Math.max(1, Math.ceil(upcomingShifts.length / 2))
