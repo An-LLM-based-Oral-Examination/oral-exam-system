@@ -36,7 +36,7 @@ export function getLiveTerminationReasonLabel(
 ): string {
   switch (reason) {
     case 'completed_by_student':
-      return 'Hoàn thành phỏng vấn'
+      return 'Hoàn thành buổi học'
     case 'time_limit_reached':
       return 'Hết thời lượng phiên'
     case 'idle_timeout':
@@ -44,7 +44,7 @@ export function getLiveTerminationReasonLabel(
     case 'off_topic_terminated':
       return 'Đóng phiên do lạc đề quá giới hạn'
     case 'prompt_injection_terminated':
-      return 'Đóng phiên do vi phạm quy tắc phỏng vấn'
+      return 'Đóng phiên do vi phạm quy tắc trò chuyện'
     case 'connection_lost':
       return 'Ngắt kết nối giữa phiên'
     case 'aborted':
@@ -64,10 +64,12 @@ export interface LivePracticeDraft {
   sessionId: string
   courseId: string
   courseCode: string
-  questionTitle: string
-  questionContent: string
-  cloCode: string | null
-  persona: LivePracticePersona
+  courseName?: string
+  isEnglishCourse?: boolean
+  questionTitle?: string
+  questionContent?: string
+  cloCode?: string | null
+  persona?: LivePracticePersona | null
   startedAtMs: number
   durationSeconds: number
   offTopicStrikes: number
@@ -85,10 +87,8 @@ export function saveLiveDraft(draft: LivePracticeDraft): void {
       sessionId: draft.sessionId,
       courseId: draft.courseId,
       courseCode: draft.courseCode,
-      questionTitle: draft.questionTitle,
-      questionContent: draft.questionContent,
-      cloCode: draft.cloCode,
-      persona: draft.persona,
+      courseName: draft.courseName ?? '',
+      isEnglishCourse: Boolean(draft.isEnglishCourse),
       startedAtMs: draft.startedAtMs,
       durationSeconds: draft.durationSeconds,
       offTopicStrikes: draft.offTopicStrikes,
@@ -113,13 +113,17 @@ export function loadLiveDraft(sessionId: string): LivePracticeDraft | null {
       sessionId: record.sessionId,
       courseId: typeof record.courseId === 'string' ? record.courseId : '',
       courseCode: typeof record.courseCode === 'string' ? record.courseCode : '',
-      questionTitle: typeof record.questionTitle === 'string' ? record.questionTitle : '',
-      questionContent: typeof record.questionContent === 'string' ? record.questionContent : '',
+      courseName: typeof record.courseName === 'string' ? record.courseName : '',
+      isEnglishCourse: Boolean(record.isEnglishCourse),
+      questionTitle: typeof record.questionTitle === 'string' ? record.questionTitle : undefined,
+      questionContent: typeof record.questionContent === 'string' ? record.questionContent : undefined,
       cloCode: typeof record.cloCode === 'string' ? record.cloCode : null,
       persona:
-        record.persona === 'se_client' || record.persona === 'ent_examiner'
+        record.persona === 'se_client' ||
+        record.persona === 'ent_examiner' ||
+        record.persona === 'se_tech_lead'
           ? record.persona
-          : 'se_tech_lead',
+          : null,
       startedAtMs: typeof record.startedAtMs === 'number' ? record.startedAtMs : Date.now(),
       durationSeconds: typeof record.durationSeconds === 'number' ? record.durationSeconds : 0,
       offTopicStrikes: typeof record.offTopicStrikes === 'number' ? record.offTopicStrikes : 0,

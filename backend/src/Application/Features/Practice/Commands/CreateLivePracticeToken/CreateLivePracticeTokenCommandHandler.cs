@@ -19,6 +19,8 @@ namespace OralExamination.Application.Features.Practice.Commands.CreateLivePract
 public sealed class CreateLivePracticeTokenCommandHandler
     : IRequestHandler<CreateLivePracticeTokenCommand, Result<CreateLivePracticeTokenResponse>>
 {
+    private const int MaxReferenceTopics = 12;
+
     private readonly IApplicationDbContext _context;
     private readonly IGeminiLiveTokenService _liveTokenService;
     private readonly ILogger<CreateLivePracticeTokenCommandHandler> _logger;
@@ -38,15 +40,11 @@ public sealed class CreateLivePracticeTokenCommandHandler
 
     private sealed record ReservedLiveSession(
         Guid SessionId,
-        Guid QuestionId,
-        string QuestionTitle,
-        string QuestionContent,
-        string? CloCode,
         string CourseCode,
         string CourseName,
+        string? CourseDescription,
         IReadOnlyList<string> ActiveClos,
-        IReadOnlyList<string> RubricCriterionNames,
-        string Persona,
+        IReadOnlyList<string> ReferenceTopics,
         bool IsEnglishCourse,
         LivePracticeRuntimeSettings Settings,
         int UsedTodayIncludingReserved);
@@ -65,10 +63,9 @@ public sealed class CreateLivePracticeTokenCommandHandler
             return Result<CreateLivePracticeTokenResponse>.Failure("VALIDATION: Mã môn học không được để trống.");
         }
 
-        string? normalizedDifficulty = null;
         if (!string.IsNullOrWhiteSpace(request.Difficulty))
         {
-            normalizedDifficulty = request.Difficulty.Trim().ToLowerInvariant();
+            var normalizedDifficulty = request.Difficulty.Trim().ToLowerInvariant();
             if (!LivePracticeConfigHelper.AllowedDifficulties.Contains(normalizedDifficulty))
             {
                 return Result<CreateLivePracticeTokenResponse>.Failure(
@@ -76,10 +73,20 @@ public sealed class CreateLivePracticeTokenCommandHandler
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(request.Persona))
+        {
+            var normalizedPersona = request.Persona.Trim().ToLowerInvariant();
+            if (!LivePracticeConfigHelper.AllowedPersonas.Contains(normalizedPersona))
+            {
+                return Result<CreateLivePracticeTokenResponse>.Failure(
+                    "VALIDATION: Vai diễn giám khảo (persona) không hợp lệ. Chỉ chấp nhận: se_tech_lead, se_client, ent_examiner.");
+            }
+        }
+
         // Pha 1: Khóa advisory lock ngắn theo studentId để kiểm tra điều kiện, auto-reap phiên cũ, kiểm quota và đặt chỗ PracticeSession.
         var reservation = await _context.ExecuteLivePracticeStartAsync(
             request.StudentId,
-            ct => ReserveLiveSessionAsync(request, normalizedDifficulty, ct),
+            ct => ReserveLiveSessionAsync(request, ct),
             cancellationToken);
 
         if (!reservation.IsSuccess || reservation.Value is null)
@@ -89,15 +96,13 @@ public sealed class CreateLivePracticeTokenCommandHandler
 
         var reserved = reservation.Value;
 
-        // Pha 2 (NGOÀI DB transaction/lock): Gọi Google v1beta/auth_tokens để phát hành Ephemeral Token (không chứa SampleAnswer).
+        // Pha 2 (NGOÀI DB transaction/lock): Gọi Google v1beta/auth_tokens để phát hành Ephemeral Token khóa cứng phạm vi môn học.
         var tokenRequest = new GeminiLiveTokenRequest(
             CourseCode: reserved.CourseCode,
             CourseName: reserved.CourseName,
+            CourseDescription: reserved.CourseDescription,
             ActiveClos: reserved.ActiveClos,
-            QuestionTitle: reserved.QuestionTitle,
-            QuestionContent: reserved.QuestionContent,
-            RubricCriterionNames: reserved.RubricCriterionNames,
-            Persona: reserved.Persona,
+            ReferenceTopics: reserved.ReferenceTopics,
             IsEnglishCourse: reserved.IsEnglishCourse,
             MaxDurationSeconds: reserved.Settings.MaxDurationSeconds,
             MaxOffTopicStrikes: reserved.Settings.MaxOffTopicStrikes);
@@ -114,9 +119,9 @@ public sealed class CreateLivePracticeTokenCommandHandler
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Lỗi ngoại lệ khi cấp Ephemeral Token cho phiên Live {SessionId}.", reserved.SessionId);
+            _logger.LogWarning(ex, "Lỗi ngoại lệ khi cấp Ephemeral Token cho phiên Trợ giảng AI Live {SessionId}.", reserved.SessionId);
             tokenResult = Result<GeminiLiveTokenResult>.Failure(
-                "SERVICE_UNAVAILABLE: Dịch vụ Google Gemini Live tạm thời không khả dụng. Vui lòng thử lại sau hoặc chuyển sang Luyện tập từng câu (MF-01).");
+                "SERVICE_UNAVAILABLE: Dịch vụ Trợ giảng AI Live tạm thời không khả dụng. Vui lòng thử lại sau hoặc chuyển sang Luyện tập từng câu (MF-01).");
         }
 
         if (!tokenResult.IsSuccess || tokenResult.Value is null)
@@ -129,12 +134,10 @@ public sealed class CreateLivePracticeTokenCommandHandler
 
         return Result<CreateLivePracticeTokenResponse>.Success(new CreateLivePracticeTokenResponse(
             SessionId: reserved.SessionId,
-            QuestionId: reserved.QuestionId,
-            QuestionTitle: reserved.QuestionTitle,
-            QuestionContent: reserved.QuestionContent,
-            CloCode: reserved.CloCode,
             CourseCode: reserved.CourseCode,
-            Persona: reserved.Persona,
+            CourseName: reserved.CourseName,
+            IsEnglishCourse: reserved.IsEnglishCourse,
+            ActiveClosCount: reserved.ActiveClos.Count,
             EphemeralToken: tokenResult.Value.EphemeralToken,
             Model: tokenResult.Value.Model,
             ExpiresAtUtc: tokenResult.Value.ExpiresAtUtc,
@@ -146,7 +149,6 @@ public sealed class CreateLivePracticeTokenCommandHandler
 
     private async Task<Result<ReservedLiveSession>> ReserveLiveSessionAsync(
         CreateLivePracticeTokenCommand request,
-        string? normalizedDifficulty,
         CancellationToken cancellationToken)
     {
         var nowUtc = _clock.GetUtcNow().UtcDateTime;
@@ -155,7 +157,7 @@ public sealed class CreateLivePracticeTokenCommandHandler
         if (!settings.LiveEnabled)
         {
             return Result<ReservedLiveSession>.Failure(
-                "FORBIDDEN: Tính năng luyện tập phỏng vấn phản biện Live hiện đang tạm tắt bởi Quản trị viên.");
+                "FORBIDDEN: Tính năng Trợ giảng AI Live hiện đang tạm tắt bởi Quản trị viên.");
         }
 
         var course = await _context.Courses
@@ -170,12 +172,6 @@ public sealed class CreateLivePracticeTokenCommandHandler
         if (!await StudentCourseAccess.IsEnrolledAsync(_context, request.StudentId, request.CourseId, cancellationToken))
         {
             return Result<ReservedLiveSession>.Failure(StudentCourseAccess.Denied);
-        }
-
-        var personaResult = LivePracticeConfigHelper.ResolvePersona(course, request.Persona);
-        if (!personaResult.IsSuccess)
-        {
-            return Result<ReservedLiveSession>.Failure(personaResult.Error);
         }
 
         // Auto-reap mọi phiên live_voice quá hạn của sinh viên trước khi kiểm tra Single Active Session
@@ -197,7 +193,7 @@ public sealed class CreateLivePracticeTokenCommandHandler
         if (hasActiveLiveSession)
         {
             return Result<ReservedLiveSession>.Failure(
-                "CONFLICT: Bạn đang có một phiên phỏng vấn Live chưa kết thúc. Vui lòng hoàn tất hoặc hủy phiên hiện tại trước khi bắt đầu phiên mới.");
+                "CONFLICT: Bạn đang có một phiên Trợ giảng AI Live chưa kết thúc. Vui lòng hoàn tất hoặc hủy phiên hiện tại trước khi bắt đầu phiên mới.");
         }
 
         var usedToday = await LivePracticeConfigHelper.CountUsedLiveSessionsTodayAsync(
@@ -209,37 +205,8 @@ public sealed class CreateLivePracticeTokenCommandHandler
         if (settings.EffectiveMaxSessionsPerCoursePerDay <= 0 || usedToday >= settings.EffectiveMaxSessionsPerCoursePerDay)
         {
             return Result<ReservedLiveSession>.Failure(
-                $"QUOTA_EXCEEDED: Bạn đã sử dụng hết hạn mức luyện phỏng vấn Live trong ngày ({usedToday}/{settings.EffectiveMaxSessionsPerCoursePerDay} lượt) cho môn học này.");
+                $"QUOTA_EXCEEDED: Bạn đã sử dụng hết hạn mức Trợ giảng AI Live trong ngày ({usedToday}/{settings.EffectiveMaxSessionsPerCoursePerDay} lượt) cho môn học này.");
         }
-
-        var candidateMeta = await _context.PracticeQuestions
-            .AsNoTracking()
-            .Where(q => q.CourseId == request.CourseId
-                        && q.IsActive
-                        && !q.IsDeleted
-                        && q.ApprovalStatus == ApprovalStatus.Approved)
-            .Select(q => new { q.Id, q.Difficulty })
-            .ToListAsync(cancellationToken);
-
-        var filteredCandidates = normalizedDifficulty is null
-            ? candidateMeta
-            : candidateMeta
-                .Where(q => string.Equals(q.Difficulty?.Trim(), normalizedDifficulty, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-        if (filteredCandidates.Count == 0)
-        {
-            return Result<ReservedLiveSession>.Failure(
-                "NOT_FOUND: Kho đề hiện tại chưa có câu hỏi đã duyệt phù hợp để mở phiên phỏng vấn Live cho môn học này.");
-        }
-
-        var chosenId = filteredCandidates[Random.Shared.Next(filteredCandidates.Count)].Id;
-        var selectedQuestion = await _context.PracticeQuestions
-            .AsNoTracking()
-            .Include(q => q.Clo)
-            .Include(q => q.Rubric)
-                .ThenInclude(r => r.Criteria)
-            .FirstAsync(q => q.Id == chosenId, cancellationToken);
 
         var activeClos = await _context.CourseClos
             .AsNoTracking()
@@ -251,19 +218,27 @@ public sealed class CreateLivePracticeTokenCommandHandler
                 : $"{c.CloCode}: {c.Description}")
             .ToListAsync(cancellationToken);
 
-        var rubricCriteriaNames = selectedQuestion.Rubric?.Criteria != null
-            ? selectedQuestion.Rubric.Criteria
-                .OrderBy(c => c.OrderIndex)
-                .Select(c => string.IsNullOrWhiteSpace(c.Description)
-                    ? c.CriterionName
-                    : $"{c.CriterionName} ({c.Description})")
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .ToList()
-            : new List<string>();
+        // Chỉ lấy tiêu đề chủ đề tham khảo (tùy chọn), KHÔNG bao giờ đọc SampleAnswer và KHÔNG yêu cầu môn học phải có sẵn câu hỏi.
+        var rawTopicTitles = await _context.PracticeQuestions
+            .AsNoTracking()
+            .Where(q => q.CourseId == request.CourseId
+                        && q.IsActive
+                        && !q.IsDeleted
+                        && q.ApprovalStatus == ApprovalStatus.Approved
+                        && !string.IsNullOrWhiteSpace(q.Title))
+            .OrderBy(q => q.Title)
+            .Select(q => q.Title!)
+            .Take(MaxReferenceTopics * 2)
+            .ToListAsync(cancellationToken);
 
-        var chosenDiff = string.IsNullOrWhiteSpace(selectedQuestion.Difficulty)
-            ? (normalizedDifficulty ?? "medium")
-            : selectedQuestion.Difficulty.Trim().ToLowerInvariant();
+        var referenceTopics = rawTopicTitles
+            .Select(t => t.Trim())
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(MaxReferenceTopics)
+            .ToList();
+
+        var isEnglishCourse = LivePracticeConfigHelper.IsEnglishCourse(course);
 
         var session = new PracticeSession
         {
@@ -274,9 +249,11 @@ public sealed class CreateLivePracticeTokenCommandHandler
             StartedAt = nowUtc,
             LastActivityAt = nowUtc,
             Status = "in_progress",
-            SelectedDifficulties = PracticeSession.SerializeDifficulties([chosenDiff]),
-            SelectedQuestionIdsJson = PracticeSession.SerializeQuestionIds([selectedQuestion.Id]),
-            LivePersona = personaResult.Value.Persona,
+            TotalScore = null,
+            SelectedDifficulties = "[]",
+            SelectedQuestionIdsJson = "[]",
+            LivePersona = null,
+            LiveSummaryText = null,
             LiveOffTopicStrikes = 0,
             LiveQuotaRefunded = false
         };
@@ -286,16 +263,12 @@ public sealed class CreateLivePracticeTokenCommandHandler
 
         return Result<ReservedLiveSession>.Success(new ReservedLiveSession(
             SessionId: session.Id,
-            QuestionId: selectedQuestion.Id,
-            QuestionTitle: selectedQuestion.Title ?? string.Empty,
-            QuestionContent: selectedQuestion.Content ?? string.Empty,
-            CloCode: selectedQuestion.Clo?.CloCode,
             CourseCode: course.Code,
             CourseName: course.Name,
+            CourseDescription: course.Description,
             ActiveClos: activeClos,
-            RubricCriterionNames: rubricCriteriaNames,
-            Persona: personaResult.Value.Persona,
-            IsEnglishCourse: personaResult.Value.IsEnglishCourse,
+            ReferenceTopics: referenceTopics,
+            IsEnglishCourse: isEnglishCourse,
             Settings: settings,
             UsedTodayIncludingReserved: usedToday + 1));
     }

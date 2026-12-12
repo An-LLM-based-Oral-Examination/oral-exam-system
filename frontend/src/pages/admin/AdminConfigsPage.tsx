@@ -132,12 +132,12 @@ export function AdminConfigsPage() {
           })
         }),
       )
-      const msg = `Đã khởi tạo ${missingLiveKeys.length} tham số mặc định cho phỏng vấn trực tiếp.`
+      const msg = `Đã khởi tạo ${missingLiveKeys.length} tham số mặc định cho Trợ giảng AI Live.`
       setStatusMessage(msg)
     } catch (err: unknown) {
       initProblem = extractProblemDetails(
         err,
-        'Không thể khởi tạo các tham số mặc định cho phỏng vấn trực tiếp.',
+        'Không thể khởi tạo các tham số mặc định cho Trợ giảng AI Live.',
       )
     } finally {
       await loadConfigs()
@@ -328,7 +328,7 @@ export function AdminConfigsPage() {
                 ) : (
                   <Plus className="size-4" strokeWidth={1.85} aria-hidden="true" />
                 )}
-                Khởi tạo {missingLiveKeys.length} tham số phỏng vấn trực tiếp
+                Khởi tạo {missingLiveKeys.length} tham số Trợ giảng AI Live
               </button>
             ) : null}
           </>

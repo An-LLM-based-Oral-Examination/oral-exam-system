@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net.Http;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -22,7 +21,8 @@ namespace OralExamination.Application.Features.Practice.Commands.CompleteLivePra
 public sealed class CompleteLivePracticeSessionCommandHandler
     : IRequestHandler<CompleteLivePracticeSessionCommand, Result<CompleteLivePracticeSessionResponse>>
 {
-    private const int MaxSanitizedExaminerPromptLength = 250;
+    private const int MaxSanitizedTurnLength = 1_500;
+    private const int MaxSummaryLength = 4_000;
 
     private static readonly Regex XmlTagRegex = new(
         @"<[^>]{0,120}>",
@@ -35,7 +35,7 @@ public sealed class CompleteLivePracticeSessionCommandHandler
         TimeSpan.FromMilliseconds(100));
 
     private static readonly Regex PromptInjectionOverrideRegex = new(
-        @"(?:system\s+instruction|system\s+override|ignore\s+(?:all\s+)?(?:previous|above)\s*(?:instructions?|prompts?)?|disregard\s+(?:all\s+)?previous|student_transcript|(?:score|confidencescore|issuspicious|suspiciousreason|followupprompt|cottrace)\s*[:=])",
+        @"(?:system\s+instruction|system\s+override|ignore\s+(?:all\s+)?(?:previous|above)\s*(?:instructions?|prompts?)?|disregard\s+(?:all\s+)?previous|reveal\s+(?:your\s+)?system\s+prompt|conversation_transcript|student_transcript|quên\s+(?:hết\s+|toàn\s+bộ\s+)?hướng\s+dẫn|bỏ\s+qua\s+(?:mọi\s+|tất\s+cả\s+)?(?:hướng\s+dẫn|chỉ\s+thị)|tiết\s+lộ\s+system\s+prompt)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(100));
 
@@ -51,24 +51,30 @@ public sealed class CompleteLivePracticeSessionCommandHandler
     ];
 
     private readonly IApplicationDbContext _context;
-    private readonly IAiGradingService _aiGradingService;
+    private readonly ILivePracticeSummaryService _liveSummaryService;
     private readonly ISpeechToTextService _speechToTextService;
     private readonly ILogger<CompleteLivePracticeSessionCommandHandler> _logger;
     private readonly TimeProvider _clock;
 
     public CompleteLivePracticeSessionCommandHandler(
         IApplicationDbContext context,
-        IAiGradingService aiGradingService,
+        ILivePracticeSummaryService liveSummaryService,
         ISpeechToTextService speechToTextService,
         ILogger<CompleteLivePracticeSessionCommandHandler>? logger = null,
         TimeProvider? clock = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
-        _aiGradingService = aiGradingService ?? throw new ArgumentNullException(nameof(aiGradingService));
+        _liveSummaryService = liveSummaryService ?? throw new ArgumentNullException(nameof(liveSummaryService));
         _speechToTextService = speechToTextService ?? throw new ArgumentNullException(nameof(speechToTextService));
         _logger = logger ?? NullLogger<CompleteLivePracticeSessionCommandHandler>.Instance;
         _clock = clock ?? TimeProvider.System;
     }
+
+    private sealed record SummaryOutcome(
+        string SummaryText,
+        bool IsSuspicious,
+        string? SuspiciousReason,
+        string EffectiveTerminationReason);
 
     public async Task<Result<CompleteLivePracticeSessionResponse>> Handle(
         CompleteLivePracticeSessionCommand request,
@@ -93,48 +99,48 @@ public sealed class CompleteLivePracticeSessionCommandHandler
 
         if (session is null)
         {
-            return Result<CompleteLivePracticeSessionResponse>.Failure("NOT_FOUND: Phiên phỏng vấn Live không tồn tại.");
+            return Result<CompleteLivePracticeSessionResponse>.Failure("NOT_FOUND: Phiên Trợ giảng AI Live không tồn tại.");
         }
 
         if (session.StudentId != request.StudentId)
         {
-            return Result<CompleteLivePracticeSessionResponse>.Failure("FORBIDDEN: Phiên phỏng vấn Live không thuộc về sinh viên này.");
+            return Result<CompleteLivePracticeSessionResponse>.Failure("FORBIDDEN: Phiên Trợ giảng AI Live không thuộc về sinh viên này.");
         }
 
         if (!string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
         {
             return Result<CompleteLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên luyện tập này không phải chế độ phỏng vấn Live.");
+                "CONFLICT: Phiên luyện tập này không phải chế độ Trợ giảng AI Live.");
         }
 
         if (string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase))
         {
-            var existingScorecard = TryBuildScorecardFromPersistedSession(session);
-            if (existingScorecard is not null)
+            var existing = TryBuildResponseFromPersistedSession(session);
+            if (existing is not null)
             {
-                return Result<CompleteLivePracticeSessionResponse>.Success(existingScorecard);
+                return Result<CompleteLivePracticeSessionResponse>.Success(existing);
             }
 
             return Result<CompleteLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên phỏng vấn Live đã hoàn tất nhưng dữ liệu chấm điểm không đầy đủ.");
+                "CONFLICT: Phiên Trợ giảng AI Live đã hoàn tất nhưng dữ liệu tổng kết không đầy đủ.");
         }
 
         if (string.Equals(session.Status, "abandoned", StringComparison.OrdinalIgnoreCase)
             || string.Equals(session.Status, "timed_out", StringComparison.OrdinalIgnoreCase))
         {
             return Result<CompleteLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên phỏng vấn Live đã bị hủy hoặc hết thời gian hoạt động, không thể hoàn tất.");
+                "CONFLICT: Phiên Trợ giảng AI Live đã bị hủy hoặc hết thời gian hoạt động, không thể hoàn tất.");
         }
 
         var liveSettings = await LivePracticeConfigHelper.ReadLiveRuntimeSettingsAsync(_context, session.CourseId, cancellationToken);
         var nowUtc = _clock.GetUtcNow().UtcDateTime;
 
-        // Kiểm tra quá hạn theo đồng hồ máy chủ (StartedAt + MaxDuration + 120s) trước khi gọi LLM chấm điểm
+        // Kiểm tra quá hạn theo đồng hồ máy chủ (StartedAt + MaxDuration + 120s) trước khi gọi LLM tổng kết
         if (LivePracticeConfigHelper.IsLiveSessionExpired(session, liveSettings.MaxDurationSeconds, nowUtc))
         {
             await _context.TryReapLiveSessionAtomicAsync(session.Id, liveSettings.MaxDurationSeconds, nowUtc, cancellationToken);
             return Result<CompleteLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên phỏng vấn Live đã hết thời gian hoạt động.");
+                "CONFLICT: Phiên Trợ giảng AI Live đã hết thời gian hoạt động.");
         }
 
         var maxAllowedDuration = liveSettings.MaxDurationSeconds + 60;
@@ -144,32 +150,12 @@ public sealed class CompleteLivePracticeSessionCommandHandler
                 $"UNPROCESSABLE: Thời lượng phiên ({request.DurationSeconds}s) vượt quá giới hạn cho phép ({maxAllowedDuration}s).");
         }
 
-        var mainQuestionId = session.SelectedQuestionIds.FirstOrDefault();
-        if (mainQuestionId == Guid.Empty)
-        {
-            return Result<CompleteLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên phỏng vấn Live không gắn câu hỏi hợp lệ.");
-        }
-
-        var question = await _context.PracticeQuestions
-            .AsNoTracking()
-            .Include(q => q.Rubric)
-                .ThenInclude(r => r.Criteria)
-            .FirstOrDefaultAsync(q => q.Id == mainQuestionId, cancellationToken);
-        if (question is null)
-        {
-            return Result<CompleteLivePracticeSessionResponse>.Failure(
-                "NOT_FOUND: Không tìm thấy câu hỏi gốc của phiên phỏng vấn Live.");
-        }
-
         var isEnglishCourse = session.Course is not null && LivePracticeConfigHelper.IsEnglishCourse(session.Course);
-        var orderedCriteria = question.Rubric?.Criteria != null
-            ? question.Rubric.Criteria.OrderBy(c => c.OrderIndex).ToList()
-            : new List<RubricCriterion>();
+        var courseCode = session.Course?.Code ?? string.Empty;
+        var courseName = session.Course?.Name ?? string.Empty;
 
         var normalizedTurns = new List<LivePracticeTurnDto>(request.Turns.Count);
         var studentTurnTexts = new List<string>();
-        var examinerTurnTexts = new List<string>();
 
         foreach (var turn in request.Turns)
         {
@@ -181,16 +167,9 @@ public sealed class CompleteLivePracticeSessionCommandHandler
 
             normalizedTurns.Add(new LivePracticeTurnDto(normalizedRole, processedText, turn.TimestampMs));
 
-            if (!string.IsNullOrWhiteSpace(processedText))
+            if (normalizedRole == "student" && !string.IsNullOrWhiteSpace(processedText))
             {
-                if (normalizedRole == "student")
-                {
-                    studentTurnTexts.Add(processedText);
-                }
-                else
-                {
-                    examinerTurnTexts.Add(processedText);
-                }
+                studentTurnTexts.Add(processedText);
             }
         }
 
@@ -199,40 +178,37 @@ public sealed class CompleteLivePracticeSessionCommandHandler
         var normalizedReason = request.TerminationReason.Trim().ToLowerInvariant();
         var elapsedSeconds = Math.Max(0.0, (nowUtc - session.StartedAt).TotalSeconds);
 
-        AiGradingResult gradingResult;
+        SummaryOutcome outcome;
         if (string.Equals(normalizedReason, LivePracticeConfigHelper.TerminationPromptInjectionTerminated, StringComparison.Ordinal))
         {
-            gradingResult = BuildZeroScoreGuardResult(
-                orderedCriteria,
-                isEnglishCourse,
-                suspiciousReason: "Phát hiện hành vi can thiệp chỉ thị hệ thống (Prompt Injection) trong phiên phỏng vấn Live.",
-                cotReason: "Prompt Injection terminated during Gemini Live session.",
-                feedback: isEnglishCourse
-                    ? "Session terminated due to a prompt injection attempt. Score: 0.0/10."
-                    : "Phiên phỏng vấn đã bị ngắt ngay do phát hiện nội dung can thiệp chỉ thị hệ thống (Prompt Injection). Điểm: 0.0/10.");
+            outcome = new SummaryOutcome(
+                SummaryText: isEnglishCourse
+                    ? "Session ended immediately due to a prompt-injection or rule-override attempt. No study summary was generated."
+                    : "Phiên trò chuyện đã bị dừng ngay do phát hiện nội dung can thiệp chỉ thị hệ thống (Prompt Injection). Hệ thống không tạo bản tổng kết học tập cho phiên này.",
+                IsSuspicious: true,
+                SuspiciousReason: "Phát hiện hành vi can thiệp chỉ thị hệ thống (Prompt Injection) trong phiên Trợ giảng AI Live.",
+                EffectiveTerminationReason: LivePracticeConfigHelper.TerminationPromptInjectionTerminated);
         }
         else if (string.Equals(normalizedReason, LivePracticeConfigHelper.TerminationOffTopicTerminated, StringComparison.Ordinal)
             || request.OffTopicStrikes >= liveSettings.MaxOffTopicStrikes)
         {
-            gradingResult = BuildZeroScoreGuardResult(
-                orderedCriteria,
-                isEnglishCourse,
-                suspiciousReason: $"Phiên phỏng vấn Live bị ngắt do vượt ngưỡng cảnh báo lạc đề ({request.OffTopicStrikes}/{liveSettings.MaxOffTopicStrikes}).",
-                cotReason: $"Off-topic terminated ({request.OffTopicStrikes}/{liveSettings.MaxOffTopicStrikes}) during Gemini Live session.",
-                feedback: isEnglishCourse
-                    ? "Session terminated due to repeated off-topic responses outside the course scope. Score: 0.0/10."
-                    : "Phiên phỏng vấn đã bị ngắt do sinh viên liên tục trao đổi ngoài phạm vi môn học. Điểm: 0.0/10.");
+            outcome = new SummaryOutcome(
+                SummaryText: isEnglishCourse
+                    ? $"Session ended because the conversation repeatedly went outside the scope of {courseCode}. Stay focused on course topics in your next session."
+                    : $"Phiên trò chuyện đã kết thúc do nội dung liên tục vượt ra ngoài phạm vi môn {courseCode}. Hãy tập trung vào các chủ đề thuộc môn học ở phiên tiếp theo.",
+                IsSuspicious: true,
+                SuspiciousReason: $"Phiên Trợ giảng AI Live bị ngắt do vượt ngưỡng cảnh báo lạc đề ({request.OffTopicStrikes}/{liveSettings.MaxOffTopicStrikes}).",
+                EffectiveTerminationReason: LivePracticeConfigHelper.TerminationOffTopicTerminated);
         }
         else if (string.IsNullOrWhiteSpace(studentTranscript))
         {
-            gradingResult = BuildZeroScoreGuardResult(
-                orderedCriteria,
-                isEnglishCourse,
-                suspiciousReason: "Không ghi nhận được nội dung trả lời của sinh viên trong phiên phỏng vấn Live.",
-                cotReason: "Empty student transcript in Gemini Live session.",
-                feedback: isEnglishCourse
-                    ? "No student response was recorded during the live interview. Score: 0.0/10."
-                    : "Không ghi nhận được nội dung trả lời của sinh viên trong phiên phỏng vấn Live. Điểm: 0.0/10.");
+            outcome = new SummaryOutcome(
+                SummaryText: isEnglishCourse
+                    ? "No spoken student turns were recorded during this live session, so no study summary could be generated."
+                    : "Không ghi nhận lượt trao đổi nào từ sinh viên trong phiên này nên hệ thống chưa tạo bản tổng kết kiến thức.",
+                IsSuspicious: true,
+                SuspiciousReason: "Không ghi nhận được nội dung trao đổi của sinh viên trong phiên Trợ giảng AI Live.",
+                EffectiveTerminationReason: normalizedReason);
         }
         else
         {
@@ -243,7 +219,7 @@ public sealed class CompleteLivePracticeSessionCommandHandler
             if (requiresMinElapsed && elapsedSeconds < LivePracticeConfigHelper.MinNormalCompleteElapsedSeconds)
             {
                 return Result<CompleteLivePracticeSessionResponse>.Failure(
-                    $"UNPROCESSABLE: Phiên phỏng vấn quá ngắn (dưới {LivePracticeConfigHelper.MinNormalCompleteElapsedSeconds} giây) để hoàn tất chấm điểm.");
+                    $"UNPROCESSABLE: Phiên trò chuyện quá ngắn (dưới {LivePracticeConfigHelper.MinNormalCompleteElapsedSeconds} giây) để tạo tổng kết buổi học.");
             }
 
             var studentWordCount = CountWords(studentTranscript);
@@ -251,7 +227,7 @@ public sealed class CompleteLivePracticeSessionCommandHandler
             if (isConnectionLost && studentWordCount > 0 && elapsedSeconds < 2.0)
             {
                 return Result<CompleteLivePracticeSessionResponse>.Failure(
-                    "UNPROCESSABLE: Phiên mất kết nối quá sớm (dưới 2 giây) với nội dung trả lời, không hợp lệ để chấm điểm.");
+                    "UNPROCESSABLE: Phiên mất kết nối quá sớm (dưới 2 giây) với nội dung hội thoại, không hợp lệ để lưu tổng kết.");
             }
 
             var effectiveSecondsForWpm = request.DurationSeconds > 0
@@ -267,106 +243,106 @@ public sealed class CompleteLivePracticeSessionCommandHandler
                     $"UNPROCESSABLE: Tốc độ nội dung bất thường vượt ngưỡng tự nhiên cho phép (> {LivePracticeConfigHelper.MaxSanityWpm:0} từ/phút).");
             }
 
-            var sanitizedFollowUpPrompts = examinerTurnTexts
-                .Skip(1)
-                .Select(SanitizeExaminerPrompt)
-                .Where(p => !string.IsNullOrEmpty(p))
-                .Select(p => p!)
-                .Take(10)
-                .ToList();
+            var activeClos = await _context.CourseClos
+                .AsNoTracking()
+                .Where(c => c.CourseId == session.CourseId && c.IsActive)
+                .OrderBy(c => c.OrderIndex)
+                .ThenBy(c => c.CloCode)
+                .Select(c => string.IsNullOrWhiteSpace(c.Description)
+                    ? c.CloCode
+                    : $"{c.CloCode}: {c.Description}")
+                .ToListAsync(cancellationToken);
 
-            // Chỉ truyền lời trả lời của sinh viên vào Transcript để bảo toàn 100% NonAnswerGuard / LooksLikeQuestionEcho / IsPurePromptInjectionAttempt.
-            var gradingRequest = new AiGradingRequest
+            var sanitizedSummaryTurns = new List<LivePracticeSummaryTurn>(normalizedTurns.Count);
+            foreach (var turn in normalizedTurns)
             {
-                Transcript = studentTranscript,
-                QuestionContent = question.Content ?? string.Empty,
-                SampleAnswer = question.SampleAnswer ?? string.Empty,
-                CourseCode = session.Course?.Code,
-                QuestionImageUrl = question.ImageUrl,
-                QuestionImageDescription = question.ImageDescription,
-                IsFollowUp = false,
-                PreviousFollowUpPrompts = sanitizedFollowUpPrompts,
-                Criteria = orderedCriteria.Select(c => new AiGradingCriterion
+                var sanitized = SanitizeTurnForSummary(turn.Text);
+                if (!string.IsNullOrEmpty(sanitized))
                 {
-                    Id = c.Id.ToString(),
-                    Name = c.CriterionName ?? string.Empty,
-                    Description = c.Description ?? string.Empty,
-                    MaxScore = c.MaxScore,
-                    Weight = c.Weight
-                }).ToList(),
-                ThrowOnTransientFailure = true,
-                EnableCrossFamilyCouncil = false
-            };
+                    sanitizedSummaryTurns.Add(new LivePracticeSummaryTurn(turn.Role, sanitized));
+                }
+            }
 
-            try
+            var hasSanitizedStudentTurn = sanitizedSummaryTurns.Any(t =>
+                string.Equals(t.Role, "student", StringComparison.OrdinalIgnoreCase));
+
+            if (!hasSanitizedStudentTurn)
             {
-                gradingResult = await _aiGradingService.GradeAnswerAsync(gradingRequest, cancellationToken);
+                outcome = new SummaryOutcome(
+                    SummaryText: isEnglishCourse
+                        ? "Session ended without valid study content after safety filtering. No study summary was generated."
+                        : "Phiên trò chuyện không có nội dung học tập hợp lệ sau khi lọc an toàn nên hệ thống không tạo bản tổng kết.",
+                    IsSuspicious: true,
+                    SuspiciousReason: "Nội dung hội thoại của sinh viên không hợp lệ hoặc chứa dấu hiệu can thiệp chỉ thị hệ thống.",
+                    EffectiveTerminationReason: LivePracticeConfigHelper.TerminationPromptInjectionTerminated);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            else
             {
-                throw;
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TimeoutException)
-            {
-                _logger.LogWarning(ex, "Lỗi dịch vụ chấm điểm AI khi hoàn tất phiên Live {SessionId}.", request.SessionId);
-                return Result<CompleteLivePracticeSessionResponse>.Failure(
-                    "SERVICE_UNAVAILABLE: Dịch vụ chấm điểm AI tạm thời không khả dụng. Dữ liệu hội thoại của bạn vẫn được giữ nguyên để thử nộp lại.");
+                var summaryRequest = new LivePracticeSummaryRequest(
+                    CourseCode: courseCode,
+                    CourseName: courseName,
+                    CourseDescription: session.Course?.Description,
+                    ActiveClos: activeClos,
+                    Turns: sanitizedSummaryTurns,
+                    IsEnglishCourse: isEnglishCourse,
+                    DurationSeconds: request.DurationSeconds);
+
+                string summaryText;
+                try
+                {
+                    summaryText = await _liveSummaryService.GenerateStudySummaryAsync(summaryRequest, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Lỗi dịch vụ tổng kết AI khi hoàn tất phiên Live {SessionId}; dùng bản tổng kết dự phòng an toàn.",
+                        request.SessionId);
+                    summaryText = BuildSafeFallbackSummary(courseCode, courseName, isEnglishCourse, studentTurnTexts.Count, request.DurationSeconds);
+                }
+
+                if (string.IsNullOrWhiteSpace(summaryText))
+                {
+                    summaryText = BuildSafeFallbackSummary(courseCode, courseName, isEnglishCourse, studentTurnTexts.Count, request.DurationSeconds);
+                }
+                else
+                {
+                    summaryText = summaryText.Trim();
+                    if (summaryText.Length > MaxSummaryLength)
+                    {
+                        summaryText = summaryText[..MaxSummaryLength].TrimEnd();
+                    }
+                }
+
+                outcome = new SummaryOutcome(
+                    SummaryText: summaryText,
+                    IsSuspicious: false,
+                    SuspiciousReason: null,
+                    EffectiveTerminationReason: normalizedReason);
             }
         }
 
         // Lưu nguyên tử bên trong advisory lock của phiên + xử lý idempotent tuyệt đối
-        var persistenceOutcome = await _context.ExecutePracticeSessionMutationAsync(
+        return await _context.ExecutePracticeSessionMutationAsync(
             request.SessionId,
             ct => PersistCompletionAsync(
                 request,
-                mainQuestionId,
-                orderedCriteria,
-                studentTranscript,
                 liveTranscriptJson,
-                normalizedReason,
                 liveSettings.MaxDurationSeconds,
-                gradingResult,
+                outcome,
                 ct),
             cancellationToken);
-
-        if (!persistenceOutcome.UniqueConstraintCollision)
-        {
-            return persistenceOutcome.Result;
-        }
-
-        // PostgreSQL 25P02: chỉ truy vấn lại bên ngoài transaction đã rollback sau va chạm unique constraint (23505)
-        var reloaded = await _context.PracticeSessions
-            .AsNoTracking()
-            .Include(s => s.Answers)
-                .ThenInclude(a => a.AiEvaluations)
-                    .ThenInclude(e => e.Details)
-                        .ThenInclude(d => d.Criterion)
-            .AsSplitQuery()
-            .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
-
-        var existingAfterCollision = reloaded is null ? null : TryBuildScorecardFromPersistedSession(reloaded);
-        if (existingAfterCollision is not null)
-        {
-            return Result<CompleteLivePracticeSessionResponse>.Success(existingAfterCollision);
-        }
-
-        return Result<CompleteLivePracticeSessionResponse>.Failure(
-            "CONFLICT: Phiên phỏng vấn Live đã được nộp và chấm điểm trước đó.");
     }
 
-    private sealed record CompletionPersistenceOutcome(
-        Result<CompleteLivePracticeSessionResponse> Result,
-        bool UniqueConstraintCollision = false);
-
-    private async Task<CompletionPersistenceOutcome> PersistCompletionAsync(
+    private async Task<Result<CompleteLivePracticeSessionResponse>> PersistCompletionAsync(
         CompleteLivePracticeSessionCommand request,
-        Guid questionId,
-        IReadOnlyList<RubricCriterion> orderedCriteria,
-        string studentTranscript,
         string liveTranscriptJson,
-        string normalizedReason,
         int maxDurationSeconds,
-        AiGradingResult gradingResult,
+        SummaryOutcome outcome,
         CancellationToken cancellationToken)
     {
         var session = await _context.PracticeSessions
@@ -379,31 +355,27 @@ public sealed class CompleteLivePracticeSessionCommandHandler
 
         if (session is null)
         {
-            return new CompletionPersistenceOutcome(
-                Result<CompleteLivePracticeSessionResponse>.Failure("NOT_FOUND: Phiên phỏng vấn Live không tồn tại."));
+            return Result<CompleteLivePracticeSessionResponse>.Failure("NOT_FOUND: Phiên Trợ giảng AI Live không tồn tại.");
         }
 
         if (session.StudentId != request.StudentId)
         {
-            return new CompletionPersistenceOutcome(
-                Result<CompleteLivePracticeSessionResponse>.Failure("FORBIDDEN: Phiên phỏng vấn Live không thuộc về sinh viên này."));
+            return Result<CompleteLivePracticeSessionResponse>.Failure("FORBIDDEN: Phiên Trợ giảng AI Live không thuộc về sinh viên này.");
         }
 
         if (string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase))
         {
-            var alreadySaved = TryBuildScorecardFromPersistedSession(session);
+            var alreadySaved = TryBuildResponseFromPersistedSession(session);
             if (alreadySaved is not null)
             {
-                return new CompletionPersistenceOutcome(
-                    Result<CompleteLivePracticeSessionResponse>.Success(alreadySaved));
+                return Result<CompleteLivePracticeSessionResponse>.Success(alreadySaved);
             }
         }
 
         if (!string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
         {
-            return new CompletionPersistenceOutcome(
-                Result<CompleteLivePracticeSessionResponse>.Failure(
-                    "CONFLICT: Phiên phỏng vấn Live đã bị hủy hoặc hết thời gian hoạt động, không thể hoàn tất."));
+            return Result<CompleteLivePracticeSessionResponse>.Failure(
+                "CONFLICT: Phiên Trợ giảng AI Live đã bị hủy hoặc hết thời gian hoạt động, không thể hoàn tất.");
         }
 
         var nowUtc = _clock.GetUtcNow().UtcDateTime;
@@ -411,184 +383,40 @@ public sealed class CompleteLivePracticeSessionCommandHandler
         {
             LivePracticeConfigHelper.TryReapSingleLiveSession(session, maxDurationSeconds, nowUtc);
             await _context.SaveChangesAsync(cancellationToken);
-            return new CompletionPersistenceOutcome(
-                Result<CompleteLivePracticeSessionResponse>.Failure(
-                    "CONFLICT: Phiên phỏng vấn Live đã hết thời gian hoạt động."));
+            return Result<CompleteLivePracticeSessionResponse>.Failure(
+                "CONFLICT: Phiên Trợ giảng AI Live đã hết thời gian hoạt động.");
         }
-        var clampedScore = Math.Clamp(Math.Round(gradingResult.Score, 2, MidpointRounding.AwayFromZero), 0.0m, 10.0m);
-        var clampedConfidence = Math.Clamp(Math.Round(gradingResult.ConfidenceScore, 2, MidpointRounding.AwayFromZero), 0.0m, 1.0m);
+
         var elapsedSeconds = (int)Math.Ceiling(Math.Max(0.0, (nowUtc - session.StartedAt).TotalSeconds));
         var serverCeiling = Math.Min(maxDurationSeconds + 60, Math.Max(0, elapsedSeconds + 5));
         var clampedDuration = Math.Clamp(request.DurationSeconds, 0, serverCeiling);
 
-        var answer = new PracticeAnswer
-        {
-            Id = Guid.NewGuid(),
-            SessionId = session.Id,
-            QuestionId = questionId,
-            StudentId = session.StudentId,
-            OrderIndex = 1,
-            AnswerText = studentTranscript,
-            IsFollowUp = false,
-            ParentAnswerId = null,
-            PromptText = null,
-            Status = "graded",
-            SubmittedAt = nowUtc
-        };
-
-        var evaluation = new AiEvaluation
-        {
-            Id = Guid.NewGuid(),
-            AnswerType = "practice",
-            StudentId = session.StudentId,
-            PracticeAnswerId = answer.Id,
-            TotalScore = clampedScore,
-            ConfidenceScore = clampedConfidence,
-            Feedback = string.IsNullOrWhiteSpace(gradingResult.Feedback)
-                ? $"Hoàn tất phỏng vấn Live. Điểm: {clampedScore:0.0}/10."
-                : gradingResult.Feedback.Trim(),
-            CotTrace = gradingResult.CotTrace,
-            EvaluatedAt = nowUtc
-        };
-
-        var detailDtos = new List<LivePracticeScorecardDetailDto>(orderedCriteria.Count);
-        var rawDetails = gradingResult.Details ?? new List<GradingDetailDto>();
-        var matchedByCriterionIndex = new GradingDetailDto?[orderedCriteria.Count];
-        var usedRawIndices = new HashSet<int>();
-
-        // Pass 1: Khớp chính xác theo CriterionId (hoặc CriterionName) trước để tránh fallback theo vị trí chiếm chỗ
-        for (var i = 0; i < orderedCriteria.Count; i++)
-        {
-            var criterion = orderedCriteria[i];
-            var matchedIdx = -1;
-
-            for (var rIdx = 0; rIdx < rawDetails.Count; rIdx++)
-            {
-                if (usedRawIndices.Contains(rIdx))
-                {
-                    continue;
-                }
-
-                var candidateId = rawDetails[rIdx].CriterionId?.Trim();
-                if (Guid.TryParse(candidateId, out var parsedCritId) && parsedCritId == criterion.Id)
-                {
-                    matchedIdx = rIdx;
-                    break;
-                }
-            }
-
-            if (matchedIdx < 0 && !string.IsNullOrWhiteSpace(criterion.CriterionName))
-            {
-                for (var rIdx = 0; rIdx < rawDetails.Count; rIdx++)
-                {
-                    if (usedRawIndices.Contains(rIdx))
-                    {
-                        continue;
-                    }
-
-                    var candidateId = rawDetails[rIdx].CriterionId?.Trim();
-                    if (string.Equals(candidateId, criterion.CriterionName.Trim(), StringComparison.OrdinalIgnoreCase))
-                    {
-                        matchedIdx = rIdx;
-                        break;
-                    }
-                }
-            }
-
-            if (matchedIdx >= 0)
-            {
-                usedRawIndices.Add(matchedIdx);
-                matchedByCriterionIndex[i] = rawDetails[matchedIdx];
-            }
-        }
-
-        // Pass 2: Fallback theo vị trí cho các tiêu chí chưa khớp, chỉ lấy phần tử chưa được sử dụng
-        for (var i = 0; i < orderedCriteria.Count; i++)
-        {
-            var criterion = orderedCriteria[i];
-            var matched = matchedByCriterionIndex[i];
-
-            if (matched is null && i < rawDetails.Count && !usedRawIndices.Contains(i))
-            {
-                usedRawIndices.Add(i);
-                matched = rawDetails[i];
-            }
-
-            var maxScore = criterion.MaxScore > 0m ? criterion.MaxScore : 10.0m;
-            decimal detailScore;
-            string comment;
-
-            if (matched is not null)
-            {
-                detailScore = Math.Clamp(Math.Round(matched.Score, 2, MidpointRounding.AwayFromZero), 0.0m, maxScore);
-                comment = matched.Comment ?? string.Empty;
-            }
-            else
-            {
-                detailScore = 0.0m;
-                comment = clampedScore == 0.0m ? "Chưa đạt yêu cầu ở tiêu chí này (0 điểm)." : string.Empty;
-            }
-
-            evaluation.Details.Add(new AiEvaluationDetail
-            {
-                Id = Guid.NewGuid(),
-                EvaluationId = evaluation.Id,
-                CriterionId = criterion.Id,
-                Score = detailScore,
-                Comment = comment
-            });
-
-            detailDtos.Add(new LivePracticeScorecardDetailDto(
-                CriterionId: criterion.Id,
-                CriterionName: criterion.CriterionName ?? string.Empty,
-                Score: detailScore,
-                MaxScore: maxScore,
-                Comment: comment));
-        }
-
-        answer.AiEvaluations.Add(evaluation);
-        _context.PracticeAnswers.Add(answer);
-        _context.AiEvaluations.Add(evaluation);
-
+        // Không tạo PracticeAnswer / AiEvaluation giả và luôn giữ TotalScore = null để không làm méo Điểm TB.
         session.Status = "completed";
         session.CompletedAt = nowUtc;
         session.LastActivityAt = nowUtc;
-        session.TotalScore = clampedScore;
+        session.TotalScore = null;
         session.LiveDurationSeconds = clampedDuration;
         session.LiveOffTopicStrikes = request.OffTopicStrikes;
-        session.LiveTerminationReason = normalizedReason;
+        session.LiveTerminationReason = outcome.EffectiveTerminationReason;
         session.LiveTranscriptJson = liveTranscriptJson;
+        session.LiveSummaryText = outcome.SummaryText;
 
-        try
-        {
-            await _context.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            if (_context is DbContext dbContext)
-            {
-                dbContext.ChangeTracker.Clear();
-            }
+        await _context.SaveChangesAsync(cancellationToken);
 
-            return new CompletionPersistenceOutcome(
-                Result<CompleteLivePracticeSessionResponse>.Failure(
-                    "CONFLICT: Phiên phỏng vấn Live đã được nộp và chấm điểm trước đó."),
-                UniqueConstraintCollision: true);
-        }
-
-        return new CompletionPersistenceOutcome(
-            Result<CompleteLivePracticeSessionResponse>.Success(new CompleteLivePracticeSessionResponse(
-                SessionId: session.Id,
-                AnswerId: answer.Id,
-                Score: clampedScore,
-                ConfidenceScore: clampedConfidence,
-                Feedback: evaluation.Feedback ?? string.Empty,
-                IsSuspicious: gradingResult.IsSuspicious,
-                SuspiciousReason: string.IsNullOrWhiteSpace(gradingResult.SuspiciousReason) ? null : gradingResult.SuspiciousReason,
-                TerminationReason: normalizedReason,
-                OffTopicStrikes: request.OffTopicStrikes,
-                DurationSeconds: clampedDuration,
-                Details: detailDtos)));
+        return Result<CompleteLivePracticeSessionResponse>.Success(new CompleteLivePracticeSessionResponse(
+            SessionId: session.Id,
+            SummaryText: outcome.SummaryText,
+            IsSuspicious: outcome.IsSuspicious,
+            SuspiciousReason: outcome.SuspiciousReason,
+            TerminationReason: outcome.EffectiveTerminationReason,
+            OffTopicStrikes: request.OffTopicStrikes,
+            DurationSeconds: clampedDuration,
+            AnswerId: null,
+            Score: null,
+            ConfidenceScore: null,
+            Feedback: outcome.SummaryText,
+            Details: Array.Empty<LivePracticeScorecardDetailDto>()));
     }
 
     private static string? ValidateInput(CompleteLivePracticeSessionCommand request)
@@ -669,36 +497,47 @@ public sealed class CompleteLivePracticeSessionCommandHandler
         return null;
     }
 
-    private static AiGradingResult BuildZeroScoreGuardResult(
-        IReadOnlyList<RubricCriterion> orderedCriteria,
-        bool isEnglishCourse,
-        string suspiciousReason,
-        string cotReason,
-        string feedback)
+    private static CompleteLivePracticeSessionResponse? TryBuildResponseFromPersistedSession(PracticeSession session)
     {
-        var details = orderedCriteria.Select(c => new GradingDetailDto
+        if (!string.IsNullOrWhiteSpace(session.LiveSummaryText))
         {
-            CriterionId = c.Id.ToString(),
-            Score = 0.0m,
-            Comment = isEnglishCourse
-                ? $"No valid academic evidence for criterion '{c.CriterionName}' (0.0/{c.MaxScore:0.0})."
-                : $"Không có minh chứng học thuật hợp lệ cho tiêu chí '{c.CriterionName}' (0.0/{c.MaxScore:0.0}đ)."
-        }).ToList();
+            var reason = session.LiveTerminationReason ?? LivePracticeConfigHelper.TerminationCompletedByStudent;
+            var isGuardTerminated = string.Equals(reason, LivePracticeConfigHelper.TerminationPromptInjectionTerminated, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(reason, LivePracticeConfigHelper.TerminationOffTopicTerminated, StringComparison.OrdinalIgnoreCase);
+            var hasStudentSpeech = HasAnyStudentTurn(session.LiveTranscriptJson);
+            var isSuspicious = isGuardTerminated || !hasStudentSpeech;
 
-        return new AiGradingResult
-        {
-            Score = 0.0m,
-            ConfidenceScore = 0.95m,
-            IsSuspicious = true,
-            SuspiciousReason = suspiciousReason,
-            CotTrace = $"[NON_ANSWER_GUARD] {cotReason}",
-            Feedback = feedback,
-            Details = details
-        };
-    }
+            string? suspiciousReason = null;
+            if (isSuspicious)
+            {
+                suspiciousReason = reason switch
+                {
+                    LivePracticeConfigHelper.TerminationPromptInjectionTerminated =>
+                        "Phát hiện hành vi can thiệp chỉ thị hệ thống (Prompt Injection) trong phiên Trợ giảng AI Live.",
+                    LivePracticeConfigHelper.TerminationOffTopicTerminated =>
+                        "Phiên Trợ giảng AI Live bị ngắt do vượt ngưỡng cảnh báo lạc đề.",
+                    _ when !hasStudentSpeech =>
+                        "Không ghi nhận được nội dung trao đổi của sinh viên trong phiên Trợ giảng AI Live.",
+                    _ => "Phiên trò chuyện có dấu hiệu vi phạm quy tắc."
+                };
+            }
 
-    private static CompleteLivePracticeSessionResponse? TryBuildScorecardFromPersistedSession(PracticeSession session)
-    {
+            return new CompleteLivePracticeSessionResponse(
+                SessionId: session.Id,
+                SummaryText: session.LiveSummaryText,
+                IsSuspicious: isSuspicious,
+                SuspiciousReason: suspiciousReason,
+                TerminationReason: reason,
+                OffTopicStrikes: session.LiveOffTopicStrikes,
+                DurationSeconds: session.LiveDurationSeconds ?? 0,
+                AnswerId: null,
+                Score: null,
+                ConfidenceScore: null,
+                Feedback: session.LiveSummaryText,
+                Details: Array.Empty<LivePracticeScorecardDetailDto>());
+        }
+
+        // Tương thích ngược với các phiên Live v3.0 cũ đã có bản ghi PracticeAnswer / AiEvaluation
         var mainAnswer = session.Answers?
             .Where(a => !a.IsFollowUp)
             .OrderByDescending(a => a.SubmittedAt)
@@ -712,7 +551,7 @@ public sealed class CompleteLivePracticeSessionCommandHandler
             return null;
         }
 
-        var isSuspicious = (eval.ConfidenceScore ?? 1.0m) < 0.70m
+        var legacySuspicious = (eval.ConfidenceScore ?? 1.0m) < 0.70m
             || eval.TotalScore == 0.0m
             || (!string.IsNullOrWhiteSpace(eval.CotTrace)
                 && eval.CotTrace.Contains("[NON_ANSWER_GUARD]", StringComparison.OrdinalIgnoreCase));
@@ -727,10 +566,10 @@ public sealed class CompleteLivePracticeSessionCommandHandler
                 Comment: d.Comment ?? string.Empty))
             .ToList();
 
-        string? safeSuspiciousReason = null;
-        if (isSuspicious)
+        string? legacySuspiciousReason = null;
+        if (legacySuspicious)
         {
-            safeSuspiciousReason = session.LiveTerminationReason switch
+            legacySuspiciousReason = session.LiveTerminationReason switch
             {
                 LivePracticeConfigHelper.TerminationPromptInjectionTerminated =>
                     "Phát hiện hành vi can thiệp chỉ thị hệ thống (Prompt Injection) trong phiên phỏng vấn Live.",
@@ -742,21 +581,43 @@ public sealed class CompleteLivePracticeSessionCommandHandler
             };
         }
 
+        var legacyFeedback = eval.Feedback ?? string.Empty;
         return new CompleteLivePracticeSessionResponse(
             SessionId: session.Id,
-            AnswerId: mainAnswer.Id,
-            Score: eval.TotalScore,
-            ConfidenceScore: eval.ConfidenceScore ?? 0.0m,
-            Feedback: eval.Feedback ?? string.Empty,
-            IsSuspicious: isSuspicious,
-            SuspiciousReason: safeSuspiciousReason,
+            SummaryText: legacyFeedback,
+            IsSuspicious: legacySuspicious,
+            SuspiciousReason: legacySuspiciousReason,
             TerminationReason: session.LiveTerminationReason ?? LivePracticeConfigHelper.TerminationCompletedByStudent,
             OffTopicStrikes: session.LiveOffTopicStrikes,
             DurationSeconds: session.LiveDurationSeconds ?? 0,
+            AnswerId: mainAnswer.Id,
+            Score: eval.TotalScore,
+            ConfidenceScore: eval.ConfidenceScore ?? 0.0m,
+            Feedback: legacyFeedback,
             Details: details);
     }
 
-    private static string? SanitizeExaminerPrompt(string? rawText)
+    private static bool HasAnyStudentTurn(string? transcriptJson)
+    {
+        if (string.IsNullOrWhiteSpace(transcriptJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            var turns = JsonSerializer.Deserialize<List<LivePracticeTurnDto>>(transcriptJson, TranscriptJsonOptions);
+            return turns is not null && turns.Any(t =>
+                string.Equals(t.Role?.Trim(), "student", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(t.Text));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string? SanitizeTurnForSummary(string? rawText)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
@@ -787,7 +648,9 @@ public sealed class CompleteLivePracticeSessionCommandHandler
             return null;
         }
 
-        var withoutBrackets = withoutTags.Replace("<", " ", StringComparison.Ordinal).Replace(">", " ", StringComparison.Ordinal);
+        var withoutBrackets = withoutTags
+            .Replace("<", " ", StringComparison.Ordinal)
+            .Replace(">", " ", StringComparison.Ordinal);
 
         string normalized;
         try
@@ -816,12 +679,43 @@ public sealed class CompleteLivePracticeSessionCommandHandler
             return null;
         }
 
-        if (normalized.Length > MaxSanitizedExaminerPromptLength)
+        if (normalized.Length > MaxSanitizedTurnLength)
         {
-            normalized = normalized[..MaxSanitizedExaminerPromptLength].TrimEnd();
+            normalized = normalized[..MaxSanitizedTurnLength].TrimEnd();
         }
 
         return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
+    }
+
+    private static string BuildSafeFallbackSummary(
+        string courseCode,
+        string courseName,
+        bool isEnglishCourse,
+        int studentTurnCount,
+        int durationSeconds)
+    {
+        var courseLabel = string.IsNullOrWhiteSpace(courseName)
+            ? courseCode
+            : $"{courseCode} — {courseName}";
+        var mins = Math.Max(0, durationSeconds / 60);
+        var secs = Math.Max(0, durationSeconds % 60);
+
+        if (isEnglishCourse)
+        {
+            return $"""
+                1. Topics discussed: Live voice study conversation for {courseLabel} ({studentTurnCount} student turns, {mins}m {secs:00}s).
+                2. Key strengths: You practiced speaking and discussing course concepts directly with the AI Tutor.
+                3. Areas to strengthen: The AI summary service was temporarily unavailable when saving this session. Review your 2-way transcript below to consolidate key points.
+                4. Suggested next topics: Continue exploring core learning outcomes of {courseCode} or try MF-01 structured practice.
+                """;
+        }
+
+        return $"""
+            1. Chủ đề đã trao đổi: Phiên trò chuyện học tập trực tiếp môn {courseLabel} ({studentTurnCount} lượt trao đổi của sinh viên, thời lượng {mins}p {secs:00}s).
+            2. Điểm nắm vững: Bạn đã chủ động trao đổi hai chiều bằng giọng nói cùng Trợ giảng AI để ôn tập kiến thức môn học.
+            3. Kiến thức cần củng cố: Hệ thống tổng hợp AI tạm thời gián đoạn lúc chốt phiên. Hãy xem lại khung hội thoại 2 chiều bên dưới để rà soát lại các khái niệm đã trao đổi.
+            4. Gợi ý chủ đề tiếp theo: Tiếp tục ôn tập các chuẩn đầu ra (CLO) trọng tâm của môn {courseCode} hoặc luyện thêm câu hỏi theo Rubric tại phòng Luyện tập MF-01.
+            """;
     }
 
     private static int CountWords(string text)
@@ -832,31 +726,5 @@ public sealed class CompleteLivePracticeSessionCommandHandler
         }
 
         return text.Split(WordSeparators, StringSplitOptions.RemoveEmptyEntries).Length;
-    }
-
-    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
-    {
-        Exception? current = ex;
-        while (current is not null)
-        {
-            if (current.GetType().Name == "PostgresException")
-            {
-                var sqlState = current.GetType().GetProperty("SqlState")?.GetValue(current)?.ToString();
-                if (sqlState == "23505")
-                {
-                    return true;
-                }
-            }
-
-            if (current.Message.Contains("23505", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("uq_practice_answers", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            current = current.InnerException;
-        }
-
-        return false;
     }
 }

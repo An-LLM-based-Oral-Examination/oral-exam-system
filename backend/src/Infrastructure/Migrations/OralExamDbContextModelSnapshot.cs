@@ -3807,6 +3807,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("live_quota_refunded");
 
+                    b.Property<string>("LiveSummaryText")
+                        .HasColumnType("text")
+                        .HasColumnName("live_summary_text");
+
                     b.Property<string>("LiveTerminationReason")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
@@ -3882,7 +3886,7 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_practice_sessions_live_duration", "live_duration_seconds IS NULL OR live_duration_seconds >= 0");
 
-                            t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+                            t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_summary_text IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
 
                             t.HasCheckConstraint("ck_practice_sessions_live_persona", "live_persona IS NULL OR live_persona IN ('se_tech_lead', 'se_client', 'ent_examiner')");
 

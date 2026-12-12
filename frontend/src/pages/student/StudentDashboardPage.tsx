@@ -234,12 +234,27 @@ function buildRecentActivities(
     const inProgress = item.status === 'in_progress'
     const isLiveVoice = item.practiceMode === 'live_voice'
     const isFullSession = item.practiceMode === 'full_session'
+    const isGuardTerminatedLive =
+      isLiveVoice &&
+      item.status === 'completed' &&
+      item.averageScore === null &&
+      (item.liveTerminationReason === 'off_topic_terminated' ||
+        item.liveTerminationReason === 'prompt_injection_terminated')
+    const isCompletedLiveSummary =
+      isLiveVoice &&
+      item.status === 'completed' &&
+      item.averageScore === null &&
+      !isGuardTerminatedLive
     const iso = item.endedAt ?? item.startedAt
+    const liveProgressLabel =
+      typeof item.liveDurationSeconds === 'number' && Number.isFinite(item.liveDurationSeconds)
+        ? `${Math.floor(item.liveDurationSeconds / 60)}p ${String(item.liveDurationSeconds % 60).padStart(2, '0')}s`
+        : 'Trò chuyện theo môn'
     return {
       id: `practice-${item.sessionId}`,
       type: isFullSession ? 'guided' : 'practice',
       typeLabel: isLiveVoice
-        ? 'Phỏng vấn trực tiếp'
+        ? 'Trợ giảng AI Live'
         : isFullSession
           ? 'Luyện trọn gói'
           : 'Luyện từng câu',
@@ -247,8 +262,22 @@ function buildRecentActivities(
       courseName: item.courseName,
       title: item.courseName || 'Phiên luyện tập',
       completedLabel: formatRelativeCompletion(iso, now, inProgress),
-      progressLabel: `${item.answeredQuestions}/${item.totalQuestions} câu`,
-      resultLabel: item.averageScore === null ? 'Chưa có điểm' : `${item.averageScore.toFixed(2)} / 10`,
+      progressLabel:
+        isLiveVoice && item.totalQuestions === 0
+          ? liveProgressLabel
+          : `${item.answeredQuestions}/${item.totalQuestions} câu`,
+      resultLabel:
+        item.averageScore !== null
+          ? `${item.averageScore.toFixed(2)} / 10`
+          : isCompletedLiveSummary
+            ? 'Đã tổng kết'
+            : isGuardTerminatedLive
+              ? 'Kết thúc sớm'
+              : item.status === 'abandoned'
+                ? 'Đã bỏ'
+                : item.status === 'timed_out'
+                  ? 'Hết giờ'
+                  : 'Chưa có điểm',
       score: item.averageScore,
       destination:
         inProgress && !isLiveVoice
@@ -1016,12 +1045,19 @@ export function StudentDashboardPage() {
                 <span
                   className={cn(
                     'inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-extrabold whitespace-nowrap',
-                    activity.resultLabel === 'Chưa có điểm'
-                      ? 'border-[#f0d09d] bg-[#fff7e8] text-[#855209]'
-                      : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+                    activity.resultLabel === 'Kết thúc sớm'
+                      ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
+                      : activity.resultLabel === 'Chưa có điểm' ||
+                          activity.resultLabel === 'Đã bỏ' ||
+                          activity.resultLabel === 'Hết giờ'
+                        ? 'border-[#f0d09d] bg-[#fff7e8] text-[#855209]'
+                        : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
                   )}
                 >
-                  {activity.resultLabel === 'Chưa có điểm'
+                  {activity.resultLabel === 'Kết thúc sớm' ||
+                  activity.resultLabel === 'Chưa có điểm' ||
+                  activity.resultLabel === 'Đã bỏ' ||
+                  activity.resultLabel === 'Hết giờ'
                     ? <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
                     : <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />}
                   {activity.resultLabel}
@@ -1029,14 +1065,22 @@ export function StudentDashboardPage() {
               </div>
 
               <div className="col-span-2 flex items-center justify-end gap-3 pl-[88px] md:col-span-1 md:pl-0">
-                {activity.destination && (activity.score !== null || activity.type === 'in-class') && (
+                {activity.destination &&
+                  (activity.score !== null ||
+                    activity.type === 'in-class' ||
+                    activity.resultLabel === 'Đã tổng kết' ||
+                    activity.resultLabel === 'Kết thúc sớm') && (
                 <Link
                   to={activity.destination}
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-2xs transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none"
                   aria-label={activity.destination.startsWith('/mock-exam/session?') ? `Tiếp tục thi thử môn ${activity.title}` : `Xem chi tiết cho ${activity.title}`}
                 >
                   <FileCheck2 className="size-3.5" />
-                  Xem kết quả
+                  {activity.resultLabel === 'Đã tổng kết'
+                    ? 'Xem tổng kết'
+                    : activity.resultLabel === 'Kết thúc sớm'
+                      ? 'Xem chi tiết'
+                      : 'Xem kết quả'}
                 </Link>
                 )}
               </div>

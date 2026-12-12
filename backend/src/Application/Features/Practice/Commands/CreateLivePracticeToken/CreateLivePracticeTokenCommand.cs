@@ -12,16 +12,19 @@ public sealed record CreateLivePracticeTokenCommand(
 
 public sealed record CreateLivePracticeTokenResponse(
     Guid SessionId,
-    Guid QuestionId,
-    string QuestionTitle,
-    string QuestionContent,
-    string? CloCode,
     string CourseCode,
-    string Persona,
+    string CourseName,
+    bool IsEnglishCourse,
+    int ActiveClosCount,
     string EphemeralToken,
     string Model,
     DateTime ExpiresAtUtc,
     int MaxDurationSeconds,
     int IdleTimeoutSeconds,
     int MaxOffTopicStrikes,
-    int RemainingSessionsTodayForCourse);
+    int RemainingSessionsTodayForCourse,
+    Guid? QuestionId = null,
+    string? QuestionTitle = null,
+    string? QuestionContent = null,
+    string? CloCode = null,
+    string? Persona = null);
