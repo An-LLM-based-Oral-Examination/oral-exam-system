@@ -4,7 +4,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Award,
+  AudioLines,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   Clock3,
@@ -18,7 +19,6 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Volume2,
   WifiOff,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -34,8 +34,6 @@ import {
   GeminiLiveSessionController,
   coalesceTurns,
   getAudioContextConstructor,
-  getDefaultPersonaForCourse,
-  getLivePersonaLabel,
   getLiveTerminationReasonLabel,
   validateAudioWorkletSupport,
   type GuardToolEvent,
@@ -52,10 +50,8 @@ import type {
   CompleteLivePracticeSessionResponse,
   CourseDto,
   CreateLivePracticeTokenResponse,
-  LivePracticePersona,
   LivePracticeTerminationReason,
   LivePracticeTurn,
-  PracticeDifficulty,
   PracticeRuntimeConfigDto,
 } from '@/types/practice.types'
 
@@ -64,7 +60,7 @@ export type LiveSessionState =
   | 'PREFLIGHT_MIC'
   | 'REQUESTING_TOKEN'
   | 'CONNECTING_WS'
-  | 'INTERVIEWING'
+  | 'DISCUSSING'
   | 'WARNING_OFF_TOPIC'
   | 'RECOVERABLE_DISCONNECT'
   | 'FINALIZING'
@@ -79,8 +75,6 @@ interface LiveRouteLocationState {
   courseId?: string
   courseCode?: string
   courseName?: string
-  persona?: LivePracticePersona
-  difficulty?: PracticeDifficulty | ''
 }
 
 interface LiveErrorFallback {
@@ -91,35 +85,6 @@ interface LiveErrorFallback {
   canRetryComplete?: boolean
   canRetryPreflight?: boolean
 }
-
-const PERSONA_OPTIONS: Array<{
-  value: LivePracticePersona
-  label: string
-  helper: string
-}> = [
-  {
-    value: 'se_tech_lead',
-    label: 'Tech Lead chuyên ngành (SE)',
-    helper: 'Phản biện kỹ thuật, trade-off và tình huống thực tế bằng Tiếng Việt.',
-  },
-  {
-    value: 'se_client',
-    label: 'Khách hàng dự án (BA / SWR)',
-    helper: 'Khai thác yêu cầu nghiệp vụ, phạm vi và xử lý ngoại lệ.',
-  },
-  {
-    value: 'ent_examiner',
-    label: 'Giám khảo Speaking (Tiếng Anh)',
-    helper: 'Giao tiếp 100% Tiếng Anh cho các học phần ENT/ENG.',
-  },
-]
-
-const DIFFICULTY_CHOICES: Array<{ value: '' | PracticeDifficulty; label: string }> = [
-  { value: '', label: 'Tự động theo ngân hàng đề' },
-  { value: 'easy', label: 'Dễ' },
-  { value: 'medium', label: 'Trung bình' },
-  { value: 'hard', label: 'Khó' },
-]
 
 const TURN_WATCHDOG_MS = 8_000
 const WRAP_UP_WARNING_SECONDS = 45
@@ -133,12 +98,10 @@ function formatTimer(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
 }
 
-function classifyLiveScore(score: number): { label: string; className: string } {
-  if (score >= 9.0) return { label: 'Xuất sắc', className: 'bg-[#edfbf6] text-[#0f765b]' }
-  if (score >= 8.0) return { label: 'Giỏi', className: 'bg-[#eefbf4] text-[#14765e]' }
-  if (score >= 6.5) return { label: 'Khá', className: 'bg-[#4988C4]/16 text-[#1C4D8D]' }
-  if (score >= 5.0) return { label: 'Trung bình', className: 'bg-[#fff8eb] text-[#8a5511]' }
-  return { label: 'Yếu', className: 'bg-[#fff1f3] text-[#b8344b]' }
+function isEnglishCourseCode(code?: string, name?: string): boolean {
+  const upper = (code ?? '').trim().toUpperCase()
+  const lowerName = (name ?? '').trim().toLowerCase()
+  return upper.startsWith('ENT') || upper.startsWith('ENG') || lowerName.includes('english')
 }
 
 function readErrorStatus(error: unknown): number | undefined {
@@ -149,15 +112,124 @@ function readErrorStatus(error: unknown): number | undefined {
   return undefined
 }
 
-function parsePersonaParam(raw: string | null | undefined): LivePracticePersona | null {
-  if (raw === 'se_tech_lead' || raw === 'se_client' || raw === 'ent_examiner') return raw
-  return null
+const LIVE_COURSE_CODE_TONES = [
+  'border border-[#7CB0E0] bg-[#4988C4]/16 text-[#1C4D8D]',
+  'border border-[#14765e]/30 bg-[#e8f8f3] text-[#14765e]',
+  'border border-[#9a530d]/30 bg-[#fff4e8] text-[#9a530d]',
+  'border border-[#1C4D8D]/30 bg-[#f3eefe] text-[#1C4D8D]',
+  'border border-[#0e7490]/30 bg-[#e7f6fb] text-[#0e7490]',
+  'border border-[#b8344b]/30 bg-[#fdecef] text-[#b8344b]',
+  'border border-[#3d7a2a]/30 bg-[#eef8e8] text-[#3d7a2a]',
+]
+
+function liveCourseCodeTone(code?: string): string {
+  if (!code) return LIVE_COURSE_CODE_TONES[0]
+  const hash = Array.from(code).reduce((sum, char) => sum + char.charCodeAt(0), 0)
+  return LIVE_COURSE_CODE_TONES[hash % LIVE_COURSE_CODE_TONES.length]
 }
 
-function parseDifficultyParam(raw: string | null | undefined): '' | PracticeDifficulty {
-  if (raw === 'easy' || raw === 'medium' || raw === 'hard') return raw
-  return ''
+interface StructuredSummaryPoint {
+  index: string
+  title: string
+  body: string
 }
+
+function parseStructuredSummaryPoints(rawText?: string | null): StructuredSummaryPoint[] {
+  const trimmed = (rawText ?? '').trim()
+  if (!trimmed) return []
+
+  // Pattern A: blank-line separated sections with a heading line ending in ":"
+  const paragraphs = trimmed
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+
+  if (paragraphs.length >= 2 && paragraphs.length <= 6) {
+    const parsedBlocks: StructuredSummaryPoint[] = []
+    let allMatched = true
+    for (let i = 0; i < paragraphs.length; i += 1) {
+      const lines = paragraphs[i]
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+      if (lines.length >= 2) {
+        const cleanHeader = lines[0]
+          .replace(/^\*{1,2}|\*{1,2}$/g, '')
+          .replace(/^\d+[.)]\s*/, '')
+          .trim()
+        if (cleanHeader.endsWith(':') && cleanHeader.length <= 72) {
+          parsedBlocks.push({
+            index: String(i + 1),
+            title: cleanHeader.slice(0, -1).trim(),
+            body: lines.slice(1).join('\n'),
+          })
+          continue
+        }
+      }
+      allMatched = false
+      break
+    }
+    if (allMatched && parsedBlocks.length >= 2) {
+      return parsedBlocks
+    }
+  }
+
+  // Pattern B: numbered single-line items like "1. Tiêu đề: nội dung"
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  if (lines.length >= 2 && lines.length <= 6) {
+    const numbered: StructuredSummaryPoint[] = []
+    let allNumbered = true
+    for (const line of lines) {
+      const match = line.match(/^(\d+)[.)]\s*\*{0,2}([^:\n]{2,64})\*{0,2}:\s*(.+)$/)
+      if (match) {
+        numbered.push({
+          index: match[1],
+          title: match[2].trim(),
+          body: match[3].trim(),
+        })
+      } else {
+        allNumbered = false
+        break
+      }
+    }
+    if (allNumbered && numbered.length >= 2) {
+      return numbered
+    }
+  }
+
+  return []
+}
+
+const SUMMARY_CARD_ACCENTS = [
+  {
+    card: 'border-[#9EB7D2] bg-[#F8FBFE]',
+    badge: 'bg-[#1C4D8D] text-white',
+    title: 'text-[#0F2854]',
+  },
+  {
+    card: 'border-[#b7e4cf] bg-[#f4fbf8]',
+    badge: 'bg-[#14765e] text-white',
+    title: 'text-[#0f5140]',
+  },
+  {
+    card: 'border-[#f0cf95] bg-[#fffaf0]',
+    badge: 'bg-[#9a530d] text-white',
+    title: 'text-[#7c430b]',
+  },
+  {
+    card: 'border-[#96cbe2] bg-[#f2fafe]',
+    badge: 'bg-[#0e7490] text-white',
+    title: 'text-[#0c4a6e]',
+  },
+] as const
+
+const PREFLIGHT_EQ_WEIGHTS = [
+  0.34, 0.48, 0.62, 0.78, 0.9, 1.0, 0.88, 0.96, 1.0, 0.92, 0.8, 0.68, 0.56, 0.46, 0.38, 0.3,
+] as const
 
 export function PracticeLiveSessionPage({
   createLiveController,
@@ -173,20 +245,12 @@ export function PracticeLiveSessionPage({
   const [selectedCourseId, setSelectedCourseId] = useState(
     () => searchParams.get('courseId') ?? searchParams.get('course') ?? locationState?.courseId ?? '',
   )
-  const [personaOverride, setPersonaOverride] = useState<LivePracticePersona | null>(
-    () => parsePersonaParam(searchParams.get('persona')) ?? locationState?.persona ?? null,
-  )
-  const [difficulty, setDifficulty] = useState<'' | PracticeDifficulty>(
-    () =>
-      parseDifficultyParam(searchParams.get('difficulty')) ||
-      parseDifficultyParam(locationState?.difficulty),
-  )
 
   const [runtimeConfig, setRuntimeConfig] = useState<PracticeRuntimeConfigDto | null>(null)
   const [isLoadingSetup, setIsLoadingSetup] = useState(true)
   const [setupError, setSetupError] = useState('')
 
-  // 9-state deterministic FSM
+  // Deterministic FSM
   const [fsmState, setFsmState] = useState<LiveSessionState>('IDLE')
   const [errorFallback, setErrorFallback] = useState<LiveErrorFallback | null>(null)
   const [statusNotice, setStatusNotice] = useState('')
@@ -202,7 +266,6 @@ export function PracticeLiveSessionPage({
   const [tokenSession, setTokenSession] = useState<CreateLivePracticeTokenResponse | null>(null)
   const [turns, setTurns] = useState<LivePracticeTurn[]>([])
   const [studentPartial, setStudentPartial] = useState('')
-  const [examinerPartial, setExaminerPartial] = useState('')
   const [aiSpeaking, setAiSpeaking] = useState(false)
   const [pushToTalkMode, setPushToTalkMode] = useState(false)
   const [pushToTalkTalking, setPushToTalkTalking] = useState(false)
@@ -213,9 +276,9 @@ export function PracticeLiveSessionPage({
   const [showStuckTurnNudge, setShowStuckTurnNudge] = useState(false)
   const [nudgeCooldownNotice, setNudgeCooldownNotice] = useState('')
 
-  // Completion / Scorecard state
-  const [scorecard, setScorecard] = useState<CompleteLivePracticeSessionResponse | null>(null)
-  const [showTranscriptInScorecard, setShowTranscriptInScorecard] = useState(false)
+  // Completion / Study Summary state
+  const [summaryResult, setSummaryResult] = useState<CompleteLivePracticeSessionResponse | null>(null)
+  const [showTranscriptInSummary, setShowTranscriptInSummary] = useState(false)
   const [pendingCompletePayload, setPendingCompletePayload] = useState<{
     sessionId: string
     payload: CompleteLivePracticeSessionRequest
@@ -229,18 +292,17 @@ export function PracticeLiveSessionPage({
   const tokenSessionRef = useRef<CreateLivePracticeTokenResponse | null>(null)
   const turnsRef = useRef<LivePracticeTurn[]>([])
   const studentPartialRef = useRef('')
-  const examinerPartialRef = useRef('')
+  const tutorPartialRef = useRef('')
   const offTopicStrikesRef = useRef(0)
   const startedAtMsRef = useRef(0)
   const lastStudentActivityMsRef = useRef(0)
-  const waitingForExaminerSinceMsRef = useRef<number | null>(null)
+  const waitingForTutorSinceMsRef = useRef<number | null>(null)
   const aiSpeakingRef = useRef(false)
   const pushToTalkModeRef = useRef(false)
   const busyActionRef = useRef(false)
   const finalizingRef = useRef(false)
   const finalizedOrAbortedRef = useRef(false)
   const mountedRef = useRef(true)
-  const transcriptEndRef = useRef<HTMLDivElement>(null)
 
   const setFsmStateSync = useCallback((next: LiveSessionState) => {
     fsmStateRef.current = next
@@ -252,9 +314,8 @@ export function PracticeLiveSessionPage({
     setStudentPartial(text)
   }, [])
 
-  const setExaminerPartialSync = useCallback((text: string) => {
-    examinerPartialRef.current = text
-    setExaminerPartial(text)
+  const setTutorPartialSync = useCallback((text: string) => {
+    tutorPartialRef.current = text
   }, [])
 
   useEffect(() => {
@@ -274,10 +335,6 @@ export function PracticeLiveSessionPage({
   }, [studentPartial])
 
   useEffect(() => {
-    examinerPartialRef.current = examinerPartial
-  }, [examinerPartial])
-
-  useEffect(() => {
     offTopicStrikesRef.current = offTopicStrikes
   }, [offTopicStrikes])
 
@@ -293,20 +350,14 @@ export function PracticeLiveSessionPage({
     () => courses.find((course) => course.id === selectedCourseId) ?? null,
     [courses, selectedCourseId],
   )
-  const persona = useMemo<LivePracticePersona>(
+
+  const selectedCourseIsEnglish = useMemo(
     () =>
-      personaOverride ??
-      getDefaultPersonaForCourse(
+      isEnglishCourseCode(
         selectedCourse?.code ?? locationState?.courseCode,
         selectedCourse?.name ?? locationState?.courseName,
       ),
-    [
-      locationState?.courseCode,
-      locationState?.courseName,
-      personaOverride,
-      selectedCourse?.code,
-      selectedCourse?.name,
-    ],
+    [locationState?.courseCode, locationState?.courseName, selectedCourse?.code, selectedCourse?.name],
   )
 
   const liveEnabled = runtimeConfig?.liveEnabled ?? true
@@ -327,7 +378,7 @@ export function PracticeLiveSessionPage({
     [studentPartial, turns],
   )
   const canEarlyAbort =
-    (fsmState === 'INTERVIEWING' ||
+    (fsmState === 'DISCUSSING' ||
       fsmState === 'WARNING_OFF_TOPIC' ||
       fsmState === 'RECOVERABLE_DISCONNECT') &&
     elapsedSeconds <= EARLY_ABORT_MAX_SECONDS &&
@@ -343,10 +394,10 @@ export function PracticeLiveSessionPage({
         timestampMs: nowElapsedMs,
       })
     }
-    if (examinerPartialRef.current.trim()) {
+    if (tutorPartialRef.current.trim()) {
       list.push({
         role: 'examiner',
-        text: examinerPartialRef.current.trim(),
+        text: tutorPartialRef.current.trim(),
         timestampMs: nowElapsedMs,
       })
     }
@@ -361,10 +412,8 @@ export function PracticeLiveSessionPage({
         sessionId: active.sessionId,
         courseId: selectedCourseId,
         courseCode: active.courseCode,
-        questionTitle: active.questionTitle,
-        questionContent: active.questionContent,
-        cloCode: active.cloCode ?? null,
-        persona: active.persona,
+        courseName: active.courseName,
+        isEnglishCourse: active.isEnglishCourse,
         startedAtMs: startedAtMsRef.current,
         durationSeconds: Math.max(0, Math.floor((Date.now() - startedAtMsRef.current) / 1000)),
         offTopicStrikes: nextStrikes,
@@ -442,12 +491,7 @@ export function PracticeLiveSessionPage({
     }
   }, [selectedCourseId, userId])
 
-  // Auto-scroll live subtitles
-  useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-  }, [turns.length, studentPartial, examinerPartial])
-
-  // Finalize and submit transcript to BE /complete
+  // Finalize and submit transcript to BE /complete to generate 4-point study summary
   const submitCompletePayload = useCallback(
     async (sessionId: string, payload: CompleteLivePracticeSessionRequest) => {
       setFsmStateSync('FINALIZING')
@@ -461,7 +505,7 @@ export function PracticeLiveSessionPage({
         clearLiveDraft(sessionId)
         setRecoverableDraft(null)
         setPendingCompletePayload(null)
-        setScorecard(result)
+        setSummaryResult(result)
         setFsmStateSync('COMPLETED')
         if (selectedCourseId) {
           void practiceService
@@ -473,15 +517,24 @@ export function PracticeLiveSessionPage({
         }
       } catch (error) {
         if (!mountedRef.current) return
+        const status = readErrorStatus(error)
+        const isTerminalDraftError = status === 403 || status === 404 || status === 409
+        if (isTerminalDraftError) {
+          clearLiveDraft(sessionId)
+          setRecoverableDraft(null)
+          setPendingCompletePayload(null)
+        }
         setFsmStateSync('ERROR_FALLBACK')
         setErrorFallback({
-          status: readErrorStatus(error),
-          title: 'Chưa thể gửi bài chấm điểm',
+          status,
+          title: 'Chưa thể lưu bản tổng kết buổi học',
           detail: userMessage(
             error,
-            'Kết nối tới máy chủ chấm điểm bị gián đoạn. Toàn bộ hội thoại của bạn vẫn được giữ nguyên — hãy bấm Thử nộp lại.',
+            isTerminalDraftError
+              ? 'Phiên trò chuyện này đã đóng hoặc không còn hợp lệ để tổng kết. Bản nháp cũ đã được dọn dẹp.'
+              : 'Chưa thể lưu bản tổng kết lúc này. Toàn bộ hội thoại của bạn vẫn được giữ nguyên — bạn có thể bấm Thử lưu lại hoặc Hủy phiên hiện tại.',
           ),
-          canRetryComplete: true,
+          canRetryComplete: !isTerminalDraftError,
         })
       } finally {
         finalizingRef.current = false
@@ -510,7 +563,7 @@ export function PracticeLiveSessionPage({
       turnsRef.current = finalTurns
       setTurns(finalTurns)
       setStudentPartialSync('')
-      setExaminerPartialSync('')
+      setTutorPartialSync('')
       persistCurrentDraft(finalTurns, strikes)
       cleanupMediaAndSocket()
 
@@ -525,7 +578,7 @@ export function PracticeLiveSessionPage({
       buildSnapshotTurns,
       cleanupMediaAndSocket,
       persistCurrentDraft,
-      setExaminerPartialSync,
+      setTutorPartialSync,
       setStudentPartialSync,
       submitCompletePayload,
     ],
@@ -568,7 +621,7 @@ export function PracticeLiveSessionPage({
       if (!support.supported) {
         setFsmStateSync('ERROR_FALLBACK')
         setErrorFallback({
-          title: 'Trình duyệt chưa sẵn sàng cho Phỏng vấn trực tiếp',
+          title: 'Trình duyệt chưa sẵn sàng cho Trợ giảng AI Live',
           detail:
             support.reason ??
             'Trình duyệt hiện tại không hỗ trợ AudioWorklet hoặc kết nối bảo mật HTTPS.',
@@ -582,7 +635,7 @@ export function PracticeLiveSessionPage({
         setFsmStateSync('ERROR_FALLBACK')
         setErrorFallback({
           title: 'Không hỗ trợ Web Audio API',
-          detail: 'Vui lòng dùng Chrome, Edge hoặc Safari bản mới để phỏng vấn trực tiếp.',
+          detail: 'Vui lòng dùng Chrome, Edge hoặc Safari bản mới để trò chuyện giọng nói trực tiếp.',
           reassureQuotaNotDeducted: true,
         })
         return
@@ -636,7 +689,7 @@ export function PracticeLiveSessionPage({
       handle.setOnTrackEnded(() => {
         if (!mountedRef.current) return
         if (
-          fsmStateRef.current === 'INTERVIEWING' ||
+          fsmStateRef.current === 'DISCUSSING' ||
           fsmStateRef.current === 'WARNING_OFF_TOPIC'
         ) {
           setMicDisconnected(true)
@@ -670,7 +723,7 @@ export function PracticeLiveSessionPage({
   }
 
   // Step 2: Request Ephemeral Token -> Connect WebSocket
-  const handleStartLiveInterview = async () => {
+  const handleStartLiveDiscussion = async () => {
     const preflight = preflightRef.current
     const controller = controllerRef.current
     if (busyActionRef.current || !preflight || !controller || !selectedCourseId) return
@@ -686,23 +739,21 @@ export function PracticeLiveSessionPage({
     turnsRef.current = []
     setTurns([])
     setStudentPartialSync('')
-    setExaminerPartialSync('')
+    setTutorPartialSync('')
     setElapsedSeconds(0)
     setIdleWarningRemainingSec(null)
     setShowStuckTurnNudge(false)
     setNudgeCooldownNotice('')
-    setScorecard(null)
+    setSummaryResult(null)
     setPendingCompletePayload(null)
     setFsmStateSync('REQUESTING_TOKEN')
 
     let issuedSession: CreateLivePracticeTokenResponse | null = null
-    let wsOpened = false
+    let connectCompleted = false
 
     try {
       issuedSession = await practiceService.createLiveSessionToken({
         courseId: selectedCourseId,
-        persona,
-        ...(difficulty ? { difficulty } : {}),
       })
       if (!mountedRef.current) {
         practiceService.sendLiveAbortKeepalive(issuedSession.sessionId, {
@@ -717,27 +768,25 @@ export function PracticeLiveSessionPage({
       tokenSessionRef.current = issuedSession
       startedAtMsRef.current = Date.now()
       lastStudentActivityMsRef.current = Date.now()
-      waitingForExaminerSinceMsRef.current = null
+      waitingForTutorSinceMsRef.current = null
       setFsmStateSync('CONNECTING_WS')
 
-      const openingPrompt =
-        issuedSession.persona === 'ent_examiner'
-          ? 'Start the oral interview now with a brief greeting and the main question.'
-          : 'Bắt đầu buổi phỏng vấn ngay bây giờ bằng lời chào ngắn và đặt câu hỏi chính.'
+      const openingPrompt = issuedSession.isEnglishCourse
+        ? 'Start our live study conversation now in 100% natural English only (never switching to any other language) with a warm, friendly peer greeting mentioning the course and ask what topic or question I would like to explore today.'
+        : 'Hãy bắt đầu buổi trò chuyện học tập ngay bây giờ hoàn toàn bằng 100% Tiếng Việt tự nhiên (tuyệt đối không chuyển sang ngoại ngữ khác), với lời chào thân thiện ngang hàng (xưng mình hoặc tôi, gọi người học là bạn — tuyệt đối không xưng thầy/cô/em), nhắc ngắn tên môn học và hỏi hôm nay bạn ấy muốn cùng tìm hiểu hay làm rõ phần nào.'
 
       await controller.connect({
         ephemeralToken: issuedSession.ephemeralToken,
         model: issuedSession.model,
         preflight,
         openingPrompt,
-        persona: issuedSession.persona,
+        isEnglishCourse: issuedSession.isEnglishCourse,
         callbacks: {
           onOpen: () => {
             if (!mountedRef.current) return
-            wsOpened = true
             startedAtMsRef.current = Date.now()
             lastStudentActivityMsRef.current = Date.now()
-            setFsmStateSync('INTERVIEWING')
+            setFsmStateSync('DISCUSSING')
           },
           onStudentPartialTranscript: (text) => {
             if (!mountedRef.current) return
@@ -746,15 +795,15 @@ export function PracticeLiveSessionPage({
               lastStudentActivityMsRef.current = Date.now()
               setIdleWarningRemainingSec(null)
               if (fsmStateRef.current === 'WARNING_OFF_TOPIC') {
-                setFsmStateSync('INTERVIEWING')
+                setFsmStateSync('DISCUSSING')
               }
             }
           },
           onExaminerPartialTranscript: (text) => {
             if (!mountedRef.current) return
-            setExaminerPartialSync(text)
+            setTutorPartialSync(text)
             if (text.trim()) {
-              waitingForExaminerSinceMsRef.current = null
+              waitingForTutorSinceMsRef.current = null
               setShowStuckTurnNudge(false)
             }
           },
@@ -767,15 +816,15 @@ export function PracticeLiveSessionPage({
             if (turn.role === 'student') {
               lastStudentActivityMsRef.current = Date.now()
               setIdleWarningRemainingSec(null)
-              waitingForExaminerSinceMsRef.current = Date.now()
+              waitingForTutorSinceMsRef.current = Date.now()
             } else {
-              waitingForExaminerSinceMsRef.current = null
+              waitingForTutorSinceMsRef.current = null
               setShowStuckTurnNudge(false)
             }
           },
           onTurnComplete: () => {
             if (!mountedRef.current) return
-            waitingForExaminerSinceMsRef.current = null
+            waitingForTutorSinceMsRef.current = null
             setShowStuckTurnNudge(false)
           },
           onInterrupted: () => {
@@ -786,7 +835,7 @@ export function PracticeLiveSessionPage({
             if (!mountedRef.current) return
             setAiSpeaking(playing)
             if (playing) {
-              waitingForExaminerSinceMsRef.current = null
+              waitingForTutorSinceMsRef.current = null
               setShowStuckTurnNudge(false)
               lastStudentActivityMsRef.current = Date.now()
               setIdleWarningRemainingSec(null)
@@ -822,14 +871,14 @@ export function PracticeLiveSessionPage({
             }
 
             if (event.eventType === 'INTERVIEW_COMPLETE') {
-              setStatusNotice('Giám khảo đã kết thúc câu hỏi cuối cùng. Đang tổng hợp bảng điểm...')
+              setStatusNotice('Trợ giảng AI đã khép lại buổi trao đổi. Đang tạo bản tổng kết buổi học...')
               void finalizeSession('completed_by_student')
             }
           },
           onGoAway: () => {
             if (!mountedRef.current) return
             setStatusNotice(
-              'Máy chủ phỏng vấn sắp đóng phiên. Hệ thống đang lưu và chấm điểm phần bạn đã trả lời...',
+              'Máy chủ thoại sắp đóng phiên. Hệ thống đang lưu hội thoại và tạo bản tổng kết cho bạn...',
             )
             const elapsed = Math.floor((Date.now() - startedAtMsRef.current) / 1000)
             const maxSec = tokenSessionRef.current?.maxDurationSeconds ?? 300
@@ -840,7 +889,7 @@ export function PracticeLiveSessionPage({
           onError: (msg) => {
             if (!mountedRef.current) return
             if (
-              fsmStateRef.current === 'INTERVIEWING' ||
+              fsmStateRef.current === 'DISCUSSING' ||
               fsmStateRef.current === 'WARNING_OFF_TOPIC'
             ) {
               setStatusNotice(msg)
@@ -850,12 +899,12 @@ export function PracticeLiveSessionPage({
             if (!mountedRef.current) return
             if (wasIntentional || finalizingRef.current || finalizedOrAbortedRef.current) return
             const state = fsmStateRef.current
-            if (state === 'INTERVIEWING' || state === 'WARNING_OFF_TOPIC') {
+            if (state === 'DISCUSSING' || state === 'WARNING_OFF_TOPIC') {
               const preserved = buildSnapshotTurns()
               turnsRef.current = preserved
               setTurns(preserved)
               setStudentPartialSync('')
-              setExaminerPartialSync('')
+              setTutorPartialSync('')
               persistCurrentDraft(preserved, offTopicStrikesRef.current)
               cleanupMediaAndSocket()
               setFsmStateSync('RECOVERABLE_DISCONNECT')
@@ -863,12 +912,13 @@ export function PracticeLiveSessionPage({
           },
         },
       })
+      connectCompleted = true
     } catch (error) {
       cleanupMediaAndSocket()
       if (!mountedRef.current) return
 
-      // Nếu đã cấp token nhưng WS lỗi trước khi vào INTERVIEWING -> gọi /abort để hoàn quota
-      if (issuedSession && !wsOpened) {
+      // Nếu đã cấp token nhưng kết nối / khởi tạo WS lỗi trước khi hoàn tất -> gọi /abort để hoàn quota
+      if (issuedSession && !connectCompleted) {
         finalizedOrAbortedRef.current = true
         void practiceService
           .abortLiveSession(issuedSession.sessionId, {
@@ -879,7 +929,7 @@ export function PracticeLiveSessionPage({
         setFsmStateSync('ERROR_FALLBACK')
         setErrorFallback({
           status: 503,
-          title: 'Không thể kết nối phòng phỏng vấn trực tiếp',
+          title: 'Không thể kết nối phòng Trợ giảng AI Live',
           detail:
             'Kết nối âm thanh thời gian thực gặp sự cố trước khi bắt đầu. Hệ thống đã gửi yêu cầu hoàn lượt trong ngày cho bạn.',
           reassureQuotaNotDeducted: true,
@@ -890,29 +940,29 @@ export function PracticeLiveSessionPage({
       const status = readErrorStatus(error)
       const fallbackDetail =
         status === 503
-          ? 'Dịch vụ Phỏng vấn trực tiếp tạm thời gián đoạn. Lượt luyện tập trong ngày của bạn KHÔNG bị trừ — bạn có thể chuyển ngay sang Luyện tập từng câu.'
+          ? 'Dịch vụ Trợ giảng AI Live tạm thời gián đoạn. Lượt trò chuyện trong ngày của bạn KHÔNG bị trừ — bạn có thể chuyển ngay sang Luyện tập từng câu.'
           : status === 429
-            ? 'Bạn đã dùng hết hạn ngạch Phỏng vấn trực tiếp hôm nay cho môn học này (làm mới lúc 00:00 GMT+7). Bạn vẫn có thể luyện tập từng câu không giới hạn.'
+            ? 'Bạn đã dùng hết hạn ngạch Trợ giảng AI Live hôm nay cho môn học này (làm mới lúc 00:00 GMT+7). Bạn vẫn có thể luyện tập từng câu không giới hạn.'
             : status === 409
-              ? 'Bạn đang có một phiên phỏng vấn trực tiếp khác chưa đóng. Vui lòng hoàn tất hoặc chờ phiên trước tự đóng rồi thử lại.'
+              ? 'Bạn đang có một phiên Trợ giảng AI Live khác chưa đóng. Vui lòng hoàn tất hoặc chờ phiên trước tự đóng rồi thử lại.'
               : status === 404
-                ? 'Môn học này hiện chưa có câu hỏi đã duyệt phù hợp để bắt đầu phỏng vấn trực tiếp.'
+                ? 'Môn học không tồn tại hoặc đã bị vô hiệu hóa.'
                 : status === 403
                   ? userMessage(
                       error,
-                      'Tính năng Phỏng vấn trực tiếp đang tạm tắt hoặc bạn chưa tham gia lớp của môn học này.',
+                      'Tính năng Trợ giảng AI Live đang tạm tắt hoặc bạn chưa tham gia lớp của môn học này.',
                     )
-                  : userMessage(error, 'Không thể khởi tạo phiên phỏng vấn trực tiếp lúc này.')
+                  : userMessage(error, 'Không thể khởi tạo phiên Trợ giảng AI Live lúc này.')
 
       setFsmStateSync('ERROR_FALLBACK')
       setErrorFallback({
         status,
         title:
           status === 429
-            ? 'Đã hết lượt phỏng vấn trực tiếp hôm nay'
+            ? 'Đã hết lượt Trợ giảng AI Live hôm nay'
             : status === 503
-              ? 'Phỏng vấn trực tiếp tạm thời gián đoạn'
-              : 'Không thể bắt đầu phiên phỏng vấn',
+              ? 'Trợ giảng AI Live tạm thời gián đoạn'
+              : 'Không thể bắt đầu buổi trò chuyện',
         detail: fallbackDetail,
         reassureQuotaNotDeducted: status === 503,
       })
@@ -923,7 +973,7 @@ export function PracticeLiveSessionPage({
 
   // Active 1s timer: countdown, wrap-up warning, idle silence guard, turn watchdog
   useEffect(() => {
-    if (fsmState !== 'INTERVIEWING' && fsmState !== 'WARNING_OFF_TOPIC') return
+    if (fsmState !== 'DISCUSSING' && fsmState !== 'WARNING_OFF_TOPIC') return
 
     const timer = window.setInterval(() => {
       const now = Date.now()
@@ -956,8 +1006,8 @@ export function PracticeLiveSessionPage({
         setIdleWarningRemainingSec(null)
       }
 
-      // Turn Watchdog (8s sau khi sinh viên nói xong mà AI chưa phản hồi)
-      const waitingSince = waitingForExaminerSinceMsRef.current
+      // Turn Watchdog (8s sau khi sinh viên nói xong mà Trợ giảng AI chưa phản hồi)
+      const waitingSince = waitingForTutorSinceMsRef.current
       if (waitingSince !== null && !aiSpeakingRef.current && now - waitingSince >= TURN_WATCHDOG_MS) {
         setShowStuckTurnNudge(true)
       }
@@ -970,7 +1020,7 @@ export function PracticeLiveSessionPage({
   useEffect(() => {
     if (
       !pushToTalkMode ||
-      (fsmState !== 'INTERVIEWING' && fsmState !== 'WARNING_OFF_TOPIC')
+      (fsmState !== 'DISCUSSING' && fsmState !== 'WARNING_OFF_TOPIC')
     ) {
       return
     }
@@ -995,7 +1045,7 @@ export function PracticeLiveSessionPage({
       event.preventDefault()
       setPushToTalkTalking(false)
       controllerRef.current?.setPushToTalkTalking(false)
-      waitingForExaminerSinceMsRef.current = Date.now()
+      waitingForTutorSinceMsRef.current = Date.now()
     }
 
     window.addEventListener('keydown', handleKeyDown)
@@ -1012,9 +1062,10 @@ export function PracticeLiveSessionPage({
       const state = fsmStateRef.current
       const active = tokenSessionRef.current
       const isLiveActive =
-        state === 'CONNECTING_WS' || state === 'INTERVIEWING' || state === 'WARNING_OFF_TOPIC'
+        state === 'CONNECTING_WS' || state === 'DISCUSSING' || state === 'WARNING_OFF_TOPIC'
       if (active && isLiveActive && !finalizedOrAbortedRef.current && !finalizingRef.current) {
         finalizedOrAbortedRef.current = true
+        clearLiveDraft(active.sessionId)
         const hasStudentSpeech =
           turnsRef.current.some((turn) => turn.role === 'student' && turn.text.trim().length > 0) ||
           studentPartialRef.current.trim().length > 0
@@ -1058,16 +1109,16 @@ export function PracticeLiveSessionPage({
     if (!pushToTalkModeRef.current) return
     setPushToTalkTalking(false)
     controllerRef.current?.setPushToTalkTalking(false)
-    waitingForExaminerSinceMsRef.current = Date.now()
+    waitingForTutorSinceMsRef.current = Date.now()
   }
 
-  const handleNudgeExaminer = () => {
-    const activePersona = tokenSessionRef.current?.persona ?? persona
-    const sent = controllerRef.current?.nudgeExaminer(activePersona) ?? false
+  const handleNudgeTutor = () => {
+    const isEnglish = tokenSessionRef.current?.isEnglishCourse ?? selectedCourseIsEnglish
+    const sent = controllerRef.current?.nudgeExaminer(isEnglish) ?? false
     if (sent) {
-      waitingForExaminerSinceMsRef.current = Date.now()
+      waitingForTutorSinceMsRef.current = Date.now()
       setShowStuckTurnNudge(false)
-      setNudgeCooldownNotice('Đã nhắc giám khảo tiếp tục câu hỏi.')
+      setNudgeCooldownNotice('Đã nhắc Trợ giảng AI tiếp tục trao đổi.')
     } else {
       setNudgeCooldownNotice('Vui lòng chờ tối thiểu 10 giây trước khi nhắc lại.')
     }
@@ -1115,7 +1166,12 @@ export function PracticeLiveSessionPage({
       setStatusNotice('Đã kết nối lại micro thành công.')
     } catch (error) {
       if (mountedRef.current) {
-        setStatusNotice(userMessage(error, 'Chưa thể kết nối lại micro. Bạn có thể bấm Chấm điểm phần đã trả lời.'))
+        setStatusNotice(
+          userMessage(
+            error,
+            'Chưa thể kết nối lại micro. Bạn có thể bấm Tạo tổng kết phần đã trao đổi.',
+          ),
+        )
       }
     } finally {
       if (mountedRef.current) setIsReconnectingMic(false)
@@ -1146,14 +1202,14 @@ export function PracticeLiveSessionPage({
       setStatusNotice(
         result.quotaRefunded
           ? `Đã hủy phiên sớm và hoàn lại lượt trong ngày (còn ${result.remainingSessionsTodayForCourse} lượt).`
-          : 'Đã hủy phiên phỏng vấn.',
+          : 'Đã hủy buổi trò chuyện.',
       )
       setTokenSession(null)
       tokenSessionRef.current = null
       setFsmStateSync('IDLE')
     } catch (error) {
       if (!mountedRef.current) return
-      setStatusNotice(userMessage(error, 'Đã đóng phiên phỏng vấn trên trình duyệt.'))
+      setStatusNotice(userMessage(error, 'Đã đóng buổi trò chuyện trên trình duyệt.'))
       setTokenSession(null)
       tokenSessionRef.current = null
       setFsmStateSync('IDLE')
@@ -1168,22 +1224,66 @@ export function PracticeLiveSessionPage({
     await submitCompletePayload(pendingCompletePayload.sessionId, pendingCompletePayload.payload)
   }
 
+  const handleAbortStuckPendingSession = async () => {
+    const pending = pendingCompletePayload
+    if (!pending || busyActionRef.current) return
+    busyActionRef.current = true
+    finalizedOrAbortedRef.current = true
+    cleanupMediaAndSocket()
+    clearLiveDraft(pending.sessionId)
+    setRecoverableDraft(null)
+    setPendingCompletePayload(null)
+    try {
+      const result = await practiceService.abortLiveSession(pending.sessionId, {
+        reason: 'complete_aborted_by_student',
+        hadAnyUserTurn: pending.payload.turns.some(
+          (turn) => turn.role === 'student' && turn.text.trim().length > 0,
+        ),
+      })
+      if (!mountedRef.current) return
+      setRuntimeConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              liveRemainingSessionsTodayForCourse: result.remainingSessionsTodayForCourse,
+            }
+          : prev,
+      )
+      setStatusNotice(
+        result.quotaRefunded
+          ? `Đã hủy phiên và hoàn lại lượt trong ngày (còn ${result.remainingSessionsTodayForCourse} lượt).`
+          : 'Đã đóng phiên trò chuyện hiện tại. Bạn có thể bắt đầu phiên mới.',
+      )
+    } catch {
+      if (!mountedRef.current) return
+      setStatusNotice('Đã dọn dẹp phiên trò chuyện hiện tại trên trình duyệt.')
+    } finally {
+      if (mountedRef.current) {
+        setTokenSession(null)
+        tokenSessionRef.current = null
+        setErrorFallback(null)
+        setFsmStateSync('IDLE')
+      }
+      busyActionRef.current = false
+    }
+  }
+
   const handleResetToIdle = () => {
     cleanupMediaAndSocket()
     setTokenSession(null)
     tokenSessionRef.current = null
-    setScorecard(null)
+    setSummaryResult(null)
     setErrorFallback(null)
     setWarningReason('')
     turnsRef.current = []
     setTurns([])
     setStudentPartialSync('')
-    setExaminerPartialSync('')
+    setTutorPartialSync('')
     setElapsedSeconds(0)
     offTopicStrikesRef.current = 0
     setOffTopicStrikes(0)
     setMicDisconnected(false)
-    setShowTranscriptInScorecard(false)
+    setShowTranscriptInSummary(false)
     setPendingCompletePayload(null)
     setFsmStateSync('IDLE')
   }
@@ -1192,562 +1292,875 @@ export function PracticeLiveSessionPage({
     ? `/practice?course=${encodeURIComponent(selectedCourseId)}`
     : '/practice'
 
-  const isLiveRunning = fsmState === 'INTERVIEWING' || fsmState === 'WARNING_OFF_TOPIC'
-  const showWrapUpBanner = isLiveRunning && remainingSeconds > 0 && remainingSeconds <= WRAP_UP_WARNING_SECONDS
+  const isLiveRunning = fsmState === 'DISCUSSING' || fsmState === 'WARNING_OFF_TOPIC'
+  const showWrapUpBanner =
+    isLiveRunning && remainingSeconds > 0 && remainingSeconds <= WRAP_UP_WARNING_SECONDS
   const isQuotaExhausted = remainingToday !== null && remainingToday <= 0
+
+  const structuredSummaryPoints = useMemo(
+    () =>
+      summaryResult && !summaryResult.isSuspicious
+        ? parseStructuredSummaryPoints(summaryResult.summaryText)
+        : [],
+    [summaryResult],
+  )
 
   return (
     <div className={ds.page}>
-      <section className={cn(ds.section, 'overflow-hidden')}>
-        <div className="bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-5 py-5 text-white">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Compact Page Header Strip (Calm Academic Depth — blends cleanly on #EFF4F9 canvas) */}
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={fallbackPracticePath}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-white px-2.5 py-1 text-xs font-semibold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB]"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              Về phòng luyện tập
+            </Link>
+            <span className={ds.infoChip}>
+              <AudioLines className="size-3" aria-hidden="true" />
+              Audio-Only · Không tính điểm
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_6px_16px_rgba(28,77,141,0.22)]">
+              <AudioLines className="size-5" aria-hidden="true" />
+            </span>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  to={fallbackPracticePath}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-white/20"
-                >
-                  <ArrowLeft className="size-3.5" aria-hidden="true" />
-                  Về phòng luyện tập
-                </Link>
-                <span className="inline-flex items-center gap-1 rounded-full border border-white/30 bg-[#BDE8F5]/20 px-2.5 py-0.5 text-xs font-semibold text-[#E7F3FB]">
-                  <Radio className="size-3" aria-hidden="true" />
-                  Phỏng vấn trực tiếp · Audio-Only
-                </span>
-              </div>
-              <h1 className="mt-2.5 text-xl font-bold tracking-tight sm:text-2xl">
-                Phòng Phỏng vấn Phản biện Thời gian thực
+              <h1 className="text-xl font-bold tracking-[-0.025em] text-[#0F2854] sm:text-2xl">
+                Trợ giảng AI Live
               </h1>
-              <p className="mt-1 text-sm text-[#d5e2f7]">
-                Đối thoại trực tiếp 2 chiều bằng giọng nói, nhận phụ đề tức thì và bảng điểm Rubric sau khi kết thúc.
+              <p className="mt-0.5 text-sm text-[#1E3A5F]">
+                Trò chuyện theo môn học bằng giọng nói tự nhiên — phân tích sâu kiến thức, nhận bản tổng kết 4 ý sau buổi học.
               </p>
             </div>
-
-            {isLiveRunning && tokenSession ? (
-              <div className="flex shrink-0 items-center gap-3 self-start rounded-2xl border border-white/20 bg-white/10 px-4 py-2.5 sm:self-center">
-                <div className="text-right">
-                  <p className="text-[11px] font-semibold tracking-wide text-[#BDE8F5] uppercase">
-                    Thời gian còn lại
-                  </p>
-                  <p
-                    className={cn(
-                      'font-mono text-2xl font-black tracking-tight tabular-nums',
-                      remainingSeconds <= WRAP_UP_WARNING_SECONDS ? 'text-[#ffd894]' : 'text-white',
-                    )}
-                    aria-live="off"
-                  >
-                    {formatTimer(remainingSeconds)}
-                  </p>
-                </div>
-                <div className="h-9 w-px bg-white/20" aria-hidden="true" />
-                <div>
-                  <p className="text-[11px] font-semibold tracking-wide text-[#BDE8F5] uppercase">
-                    Cảnh báo lạc đề
-                  </p>
-                  <p className="font-mono text-lg font-bold tabular-nums">
-                    {offTopicStrikes}/{maxOffTopicStrikes}
-                  </p>
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
 
-        <div className="space-y-4 p-5">
-          {statusNotice ? (
-            <div
-              role="status"
-              className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-4 py-3 text-sm font-medium text-[#0F2854]"
-            >
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-              <span>{statusNotice}</span>
-            </div>
-          ) : null}
-
-          {/* STATE 1: IDLE — Course, Persona, Difficulty, Quota & Start Pre-Flight */}
-          {fsmState === 'IDLE' ? (
-            <div className="space-y-5">
-              {isLoadingSetup ? (
-                <LoadingState label="Đang tải cấu hình phỏng vấn trực tiếp…" className="min-h-40" />
-              ) : setupError ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-                >
-                  <span>{setupError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void loadCourses()}
-                    className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
-                  >
-                    <RefreshCw className="size-3.5" aria-hidden="true" />
-                    Thử lại
-                  </button>
-                </div>
-              ) : courses.length === 0 ? (
-                <div
-                  role="status"
-                  className="rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-4 py-4 text-sm text-[#8a641e]"
-                >
-                  <p className="font-bold">Bạn chưa tham gia lớp học phần nào.</p>
-                  <p className="mt-1">
-                    Hãy tham gia lớp tại{' '}
-                    <Link to="/classes" className="font-bold text-[#1C4D8D] underline">
-                      Quản lý lớp học
-                    </Link>{' '}
-                    trước khi vào phòng phỏng vấn trực tiếp.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {recoverableDraft ? (
-                    <div
-                      role="status"
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#7CB0E0] bg-[#E7F3FB] px-4 py-3 text-sm text-[#0F2854]"
-                    >
-                      <span className="font-medium">
-                        Phát hiện bản nháp phỏng vấn chưa nộp ({recoverableDraft.turns.length} lượt —{' '}
-                        <strong>{recoverableDraft.courseCode}</strong>). Bạn có thể nộp chấm điểm ngay hoặc bỏ qua.
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleDiscardRecoveredDraft}
-                          className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
-                        >
-                          Bỏ bản nháp
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleSubmitRecoveredDraft()}
-                          className={cn(ds.primaryButton, 'h-8 min-h-8 px-3 text-xs')}
-                        >
-                          Nộp chấm điểm bản nháp
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {!liveEnabled ? (
-                    <div
-                      role="alert"
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-4 py-3 text-sm text-[#8a5511]"
-                    >
-                      <span className="flex items-start gap-2 font-medium">
-                        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                        Chế độ Phỏng vấn trực tiếp hiện đang được Quản trị viên tạm tắt. Bạn vẫn có thể luyện tập từng câu hoặc trọn gói.
-                      </span>
-                      <Link to={fallbackPracticePath} className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}>
-                        Về Luyện tập từng câu
-                      </Link>
-                    </div>
-                  ) : isQuotaExhausted ? (
-                    <div
-                      role="alert"
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-                    >
-                      <span className="flex items-start gap-2 font-medium">
-                        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                        Bạn đã sử dụng hết hạn ngạch Phỏng vấn trực tiếp hôm nay ({maxSessionsPerDay} lượt/ngày GMT+7) cho môn này.
-                      </span>
-                      <Link to={fallbackPracticePath} className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}>
-                        Chuyển sang Luyện tập từng câu
-                      </Link>
-                    </div>
-                  ) : null}
-
-                  <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                    <div className="space-y-4 rounded-2xl border border-[#9EB7D2] bg-[#F8FBFE] p-4">
-                      <div>
-                        <span className={fieldLabelClass()}>Môn học phỏng vấn</span>
-                        <div className="mt-1.5">
-                          <FilterDropMenu
-                            label="Chọn môn học phỏng vấn"
-                            value={selectedCourseId}
-                            onChange={(nextId) => {
-                              setSelectedCourseId(nextId)
-                              setPersonaOverride(null)
-                            }}
-                            options={courses.map((course) => ({
-                              value: course.id,
-                              label: `${course.code} · ${course.name}`,
-                            }))}
-                            wrapOptions
-                            className="w-full"
-                          />
-                        </div>
-                      </div>
-
-                      <fieldset>
-                        <legend className={fieldLabelClass()}>Vai diễn giám khảo</legend>
-                        <div className="mt-2 grid gap-2.5 sm:grid-cols-3">
-                          {PERSONA_OPTIONS.map((opt) => {
-                            const active = persona === opt.value
-                            return (
-                              <label
-                                key={opt.value}
-                                className={cn(
-                                  'cursor-pointer rounded-xl border p-3 transition focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#1C4D8D]',
-                                  active
-                                    ? 'border-[#1C4D8D] bg-[#E7F3FB] shadow-xs'
-                                    : 'border-[#CBD8E6] bg-white hover:border-[#4988C4]',
-                                )}
-                              >
-                                <input
-                                  type="radio"
-                                  name="live-persona"
-                                  value={opt.value}
-                                  checked={active}
-                                  onChange={() => {
-                                    setPersonaOverride(opt.value)
-                                  }}
-                                  className="sr-only"
-                                />
-                                <p className="text-sm font-bold text-[#0F2854]">{opt.label}</p>
-                                <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
-                                  {opt.helper}
-                                </p>
-                              </label>
-                            )
-                          })}
-                        </div>
-                      </fieldset>
-
-                      <div>
-                        <label htmlFor="live-difficulty-select" className={fieldLabelClass()}>
-                          Mức độ câu hỏi mở đầu (tùy chọn)
-                        </label>
-                        <select
-                          id="live-difficulty-select"
-                          value={difficulty}
-                          onChange={(event) =>
-                            setDifficulty(parseDifficultyParam(event.target.value))
-                          }
-                          className={cn(ds.field, 'mt-1.5 w-full sm:max-w-xs')}
-                        >
-                          {DIFFICULTY_CHOICES.map((choice) => (
-                            <option key={choice.value || 'auto'} value={choice.value}>
-                              {choice.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <aside className="flex flex-col justify-between gap-4 rounded-2xl border border-[#9EB7D2] bg-white p-4">
-                      <div className="space-y-3">
-                        <h2 className="text-sm font-bold text-[#0F2854]">Quy định phiên phỏng vấn</h2>
-                        <dl className="space-y-2 text-xs text-[#1E3A5F]">
-                          <div className="flex items-center justify-between border-b border-[#E5EEF7] pb-2">
-                            <dt>Lượt còn lại hôm nay (môn này)</dt>
-                            <dd className="font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
-                              {remainingToday !== null
-                                ? `${remainingToday}/${maxSessionsPerDay}`
-                                : `Tối đa ${maxSessionsPerDay}/ngày`}
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between border-b border-[#E5EEF7] pb-2">
-                            <dt>Thời lượng tối đa</dt>
-                            <dd className="font-mono font-bold text-[#0F2854] tabular-nums">
-                              {Math.round(configuredMaxDurationSec / 60)} phút ({formatTimer(configuredMaxDurationSec)})
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between border-b border-[#E5EEF7] pb-2">
-                            <dt>Tự đóng khi im lặng</dt>
-                            <dd className="font-mono font-bold text-[#0F2854] tabular-nums">
-                              {idleTimeoutSeconds} giây
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <dt>Cảnh báo lạc đề tối đa</dt>
-                            <dd className="font-mono font-bold text-[#0F2854] tabular-nums">
-                              {maxOffTopicStrikes} lần
-                            </dd>
-                          </div>
-                        </dl>
-                        <p className="rounded-xl bg-[#F4FBFD] p-3 text-xs leading-relaxed text-[#1E3A5F]">
-                          Âm thanh được truyền trực tiếp để đối thoại và <strong>không lưu file ghi âm</strong>. Chỉ bản ghi hội thoại và bảng điểm Rubric được lưu vào lịch sử luyện tập.
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleRunPreflight()}
-                        disabled={!liveEnabled || isQuotaExhausted || !selectedCourseId}
-                        className={cn(ds.primaryButton, 'w-full justify-center')}
-                      >
-                        <Mic2 className="size-4" aria-hidden="true" />
-                        Kiểm tra micro &amp; chuẩn bị
-                        <ArrowRight className="size-4" aria-hidden="true" />
-                      </button>
-                    </aside>
-                  </div>
-                </>
-              )}
-            </div>
-          ) : null}
-
-          {/* STATE 2: PREFLIGHT_MIC — Verify Mic RMS + Headphone Confirmation BEFORE /token */}
-          {fsmState === 'PREFLIGHT_MIC' ? (
-            <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-[#9EB7D2] bg-[#F8FBFE] p-5">
-              <div className="flex items-start gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#14765e] text-white">
-                  <Mic className="size-5" aria-hidden="true" />
-                </span>
-                <div>
-                  <h2 className="text-base font-bold text-[#0F2854]">
-                    Bước kiểm tra micro đã sẵn sàng
-                  </h2>
-                  <p className="mt-0.5 text-sm text-[#1E3A5F]">
-                    Thiết bị đang dùng: <strong className="text-[#0F2854]">{micDeviceLabel}</strong>. Lượt trong ngày chỉ được tính khi bạn bấm bắt đầu bên dưới.
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#CBD8E6] bg-white p-4">
-                <div className="flex items-center justify-between text-xs font-semibold text-[#1E3A5F]">
-                  <span>Mức tín hiệu micro thời gian thực</span>
-                  <span className="font-mono tabular-nums">{Math.round(micLevel * 100)}%</span>
-                </div>
-                <div
-                  className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#E7F3FB]"
-                  role="progressbar"
-                  aria-label="Mức tín hiệu micro"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(micLevel * 100)}
-                >
-                  <div
-                    className="h-full rounded-full bg-[#14765e] transition-[width] duration-100 motion-reduce:transition-none"
-                    style={{ width: `${Math.max(4, Math.round(micLevel * 100))}%` }}
-                  />
-                </div>
-                <p className="mt-2 text-xs text-[#1E3A5F]">
-                  Hãy thử nói vài từ để kiểm tra thanh tín hiệu chuyển động ổn định.
-                </p>
-              </div>
-
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#9EB7D2] bg-white p-3.5 text-sm text-[#0F2854]">
-                <input
-                  type="checkbox"
-                  checked={headphoneConfirmed}
-                  onChange={(event) => setHeadphoneConfirmed(event.target.checked)}
-                  className="mt-0.5 size-4 rounded border-[#7290B0] text-[#1C4D8D] focus:ring-[#4988C4]"
-                />
-                <span className="flex items-start gap-2">
-                  <Headphones className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                  <span>
-                    Tôi đã đeo tai nghe hoặc giảm âm lượng loa ngoài để tránh vọng âm (có thể chuyển sang chế độ <strong>Nhấn để nói / Space</strong> bất cứ lúc nào).
-                  </span>
-                </span>
-              </label>
-
-              <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={handleResetToIdle}
-                  className={ds.outlineButton}
-                >
-                  Hủy &amp; quay lại
-                </button>
-                <button
-                  type="button"
-                  disabled={!headphoneConfirmed}
-                  onClick={() => void handleStartLiveInterview()}
-                  className={ds.primaryButton}
-                >
-                  <Radio className="size-4" aria-hidden="true" />
-                  Bắt đầu phỏng vấn ngay
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {/* STATE 3 & 4: REQUESTING_TOKEN / CONNECTING_WS */}
-          {fsmState === 'REQUESTING_TOKEN' || fsmState === 'CONNECTING_WS' ? (
-            <div className="mx-auto max-w-xl rounded-2xl border border-[#9EB7D2] bg-[#F8FBFE] px-6 py-10 text-center">
-              <LoaderCircle
-                className="mx-auto size-9 animate-spin text-[#1C4D8D] motion-reduce:animate-none"
-                aria-hidden="true"
-              />
-              <h2 className="mt-4 text-base font-bold text-[#0F2854]">
-                {fsmState === 'REQUESTING_TOKEN'
-                  ? 'Đang khởi tạo phiên phỏng vấn và chọn câu hỏi mở đầu…'
-                  : 'Đang kết nối luồng âm thanh 2 chiều với Giám khảo AI…'}
-              </h2>
-              <p className="mt-1.5 text-sm text-[#1E3A5F]">
-                Vui lòng giữ nguyên trang này trong vài giây.
+        {isLiveRunning && tokenSession ? (
+          <div
+            className={cn(
+              'flex shrink-0 items-center gap-4 self-start rounded-2xl border border-[#9EB7D2] bg-white px-4 py-2.5 sm:self-center',
+              ds.panelShadow,
+            )}
+          >
+            <div className="text-right">
+              <p className="text-[11px] font-semibold tracking-wide text-[#475569] uppercase">
+                Thời gian còn lại
+              </p>
+              <p
+                className={cn(
+                  'font-mono text-2xl font-black tracking-tight tabular-nums',
+                  remainingSeconds <= WRAP_UP_WARNING_SECONDS ? 'text-[#b45309]' : 'text-[#0F2854]',
+                )}
+                aria-live="off"
+              >
+                {formatTimer(remainingSeconds)}
               </p>
             </div>
-          ) : null}
+            <div className="h-9 w-px bg-[#CBD8E6]" aria-hidden="true" />
+            <div>
+              <p className="text-[11px] font-semibold tracking-wide text-[#475569] uppercase">
+                Cảnh báo lạc đề
+              </p>
+              <p
+                className={cn(
+                  'font-mono text-lg font-bold tabular-nums',
+                  offTopicStrikes > 0 ? 'text-[#b8344b]' : 'text-[#1C4D8D]',
+                )}
+              >
+                {offTopicStrikes}/{maxOffTopicStrikes}
+              </p>
+            </div>
+          </div>
+        ) : fsmState === 'IDLE' && !isLoadingSetup && courses.length > 0 ? (
+          <div className="self-start sm:self-center">
+            {!liveEnabled ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e7b96b] bg-[#fff8eb] px-3 py-1.5 text-xs font-bold text-[#8a5511]">
+                <AlertTriangle className="size-3.5" aria-hidden="true" />
+                Tạm bảo trì
+              </span>
+            ) : isQuotaExhausted ? (
+              <span className={cn(ds.dangerChip, 'px-3 py-1.5')}>
+                <AlertTriangle className="size-3.5" aria-hidden="true" />
+                Hết lượt hôm nay
+              </span>
+            ) : (
+              <span className={cn(ds.successChip, 'px-3 py-1.5')}>
+                <span className="size-1.5 rounded-full bg-[#14765e]" aria-hidden="true" />
+                Sẵn sàng trò chuyện
+              </span>
+            )}
+          </div>
+        ) : null}
+      </header>
 
-          {/* STATE 5 & 6: INTERVIEWING & WARNING_OFF_TOPIC */}
-          {isLiveRunning && tokenSession ? (
-            <div className="space-y-4">
-              {fsmState === 'WARNING_OFF_TOPIC' ? (
-                <div
-                  role="alert"
-                  className="flex items-start gap-3 rounded-xl border border-[#e7b96b] bg-[#fff8eb] px-4 py-3 text-sm text-[#8a5511]"
-                >
-                  <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-                  <div>
-                    <p className="font-bold">
-                      Cảnh báo lạc đề ({offTopicStrikes}/{maxOffTopicStrikes})
-                    </p>
-                    <p className="mt-0.5">
-                      {warningReason || 'Hãy quay lại trọng tâm kiến thức của môn học. Nếu tiếp tục lạc đề, phiên phỏng vấn sẽ tự động đóng và chấm điểm.'}
-                    </p>
-                  </div>
-                </div>
-              ) : null}
+      {statusNotice ? (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-4 py-3 text-sm font-medium text-[#0F2854]"
+        >
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+          <span>{statusNotice}</span>
+        </div>
+      ) : null}
 
-              {showWrapUpBanner ? (
+      {/* STATE 1: IDLE — Two-column balanced Calm Academic Depth lobby */}
+      {fsmState === 'IDLE' ? (
+        <div className="space-y-4">
+          {isLoadingSetup ? (
+            <section className={cn(ds.section, 'p-6')}>
+              <LoadingState label="Đang tải cấu hình Trợ giảng AI Live…" className="min-h-44" />
+            </section>
+          ) : setupError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-5 py-4 text-sm text-[#a43c47]"
+            >
+              <span className="font-medium">{setupError}</span>
+              <button
+                type="button"
+                onClick={() => void loadCourses()}
+                className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                Thử lại
+              </button>
+            </div>
+          ) : courses.length === 0 ? (
+            <section className={cn(ds.section, 'p-6')}>
+              <div
+                role="status"
+                className="rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-4 py-4 text-sm text-[#8a641e]"
+              >
+                <p className="font-bold">Bạn chưa tham gia lớp học phần nào.</p>
+                <p className="mt-1">
+                  Hãy tham gia lớp tại{' '}
+                  <Link to="/classes" className="font-bold text-[#1C4D8D] underline">
+                    Quản lý lớp học
+                  </Link>{' '}
+                  trước khi trò chuyện cùng Trợ giảng AI Live.
+                </p>
+              </div>
+            </section>
+          ) : (
+            <>
+              {recoverableDraft ? (
                 <div
                   role="status"
-                  className="flex items-center gap-2.5 rounded-xl border border-[#e7b96b] bg-[#fff8eb] px-4 py-2.5 text-sm font-semibold text-[#8a5511]"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#7CB0E0] bg-[#E7F3FB] px-4 py-3 text-sm text-[#0F2854]"
                 >
-                  <Clock3 className="size-4 shrink-0" aria-hidden="true" />
-                  Sắp hết thời gian ({formatTimer(remainingSeconds)}) — hãy chốt nhanh các ý chính còn lại.
-                </div>
-              ) : null}
-
-              {idleWarningRemainingSec !== null ? (
-                <div
-                  role="alert"
-                  className="flex items-center gap-2.5 rounded-xl border border-[#e7b96b] bg-[#fff8eb] px-4 py-2.5 text-sm font-semibold text-[#8a5511]"
-                >
-                  <MicOff className="size-4 shrink-0" aria-hidden="true" />
-                  Hệ thống không ghi nhận giọng nói — phiên sẽ tự đóng sau{' '}
-                  <span className="font-mono tabular-nums">{idleWarningRemainingSec}s</span> nếu bạn tiếp tục im lặng.
-                </div>
-              ) : null}
-
-              {micDisconnected ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-                >
-                  <span className="flex items-center gap-2 font-semibold">
-                    <MicOff className="size-4 shrink-0" aria-hidden="true" />
-                    Micro hoặc tai nghe vừa bị ngắt kết nối. Bạn có thể cắm lại micro hoặc chấm điểm phần đã trả lời.
+                  <span className="font-medium">
+                    Phát hiện bản nháp trò chuyện chưa lưu ({recoverableDraft.turns.length} lượt —{' '}
+                    <strong>{recoverableDraft.courseCode}</strong>). Bạn có thể tạo bản tổng kết ngay hoặc bỏ qua.
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={isReconnectingMic}
-                      onClick={() => void handleReconnectMic()}
+                      onClick={handleDiscardRecoveredDraft}
                       className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
                     >
-                      {isReconnectingMic ? 'Đang kết nối lại…' : 'Kết nối lại micro'}
+                      Bỏ bản nháp
                     </button>
                     <button
                       type="button"
-                      onClick={() => void finalizeSession('completed_by_student')}
+                      onClick={() => void handleSubmitRecoveredDraft()}
                       className={cn(ds.primaryButton, 'h-8 min-h-8 px-3 text-xs')}
                     >
-                      Chấm điểm phần đã trả lời
+                      Tạo tổng kết từ bản nháp
                     </button>
                   </div>
                 </div>
               ) : null}
 
-              <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-                {/* Left column: Question Prompt + Voice Controls */}
-                <div className="space-y-4">
-                  <article className="rounded-2xl border border-[#9EB7D2] bg-[#F8FBFE] p-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-[#7CB0E0] bg-[#E7F3FB] px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
-                        {tokenSession.courseCode}
-                      </span>
-                      {tokenSession.cloCode ? (
-                        <span className="rounded-md border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 font-mono text-xs font-bold text-[#14765e]">
-                          {tokenSession.cloCode}
-                        </span>
-                      ) : null}
-                      <span className="rounded-md border border-[#CBD8E6] bg-white px-2 py-0.5 text-xs font-semibold text-[#1E3A5F]">
-                        {getLivePersonaLabel(tokenSession.persona)}
-                      </span>
-                    </div>
-                    <h2 className="mt-2.5 text-sm font-bold text-[#0F2854]">
-                      {tokenSession.questionTitle || 'Câu hỏi trọng tâm của phiên'}
-                    </h2>
-                    <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#1E3A5F]">
-                      {tokenSession.questionContent}
-                    </p>
-                  </article>
+              {!liveEnabled ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f3ddb0] bg-[#fff8eb] px-4 py-3 text-sm text-[#8a5511]"
+                >
+                  <span className="flex items-start gap-2 font-medium">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    Tính năng Trợ giảng AI Live hiện đang được Quản trị viên tạm tắt. Bạn vẫn có thể luyện tập từng câu hoặc trọn gói.
+                  </span>
+                  <Link to={fallbackPracticePath} className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}>
+                    Về Luyện tập từng câu
+                  </Link>
+                </div>
+              ) : isQuotaExhausted ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+                >
+                  <span className="flex items-start gap-2 font-medium">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    Bạn đã sử dụng hết hạn ngạch Trợ giảng AI Live hôm nay ({maxSessionsPerDay} lượt/ngày GMT+7) cho môn này.
+                  </span>
+                  <Link to={fallbackPracticePath} className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}>
+                    Chuyển sang Luyện tập từng câu
+                  </Link>
+                </div>
+              ) : null}
 
-                  {/* Voice & Push-to-Talk Control Card */}
-                  <section className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={cn(
-                            'flex size-10 items-center justify-center rounded-xl transition-colors',
-                            aiSpeaking
-                              ? 'bg-[#1C4D8D] text-white'
-                              : pushToTalkMode && !pushToTalkTalking
-                                ? 'bg-[#EFF4F9] text-[#475569]'
-                                : 'bg-[#14765e] text-white',
-                          )}
-                        >
-                          {aiSpeaking ? (
-                            <Volume2 className="size-5" aria-hidden="true" />
-                          ) : pushToTalkMode && !pushToTalkTalking ? (
-                            <MicOff className="size-5" aria-hidden="true" />
-                          ) : (
-                            <Mic className="size-5" aria-hidden="true" />
-                          )}
-                        </span>
-                        <div>
-                          <p className="text-sm font-bold text-[#0F2854]">
-                            {aiSpeaking
-                              ? 'Giám khảo AI đang nói'
-                              : pushToTalkMode
-                                ? pushToTalkTalking
-                                  ? 'Đang thu giọng của bạn…'
-                                  : 'Đang tạm tắt micro (Push-to-Talk)'
-                                : 'Đang lắng nghe tự do (VAD)'}
-                          </p>
-                          <p className="text-xs text-[#1E3A5F]">
-                            {aiSpeaking
-                              ? 'Bạn có thể ngắt lời tự nhiên bất kỳ lúc nào.'
-                              : pushToTalkMode
-                                ? 'Giữ nút bên dưới hoặc giữ phím Space khi nói.'
-                                : 'Nói tự nhiên hoặc chuyển sang Nhấn để nói nếu xung quanh ồn.'}
-                          </p>
-                        </div>
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                {/* Left Section: Subject Picker & Course Overview */}
+                <section className={ds.section}>
+                  <div className={ds.sectionHeader}>
+                    <div className={ds.sectionTitleRow}>
+                      <span className={ds.sectionIconWrap}>
+                        <BookOpen className={ds.sectionIcon} aria-hidden="true" />
+                      </span>
+                      <div className={ds.sectionHeading}>
+                        <h2 className="text-base font-bold tracking-[-0.015em] text-[#0F2854] sm:text-lg">
+                          Chọn môn học muốn trò chuyện
+                        </h2>
+                        <p className="text-xs text-[#1E3A5F]">
+                          Nội dung trao đổi bám sát chuẩn đầu ra và kiến thức thực hành của môn đã chọn.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={cn(ds.sectionBody, 'space-y-4')}>
+                    <div>
+                      <span className={fieldLabelClass()}>Môn học muốn trò chuyện</span>
+                      <div className="mt-1.5">
+                        <FilterDropMenu
+                          label="Chọn môn học muốn trò chuyện"
+                          value={selectedCourseId}
+                          onChange={(nextId) => {
+                            setSelectedCourseId(nextId)
+                          }}
+                          options={courses.map((course) => ({
+                            value: course.id,
+                            label: `${course.code} · ${course.name}`,
+                          }))}
+                          wrapOptions
+                          className="w-full"
+                        />
                       </div>
                     </div>
 
-                    {/* Clean CSS audio meter (0 Three.js) */}
-                    <div className="h-2 overflow-hidden rounded-full bg-[#E7F3FB]">
-                      <div
-                        className={cn(
-                          'h-full rounded-full transition-[width] duration-100 motion-reduce:transition-none',
-                          aiSpeaking ? 'bg-[#1C4D8D]' : 'bg-[#14765e]',
-                        )}
-                        style={{
-                          width: `${
-                            aiSpeaking
-                              ? 65
-                              : pushToTalkMode && !pushToTalkTalking
-                                ? 0
-                                : Math.max(4, Math.round(micLevel * 100))
-                          }%`,
-                        }}
-                      />
+                    {selectedCourse ? (
+                      <div className={ds.softCard}>
+                        <div className={ds.softCardAccentWrap} aria-hidden="true">
+                          <div className={ds.softCardAccentGlow} />
+                          <div className={ds.softCardAccentLine} />
+                        </div>
+                        <div className="relative p-4">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs font-bold',
+                                liveCourseCodeTone(selectedCourse.code),
+                              )}
+                            >
+                              <BookOpen className="size-3.5" aria-hidden="true" />
+                              {selectedCourse.code}
+                            </span>
+                            <span className="rounded-md border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 text-xs font-semibold text-[#14765e]">
+                              {selectedCourseIsEnglish
+                                ? 'Gia sư Speaking · 100% Tiếng Anh'
+                                : 'Trợ giảng chuyên ngành · Tiếng Việt tự nhiên'}
+                            </span>
+                            <span className="rounded-md border border-[#CBD8E6] bg-white px-2 py-0.5 text-xs font-semibold text-[#1E3A5F]">
+                              Không tính điểm số
+                            </span>
+                          </div>
+
+                          <h3 className="mt-3 text-base font-bold leading-snug text-[#0F2854]">
+                            {selectedCourse.name}
+                          </h3>
+
+                          <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
+                            <div className="rounded-xl border border-[#CBD8E6] bg-white p-3">
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2854]">
+                                <MessageSquareText className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                                Hỏi đáp tự do
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
+                                Hỏi mọi khái niệm, bài học hoặc tình huống thuộc môn{' '}
+                                <strong>{selectedCourse.code}</strong>.
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-[#CBD8E6] bg-white p-3">
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2854]">
+                                <AudioLines className="size-3.5 shrink-0 text-[#14765e]" aria-hidden="true" />
+                                Phân tích sâu
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
+                                Giải thích cặn kẽ, chỉ chỗ dễ nhầm và trò chuyện thoải mái như bạn học.
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-[#CBD8E6] bg-white p-3">
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2854]">
+                                <CheckCircle2 className="size-3.5 shrink-0 text-[#0e7490]" aria-hidden="true" />
+                                Tổng kết 4 ý
+                              </div>
+                              <p className="mt-1 text-xs leading-relaxed text-[#1E3A5F]">
+                                Lưu tóm tắt ôn tập sau phiên, không ảnh hưởng Điểm TB luyện tập.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+
+                {/* Right Section: KPI Metrics & Launch CTA */}
+                <aside className={cn(ds.section, 'flex flex-col')}>
+                  <div className={ds.sectionHeader}>
+                    <div className={ds.sectionTitleRow}>
+                      <span className={ds.sectionIconWrap}>
+                        <ShieldCheck className={ds.sectionIcon} aria-hidden="true" />
+                      </span>
+                      <div className={ds.sectionHeading}>
+                        <h2 className="text-base font-bold tracking-[-0.015em] text-[#0F2854] sm:text-lg">
+                          Quy định buổi trò chuyện
+                        </h2>
+                        <p className="text-xs text-[#1E3A5F]">
+                          Kiểm tra micro trước — lượt chỉ trừ khi bắt đầu kết nối.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={cn(ds.sectionBody, 'flex flex-1 flex-col justify-between gap-4')}>
+                    <div className="space-y-3.5">
+                      <dl className="grid grid-cols-2 gap-3">
+                        <div className="rounded-xl border border-[#7CB0E0] bg-[#F4FBFD] p-3.5">
+                          <dt className="text-[11px] font-semibold leading-snug text-[#1E3A5F]">
+                            Lượt còn lại hôm nay (môn này)
+                          </dt>
+                          <dd className="mt-1.5 font-mono text-2xl font-black tracking-tight text-[#1C4D8D] tabular-nums">
+                            {remainingToday !== null
+                              ? `${remainingToday}/${maxSessionsPerDay}`
+                              : `Tối đa ${maxSessionsPerDay}/ngày`}
+                          </dd>
+                        </div>
+
+                        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] p-3.5">
+                          <dt className="text-[11px] font-semibold leading-snug text-[#1E3A5F]">
+                            Thời lượng tối đa
+                          </dt>
+                          <dd className="mt-1.5 font-mono text-lg font-bold text-[#0F2854] tabular-nums">
+                            {Math.round(configuredMaxDurationSec / 60)} phút
+                          </dd>
+                          <p className="font-mono text-[11px] text-[#475569] tabular-nums">
+                            ({formatTimer(configuredMaxDurationSec)})
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] p-3.5">
+                          <dt className="text-[11px] font-semibold leading-snug text-[#1E3A5F]">
+                            Tự đóng khi im lặng
+                          </dt>
+                          <dd className="mt-1.5 font-mono text-lg font-bold text-[#0F2854] tabular-nums">
+                            {idleTimeoutSeconds} giây
+                          </dd>
+                        </div>
+
+                        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] p-3.5">
+                          <dt className="text-[11px] font-semibold leading-snug text-[#1E3A5F]">
+                            Cảnh báo lạc đề tối đa
+                          </dt>
+                          <dd className="mt-1.5 font-mono text-lg font-bold text-[#0F2854] tabular-nums">
+                            {maxOffTopicStrikes} lần
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E3A5F]">
+                        Âm thanh chỉ dùng để đối thoại trực tiếp và <strong>không lưu file ghi âm</strong>. Sau buổi học chỉ lưu bản ghi chữ và bản tổng kết vào lịch sử.
+                      </p>
                     </div>
 
-                    {/* VAD vs Push-to-Talk Toggle */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5EEF7] pt-3">
-                      <span className="text-xs font-semibold text-[#1E3A5F]">Chế độ micro</span>
-                      <div className="inline-flex rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleRunPreflight()}
+                      disabled={!liveEnabled || isQuotaExhausted || !selectedCourseId}
+                      className={cn(ds.primaryButton, 'h-11 w-full justify-center')}
+                    >
+                      <Mic2 className="size-4" aria-hidden="true" />
+                      Kiểm tra micro &amp; vào trò chuyện
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </aside>
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {/* STATE 2: PREFLIGHT_MIC — Focused Acoustic Check Card */}
+      {fsmState === 'PREFLIGHT_MIC' ? (
+        <section className={cn(ds.section, 'mx-auto max-w-xl')}>
+          <div className={ds.sectionHeader}>
+            <div className="flex items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#14765e] text-white shadow-[0_6px_14px_rgba(20,118,94,0.24)]">
+                <Mic className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-[#0F2854] sm:text-lg">
+                  Bước kiểm tra micro đã sẵn sàng
+                </h2>
+                <p className="mt-0.5 text-xs text-[#1E3A5F] sm:text-sm">
+                  Thiết bị đang dùng: <strong className="text-[#0F2854]">{micDeviceLabel}</strong>. Lượt trong ngày chỉ được tính khi bạn bấm bắt đầu bên dưới.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className={cn(ds.sectionBody, 'space-y-4')}>
+            <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#1E3A5F]">
+                <span>Mức tín hiệu micro thời gian thực</span>
+                <span className="font-mono text-sm font-bold text-[#14765e] tabular-nums">
+                  {Math.round(micLevel * 100)}%
+                </span>
+              </div>
+
+              {/* 16-bar acoustic level visualizer */}
+              <div className="mt-3 flex h-12 items-end justify-between gap-1.5 px-1" aria-hidden="true">
+                {PREFLIGHT_EQ_WEIGHTS.map((weight, idx) => {
+                  const pct = Math.min(100, Math.round(micLevel * 100 * weight * 1.45))
+                  const isActive = pct >= 12
+                  return (
+                    <span
+                      key={idx}
+                      className={cn(
+                        'flex-1 rounded-full transition-[height,background-color] duration-100 motion-reduce:transition-none',
+                        isActive ? 'bg-[#14765e]' : 'bg-[#CBD8E6]',
+                      )}
+                      style={{ height: `${Math.max(14, pct)}%` }}
+                    />
+                  )
+                })}
+              </div>
+
+              <div
+                className="mt-3 h-2 overflow-hidden rounded-full bg-[#E7F3FB]"
+                role="progressbar"
+                aria-label="Mức tín hiệu micro"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(micLevel * 100)}
+              >
+                <div
+                  className="h-full rounded-full bg-[#14765e] transition-[width] duration-100 motion-reduce:transition-none"
+                  style={{ width: `${Math.max(4, Math.round(micLevel * 100))}%` }}
+                />
+              </div>
+
+              <p className="mt-2.5 text-xs text-[#1E3A5F]">
+                Hãy thử nói vài từ để kiểm tra dải tín hiệu chuyển động ổn định.
+              </p>
+            </div>
+
+            <label
+              className={cn(
+                'flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-sm text-[#0F2854] transition',
+                headphoneConfirmed
+                  ? 'border-[#1C4D8D] bg-[#F4FBFD]'
+                  : 'border-[#9EB7D2] bg-white hover:border-[#4988C4]',
+              )}
+            >
+              <input
+                type="checkbox"
+                checked={headphoneConfirmed}
+                onChange={(event) => setHeadphoneConfirmed(event.target.checked)}
+                className="mt-0.5 size-4 rounded border-[#7290B0] text-[#1C4D8D] focus:ring-[#4988C4]"
+              />
+              <span className="flex items-start gap-2">
+                <Headphones className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                <span>
+                  Tôi đã đeo tai nghe hoặc giảm âm lượng loa ngoài để tránh vọng âm (có thể chuyển sang chế độ{' '}
+                  <strong>Nhấn để nói / Space</strong> bất cứ lúc nào).
+                </span>
+              </span>
+            </label>
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleResetToIdle}
+                className={ds.outlineButton}
+              >
+                Hủy &amp; quay lại
+              </button>
+              <button
+                type="button"
+                disabled={!headphoneConfirmed}
+                onClick={() => void handleStartLiveDiscussion()}
+                className={ds.primaryButton}
+              >
+                <Radio className="size-4" aria-hidden="true" />
+                Bắt đầu trò chuyện ngay
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* STATE 3 & 4: REQUESTING_TOKEN / CONNECTING_WS */}
+      {fsmState === 'REQUESTING_TOKEN' || fsmState === 'CONNECTING_WS' ? (
+        <section className={cn(ds.section, 'mx-auto max-w-xl px-6 py-12 text-center')}>
+          <span className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD]">
+            <LoaderCircle
+              className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          </span>
+          <h2 className="mt-4 text-base font-bold text-[#0F2854]">
+            {fsmState === 'REQUESTING_TOKEN'
+              ? 'Đang khởi tạo phòng trò chuyện với Trợ giảng AI…'
+              : 'Đang kết nối luồng âm thanh 2 chiều với Trợ giảng AI…'}
+          </h2>
+          <p className="mt-1.5 text-sm text-[#1E3A5F]">
+            Vui lòng giữ nguyên trang này trong vài giây.
+          </p>
+        </section>
+      ) : null}
+
+      {/* STATE 5 & 6: DISCUSSING & WARNING_OFF_TOPIC — Focused Centered Voice Studio */}
+      {isLiveRunning && tokenSession ? (
+        <div className="mx-auto max-w-4xl space-y-4">
+          {fsmState === 'WARNING_OFF_TOPIC' ? (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-2xl border border-[#e7b96b] bg-[#fff8eb] px-4 py-3 text-sm text-[#8a5511]"
+            >
+              <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+              <div>
+                <p className="font-bold">
+                  Cảnh báo lạc đề ({offTopicStrikes}/{maxOffTopicStrikes})
+                </p>
+                <p className="mt-0.5">
+                  {warningReason ||
+                    'Hãy quay lại nội dung kiến thức của môn học. Nếu tiếp tục lạc đề, buổi trò chuyện sẽ tự động kết thúc.'}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {showWrapUpBanner ? (
+            <div
+              role="status"
+              className="flex items-center gap-2.5 rounded-2xl border border-[#e7b96b] bg-[#fff8eb] px-4 py-2.5 text-sm font-semibold text-[#8a5511]"
+            >
+              <Clock3 className="size-4 shrink-0" aria-hidden="true" />
+              Sắp hết thời lượng ({formatTimer(remainingSeconds)}) — hãy chốt nhanh câu hỏi hoặc ý cuối cùng.
+            </div>
+          ) : null}
+
+          {idleWarningRemainingSec !== null ? (
+            <div
+              role="alert"
+              className="flex items-center gap-2.5 rounded-2xl border border-[#e7b96b] bg-[#fff8eb] px-4 py-2.5 text-sm font-semibold text-[#8a5511]"
+            >
+              <MicOff className="size-4 shrink-0" aria-hidden="true" />
+              Hệ thống không ghi nhận giọng nói — phiên sẽ tự đóng sau{' '}
+              <span className="font-mono tabular-nums">{idleWarningRemainingSec}s</span> nếu bạn tiếp tục im lặng.
+            </div>
+          ) : null}
+
+          {micDisconnected ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+            >
+              <span className="flex items-center gap-2 font-semibold">
+                <MicOff className="size-4 shrink-0" aria-hidden="true" />
+                Micro hoặc tai nghe vừa bị ngắt kết nối. Bạn có thể cắm lại micro hoặc tạo bản tổng kết cho phần đã trao đổi.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isReconnectingMic}
+                  onClick={() => void handleReconnectMic()}
+                  className={cn(ds.outlineButton, 'h-8 min-h-8 px-3 text-xs')}
+                >
+                  {isReconnectingMic ? 'Đang kết nối lại…' : 'Kết nối lại micro'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void finalizeSession('completed_by_student')}
+                  className={cn(ds.primaryButton, 'h-8 min-h-8 px-3 text-xs')}
+                >
+                  Tạo tổng kết phần đã trao đổi
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {(() => {
+            const isStudentSpeaking = pushToTalkMode
+              ? pushToTalkTalking
+              : !aiSpeaking && micLevel > 0.06
+            const voiceBridgeDelays = [0, 0.09, 0.18, 0.27, 0.36, 0.27, 0.18, 0.09, 0]
+            const voiceBridgeHeights = [14, 24, 36, 46, 54, 46, 36, 24, 14]
+            const studentHaloScale =
+              pushToTalkMode && !pushToTalkTalking ? 1 : Math.min(1.26, 1 + micLevel * 0.34)
+
+            return (
+              <section
+                data-testid="live-voice-stage"
+                aria-label="Không gian trò chuyện giọng nói trực tiếp"
+                className={cn(ds.section, 'flex flex-col')}
+              >
+                {/* Studio Header Strip: Subject Scope + Live Connection Status */}
+                <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between')}>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
+                      Phạm vi môn học đang trò chuyện
+                    </p>
+                    <h2 className="mt-1 text-base font-bold text-[#0F2854] sm:text-lg">
+                      {tokenSession.courseCode} — {tokenSession.courseName || selectedCourse?.name || tokenSession.courseCode}
+                    </h2>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <span
+                        className={cn(
+                          'rounded-md px-2 py-0.5 font-mono text-xs font-bold',
+                          liveCourseCodeTone(tokenSession.courseCode),
+                        )}
+                      >
+                        {tokenSession.courseCode}
+                      </span>
+                      <span className="rounded-md border border-[#b7e4cf] bg-[#e8f8f3] px-2 py-0.5 text-xs font-semibold text-[#14765e]">
+                        {tokenSession.isEnglishCourse ? 'English Speaking Tutor' : 'Trợ giảng AI'}
+                      </span>
+                      {tokenSession.activeClosCount > 0 ? (
+                        <span className="rounded-md border border-[#CBD8E6] bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#1E3A5F]">
+                          {tokenSession.activeClosCount} CLO tham chiếu
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:flex-col sm:items-end sm:self-center">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F2854]">
+                      <AudioLines className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
+                      Trò chuyện trực tiếp bằng giọng nói
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-0.5 text-[11px] font-bold text-[#14765e]">
+                        <span className="size-1.5 rounded-full bg-[#14765e]" aria-hidden="true" />
+                        Đang kết nối
+                      </span>
+                      <span className="rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-[#1E3A5F] tabular-nums">
+                        {turns.length} lượt đã ghi nhận
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Spacious Centered Animated Voice Stage (0 live text subtitles) */}
+                <div className="flex min-h-[340px] flex-1 flex-col items-center justify-center bg-[radial-gradient(ellipse_at_50%_38%,#EBF6FC_0%,#F8FBFE_48%,#FFFFFF_82%)] px-6 py-10 sm:min-h-[380px]">
+                  <div className="flex w-full max-w-xl items-center justify-between gap-4 sm:gap-8">
+                    {/* AI Tutor Presence Orb */}
+                    <div className="flex flex-col items-center gap-3">
+                      <div className="relative flex size-28 items-center justify-center sm:size-32">
+                        {aiSpeaking ? (
+                          <>
+                            <span
+                              className="live-orb-ripple pointer-events-none absolute inset-0 rounded-full border-2 border-[#4988C4]/65"
+                              aria-hidden="true"
+                            />
+                            <span
+                              className="live-orb-ripple pointer-events-none absolute inset-0 rounded-full border-2 border-[#1C4D8D]/45"
+                              style={{ animationDelay: '0.85s' }}
+                              aria-hidden="true"
+                            />
+                          </>
+                        ) : null}
+                        <div
+                          className={cn(
+                            'relative flex size-22 items-center justify-center rounded-full shadow-[0_14px_32px_rgba(15,40,84,0.22)] transition-transform duration-300 motion-reduce:transition-none sm:size-24',
+                            aiSpeaking
+                              ? 'scale-105 bg-[radial-gradient(circle_at_30%_25%,#4988C4_0%,#1C4D8D_58%,#0F2854_100%)]'
+                              : 'live-orb-breathe bg-[radial-gradient(circle_at_30%_25%,#3B73B5_0%,#163E74_65%,#0F2854_100%)] opacity-90',
+                          )}
+                        >
+                          <div className="flex items-end gap-1" aria-hidden="true">
+                            {[14, 24, 34, 24, 14].map((barH, idx) => (
+                              <span
+                                key={idx}
+                                className={cn(
+                                  'w-1 rounded-full bg-white/95 transition-all duration-200',
+                                  aiSpeaking && 'live-bar-wave',
+                                )}
+                                style={{
+                                  height: `${aiSpeaking ? barH : Math.max(8, Math.round(barH * 0.44))}px`,
+                                  animationDelay: `${idx * 0.11}s`,
+                                }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-center">
+                        <p className="text-sm font-bold text-[#0F2854]">Trợ giảng AI</p>
+                        <span
+                          className={cn(
+                            'mt-1 inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                            aiSpeaking
+                              ? 'border-[#7CB0E0] bg-[#E7F3FB] text-[#1C4D8D]'
+                              : 'border-[#CBD8E6] bg-[#EFF4F9] text-[#475569]',
+                          )}
+                        >
+                          {aiSpeaking ? 'Đang chia sẻ' : 'Đang lắng nghe'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Center 9-Bar Directional Soundwave Bridge */}
+                    <div
+                      className="flex flex-1 items-center justify-center gap-1.5 sm:gap-2"
+                      aria-hidden="true"
+                    >
+                      {voiceBridgeHeights.map((height, idx) => {
+                        const reverseIdx = voiceBridgeHeights.length - 1 - idx
+                        const delay = aiSpeaking
+                          ? voiceBridgeDelays[idx]
+                          : isStudentSpeaking
+                            ? voiceBridgeDelays[reverseIdx]
+                            : idx * 0.12
+                        const barHeight = aiSpeaking
+                          ? height
+                          : isStudentSpeaking
+                            ? Math.max(14, Math.round(height * Math.min(1, 0.52 + micLevel * 0.95)))
+                            : 10
+                        return (
+                          <span
+                            key={idx}
+                            className={cn(
+                              'w-1.5 rounded-full transition-all duration-200 motion-reduce:transition-none',
+                              aiSpeaking
+                                ? 'live-bar-wave bg-[#1C4D8D]'
+                                : isStudentSpeaking
+                                  ? 'live-bar-wave bg-[#14765e]'
+                                  : 'bg-[#CBD8E6]',
+                            )}
+                            style={{
+                              height: `${barHeight}px`,
+                              animationDelay: `${delay}s`,
+                            }}
+                          />
+                        )
+                      })}
+                    </div>
+
+                    {/* Student Voice Presence Orb */}
+                    <div className="flex flex-col items-center gap-3">
+                      <div className="relative flex size-28 items-center justify-center sm:size-32">
+                        <span
+                          className={cn(
+                            'pointer-events-none absolute inset-1.5 rounded-full transition-transform duration-150 motion-reduce:transition-none',
+                            isStudentSpeaking
+                              ? 'bg-[#14765e]/20'
+                              : pushToTalkMode && !pushToTalkTalking
+                                ? 'bg-[#94a3b8]/10'
+                                : 'bg-[#14765e]/10',
+                          )}
+                          style={{ transform: `scale(${studentHaloScale})` }}
+                          aria-hidden="true"
+                        />
+                        {isStudentSpeaking ? (
+                          <span
+                            className="live-orb-ripple pointer-events-none absolute inset-0 rounded-full border-2 border-[#14765e]/55"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <div
+                          className={cn(
+                            'relative flex size-22 items-center justify-center rounded-full shadow-[0_14px_32px_rgba(15,40,84,0.16)] transition-all duration-200 motion-reduce:transition-none sm:size-24',
+                            pushToTalkMode && !pushToTalkTalking
+                              ? 'bg-[radial-gradient(circle_at_30%_25%,#94a3b8_0%,#64748b_100%)] text-white'
+                              : isStudentSpeaking
+                                ? 'scale-105 bg-[radial-gradient(circle_at_30%_25%,#2ca58d_0%,#14765e_62%,#0d5342_100%)] text-white'
+                                : 'bg-[radial-gradient(circle_at_30%_25%,#24927a_0%,#14765e_70%,#0f5f4c_100%)] text-white opacity-92',
+                          )}
+                        >
+                          {pushToTalkMode && !pushToTalkTalking ? (
+                            <MicOff className="size-8" aria-hidden="true" />
+                          ) : (
+                            <Mic className="size-8" aria-hidden="true" />
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-center">
+                        <p className="text-sm font-bold text-[#0F2854]">Bạn</p>
+                        <span
+                          className={cn(
+                            'mt-1 inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                            pushToTalkMode && !pushToTalkTalking
+                              ? 'border-[#CBD8E6] bg-[#EFF4F9] text-[#475569]'
+                              : isStudentSpeaking
+                                ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                                : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1E3A5F]',
+                          )}
+                        >
+                          {pushToTalkMode && !pushToTalkTalking
+                            ? 'Tạm tắt mic'
+                            : isStudentSpeaking
+                              ? 'Đang nói'
+                              : 'Sẵn sàng'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Single Live Caption */}
+                  <div className="mt-8 max-w-md text-center" aria-live="polite">
+                    <p className="text-sm font-bold text-[#0F2854]">
+                      {aiSpeaking
+                        ? 'Trợ giảng AI đang phân tích và chia sẻ…'
+                        : isStudentSpeaking
+                          ? 'Mình đang nghe bạn nói…'
+                          : pushToTalkMode
+                            ? 'Giữ nút micro bên dưới hoặc giữ phím Space khi muốn nói'
+                            : turns.length === 0
+                              ? 'Đã kết nối giọng nói — Trợ giảng AI sắp mở lời…'
+                              : 'Đến lượt bạn — cứ hỏi hoặc trao đổi tự nhiên bất kỳ ý nào trong môn học'}
+                    </p>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+                      {aiSpeaking
+                        ? 'Bạn có thể nói chen bất cứ lúc nào để hỏi thêm hoặc chuyển ý.'
+                        : 'Hội thoại được ghi nhận ẩn để tạo bản tổng kết 4 ý sau khi bạn kết thúc phiên.'}
+                    </p>
+                  </div>
+
+                  {showStuckTurnNudge ? (
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-2 text-xs text-[#1E3A5F]">
+                      <span>Trợ giảng chưa phản hồi sau lượt của bạn?</span>
+                      <button
+                        type="button"
+                        onClick={handleNudgeTutor}
+                        className={cn(ds.outlineButton, 'h-7 min-h-7 px-2.5 text-xs')}
+                      >
+                        Nhắc trợ giảng tiếp tục
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {nudgeCooldownNotice ? (
+                    <p className="mt-2 text-xs text-[#475569]">{nudgeCooldownNotice}</p>
+                  ) : null}
+                </div>
+
+                {/* Unified Bottom Control Dock */}
+                <div className="border-t border-[#CBD8E6] bg-[#F4FBFD] px-5 py-3.5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="inline-flex rounded-xl border border-[#9EB7D2] bg-white p-0.5">
                         <button
                           type="button"
                           onClick={() => handleTogglePushToTalk(false)}
                           aria-pressed={!pushToTalkMode}
                           className={cn(
-                            'rounded-lg px-2.5 py-1 text-xs font-bold transition',
+                            'rounded-lg px-2.5 py-1.5 text-xs font-bold transition',
                             !pushToTalkMode
                               ? 'bg-[#1C4D8D] text-white'
                               : 'text-[#1E3A5F] hover:text-[#0F2854]',
@@ -1760,7 +2173,7 @@ export function PracticeLiveSessionPage({
                           onClick={() => handleTogglePushToTalk(true)}
                           aria-pressed={pushToTalkMode}
                           className={cn(
-                            'rounded-lg px-2.5 py-1 text-xs font-bold transition',
+                            'rounded-lg px-2.5 py-1.5 text-xs font-bold transition',
                             pushToTalkMode
                               ? 'bg-[#1C4D8D] text-white'
                               : 'text-[#1E3A5F] hover:text-[#0F2854]',
@@ -1769,419 +2182,382 @@ export function PracticeLiveSessionPage({
                           Nhấn để nói (Space)
                         </button>
                       </div>
-                    </div>
 
-                    {pushToTalkMode ? (
-                      <button
-                        type="button"
-                        onPointerDown={handlePttPointerStart}
-                        onPointerUp={handlePttPointerEnd}
-                        onPointerLeave={handlePttPointerEnd}
-                        onPointerCancel={handlePttPointerEnd}
-                        className={cn(
-                          'flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition select-none',
-                          pushToTalkTalking
-                            ? 'border-[#14765e] bg-[#14765e] text-white'
-                            : 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854] hover:bg-[#d8ecfa]',
-                        )}
-                      >
-                        <Mic className="size-4" aria-hidden="true" />
-                        {pushToTalkTalking
-                          ? 'Đang nói… (Nhả nút hoặc thả Space khi nói xong)'
-                          : 'Giữ để nói (hoặc giữ phím Space)'}
-                      </button>
-                    ) : null}
-
-                    {showStuckTurnNudge ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] px-3 py-2 text-xs text-[#1E3A5F]">
-                        <span>Giám khảo chưa phản hồi sau lượt của bạn?</span>
+                      {pushToTalkMode ? (
                         <button
                           type="button"
-                          onClick={handleNudgeExaminer}
-                          className={cn(ds.outlineButton, 'h-7 min-h-7 px-2.5 text-xs')}
+                          onPointerDown={handlePttPointerStart}
+                          onPointerUp={handlePttPointerEnd}
+                          onPointerLeave={handlePttPointerEnd}
+                          onPointerCancel={handlePttPointerEnd}
+                          className={cn(
+                            'inline-flex h-9 items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-bold transition select-none',
+                            pushToTalkTalking
+                              ? 'border-[#14765e] bg-[#14765e] text-white'
+                              : 'border-[#1C4D8D] bg-white text-[#0F2854] hover:bg-[#E7F3FB]',
+                          )}
                         >
-                          Nhắc giám khảo tiếp tục
+                          <Mic className="size-3.5" aria-hidden="true" />
+                          {pushToTalkTalking
+                            ? 'Đang nói… (Nhả nút hoặc thả Space)'
+                            : 'Giữ để nói (hoặc giữ phím Space)'}
                         </button>
-                      </div>
-                    ) : null}
-
-                    {nudgeCooldownNotice ? (
-                      <p className="text-xs text-[#1E3A5F]">{nudgeCooldownNotice}</p>
-                    ) : null}
-                  </section>
-                </div>
-
-                {/* Right column: Live 2-way Subtitles */}
-                <section className="flex min-h-[340px] flex-col rounded-2xl border border-[#9EB7D2] bg-white">
-                  <div className="flex items-center justify-between border-b border-[#CBD8E6] px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-                      <h2 className="text-sm font-bold text-[#0F2854]">Phụ đề hội thoại trực tiếp</h2>
+                      ) : null}
                     </div>
-                    <span className="font-mono text-xs font-semibold text-[#1E3A5F] tabular-nums">
-                      {turns.length} lượt
-                    </span>
-                  </div>
 
-                  <div
-                    className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[420px]"
-                    aria-live="polite"
-                  >
-                    {turns.length === 0 && !studentPartial && !examinerPartial ? (
-                      <p className="py-12 text-center text-sm text-[#475569]">
-                        Đang chờ giám khảo mở lời giới thiệu câu hỏi…
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {canEarlyAbort ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleEarlyAbort()}
+                          className={cn(ds.outlineButton, 'h-9 min-h-9 px-3 text-xs')}
+                        >
+                          Hủy sớm (hoàn lượt)
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => void finalizeSession('completed_by_student')}
+                        className={cn(ds.primaryButton, 'h-9 min-h-9 px-4 text-xs')}
+                      >
+                        <ShieldCheck className="size-4" aria-hidden="true" />
+                        Kết thúc &amp; Tổng kết buổi học
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )
+          })()}
+        </div>
+      ) : null}
+
+      {/* STATE 7: RECOVERABLE_DISCONNECT — Preserve turns[] & allow summary */}
+      {fsmState === 'RECOVERABLE_DISCONNECT' ? (
+        <section className={cn(ds.section, 'mx-auto max-w-2xl border-[#e7b96b]')}>
+          <div className="border-b border-[#f0cf95] bg-[#fff8eb] px-5 py-4">
+            <div className="flex items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#9a530d] text-white">
+                <WifiOff className="size-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-base font-bold text-[#0F2854]">
+                  Mất kết nối trong quá trình trò chuyện
+                </h2>
+                <p className="mt-1 text-sm text-[#1E3A5F]">
+                  Kết nối âm thanh đã bị gián đoạn, nhưng toàn bộ{' '}
+                  <strong>{turns.length} lượt hội thoại</strong> đã được giữ nguyên trên trình duyệt. Bạn có thể tạo bản tổng kết ngay cho phần đã trao đổi.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 bg-white px-5 py-4">
+            {canEarlyAbort ? (
+              <button
+                type="button"
+                onClick={() => void handleEarlyAbort()}
+                className={ds.outlineButton}
+              >
+                Hủy phiên &amp; hoàn lượt
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void finalizeSession('connection_lost')}
+              className={ds.primaryButton}
+            >
+              <ShieldCheck className="size-4" aria-hidden="true" />
+              Tạo tổng kết phần đã trao đổi
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* STATE 8: FINALIZING */}
+      {fsmState === 'FINALIZING' ? (
+        <section className={cn(ds.section, 'mx-auto max-w-xl px-6 py-12 text-center')}>
+          <span className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD]">
+            <LoaderCircle
+              className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          </span>
+          <h2 className="mt-4 text-base font-bold text-[#0F2854]">
+            Đang tạo bản tổng kết buổi học từ hội thoại…
+          </h2>
+          <p className="mt-1.5 text-sm text-[#1E3A5F]">
+            Hệ thống đang tổng hợp 4 ý chính giúp bạn ôn tập hiệu quả. Vui lòng không đóng trang.
+          </p>
+        </section>
+      ) : null}
+
+      {/* STATE 9: COMPLETED — Structured 2x2 Study Summary & Collapsible 2-way Transcript */}
+      {fsmState === 'COMPLETED' && summaryResult ? (
+        <section className={cn(ds.section, 'mx-auto max-w-4xl')}>
+          <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between')}>
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
+                <BookOpen className="size-3.5" aria-hidden="true" />
+                Tổng kết buổi trò chuyện · Trợ giảng AI Live
+              </p>
+              <h2 className="mt-1 text-lg font-bold text-[#0F2854]">
+                {[
+                  tokenSession?.courseCode ?? selectedCourse?.code,
+                  tokenSession?.courseName ?? selectedCourse?.name ?? 'Phiên trò chuyện theo môn',
+                ]
+                  .filter(Boolean)
+                  .join(' — ')}
+              </h2>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#1E3A5F]">
+                <span className="rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 font-semibold">
+                  {getLiveTerminationReasonLabel(summaryResult.terminationReason)}
+                </span>
+                <span className="rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 font-mono font-semibold tabular-nums">
+                  Thời lượng: {formatTimer(summaryResult.durationSeconds)}
+                </span>
+                <span className="rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 font-semibold">
+                  Không tính điểm số
+                </span>
+              </div>
+            </div>
+
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border px-3.5 py-1.5 text-xs font-bold sm:self-center',
+                summaryResult.isSuspicious
+                  ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
+                  : 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+              )}
+            >
+              {summaryResult.isSuspicious ? (
+                <ShieldAlert className="size-3.5" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="size-3.5" aria-hidden="true" />
+              )}
+              {summaryResult.isSuspicious ? 'Đã kết thúc sớm' : 'Đã tổng kết'}
+            </span>
+          </div>
+
+          <div className={cn(ds.sectionBody, 'space-y-5')}>
+            {summaryResult.isSuspicious ? (
+              <div
+                role="alert"
+                className="rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] p-4 sm:p-5"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#b8344b] text-white">
+                    <ShieldAlert className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 space-y-2">
+                    <p className="text-xs font-bold tracking-[0.06em] text-[#a43c47] uppercase">
+                      Thông báo kết thúc phiên
+                    </p>
+                    {summaryResult.suspiciousReason ? (
+                      <p className="text-sm font-semibold text-[#7f1d1d]">
+                        {summaryResult.suspiciousReason}
                       </p>
                     ) : null}
-
-                    {turns.map((turn, idx) => (
-                      <div
-                        key={`${turn.role}-${turn.timestampMs}-${idx}`}
-                        className={cn(
-                          'max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed',
-                          turn.role === 'student'
-                            ? 'ml-auto border border-[#7CB0E0] bg-[#E7F3FB] text-[#0F2854]'
-                            : 'mr-auto border border-[#CBD8E6] bg-[#F8FBFE] text-[#0F2854]',
-                        )}
-                      >
-                        <p className="text-[11px] font-bold tracking-wide text-[#1C4D8D] uppercase">
-                          {turn.role === 'student' ? 'Bạn' : 'Giám khảo AI'}
-                        </p>
-                        <p className="mt-1 whitespace-pre-line">{turn.text}</p>
-                      </div>
-                    ))}
-
-                    {examinerPartial ? (
-                      <div className="mr-auto max-w-[90%] rounded-2xl border border-dashed border-[#9EB7D2] bg-[#F8FBFE] px-3.5 py-2.5 text-sm text-[#1E3A5F]">
-                        <p className="text-[11px] font-bold tracking-wide text-[#1C4D8D] uppercase">
-                          Giám khảo AI (đang nói…)
-                        </p>
-                        <p className="mt-1 whitespace-pre-line">{examinerPartial}</p>
-                      </div>
-                    ) : null}
-
-                    {studentPartial ? (
-                      <div className="ml-auto max-w-[90%] rounded-2xl border border-dashed border-[#7CB0E0] bg-[#E7F3FB]/80 px-3.5 py-2.5 text-sm text-[#0F2854]">
-                        <p className="text-[11px] font-bold tracking-wide text-[#1C4D8D] uppercase">
-                          Bạn (đang nói…)
-                        </p>
-                        <p className="mt-1 whitespace-pre-line">{studentPartial}</p>
-                      </div>
-                    ) : null}
-
-                    <div ref={transcriptEndRef} />
+                    <p className="text-sm leading-relaxed whitespace-pre-line text-[#881337]">
+                      {summaryResult.summaryText ||
+                        'Buổi trò chuyện bị dừng do vi phạm phạm vi môn học hoặc không có nội dung trao đổi hợp lệ.'}
+                    </p>
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#CBD8E6] bg-[#F8FBFE] px-4 py-3">
-                    {canEarlyAbort ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleEarlyAbort()}
-                        className={cn(ds.outlineButton, 'h-9 min-h-9 px-3 text-xs')}
-                      >
-                        Hủy sớm (hoàn lượt)
-                      </button>
-                    ) : (
-                      <span className="text-xs text-[#475569]">
-                        Bấm Kết thúc bất cứ lúc nào để hệ thống chấm Rubric.
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void finalizeSession('completed_by_student')}
-                      className={cn(ds.primaryButton, 'h-9 min-h-9 px-4 text-xs')}
-                    >
-                      <ShieldCheck className="size-4" aria-hidden="true" />
-                      Kết thúc &amp; Chấm điểm
-                    </button>
-                  </div>
-                </section>
-              </div>
-            </div>
-          ) : null}
-
-          {/* STATE 7: RECOVERABLE_DISCONNECT — Preserve turns[] & allow grading */}
-          {fsmState === 'RECOVERABLE_DISCONNECT' ? (
-            <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-[#e7b96b] bg-[#fff8eb] p-5">
-              <div className="flex items-start gap-3">
-                <WifiOff className="mt-0.5 size-6 shrink-0 text-[#8a5511]" aria-hidden="true" />
-                <div>
-                  <h2 className="text-base font-bold text-[#0F2854]">
-                    Mất kết nối trong quá trình phỏng vấn
-                  </h2>
-                  <p className="mt-1 text-sm text-[#1E3A5F]">
-                    Kết nối âm thanh đã bị gián đoạn, nhưng toàn bộ{' '}
-                    <strong>{turns.length} lượt hội thoại</strong> đã được giữ nguyên trên trình duyệt. Bạn có thể nộp chấm điểm ngay cho phần đã trả lời.
-                  </p>
                 </div>
               </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2.5">
-                {canEarlyAbort ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleEarlyAbort()}
-                    className={ds.outlineButton}
-                  >
-                    Hủy phiên &amp; hoàn lượt
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => void finalizeSession('connection_lost')}
-                  className={ds.primaryButton}
-                >
-                  <ShieldCheck className="size-4" aria-hidden="true" />
-                  Chấm điểm phần đã trả lời
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {/* STATE 8: FINALIZING */}
-          {fsmState === 'FINALIZING' ? (
-            <div className="mx-auto max-w-xl rounded-2xl border border-[#9EB7D2] bg-[#F8FBFE] px-6 py-10 text-center">
-              <LoaderCircle
-                className="mx-auto size-9 animate-spin text-[#1C4D8D] motion-reduce:animate-none"
-                aria-hidden="true"
-              />
-              <h2 className="mt-4 text-base font-bold text-[#0F2854]">
-                Đang chấm điểm Rubric chi tiết cho buổi phỏng vấn…
-              </h2>
-              <p className="mt-1.5 text-sm text-[#1E3A5F]">
-                Quá trình phân tích hội thoại và chấm theo từng tiêu chí thường mất 10–30 giây. Vui lòng không đóng trang.
-              </p>
-            </div>
-          ) : null}
-
-          {/* STATE 9: COMPLETED — Rubric Scorecard & Collapsible 2-way Transcript */}
-          {fsmState === 'COMPLETED' && scorecard ? (
-            <div className="space-y-4">
-              {(() => {
-                const badge = classifyLiveScore(scorecard.score)
-                return (
-                  <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white">
-                    <div className="flex flex-col gap-4 border-b border-[#CBD8E6] bg-[#F4FBFD] p-5 sm:flex-row sm:items-center sm:justify-between">
-                      <div>
-                        <p className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-[#1C4D8D] uppercase">
-                          <Award className="size-4" aria-hidden="true" />
-                          Kết quả phỏng vấn trực tiếp
-                        </p>
-                        <h2 className="mt-1 text-lg font-bold text-[#0F2854]">
-                          {[
-                            tokenSession?.courseCode ?? selectedCourse?.code,
-                            tokenSession?.questionTitle || 'Phiên phỏng vấn vấn đáp',
-                          ]
-                            .filter(Boolean)
-                            .join(' — ')}
-                        </h2>
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#1E3A5F]">
-                          <span className="rounded-full border border-[#CBD8E6] bg-white px-2.5 py-0.5 font-semibold">
-                            {getLiveTerminationReasonLabel(scorecard.terminationReason)}
-                          </span>
-                          <span className="rounded-full border border-[#CBD8E6] bg-white px-2.5 py-0.5 font-mono font-semibold tabular-nums">
-                            Thời lượng: {formatTimer(scorecard.durationSeconds)}
-                          </span>
-                          <span className="rounded-full border border-[#CBD8E6] bg-white px-2.5 py-0.5 font-mono font-semibold tabular-nums">
-                            Độ tin cậy: {Math.round(scorecard.confidenceScore * 100)}%
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 self-start rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3 sm:self-center">
-                        <div>
-                          <p className="text-xs font-semibold text-[#1E3A5F]">Tổng điểm</p>
-                          <p className="font-mono text-3xl font-black text-[#0F2854] tabular-nums">
-                            {scorecard.score.toFixed(2)}
-                            <span className="ml-0.5 text-sm font-semibold text-[#1C4D8D]">/10</span>
-                          </p>
-                        </div>
-                        <span className={cn('rounded-full px-3 py-1 text-xs font-bold', badge.className)}>
-                          {badge.label}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4 p-5">
-                      {scorecard.isSuspicious ? (
-                        <div
-                          role="alert"
-                          className="flex items-start gap-2.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-                        >
-                          <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                          <span>
-                            <strong>Cảnh báo bất thường:</strong>{' '}
-                            {scorecard.suspiciousReason || 'Phiên phỏng vấn có dấu hiệu vi phạm quy tắc hoặc nội dung không hợp lệ.'}
-                          </span>
-                        </div>
-                      ) : null}
-
-                      <div className="rounded-xl border border-[#d9f3ea] bg-[#f4fbf8] p-4">
-                        <p className="text-xs font-bold text-[#14765e] uppercase">
-                          Nhận xét tổng thể
-                        </p>
-                        <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
-                          {scorecard.feedback || 'Chưa có nhận xét bổ sung.'}
-                        </p>
-                      </div>
-
-                      {scorecard.details.length > 0 ? (
-                        <div className="space-y-2.5">
-                          <h3 className="text-xs font-bold tracking-wide text-[#1C4D8D] uppercase">
-                            Điểm chi tiết theo tiêu chí Rubric
-                          </h3>
-                          {scorecard.details.map((detail, idx) => {
-                            const maxScore = detail.maxScore > 0 ? detail.maxScore : 10
-                            const percent = Math.min(100, Math.max(0, (detail.score / maxScore) * 100))
-                            return (
-                              <div
-                                key={`${detail.criterionId}-${idx}`}
-                                className="rounded-xl border border-[#CBD8E6] bg-white p-3.5"
-                              >
-                                <div className="flex items-start justify-between gap-3">
-                                  <p className="text-sm font-bold text-[#0F2854]">
-                                    {detail.criterionName}
-                                  </p>
-                                  <p className="shrink-0 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
-                                    {detail.score.toFixed(1)}/{maxScore.toFixed(1)} điểm
-                                  </p>
-                                </div>
-                                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#E7F3FB]">
-                                  <div
-                                    className="h-full rounded-full bg-[#1C4D8D]"
-                                    style={{ width: `${percent}%` }}
-                                  />
-                                </div>
-                                {detail.comment ? (
-                                  <p className="mt-2 text-sm leading-relaxed text-[#1E3A5F]">
-                                    {detail.comment}
-                                  </p>
-                                ) : null}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      ) : null}
-
-                      {turns.length > 0 ? (
-                        <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFE]">
-                          <button
-                            type="button"
-                            onClick={() => setShowTranscriptInScorecard((prev) => !prev)}
-                            aria-expanded={showTranscriptInScorecard}
-                            className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-bold text-[#0F2854]"
-                          >
-                            <span>Xem lại hội thoại 2 chiều ({turns.length} lượt)</span>
-                            <ChevronDown
-                              className={cn(
-                                'size-4 text-[#1C4D8D] transition-transform',
-                                showTranscriptInScorecard && 'rotate-180',
-                              )}
-                              aria-hidden="true"
-                            />
-                          </button>
-                          {showTranscriptInScorecard ? (
-                            <div className="space-y-2 border-t border-[#CBD8E6] p-4">
-                              {turns.map((turn, idx) => (
-                                <div
-                                  key={`${turn.role}-${idx}`}
-                                  className="rounded-lg border border-[#E5EEF7] bg-white px-3 py-2 text-sm"
-                                >
-                                  <span className="text-xs font-bold text-[#1C4D8D]">
-                                    {turn.role === 'student' ? 'Sinh viên' : 'Giám khảo AI'}:
-                                  </span>{' '}
-                                  <span className="text-[#0F2854]">{turn.text}</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => navigate(fallbackPracticePath)}
-                          className={ds.outlineButton}
-                        >
-                          Quay về Luyện tập
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetToIdle}
-                          className={ds.primaryButton}
-                        >
-                          Phỏng vấn phiên mới
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-                )
-              })()}
-            </div>
-          ) : null}
-
-          {/* STATE 10 (Fallback branch): ERROR_FALLBACK */}
-          {fsmState === 'ERROR_FALLBACK' && errorFallback ? (
-            <div
-              role="alert"
-              className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] p-5 text-[#7f1d1d]"
-            >
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="mt-0.5 size-5 shrink-0 text-[#b8344b]" aria-hidden="true" />
-                <div>
-                  <h2 className="text-base font-bold text-[#7f1d1d]">{errorFallback.title}</h2>
-                  <p className="mt-1 text-sm leading-relaxed text-[#881337]">
-                    {errorFallback.detail}
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold tracking-[0.06em] text-[#14765e] uppercase">
+                    Bản tổng kết buổi học
                   </p>
-                  {errorFallback.reassureQuotaNotDeducted ? (
-                    <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#b7e4cf] bg-[#e8f8f3] px-2.5 py-1 text-xs font-bold text-[#14765e]">
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                      Lượt luyện tập trong ngày KHÔNG bị trừ
-                    </p>
+                  {structuredSummaryPoints.length >= 2 ? (
+                    <span className={ds.mutedChip}>
+                      {structuredSummaryPoints.length} ý chính ôn tập
+                    </span>
                   ) : null}
                 </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2.5">
-                {errorFallback.canRetryComplete && pendingCompletePayload ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleRetryComplete()}
-                    className={ds.primaryButton}
-                  >
-                    <RefreshCw className="size-4" aria-hidden="true" />
-                    Thử nộp lại
-                  </button>
-                ) : null}
-
-                {errorFallback.canRetryPreflight ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleRunPreflight()}
-                    className={ds.primaryButton}
-                  >
-                    <RefreshCw className="size-4" aria-hidden="true" />
-                    Kiểm tra micro lại
-                  </button>
+                {structuredSummaryPoints.length >= 2 ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {structuredSummaryPoints.map((point, idx) => {
+                      const accent = SUMMARY_CARD_ACCENTS[idx % SUMMARY_CARD_ACCENTS.length]
+                      return (
+                        <article
+                          key={`${point.index}-${point.title}`}
+                          className={cn('rounded-xl border p-4', accent.card)}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={cn(
+                                'flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold',
+                                accent.badge,
+                              )}
+                            >
+                              {point.index}
+                            </span>
+                            <h3 className={cn('text-sm font-bold', accent.title)}>
+                              {point.title}
+                            </h3>
+                          </div>
+                          <p className="mt-2.5 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+                            {point.body}
+                          </p>
+                        </article>
+                      )
+                    })}
+                  </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={handleResetToIdle}
-                    className={ds.outlineButton}
-                  >
-                    Thử lại
-                  </button>
+                  <div className="rounded-xl border border-[#b7e4cf] bg-[#f4fbf8] p-4">
+                    <p className="text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+                      {summaryResult.summaryText || 'Chưa có nội dung tổng kết bổ sung.'}
+                    </p>
+                  </div>
                 )}
+              </div>
+            )}
 
-                <Link to={fallbackPracticePath} className={ds.outlineButton}>
-                  Chuyển sang Luyện tập từng câu
-                  <ArrowRight className="size-4" aria-hidden="true" />
-                </Link>
+            {turns.length > 0 ? (
+              <div className="overflow-hidden rounded-xl border border-[#CBD8E6] bg-[#F8FBFE]">
+                <button
+                  type="button"
+                  onClick={() => setShowTranscriptInSummary((prev) => !prev)}
+                  aria-expanded={showTranscriptInSummary}
+                  className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-bold text-[#0F2854] transition hover:bg-[#EFF6FC]"
+                >
+                  <span className="flex items-center gap-2">
+                    <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+                    Xem lại hội thoại 2 chiều ({turns.length} lượt)
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      'size-4 text-[#1C4D8D] transition-transform duration-200',
+                      showTranscriptInSummary && 'rotate-180',
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+                {showTranscriptInSummary ? (
+                  <div className="max-h-96 space-y-2.5 overflow-y-auto border-t border-[#CBD8E6] bg-white p-4">
+                    {turns.map((turn, idx) => (
+                      <div
+                        key={`${turn.role}-${idx}`}
+                        className={cn(
+                          'rounded-xl border px-3.5 py-2.5 text-sm',
+                          turn.role === 'student'
+                            ? 'border-[#b7e4cf] bg-[#f4fbf8]'
+                            : 'border-[#CBD8E6] bg-[#F8FBFE]',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'text-xs font-bold',
+                            turn.role === 'student' ? 'text-[#14765e]' : 'text-[#1C4D8D]',
+                          )}
+                        >
+                          {turn.role === 'student' ? 'Bạn' : 'Trợ giảng AI'}:
+                        </span>{' '}
+                        <span className="text-[#0F2854]">{turn.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#E5EEF7] pt-4">
+              <button
+                type="button"
+                onClick={() => navigate(fallbackPracticePath)}
+                className={ds.outlineButton}
+              >
+                Quay về Luyện tập
+              </button>
+              <button
+                type="button"
+                onClick={handleResetToIdle}
+                className={ds.primaryButton}
+              >
+                Trò chuyện phiên mới
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* STATE 10 (Fallback branch): ERROR_FALLBACK */}
+      {fsmState === 'ERROR_FALLBACK' && errorFallback ? (
+        <section
+          role="alert"
+          className={cn(ds.section, 'mx-auto max-w-2xl border-[#f0c5c9]')}
+        >
+          <div className="border-b border-[#f0c5c9] bg-[#fff5f6] px-5 py-4">
+            <div className="flex items-start gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#b8344b] text-white">
+                <AlertTriangle className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-[#7f1d1d]">{errorFallback.title}</h2>
+                <p className="mt-1 text-sm leading-relaxed text-[#881337]">
+                  {errorFallback.detail}
+                </p>
+                {errorFallback.reassureQuotaNotDeducted ? (
+                  <p className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-[#b7e4cf] bg-[#e8f8f3] px-2.5 py-1 text-xs font-bold text-[#14765e]">
+                    <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                    Lượt trò chuyện trong ngày KHÔNG bị trừ
+                  </p>
+                ) : null}
               </div>
             </div>
-          ) : null}
-        </div>
-      </section>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 bg-white px-5 py-4">
+            {errorFallback.canRetryComplete && pendingCompletePayload ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleRetryComplete()}
+                  className={ds.primaryButton}
+                >
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  Thử lưu lại
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAbortStuckPendingSession()}
+                  className={ds.outlineButton}
+                >
+                  Hủy phiên hiện tại
+                </button>
+              </>
+            ) : null}
+
+            {errorFallback.canRetryPreflight ? (
+              <button
+                type="button"
+                onClick={() => void handleRunPreflight()}
+                className={ds.primaryButton}
+              >
+                <RefreshCw className="size-4" aria-hidden="true" />
+                Kiểm tra micro lại
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResetToIdle}
+                className={ds.outlineButton}
+              >
+                Thử lại
+              </button>
+            )}
+
+            <Link to={fallbackPracticePath} className={ds.outlineButton}>
+              Chuyển sang Luyện tập từng câu
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </div>
+        </section>
+      ) : null}
     </div>
   )
 }

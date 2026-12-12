@@ -79,7 +79,7 @@ public sealed class GetPracticeSessionQueryHandler(
             }
         }
 
-        // Lấy danh sách câu hỏi thuộc phiên (nếu đã có danh sách ID) hoặc fallback theo Course để tra cứu Rubric, Criteria và chủ đề câu hỏi
+        // Lấy danh sách câu hỏi thuộc phiên (nếu đã có danh sách ID) hoặc fallback theo Course (riêng live_voice v3.1 không gắn câu hỏi cố định nên giữ rỗng)
         var courseQuestions = orderedQuestionIds.Count > 0
             ? await context.PracticeQuestions
                 .AsNoTracking()
@@ -87,12 +87,14 @@ public sealed class GetPracticeSessionQueryHandler(
                     .ThenInclude(r => r.Criteria)
                 .Where(q => orderedQuestionIds.Contains(q.Id))
                 .ToListAsync(cancellationToken)
-            : await context.PracticeQuestions
-                .AsNoTracking()
-                .Include(q => q.Rubric)
-                    .ThenInclude(r => r.Criteria)
-                .Where(q => q.CourseId == session.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved)
-                .ToListAsync(cancellationToken);
+            : isLiveVoice
+                ? new List<Domain.Entities.PracticeQuestion>()
+                : await context.PracticeQuestions
+                    .AsNoTracking()
+                    .Include(q => q.Rubric)
+                        .ThenInclude(r => r.Criteria)
+                    .Where(q => q.CourseId == session.CourseId && q.IsActive && !q.IsDeleted && q.ApprovalStatus == ApprovalStatus.Approved)
+                    .ToListAsync(cancellationToken);
 
         var questionById = courseQuestions?.ToDictionary(q => q.Id) ?? new Dictionary<Guid, Domain.Entities.PracticeQuestion>();
 
@@ -115,6 +117,10 @@ public sealed class GetPracticeSessionQueryHandler(
                     );
                 })
                 .ToList();
+        }
+        else if (isLiveVoice)
+        {
+            questions = new List<PracticeQuestionDto>();
         }
         else
         {
@@ -336,6 +342,7 @@ public sealed class GetPracticeSessionQueryHandler(
             LiveOffTopicStrikes = isLiveVoice ? session.LiveOffTopicStrikes : null,
             LiveTerminationReason = session.LiveTerminationReason,
             LiveTranscriptJson = session.LiveTranscriptJson,
+            LiveSummaryText = session.LiveSummaryText,
             Questions = questions,
             Answers = answerDtos
         };

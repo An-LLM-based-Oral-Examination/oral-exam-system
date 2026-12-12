@@ -145,6 +145,11 @@ public sealed class LivePracticeHttpPipelineTests : IDisposable
                 var gradingMock = new Mock<IAiGradingService>();
                 services.AddSingleton(gradingMock.Object);
 
+                var summaryMock = new Mock<ILivePracticeSummaryService>();
+                summaryMock.Setup(s => s.GenerateStudySummaryAsync(It.IsAny<LivePracticeSummaryRequest>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync("1. Chủ đề đã trao đổi: Clean Architecture.\n2. Điểm nắm vững: DIP.\n3. Kiến thức cần củng cố: Testing.\n4. Gợi ý chủ đề tiếp theo: CQRS.");
+                services.AddSingleton(summaryMock.Object);
+
                 var sttMock = new Mock<ISpeechToTextService>();
                 sttMock.Setup(s => s.NormalizeTranscript(It.IsAny<string?>()))
                     .Returns((string? s) => s ?? string.Empty);

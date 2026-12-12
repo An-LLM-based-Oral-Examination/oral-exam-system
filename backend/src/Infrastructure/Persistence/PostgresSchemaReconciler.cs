@@ -920,6 +920,31 @@ $reconcile_post$;
                     $"[FAIL CLOSED] Startup Verification Probe: Constraint ck_practice_sessions_mode chưa cho phép 'live_voice': '{foundChecks["ck_practice_sessions_mode"]}'.");
             }
 
+            if (!foundChecks["ck_practice_sessions_live_fields"].Contains("live_summary_text", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Constraint ck_practice_sessions_live_fields chưa ràng buộc 'live_summary_text': '{foundChecks["ck_practice_sessions_live_fields"]}'.");
+            }
+
+            cmd.CommandText = """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'practice_sessions'
+                  AND column_name = 'live_summary_text';
+                """;
+            var hasLiveSummaryColumn = false;
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                hasLiveSummaryColumn = await reader.ReadAsync(cancellationToken);
+            }
+
+            if (!hasLiveSummaryColumn)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc 'live_summary_text' trên bảng 'practice_sessions'!");
+            }
+
             cmd.CommandText = """
                 SELECT
                     ix.indisvalid AS is_valid,

@@ -1152,14 +1152,14 @@ describe('Admin Academic Management — Semesters, Programs & Courses (M3)', () 
     expect((await screen.findAllByText(/Live: 5 phiên\/ngày/i)).length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole('button', { name: 'Sửa môn học PRN231' }))
-    const liveInput = screen.getByLabelText(/Hạn ngạch phỏng vấn trực tiếp mỗi ngày/i)
+    const liveInput = screen.getByLabelText(/Hạn ngạch Trợ giảng AI Live mỗi ngày/i)
     expect(liveInput).toHaveValue(5)
 
     // Reject out-of-range 21
     fireEvent.change(liveInput, { target: { value: '21' } })
     fireEvent.click(screen.getByRole('button', { name: 'Cập nhật môn học' }))
     expect(
-      screen.getByText(/Hạn ngạch phỏng vấn trực tiếp phải là số nguyên từ 0 đến 20/i),
+      screen.getByText(/Hạn ngạch Trợ giảng AI Live phải là số nguyên từ 0 đến 20/i),
     ).toBeInTheDocument()
     expect(mockUpdateCourse).not.toHaveBeenCalled()
 

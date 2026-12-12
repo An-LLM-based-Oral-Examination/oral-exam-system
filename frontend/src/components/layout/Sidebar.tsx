@@ -66,7 +66,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     end: true,
   },
   {
-    label: 'Phỏng vấn trực tiếp',
+    label: 'Trợ giảng AI Live',
     path: '/practice/live',
     icon: AudioLines,
     end: true,

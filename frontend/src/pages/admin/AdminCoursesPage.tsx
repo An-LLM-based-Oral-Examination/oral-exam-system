@@ -471,7 +471,7 @@ export function AdminCoursesPage() {
     }
     if (maxLive !== null && (Number.isNaN(maxLive) || maxLive < 0 || maxLive > 20)) {
       errors.maxLivePracticePerDay =
-        'Hạn ngạch phỏng vấn trực tiếp phải là số nguyên từ 0 đến 20 (hoặc để trống dùng mặc định).'
+        'Hạn ngạch Trợ giảng AI Live phải là số nguyên từ 0 đến 20 (hoặc để trống dùng mặc định).'
     }
     if (!courseSemesterId.trim()) {
       errors.semesterId = 'Vui lòng chọn học kỳ áp dụng cho môn học.'
@@ -1106,7 +1106,7 @@ export function AdminCoursesPage() {
                       {c.maxLivePracticePerDay !== null &&
                       c.maxLivePracticePerDay !== undefined ? (
                         <p className="font-mono text-xs font-semibold text-[#14765e] tabular-nums">
-                          Phỏng vấn Live: {c.maxLivePracticePerDay} phiên/ngày
+                          Trợ giảng AI Live: {c.maxLivePracticePerDay} phiên/ngày
                         </p>
                       ) : null}
                     </div>
@@ -1409,7 +1409,7 @@ export function AdminCoursesPage() {
 
             <div className="border-t border-[#CBD8E6] pt-3">
               <label htmlFor="course-max-live" className={adminUi.label}>
-                Hạn ngạch phỏng vấn trực tiếp mỗi ngày (0–20, để trống dùng mặc định)
+                Hạn ngạch Trợ giảng AI Live mỗi ngày (0–20, để trống dùng mặc định)
               </label>
               <input
                 id="course-max-live"
@@ -1433,7 +1433,7 @@ export function AdminCoursesPage() {
               />
               <FieldError message={courseFieldErrors.maxLivePracticePerDay} />
               <p className={adminUi.helperText}>
-                Để trống để áp dụng mức mặc định toàn trường (3 phiên/ngày). Nhập 0 để tắt phỏng vấn trực tiếp riêng cho môn này.
+                Để trống để áp dụng mức mặc định toàn trường (3 phiên/ngày). Nhập 0 để tắt Trợ giảng AI Live riêng cho môn này.
               </p>
             </div>
           </div>

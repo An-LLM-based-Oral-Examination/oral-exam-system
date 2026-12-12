@@ -447,4 +447,119 @@ describe('practiceService MF-01 contract', () => {
       }),
     ).rejects.toMatchObject({ status: 422 })
   })
+
+  it('Phase 3 v3.1 Tutor: normalizes ungraded Tutor token, study summary, history hasLiveSummary, and detail liveSummaryText', async () => {
+    const summaryText =
+      'Các nội dung đã trao đổi:\n- Đã phân tích Dependency Injection.\n\nĐiểm mạnh:\n- Giải thích rõ Scoped.\n\nĐiểm cần ôn thêm:\n- Ôn thêm Captive Dependency.\n\nGợi ý bước tiếp theo:\n- Thực hành với DbContext.'
+
+    vi.spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          courseCode: 'PRN231',
+          courseName: 'Building Cross-Platform Back-End Application With .NET',
+          isEnglishCourse: false,
+          activeClosCount: 4,
+          questionId: null,
+          questionTitle: null,
+          questionContent: null,
+          cloCode: null,
+          persona: null,
+          ephemeralToken: 'auth_tokens/tutor-v31',
+          model: 'gemini-3.8-live',
+          expiresAtUtc: '2026-12-11T03:00:00Z',
+          maxDurationSeconds: 300,
+          idleTimeoutSeconds: 45,
+          maxOffTopicStrikes: 2,
+          remainingSessionsTodayForCourse: 2,
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          summaryText,
+          terminationReason: 'completed_by_student',
+          offTopicStrikes: 0,
+          durationSeconds: 125,
+          isSuspicious: false,
+          suspiciousReason: null,
+          answerId: null,
+          score: null,
+          confidenceScore: null,
+          feedback: summaryText,
+          details: [],
+        },
+      } as never)
+
+    vi.spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          courseId,
+          courseCode: 'PRN231',
+          courseName: 'Building Cross-Platform Back-End Application With .NET',
+          studentId,
+          studentName: 'Nguyễn Sinh Viên',
+          practiceMode: 'live_voice',
+          status: 'completed',
+          transcriptBufferSeconds: 60,
+          startedAt: '2026-12-11T02:00:00Z',
+          endedAt: '2026-12-11T02:02:05Z',
+          totalScore: null,
+          liveDurationSeconds: 125,
+          liveOffTopicStrikes: 0,
+          liveTerminationReason: 'completed_by_student',
+          liveTranscriptJson: JSON.stringify([{ role: 'student', text: 'Xin hỏi về DI', timestampMs: 1000 }]),
+          liveSummaryText: summaryText,
+          questions: [],
+          answers: [],
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: [
+          {
+            sessionId,
+            courseId,
+            courseCode: 'PRN231',
+            courseName: 'Building Cross-Platform Back-End Application With .NET',
+            practiceMode: 'live_voice',
+            status: 'completed',
+            startedAt: '2026-12-11T02:00:00Z',
+            endedAt: '2026-12-11T02:02:05Z',
+            answeredQuestions: 0,
+            totalQuestions: 0,
+            averageScore: null,
+            liveDurationSeconds: 125,
+            liveTerminationReason: 'completed_by_student',
+            hasLiveSummary: true,
+          },
+        ],
+      } as never)
+
+    const tokenRes = await practiceService.createLiveSessionToken({ courseId })
+    expect(tokenRes.courseName).toBe('Building Cross-Platform Back-End Application With .NET')
+    expect(tokenRes.isEnglishCourse).toBe(false)
+    expect(tokenRes.activeClosCount).toBe(4)
+    expect(tokenRes.questionId).toBeNull()
+    expect(tokenRes.persona).toBeNull()
+
+    const completeRes = await practiceService.completeLiveSession(sessionId, {
+      turns: [{ role: 'student', text: 'Xin hỏi về DI', timestampMs: 1000 }],
+      durationSeconds: 125,
+      offTopicStrikes: 0,
+      terminationReason: 'completed_by_student',
+    })
+    expect(completeRes.summaryText).toBe(summaryText)
+    expect(completeRes.score).toBeNull()
+    expect(completeRes.answerId).toBeNull()
+    expect(completeRes.details).toEqual([])
+
+    const detail = await practiceService.getSession(sessionId)
+    expect(detail.liveSummaryText).toBe(summaryText)
+    expect(detail.totalScore).toBeNull()
+
+    const history = await practiceService.getStudentHistory(studentId)
+    expect(history[0].hasLiveSummary).toBe(true)
+    expect(history[0].averageScore).toBeNull()
+  })
 })

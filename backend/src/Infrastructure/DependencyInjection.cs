@@ -167,6 +167,9 @@ public static class DependencyInjection
         services.AddHttpClient<IGeminiLiveTokenService, OralExamination.Infrastructure.Services.GeminiLiveTokenService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.GeminiLive));
+        services.AddHttpClient<ILivePracticeSummaryService, OralExamination.Infrastructure.Services.GeminiLiveSummaryService>(
+                client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
+            .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Gemini));
         services.AddScoped<ISpeechToTextService, OralExamination.Infrastructure.Services.ResilientSpeechToTextService>();
         services.AddHttpClient<ITextToSpeechService, OralExamination.Infrastructure.Services.ResilientTextToSpeechService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)

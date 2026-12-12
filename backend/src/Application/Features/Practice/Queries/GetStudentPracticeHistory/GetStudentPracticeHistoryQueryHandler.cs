@@ -88,7 +88,8 @@ public sealed class GetStudentPracticeHistoryQueryHandler : IRequestHandler<GetS
                 LivePersona = s.LivePersona,
                 LiveDurationSeconds = s.LiveDurationSeconds,
                 LiveOffTopicStrikes = isLiveVoice ? s.LiveOffTopicStrikes : null,
-                LiveTerminationReason = s.LiveTerminationReason
+                LiveTerminationReason = s.LiveTerminationReason,
+                HasLiveSummary = isLiveVoice && !string.IsNullOrWhiteSpace(s.LiveSummaryText)
             };
         }).ToList();
 

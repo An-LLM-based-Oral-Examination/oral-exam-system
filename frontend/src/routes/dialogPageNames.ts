@@ -3,7 +3,7 @@ const names: Record<string, string> = {
   '/student/overview': 'Tổng quan học tập',
   '/classes': 'Lớp học của tôi',
   '/practice': 'Luyện tập',
-  '/practice/live': 'Phỏng vấn trực tiếp',
+  '/practice/live': 'Trợ giảng AI Live',
   '/mock-exam': 'Thi thử',
   '/exam': 'Thi chính thức',
 

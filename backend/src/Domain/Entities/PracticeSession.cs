@@ -30,6 +30,7 @@ public partial class PracticeSession
     public int LiveOffTopicStrikes { get; set; } = 0;
     public string? LiveTerminationReason { get; set; }
     public string? LiveTranscriptJson { get; set; }
+    public string? LiveSummaryText { get; set; }
     public bool LiveQuotaRefunded { get; set; } = false;
 
     private void EnsureCacheParsed()

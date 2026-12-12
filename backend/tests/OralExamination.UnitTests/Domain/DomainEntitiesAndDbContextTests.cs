@@ -972,7 +972,7 @@ public class DomainEntitiesAndDbContextTests
         psChecks.Should().ContainKey("ck_practice_sessions_live_termination");
         psChecks["ck_practice_sessions_live_termination"].Should().Be("live_termination_reason IS NULL OR live_termination_reason IN ('completed_by_student', 'time_limit_reached', 'idle_timeout', 'off_topic_terminated', 'prompt_injection_terminated', 'aborted', 'connection_lost')");
         psChecks.Should().ContainKey("ck_practice_sessions_live_fields");
-        psChecks["ck_practice_sessions_live_fields"].Should().Be("(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+        psChecks["ck_practice_sessions_live_fields"].Should().Be("(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_summary_text IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
 
         var courseEntity = model.FindEntityType(typeof(Course))!;
         var courseQuotaCheck = courseEntity.GetCheckConstraints().Single(c => c.Name == "ck_courses_max_live_practice_per_day");
@@ -997,6 +997,11 @@ public class DomainEntitiesAndDbContextTests
         var liveTranscriptProp = psEntity.FindProperty(nameof(PracticeSession.LiveTranscriptJson))!;
         liveTranscriptProp.GetColumnName().Should().Be("live_transcript_json");
         liveTranscriptProp.FindAnnotation("Relational:ColumnType")!.Value.Should().Be("jsonb");
+
+        var liveSummaryProp = psEntity.FindProperty(nameof(PracticeSession.LiveSummaryText))!;
+        liveSummaryProp.GetColumnName().Should().Be("live_summary_text");
+        liveSummaryProp.FindAnnotation("Relational:ColumnType")!.Value.Should().Be("text");
+        liveSummaryProp.IsNullable.Should().BeTrue();
 
         var liveQuotaRefundedProp = psEntity.FindProperty(nameof(PracticeSession.LiveQuotaRefunded))!;
         liveQuotaRefundedProp.GetColumnName().Should().Be("live_quota_refunded");

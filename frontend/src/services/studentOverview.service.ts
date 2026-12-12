@@ -20,6 +20,9 @@ export interface PracticeHistoryItem {
   totalQuestions: number
   answeredQuestions: number
   averageScore: number | null
+  liveDurationSeconds?: number | null
+  liveTerminationReason?: string | null
+  hasLiveSummary?: boolean
 }
 
 export interface MockExamQuota {
@@ -111,6 +114,9 @@ function mapHistory(record: JsonRecord): PracticeHistoryItem | null {
     totalQuestions: readNumber(record, 'totalQuestions', 'TotalQuestions') ?? 0,
     answeredQuestions: readNumber(record, 'answeredQuestions', 'AnsweredQuestions') ?? 0,
     averageScore: readNumber(record, 'averageScore', 'AverageScore'),
+    liveDurationSeconds: readNumber(record, 'liveDurationSeconds', 'LiveDurationSeconds'),
+    liveTerminationReason: readString(record, 'liveTerminationReason', 'LiveTerminationReason') || null,
+    hasLiveSummary: readBoolean(record, 'hasLiveSummary', 'HasLiveSummary'),
   }
 }
 

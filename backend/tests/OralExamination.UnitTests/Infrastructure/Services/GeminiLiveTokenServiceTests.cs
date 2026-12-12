@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -34,24 +35,23 @@ public sealed class GeminiLiveTokenServiceTests
 
     private static GeminiLiveTokenRequest CreateSampleRequest(
         string courseCode = "PRN222",
-        string persona = "se_tech_lead",
         bool isEnglishCourse = false) =>
         new(
             CourseCode: courseCode,
             CourseName: isEnglishCourse ? "English Speaking 3" : "Advanced Cross-Platform Application Programming with .NET",
+            CourseDescription: isEnglishCourse
+                ? "Academic English oral communication and fluency."
+                : "Phát triển ứng dụng đa nền tảng với .NET 8 và Clean Architecture.",
             ActiveClos:
             [
                 "CLO1: Apply Clean Architecture and Dependency Inversion in .NET 8",
                 "CLO2: Implement asynchronous processing with BoundedChannel and SignalR"
             ],
-            QuestionTitle: "Dependency Inversion & Clean Architecture",
-            QuestionContent: "Giải thích nguyên lý Dependency Inversion trong Clean Architecture và cách áp dụng với EF Core.",
-            RubricCriterionNames:
+            ReferenceTopics:
             [
-                "Kiến thức cốt lõi (Giải thích đúng DIP)",
-                "Ví dụ thực tế (Interface ở Application, DbContext ở Infrastructure)"
+                "Dependency Inversion & Clean Architecture",
+                "Async Channels & SignalR Hubs"
             ],
-            Persona: persona,
             IsEnglishCourse: isEnglishCourse,
             MaxDurationSeconds: 300,
             MaxOffTopicStrikes: 2);
@@ -81,8 +81,24 @@ public sealed class GeminiLiveTokenServiceTests
         modalities.GetArrayLength().Should().Be(1);
         modalities[0].GetString().Should().Be("AUDIO");
 
-        setup.TryGetProperty("inputAudioTranscription", out _).Should().BeTrue();
-        setup.TryGetProperty("outputAudioTranscription", out _).Should().BeTrue();
+        var inputTranscription = setup.GetProperty("inputAudioTranscription");
+        var inputLangs = inputTranscription.GetProperty("languageCodes");
+        inputLangs.EnumerateArray().Select(x => x.GetString()).Should().Equal("vi-VN", "en-US");
+
+        var outputTranscription = setup.GetProperty("outputAudioTranscription");
+        var outputLangs = outputTranscription.GetProperty("languageCodes");
+        outputLangs.EnumerateArray().Select(x => x.GetString()).Should().Equal("vi-VN");
+
+        // Môn Tiếng Anh khóa cả input lẫn output về en-US
+        var entJson = GeminiLiveTokenService.BuildCreateAuthTokenPayloadJson(
+            CreateSampleRequest("ENT303", isEnglishCourse: true),
+            utcNow);
+        using var entDoc = JsonDocument.Parse(entJson);
+        var entSetup = entDoc.RootElement.GetProperty("bidiGenerateContentSetup");
+        entSetup.GetProperty("inputAudioTranscription").GetProperty("languageCodes")
+            .EnumerateArray().Select(x => x.GetString()).Should().Equal("en-US");
+        entSetup.GetProperty("outputAudioTranscription").GetProperty("languageCodes")
+            .EnumerateArray().Select(x => x.GetString()).Should().Equal("en-US");
 
         var tools = setup.GetProperty("tools");
         tools.GetArrayLength().Should().Be(1);
@@ -97,23 +113,40 @@ public sealed class GeminiLiveTokenServiceTests
         json.Should().NotContain("enableAffectiveDialog");
     }
 
-    [Fact(DisplayName = "LIVE-TOKEN-02: SystemInstruction nạp đủ toàn bộ CLO active, giữ phạm vi môn học, phân biệt SE vs ENT và không tồn tại trường SampleAnswer")]
-    public void BuildSystemInstruction_ContainsAllActiveClos_LocksPersonaAndHasNoSampleAnswerField()
+    [Fact(DisplayName = "LIVE-TOKEN-02: SystemInstruction nạp đủ mô tả môn + toàn bộ CLO active, giữ văn phong Trợ giảng nói tự nhiên (SE vs ENT), ràng buộc 3 lớp và không có SampleAnswer")]
+    public void BuildSystemInstruction_ContainsAllActiveClos_LocksTutorStyleAndHasNoSampleAnswerField()
     {
         typeof(GeminiLiveTokenRequest).GetProperty("SampleAnswer").Should().BeNull(
             "thiết kế compile-time phải loại bỏ hoàn toàn SampleAnswer khỏi request cấp Ephemeral Token");
 
-        var seInstruction = GeminiLiveTokenService.BuildSystemInstruction(CreateSampleRequest("PRN222", "se_tech_lead", false));
+        var seInstruction = GeminiLiveTokenService.BuildSystemInstruction(CreateSampleRequest("PRN222", isEnglishCourse: false));
         seInstruction.Should().Contain("PRN222");
         seInstruction.Should().Contain("CLO1:");
         seInstruction.Should().Contain("CLO2:");
-        seInstruction.Should().Contain("Tech Lead");
+        seInstruction.Should().Contain("Trợ giảng AI");
+        seInstruction.Should().Contain("KHÓA NGÔN NGỮ TUYỆT ĐỐI");
+        seInstruction.Should().Contain("tiếng Nhật");
+        seInstruction.Should().Contain("CẤM TUYỆT ĐỐI xưng");
+        seInstruction.Should().Contain("3–6 câu");
+        seInstruction.Should().Contain("KHÔNG hỏi dồn dập");
+        seInstruction.Should().Contain("buộc phải dừng cuộc trò chuyện");
+        seInstruction.Should().Contain("CHỐNG PHẠT OAN DO NHIỄU MICRO");
+        seInstruction.Should().Contain("CẤM đọc ký hiệu markdown");
         seInstruction.Should().Contain("report_interview_guard_event");
         seInstruction.Should().Contain("PROMPT_INJECTION");
+        seInstruction.Should().NotContain("Người thầy");
+        seInstruction.Should().NotContain("Để thầy");
 
-        var entInstruction = GeminiLiveTokenService.BuildSystemInstruction(CreateSampleRequest("ENT303", "ent_examiner", true));
+        var entInstruction = GeminiLiveTokenService.BuildSystemInstruction(CreateSampleRequest("ENT303", isEnglishCourse: true));
         entInstruction.Should().Contain("ENT303");
+        entInstruction.Should().Contain("English Speaking Tutor");
+        entInstruction.Should().Contain("ABSOLUTE LANGUAGE LOCK");
+        entInstruction.Should().Contain("Japanese");
         entInstruction.Should().Contain("100% in natural English");
+        entInstruction.Should().Contain("3–6 natural spoken sentences");
+        entInstruction.Should().Contain("NO rapid-fire interrogation");
+        entInstruction.Should().Contain("have to end this conversation");
+        entInstruction.Should().Contain("MICROPHONE NOISE / ASR GLITCH TOLERANCE");
         entInstruction.Should().Contain("report_interview_guard_event");
     }
 
@@ -428,10 +461,11 @@ public sealed class GeminiLiveTokenServiceTests
         missingNameRes.IsSuccess.Should().BeFalse();
         missingNameRes.Error.Should().StartWith("SERVICE_UNAVAILABLE:");
 
-        // 3. Persona se_client cho môn SWR*
-        var seClientPrompt = GeminiLiveTokenService.BuildSystemInstruction(CreateSampleRequest("SWR302", "se_client", false));
-        seClientPrompt.Should().Contain("SWR302");
-        seClientPrompt.Should().Contain("Khách hàng / Product Owner");
+        // 3. Môn SE khác (SWR302) dùng chung vai Trợ giảng chuyên ngành Tiếng Việt và nạp đúng mã môn
+        var swrPrompt = GeminiLiveTokenService.BuildSystemInstruction(CreateSampleRequest("SWR302", isEnglishCourse: false));
+        swrPrompt.Should().Contain("SWR302");
+        swrPrompt.Should().Contain("Trợ giảng");
+        swrPrompt.Should().Contain("CẤM CHẤM ĐIỂM GIỮA PHIÊN");
 
         // 4. Redact API key trong error snippet và ILogger
         var secretKey = "AIzaVerySecretLeakTest987654";
