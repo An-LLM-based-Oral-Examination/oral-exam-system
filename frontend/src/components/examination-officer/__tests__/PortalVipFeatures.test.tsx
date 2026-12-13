@@ -213,28 +213,32 @@ describe('PortalCommandPalette & VIP Primitives', () => {
       hasRole: () => true,
     } as never)
 
+    const baseFutureMs = Date.now() + 2 * 24 * 60 * 60 * 1000
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'sess-1',
         title: 'PRN231 · FA26',
         status: 'scheduled',
-        examDate: '2026-12-10',
+        examDate: new Date(baseFutureMs).toISOString().slice(0, 10),
         examAttemptType: 'FE',
       } as never,
     ])
     vi.mocked(officialExamService.getShifts).mockResolvedValue(
-      Array.from({ length: 6 }, (_, i) => ({
-        id: `shift-${i + 1}`,
-        sessionId: 'sess-1',
-        shiftName: `Ca ưu tiên ${i + 1}`,
-        roomLab: `20${i + 1}`,
-        startTime: `2026-12-1${i}T08:00:00Z`,
-        endTime: `2026-12-1${i}T09:30:00Z`,
-        status: i === 0 ? 'in_progress' : 'scheduled',
-        assignedTicketsCount: i + 2,
-        maxSeats: 24,
-        isGradesPublished: false,
-      })) as never,
+      Array.from({ length: 6 }, (_, i) => {
+        const startMs = baseFutureMs + i * 24 * 60 * 60 * 1000
+        return {
+          id: `shift-${i + 1}`,
+          sessionId: 'sess-1',
+          shiftName: `Ca ưu tiên ${i + 1}`,
+          roomLab: `20${i + 1}`,
+          startTime: new Date(startMs).toISOString(),
+          endTime: new Date(startMs + 90 * 60 * 1000).toISOString(),
+          status: i === 0 ? 'in_progress' : 'scheduled',
+          assignedTicketsCount: i + 2,
+          maxSeats: 24,
+          isGradesPublished: false,
+        }
+      }) as never,
     )
     vi.mocked(appealsService.list).mockResolvedValue(
       Array.from({ length: 5 }, (_, i) => ({
