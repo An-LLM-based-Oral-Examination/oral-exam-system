@@ -1,6 +1,6 @@
 import { courseService, type ShiftStaffCandidate } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
-import type { ExamAttemptType, ExamShift } from '@/types/officialExam.types'
+import type { CheckInPhotoPolicy, ExamAttemptType, ExamShift } from '@/types/officialExam.types'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 
 export interface CreateShiftRoomRow {
@@ -233,6 +233,7 @@ export interface CreateShiftFormState {
   sessionId: string
   activeShiftId: string
   assignHandedOverExamSets: boolean
+  checkInPhotoPolicy?: CheckInPhotoPolicy
   shifts: CreateShiftGroupRow[]
 }
 

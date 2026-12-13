@@ -45,25 +45,18 @@ public sealed class LivePracticePostgresIntegrationTests(PostgresFixture fixture
                 NewSessionExpiresAtUtc: utcNow.AddSeconds(60))));
     }
 
-    private sealed class StubGradingService : IAiGradingService
+    private sealed class StubSummaryService : ILivePracticeSummaryService
     {
         public int CallCount { get; private set; }
 
-        public Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken)
+        public Task<string> GenerateStudySummaryAsync(LivePracticeSummaryRequest request, CancellationToken cancellationToken = default)
         {
             CallCount++;
-            return Task.FromResult(new AiGradingResult
-            {
-                Score = 8.0m,
-                ConfidenceScore = 0.90m,
-                Feedback = "Tốt",
-                Details = request.Criteria.Select(c => new GradingDetailDto
-                {
-                    CriterionId = c.Id,
-                    Score = Math.Round(c.MaxScore * 0.8m, 2, MidpointRounding.AwayFromZero),
-                    Comment = "Đạt"
-                }).ToList()
-            });
+            return Task.FromResult(
+                $"1. Chủ đề đã trao đổi: {request.CourseCode} — PostgreSQL advisory locks.\n" +
+                "2. Điểm nắm vững: Nắm cơ chế khóa tuần tự giao dịch.\n" +
+                "3. Kiến thức cần củng cố: Phân biệt session-level và transaction-level lock.\n" +
+                "4. Gợi ý chủ đề tiếp theo: Tìm hiểu thêm về Isolation Levels.");
         }
     }
 
@@ -235,42 +228,47 @@ public sealed class LivePracticePostgresIntegrationTests(PostgresFixture fixture
         }
 
         clock.Current = clock.Current.AddSeconds(35);
-        var grader = new StubGradingService();
+        var summaryService = new StubSummaryService();
         var turns = new List<LivePracticeTurnDto>
         {
-            new("examiner", "Explain advisory locks.", 0),
+            new("examiner", "Chào em, hôm nay mình ôn chủ đề nào nhỉ?", 0),
             new("student", "pg_advisory_xact_lock serializes concurrent transactions without requiring an existing row.", 12000)
         };
 
         CompleteLivePracticeSessionResponse firstComplete;
         await using (var ctx = database.CreateContext())
         {
-            var completeHandler = new CompleteLivePracticeSessionCommandHandler(ctx, grader, new StubSttService(), clock: clock);
+            var completeHandler = new CompleteLivePracticeSessionCommandHandler(ctx, summaryService, new StubSttService(), clock: clock);
             var res = await completeHandler.Handle(
                 new CompleteLivePracticeSessionCommand(finalSessionId, academic.Student.Id, turns, 35, 0, "completed_by_student"),
                 CancellationToken.None);
             res.IsSuccess.Should().BeTrue();
             firstComplete = res.Value!;
-            firstComplete.Score.Should().Be(8.0m);
+            firstComplete.Score.Should().BeNull();
+            firstComplete.AnswerId.Should().BeNull();
+            firstComplete.SummaryText.Should().Contain("1. Chủ đề đã trao đổi:");
         }
 
         await using (var ctx = database.CreateContext())
         {
-            var completeHandler = new CompleteLivePracticeSessionCommandHandler(ctx, grader, new StubSttService(), clock: clock);
+            var completeHandler = new CompleteLivePracticeSessionCommandHandler(ctx, summaryService, new StubSttService(), clock: clock);
             var second = await completeHandler.Handle(
                 new CompleteLivePracticeSessionCommand(finalSessionId, academic.Student.Id, turns, 35, 0, "completed_by_student"),
                 CancellationToken.None);
             second.IsSuccess.Should().BeTrue();
-            second.Value!.AnswerId.Should().Be(firstComplete.AnswerId);
-            grader.CallCount.Should().Be(1);
+            second.Value!.SummaryText.Should().Be(firstComplete.SummaryText);
+            second.Value.Score.Should().BeNull();
+            summaryService.CallCount.Should().Be(1);
         }
 
         await using (var verifyCtx = database.CreateContext())
         {
             var persisted = await verifyCtx.PracticeSessions.AsNoTracking().SingleAsync(s => s.Id == finalSessionId);
             persisted.Status.Should().Be("completed");
+            persisted.TotalScore.Should().BeNull();
+            persisted.LiveSummaryText.Should().Be(firstComplete.SummaryText);
             persisted.LiveTranscriptJson.Should().Contain("pg_advisory_xact_lock");
-            (await verifyCtx.PracticeAnswers.CountAsync(a => a.SessionId == finalSessionId)).Should().Be(1);
+            (await verifyCtx.PracticeAnswers.CountAsync(a => a.SessionId == finalSessionId)).Should().Be(0);
 
             // Reap nguyên tử sau khi đã completed tuyệt đối không được ghi đè trạng thái completed -> timed_out
             var reapedAfterComplete = await verifyCtx.TryReapLiveSessionAtomicAsync(finalSessionId, 300, clock.Current.UtcDateTime.AddHours(2));
@@ -430,7 +428,9 @@ public sealed class LivePracticePostgresIntegrationTests(PostgresFixture fixture
             // ck_practice_sessions_live_strikes
             $"INSERT INTO practice_sessions (id, student_id, course_id, practice_mode, status, live_off_topic_strikes) VALUES (gen_random_uuid(), '{academic.Student.Id}', '{academic.Course.Id}', 'live_voice', 'completed', -1);",
             // ck_practice_sessions_live_fields: live_quota_refunded = true trên per_question bị từ chối
-            $"INSERT INTO practice_sessions (id, student_id, course_id, practice_mode, status, live_quota_refunded) VALUES (gen_random_uuid(), '{academic.Student.Id}', '{academic.Course.Id}', 'per_question', 'in_progress', true);"
+            $"INSERT INTO practice_sessions (id, student_id, course_id, practice_mode, status, live_quota_refunded) VALUES (gen_random_uuid(), '{academic.Student.Id}', '{academic.Course.Id}', 'per_question', 'in_progress', true);",
+            // ck_practice_sessions_live_fields: live_summary_text != null trên per_question bị từ chối
+            $"INSERT INTO practice_sessions (id, student_id, course_id, practice_mode, status, live_summary_text) VALUES (gen_random_uuid(), '{academic.Student.Id}', '{academic.Course.Id}', 'per_question', 'completed', 'Leaked summary');"
         };
 
         foreach (var sql in invalidInserts)

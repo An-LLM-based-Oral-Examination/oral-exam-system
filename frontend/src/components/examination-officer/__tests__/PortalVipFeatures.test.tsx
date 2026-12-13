@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { CalendarDays, ClipboardCheck, UserRound } from 'lucide-react'
 import { StatusTabs } from '@/components/common/StatusTabs'
@@ -213,28 +213,32 @@ describe('PortalCommandPalette & VIP Primitives', () => {
       hasRole: () => true,
     } as never)
 
+    const baseFutureMs = Date.now() + 2 * 24 * 60 * 60 * 1000
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'sess-1',
         title: 'PRN231 · FA26',
         status: 'scheduled',
-        examDate: '2026-12-10',
+        examDate: new Date(baseFutureMs).toISOString().slice(0, 10),
         examAttemptType: 'FE',
       } as never,
     ])
     vi.mocked(officialExamService.getShifts).mockResolvedValue(
-      Array.from({ length: 6 }, (_, i) => ({
-        id: `shift-${i + 1}`,
-        sessionId: 'sess-1',
-        shiftName: `Ca ưu tiên ${i + 1}`,
-        roomLab: `20${i + 1}`,
-        startTime: `2026-12-1${i}T08:00:00Z`,
-        endTime: `2026-12-1${i}T09:30:00Z`,
-        status: i === 0 ? 'in_progress' : 'scheduled',
-        assignedTicketsCount: i + 2,
-        maxSeats: 24,
-        isGradesPublished: false,
-      })) as never,
+      Array.from({ length: 6 }, (_, i) => {
+        const startMs = baseFutureMs + i * 24 * 60 * 60 * 1000
+        return {
+          id: `shift-${i + 1}`,
+          sessionId: 'sess-1',
+          shiftName: `Ca ưu tiên ${i + 1}`,
+          roomLab: `20${i + 1}`,
+          startTime: new Date(startMs).toISOString(),
+          endTime: new Date(startMs + 90 * 60 * 1000).toISOString(),
+          status: i === 0 ? 'in_progress' : 'scheduled',
+          assignedTicketsCount: i + 2,
+          maxSeats: 24,
+          isGradesPublished: false,
+        }
+      }) as never,
     )
     vi.mocked(appealsService.list).mockResolvedValue(
       Array.from({ length: 5 }, (_, i) => ({
@@ -254,10 +258,11 @@ describe('PortalCommandPalette & VIP Primitives', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Ca ưu tiên 1')).toBeInTheDocument()
-    expect(screen.getByText('Ca ưu tiên 2')).toBeInTheDocument()
-    expect(screen.getByText('Ca ưu tiên 3')).toBeInTheDocument()
-    expect(screen.queryByText('Ca ưu tiên 4')).toBeNull()
+    const shiftsTable = screen.getByRole('table')
+    expect(await within(shiftsTable).findByText('Ca ưu tiên 1')).toBeInTheDocument()
+    expect(within(shiftsTable).getByText('Ca ưu tiên 2')).toBeInTheDocument()
+    expect(within(shiftsTable).getByText('Ca ưu tiên 3')).toBeInTheDocument()
+    expect(within(shiftsTable).queryByText('Ca ưu tiên 4')).toBeNull()
 
     const expandButton = screen.getByRole('button', { name: /Xem thêm 3 ca thi/i })
     expect(expandButton).toHaveAttribute('aria-expanded', 'false')

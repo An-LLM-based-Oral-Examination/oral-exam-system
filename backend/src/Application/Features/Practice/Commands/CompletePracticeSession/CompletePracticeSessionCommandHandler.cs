@@ -46,7 +46,7 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
 
         if (string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
         {
-            return Result.Failure("CONFLICT: Vui lòng hoàn tất phiên phỏng vấn Live qua endpoint /live-sessions/{sessionId}/complete.");
+            return Result.Failure("CONFLICT: Vui lòng hoàn tất phiên Trợ giảng AI Live qua endpoint /live-sessions/{sessionId}/complete.");
         }
 
         if (string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))

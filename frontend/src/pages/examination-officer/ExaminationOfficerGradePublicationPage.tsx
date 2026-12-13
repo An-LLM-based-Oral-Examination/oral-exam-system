@@ -864,6 +864,7 @@ export function ExaminationOfficerGradePublicationPage() {
                 const isSuspended = isSuspendedOverrideReason(item.overrideReason)
                 const isAbsent = isAbsentOverrideReason(item.overrideReason)
                 const isAutoLocked = isKioskAutoLockedPendingReview(item)
+                const isNoAnswers = Boolean(item.hasNoAnswers) && !isSuspended && !isAbsent && !isAutoLocked
                 const ticketStatusMeta = getTicketStatusMeta(item.status)
                 const progress = getSubmissionGradingProgress(item)
                 const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
@@ -880,7 +881,9 @@ export function ExaminationOfficerGradePublicationPage() {
                     ? formatSuspensionReason(item.overrideReason)
                     : isAbsent
                       ? formatAbsentReason(item.overrideReason)
-                      : '')
+                      : isNoAnswers
+                        ? 'Đã vào thi nhưng không trả lời câu hỏi nào (0.00đ)'
+                        : '')
                 return (
                   <tr
                     key={`${item.ticketId}-${item.questionId ?? 'summary'}`}
@@ -909,6 +912,8 @@ export function ExaminationOfficerGradePublicationPage() {
                         <span className={eoUi.pillDanger}>Đình chỉ (0.00đ)</span>
                       ) : isAbsent ? (
                         <span className={eoUi.pillNeutral}>Vắng thi (0.00đ)</span>
+                      ) : isNoAnswers ? (
+                        <span className={eoUi.pillWarning}>Không làm câu nào (0.00đ)</span>
                       ) : item.isLocked && item.status.trim().toUpperCase() === 'LOCKED' ? (
                         <span className={eoUi.pillSuccess}>Đã chốt điểm</span>
                       ) : (
@@ -933,6 +938,8 @@ export function ExaminationOfficerGradePublicationPage() {
                         <span className={eoUi.pillDanger}>Đình chỉ</span>
                       ) : isAbsent ? (
                         <span className={eoUi.pillNeutral}>Vắng thi</span>
+                      ) : isNoAnswers ? (
+                        <span className={eoUi.pillWarning}>Không làm bài</span>
                       ) : item.isSuspicious ? (
                         <span className={eoUi.pillDanger}>Nghi ngờ</span>
                       ) : (

@@ -1,0 +1,172 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ExaminationOfficerAppealCoursesPage } from '../ExaminationOfficerAppealCoursesPage'
+import { appealsService } from '@/services/appeals.service'
+import { classService } from '@/services/class.service'
+import { officialExamService } from '@/services/officialExam.service'
+import type { Appeal } from '@/types/appeal.types'
+import type { OfficialExamSession } from '@/types/officialExam.types'
+
+vi.mock('@/services/appeals.service', () => ({
+  appealsService: { list: vi.fn() },
+}))
+
+vi.mock('@/services/class.service', () => ({
+  classService: { listSemesters: vi.fn() },
+}))
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: { getSessions: vi.fn() },
+}))
+
+function makeAppeal(id: string, sessionId: string, status: string): Appeal {
+  return {
+    id,
+    ticketId: `ticket-${id}`,
+    studentId: `student-${id}`,
+    studentCode: `SE-${id}`,
+    studentName: `Student ${id}`,
+    sessionId,
+    sessionTitle: `Legacy title ${id}`,
+    submissionId: null,
+    reason: 'Confidential reason should not be shown on the course list.',
+    status,
+    assignedTo: null,
+    assignedToName: '',
+    reviewedBy: null,
+    reviewedByName: null,
+    decision: null,
+    originalScore: 6,
+    proposedScore: null,
+    reviewNotes: null,
+    decisionNotes: null,
+    createdAt: '2026-11-01T08:00:00Z',
+    updatedAt: '2026-11-01T08:00:00Z',
+    resolvedAt: null,
+  }
+}
+
+function makeSession(
+  id: string,
+  courseId: string,
+  courseCode: string,
+  courseName: string,
+  semesterId: string,
+): OfficialExamSession {
+  return {
+    id,
+    courseId,
+    courseCode,
+    courseName,
+    semesterId,
+    title: 'Official exam',
+    examDate: '2026-11-01T08:00:00Z',
+    hasFollowUp: false,
+    maxFollowUpQuestions: 0,
+    examInputMode: 'VOICE',
+    transcriptBufferSeconds: 0,
+    status: 'COMPLETED',
+  }
+}
+
+function LocationProbe() {
+  const location = useLocation()
+  return <output data-testid="location">{location.pathname}{location.search}</output>
+}
+
+describe('ExaminationOfficerAppealCoursesPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(appealsService.list).mockResolvedValue([
+      makeAppeal('1', 'session-fa-1', 'SUBMITTED_TO_EXAM_OFFICE'),
+      makeAppeal('2', 'session-fa-2', 'SUBMITTED_TO_EXAM_OFFICE'),
+      makeAppeal('3', 'session-sp', 'REGRADED_BY_LECTURER'),
+      makeAppeal('4', 'session-done', 'APPROVED'),
+      makeAppeal('5', 'session-missing', 'SUBMITTED_TO_EXAM_OFFICE'),
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      makeSession('session-fa-1', 'course-swd', 'SWD392', 'Software Architecture', 'semester-fa'),
+      makeSession('session-fa-2', 'course-swd', 'SWD392', 'Software Architecture', 'semester-fa'),
+      makeSession('session-sp', 'course-swd', 'SWD392', 'Software Architecture', 'semester-sp'),
+      makeSession('session-done', 'course-prn', 'PRN231', '.NET Backend', 'semester-fa'),
+    ])
+    vi.mocked(classService.listSemesters).mockResolvedValue([
+      { id: 'semester-fa', code: 'FA26', name: 'Fall 2026', startDate: '', endDate: '', isActive: true },
+      { id: 'semester-sp', code: 'SP26', name: 'Spring 2026', startDate: '', endDate: '', isActive: false },
+    ])
+  })
+
+  it('shows course groups before student records, keeps semester groups separate, and routes from a course card', async () => {
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <LocationProbe />
+        <Routes>
+          <Route path="/examination-officer/appeals" element={<ExaminationOfficerAppealCoursesPage />} />
+          <Route path="/examination-officer/appeals/courses/:courseId" element={<p>Course detail destination</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Phúc khảo theo môn học' })).toBeInTheDocument()
+    expect(screen.getByText(/Có 1 đơn chưa đối chiếu được môn/)).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(2)
+    expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
+    expect(screen.queryByText('Student 1')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Confidential reason/)).not.toBeInTheDocument()
+
+    const courseLink = screen.getAllByRole('link', { name: /SWD392.*Software Architecture/ })
+      .find((link) => link.getAttribute('href')?.includes('semesterId=semester-fa'))
+    expect(courseLink).toBeDefined()
+    fireEvent.click(courseLink as HTMLElement)
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/examination-officer/appeals/courses/course-swd?semesterId=semester-fa',
+      )
+    })
+  })
+
+  it('filters the cards by course, semester, and status while retaining the busiest course first', async () => {
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    const courseLinks = await screen.findAllByRole('link', { name: /SWD392|PRN231/ })
+    expect(courseLinks[0]).toHaveAccessibleName(/SWD392.*Chờ phân: 2/)
+
+    fireEvent.change(screen.getByLabelText('Lọc theo học kỳ'), { target: { value: 'semester-sp' } })
+    expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
+    expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Lọc theo học kỳ'), { target: { value: 'ALL' } })
+    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: /Chờ phân/ }))
+    expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
+    expect(screen.getByRole('link', { name: /SWD392.*FA26/ })).toBeInTheDocument()
+  })
+
+  it('labels a cancelled-only course accurately and keeps semester filtering available when semester lookup fails', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([
+      makeAppeal('cancelled-only', 'session-done', 'CANCELLED'),
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      makeSession('session-done', 'course-prn', 'PRN231', 'Đồ án tốt nghiệp', 'semester-fa'),
+    ])
+    vi.mocked(classService.listSemesters).mockRejectedValue(new Error('Semester service unavailable'))
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    const courseCard = await screen.findByRole('link', { name: /PRN231.*Đã hủy: 1/ })
+    expect(within(courseCard).getByText('1 đơn đã hủy')).toBeInTheDocument()
+    expect(within(courseCard).queryByText(/0 \/ 0/)).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Kỳ semester/ })).toHaveValue('semester-fa')
+
+    fireEvent.change(screen.getByLabelText('Tìm mã môn hoặc tên môn'), { target: { value: 'Do an' } })
+    expect(courseCard).toBeInTheDocument()
+  })
+})

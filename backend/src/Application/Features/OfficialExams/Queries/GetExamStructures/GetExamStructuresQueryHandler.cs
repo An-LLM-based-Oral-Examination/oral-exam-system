@@ -144,7 +144,8 @@ public sealed class GetExamStructuresQueryHandler(IApplicationDbContext context)
         }
 
         var items = await query
-            .OrderByDescending(e => e.CreatedAt)
+            .OrderByDescending(e => e.Version)
+            .ThenByDescending(e => e.CreatedAt)
             .ToListAsync(cancellationToken);
 
         var structureIds = items.Select(x => x.Id).ToList();

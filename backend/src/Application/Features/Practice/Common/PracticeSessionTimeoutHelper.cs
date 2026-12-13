@@ -37,6 +37,11 @@ public static class PracticeSessionTimeoutHelper
             return session.TotalScore;
         }
 
+        if (string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
+        {
+            return session.TotalScore;
+        }
+
         // Older per-question sessions may have stored a score that excluded blanks.
         if (IsFinished(session) && string.Equals(session.PracticeMode, "per_question", StringComparison.OrdinalIgnoreCase))
         {

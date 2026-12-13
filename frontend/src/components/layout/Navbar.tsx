@@ -48,7 +48,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/classes': { label: 'Lớp học của tôi', icon: UsersRound },
   '/practice': { label: 'Luyện tập vấn đáp', icon: Mic2 },
   '/practice/session': { label: 'Phiên luyện tập', icon: Mic2 },
-  '/practice/live': { label: 'Phỏng vấn trực tiếp', icon: AudioLines },
+  '/practice/live': { label: 'Trợ giảng AI Live', icon: AudioLines },
   '/mock-exam': { label: 'Thi thử tính giờ', icon: TimerReset },
   '/mock-exam/session': { label: 'Phiên thi thử', icon: TimerReset },
   '/exam': { label: 'Thi chính thức', icon: ClipboardCheck },

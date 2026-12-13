@@ -22,4 +22,5 @@ public sealed class PracticeHistoryItemDto
     public int? LiveDurationSeconds { get; set; }
     public int? LiveOffTopicStrikes { get; set; }
     public string? LiveTerminationReason { get; set; }
+    public bool HasLiveSummary { get; set; }
 }

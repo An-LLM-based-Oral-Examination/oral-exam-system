@@ -243,6 +243,8 @@ public sealed class GetShiftOverviewQueryHandler(
             var isSuspended = OfficialExamTicketScoreHelper.IsSuspended(ticket);
             var isAbsent = OfficialExamTicketScoreHelper.IsAbsent(ticket);
             var isViolationLocked = OfficialExamTicketScoreHelper.IsViolationLocked(ticket);
+            var hasNoAnswers = !isProctor && OfficialExamTicketScoreHelper.HasNoAnswers(ticket);
+            var answeredSubmissionCount = isProctor ? 0 : OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket);
 
             studentDtos.Add(new ShiftOverviewStudentDto(
                 TicketId: ticket.Id,
@@ -271,7 +273,9 @@ public sealed class GetShiftOverviewQueryHandler(
                 AuditedAt: auditedAt,
                 OverrideReason: overrideReason,
                 HasCheckInPhoto: !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
-                CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt));
+                CheckInPhotoCapturedAtUtc: ticket.CheckInPhotoCapturedAt,
+                HasNoAnswers: hasNoAnswers,
+                AnsweredSubmissionCount: answeredSubmissionCount));
         }
 
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -301,7 +305,8 @@ public sealed class GetShiftOverviewQueryHandler(
             CanReassignStaff: !isCancelled && !isGradesPublished,
             CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking),
             CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.Any(t => !t.IsLocked),
-            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked));
+            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
+            NoAnswerCount: isProctor ? 0 : studentDtos.Count(s => s.HasNoAnswers));
 
         var auditLogDtos = recentAuditLogsRaw
             .Select(a =>
@@ -370,6 +375,11 @@ public sealed class GetShiftOverviewQueryHandler(
             return null;
         }
 
+        if (string.Equals(raw, "status=SCHEDULED", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Hạ vé chưa vào Kiosk về trạng thái Chưa vào thi";
+        }
+
         if (!raw.StartsWith('{'))
         {
             return raw;
@@ -404,6 +414,14 @@ public sealed class GetShiftOverviewQueryHandler(
             if (root.TryGetProperty("finalizedCount", out var finalizedEl) && finalizedEl.TryGetInt32(out var finalizedCount))
             {
                 parts.Add($"Chốt điểm {finalizedCount} bài");
+            }
+            if (root.TryGetProperty("autoSubmittedCount", out var autoSubEl) && autoSubEl.TryGetInt32(out var autoSubmittedCount))
+            {
+                parts.Add($"Tự nộp {autoSubmittedCount} bài");
+            }
+            if (root.TryGetProperty("demotedToScheduledCount", out var demotedEl) && demotedEl.TryGetInt32(out var demotedCount) && demotedCount > 0)
+            {
+                parts.Add($"Hạ chưa vào thi {demotedCount} vé");
             }
             if (root.TryGetProperty("newStatus", out var statusEl) && statusEl.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(statusEl.GetString()))
             {

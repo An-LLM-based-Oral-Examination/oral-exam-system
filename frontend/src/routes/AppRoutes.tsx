@@ -26,7 +26,6 @@ import {
   ExamAuthoringPage,
   ExamPreparationPage,
   ExamPreparationDetailPage,
-  AppealManagementPage,
   CreateQuestionPage,
   DeadLetterQueuePage,
   InClassLiveRedirect,
@@ -47,6 +46,9 @@ import {
   ExaminationOfficerGradeSelectorPage,
   ExaminationOfficerGradePublicationPage,
   ExaminationOfficerDlqPage,
+  ExaminationOfficerAppealCoursesPage,
+  ExaminationOfficerCourseAppealsPage,
+  ExaminationOfficerAppealRedirectPage,
   GradeVerificationPage,
   ProfilePage,
   StudentDashboardPage,
@@ -196,9 +198,14 @@ export const appRoutes = createRoutesFromElements(
               path="/examination-officer/grades/:shiftId"
               element={<ExaminationOfficerGradePublicationPage />}
             />
+            <Route path="/examination-officer/appeals" element={<ExaminationOfficerAppealCoursesPage />} />
             <Route
-              path="/examination-officer/appeals/:appealId?"
-              element={<AppealManagementPage />}
+              path="/examination-officer/appeals/courses/:courseId"
+              element={<ExaminationOfficerCourseAppealsPage />}
+            />
+            <Route
+              path="/examination-officer/appeals/:appealId"
+              element={<ExaminationOfficerAppealRedirectPage />}
             />
             <Route path="/examination-officer/dlq" element={<ExaminationOfficerDlqPage />} />
           </Route>

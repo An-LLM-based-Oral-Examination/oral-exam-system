@@ -70,7 +70,7 @@ public class PracticeController : ControllerBase
     }
 
     /// <summary>
-    /// Phát hành Ephemeral Token (Gemini 3.8 Live) và tạo phiên phỏng vấn phản biện trực tiếp MF-01.
+    /// Phát hành Ephemeral Token (Gemini 3.8 Live) và tạo phiên trò chuyện học tập theo môn học (Trợ giảng AI Live).
     /// </summary>
     [HttpPost("live-sessions/token")]
     public async Task<IActionResult> CreateLiveSessionToken(
@@ -96,7 +96,7 @@ public class PracticeController : ControllerBase
     }
 
     /// <summary>
-    /// Hoàn tất phiên phỏng vấn Live, lưu hội thoại (Zero-R2) và chấm Rubric cuối phiên.
+    /// Hoàn tất phiên Trợ giảng AI Live, lưu hội thoại (Zero-R2) và tạo bản tổng kết học tập 4 ý (không chấm điểm 0–10).
     /// </summary>
     [HttpPost("live-sessions/{sessionId:guid}/complete")]
     public async Task<IActionResult> CompleteLiveSession(
@@ -129,7 +129,7 @@ public class PracticeController : ControllerBase
     }
 
     /// <summary>
-    /// Hủy phiên phỏng vấn Live (chỉ hoàn quota ngày khi <= 15s và chưa có lượt nói sinh viên).
+    /// Hủy phiên Trợ giảng AI Live (chỉ hoàn quota ngày khi <= 15s và chưa có lượt nói sinh viên).
     /// </summary>
     [HttpPost("live-sessions/{sessionId:guid}/abort")]
     public async Task<IActionResult> AbortLiveSession(

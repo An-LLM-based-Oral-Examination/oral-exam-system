@@ -28,7 +28,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 endTime, request.ProctorUserId, request.ExaminerUserId, maxSeats,
                 request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy), ct);
             if (!validation.IsValid) return Result.Failure(validation.Errors[0].ErrorMessage);
-            var conflict = await ShiftMutationGuard.Conflict(context, shift, false, ct);
+            var conflict = await ShiftMutationGuard.Conflict(context, shift, false, ct, allowPastStartWhenUnopened: true);
             if (conflict is not null) return Result.Failure(conflict);
             if (startTime <= DateTime.UtcNow) return Result.Failure("Giờ bắt đầu mới phải ở trong tương lai.");
             var proctorValid = await context.Users.AnyAsync(u => u.Id == request.ProctorUserId && u.IsActive

@@ -20,6 +20,20 @@ export const LIVE_OUTPUT_SAMPLE_RATE = 24000
 export const DEFAULT_WORKLET_MODULE_URL = '/worklets/pcm-capture-processor.js'
 export const GUARD_TOOL_NAME = 'report_interview_guard_event'
 export const NUDGE_RATE_LIMIT_MS = 10_000
+export const LANGUAGE_DRIFT_CORRECTION_COOLDOWN_MS = 8_000
+
+const UNEXPECTED_FOREIGN_SCRIPT_REGEX =
+  /\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Han}|\p{Script=Hangul}|\p{Script=Cyrillic}|\p{Script=Arabic}|\p{Script=Thai}|\p{Script=Devanagari}/gu
+
+/**
+ * Phát hiện ký tự chữ viết ngoại ngữ ngoài phạm vi Tiếng Việt / Tiếng Anh (Nhật, Trung, Hàn, Nga, Ả Rập, Thái, Ấn Độ)
+ * để chặn ngay trường hợp mô hình native-audio vô tình trượt ngôn ngữ khi gặp nhiễu micro.
+ */
+export function containsUnexpectedForeignScript(text: string): boolean {
+  if (!text) return false
+  const matches = text.match(UNEXPECTED_FOREIGN_SCRIPT_REGEX)
+  return Boolean(matches && matches.length >= 2)
+}
 
 export type GuardEventType = 'OFF_TOPIC_WARNING' | 'PROMPT_INJECTION' | 'INTERVIEW_COMPLETE'
 
@@ -94,7 +108,7 @@ export function validateAudioWorkletSupport(): AudioWorkletSupportResult {
   if (window.isSecureContext === false) {
     return {
       supported: false,
-      reason: 'Phỏng vấn trực tiếp yêu cầu kết nối HTTPS hoặc localhost để mở micro và AudioWorklet.',
+      reason: 'Trợ giảng AI Live yêu cầu kết nối HTTPS hoặc localhost để mở micro và AudioWorklet.',
     }
   }
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -259,10 +273,10 @@ export function parseGuardToolCall(call: {
     typeof args.reason === 'string' && args.reason.trim()
       ? args.reason.trim()
       : rawEventType === 'PROMPT_INJECTION'
-        ? 'Phát hiện yêu cầu không hợp lệ trong quá trình phỏng vấn.'
+        ? 'Phát hiện yêu cầu không hợp lệ trong buổi trò chuyện.'
         : rawEventType === 'OFF_TOPIC_WARNING'
           ? 'Nội dung trao đổi đang lệch khỏi phạm vi môn học.'
-          : 'Giám khảo đã hoàn tất các câu hỏi đánh giá.'
+          : 'Trợ giảng AI đã hoàn tất buổi trao đổi.'
 
   return {
     callId: typeof call.id === 'string' && call.id.trim() ? call.id : `${GUARD_TOOL_NAME}-${Date.now()}`,
@@ -381,6 +395,9 @@ export class GeminiLiveSessionController {
   private disposed = false
   private sessionStartMs = 0
   private lastNudgeMs = 0
+  private isEnglishSession = false
+  private lastLanguageDriftCorrectionMs = -Infinity
+  private suppressCurrentDriftedTurn = false
   private currentStudentDraft = ''
   private currentExaminerDraft = ''
 
@@ -553,7 +570,8 @@ export class GeminiLiveSessionController {
     model: string
     preflight: PreflightMicHandle
     openingPrompt: string
-    persona: LivePracticePersona
+    isEnglishCourse?: boolean
+    persona?: LivePracticePersona | null
     callbacks: GeminiLiveCallbacks
   }): Promise<void> {
     if (this.disposed) {
@@ -563,6 +581,9 @@ export class GeminiLiveSessionController {
     this.preflight = params.preflight
     this.callbacks = params.callbacks
     this.intentionalClose = false
+    this.isEnglishSession = Boolean(params.isEnglishCourse ?? params.persona === 'ent_examiner')
+    this.lastLanguageDriftCorrectionMs = -Infinity
+    this.suppressCurrentDriftedTurn = false
     this.currentStudentDraft = ''
     this.currentExaminerDraft = ''
     this.sessionStartMs = this.now()
@@ -641,7 +662,7 @@ export class GeminiLiveSessionController {
       }
     })
 
-    // Kích hoạt giám khảo chào mở đầu đúng câu hỏi chính
+    // Kích hoạt Trợ giảng AI chào mở đầu và hỏi chủ đề ôn tập theo môn học
     liveSession.sendClientContent({
       turns: [{ role: 'user', parts: [{ text: params.openingPrompt }] }],
       turnComplete: true,
@@ -687,7 +708,9 @@ export class GeminiLiveSessionController {
     const content = message.serverContent
     if (content) {
       // 1. Barge-in: xóa hàng đợi phát âm ngay lập tức khi có tín hiệu interrupted
-      if (content.interrupted) {
+      const wasInterrupted = Boolean(content.interrupted)
+      if (wasInterrupted) {
+        this.suppressCurrentDriftedTurn = false
         this.player?.clearQueue()
         this.commitExaminerDraft()
         this.callbacks.onInterrupted?.()
@@ -695,7 +718,7 @@ export class GeminiLiveSessionController {
 
       // 2. Duyệt toàn bộ parts[] trong modelTurn để không bỏ sót bất kỳ chunk âm thanh nào
       const parts = content.modelTurn?.parts
-      if (Array.isArray(parts)) {
+      if (!wasInterrupted && Array.isArray(parts) && !this.suppressCurrentDriftedTurn) {
         for (const part of parts) {
           const inlineData = part.inlineData
           if (
@@ -712,6 +735,7 @@ export class GeminiLiveSessionController {
       // 3. Phụ đề giọng sinh viên (inputTranscription + interimInputTranscription)
       const inputText = content.inputTranscription?.text
       if (typeof inputText === 'string' && inputText.trim()) {
+        this.suppressCurrentDriftedTurn = false
         if (this.currentExaminerDraft.trim()) {
           this.commitExaminerDraft()
         }
@@ -728,18 +752,47 @@ export class GeminiLiveSessionController {
         this.callbacks.onStudentPartialTranscript?.(preview)
       }
 
-      // 4. Phụ đề giọng giám khảo (outputTranscription)
+      // 4. Phụ đề giọng trợ giảng (outputTranscription) + chốt chặn trượt ngôn ngữ ngoài Việt/Anh
       const outputText = content.outputTranscription?.text
-      if (typeof outputText === 'string' && outputText.trim()) {
+      if (!wasInterrupted && typeof outputText === 'string' && outputText.trim()) {
         if (this.currentStudentDraft.trim()) {
           this.commitStudentDraft()
         }
-        this.currentExaminerDraft = mergeTranscriptFragment(this.currentExaminerDraft, outputText)
-        this.callbacks.onExaminerPartialTranscript?.(this.currentExaminerDraft)
+        const candidateDraft = this.suppressCurrentDriftedTurn
+          ? outputText
+          : mergeTranscriptFragment(this.currentExaminerDraft, outputText)
+        if (this.suppressCurrentDriftedTurn || containsUnexpectedForeignScript(candidateDraft)) {
+          this.suppressCurrentDriftedTurn = true
+          this.player?.clearQueue()
+          this.currentExaminerDraft = ''
+          this.callbacks.onExaminerPartialTranscript?.('')
+          const nowMs = this.now()
+          if (
+            this.session &&
+            nowMs - this.lastLanguageDriftCorrectionMs >= LANGUAGE_DRIFT_CORRECTION_COOLDOWN_MS
+          ) {
+            this.lastLanguageDriftCorrectionMs = nowMs
+            const correctionPrompt = this.isEnglishSession
+              ? 'Sorry, the audio sounded like another language just now — could you repeat that last point in English?'
+              : 'Vừa rồi mình nghe hơi bị lẫn sang tiếng nước ngoài, bạn nói lại ý vừa rồi hoàn toàn bằng tiếng Việt giúp mình nhé.'
+            try {
+              this.session.sendRealtimeInput({ text: correctionPrompt })
+            } catch {
+              // Bỏ qua nếu socket đang đóng.
+            }
+          }
+        } else {
+          this.currentExaminerDraft = candidateDraft
+          this.callbacks.onExaminerPartialTranscript?.(this.currentExaminerDraft)
+        }
       }
 
-      // 5. Hoàn tất lượt phát biểu
+      // 5. Hoàn tất sinh nội dung / hoàn tất lượt phát biểu
+      if (content.generationComplete) {
+        this.suppressCurrentDriftedTurn = false
+      }
       if (content.turnComplete) {
+        this.suppressCurrentDriftedTurn = false
         this.commitStudentDraft()
         this.commitExaminerDraft()
         this.callbacks.onTurnComplete?.()
@@ -807,17 +860,20 @@ export class GeminiLiveSessionController {
     }
   }
 
-  nudgeExaminer(persona: LivePracticePersona): boolean {
+  nudgeExaminer(isEnglishOrPersona?: boolean | LivePracticePersona | null): boolean {
     if (!this.session || this.disposed) return false
     const nowMs = this.now()
     if (nowMs - this.lastNudgeMs < NUDGE_RATE_LIMIT_MS) {
       return false
     }
     this.lastNudgeMs = nowMs
-    const prompt =
-      persona === 'ent_examiner'
-        ? 'Please give a brief response or ask your next question.'
-        : 'Mời giám khảo nhận xét ngắn hoặc đặt câu hỏi tiếp theo.'
+    const isEnglish =
+      typeof isEnglishOrPersona === 'boolean'
+        ? isEnglishOrPersona
+        : isEnglishOrPersona === 'ent_examiner'
+    const prompt = isEnglish
+      ? 'Please continue sharing or unpacking that last point a bit more.'
+      : 'Bạn tiếp tục chia sẻ hoặc phân tích thêm ý vừa rồi giúp mình nhé.'
     try {
       this.session.sendRealtimeInput({ text: prompt })
       return true

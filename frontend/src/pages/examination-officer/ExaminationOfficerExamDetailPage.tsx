@@ -10,6 +10,7 @@ import {
   FileBarChart2,
   FileCheck2,
   LoaderCircle,
+  Pencil,
   Play,
   RefreshCw,
   ScanSearch,
@@ -300,6 +301,13 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [publishBusy, setPublishBusy] = useState(false)
   const [confirmDeleteShift, setConfirmDeleteShift] = useState<ExamShift | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [editingSessionOpen, setEditingSessionOpen] = useState(false)
+  const [editSessionTitle, setEditSessionTitle] = useState('')
+  const [editSessionDate, setEditSessionDate] = useState('')
+  const [editSessionBusy, setEditSessionBusy] = useState(false)
+  const [editSessionError, setEditSessionError] = useState('')
+  const [confirmDeleteSession, setConfirmDeleteSession] = useState(false)
+  const [deleteSessionBusy, setDeleteSessionBusy] = useState(false)
   const [distributingShiftId, setDistributingShiftId] = useState<string | null>(null)
   const [statusShift, setStatusShift] = useState<ExamShift | null>(null)
   const [nextShiftStatus, setNextShiftStatus] = useState<OfficialShiftStatusValue>('in_progress')
@@ -319,6 +327,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const distributePendingRef = useRef(false)
   const statusPendingRef = useRef(false)
   const deletePendingRef = useRef(false)
+  const sessionMutationPendingRef = useRef(false)
 
   const load = useCallback(async () => {
     const epoch = ++loadEpochRef.current
@@ -532,13 +541,23 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     ) {
       return
     }
+    const targetShift = confirmDeleteShift
+    const assignedCount = targetShift.assignedTicketsCount ?? 0
     deletePendingRef.current = true
     setDeleteBusy(true)
     setError('')
     try {
-      await officialExamService.deleteShift(confirmDeleteShift.id)
+      await officialExamService.deleteShift(targetShift.id, {
+        revokeUnusedTickets: assignedCount > 0,
+        allowPastStartIfUnopened: true,
+      })
       setConfirmDeleteShift(null)
-      toast.success('Đã xóa ca thi chưa phân bổ vé.')
+      toast.success(
+        assignedCount > 0
+          ? `Đã xóa ca thi và thu hồi ${assignedCount} ghế chưa sử dụng về danh sách chờ.`
+          : 'Đã xóa ca thi thành công.',
+      )
+      setRosterRefreshKey((current) => current + 1)
       await load()
     } catch (deleteError) {
       const message = userMessage(deleteError, 'Không thể xóa ca thi.')
@@ -547,6 +566,87 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     } finally {
       deletePendingRef.current = false
       setDeleteBusy(false)
+    }
+  }
+
+  const openEditSessionDialog = () => {
+    if (!session) return
+    setEditSessionTitle(session.title || '')
+    setEditSessionDate((session.examDate || '').slice(0, 10))
+    setEditSessionError('')
+    setEditingSessionOpen(true)
+  }
+
+  const submitEditSession = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (
+      !session ||
+      editSessionBusy ||
+      sessionMutationPendingRef.current ||
+      typeof officialExamService.updateSession !== 'function'
+    ) {
+      return
+    }
+    const trimmedTitle = editSessionTitle.trim()
+    if (!trimmedTitle) {
+      setEditSessionError('Vui lòng nhập tên đợt thi.')
+      return
+    }
+    if (trimmedTitle.length > 255) {
+      setEditSessionError('Tên đợt thi không được dài quá 255 ký tự.')
+      return
+    }
+    if (!editSessionDate.trim()) {
+      setEditSessionError('Vui lòng chọn ngày thi.')
+      return
+    }
+    sessionMutationPendingRef.current = true
+    setEditSessionBusy(true)
+    setEditSessionError('')
+    try {
+      await officialExamService.updateSession(session.id, {
+        title: trimmedTitle,
+        examDate: editSessionDate.trim(),
+        examStructureId: session.examStructureId ?? null,
+      })
+      setEditingSessionOpen(false)
+      toast.success('Đã cập nhật thông tin đợt thi.')
+      await load()
+    } catch (updateError) {
+      setEditSessionError(userMessage(updateError, 'Không cập nhật được thông tin đợt thi.'))
+    } finally {
+      sessionMutationPendingRef.current = false
+      setEditSessionBusy(false)
+    }
+  }
+
+  const executeDeleteSession = async () => {
+    if (
+      !session ||
+      deleteSessionBusy ||
+      sessionMutationPendingRef.current ||
+      typeof officialExamService.deleteSession !== 'function'
+    ) {
+      return
+    }
+    sessionMutationPendingRef.current = true
+    setDeleteSessionBusy(true)
+    setError('')
+    try {
+      await officialExamService.deleteSession(session.id)
+      setConfirmDeleteSession(false)
+      toast.success('Đã xóa đợt thi.')
+      navigate(
+        session.courseId
+          ? `/examination-officer/exams?course=${encodeURIComponent(session.courseId)}`
+          : '/examination-officer/exams',
+      )
+    } catch (deleteError) {
+      setError(userMessage(deleteError, 'Không thể xóa đợt thi.'))
+      setConfirmDeleteSession(false)
+    } finally {
+      sessionMutationPendingRef.current = false
+      setDeleteSessionBusy(false)
     }
   }
 
@@ -882,7 +982,11 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           <div className="eo-header-strip flex flex-wrap items-center justify-between gap-2.5 border-b-[1.5px] border-[#7EAAD6] px-4 py-2.5 text-[#0F2854] sm:px-5 sm:py-3">
             <div className="flex min-w-0 items-center gap-3">
               <Link
-                to="/examination-officer/exams"
+                to={
+                  session?.courseId
+                    ? `/examination-officer/exams?course=${encodeURIComponent(session.courseId)}`
+                    : '/examination-officer/exams'
+                }
                 className={cn(eoUi.btnOutline, 'size-9 shrink-0 p-0')}
                 aria-label="Quay lại danh sách kỳ thi"
               >
@@ -906,6 +1010,44 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {session &&
+              (session.status ?? '').trim().toLowerCase() === 'scheduled' &&
+              shifts.length === 0 &&
+              typeof officialExamService.updateSession === 'function' ? (
+                <button
+                  type="button"
+                  onClick={openEditSessionDialog}
+                  disabled={loading}
+                  className={eoUi.bannerBtnOutline}
+                >
+                  <Pencil className="size-3.5" /> Sửa đợt thi
+                </button>
+              ) : null}
+              {session &&
+              (session.status ?? '').trim().toLowerCase() === 'scheduled' &&
+              shifts.length === 0 &&
+              typeof officialExamService.deleteSession === 'function' ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteSession(true)}
+                  disabled={
+                    loading ||
+                    stepStats.candidateCount > 0 ||
+                    handedOverCount > 0 ||
+                    Boolean(preparation)
+                  }
+                  title={
+                    stepStats.candidateCount > 0
+                      ? 'Cần gỡ danh sách thí sinh trước khi xóa đợt thi.'
+                      : handedOverCount > 0 || preparation
+                        ? 'Đợt thi đã có yêu cầu hoặc bộ đề bàn giao, không thể xóa.'
+                        : 'Xóa đợt thi trống chưa có ca thi'
+                  }
+                  className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
+                >
+                  <Trash2 className="size-3.5" /> Xóa đợt thi
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => void load()}
@@ -1140,7 +1282,8 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   100,
                   Math.round((capacity.assignedTicketsCount / Math.max(1, maxSeats)) * 100),
                 )
-                const isCancelled = shift.status.trim().toLowerCase() === 'cancelled'
+                const normalizedShiftStatusForDelete = (shift.status ?? '').trim().toLowerCase()
+                const isCancelled = normalizedShiftStatusForDelete === 'cancelled'
                 const shiftDur = getShiftDurationMinutes(shift)
                 const isTooShort = Boolean(
                   !isCancelled &&
@@ -1150,7 +1293,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 )
                 const canDeleteShift =
                   typeof officialExamService.deleteShift === 'function' &&
-                  capacity.assignedTicketsCount === 0 &&
+                  normalizedShiftStatusForDelete === 'scheduled' &&
                   !isPublished
                 return (
                   <article
@@ -1779,7 +1922,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     normalizedStatus === 'in_progress'
                   const canChangeStatus =
                     typeof officialExamService.updateShiftStatus === 'function' &&
-                    normalizedStatus === 'scheduled'
+                    (normalizedStatus === 'scheduled' || normalizedStatus === 'in_progress')
                   return (
                     <article
                       key={shift.id}
@@ -2148,15 +2291,141 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           <ConfirmDialog
             variant="calm"
             tone="danger"
-            eyebrow="XÓA CA THI TRỐNG"
-            title="Xóa ca thi chưa phân bổ vé?"
-            message={`Bạn chắc chắn muốn xóa ${confirmDeleteShift.shiftName || confirmDeleteShift.id} (${formatRoomLabLabel(confirmDeleteShift.roomLab)})? Thao tác không thể hoàn tác.`}
-            confirmLabel="Xác nhận xóa ca"
+            eyebrow={
+              (confirmDeleteShift.assignedTicketsCount ?? 0) > 0
+                ? 'XÓA CA THI & THU HỒI GHẾ'
+                : 'XÓA CA THI CHƯA MỞ'
+            }
+            title={
+              (confirmDeleteShift.assignedTicketsCount ?? 0) > 0
+                ? 'Xóa ca thi và thu hồi ghế đã xếp?'
+                : 'Xóa ca thi chưa mở?'
+            }
+            message={
+              (confirmDeleteShift.assignedTicketsCount ?? 0) > 0
+                ? `Ca ${confirmDeleteShift.shiftName || confirmDeleteShift.id} (${formatRoomLabLabel(confirmDeleteShift.roomLab)}) đang có ${confirmDeleteShift.assignedTicketsCount} thí sinh được xếp ghế nhưng chưa mở đề. Xác nhận xóa ca sẽ thu hồi toàn bộ ghế chưa sử dụng này về danh sách thí sinh chờ phân bổ lại (nếu có thí sinh đã điểm danh hoặc phát sinh bài làm, hệ thống sẽ tự chặn).`
+                : `Bạn chắc chắn muốn xóa ${confirmDeleteShift.shiftName || confirmDeleteShift.id} (${formatRoomLabLabel(confirmDeleteShift.roomLab)})? Thao tác không thể hoàn tác.`
+            }
+            confirmLabel={
+              (confirmDeleteShift.assignedTicketsCount ?? 0) > 0
+                ? 'Thu hồi ghế & Xóa ca'
+                : 'Xác nhận xóa ca'
+            }
             cancelLabel="Hủy"
             pending={deleteBusy}
             onConfirm={() => void executeDeleteShift()}
             onCancel={() => !deleteBusy && setConfirmDeleteShift(null)}
           />
+        ) : null}
+
+        {confirmDeleteSession && session ? (
+          <ConfirmDialog
+            variant="calm"
+            tone="danger"
+            eyebrow="XÓA ĐỢT THI CHÍNH THỨC"
+            title={`Xóa đợt thi “${sessionTitle}”?`}
+            message="Đợt thi chưa có ca thi, thí sinh hay bộ đề bàn giao. Xác nhận xóa vĩnh viễn đợt thi này?"
+            confirmLabel="Xác nhận xóa đợt thi"
+            cancelLabel="Hủy"
+            pending={deleteSessionBusy}
+            onConfirm={() => void executeDeleteSession()}
+            onCancel={() => !deleteSessionBusy && setConfirmDeleteSession(false)}
+          />
+        ) : null}
+
+        {editingSessionOpen && session ? (
+          <FormDialog
+            open
+            align="center"
+            size="sm"
+            variant="calm"
+            icon={Pencil}
+            eyebrow="CẬP NHẬT ĐỢT THI"
+            title="Chỉnh sửa thông tin đợt thi"
+            busy={editSessionBusy}
+            onClose={() => {
+              if (!editSessionBusy) {
+                setEditingSessionOpen(false)
+                setEditSessionError('')
+              }
+            }}
+            footer={
+              <DialogFooter variant="calm" className="justify-end bg-white">
+                <button
+                  type="button"
+                  className={eoUi.btnOutline}
+                  disabled={editSessionBusy}
+                  onClick={() => {
+                    setEditingSessionOpen(false)
+                    setEditSessionError('')
+                  }}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  form="edit-official-session-form"
+                  disabled={editSessionBusy}
+                  className={eoUi.btnPrimary}
+                >
+                  {editSessionBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                  Lưu thay đổi
+                </button>
+              </DialogFooter>
+            }
+          >
+            <form
+              id="edit-official-session-form"
+              onSubmit={(event) => void submitEditSession(event)}
+              className="grid gap-3.5"
+            >
+              {editSessionError ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+                >
+                  {editSessionError}
+                </div>
+              ) : null}
+              <label
+                htmlFor="edit-session-title"
+                className="grid gap-1.5 text-xs font-semibold text-[#223E66]"
+              >
+                Tên đợt thi *
+                <input
+                  id="edit-session-title"
+                  type="text"
+                  required
+                  maxLength={255}
+                  disabled={editSessionBusy}
+                  className={eoUi.inputField}
+                  value={editSessionTitle}
+                  onChange={(event) => {
+                    setEditSessionTitle(event.target.value)
+                    if (editSessionError) setEditSessionError('')
+                  }}
+                />
+              </label>
+              <label
+                htmlFor="edit-session-date"
+                className="grid gap-1.5 text-xs font-semibold text-[#223E66]"
+              >
+                Ngày thi dự kiến *
+                <input
+                  id="edit-session-date"
+                  type="date"
+                  required
+                  disabled={editSessionBusy}
+                  className={eoUi.inputField}
+                  value={editSessionDate}
+                  onChange={(event) => {
+                    setEditSessionDate(event.target.value)
+                    if (editSessionError) setEditSessionError('')
+                  }}
+                />
+              </label>
+            </form>
+          </FormDialog>
         ) : null}
 
         {statusShift ? (

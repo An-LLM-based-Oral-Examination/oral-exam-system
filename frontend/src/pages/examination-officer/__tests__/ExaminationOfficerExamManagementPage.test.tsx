@@ -32,6 +32,8 @@ vi.mock('@/services/officialExam.service', () => ({
     batchOpenShifts: vi.fn(),
     previewCandidateImport: vi.fn(),
     commitCandidateImport: vi.fn(),
+    searchStudents: vi.fn(),
+    addSessionCandidates: vi.fn(),
     autoAllocateStudents: vi.fn(),
     updateShift: vi.fn(),
   },
@@ -57,6 +59,8 @@ const createShift = vi.mocked(officialExamService.createShift)
 const batchOpenShifts = vi.mocked(officialExamService.batchOpenShifts)
 const previewCandidateImport = vi.mocked(officialExamService.previewCandidateImport)
 const commitCandidateImport = vi.mocked(officialExamService.commitCandidateImport)
+const searchStudents = vi.mocked(officialExamService.searchStudents)
+const addSessionCandidates = vi.mocked(officialExamService.addSessionCandidates)
 const autoAllocateStudents = vi.mocked(officialExamService.autoAllocateStudents)
 
 const semester = {
@@ -128,17 +132,23 @@ const courseLecturers = [
 ]
 
 describe('ExaminationOfficerExamManagementPage', () => {
+  const enterFirstCourse = async () => {
+    const enterBtn = await screen.findByRole('button', { name: /Vào môn thi|Mở kỳ thi/i })
+    fireEvent.click(enterBtn)
+  }
+
   const openCreateDialog = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo ca thi' }))
+    if (!screen.queryByRole('button', { name: 'Tạo ca thi' })) {
+      await enterFirstCourse()
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo ca thi' }))
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Tạo ca thi' })).toBeInTheDocument())
   }
 
   const selectCourse = async () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
     const courseSelect = dialog.getByLabelText(/Môn thi trong học kỳ/)
-    await waitFor(() => expect(courseSelect).toBeEnabled())
-    fireEvent.change(courseSelect, { target: { value: 'course-1' } })
-    expect(courseSelect).toHaveValue('course-1')
+    await waitFor(() => expect(courseSelect).toHaveValue('course-1'))
   }
 
   const goToStep2 = () => {
@@ -204,18 +214,21 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
   })
 
-  it('loads the academic semester and the selected course offerings', async () => {
+  it('loads the academic semester and the selected course offerings via course-first navigation', async () => {
     render(
       <MemoryRouter>
         <ExaminationOfficerExamManagementPage />
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument())
+    // Level 1: Course-first list does not expose top-level Tạo ca thi before entering a course
+    await waitFor(() => expect(screen.getByText('PRN231')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Tạo ca thi' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Học kỳ/)).not.toBeInTheDocument()
     await openCreateDialog()
     await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
     await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
+    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeDisabled()
     expect(listSemesters).toHaveBeenCalledWith()
     expect(listSemesterCourseOfferings).toHaveBeenCalledWith('semester-1')
     expect(screen.queryByText('Tạo kỳ thi')).not.toBeInTheDocument()
@@ -228,7 +241,6 @@ describe('ExaminationOfficerExamManagementPage', () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument())
     await openCreateDialog()
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
 
@@ -236,7 +248,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(createShift).not.toHaveBeenCalled()
   })
 
-  it('resets the course when the examination officer changes semester', async () => {
+  it('keeps the locked course when the examination officer changes semester inside the modal and warns when the target semester has no offering', async () => {
     listSemesters.mockResolvedValueOnce([
       semester,
       {
@@ -260,7 +272,14 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
     fireEvent.change(screen.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
 
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue(''))
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Môn học này chưa có lớp\/đợt mở trong học kỳ đang chọn/i),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
     expect(listSemesterCourseOfferings).toHaveBeenLastCalledWith('semester-2')
   })
 
@@ -332,7 +351,6 @@ describe('ExaminationOfficerExamManagementPage', () => {
       </MemoryRouter>,
     )
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument())
     await openCreateDialog()
     await selectCourse()
 
@@ -539,6 +557,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       </MemoryRouter>,
     )
 
+    await enterFirstCourse()
     expect(await screen.findByText('PRN231 · Fall 2026 · Thi thật')).toBeInTheDocument()
     expect(screen.getByText('1 phòng')).toBeInTheDocument()
     expect(screen.getByText(/Phòng thi: Lab 305/)).toBeInTheDocument()
@@ -842,6 +861,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       </MemoryRouter>,
     )
 
+    await enterFirstCourse()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /Khởi tạo đợt thi/i })).not.toBeInTheDocument()
 
@@ -1242,14 +1262,329 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     expect(await screen.findByText(/Chưa có đợt thi trong kỳ FA26/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Xem tất cả học kỳ' }))
+    await enterFirstCourse()
     expect(await screen.findByText('SWP391 · Summer 2026 · Thi thật')).toBeInTheDocument()
     unmount()
 
     render(
-      <MemoryRouter initialEntries={['/?semester=SU26']}>
+      <MemoryRouter initialEntries={['/?semester=SU26&course=course-1']}>
         <ExaminationOfficerExamManagementPage />
       </MemoryRouter>,
     )
     expect(await screen.findByText('SWP391 · Summer 2026 · Thi thật')).toBeInTheDocument()
+  })
+
+  it('supports adding candidates manually inside CreateSingleShiftDialog and auto-allocates after shift creation', async () => {
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    searchStudents.mockResolvedValue([
+      {
+        studentId: 'stu-manual-1',
+        studentCode: 'SE180111',
+        fullName: 'Nguyễn Minh A',
+        email: 'se180111@fpt.edu.vn',
+        isAlreadyCandidate: false,
+        isEnrolledInCourse: true,
+      },
+    ])
+    addSessionCandidates.mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      addedCount: 2,
+      addedStudentCodes: ['SE180111', 'SE180222'],
+      alreadyExistsStudentCodes: [],
+      notFoundStudentCodes: ['SE999999'],
+      totalCandidateCount: 2,
+      recommendedTotalRooms: 1,
+      addedAt: '2026-12-12T08:00:00Z',
+    })
+    autoAllocateStudents.mockResolvedValue({
+      sessionId: 'session-1',
+      dryRun: false,
+      totalEligibleStudents: 2,
+      previouslyAllocatedCount: 0,
+      newlyAllocatedCount: 2,
+      shiftGroups: [
+        {
+          startTime: '2026-11-20T08:00:00Z',
+          endTime: '2026-11-20T09:30:00Z',
+          isFinalBalancedShift: true,
+          totalAssignedInGroup: 2,
+          rooms: [
+            {
+              shiftId: 'shift-1',
+              roomLab: 'Phòng 101',
+              maxSeats: 24,
+              assignedBefore: 0,
+              assignedNow: 2,
+              totalAfter: 2,
+            },
+          ],
+        },
+      ],
+    })
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    await selectCourse()
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
+    expect(await dialog.findByText('SE180111')).toBeInTheDocument()
+
+    const checkboxes = dialog.getAllByRole('checkbox')
+    fireEvent.click(checkboxes[0])
+    fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
+      target: { value: 'SE180222, SE999999' },
+    })
+    expect(dialog.getByText(/Đã chọn thủ công 3 thí sinh/i)).toBeInTheDocument()
+
+    goToStep2()
+    await goToStep3AndSubmit()
+
+    await waitFor(() =>
+      expect(addSessionCandidates).toHaveBeenCalledWith('session-1', {
+        studentIds: ['stu-manual-1'],
+        studentCodes: ['SE180222', 'SE999999'],
+      }),
+    )
+    expect(createShift).toHaveBeenCalledTimes(1)
+    expect(autoAllocateStudents).toHaveBeenCalledWith('session-1', {
+      shiftIds: ['shift-1'],
+      assignHandedOverExamSets: true,
+      dryRun: false,
+    })
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('SE999999'))
+    warnSpy.mockRestore()
+  })
+
+  it('isolates modal semester offerings from the main course grid and keeps lockedCourseId when switching semesters inside the modal', async () => {
+    const otherSemester = {
+      id: 'semester-2',
+      code: 'SU26',
+      name: 'Summer 2026',
+      startDate: '2026-05-01',
+      endDate: '2026-08-31',
+      isActive: false,
+    }
+    const su26Offering = {
+      ...offering,
+      courseOfferingId: 'offering-su26',
+      courseId: 'course-other',
+      courseCode: 'SWT301',
+      courseName: 'Software Testing',
+    }
+    listSemesters.mockResolvedValue([semester, otherSemester])
+    listSemesterCourseOfferings.mockImplementation(async (semesterId) =>
+      semesterId === 'semester-2' ? [su26Offering] : [offering],
+    )
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    await selectCourse()
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+
+    // Locked course stays preserved in #exam-course and shows warning because SU26 does not offer PRN231
+    await waitFor(() =>
+      expect(
+        dialog.getByText(/Môn học này chưa có lớp\/đợt mở trong học kỳ đang chọn/i),
+      ).toBeInTheDocument(),
+    )
+    expect(dialog.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // Close dialog -> navigate back to Course-First list -> main grid still displays FA26 offering PRN231 (not overwritten by SU26 SWT301)
+    fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Danh sách môn/i }))
+    expect(await screen.findByText('PRN231')).toBeInTheDocument()
+    expect(screen.queryByText('SWT301')).not.toBeInTheDocument()
+  })
+
+  it('fails fast before creating shifts when 100% of manual MSSVs are not found and blocks batches exceeding 200 students', async () => {
+    searchStudents.mockResolvedValue([])
+    addSessionCandidates.mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      addedCount: 0,
+      addedStudentCodes: [],
+      alreadyExistsStudentCodes: [],
+      notFoundStudentCodes: ['SE999999'],
+      totalCandidateCount: 0,
+      recommendedTotalRooms: 0,
+      addedAt: '2026-12-12T08:00:00Z',
+    })
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    await selectCourse()
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
+
+    // > 200 MSSVs blocks Step 1 progression immediately
+    const overLimitCodes = Array.from({ length: 201 }, (_, i) => `SE${180001 + i}`).join(', ')
+    fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
+      target: { value: overLimitCodes },
+    })
+    expect(dialog.getByText(/vượt tối đa 200 SV/i)).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // Single invalid MSSV -> fails fast before createShift / autoAllocateStudents
+    fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
+      target: { value: 'SE999999' },
+    })
+    goToStep2()
+    await goToStep3AndSubmit()
+
+    expect(
+      await dialog.findByText(/Không tìm thấy sinh viên hợp lệ trong danh sách MSSV đã nhập/i),
+    ).toBeInTheDocument()
+    expect(addSessionCandidates).toHaveBeenCalledTimes(1)
+    expect(createShift).not.toHaveBeenCalled()
+    expect(autoAllocateStudents).not.toHaveBeenCalled()
+  })
+
+  it('keeps manual candidate commit idempotent on retry and resets manual selections when cancelling the dialog', async () => {
+    searchStudents.mockResolvedValue([])
+    addSessionCandidates.mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      addedCount: 1,
+      addedStudentCodes: ['SE180777'],
+      alreadyExistsStudentCodes: [],
+      notFoundStudentCodes: [],
+      totalCandidateCount: 1,
+      recommendedTotalRooms: 1,
+      addedAt: '2026-12-12T08:00:00Z',
+    })
+    autoAllocateStudents.mockResolvedValue({
+      sessionId: 'session-1',
+      dryRun: false,
+      totalEligibleStudents: 1,
+      previouslyAllocatedCount: 0,
+      newlyAllocatedCount: 1,
+      shiftGroups: [],
+    })
+    createShift.mockRejectedValueOnce(new Error('Tạm mất kết nối máy chủ'))
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    await selectCourse()
+
+    // Cancel clears manual selection so it does not leak into a reopened dialog
+    let dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
+    fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
+      target: { value: 'SE180888' },
+    })
+    fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument())
+
+    await openCreateDialog()
+    await selectCourse()
+    dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
+    expect(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi')).toHaveValue('')
+
+    // Enter SE180777, fail createShift on attempt 1, retry -> addSessionCandidates called ONLY once
+    fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
+      target: { value: 'SE180777' },
+    })
+    goToStep2()
+    await goToStep3AndSubmit()
+    expect(await dialog.findByText(/Tạm mất kết nối máy chủ/i)).toBeInTheDocument()
+    expect(addSessionCandidates).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Tạo ca thi' }))
+    await waitFor(() => expect(autoAllocateStudents).toHaveBeenCalledTimes(1))
+    expect(addSessionCandidates).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores stale slow modal semester offerings when switching back to FA26 and never hangs isLoadingOfferings after closing', async () => {
+    const otherSemester = {
+      id: 'semester-2',
+      code: 'SU26',
+      name: 'Summer 2026',
+      startDate: '2026-05-01',
+      endDate: '2026-08-31',
+      isActive: false,
+    }
+    let resolveSlowSu26!: (value: (typeof offering)[]) => void
+    listSemesters.mockResolvedValue([semester, otherSemester])
+    listSemesterCourseOfferings.mockImplementation((semesterId) => {
+      if (semesterId === 'semester-2') {
+        return new Promise((resolve) => {
+          resolveSlowSu26 = resolve
+        })
+      }
+      return Promise.resolve([offering])
+    })
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    await selectCourse()
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    // Switch right back to FA26 while SU26 request is still in-flight
+    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-1' } })
+
+    // Now resolve the stale SU26 response -> must NOT overwrite FA26 offerings or clear staff
+    resolveSlowSu26([
+      {
+        ...offering,
+        courseOfferingId: 'offering-su26',
+        courseId: 'course-other',
+        courseCode: 'SWT301',
+        courseName: 'Software Testing',
+      },
+    ])
+
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+    )
+    expect(dialog.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    goToStep2()
+    await waitFor(() =>
+      expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
+    )
+
+    // Cancel while a second slow request is in-flight -> reopening must NOT stick on loading
+    fireEvent.click(dialog.getByRole('button', { name: /Quay lại/i }))
+    fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument())
+
+    await openCreateDialog()
+    const reopened = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    await waitFor(() => expect(reopened.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
+    expect(reopened.queryByText(/Đang tải danh sách môn/i)).not.toBeInTheDocument()
   })
 })
