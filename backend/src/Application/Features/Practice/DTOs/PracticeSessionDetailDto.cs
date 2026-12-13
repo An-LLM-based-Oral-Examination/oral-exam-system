@@ -25,6 +25,7 @@ public sealed class PracticeSessionDetailDto
     public int? LiveOffTopicStrikes { get; set; }
     public string? LiveTerminationReason { get; set; }
     public string? LiveTranscriptJson { get; set; }
+    public string? LiveSummaryText { get; set; }
     public List<PracticeQuestionDto> Questions { get; set; } = new();
     public List<PracticeAnswerDetailDto> Answers { get; set; } = new();
 }

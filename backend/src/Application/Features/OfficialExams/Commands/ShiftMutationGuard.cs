@@ -9,20 +9,25 @@ namespace OralExamination.Application.Features.OfficialExams.Commands;
 internal static class ShiftMutationGuard
 {
     public static async Task<string?> Conflict(IApplicationDbContext context, RealExamSessionShift shift,
-        bool deleting, CancellationToken cancellationToken)
+        bool deleting, CancellationToken cancellationToken,
+        bool allowRevokeUnusedTickets = false,
+        bool allowPastStartWhenUnopened = false)
     {
         if (shift.IsExamPublished || shift.PublishedAt.HasValue) return ShiftMutationErrors.Published;
         if (!string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)) return ShiftMutationErrors.NotScheduled;
-        if (shift.StartTime <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
+        if (!allowPastStartWhenUnopened && shift.StartTime <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
         var tickets = context.StudentExamTickets.Where(ticket => ticket.ShiftId == shift.Id);
         if (await context.ExamQuestionSubmissions.AnyAsync(submission => tickets.Any(ticket => ticket.Id == submission.TicketId), cancellationToken))
             return ShiftMutationErrors.HasSubmissions;
         if (await context.ExamAntiCheatLogs.AnyAsync(log => log.ShiftId == shift.Id || tickets.Any(ticket => ticket.Id == log.TicketId), cancellationToken))
             return ShiftMutationErrors.HasAntiCheatLogs;
-        if (deleting && await tickets.AnyAsync(cancellationToken)) return ShiftMutationErrors.HasTickets;
+        if (deleting && !allowRevokeUnusedTickets && await tickets.AnyAsync(cancellationToken)) return ShiftMutationErrors.HasTickets;
         if (await HasInProgressAttendanceHistoryForTicketsAsync(context, tickets, cancellationToken))
             return ShiftMutationErrors.HasUsedTickets;
         if (await tickets.AnyAsync(ticket => ticket.Status != ExamTicketStatus.Scheduled || ticket.IsLocked
+                || ticket.ExamStartedAt.HasValue
+                || ticket.CheckInPhotoCapturedAt.HasValue
+                || ticket.DirectCheckInVerificationConfirmedAt.HasValue
                 || ticket.SubmittedAt.HasValue || ticket.GradesPublishedAt.HasValue
                 || ticket.AudioObjectKey != null || ticket.AudioR2Url != null || ticket.AudioHashSha256 != null
                 || ticket.AudioVerifiedAt.HasValue || ticket.LecturerAudit != null

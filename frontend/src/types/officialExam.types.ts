@@ -131,6 +131,8 @@ export interface AuditEvidenceItem {
   ticketTotalFinalScore?: number | null
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
+  hasNoAnswers?: boolean
+  answeredSubmissionCount?: number
   criterionDetails?: AuditCriterionEvidenceItem[]
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
@@ -303,6 +305,19 @@ export interface CreateOfficialExamSessionRequest {
   transcriptBufferSeconds?: number
 }
 
+export interface UpdateOfficialExamSessionRequest {
+  examStructureId?: string | null
+  title: string
+  examDate: string
+  examInputMode?: OfficialExamInputMode | null
+  transcriptBufferSeconds?: number
+}
+
+export interface DeleteExamShiftOptions {
+  revokeUnusedTickets?: boolean
+  allowPastStartIfUnopened?: boolean
+}
+
 export interface ExamShift {
   id: string
   sessionId: string
@@ -420,6 +435,8 @@ export interface ExamTicket {
   examDeadlineUtc?: string | null
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
+  hasNoAnswers?: boolean
+  answeredSubmissionCount?: number
 }
 
 export interface BulkExamTicketImportIssue {
@@ -841,6 +858,32 @@ export interface SessionCandidatesResponse {
   items: SessionCandidateItem[]
 }
 
+export interface OfficialExamStudentLookup {
+  studentId: string
+  studentCode: string
+  fullName: string
+  email: string
+  isAlreadyCandidate: boolean
+  isEnrolledInCourse: boolean
+}
+
+export interface AddSessionCandidatesRequest {
+  studentCodes?: string[]
+  studentIds?: string[]
+}
+
+export interface AddSessionCandidatesResponse {
+  sessionId: string
+  examAttemptType: ExamAttemptType
+  addedCount: number
+  addedStudentCodes: string[]
+  alreadyExistsStudentCodes: string[]
+  notFoundStudentCodes: string[]
+  totalCandidateCount: number
+  recommendedTotalRooms: number
+  addedAt: string
+}
+
 export interface OfficialExamEnrollmentEstimate {
   sessionId: string
   courseId: string
@@ -1035,6 +1078,7 @@ export interface ShiftOverviewSummary {
   canMarkAbsent: boolean
   canFinalizeGrading: boolean
   canPublishGrades: boolean
+  noAnswerCount?: number
 }
 
 export interface ShiftOverviewStudent {
@@ -1060,6 +1104,8 @@ export interface ShiftOverviewStudent {
   gradesPublishedAt: string | null
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
+  hasNoAnswers?: boolean
+  answeredSubmissionCount?: number
 }
 
 export interface ShiftAuditLogItem {

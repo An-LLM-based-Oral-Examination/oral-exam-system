@@ -39,9 +39,6 @@ vi.mock('@/services/practice.service', () => ({
 
 const COURSE_ID = '11111111-1111-4111-8111-111111111111'
 const SESSION_ID = '22222222-2222-4222-8222-222222222222'
-const QUESTION_ID = '33333333-3333-4333-8333-333333333333'
-const ANSWER_ID = '44444444-4444-4444-8444-444444444444'
-const CRITERION_ID = '55555555-5555-4555-8555-555555555555'
 
 interface FakeLiveHarness {
   controller: GeminiLiveSessionController
@@ -129,12 +126,15 @@ function stubBrowserAudioSupport(supported = true) {
 
 const TOKEN_RESPONSE = {
   sessionId: SESSION_ID,
-  questionId: QUESTION_ID,
-  questionTitle: 'Dependency Injection trong .NET 8',
-  questionContent: 'Giải thích sự khác nhau giữa Scoped, Transient và Singleton trong ASP.NET Core.',
-  cloCode: 'CLO2',
   courseCode: 'PRN231',
-  persona: 'se_tech_lead' as const,
+  courseName: 'Building Cross-Platform Back-End Application With .NET',
+  isEnglishCourse: false,
+  activeClosCount: 4,
+  questionId: null,
+  questionTitle: null,
+  questionContent: null,
+  cloCode: null,
+  persona: null,
   ephemeralToken: 'auth_tokens/ephemeral-live-123',
   model: 'gemini-3.8-live',
   expiresAtUtc: '2026-12-10T03:05:00Z',
@@ -144,26 +144,33 @@ const TOKEN_RESPONSE = {
   remainingSessionsTodayForCourse: 2,
 }
 
+const SUMMARY_TEXT = [
+  'Các nội dung đã trao đổi:',
+  '- Đã thảo luận về vòng đời Scoped, Transient và Singleton trong ASP.NET Core.',
+  '',
+  'Điểm mạnh:',
+  '- Nêu rõ phạm vi HTTP request của Scoped và ví dụ thực tế với DbContext.',
+  '',
+  'Điểm cần ôn thêm:',
+  '- Phân tích kỹ rủi ro Captive Dependency khi inject Scoped vào Singleton.',
+  '',
+  'Gợi ý bước tiếp theo:',
+  '- Thử cấu hình một service Scoped dùng chung với IServiceScopeFactory trong BackgroundService.',
+].join('\n')
+
 const COMPLETE_RESPONSE = {
   sessionId: SESSION_ID,
-  answerId: ANSWER_ID,
-  score: 8.5,
-  confidenceScore: 0.92,
-  feedback: 'Trình bày rõ ràng vòng đời service và đưa được ví dụ thực tế với DbContext.',
-  isSuspicious: false,
-  suspiciousReason: null,
+  summaryText: SUMMARY_TEXT,
   terminationReason: 'completed_by_student' as const,
   offTopicStrikes: 0,
   durationSeconds: 75,
-  details: [
-    {
-      criterionId: CRITERION_ID,
-      criterionName: 'Phân biệt đúng 3 vòng đời DI',
-      score: 8.5,
-      maxScore: 10,
-      comment: 'Nêu đúng phạm vi HTTP request của Scoped.',
-    },
-  ],
+  isSuspicious: false,
+  suspiciousReason: null,
+  answerId: null,
+  score: null,
+  confidenceScore: null,
+  feedback: SUMMARY_TEXT,
+  details: [],
 }
 
 function renderLivePage(harness: FakeLiveHarness, path = `/practice/live?courseId=${COURSE_ID}`) {
@@ -180,18 +187,18 @@ function renderLivePage(harness: FakeLiveHarness, path = `/practice/live?courseI
   )
 }
 
-async function enterActiveInterview(harness: FakeLiveHarness) {
+async function enterActiveDiscussion(harness: FakeLiveHarness) {
   renderLivePage(harness)
-  const preflightBtn = await screen.findByRole('button', { name: /Kiểm tra micro & chuẩn bị/i })
+  const preflightBtn = await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i })
   fireEvent.click(preflightBtn)
 
   const checkbox = await screen.findByRole('checkbox', { name: /tai nghe/i })
   fireEvent.click(checkbox)
 
-  const startBtn = screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i })
+  const startBtn = screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i })
   fireEvent.click(startBtn)
 
-  await screen.findByText('Phụ đề hội thoại trực tiếp')
+  await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
 }
 
 describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
@@ -243,17 +250,22 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     vi.unstubAllGlobals()
   })
 
-  it('1. Pre-Flight mic denial NEVER calls /live-sessions/token (0 quota burned) and offers fallback', async () => {
+  it('1. IDLE lobby has course picker only (no persona/difficulty) and Pre-Flight mic denial NEVER calls /token', async () => {
     const deniedErr = new Error('Permission denied')
     deniedErr.name = 'NotAllowedError'
     const harness = createFakeControllerHarness({ preflightError: deniedErr })
 
     renderLivePage(harness)
-    const preflightBtn = await screen.findByRole('button', { name: /Kiểm tra micro & chuẩn bị/i })
+    const preflightBtn = await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i })
+
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(document.querySelector('#live-difficulty-select')).toBeNull()
+    expect(screen.getByText('Không tính điểm số', { exact: true })).toBeInTheDocument()
+
     fireEvent.click(preflightBtn)
 
     expect(await screen.findByText(/Chưa thể mở micro/i)).toBeInTheDocument()
-    expect(screen.getByText(/Lượt luyện tập trong ngày KHÔNG bị trừ/i)).toBeInTheDocument()
+    expect(screen.getByText(/Lượt trò chuyện trong ngày KHÔNG bị trừ/i)).toBeInTheDocument()
     expect(practiceService.createLiveSessionToken).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: /Chuyển sang Luyện tập từng câu/i })).toHaveAttribute(
       'href',
@@ -261,37 +273,41 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     )
   })
 
-  it('2. Happy path: Pre-Flight -> /token -> live subtitles -> /complete -> Rubric Scorecard with collapsible transcript', async () => {
+  it('2. Happy path: Pre-Flight -> /token({ courseId }) -> subject scope discussion -> /complete -> 4-point Study Summary (no 0-10 score/Rubric)', async () => {
     const harness = createFakeControllerHarness()
-    await enterActiveInterview(harness)
+    await enterActiveDiscussion(harness)
 
     expect(practiceService.createLiveSessionToken).toHaveBeenCalledWith({
       courseId: COURSE_ID,
-      persona: 'se_tech_lead',
     })
+    expect(screen.getByText('Phạm vi môn học đang trò chuyện')).toBeInTheDocument()
+    expect(screen.queryByText(/Câu hỏi chính/i)).not.toBeInTheDocument()
 
     act(() => {
       harness.callbacks?.onTurnCommitted?.({
         role: 'examiner',
-        text: 'Em hãy phân biệt Scoped và Singleton trong ASP.NET Core.',
+        text: 'Chào bạn, hôm nay mình cùng ôn phần nào của PRN231 nhỉ?',
         timestampMs: 1_000,
       })
       harness.callbacks?.onTurnCommitted?.({
         role: 'student',
-        text: 'Scoped tạo một instance cho mỗi HTTP request còn Singleton dùng chung toàn ứng dụng.',
+        text: 'Em muốn hỏi sự khác nhau giữa Scoped và Singleton với DbContext ạ.',
         timestampMs: 8_000,
       })
     })
 
+    expect(screen.getByTestId('live-voice-stage')).toBeInTheDocument()
+    expect(screen.getByText('2 lượt đã ghi nhận')).toBeInTheDocument()
+    // Không hiển thị văn bản hội thoại trực tiếp trong lúc đang nói chuyện
     expect(
-      screen.getByText(/Scoped tạo một instance cho mỗi HTTP request/i),
-    ).toBeInTheDocument()
+      screen.queryByText(/Em muốn hỏi sự khác nhau giữa Scoped và Singleton với DbContext ạ/i),
+    ).not.toBeInTheDocument()
 
     // Verify ephemeralToken is NEVER written to sessionStorage
     const serializedStorage = Object.values(sessionStorage).join(' ')
     expect(serializedStorage).not.toContain(TOKEN_RESPONSE.ephemeralToken)
 
-    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Chấm điểm/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Tổng kết buổi học/i }))
 
     await waitFor(() => {
       expect(practiceService.completeLiveSession).toHaveBeenCalledWith(
@@ -307,19 +323,22 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
       )
     })
 
-    expect(await screen.findByText('Kết quả phỏng vấn trực tiếp')).toBeInTheDocument()
-    expect(screen.getByText('8.50')).toBeInTheDocument()
-    expect(screen.getByText('Phân biệt đúng 3 vòng đời DI')).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng kết buổi trò chuyện · Trợ giảng AI Live/i)).toBeInTheDocument()
+    expect(screen.getByText('Bản tổng kết buổi học')).toBeInTheDocument()
+    expect(screen.getByText(/Đã thảo luận về vòng đời Scoped/i)).toBeInTheDocument()
+    expect(screen.getByText('Đã tổng kết')).toBeInTheDocument()
+    expect(screen.queryByText(/Chi tiết theo tiêu chí Rubric/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\/10/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Xem lại hội thoại 2 chiều/i }))
     expect(
-      screen.getByText(/Scoped tạo một instance cho mỗi HTTP request/i),
+      screen.getByText(/Em muốn hỏi sự khác nhau giữa Scoped và Singleton với DbContext ạ/i),
     ).toBeInTheDocument()
   })
 
   it('3. OFF_TOPIC_WARNING Strike 1 displays warning banner, Strike 2 auto-closes WS and calls /complete(off_topic_terminated)', async () => {
     const harness = createFakeControllerHarness()
-    await enterActiveInterview(harness)
+    await enterActiveDiscussion(harness)
 
     act(() => {
       harness.callbacks?.onGuardEvent?.({
@@ -354,9 +373,16 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     })
   })
 
-  it('4. PROMPT_INJECTION immediately terminates session and submits prompt_injection_terminated', async () => {
+  it('4. PROMPT_INJECTION immediately terminates session, submits prompt_injection_terminated, and shows warning summary card', async () => {
+    vi.mocked(practiceService.completeLiveSession).mockResolvedValueOnce({
+      ...COMPLETE_RESPONSE,
+      summaryText: 'Phiên trò chuyện đã bị dừng ngay do phát hiện nội dung can thiệp chỉ thị hệ thống.',
+      isSuspicious: true,
+      suspiciousReason: 'Phát hiện Prompt Injection.',
+      terminationReason: 'prompt_injection_terminated',
+    })
     const harness = createFakeControllerHarness()
-    await enterActiveInterview(harness)
+    await enterActiveDiscussion(harness)
 
     act(() => {
       harness.callbacks?.onGuardEvent?.({
@@ -376,11 +402,14 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
         }),
       )
     })
+
+    expect(await screen.findByText('Thông báo kết thúc phiên')).toBeInTheDocument()
+    expect(screen.queryByText('Bản tổng kết buổi học')).not.toBeInTheDocument()
   })
 
   it('5. RECOVERABLE_DISCONNECT preserves turns[] on unexpected WS close and submits connection_lost', async () => {
     const harness = createFakeControllerHarness()
-    await enterActiveInterview(harness)
+    await enterActiveDiscussion(harness)
 
     act(() => {
       harness.callbacks?.onTurnCommitted?.({
@@ -392,10 +421,10 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     })
 
     expect(
-      await screen.findByText(/Mất kết nối trong quá trình phỏng vấn/i),
+      await screen.findByText(/Mất kết nối trong quá trình trò chuyện/i),
     ).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Chấm điểm phần đã trả lời/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Tạo tổng kết phần đã trao đổi/i }))
 
     await waitFor(() => {
       expect(practiceService.completeLiveSession).toHaveBeenCalledWith(
@@ -415,7 +444,7 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
 
   it('6. Early /abort (<= 15s & no student turn) refunds quota and returns cleanly to IDLE', async () => {
     const harness = createFakeControllerHarness()
-    await enterActiveInterview(harness)
+    await enterActiveDiscussion(harness)
 
     const abortBtn = screen.getByRole('button', { name: /Hủy sớm \(hoàn lượt\)/i })
     fireEvent.click(abortBtn)
@@ -438,14 +467,14 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     const harness = createFakeControllerHarness()
     renderLivePage(harness)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
     fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
 
     expect(
-      await screen.findByRole('heading', { name: /Phỏng vấn trực tiếp tạm thời gián đoạn/i }),
+      await screen.findByRole('heading', { name: /Trợ giảng AI Live tạm thời gián đoạn/i }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Lượt luyện tập trong ngày KHÔNG bị trừ/i)).toBeInTheDocument()
+    expect(screen.getByText(/Lượt trò chuyện trong ngày KHÔNG bị trừ/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('link', { name: /Chuyển sang Luyện tập từng câu/i }))
     expect(await screen.findByTestId('classic-practice-page')).toBeInTheDocument()
@@ -457,7 +486,7 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
       .mockResolvedValueOnce(COMPLETE_RESPONSE)
 
     const harness = createFakeControllerHarness()
-    await enterActiveInterview(harness)
+    await enterActiveDiscussion(harness)
 
     act(() => {
       harness.callbacks?.onTurnCommitted?.({
@@ -467,12 +496,12 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
       })
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Chấm điểm/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Tổng kết buổi học/i }))
 
-    expect(await screen.findByText(/Chưa thể gửi bài chấm điểm/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Thử nộp lại/i }))
+    expect(await screen.findByText(/Chưa thể lưu bản tổng kết buổi học/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Thử lưu lại/i }))
 
-    expect(await screen.findByText('Kết quả phỏng vấn trực tiếp')).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng kết buổi trò chuyện · Trợ giảng AI Live/i)).toBeInTheDocument()
     expect(practiceService.completeLiveSession).toHaveBeenCalledTimes(2)
   })
 
@@ -481,28 +510,28 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     harness.connect.mockRejectedValueOnce(new Error('WebSocket handshake rejected'))
 
     renderLivePage(harness)
-    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
     fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
 
     expect(
-      await screen.findByRole('heading', { name: /Không thể kết nối phòng phỏng vấn trực tiếp/i }),
+      await screen.findByRole('heading', { name: /Không thể kết nối phòng Trợ giảng AI Live/i }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Lượt luyện tập trong ngày KHÔNG bị trừ/i)).toBeInTheDocument()
+    expect(screen.getByText(/Lượt trò chuyện trong ngày KHÔNG bị trừ/i)).toBeInTheDocument()
     expect(practiceService.abortLiveSession).toHaveBeenCalledWith(SESSION_ID, {
       reason: 'ws_connect_failed',
       hadAnyUserTurn: false,
     })
   })
 
-  it('10. SPA unmount and pagehide during INTERVIEWING fire sendLiveAbortKeepalive exactly once', async () => {
+  it('10. SPA unmount and pagehide during DISCUSSING fire sendLiveAbortKeepalive exactly once', async () => {
     const harness = createFakeControllerHarness()
     const { unmount } = renderLivePage(harness)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
     fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i }))
-    await screen.findByText('Phụ đề hội thoại trực tiếp')
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+    await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
 
     // Trigger pagehide then SPA unmount -> keepalive abort fires once only
     act(() => {
@@ -521,10 +550,10 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     const harness2 = createFakeControllerHarness()
     const { unmount: unmount2 } = renderLivePage(harness2)
 
-    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
     fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
-    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i }))
-    await screen.findByText('Phụ đề hội thoại trực tiếp')
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+    await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
 
     unmount2()
     expect(practiceService.sendLiveAbortKeepalive).toHaveBeenCalledTimes(1)
@@ -549,16 +578,16 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
-      fireEvent.click(screen.getByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }))
+      fireEvent.click(screen.getByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
       fireEvent.click(screen.getByRole('checkbox', { name: /tai nghe/i }))
-      fireEvent.click(screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i }))
+      fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
-      expect(screen.getByText('Phụ đề hội thoại trực tiếp')).toBeInTheDocument()
+      expect(screen.getByText('Trò chuyện trực tiếp bằng giọng nói')).toBeInTheDocument()
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(21_000)
@@ -582,12 +611,12 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
-      fireEvent.click(screen.getByRole('button', { name: /Kiểm tra micro & chuẩn bị/i }))
+      fireEvent.click(screen.getByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
       fireEvent.click(screen.getByRole('checkbox', { name: /tai nghe/i }))
-      fireEvent.click(screen.getByRole('button', { name: /Bắt đầu phỏng vấn ngay/i }))
+      fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20)
       })
@@ -602,5 +631,89 @@ describe('PracticeLiveSessionPage — 9-State Deterministic Lifecycle', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('12. Clears draft on pagehide & 409 conflict, preserves retry + abort on 422, and refunds quota if connect throws after onOpen', async () => {
+    // Sub-case A: pagehide clears sessionStorage draft so reload never gets trapped in 409 loop
+    const harnessA = createFakeControllerHarness()
+    const { unmount: unmountA } = renderLivePage(harnessA)
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+    await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
+
+    act(() => {
+      harnessA.callbacks?.onTurnCommitted?.({
+        role: 'student',
+        text: 'Em muốn ôn về Dependency Injection.',
+        timestampMs: 2_000,
+      })
+    })
+    expect(Object.keys(sessionStorage).some((k) => k.includes(SESSION_ID))).toBe(true)
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(Object.keys(sessionStorage).some((k) => k.includes(SESSION_ID))).toBe(false)
+    unmountA()
+
+    // Sub-case B: 409 from /complete clears draft & hides retry; 422 preserves retry + offers "Hủy phiên hiện tại"
+    vi.mocked(practiceService.completeLiveSession).mockRejectedValueOnce({
+      status: 409,
+      detail: 'Phiên đã đóng.',
+    })
+    const harnessB = createFakeControllerHarness()
+    const { unmount: unmountB } = renderLivePage(harnessB)
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+    await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
+    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Tổng kết buổi học/i }))
+
+    expect(await screen.findByText(/Chưa thể lưu bản tổng kết buổi học/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Thử lưu lại/i })).not.toBeInTheDocument()
+    unmountB()
+
+    vi.mocked(practiceService.completeLiveSession).mockRejectedValueOnce({
+      status: 422,
+      detail: 'Phiên trò chuyện quá ngắn (dưới 10 giây).',
+    })
+    const harnessC = createFakeControllerHarness()
+    const { unmount: unmountC } = renderLivePage(harnessC)
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+    await screen.findByText('Trò chuyện trực tiếp bằng giọng nói')
+    fireEvent.click(screen.getByRole('button', { name: /Kết thúc & Tổng kết buổi học/i }))
+
+    expect(await screen.findByRole('button', { name: /Thử lưu lại/i })).toBeInTheDocument()
+    const abortPendingBtn = screen.getByRole('button', { name: /Hủy phiên hiện tại/i })
+    fireEvent.click(abortPendingBtn)
+    await waitFor(() => {
+      expect(practiceService.abortLiveSession).toHaveBeenCalledWith(SESSION_ID, {
+        reason: 'complete_aborted_by_student',
+        hadAnyUserTurn: false,
+      })
+    })
+    unmountC()
+
+    // Sub-case C: connect() throws AFTER onOpen (e.g. sendClientContent fails) -> still calls abortLiveSession(ws_connect_failed)
+    vi.mocked(practiceService.abortLiveSession).mockClear()
+    const harnessD = createFakeControllerHarness()
+    harnessD.connect.mockImplementationOnce(async (params: { callbacks: GeminiLiveCallbacks }) => {
+      params.callbacks.onOpen?.()
+      throw new Error('sendClientContent failed after open')
+    })
+    renderLivePage(harnessD)
+    fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra micro & vào trò chuyện/i }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /tai nghe/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu trò chuyện ngay/i }))
+
+    await waitFor(() => {
+      expect(practiceService.abortLiveSession).toHaveBeenCalledWith(SESSION_ID, {
+        reason: 'ws_connect_failed',
+        hadAnyUserTurn: false,
+      })
+    })
   })
 })

@@ -1474,6 +1474,10 @@ export function AuditEvidencePage() {
                                   <span className="rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2 py-0.5 text-[11px] font-bold text-[#1E3A5F]">
                                     Vắng thi · 0.00đ
                                   </span>
+                                ) : candidate.hasNoAnswers ? (
+                                  <span className="rounded-full border border-[#f3ddb0] bg-[#fff6e5] px-2 py-0.5 text-[11px] font-bold text-[#8d6118]">
+                                    Không làm câu nào · 0.00đ
+                                  </span>
                                 ) : (
                                   <StatusBadge
                                     status={candidate.status}
@@ -1602,6 +1606,24 @@ export function AuditEvidencePage() {
                           </div>
                         </div>
                       )}
+
+                      {activeCandidate.hasNoAnswers &&
+                        !isSuspendedCandidate(activeCandidate) &&
+                        !isAbsentCandidate(activeCandidate, shiftEnded) && (
+                          <div
+                            role="status"
+                            className="mt-3 flex items-start gap-2 rounded-xl border border-[#f3ddb0] bg-[#fff6e5] p-3 text-xs leading-relaxed text-[#855209]"
+                          >
+                            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                            <div>
+                              <p className="font-bold">Không làm câu nào · 0.00đ</p>
+                              <p className="mt-0.5 font-medium">
+                                Thí sinh đã vào phòng thi nhưng không ghi nhận câu trả lời nào trong
+                                suốt ca thi (khác với Vắng thi).
+                              </p>
+                            </div>
+                          </div>
+                        )}
 
                       {isAbsentCandidate(activeCandidate, shiftEnded) && (
                         <div

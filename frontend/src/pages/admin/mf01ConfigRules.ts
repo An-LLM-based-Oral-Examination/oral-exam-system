@@ -84,31 +84,31 @@ export const MF01_CONFIG_RULES: Record<string, MF01ConfigRule> = {
 
 export const LIVE_PRACTICE_CONFIG_RULES: Record<string, MF01ConfigRule> = {
   'Practice:LiveEnabled': {
-    label: 'Bật chế độ phỏng vấn trực tiếp (AI Live)',
+    label: 'Bật chế độ Trợ giảng AI Live',
     valueType: 'boolean',
     min: 0,
     max: 1,
     defaultValue: 'true',
-    description: 'Công tắc bật/tắt toàn cục chế độ phỏng vấn giọng nói trực tiếp theo thời gian thực (true hoặc false).',
+    description: 'Công tắc bật/tắt toàn cục chế độ trò chuyện giọng nói thời gian thực cùng Trợ giảng AI Live (true hoặc false).',
   },
   'Practice:LiveMaxSessionsPerCoursePerDay': {
-    label: 'Hạn ngạch phỏng vấn trực tiếp / môn / ngày',
+    label: 'Hạn ngạch Trợ giảng AI Live / môn / ngày',
     valueType: 'integer',
     min: 0,
     max: 20,
     defaultValue: '3',
-    description: 'Số phiên phỏng vấn trực tiếp mặc định mỗi ngày cho từng môn học theo GMT+7 (0 đến 20, mặc định 3).',
+    description: 'Số phiên Trợ giảng AI Live mặc định mỗi ngày cho từng môn học theo GMT+7 (0 đến 20, mặc định 3).',
   },
   'Practice:LiveMaxDurationSeconds': {
-    label: 'Thời lượng tối đa mỗi phiên phỏng vấn (giây)',
+    label: 'Thời lượng tối đa mỗi phiên Trợ giảng AI Live (giây)',
     valueType: 'integer',
     min: 60,
     max: 600,
     defaultValue: '300',
-    description: 'Thời lượng tối đa của một phiên phỏng vấn trực tiếp tính bằng giây (60 đến 600 giây, mặc định 300 giây).',
+    description: 'Thời lượng tối đa của một phiên Trợ giảng AI Live tính bằng giây (60 đến 600 giây, mặc định 300 giây).',
   },
   'Practice:LiveIdleTimeoutSeconds': {
-    label: 'Thời gian im lặng tự đóng phiên phỏng vấn (giây)',
+    label: 'Thời gian im lặng tự đóng phiên Trợ giảng AI Live (giây)',
     valueType: 'integer',
     min: 15,
     max: 120,
@@ -121,7 +121,7 @@ export const LIVE_PRACTICE_CONFIG_RULES: Record<string, MF01ConfigRule> = {
     min: 1,
     max: 5,
     defaultValue: '2',
-    description: 'Số lần nhắc lạc đề tối đa trước khi tự động đóng phiên phỏng vấn và chấm điểm (1 đến 5 lần, mặc định 2).',
+    description: 'Số lần nhắc lạc đề tối đa trước khi tự động đóng phiên Trợ giảng AI Live (1 đến 5 lần, mặc định 2).',
   },
 }
 

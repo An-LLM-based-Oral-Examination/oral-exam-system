@@ -121,6 +121,12 @@ function isToday(value: string) {
   return !Number.isNaN(date.getTime()) && date.toDateString() === now.toDateString()
 }
 
+function isExpiredInProgressShift(shift: ExamShift, nowMs: number) {
+  if (shift.status.toLowerCase() !== 'in_progress') return false
+  const endMs = Date.parse(shift.endTime)
+  return Number.isFinite(endMs) && endMs <= nowMs
+}
+
 export function ExaminationOfficerDashboardPage() {
   const { user } = useAuth()
   const [sessions, setSessions] = useState<OfficialExamSession[]>([])
@@ -135,6 +141,7 @@ export function ExaminationOfficerDashboardPage() {
   const [showAllUrgentAppeals, setShowAllUrgentAppeals] = useState(false)
   const [showAllBottomAppeals, setShowAllBottomAppeals] = useState(false)
   const [showAllBottomDlq, setShowAllBottomDlq] = useState(false)
+  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
   const loadEpochRef = useRef(0)
 
   const loadDashboard = useCallback(async () => {
@@ -158,6 +165,7 @@ export function ExaminationOfficerDashboardPage() {
     if (failed) {
       setError('Một số dữ liệu tổng quan chưa tải được. Bạn có thể thử làm mới.')
     }
+    setReferenceNowMs(Date.now())
     setIsLoading(false)
     setIsRefreshing(false)
   }, [])
@@ -200,13 +208,21 @@ export function ExaminationOfficerDashboardPage() {
   const shiftsAwaitingPublish = useMemo(
     () =>
       shifts
-        .filter((shift) => shift.status.toLowerCase() === 'completed' && !shift.isGradesPublished)
-        .sort(
-          (a, b) =>
+        .filter(
+          (shift) =>
+            (shift.status.toLowerCase() === 'completed' && !shift.isGradesPublished) ||
+            isExpiredInProgressShift(shift, referenceNowMs),
+        )
+        .sort((a, b) => {
+          const aExpired = isExpiredInProgressShift(a, referenceNowMs) ? 0 : 1
+          const bExpired = isExpiredInProgressShift(b, referenceNowMs) ? 0 : 1
+          if (aExpired !== bExpired) return aExpired - bExpired
+          return (
             (Date.parse(b.endTime || b.startTime) || 0) -
-            (Date.parse(a.endTime || a.startTime) || 0),
-        ),
-    [shifts],
+            (Date.parse(a.endTime || a.startTime) || 0)
+          )
+        }),
+    [referenceNowMs, shifts],
   )
 
   const pendingAppeals = useMemo(
@@ -479,6 +495,7 @@ export function ExaminationOfficerDashboardPage() {
                   <ul className="space-y-2">
                     {visibleUrgentShifts.map((shift, index) => {
                       const sessionTitle = sessionsById.get(shift.sessionId)?.title
+                      const isExpiredOpen = isExpiredInProgressShift(shift, referenceNowMs)
                       return (
                         <li
                           key={shift.id}
@@ -489,19 +506,29 @@ export function ExaminationOfficerDashboardPage() {
                           )}
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-[#0F2854]">
-                              {shift.shiftName || shift.id}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="truncate text-sm font-semibold text-[#0F2854]">
+                                {shift.shiftName || shift.id}
+                              </p>
+                              {isExpiredOpen ? (
+                                <span className={eoUi.pillWarning}>Hết giờ · Chờ chốt ca</span>
+                              ) : null}
+                            </div>
                             <p className="mt-0.5 truncate text-xs text-[#526D8F]">
                               {sessionTitle ? `${sessionTitle} · ` : ''}
                               {formatRoomLabLabel(shift.roomLab)}
                             </p>
                           </div>
                           <Link
-                            to={`/examination-officer/grades/${shift.id}`}
+                            to={
+                              isExpiredOpen
+                                ? `/examination-officer/monitor/${shift.id}`
+                                : `/examination-officer/grades/${shift.id}`
+                            }
                             className={cn(eoUi.btnPrimary, 'h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
                           >
-                            Mở công bố điểm <ArrowRight className="size-3.5" />
+                            {isExpiredOpen ? 'Chốt ca ngay' : 'Mở công bố điểm'}{' '}
+                            <ArrowRight className="size-3.5" />
                           </Link>
                         </li>
                       )
@@ -535,7 +562,7 @@ export function ExaminationOfficerDashboardPage() {
             <div className="min-w-0 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-[#526D8F]">
-                  Phúc khảo chờ Khảo thí ({appealsAwaitingOfficer.length})
+                  Phúc khảo cần thao tác ({appealsAwaitingOfficer.length})
                 </h3>
                 {appealsAwaitingOfficer.length > 5 ? (
                   <Link
@@ -548,7 +575,7 @@ export function ExaminationOfficerDashboardPage() {
               </div>
               {appealsAwaitingOfficer.length === 0 ? (
                 <p className="rounded-xl border-[1.5px] border-dashed border-[#6D9BCE] bg-[#EDF5FD] px-3.5 py-3 text-xs font-medium text-[#3A5A80]">
-                  Không có đơn phúc khảo nào chờ phân công hoặc phê duyệt.
+                  Không có đơn phúc khảo nào đang chờ phân công hoặc cập nhật điểm.
                 </p>
               ) : (
                 <>
@@ -571,12 +598,12 @@ export function ExaminationOfficerDashboardPage() {
                                 {appeal.sessionTitle ? ` · ${appeal.sessionTitle}` : ''}
                               </p>
                               <span className={isReadyForApproval ? eoUi.pillBrand : eoUi.pillWarning}>
-                                {isReadyForApproval ? 'Chờ duyệt' : 'Chờ gán GV'}
+                                {isReadyForApproval ? 'Chờ cập nhật điểm' : 'Chờ phân công GV'}
                               </span>
                             </div>
                             <p className="mt-0.5 truncate text-xs text-[#526D8F]">
                               {isReadyForApproval
-                                ? 'Chờ duyệt kết quả phúc khảo'
+                                ? 'Giảng viên đã chấm lại; cần cập nhật điểm theo kết quả.'
                                 : 'Cần phân công giảng viên'}
                             </p>
                           </div>
@@ -584,7 +611,7 @@ export function ExaminationOfficerDashboardPage() {
                             to={`/examination-officer/appeals/${appeal.id}`}
                             className={cn(eoUi.btnOutline, 'h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
                           >
-                            Xử lý đơn <ArrowRight className="size-3.5" />
+                            {isReadyForApproval ? 'Cập nhật điểm' : 'Phân công GV'} <ArrowRight className="size-3.5" />
                           </Link>
                         </li>
                       )
@@ -683,9 +710,15 @@ export function ExaminationOfficerDashboardPage() {
                       {formatEoTimeRange(shift.startTime, shift.endTime)}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <span className={cn(statusMeta.chipClass, 'whitespace-nowrap')}>
-                        {statusMeta.label}
-                      </span>
+                      {isExpiredInProgressShift(shift, referenceNowMs) ? (
+                        <span className={cn(eoUi.pillWarning, 'whitespace-nowrap')}>
+                          Hết giờ · Chờ chốt
+                        </span>
+                      ) : (
+                        <span className={cn(statusMeta.chipClass, 'whitespace-nowrap')}>
+                          {statusMeta.label}
+                        </span>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="flex justify-end gap-2">
@@ -769,7 +802,7 @@ export function ExaminationOfficerDashboardPage() {
                 </Link>
               ) : null}
             </div>
-            <p className={eoUi.cardHint}>Đơn phúc khảo đang chờ phân công hoặc phê duyệt.</p>
+            <p className={eoUi.cardHint}>Đơn phúc khảo đang chờ phân công hoặc cập nhật điểm.</p>
           </div>
           <div className="flex-1 space-y-2.5 bg-[#DFECF9]/75 p-4 sm:p-5">
             {isLoading && pendingAppeals.length === 0 ? (
@@ -797,7 +830,7 @@ export function ExaminationOfficerDashboardPage() {
                     statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
                       ? 'Chưa phân công'
                       : statusUpper === 'REGRADED_BY_LECTURER'
-                        ? 'Chờ Khảo thí duyệt'
+                        ? 'Chờ cập nhật điểm'
                         : 'Đã phân công'
                   return (
                     <Link

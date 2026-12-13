@@ -264,4 +264,17 @@ export const officialBlueprintService = {
     )
     return normalizeOfficialBlueprint(unwrapPayload(response.data))
   },
+
+  async activateVersion(
+    courseId: string,
+    structureId: string,
+    signal?: AbortSignal,
+  ): Promise<OfficialBlueprintDto> {
+    const response = await apiClient.post<unknown>(
+      `/courses/${encodeURIComponent(courseId)}/official-blueprint/versions/${encodeURIComponent(structureId)}/activate`,
+      {},
+      ...(signal ? [{ signal }] : []),
+    )
+    return normalizeOfficialBlueprint(unwrapPayload(response.data))
+  },
 }

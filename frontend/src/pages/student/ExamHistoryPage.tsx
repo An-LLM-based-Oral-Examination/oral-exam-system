@@ -57,6 +57,9 @@ interface LiveOfficialExamSummary {
   endTime: string
   seatNumber: number
   status: string
+  shiftStatus?: string
+  submittedAt?: string | null
+  hasNoAnswers?: boolean
   finalScore: number | null
   isLocked: boolean
   isGradesPublished?: boolean
@@ -929,9 +932,29 @@ function OfficialExamLists({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
+  const SUBMITTED_OR_FINISHED_TICKET_STATUSES = new Set([
+    'SUBMITTED',
+    'AI_GRADED',
+    'AUDITED',
+    'LOCKED',
+    'PUBLISHED',
+  ])
   const statusOf = (ticket: LiveOfficialExamSummary) => {
     if (isPublishedOfficialTicket(ticket.status, ticket)) return 'published'
+    const shiftStatus = (ticket.shiftStatus ?? '').trim().toLowerCase()
+    const ticketStatus = ticket.status.trim().toUpperCase()
+    if (shiftStatus === 'cancelled') {
+      return 'cancelled'
+    }
+    if (shiftStatus === 'completed' || shiftStatus === 'closed') {
+      return 'awaiting'
+    }
+    if (Boolean(ticket.submittedAt) || SUBMITTED_OR_FINISHED_TICKET_STATUSES.has(ticketStatus)) {
+      return 'awaiting'
+    }
     if (Date.parse(ticket.endTime) <= now) return 'awaiting'
+    if (shiftStatus === 'in_progress' || ticketStatus === 'IN_PROGRESS') return 'live'
+    if (shiftStatus === 'scheduled') return 'upcoming'
     return Date.parse(ticket.startTime) <= now ? 'live' : 'upcoming'
   }
   const filters = [
@@ -949,7 +972,7 @@ function OfficialExamLists({
     }
   }
   const rows = tickets.filter((ticket) => statusFilter === 'all' || statusOf(ticket) === statusFilter)
-  const rank = { live: 0, upcoming: 1, awaiting: 2, published: 3 }
+  const rank = { live: 0, upcoming: 1, awaiting: 2, published: 3, cancelled: 4 }
   rows.sort((a, b) => {
     const first = statusOf(a)
     const second = statusOf(b)
@@ -992,6 +1015,11 @@ function OfficialExamLists({
             const published = isPublishedOfficialTicket(ticket.status, ticket)
             const appeal = latestByTicket.get(ticket.ticketId)
             const status = statusOf(ticket)
+            const shiftStatus = (ticket.shiftStatus ?? '').trim().toLowerCase()
+            const ticketStatus = ticket.status.trim().toUpperCase()
+            const isCancelledShift = shiftStatus === 'cancelled'
+            const hasSubmitted =
+              Boolean(ticket.submittedAt) || SUBMITTED_OR_FINISHED_TICKET_STATUSES.has(ticketStatus)
             const ended = status === 'awaiting' || status === 'published'
             const appealStatus = appeal?.status.trim().toUpperCase()
             const appealLabel = appealStatus === 'APPROVED' || appealStatus === 'REJECTED'
@@ -1013,18 +1041,31 @@ function OfficialExamLists({
                     {ticket.courseCode && <span className={cn(ds.mutedChip, 'font-mono')}>{ticket.courseCode}</span>}
                     <span className={cn(
                       ds.infoChip,
-                      ended
-                        ? ds.mutedChip
-                        : status === 'live'
-                          ? 'border-[#83cfc8] bg-[#d6f5ef] text-[#075e57]'
-                          : 'border-[#abc8ec] bg-[#e3efff] text-[#174786]',
+                      isCancelledShift
+                        ? 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]'
+                        : ended
+                          ? ds.mutedChip
+                          : status === 'live'
+                            ? 'border-[#83cfc8] bg-[#d6f5ef] text-[#075e57]'
+                            : 'border-[#abc8ec] bg-[#e3efff] text-[#174786]',
                     )}>
-                      {ended ? 'Đã kết thúc' : status === 'live' ? 'Đang diễn ra' : 'Sắp diễn ra'}
+                      {isCancelledShift
+                        ? 'Ca thi đã hủy'
+                        : ended
+                          ? hasSubmitted && !published
+                            ? 'Đã nộp bài'
+                            : 'Đã kết thúc'
+                          : status === 'live'
+                            ? 'Đang diễn ra'
+                            : 'Sắp diễn ra'}
                     </span>
-                    {ended && (
+                    {ended && !isCancelledShift && (
                       <span className={published ? ds.successChip : officialWarningChip}>
                         {published ? 'Đã công bố điểm' : 'Chờ công bố điểm'}
                       </span>
+                    )}
+                    {published && ticket.hasNoAnswers && (
+                      <span className={officialWarningChip}>Không làm câu nào</span>
                     )}
                     {appeal && (
                       <span className={officialAppealStatusChip(appeal.status)}>{appealLabel}</span>
@@ -1148,6 +1189,10 @@ export function StudentOfficialExamsPage() {
               endTime: String(read('endTime') ?? ''),
               seatNumber: Number(read('seatNumber') ?? 0),
               status: String(read('status') ?? ''),
+              shiftStatus: typeof read('shiftStatus') === 'string' ? String(read('shiftStatus')) : undefined,
+              submittedAt: typeof read('submittedAt') === 'string' ? String(read('submittedAt')) : null,
+              hasNoAnswers:
+                typeof read('hasNoAnswers') === 'boolean' ? Boolean(read('hasNoAnswers')) : undefined,
               finalScore:
                 typeof read('finalScore') === 'number' ? Number(read('finalScore')) : null,
               isLocked: Boolean(read('isLocked')),

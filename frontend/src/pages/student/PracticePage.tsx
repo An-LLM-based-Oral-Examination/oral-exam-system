@@ -140,12 +140,51 @@ function formatPracticeDate(value: string) {
   }).format(new Date(value))
 }
 
+function isGuardTerminatedLiveReason(
+  reason?: PracticeHistoryItem['liveTerminationReason'],
+) {
+  return reason === 'off_topic_terminated' || reason === 'prompt_injection_terminated'
+}
+
+function isGuardTerminatedLiveSession(item: PracticeHistoryItem) {
+  return (
+    item.practiceMode === 'live_voice' &&
+    item.status === 'completed' &&
+    item.averageScore === null &&
+    isGuardTerminatedLiveReason(item.liveTerminationReason)
+  )
+}
+
+function isCompletedLiveSummary(item: PracticeHistoryItem) {
+  return (
+    item.practiceMode === 'live_voice' &&
+    item.status === 'completed' &&
+    item.averageScore === null &&
+    !isGuardTerminatedLiveReason(item.liveTerminationReason)
+  )
+}
+
 function isCompletedWithoutAnswers(item: PracticeHistoryItem) {
-  return item.status === 'completed' && item.answeredQuestions === 0 && item.averageScore === null
+  return (
+    !isCompletedLiveSummary(item) &&
+    !isGuardTerminatedLiveSession(item) &&
+    item.status === 'completed' &&
+    item.answeredQuestions === 0 &&
+    item.averageScore === null
+  )
+}
+
+function formatLiveDurationLabel(seconds?: number | null) {
+  if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) {
+    const mins = Math.floor(seconds / 60)
+    const secs = Math.floor(seconds % 60)
+    return `${mins}p ${String(secs).padStart(2, '0')}s`
+  }
+  return 'Trò chuyện theo môn'
 }
 
 function getPracticeModeLabel(mode: PracticeHistoryItem['practiceMode']) {
-  if (mode === 'live_voice') return 'Phỏng vấn trực tiếp'
+  if (mode === 'live_voice') return 'Trợ giảng AI Live'
   return mode === 'per_question' ? 'Luyện từng câu' : 'Luyện trọn gói'
 }
 
@@ -921,38 +960,68 @@ export function PracticePage() {
                 <EmptyState className="flex-1 justify-center" icon={History} title="Chưa có phiên luyện tập nào" description="Lịch sử và điểm sẽ hiện sau khi luyện tập." />
               ) : (
                 <ul className="grid min-h-0 flex-1 grid-rows-[repeat(4,minmax(min-content,1fr))] overflow-y-auto overscroll-contain">
-                  {recentPracticeHistory.slice(0, 4).map((item) => (
+                  {recentPracticeHistory.slice(0, 4).map((item) => {
+                    const isLiveSummary = isCompletedLiveSummary(item)
+                    const isLiveGuardTerminated = isGuardTerminatedLiveSession(item)
+                    const isLiveMode = item.practiceMode === 'live_voice'
+                    return (
                     <li key={item.sessionId} className="relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-[#9EB7D2] px-3 py-2 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-                      <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]"><Mic2 className="size-5" aria-hidden="true" /></span>
+                      <span className="grid size-10 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]">
+                        {isLiveMode ? <AudioLines className="size-5" aria-hidden="true" /> : <Mic2 className="size-5" aria-hidden="true" />}
+                      </span>
                       <div className="min-w-0">
                         <h3 title={item.courseName} className="truncate text-sm leading-snug font-bold text-[#0F2854]">{item.courseName}</h3>
                         <div className="mt-1.5 flex min-w-0 items-center gap-x-2 text-xs text-[#1E3A5F]">
                           <span className={cn('shrink-0 rounded-full border px-2 py-0.5 font-bold whitespace-nowrap',
-                            item.averageScore !== null ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
-                              : item.status === 'abandoned' ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
+                            item.averageScore !== null || isLiveSummary ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                              : isLiveGuardTerminated || item.status === 'abandoned' ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
                                 : item.status === 'timed_out' ? 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]'
                                   : item.status === 'in_progress' ? 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]'
                                     : isCompletedWithoutAnswers(item) ? 'border-[#CBD8E6] bg-[#EFF4F9] text-[#1E3A5F]'
                                       : 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]')}>
-                            {item.averageScore !== null ? `${item.averageScore.toFixed(2)}/10` : item.status === 'in_progress' ? 'Đang làm' : item.status === 'abandoned' ? 'Đã bỏ' : item.status === 'timed_out' ? 'Hết giờ' : isCompletedWithoutAnswers(item) ? 'Không trả lời' : 'Đang chấm'}
+                            {item.averageScore !== null
+                              ? `${item.averageScore.toFixed(2)}/10`
+                              : isLiveSummary
+                                ? 'Đã tổng kết'
+                                : isLiveGuardTerminated
+                                  ? 'Kết thúc sớm'
+                                  : item.status === 'in_progress'
+                                    ? 'Đang làm'
+                                    : item.status === 'abandoned'
+                                      ? 'Đã bỏ'
+                                      : item.status === 'timed_out'
+                                        ? 'Hết giờ'
+                                        : isCompletedWithoutAnswers(item)
+                                          ? 'Không trả lời'
+                                          : 'Đang chấm'}
                           </span>
                           <time className="min-w-0 truncate" title={formatPracticeDate(item.startedAt)} dateTime={item.startedAt}>{formatPracticeDate(item.startedAt)}</time>
-                          <span className="shrink-0 whitespace-nowrap">{item.answeredQuestions}/{item.totalQuestions} câu</span>
+                          <span className="shrink-0 whitespace-nowrap">
+                            {isLiveMode && item.totalQuestions === 0
+                              ? formatLiveDurationLabel(item.liveDurationSeconds)
+                              : `${item.answeredQuestions}/${item.totalQuestions} câu`}
+                          </span>
                         </div>
                       </div>
                       <div className="col-start-2 min-w-0 sm:col-start-3">
-                        {item.status === 'in_progress' && item.practiceMode !== 'live_voice' ? (
+                        {item.status === 'in_progress' && !isLiveMode ? (
                           <Link to={`/practice/session?session=${encodeURIComponent(item.sessionId)}`} className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-lg px-3 text-xs')}>
                             <ArrowRight className="size-3" /> Tiếp tục
                           </Link>
                         ) : (
                           <button type="button" onClick={() => void openPracticeScorecard(item.sessionId)} className={cn(ds.outlineButton, 'h-9 min-h-9 rounded-lg px-3 text-xs')}>
-                            <Eye className="size-3" /> Xem điểm
+                            <Eye className="size-3" />{' '}
+                            {isLiveSummary
+                              ? 'Xem tổng kết'
+                              : isLiveMode && item.averageScore === null
+                                ? 'Xem chi tiết'
+                                : 'Xem điểm'}
                           </button>
                         )}
                       </div>
                     </li>
-                  ))}
+                    )
+                  })}
                 </ul>
               )}
               {!isLoadingData && practiceHistory.length > 0 && (
@@ -995,7 +1064,11 @@ export function PracticePage() {
           ) : undefined}
         >
           <div className="divide-y divide-[#9EB7D2] px-5">
-            {visiblePracticeHistory.map((item) => (
+            {visiblePracticeHistory.map((item) => {
+              const isLiveSummary = isCompletedLiveSummary(item)
+              const isLiveGuardTerminated = isGuardTerminatedLiveSession(item)
+              const isLiveMode = item.practiceMode === 'live_voice'
+              return (
               <article
                 key={item.sessionId}
                 className="relative flex min-w-0 flex-col justify-between gap-3 bg-white py-4 transition-shadow hover:z-10 hover:shadow-[0_7px_7px_-7px_rgba(15,40,84,0.55)] sm:flex-row sm:items-center"
@@ -1019,22 +1092,38 @@ export function PracticePage() {
                   </div>
                   <h3 className="mt-1.5 text-sm font-bold text-[#0F2854]">{item.courseName}</h3>
                   <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                    Đã trả lời {item.answeredQuestions}/{item.totalQuestions} câu chính
+                    {isLiveMode && item.totalQuestions === 0
+                      ? `Trò chuyện theo môn · ${formatLiveDurationLabel(item.liveDurationSeconds)}`
+                      : `Đã trả lời ${item.answeredQuestions}/${item.totalQuestions} câu chính`}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className={isCompletedWithoutAnswers(item) ? ds.mutedChip : item.averageScore === null ? ds.infoChip : ds.successChip}>
+                  <span
+                    className={
+                      isLiveSummary || item.averageScore !== null
+                        ? ds.successChip
+                        : isLiveGuardTerminated || item.status === 'abandoned'
+                          ? cn(ds.infoChip, 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]')
+                          : isCompletedWithoutAnswers(item)
+                            ? ds.mutedChip
+                            : ds.infoChip
+                    }
+                  >
                     {item.averageScore !== null
                       ? `${item.averageScore.toFixed(1)}/10`
-                      : item.status === 'abandoned'
-                        ? 'Đã bỏ'
-                        : item.status === 'timed_out'
-                          ? 'Hết giờ'
-                          : item.status === 'in_progress'
-                            ? 'Đang làm'
-                            : isCompletedWithoutAnswers(item) ? 'Không trả lời' : 'Đang chấm'}
+                      : isLiveSummary
+                        ? 'Đã tổng kết'
+                        : isLiveGuardTerminated
+                          ? 'Kết thúc sớm'
+                          : item.status === 'abandoned'
+                            ? 'Đã bỏ'
+                            : item.status === 'timed_out'
+                              ? 'Hết giờ'
+                              : item.status === 'in_progress'
+                                ? 'Đang làm'
+                                : isCompletedWithoutAnswers(item) ? 'Không trả lời' : 'Đang chấm'}
                   </span>
-                  {item.status === 'in_progress' && item.practiceMode !== 'live_voice' && (
+                  {item.status === 'in_progress' && !isLiveMode && (
                     <Link
                       to={`/practice/session?session=${encodeURIComponent(item.sessionId)}`}
                       onClick={() => setShowAllHistoryModal(false)}
@@ -1053,11 +1142,16 @@ export function PracticePage() {
                     className={cn(ds.outlineButton, 'shrink-0')}
                   >
                     <FileCheck2 className="size-3.5" />
-                    Xem câu hỏi & nhận xét
+                    {isLiveSummary
+                      ? 'Xem tổng kết & hội thoại'
+                      : isLiveMode && item.averageScore === null
+                        ? 'Xem hội thoại'
+                        : 'Xem câu hỏi & nhận xét'}
                   </button>
                 </div>
               </article>
-            ))}
+              )
+            })}
           </div>
         </FormDialog>
       )}

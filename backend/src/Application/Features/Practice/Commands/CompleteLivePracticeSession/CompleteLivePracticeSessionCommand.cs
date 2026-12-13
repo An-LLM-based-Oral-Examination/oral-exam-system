@@ -27,13 +27,14 @@ public sealed record LivePracticeScorecardDetailDto(
 
 public sealed record CompleteLivePracticeSessionResponse(
     Guid SessionId,
-    Guid AnswerId,
-    decimal Score,
-    decimal ConfidenceScore,
-    string Feedback,
+    string SummaryText,
     bool IsSuspicious,
     string? SuspiciousReason,
     string TerminationReason,
     int OffTopicStrikes,
     int DurationSeconds,
-    IReadOnlyList<LivePracticeScorecardDetailDto> Details);
+    Guid? AnswerId = null,
+    decimal? Score = null,
+    decimal? ConfidenceScore = null,
+    string Feedback = "",
+    IReadOnlyList<LivePracticeScorecardDetailDto>? Details = null);
