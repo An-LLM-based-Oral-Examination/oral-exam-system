@@ -1,7 +1,6 @@
 import { StrictMode } from 'react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerExamDetailPage } from '../ExaminationOfficerExamDetailPage'
 import { ExaminationOfficerDlqPage } from '../ExaminationOfficerDlqPage'
@@ -652,9 +651,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(await screen.findByLabelText(/Số bộ đề cần chuẩn bị/)).toHaveValue(24)
   })
 
-  it('allows clearing and typing multi-digit roomCountInput in BatchShiftCreatorModal and normalizes [1..50] on blur', async () => {
-    const user = userEvent.setup()
-
+  async function renderRoomCountModal() {
     render(
       <BatchShiftCreatorModal
         open
@@ -668,42 +665,50 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       />,
     )
 
-    const input = screen.getByLabelText('Số lượng phòng') as HTMLInputElement
+    return (await screen.findByLabelText('Số lượng phòng')) as HTMLInputElement
+  }
+
+  it('preserves multi-digit room input, restores an empty value on blur, and synchronizes presets', async () => {
+    const input = await renderRoomCountModal()
     expect(input.value).toBe('1')
 
-    await user.clear(input)
+    fireEvent.change(input, { target: { value: '' } })
     expect(input.value).toBe('')
 
-    await user.type(input, '15')
+    fireEvent.change(input, { target: { value: '1' } })
+    expect(input.value).toBe('1')
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(1)
+    fireEvent.change(input, { target: { value: '15' } })
     expect(input.value).toBe('15')
     expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(15)
     expect(screen.getByRole('button', { name: 'Mở 15 phòng thi' })).toBeInTheDocument()
 
     // Empty blur restores current valid room count
-    await user.clear(input)
+    fireEvent.change(input, { target: { value: '' } })
     expect(input.value).toBe('')
     fireEvent.blur(input)
     expect(input.value).toBe('15')
     expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(15)
 
-    // Out-of-range > 50 clamps to 50 on blur
-    await user.clear(input)
-    await user.type(input, '75')
-    fireEvent.blur(input)
-    expect(input.value).toBe('50')
-    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(50)
-
-    // Out-of-range < 1 clamps to 1 on blur
-    await user.clear(input)
-    await user.type(input, '0')
-    fireEvent.blur(input)
-    expect(input.value).toBe('1')
-    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(1)
-
     // Preset button synchronizes draft input state
-    await user.click(screen.getByRole('button', { name: '3' }))
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
     expect(input.value).toBe('3')
     expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(3)
+  })
+
+  it.each([
+    ['75', '50', 50],
+    ['0', '1', 1],
+  ] as const)('clamps room count %s to %s only on blur', async (draft, normalized, count) => {
+    const input = await renderRoomCountModal()
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
+    expect(input.value).toBe('3')
+    fireEvent.change(input, { target: { value: draft } })
+    expect(input.value).toBe(draft)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(3)
+    fireEvent.blur(input)
+    expect(input.value).toBe(normalized)
+    expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(count)
   })
 
   it('M4-8 & Step 4 streamlining: lets EO distribute exam sets directly in Step 4, omits duplicate BYOD button, avoids duplicate Phòng prefix, and reloads after updateShiftStatus', async () => {
