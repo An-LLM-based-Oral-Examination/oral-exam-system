@@ -213,12 +213,21 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: 'p2' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị trong ca/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows và tổ hợp chuyển ứng dụng/ }))
+    expect(screen.getByRole('checkbox', { name: /Giám sát mất focus/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
     fireEvent.click(screen.getByRole('button', { name: /Mở 2 phòng thi/ }))
 
     await waitFor(() =>
       expect(officialExamService.batchOpenShifts).toHaveBeenCalledWith(
         'session-1',
         expect.objectContaining({
+          allowMultipleDisplays: true,
+          enforceUniqueDevice: false,
+          enableKeyboardLockdown: false,
+          enableFocusMonitoring: false,
           rooms: expect.arrayContaining([
             expect.objectContaining({ proctorUserId: 'p1', examinerUserId: 'e1', maxSeats: 24 }),
             expect.objectContaining({ proctorUserId: 'p2', examinerUserId: 'e2', maxSeats: 24 }),

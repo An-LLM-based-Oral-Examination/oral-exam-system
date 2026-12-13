@@ -76,6 +76,7 @@ public sealed class IssueKioskEmergencyExitChallengeRequest
 public sealed class UpdateKioskEnvironmentPolicyRequest
 {
     public bool AllowMultipleDisplays { get; set; }
+    public bool? EnableFocusMonitoring { get; set; }
 }
 
 /// <summary>
@@ -119,6 +120,7 @@ public class OfficialExamsController : ControllerBase
     [HttpPut("shifts/{shiftId:guid}/kiosk-environment-policy")]
     [Authorize(Roles = "examination_officer")]
     [ProducesResponseType(typeof(KioskEnvironmentPolicyResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> UpdateKioskEnvironmentPolicy(
         Guid shiftId,
         [FromBody] UpdateKioskEnvironmentPolicyRequest request,
@@ -129,9 +131,9 @@ public class OfficialExamsController : ControllerBase
                 GetCurrentUserId(),
                 shiftId,
                 request.AllowMultipleDisplays,
-                ResolveRemoteIpAddress()),
+                ResolveRemoteIpAddress(), request.EnableFocusMonitoring),
             cancellationToken);
-        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+        return result.IsSuccess ? Ok(result.Value) : ShiftMutationProblem.Create(result.Error);
     }
 
     /// <summary>
@@ -836,7 +838,10 @@ public class OfficialExamsController : ControllerBase
             request.StartTime,
             request.EndTime,
             request.Rooms,
-            request.CheckInPhotoPolicy), cancellationToken);
+            request.CheckInPhotoPolicy,
+            request.AllowMultipleDisplays,
+            request.EnforceUniqueDevice,
+            request.EnableKeyboardLockdown, request.EnableFocusMonitoring), cancellationToken);
 
         return result.IsSuccess
             ? StatusCode(StatusCodes.Status201Created, result.Value)
@@ -1129,7 +1134,8 @@ public class OfficialExamsController : ControllerBase
         var result = await _sender.Send(new UpdateExamShiftCommand(actorId.Value, GetActorRole(), id,
             request.ShiftName, request.RoomLab, request.StartTime, request.EndTime,
             request.ProctorUserId, request.ExaminerUserId, request.MaxSeats,
-            request.CheckInPhotoPolicy), cancellationToken);
+            request.CheckInPhotoPolicy, request.AllowMultipleDisplays,
+            request.EnforceUniqueDevice, request.EnableKeyboardLockdown, request.EnableFocusMonitoring), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -1176,7 +1182,10 @@ public class OfficialExamsController : ControllerBase
             request.ProctorUserId,
             request.ExaminerUserId,
             request.MaxSeats,
-            request.CheckInPhotoPolicy), cancellationToken);
+            request.CheckInPhotoPolicy,
+            request.AllowMultipleDisplays,
+            request.EnforceUniqueDevice,
+            request.EnableKeyboardLockdown, request.EnableFocusMonitoring), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }

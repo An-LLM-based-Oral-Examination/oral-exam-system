@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerExamDetailPage } from '../ExaminationOfficerExamDetailPage'
 import { ExaminationOfficerDlqPage } from '../ExaminationOfficerDlqPage'
 import { BatchShiftCreatorModal } from '@/components/examination-officer/BatchShiftCreatorModal'
@@ -87,6 +87,16 @@ const activeScheduledShift = {
 }
 
 describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () => {
+  const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  const scrollIntoView = vi.fn()
+  beforeAll(() => {
+    // JSDOM has no layout/scrolling; Chrome E2E checks actual alert visibility.
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+  })
+  afterAll(() => {
+    if (originalScrollIntoView) Object.defineProperty(Element.prototype, 'scrollIntoView', originalScrollIntoView)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(examPreparationService.list).mockResolvedValue([])
@@ -401,6 +411,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(
       await screen.findByText('Vui lòng chọn Giám thị cho ca thi trước khi lưu.'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveFocus()
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
     expect(officialExamService.updateShift).not.toHaveBeenCalled()
 
     // Select proctor only -> still requires examiner

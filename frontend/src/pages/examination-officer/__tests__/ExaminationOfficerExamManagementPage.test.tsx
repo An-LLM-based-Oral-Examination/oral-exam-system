@@ -6,6 +6,7 @@ import { toast } from '@/components/common/toastStore'
 import { classService } from '@/services/class.service'
 import { courseService } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
+import { DEFAULT_SHIFT_KIOSK_POLICY } from '@/components/examination-officer/shiftKioskPolicy'
 
 vi.mock('@/services/class.service', () => ({
   classService: {
@@ -159,6 +160,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
   }
 
   beforeEach(() => {
+    officialExamService.batchOpenShifts = batchOpenShifts
     vi.clearAllMocks()
     listSemesters.mockResolvedValue([semester])
     listSemesterCourseOfferings.mockResolvedValue([offering])
@@ -407,6 +409,11 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
     fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    fireEvent.change(screen.getByLabelText('Ảnh điểm danh'), { target: { value: 'DISABLED' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
     await goToStep3AndSubmit()
 
     await waitFor(() =>
@@ -414,6 +421,11 @@ describe('ExaminationOfficerExamManagementPage', () => {
         expect.objectContaining({
           sessionId: 'session-1',
           examinerUserId: 'examiner-1',
+          checkInPhotoPolicy: 'DISABLED',
+          allowMultipleDisplays: true,
+          enforceUniqueDevice: false,
+          enableKeyboardLockdown: false,
+          enableFocusMonitoring: false,
           startTime: new Date('2026-11-20T08:00').toISOString(),
           endTime: new Date('2026-11-20T09:30').toISOString(),
         }),
@@ -548,7 +560,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
   })
 
-  it('creates multiple rooms in one shift via batchOpenShifts when adding a second room', async () => {
+  it.each([true, false])('creates multiple rooms preserving kiosk policies with batch available=%s', async (useBatch) => {
+    if (!useBatch) officialExamService.batchOpenShifts = undefined as never
     getCourseLecturers.mockResolvedValue([
       ...courseLecturers,
       {
@@ -620,10 +633,32 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(examinerSelects[0]).toHaveValue('examiner-1')
     expect(examinerSelects[1]).toHaveValue('examiner-2')
 
+    const selectedPolicy = {
+      checkInPhotoPolicy: 'DISABLED',
+      allowMultipleDisplays: true,
+      enforceUniqueDevice: false,
+      enableKeyboardLockdown: false,
+      enableFocusMonitoring: false,
+    }
+    fireEvent.change(screen.getByLabelText('Ảnh điểm danh'), { target: { value: 'DISABLED' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
+
     await goToStep3AndSubmit()
 
+    if (!useBatch) {
+      await waitFor(() => expect(createShift).toHaveBeenCalledTimes(2))
+      for (const [request] of createShift.mock.calls) {
+        expect(request).toEqual(expect.objectContaining(selectedPolicy))
+      }
+      expect(batchOpenShifts).not.toHaveBeenCalled()
+      return
+    }
     await waitFor(() =>
       expect(batchOpenShifts).toHaveBeenCalledWith('session-1', {
+        ...selectedPolicy,
         shiftGroupName: 'Ca 1',
         startTime: new Date('2026-11-20T08:00').toISOString(),
         endTime: new Date('2026-11-20T09:30').toISOString(),
@@ -683,6 +718,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(createShift).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
+        ...DEFAULT_SHIFT_KIOSK_POLICY,
         shiftName: 'Ca 1',
         roomLab: 'Lab 402',
         startTime: new Date('2026-11-20T08:00').toISOString(),

@@ -255,6 +255,37 @@ public sealed class OfficialExamByodDeviceLockTests
         sharedDevice.Error.Should().Be(OfficialExamErrors.DeviceInUseOtherTicket);
     }
 
+    [Fact]
+    public async Task CheckIn_UniqueDeviceDisabled_AllowsReuseOnlyAfterPreviousTicketEnded()
+    {
+        await using var context = CreateDbContext();
+        var (_, _, student1, student2, shift, ticket1, ticket2) = await SeedByodShiftAsync(context);
+        shift.EnforceUniqueDevice = false;
+        await context.SaveChangesAsync();
+
+        var handler = new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator());
+        var first = await handler.Handle(
+            new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", InsideShift, LaptopA),
+            CancellationToken.None);
+        first.IsSuccess.Should().BeTrue();
+
+        var whileActive = await handler.Handle(
+            new CheckInExamTicketCommand(student2.Id, ticket2.Id, "10.0.0.2", InsideShift.AddMinutes(1), LaptopA),
+            CancellationToken.None);
+        whileActive.IsSuccess.Should().BeFalse();
+        whileActive.Error.Should().Be(OfficialExamErrors.DeviceInUseOtherTicket);
+
+        ticket1.Status = ExamTicketStatus.Submitted;
+        ticket1.SubmittedAt = InsideShift.AddMinutes(2);
+        await context.SaveChangesAsync();
+
+        var afterSubmit = await handler.Handle(
+            new CheckInExamTicketCommand(student2.Id, ticket2.Id, "10.0.0.2", InsideShift.AddMinutes(3), LaptopA),
+            CancellationToken.None);
+        afterSubmit.IsSuccess.Should().BeTrue(afterSubmit.Error);
+        afterSubmit.Value.DeviceId.Should().Be(LaptopA);
+    }
+
     [Theory]
     [InlineData(UserRole.Proctor)]
     [InlineData(UserRole.Lecturer)]

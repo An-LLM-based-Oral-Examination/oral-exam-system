@@ -3,12 +3,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.AssignExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficialExamSession;
 using OralExamination.Application.Features.OfficialExams.Commands.OpenExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
+using OralExamination.Application.Features.OfficialExams.KioskEnvironmentPolicy;
 using OralExamination.Application.Features.OfficialExams.Queries.GetMyWorkstationTicket;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -136,6 +138,121 @@ public class OfficialExamCheckInTests
         result.Value.ExaminerUserId.Should().Be(examiner.Id);
         result.Value.RoomLab.Should().Be("Lab 7.1");
         result.Value.MaxSeats.Should().Be(OfficialExamRules.DefaultShiftCapacity);
+    }
+
+    [Fact]
+    public async Task OpenShift_StoresPolicyOnTheCreatedShift()
+    {
+        await using var context = CreateDbContext();
+        var officer = await SeedUser(context, UserRole.ExaminationOfficer);
+        var proctor = await SeedUser(context, UserRole.Proctor);
+        var examiner = await SeedUser(context, UserRole.Lecturer);
+        var session = await SeedSession(context, officer.Id);
+
+        var result = await new OpenExamShiftCommandHandler(context, new OpenExamShiftCommandValidator())
+            .Handle(new OpenExamShiftCommand(
+                officer.Id,
+                session.Id,
+                "Ca demo",
+                "Lab demo",
+                new DateTime(2026, 10, 21, 7, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 10, 21, 9, 0, 0, DateTimeKind.Utc),
+                proctor.Id,
+                examiner.Id,
+                OfficialExamRules.DefaultShiftCapacity,
+                CheckInPhotoPolicy.Disabled,
+                AllowMultipleDisplays: true,
+                EnforceUniqueDevice: false,
+                EnableKeyboardLockdown: false), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.AllowMultipleDisplays.Should().BeTrue();
+        result.Value.EnforceUniqueDevice.Should().BeFalse();
+        result.Value.EnableKeyboardLockdown.Should().BeFalse();
+        result.Value.PolicyVersion.Should().Be(1);
+
+        var stored = await context.RealExamSessionShifts.SingleAsync(shift => shift.Id == result.Value.Id);
+        stored.SessionId.Should().Be(session.Id);
+        stored.CheckInPhotoPolicy.Should().Be(CheckInPhotoPolicy.Disabled);
+        stored.AllowMultipleDisplays.Should().BeTrue();
+        stored.EnforceUniqueDevice.Should().BeFalse();
+        stored.EnableKeyboardLockdown.Should().BeFalse();
+
+        var audit = await context.AuditLogs.SingleAsync(log =>
+            log.Action == "CREATE_OFFICIAL_EXAM_SHIFT" && log.EntityId == stored.Id);
+        audit.UserId.Should().Be(officer.Id);
+        audit.NewValues.Should().Contain("AllowMultipleDisplays");
+        audit.NewValues.Should().Contain("EnforceUniqueDevice");
+        audit.NewValues.Should().Contain("EnableKeyboardLockdown");
+    }
+
+    [Fact]
+    public async Task ShiftPolicies_AreIndependentForDifferentCourseSessions()
+    {
+        await using var context = CreateDbContext();
+        var officer = await SeedUser(context, UserRole.ExaminationOfficer);
+        var firstSession = await SeedSession(context, officer.Id);
+        var secondSession = await SeedSession(context, officer.Id);
+        var firstShift = await SeedShift(context, firstSession.Id, officer.Id);
+        var secondShift = await SeedShift(context, secondSession.Id, officer.Id);
+
+        firstShift.AllowMultipleDisplays = true;
+        firstShift.EnforceUniqueDevice = false;
+        firstShift.CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled;
+        firstShift.EnableKeyboardLockdown = false;
+        secondShift.AllowMultipleDisplays = false;
+        secondShift.EnforceUniqueDevice = true;
+        secondShift.CheckInPhotoPolicy = CheckInPhotoPolicy.RequiredPhotoOnly;
+        secondShift.EnableKeyboardLockdown = true;
+        await context.SaveChangesAsync();
+
+        var handler = new GetKioskEnvironmentPolicyQueryHandler(context);
+        var first = await handler.Handle(new GetKioskEnvironmentPolicyQuery(firstShift.Id), CancellationToken.None);
+        var second = await handler.Handle(new GetKioskEnvironmentPolicyQuery(secondShift.Id), CancellationToken.None);
+
+        first.IsSuccess.Should().BeTrue();
+        first.Value.AllowMultipleDisplays.Should().BeTrue();
+        first.Value.EnforceUniqueDevice.Should().BeFalse();
+        first.Value.CheckInPhotoPolicy.Should().Be(CheckInPhotoPolicy.Disabled);
+        first.Value.EnableKeyboardLockdown.Should().BeFalse();
+        second.IsSuccess.Should().BeTrue();
+        second.Value.AllowMultipleDisplays.Should().BeFalse();
+        second.Value.EnforceUniqueDevice.Should().BeTrue();
+        second.Value.CheckInPhotoPolicy.Should().Be(CheckInPhotoPolicy.RequiredPhotoOnly);
+        second.Value.EnableKeyboardLockdown.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task LegacyEnvironmentPolicyUpdate_AuditsBeforeStart_AndRejectsAfterPublish()
+    {
+        await using var context = CreateDbContext();
+        var officer = await SeedUser(context, UserRole.ExaminationOfficer);
+        var session = await SeedSession(context, officer.Id);
+        var shift = await SeedShift(context, session.Id, officer.Id);
+        shift.StartTime = DateTime.UtcNow.AddHours(2);
+        shift.EndTime = DateTime.UtcNow.AddHours(4);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateKioskEnvironmentPolicyCommandHandler(context);
+        var updated = await handler.Handle(
+            new UpdateKioskEnvironmentPolicyCommand(officer.Id, shift.Id, true, "127.0.0.1"),
+            CancellationToken.None);
+
+        updated.IsSuccess.Should().BeTrue();
+        updated.Value.AllowMultipleDisplays.Should().BeTrue();
+        (await context.AuditLogs.CountAsync(log =>
+            log.Action == "UPDATE_KIOSK_ENVIRONMENT_POLICY" && log.EntityId == shift.Id)).Should().Be(1);
+
+        shift.IsExamPublished = true;
+        await context.SaveChangesAsync();
+        var rejected = await handler.Handle(
+            new UpdateKioskEnvironmentPolicyCommand(officer.Id, shift.Id, false, "127.0.0.1"),
+            CancellationToken.None);
+
+        rejected.IsSuccess.Should().BeFalse();
+        rejected.Error.Should().Be(ShiftMutationErrors.Published);
+        (await context.RealExamSessionShifts.SingleAsync(item => item.Id == shift.Id))
+            .AllowMultipleDisplays.Should().BeTrue();
     }
 
     [Theory]

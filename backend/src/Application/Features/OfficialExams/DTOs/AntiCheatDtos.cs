@@ -16,6 +16,7 @@ public sealed class ExamAntiCheatLogDto
     public string? Details { get; set; }
     public int ViolationCount { get; set; }
     public bool IsLocked { get; set; }
+    public bool IgnoredByPolicy { get; set; }
     public int MaxViolations { get; set; } = OfficialExamRules.MaxAllowedWindowBlurs;
     public int LockThreshold { get; set; } = OfficialExamRules.WindowBlurLockThreshold;
     public int RemainingStrikes { get; set; }

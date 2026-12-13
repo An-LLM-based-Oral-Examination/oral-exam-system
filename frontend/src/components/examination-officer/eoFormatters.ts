@@ -210,6 +210,7 @@ export const OFFICIAL_ANTI_CHEAT_EVENT_LABELS: Readonly<Record<string, string>> 
   MULTI_MONITOR: 'Phát hiện nhiều màn hình',
   VM_DETECTED: 'Phát hiện máy ảo',
   REMOTE_CONTROL: 'Phát hiện điều khiển từ xa',
+  REMOTE_TOOL_BACKGROUND: 'Công cụ điều khiển từ xa chạy nền',
   REMOTE_DESKTOP: 'Phát hiện điều khiển từ xa',
   DISALLOWED_PROCESS: 'Phát hiện ứng dụng bị cấm',
   AUDIO_TAMPER: 'Nghi vấn can thiệp âm thanh',

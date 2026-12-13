@@ -13,4 +13,8 @@ public sealed record BatchOpenExamShiftsCommand(
     DateTime StartTime,
     DateTime EndTime,
     IReadOnlyList<BatchOpenExamShiftRoomDto>? Rooms,
-    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback) : IRequest<Result<BatchOpenExamShiftsResponse>>;
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback,
+    bool AllowMultipleDisplays = false,
+    bool EnforceUniqueDevice = true,
+    bool EnableKeyboardLockdown = true,
+    bool EnableFocusMonitoring = true) : IRequest<Result<BatchOpenExamShiftsResponse>>;

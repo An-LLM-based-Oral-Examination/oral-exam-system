@@ -74,6 +74,7 @@ public static partial class AuditEvidenceTimelineBuilder
             [AntiCheatEventType.DisallowedProcess] = "Phát hiện ứng dụng bị cấm",
             [AntiCheatEventType.VmDetected] = "Phát hiện môi trường máy ảo",
             [AntiCheatEventType.RemoteControl] = "Phát hiện phần mềm điều khiển từ xa",
+            [AntiCheatEventType.RemoteToolBackground] = "Công cụ điều khiển từ xa chạy nền",
             [AntiCheatEventType.AudioTamper] = "Bất thường nguồn âm thanh",
             [AntiCheatEventType.HeartbeatTimeout] = "Mất tín hiệu kết nối Kiosk",
             [AntiCheatEventType.ProctorReportedViolation] = "Giám thị ghi nhận vi phạm",

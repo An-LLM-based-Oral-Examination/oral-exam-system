@@ -140,6 +140,35 @@ public class ShiftMutationTests
         shift.MaxSeats.Should().Be(40);
     }
 
+    [Fact]
+    public async Task Update_PolicyChange_PersistsAndWritesAudit()
+    {
+        await using var context = Context();
+        var (actor, shift) = await Seed(context);
+
+        var result = await new UpdateExamShiftCommandHandler(context).Handle(
+            Update(actor, shift) with
+            {
+                CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled,
+                AllowMultipleDisplays = true,
+                EnforceUniqueDevice = false,
+                EnableKeyboardLockdown = false
+            },
+            default);
+
+        result.IsSuccess.Should().BeTrue();
+        shift.CheckInPhotoPolicy.Should().Be(CheckInPhotoPolicy.Disabled);
+        shift.AllowMultipleDisplays.Should().BeTrue();
+        shift.EnforceUniqueDevice.Should().BeFalse();
+        shift.EnableKeyboardLockdown.Should().BeFalse();
+        var audit = await context.AuditLogs.SingleAsync(log =>
+            log.Action == "UPDATE_OFFICIAL_EXAM_SHIFT_POLICY" && log.EntityId == shift.Id);
+        audit.UserId.Should().Be(actor.Id);
+        audit.OldValues.Should().Contain("AllowMultipleDisplays");
+        audit.NewValues.Should().Contain("EnforceUniqueDevice");
+        audit.NewValues.Should().Contain("EnableKeyboardLockdown");
+    }
+
     [Theory]
     [InlineData("status=IN_PROGRESS", "status=SCHEDULED;seat_number=1", false)]
     [InlineData("status=SCHEDULED", "status=IN_PROGRESS;seat_number=1", false)]

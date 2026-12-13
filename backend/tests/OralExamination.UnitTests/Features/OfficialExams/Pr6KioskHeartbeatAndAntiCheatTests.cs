@@ -31,6 +31,79 @@ public sealed class Pr6KioskHeartbeatAndAntiCheatTests
 {
     private const string LaptopA = "DESKTOP-KIOSK-PR6-LAPTOP-0001";
     private const string LaptopB = "DESKTOP-KIOSK-PR6-LAPTOP-0002";
+
+    [Fact]
+    public async Task RemoteToolBackground_RepeatedCriticalRequests_RemainAdvisoryAndNeverLock()
+    {
+        await using var context = CreateDbContext();
+        var (student, _, _, shift, ticket, token) = await SeedBoundKioskTicketAsync(context);
+        var notifier = new Mock<IAntiCheatNotifier>();
+        var handler = new LogAntiCheatEventCommandHandler(context, notifier.Object);
+        for (var i = 0; i < 4; i++)
+        {
+            var command = new LogAntiCheatEventCommand(
+                student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.RemoteToolBackground,
+                AntiCheatSeverity.Critical, "UltraViewer service only; no visible remote tool window",
+                $"background-{i}", LaptopA, token);
+            new LogAntiCheatEventCommandValidator().Validate(command).IsValid.Should().BeTrue();
+            var result = await handler.Handle(command, CancellationToken.None);
+            result.IsSuccess.Should().BeTrue();
+            result.Value.Severity.Should().Be(AntiCheatSeverity.Low);
+            result.Value.IsLocked.Should().BeFalse();
+            result.Value.ViolationCount.Should().Be(i + 1);
+            var replay = await handler.Handle(command, CancellationToken.None);
+            replay.Value.Id.Should().Be(result.Value.Id);
+        }
+        ticket.Status.Should().Be(ExamTicketStatus.InProgress);
+        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(4);
+        (await context.AuditLogs.CountAsync()).Should().Be(0);
+        notifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FocusPolicy_IsAuthoritativeForRepeatedBlurEvents(bool enabled)
+    {
+        await using var context = CreateDbContext();
+        var (student, _, _, shift, ticket, token) = await SeedBoundKioskTicketAsync(context);
+        shift.EnableFocusMonitoring = enabled;
+        await context.SaveChangesAsync();
+        var notifier = new Mock<IAntiCheatNotifier>();
+        var handler = new LogAntiCheatEventCommandHandler(context, notifier.Object);
+        for (var i = 0; i < 3; i++)
+        {
+            var result = await handler.Handle(new LogAntiCheatEventCommand(
+                student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur,
+                AntiCheatSeverity.High, "Focus policy regression", Guid.NewGuid().ToString(), LaptopA, token), CancellationToken.None);
+            result.IsSuccess.Should().BeTrue();
+            result.Value.IgnoredByPolicy.Should().Be(!enabled);
+        }
+        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(enabled ? 3 : 0);
+        ticket.Status.Should().Be(enabled ? ExamTicketStatus.Locked : ExamTicketStatus.InProgress);
+        if (!enabled)
+        {
+            (await context.AuditLogs.CountAsync()).Should().Be(0);
+            notifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+    }
+
+    [Fact]
+    public async Task FocusPolicy_DefaultsEnabled_AndDoesNotSuppressRemoteControl()
+    {
+        new RealExamSessionShift().EnableFocusMonitoring.Should().BeTrue();
+        await using var context = CreateDbContext();
+        var (student, _, _, shift, ticket, token) = await SeedBoundKioskTicketAsync(context);
+        shift.EnableFocusMonitoring = false;
+        await context.SaveChangesAsync();
+        var result = await new LogAntiCheatEventCommandHandler(context).Handle(new LogAntiCheatEventCommand(
+            student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.RemoteControl,
+            AntiCheatSeverity.High, "Independent policy", Guid.NewGuid().ToString(), LaptopA, token), CancellationToken.None);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.IgnoredByPolicy.Should().BeFalse();
+        ticket.Status.Should().Be(ExamTicketStatus.Locked);
+        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(1);
+    }
     private static readonly DateTime FixedNowUtc = new(2026, 11, 24, 9, 0, 0, DateTimeKind.Utc);
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
@@ -175,6 +248,34 @@ public sealed class Pr6KioskHeartbeatAndAntiCheatTests
         result.Value.ShouldTerminateExam.Should().BeFalse();
         result.Value.Notice.Should().NotBeNullOrWhiteSpace();
         result.Value.Notice.Should().Contain(AntiCheatEventType.MultiMonitor);
+        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "PR6-HB-02B: Ca cho phép nhiều màn hình không trả cảnh báo MULTI_MONITOR")]
+    public async Task KioskHeartbeat_MultiMonitorAllowedByShiftPolicy_ReturnsNoNotice()
+    {
+        await using var context = CreateDbContext();
+        var (student, _, _, shift, ticket, rawToken) = await SeedBoundKioskTicketAsync(context);
+        shift.AllowMultipleDisplays = true;
+        await context.SaveChangesAsync();
+
+        var handler = new KioskHeartbeatCommandHandler(context, new FixedTimeProvider(FixedNowUtc));
+        var result = await handler.Handle(
+            new KioskHeartbeatCommand(
+                student.Id,
+                ticket.Id,
+                LaptopA,
+                rawToken,
+                "1.2.0",
+                "10.10.20.5",
+                AudioLevelDb: 65,
+                IsFullscreen: true,
+                DisplayCount: 2),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.ShouldTerminateExam.Should().BeFalse();
+        result.Value.Notice.Should().BeNull();
         (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(0);
     }
 

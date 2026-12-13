@@ -316,7 +316,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         .AnyAsync(
                             t => t.ShiftId == ticket.ShiftId
                                 && t.Id != ticket.Id
-                                && t.DeviceId == normalizedDeviceId,
+                                && t.DeviceId == normalizedDeviceId
+                                && (ticket.Shift.EnforceUniqueDevice
+                                    || t.Status == ExamTicketStatus.Scheduled
+                                    || t.Status == ExamTicketStatus.InProgress),
                             ct);
                     if (deviceInUse)
                     {

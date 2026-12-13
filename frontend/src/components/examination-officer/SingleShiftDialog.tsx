@@ -64,6 +64,7 @@ import {
   type CreatedShiftNotice,
 } from './shiftStaffHelpers'
 import { ExamRoomSelect } from './ExamRoomSelect'
+import { ShiftKioskPolicyFields } from './ShiftKioskPolicyFields'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
 const FALLBACK_EMPTY_ROOM: CreateShiftRoomRow = {
@@ -1860,6 +1861,8 @@ function CreateShiftWizardContent({
 
         {step === 2 ? (
           <div className="space-y-3">
+            <p className="text-xs text-[#526781]">Chính sách dưới đây áp dụng cho các ca và phòng được tạo trong lượt này. Có thể chỉnh riêng từng ca trước khi mở đề hoặc có tương tác thiết bị.</p>
+            <ShiftKioskPolicyFields value={shiftForm} disabled={busy} showCamera onChange={(key, value) => onChangeField(key, value)} />
             <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-2 px-3 py-2')}>
               <div className="flex flex-wrap items-center gap-1.5">
                 {shifts.map((shift, idx) => {

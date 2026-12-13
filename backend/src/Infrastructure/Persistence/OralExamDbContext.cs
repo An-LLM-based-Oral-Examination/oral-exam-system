@@ -1157,6 +1157,12 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.ProctorUserId).HasColumnName("proctor_user_id");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("scheduled");
             entity.Property(e => e.CheckInPhotoPolicy).HasColumnName("check_in_photo_policy").HasMaxLength(40).HasDefaultValue("REQUIRED_WITH_PROCTOR_FALLBACK").IsRequired();
+            entity.Property(e => e.AllowMultipleDisplays).HasColumnName("allow_multiple_displays").HasDefaultValue(false).IsRequired();
+            entity.Property(e => e.EnforceUniqueDevice).HasColumnName("enforce_unique_device").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.EnableKeyboardLockdown).HasColumnName("enable_keyboard_lockdown").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.EnableFocusMonitoring).HasColumnName("enable_focus_monitoring").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.PolicyVersion).HasColumnName("policy_version").HasDefaultValue(1).IsRequired();
+            entity.Property(e => e.ExtensionSettingsJson).HasColumnName("extension_settings_json").HasColumnType("jsonb");
             entity.Property(e => e.IsExamPublished).HasColumnName("is_exam_published").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.PublishedAt).HasColumnName("published_at");
             entity.Property(e => e.ExaminerUserId).HasColumnName("examiner_user_id");

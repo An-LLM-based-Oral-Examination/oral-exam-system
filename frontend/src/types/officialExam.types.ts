@@ -324,12 +324,27 @@ export interface ExamShift {
   assignedTicketsCount?: number
   remainingSeats?: number
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
+  policyVersion?: number
 }
 
 export type CheckInPhotoPolicy =
   | 'REQUIRED_WITH_PROCTOR_FALLBACK'
   | 'REQUIRED_PHOTO_ONLY'
   | 'DISABLED'
+
+export interface KioskEnvironmentPolicy {
+  shiftId: string
+  allowMultipleDisplays: boolean
+  enforceUniqueDevice: boolean
+  enableKeyboardLockdown: boolean
+  enableFocusMonitoring: boolean
+  checkInPhotoPolicy: CheckInPhotoPolicy
+  policyVersion: number
+}
 
 export interface GetExamShiftsParams {
   sessionId?: string
@@ -348,6 +363,10 @@ export interface CreateExamShiftRequest {
   examinerUserId: string
   maxSeats?: number
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
 }
 
 export interface UpdateExamShiftRequest {
@@ -359,6 +378,10 @@ export interface UpdateExamShiftRequest {
   examinerUserId: string
   maxSeats?: number | null
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
 }
 
 export interface AssignExamTicketRequest {
@@ -854,6 +877,10 @@ export interface BatchOpenShiftsRequest {
   startTime: string
   endTime: string
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
   rooms: BatchOpenExamShiftRoomRequest[]
 }
 
