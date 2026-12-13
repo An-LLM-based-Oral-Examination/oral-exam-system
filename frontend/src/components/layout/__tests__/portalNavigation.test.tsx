@@ -52,7 +52,6 @@ describe('portal navigation boundaries', () => {
         '/lecturer/question-bank',
         '/lecturer/exam-authoring',
         '/lecturer/audit',
-        '/lecturer/appeals',
       ],
     ],
     [

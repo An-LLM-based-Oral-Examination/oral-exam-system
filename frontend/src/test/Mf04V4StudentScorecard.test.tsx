@@ -156,8 +156,6 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     // Both sub-items share Câu 1 and render distinct Ý 1 / Ý 2 badges + weights + prompts
     expect(screen.getByText('Ý 1')).toBeInTheDocument()
     expect(screen.getByText('Ý 2')).toBeInTheDocument()
-    expect(screen.getByText('Trọng số ý: 2')).toBeInTheDocument()
-    expect(screen.getByText('Trọng số ý: 1.50')).toBeInTheDocument()
     expect(
       screen.getByText('Chỉ ra nguyên nhân gốc rễ khiến tỷ lệ giao hàng trễ tăng cao?'),
     ).toBeInTheDocument()
@@ -168,23 +166,21 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     expect(
       screen.getByText('Công ty X gặp tình trạng trễ giao hàng 25% tại kho trung chuyển.'),
     ).toBeInTheDocument()
-    expect(screen.getByText('Câu trả lời của bạn')).toBeInTheDocument()
+    expect(screen.getAllByText('Câu trả lời của bạn:')).toHaveLength(2)
     expect(
       screen.getByText('Nguyên nhân chính là khâu phân loại thủ công ở kho trung chuyển.'),
     ).toBeInTheDocument()
 
-    // Clicking sub-item 2 toggles accordion cleanly using unique questionItemId key
-    fireEvent.click(
-      screen.getByRole('button', { name: /Đề xuất giải pháp cải thiện trong 30 ngày đầu\?/i }),
-    )
+    // Các ý cùng hiển thị trong một câu.
     expect(
       screen.getByText('Đề xuất áp dụng mã vạch và sắp xếp ca xuất hàng theo khung giờ.'),
     ).toBeInTheDocument()
 
     // Appeal scope selector lists sub-items clearly with Ý 1 / Ý 2
-    const scopeSelect = screen.getByLabelText(/Phạm vi phúc khảo/i)
-    expect(scopeSelect).toHaveTextContent(/Câu 1 · Ý 1:/)
-    expect(scopeSelect).toHaveTextContent(/Câu 1 · Ý 2:/)
+    fireEvent.click(screen.getByRole('button', { name: 'Phúc khảo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Phạm vi phúc khảo' }))
+    expect(screen.getByRole('option', { name: /Câu 1 · Ý 1:/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Câu 1 · Ý 2:/ })).toBeInTheDocument()
   })
 
   it('renders TEXT_WRITING essay block with Bài viết của bạn and word count instead of empty recording text', () => {
@@ -225,7 +221,7 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
 
     render(<OfficialExamScorecardView {...buildBaseProps(writingCard, 9.0)} />)
 
-    expect(screen.getByText('Viết luận')).toBeInTheDocument()
+    expect(screen.getByText(/Câu 1 ·/)).toBeInTheDocument()
     expect(screen.getByText('Bài viết của bạn')).toBeInTheDocument()
     expect(screen.getByText('10 từ')).toBeInTheDocument()
     expect(screen.getByText(essayText)).toBeInTheDocument()
@@ -263,7 +259,7 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     render(<OfficialExamScorecardView {...buildBaseProps(legacyOralCards, 8.0)} />)
 
     expect(screen.getByText(/Câu 1 · Clean Architecture/)).toBeInTheDocument()
-    expect(screen.getByText('Câu trả lời của bạn')).toBeInTheDocument()
+    expect(screen.getByText('Câu trả lời của bạn:')).toBeInTheDocument()
     expect(
       screen.getByText('Các tầng ngoài phụ thuộc vào tầng trong, Domain không phụ thuộc hạ tầng.'),
     ).toBeInTheDocument()
@@ -393,13 +389,15 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     // Per-sub-item effective max points scaled by weight (1:3 of 6 -> 1.50 & 4.50; 1:1 of 4 -> 2.00 & 2.00)
     expect(screen.getByText('1.20/1.50 đ')).toBeInTheDocument()
     expect(screen.getByText('3.60/4.50 đ')).toBeInTheDocument()
+    const secondSection = screen.getByRole('tab', { name: /Phần 2/ })
+    expect(screen.getByRole('tab', { name: /Phần 1/ })).toHaveTextContent('4,8/6 đ')
+    expect(secondSection).toHaveTextContent('3,2/4 đ')
+    fireEvent.click(secondSection)
     expect(screen.getByText('1.80/2.00 đ')).toBeInTheDocument()
     expect(screen.getByText('1.40/2.00 đ')).toBeInTheDocument()
 
     // Section totals & grand total never double-count parentMaxPoints
-    expect(screen.getByText('Phần: 4.80/6.00 đ')).toBeInTheDocument()
-    expect(screen.getByText('Phần: 3.20/4.00 đ')).toBeInTheDocument()
-    expect(screen.getByText('8.00 / 10.00 đ')).toBeInTheDocument()
+    expect(screen.getByText('8.00')).toHaveTextContent('8.00/10')
 
     // Doubled max-point values must never appear
     expect(screen.queryByText('1.20/6.00 đ')).not.toBeInTheDocument()
@@ -648,19 +646,22 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
 
     // 1. Open Ticket A, type unsent draft reason, close modal, open Ticket B -> draft MUST reset to ''
     fireEvent.click(detailButtons[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Phúc khảo' }))
     const reasonBoxA = await screen.findByLabelText(/Lý do phúc khảo/i)
     fireEvent.change(reasonBoxA, { target: { value: 'Nháp lý do riêng của ticket A chưa gửi' } })
     expect(reasonBoxA).toHaveValue('Nháp lý do riêng của ticket A chưa gửi')
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' }).at(-1)!)
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }))
     fireEvent.click(detailButtons[1])
+    fireEvent.click(await screen.findByRole('button', { name: 'Phúc khảo' }))
 
     const reasonBoxB = await screen.findByLabelText(/Lý do phúc khảo/i)
     expect(reasonBoxB).toHaveValue('')
 
     // 2. Ticket B has submissionId on Câu 1 · Ý 3 -> sends exact submissionId directly
-    const scopeSelectB = screen.getByLabelText(/Phạm vi phúc khảo/i)
-    fireEvent.change(scopeSelectB, { target: { value: 'sub:sub-direct-3' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Phạm vi phúc khảo' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Câu 1 · Ý 3:/ }))
     fireEvent.change(reasonBoxB, { target: { value: 'Đề nghị xem lại điểm ý ba chi tiết hơn' } })
     fireEvent.click(screen.getByRole('button', { name: 'Gửi đơn phúc khảo' }))
 
@@ -675,8 +676,9 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
     // 3. Open Ticket A (no submissionId): select Câu 1 · Ý 3 (flat idx=2) -> prefix MUST be [Câu 1 · Ý 3: ...] NOT [Câu 3 · Ý 3: ...]
     fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
     fireEvent.click(detailButtons[0])
-    const scopeSelectA = await screen.findByLabelText(/Phạm vi phúc khảo/i)
-    fireEvent.change(scopeSelectA, { target: { value: 'q:2' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Phúc khảo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Phạm vi phúc khảo' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Câu 1 · Ý 3:/ }))
     fireEvent.change(screen.getByLabelText(/Lý do phúc khảo/i), {
       target: { value: 'Đề nghị chấm lại phần giải pháp ở ý ba' },
     })
@@ -693,8 +695,9 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
     // 4. Open Ticket C (no submissionId): select Câu 2 (flat idx=3 after 3 sub-items of Câu 1) -> prefix MUST be [Câu 2: Bài luận CI/CD] NOT [Câu 4: ...]
     fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
     fireEvent.click(detailButtons[2])
-    const scopeSelectC = await screen.findByLabelText(/Phạm vi phúc khảo/i)
-    fireEvent.change(scopeSelectC, { target: { value: 'q:3' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Phúc khảo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Phạm vi phúc khảo' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Câu 2:/ }))
     fireEvent.change(screen.getByLabelText(/Lý do phúc khảo/i), {
       target: { value: 'Đề nghị rà soát lại tiêu chí cấu trúc bài luận' },
     })
@@ -711,9 +714,7 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
     fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
     fireEvent.click(screen.getByRole('button', { name: /^Đơn phúc khảo/ }))
     expect(await screen.findByText('Đơn phúc khảo của tôi')).toBeInTheDocument()
-    const appealButtons = screen.getAllByRole('button', { name: 'Xem đơn' })
-    expect(appealButtons).toHaveLength(3)
-    fireEvent.click(appealButtons[0])
+    expect(screen.queryByRole('button', { name: 'Xem đơn' })).toBeNull()
     expect(await screen.findByText(/Đề nghị rà soát lại tiêu chí cấu trúc bài luận/)).toBeInTheDocument()
   }, 15_000)
 })

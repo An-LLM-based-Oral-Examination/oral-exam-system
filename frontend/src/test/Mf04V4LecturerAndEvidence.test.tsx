@@ -1097,7 +1097,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     // Switch to Câu 2 (TEXT_WRITING) -> ZERO WaveformPlayer, shows Bài viết + word count
     fireEvent.click(screen.getByRole('tab', { name: /Câu 2/i }))
     expect(screen.queryByTestId('mock-waveform-player')).not.toBeInTheDocument()
-    expect(screen.getByText('Bài viết của thí sinh')).toBeInTheDocument()
+    expect(screen.getByText('Câu trả lời')).toBeInTheDocument()
     expect(
       screen.getByText('Trí tuệ nhân tạo giúp tăng tốc kiểm thử hồi quy và giảm lỗi.'),
     ).toBeInTheDocument()

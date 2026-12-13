@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { Navigate, Outlet, Route, createRoutesFromElements } from 'react-router-dom'
 import { AdminDashboardRouteEntry } from '@/routes/AdminDashboardRouteEntry'
 import { AppLayout } from '@/components/layout/AppLayout'
@@ -61,6 +61,7 @@ import {
   MockExamPage,
   MockExamSessionPage,
   StudentOfficialExamsPage,
+  LecturerExamReviewPage,
 } from '@/routes/AppRoutePages'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 
@@ -69,9 +70,6 @@ import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import { UnauthorizedPage } from '@/pages/auth/UnauthorizedPage'
 import { NotFoundPage } from '@/pages/auth/NotFoundPage'
 import { PortalSuspenseOutlet } from '@/routes/PortalSuspenseOutlet'
-
-const LecturerExamReviewPage = lazy(() => import('@/pages/lecturer/LecturerExamReviewPage')
-  .then((module) => ({ default: module.LecturerExamReviewPage })))
 
 export const appRoutes = createRoutesFromElements(
   <Route errorElement={<RouterErrorElement />}>

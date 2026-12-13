@@ -186,11 +186,7 @@ export function SamplePaperCreateDialog({
     [excludedQuestionIds, initialQuestionIds],
   )
 
-  const [setCode, setSetCode] = useState(
-    () =>
-      initialPaper?.setCode ??
-      `MAU-${courseCode}${initialBlueprint?.version ? `-V${initialBlueprint.version}` : ''}`,
-  )
+  const [editedCode, setSetCode] = useState<string | null>(initialPaper?.setCode ?? null)
   const [difficulty, setDifficulty] = useState('')
   const [cloId, setCloId] = useState('')
   const [questionTypeFilter, setQuestionTypeFilter] = useState('')
@@ -268,6 +264,7 @@ export function SamplePaperCreateDialog({
       : blueprintState?.key === bpRequestKey
         ? (blueprintState.blueprint ?? null)
         : null
+  const setCode = editedCode ?? `MAU-${courseCode}${resolvedBlueprint?.version ? `-V${resolvedBlueprint.version}` : ''}`
   const blueprintLoading =
     !(initialBlueprint && initialBlueprint.id === structureId) &&
     blueprintState?.key !== bpRequestKey

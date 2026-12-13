@@ -1,0 +1,194 @@
+import type { AuditEvidenceItem, ExamShift } from '@/types/officialExam.types'
+import { isAbsentOverrideReason, isSuspendedOverrideReason } from '@/components/examination-officer/eoFormatters'
+import { CONFIDENCE_THRESHOLD, submissionNeedsAttention } from './reviewSections'
+
+export type ReviewGroup = 'attention' | 'ai-graded' | 'waiting' | 'reviewed'
+
+export function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'overrideReason'>) {
+  return (
+    candidate.status.toUpperCase() === 'LOCKED' &&
+    !candidate.isLocked &&
+    !isSuspendedOverrideReason(candidate.overrideReason)
+  )
+}
+
+export function isShiftEndedForAudit(shift: ExamShift | null): boolean {
+  if (!shift) return false
+  const normalized = shift.status.trim().toLowerCase()
+  if (normalized === 'scheduled' || normalized === 'cancelled') {
+    return false
+  }
+  if (
+    normalized === 'completed' ||
+    normalized === 'closed' ||
+    normalized === 'published' ||
+    normalized === 'finalized'
+  ) {
+    return true
+  }
+  const endMs = Date.parse(shift.endTime)
+  return Number.isFinite(endMs) && endMs <= Date.now()
+}
+
+export function isSuspendedCandidate(candidate: Pick<AuditEvidenceItem, 'overrideReason'>): boolean {
+  return isSuspendedOverrideReason(candidate.overrideReason)
+}
+
+export function isAbsentCandidate(
+  candidate: Pick<AuditEvidenceItem, 'status' | 'overrideReason'>,
+  shiftEnded: boolean,
+): boolean {
+  if (isSuspendedCandidate(candidate)) return false
+  if (isAbsentOverrideReason(candidate.overrideReason)) return true
+  return shiftEnded && candidate.status.toUpperCase() === 'SCHEDULED'
+}
+
+export function formatAuditShiftWindow(shift: ExamShift) {
+  const start = new Date(shift.startTime)
+  const end = new Date(shift.endTime)
+  if (!Number.isFinite(+start) || !Number.isFinite(+end)) return ''
+  const time = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'short', timeZone: 'Asia/Saigon' })
+  const date = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Saigon' })
+  const startDate = date.format(start)
+  const endDate = date.format(end)
+  return startDate === endDate
+    ? `${time.format(start)} - ${time.format(end)} · ${startDate}`
+    : `${time.format(start)} · ${startDate} - ${time.format(end)} · ${endDate}`
+}
+
+export function getShiftAuditPriority(shift: ExamShift): number {
+  const normalized = shift.status.toLowerCase()
+  if ((normalized === 'completed' || normalized === 'closed') && !shift.isGradesPublished) {
+    return 0
+  }
+  if (normalized === 'in_progress' || normalized === 'active') {
+    return 1
+  }
+  if (
+    ((normalized === 'completed' || normalized === 'closed') && Boolean(shift.isGradesPublished)) ||
+    normalized === 'published' ||
+    normalized === 'finalized'
+  ) {
+    return 2
+  }
+  if (normalized === 'scheduled') {
+    return 3
+  }
+  return 4
+}
+
+function getShiftStatusLabel(status: string): string {
+  switch (status.toLowerCase()) {
+    case 'scheduled':
+      return 'Đã lên lịch'
+    case 'in_progress':
+    case 'active':
+      return 'Đang diễn ra'
+    case 'completed':
+    case 'closed':
+      return 'Đã kết thúc'
+    case 'published':
+    case 'finalized':
+      return 'Đã công bố điểm'
+    default:
+      return status
+  }
+}
+
+export function getShiftStatusBadgeMeta(shift: ExamShift, completed = false): { label: string; className: string } {
+  if (shift.isGradesPublished || shift.status.toLowerCase() === 'published') {
+    return { label: 'Đã công bố điểm', className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' }
+  }
+  if (completed || shift.status.toLowerCase() === 'finalized') {
+    return { label: 'Đã hoàn tất hậu kiểm', className: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]' }
+  }
+  const priority = getShiftAuditPriority(shift)
+  if (priority === 0) {
+    return {
+      label: 'Chờ hậu kiểm',
+      className: 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]',
+    }
+  }
+  if (priority === 1) {
+    return {
+      label: 'Đang diễn ra',
+      className: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
+    }
+  }
+  if (priority === 2) {
+    return {
+      label: 'Đã công bố điểm',
+      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
+    }
+  }
+  if (priority === 3) {
+    return {
+      label: 'Đã lên lịch',
+      className: 'border-[#CBD8E6] bg-[#F4F7FA] text-[#1E3A5F]',
+    }
+  }
+  return {
+    label: getShiftStatusLabel(shift.status),
+    className: 'border-[#CBD8E6] bg-[#F4F7FA] text-[#1E3A5F]',
+  }
+}
+
+export function needsLecturerAttention(candidate: AuditEvidenceItem) {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) return false
+  return candidate.isSuspicious || Boolean(candidate.mainSubmissions?.some(submissionNeedsAttention)) ||
+    (candidate.confidenceScore != null && candidate.confidenceScore < CONFIDENCE_THRESHOLD)
+}
+
+export function hasCompleteScore(candidate: AuditEvidenceItem) {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
+    return true
+  }
+  if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
+    return candidate.mainSubmissions.every(
+      (sub) => sub.finalScore !== null || sub.aiScore !== null,
+    )
+  }
+  return candidate.finalScore !== null || candidate.aiScore !== null
+}
+
+export function isPendingEvaluation(candidate: AuditEvidenceItem) {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
+    return false
+  }
+  const isReviewed =
+    candidate.isLocked ||
+    candidate.status === 'AUDITED' ||
+    candidate.status === 'PUBLISHED'
+  if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
+    return (
+      !hasCompleteScore(candidate) ||
+      (!isReviewed && candidate.mainSubmissions.every((sub) => sub.confidenceScore === null))
+    )
+  }
+  return !hasCompleteScore(candidate) || (candidate.confidenceScore === null && !isReviewed)
+}
+
+export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenceItem[]) {
+  return Boolean(shift?.isGradesPublished) || shift?.status.toLowerCase() === 'published' ||
+    evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
+}
+
+export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, published: boolean): ReviewGroup | 'finalized' | null {
+  if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) return null
+  if (!candidate.submissionId && !candidate.mainSubmissions?.length) return null
+  const status = candidate.status.toUpperCase()
+  if (candidate.isManuallyReviewed || status === 'AUDITED' || candidate.auditedByName) return 'reviewed'
+  const finalized = candidate.isLocked || published
+  if (isKioskAutoLocked(candidate) || needsLecturerAttention(candidate)) {
+    return finalized ? 'finalized' : 'attention'
+  }
+  if (isPendingEvaluation(candidate)) return finalized ? 'finalized' : 'waiting'
+  return 'ai-graded'
+}
+
+export function countPendingAuditTickets(evidence: AuditEvidenceItem[], shift: ExamShift | null) {
+  if (isPublishedShift(shift, evidence)) return 0
+  const ended = isShiftEndedForAudit(shift)
+  return new Set(evidence.filter((candidate) => reviewGroup(candidate, ended, false) === 'attention')
+    .map((candidate) => candidate.ticketId)).size
+}

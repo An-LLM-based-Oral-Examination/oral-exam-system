@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
-import { countPendingAuditTickets, formatAuditShiftWindow, getShiftAuditPriority, getShiftStatusBadgeMeta } from './AuditEvidencePage'
+import { countPendingAuditTickets, formatAuditShiftWindow, getShiftAuditPriority, getShiftStatusBadgeMeta } from './auditStatus'
 
 type ShiftFilter = 'all' | 'attention' | 'reviewed' | 'published'
 

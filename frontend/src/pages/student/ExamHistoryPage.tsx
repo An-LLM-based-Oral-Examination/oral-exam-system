@@ -1,3 +1,4 @@
+import { countWords } from '@/lib/mf04V4Archetypes'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -606,13 +607,16 @@ export function OfficialExamScorecardView({
                         const isUnanswered = !hasAnswer && question.score === 0 && question.criteriaScores.length === 0
                         const parentContent = question.questionContent?.trim()
                         const subItemPrompt = question.questionItemPrompt?.trim()
+                        const itemScore = resolvedScorecardWeights[idx]
                         const showParentStimulusContext = itemIndex === 0 && subItemPrompt && parentContent !== subItemPrompt
                         const prompt = subItemPrompt || parentContent
                         return (
                           <div key={buildScorecardRowKey(question, idx)} className="space-y-3 border-t border-[#9EB7D2] p-4">
                             {isSubItemScorecardRow(question) && (
                               <p className="text-xs font-bold text-[#1C4D8D]">
-                                Ý {question.questionItemOrderIndex} · {question.score.toFixed(1)}/10
+                                <span>Ý {question.questionItemOrderIndex}</span> · {itemScore?.maxPoints != null && itemScore.weightedScore != null
+                                  ? <span>{itemScore.weightedScore.toFixed(2)}/{itemScore.maxPoints.toFixed(2)} đ</span>
+                                  : question.score.toFixed(1) + '/10'}
                               </p>
                             )}
                           {showParentStimulusContext && parentContent ? (
@@ -642,7 +646,10 @@ export function OfficialExamScorecardView({
                           ) : null}
 
                           <div className="pt-1">
-                            <p className="text-sm font-bold text-[#1C4D8D] underline decoration-[#9EB7D2] underline-offset-2">Câu trả lời của bạn:</p>
+                            <p className="text-sm font-bold text-[#1C4D8D] underline decoration-[#9EB7D2] underline-offset-2">
+                              {isWritten ? 'Bài viết của bạn' : 'Câu trả lời của bạn:'}
+                            </p>
+                            {isWritten && writtenText && <span className="text-xs font-semibold text-[#526D8F]">{countWords(writtenText)} từ</span>}
                             <p className="mt-2 whitespace-pre-wrap break-words text-base leading-relaxed text-[#0F2854]">
                               {hasAnswer || 'Không ghi nhận nội dung trả lời cho câu hỏi này.'}
                             </p>

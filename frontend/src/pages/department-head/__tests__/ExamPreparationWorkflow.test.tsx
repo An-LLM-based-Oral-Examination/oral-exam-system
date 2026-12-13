@@ -1476,11 +1476,12 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     )
   })
 
-  it('M3-5: renders PENDING_CURATION indicator chip on manual question inside ExamPaperReviewDrawer', async () => {
+  it('M3-5: omits redundant PENDING_CURATION chip on manual question inside ExamPaperReviewDrawer', async () => {
     stored[0].questions[0].bankCurationStatus = 'PENDING_CURATION'
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
-    expect(await screen.findByText('Câu tạo tay · Chờ lọc kho')).toBeTruthy()
+    expect(await screen.findByRole('dialog', { name: 'Xem bộ đề' })).toBeInTheDocument()
+    expect(screen.queryByText('Câu tạo tay · Chờ lọc kho')).toBeNull()
   })
 
   it('disables Gỡ when lecturer has an active rejected set and shows needsRevision in ExamAssignmentEditDialog', async () => {

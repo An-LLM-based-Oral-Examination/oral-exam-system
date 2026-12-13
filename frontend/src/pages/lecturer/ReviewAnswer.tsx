@@ -1,3 +1,8 @@
+import {
+  formatConfidence,
+  formatSubmissionTabLabel,
+  questionParts,
+} from './reviewAnswerUtils'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { CONFIDENCE_THRESHOLD, reviewSections, submissionNeedsAttention } from './reviewSections'
 import { useEffect, useRef, useState } from 'react'
@@ -52,11 +57,6 @@ function conciseFeedback(text?: string | null, comments: (string | null | undefi
     .join('\n')
 }
 
-export function formatConfidence(value: number | null) {
-  if (value === null) return 'Chưa có'
-  return `${Math.round(value * 100)}%`
-}
-
 function filterFollowUpsForSubmission(
   allFollowUps: AuditFollowUpEvidenceItem[],
   activeSub: AuditMainSubmissionItem | null,
@@ -75,11 +75,6 @@ function filterFollowUpsForSubmission(
         fu.examQuestionId &&
         fu.examQuestionId === activeSub.examQuestionId),
   )
-}
-
-export function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 0): string {
-  const base = `Câu ${sub.orderIndex || fallbackIndex + 1}`
-  return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
 }
 
 function isTextWritingSubmission(
@@ -189,7 +184,7 @@ export function ReviewTabs({
     </div>
   )
 }
-export const formatPoints = (points: number | null, maximum: string) => (
+export const ReviewPoints = ({ points, maximum }: { points: number | null; maximum: string }) => (
   <>
     {points?.toFixed(2) ?? '—'}
     <span className="text-sm font-semibold opacity-80"> / {maximum} đ</span>
@@ -213,7 +208,7 @@ export function QuestionScores({
   const formatQuestionPoints = (weighted: number | null | undefined, raw: number | null) => {
     if (activeMaxPoints == null || activeMaxPoints <= 0) return <span title="Chưa có trọng số câu hỏi">—</span>
     const points = weighted ?? (raw == null ? null : (raw * activeMaxPoints) / 10)
-    return formatPoints(points, activeMaxPoints.toFixed(2))
+    return <ReviewPoints points={points} maximum={activeMaxPoints.toFixed(2)} />
   }
   return (
     <div className="grid grid-cols-2 gap-2">
@@ -232,21 +227,6 @@ export function QuestionScores({
     </div>
   )
 }
-function isQuestionPart(item: AuditMainSubmissionItem) {
-  return Boolean(item.questionItemId || item.questionItemPrompt || item.questionItemOrderIndex != null)
-}
-
-export function questionParts(active: AuditMainSubmissionItem | null, all: AuditMainSubmissionItem[]) {
-  if (!active) return []
-  if (!active.examQuestionId) return isQuestionPart(active) ? [active] : []
-  return all.filter(item => item.examQuestionId === active.examQuestionId &&
-    item.sectionId === active.sectionId && isQuestionPart(item))
-}
-
-export function appealQuestionParts(target: AuditMainSubmissionItem, all: AuditMainSubmissionItem[]) {
-  return isQuestionPart(target) ? [target] : questionParts(target, all)
-}
-
 interface ReviewAnswerProps {
   activeCandidate: AuditEvidenceItem
   activeMaxPoints: number | null
@@ -293,7 +273,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           <BookOpen className="size-4 text-[#1C4D8D]" aria-hidden="true" />
           <h3 className="text-base font-bold text-[#0F2854]">Câu hỏi</h3>
           {parts.length > 1 && <span className={cn(useFinal ? ds.successChip : ds.infoChip, 'tabular-nums')}>
-            {useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} · {maxTotal > 0 ? formatPoints(total, maxTotal.toFixed(2)) : '—'}
+            {useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} · {maxTotal > 0 ? <ReviewPoints points={total} maximum={maxTotal.toFixed(2)} /> : '—'}
           </span>}
           {image && <QuestionImage imageUrl={image.questionImageUrl} imageAlt={image.questionImageDescription}
             triggerLabel="Xem ảnh" className="ml-auto" />}

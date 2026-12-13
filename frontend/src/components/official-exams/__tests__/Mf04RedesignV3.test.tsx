@@ -1062,7 +1062,7 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       target: { value: 'Lý do giải trình hợp lệ trên 10 ký tự.' },
     })
     fireEvent.click(screen.getByRole('button', { name: /Lưu điểm hậu kiểm/i }))
-    expect(screen.getByText(/Điểm chính thức phải nằm trong khoảng từ 0 đến 10/i)).toBeInTheDocument()
+    expect(screen.getByText(/Điểm phải nằm trong khoảng từ 0 đến 10/i)).toBeInTheDocument()
     expect(onSaveOverride).not.toHaveBeenCalled()
   })
 

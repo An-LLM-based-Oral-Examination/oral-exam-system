@@ -1,4 +1,4 @@
-import { appealQuestionParts, questionParts } from './ReviewAnswer'
+import { appealQuestionParts, questionParts, formatConfidence } from './reviewAnswerUtils'
 import { reviewWeights } from './reviewWeights'
 import { ReviewScoreFields } from '@/components/rubric/ReviewScoreFields'
 import { RefreshButton } from '@/components/common/RefreshButton'
@@ -48,7 +48,7 @@ import { SectionHeader } from '@/design/ui'
 import { StatusToast } from '@/components/common/toast'
 import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { ds, overlay, SECTION_LIST_PAGE_SIZE } from '@/design/system'
-import { ReviewTabs, ReviewAnswer, QuestionScores, formatPoints, CONFIDENCE_THRESHOLD, formatConfidence } from './ReviewAnswer'
+import { ReviewTabs, ReviewAnswer, QuestionScores, ReviewPoints, CONFIDENCE_THRESHOLD } from './ReviewAnswer'
 import { ExamReviewDetailSurface, ReviewNavigation } from './ExamReviewDetailSurface'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
@@ -366,7 +366,8 @@ function AppealManagementPageContent({
   const actionPendingRef = useRef(false)
   const [scoreError, setScoreError] = useState('')
   const [notesError, setNotesError] = useState('')
-  const [regradeOpen, setRegradeOpen] = useState(false)
+  const [regradeId, setRegradeId] = useState<string | null>(null)
+  const regradeOpen = regradeId != null && regradeId === routeAppealId
   const [lecturerIdError, setLecturerIdError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -381,7 +382,6 @@ function AppealManagementPageContent({
   const prevRouteAppealIdRef = useRef<string | undefined>(routeAppealId)
   useEffect(() => {
     routeAppealIdRef.current = routeAppealId
-    setRegradeOpen(false)
   }, [routeAppealId])
 
   const canAssignAppeal = canManageAppeals && selected?.status === 'SUBMITTED_TO_EXAM_OFFICE'
@@ -405,7 +405,7 @@ function AppealManagementPageContent({
   const applySelectedAppeal = useCallback(
     (appeal: Appeal | null, syncUrl: boolean) => {
       selectedRef.current = appeal
-      setRegradeOpen(false)
+      setRegradeId(null)
       setSelected(appeal)
       setEvidence(null)
       setEvidenceError('')
@@ -1074,7 +1074,7 @@ function AppealManagementPageContent({
           newScore,
           reviewNotes: notes.trim(),
         })
-        setRegradeOpen(false)
+        setRegradeId(null)
       },
       'Đã lưu biên bản và điểm chấm lại phúc khảo.',
     )
@@ -1145,9 +1145,9 @@ function AppealManagementPageContent({
   const studentLabel = [selected?.studentCode, selected?.studentName].filter(Boolean).join(' - ') || 'Chi tiết phúc khảo'
   const drawerPoints = (value: number | null | undefined) => {
     if (value == null) return '—'
-    if (!selected?.submissionId) return formatPoints(value, '10')
+    if (!selected?.submissionId) return <ReviewPoints points={value} maximum={'10'} />
     if (!appealedEffectiveMaxPoints) return <span title="Chưa có trọng số câu hỏi">—</span>
-    return formatPoints(value * appealedEffectiveMaxPoints / 10, appealedEffectiveMaxPoints.toFixed(2))
+    return <ReviewPoints points={value * appealedEffectiveMaxPoints / 10} maximum={appealedEffectiveMaxPoints.toFixed(2)} />
   }
   const appealScopeBadgeLabel = selected?.submissionId
     ? appealedItemLabel != null
@@ -1601,7 +1601,7 @@ function AppealManagementPageContent({
           </>}
           footer={embedded && canRegradeAppeal && (
             <div className="flex shrink-0 justify-end border-t border-[#9EB7D2] bg-white px-4 py-3">
-              <button type="button" className={ds.primaryButton} disabled={busy || !scoreMaximum} onClick={() => setRegradeOpen(true)}>
+              <button type="button" className={ds.primaryButton} disabled={busy || !scoreMaximum} onClick={() => setRegradeId(selected.id)}>
                 <Gavel className="size-4" aria-hidden="true" /> Nhập kết quả chấm lại
               </button>
             </div>
@@ -2393,11 +2393,11 @@ function AppealManagementPageContent({
       {embedded && regradeOpen && !!scoreMaximum && selected && selected.id === routeAppealId && canRegradeAppeal && (
         <FormDialog
           title="Kết quả chấm lại" eyebrow="Phúc khảo" icon={Gavel} size="sm" nested
-          busy={busy} onClose={() => setRegradeOpen(false)}
+          busy={busy} onClose={() => setRegradeId(null)}
           headerClassName="py-3"
           bodyClassName="space-y-3 bg-white p-4" spacing="custom"
           footer={<DialogFooter className="px-4 py-3">
-            <button type="button" className={ds.outlineButton} disabled={busy} onClick={() => setRegradeOpen(false)}>
+            <button type="button" className={ds.outlineButton} disabled={busy} onClick={() => setRegradeId(null)}>
               Quay lại bài làm
             </button>
             <button type="button" className={ds.primaryButton} disabled={busy} onClick={submitRegrade}>

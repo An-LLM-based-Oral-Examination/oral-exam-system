@@ -1115,7 +1115,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(screen.getByText('ASSIGN-5')).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Phân trang bộ đề' })).not.toBeInTheDocument()
     expect(screen.getByText('Đã soạn 3/4 bộ')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Lọc bộ đề theo môn' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lọc theo môn học' })).not.toBeInTheDocument()
     fireEvent.click(within(screen.getByRole('tablist', { name: 'Trạng thái yêu cầu soạn đề' }))
       .getByRole('tab', { name: /Còn thiếu/ }))
     expect(screen.queryByRole('checkbox', { name: 'Chọn bộ đề ASSIGN-3' })).not.toBeInTheDocument()
@@ -1137,7 +1137,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
 
     fireEvent.click(screen.getByRole('tab', { name: /Đề chủ động/ }))
     expect(screen.queryByText('ASSIGN-0')).not.toBeInTheDocument()
-    const courseFilter = screen.getByRole('button', { name: 'Lọc bộ đề theo môn' })
+    const courseFilter = screen.getByRole('button', { name: 'Lọc theo môn học' })
     expect(courseFilter).toHaveTextContent('Tất cả môn')
     fireEvent.click(courseFilter)
     fireEvent.click(await screen.findByRole('option', { name: 'ZZZ200' }))
@@ -1370,18 +1370,18 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect((await screen.findAllByText('Kiosk tự khóa (chờ xử lý)')).length).toBeGreaterThanOrEqual(
       1,
     )
-    const lockBtn = screen.getByRole('button', { name: /Khóa điểm vé thi/i })
+    const lockBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
     expect(lockBtn).toBeDisabled()
 
     // Chọn vé AUDITED đủ điều kiện -> bấm Khóa điểm phải hiện ConfirmDialog trước khi gọi lockTicket
     fireEvent.click(screen.getByRole('button', { name: /SE180702/ }))
-    const enabledLockBtn = screen.getByRole('button', { name: /Khóa điểm vé thi/i })
+    const enabledLockBtn = screen.getByRole('button', { name: /^Xác nhận$/i })
     expect(enabledLockBtn).toBeEnabled()
     fireEvent.click(enabledLockBtn)
 
     expect(officialExamService.lockTicket).not.toHaveBeenCalled()
-    expect(await screen.findByText('Xác nhận khóa điểm vé thi?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận khóa điểm' }))
+    expect(await screen.findByText('Xác nhận hậu kiểm bài thi?')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Xác nhận' }))
 
     await waitFor(() =>
       expect(officialExamService.lockTicket).toHaveBeenCalledWith('ticket-ready-lock'),
@@ -1567,14 +1567,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     await screen.findByText('Phân nhóm hậu kiểm')
     fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
     expect((await screen.findAllByText('Nguyễn Chưa Công Bố')).length).toBeGreaterThanOrEqual(1)
-    const excelBtn = screen.getByRole('button', { name: /Xuất Excel/i })
-    const pdfBtn = screen.getByRole('button', { name: /Xuất PDF/i })
-    expect(excelBtn).toBeDisabled()
-    expect(pdfBtn).toBeDisabled()
-    expect(excelBtn).toHaveAttribute(
-      'title',
-      'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.',
-    )
+    expect(screen.queryByRole('button', { name: /Xuất Excel|Xuất PDF/i })).toBeNull()
     expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
     expect(screen.getAllByText('Phần 1: Nền tảng cốt lõi').length).toBeGreaterThanOrEqual(1)
     unmount()
@@ -1592,8 +1585,8 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     await screen.findByText('Phân nhóm hậu kiểm')
     fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
     expect((await screen.findAllByText('Nguyễn Chưa Công Bố')).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByRole('button', { name: /Xuất Excel/i })).toBeEnabled()
-    expect(screen.getByRole('button', { name: /Xuất PDF/i })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Xuất Excel/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Xuất PDF/i })).toBeNull()
   })
 
   it('9. AuditEvidencePage sorts shifts by priority, renders quick-select chips, auto-opens #1 shift without ?shiftId, and auto-switches from empty Cần can thiệp tab', async () => {
