@@ -89,7 +89,7 @@ afterEach(() => {
 })
 
 describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
-  it('renders STIMULUS_MULTI_ORAL sub-items with Ý {index}, prompt, weight, and parent stimulus context', () => {
+  it('renders STIMULUS_MULTI_ORAL sub-items with Ý {index}, prompt, weight, and parent stimulus context', async () => {
     const subItemCards: StudentOfficialExamQuestionScorecard[] = [
       {
         questionId: 'q-stim-1',
@@ -179,7 +179,7 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     // Appeal scope selector lists sub-items clearly with Ý 1 / Ý 2
     fireEvent.click(screen.getByRole('button', { name: 'Phúc khảo' }))
     fireEvent.click(screen.getByRole('button', { name: 'Phạm vi phúc khảo' }))
-    expect(screen.getByRole('option', { name: /Câu 1 · Ý 1:/ })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: /Câu 1 · Ý 1:/ })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Câu 1 · Ý 2:/ })).toBeInTheDocument()
   })
 

@@ -1140,7 +1140,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     const courseFilter = screen.getByRole('button', { name: 'Lọc theo môn học' })
     expect(courseFilter).toHaveTextContent('Tất cả môn')
     fireEvent.click(courseFilter)
-    fireEvent.click(await screen.findByRole('option', { name: 'ZZZ200' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'ZZZ200 · Môn kiểm thử bộ lọc' }))
     expect(screen.getByText('PRO-COURSE-2')).toBeInTheDocument()
     expect(screen.queryByText('PRO-ME-01')).not.toBeInTheDocument()
     fireEvent.click(courseFilter)

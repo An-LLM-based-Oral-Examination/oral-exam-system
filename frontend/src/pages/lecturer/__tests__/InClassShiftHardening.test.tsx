@@ -324,6 +324,7 @@ describe('MF-05 End-to-End Frontend Hardening (Follow-up Ordering, Score Compens
     const headingMain2 = screen.getByRole('tab', { name: 'Câu 2' })
     expect(headingMain1.compareDocumentPosition(headingFu1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(headingFu1.compareDocumentPosition(headingMain2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(headingFu1)
     expect(screen.getByText(/Câu hỏi phụ AI: Câu hỏi phụ bù điểm cho câu 1\?/i)).toBeInTheDocument()
   })
 

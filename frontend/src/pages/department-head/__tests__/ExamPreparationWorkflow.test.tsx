@@ -1480,7 +1480,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     stored[0].questions[0].bankCurationStatus = 'PENDING_CURATION'
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
-    expect(await screen.findByRole('dialog', { name: 'Xem bộ đề' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' })).toBeInTheDocument()
     expect(screen.queryByText('Câu tạo tay · Chờ lọc kho')).toBeNull()
   })
 
