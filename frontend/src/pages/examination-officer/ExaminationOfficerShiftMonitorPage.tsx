@@ -663,9 +663,9 @@ export function ExaminationOfficerShiftMonitorPage() {
       <section className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-4 shadow-[0_6px_16px_rgba(15,40,84,0.06)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="font-bold text-[#0F2854]">Chính sách thiết bị Kiosk</p>
+            <p className="font-bold text-[#0F2854]">Cấu hình chung</p>
             <p className="mt-1 text-sm text-[#526781]">
-              Chính sách chỉ đọc, được cấu hình tại Bước 2 · Tạo Ca trong chi tiết kỳ thi.
+              Chỉ xem tại đây. Thay đổi tại Bước 2 · Tạo Ca trong chi tiết kỳ thi.
             </p>
           </div>
           {environmentPolicyDetails?.shiftId === shiftId ? <>
@@ -687,9 +687,9 @@ export function ExaminationOfficerShiftMonitorPage() {
               environmentPolicyDetails.checkInPhotoPolicy === 'REQUIRED_PHOTO_ONLY' ? 'Bắt buộc ảnh, không đối chiếu thay thế' :
               'Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi'
             }</p>
-            <p className="mt-1 text-xs text-slate-500">Phiên bản chính sách: {environmentPolicyDetails.policyVersion}</p>
+            <p className="mt-1 text-xs text-slate-500">Phiên bản cấu hình: {environmentPolicyDetails.policyVersion}</p>
           </div>
-          </> : <p role="status" className="text-sm text-amber-800">{loading ? 'Đang tải chính sách ca thi…' : 'Chưa tải được chính sách ca thi. Vui lòng làm mới để kiểm tra.'}</p>}
+          </> : <p role="status" className="text-sm text-amber-800">{loading ? 'Đang tải cấu hình chung…' : 'Chưa tải được cấu hình chung. Vui lòng làm mới để kiểm tra.'}</p>}
         </div>
       </section>
 

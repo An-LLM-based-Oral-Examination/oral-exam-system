@@ -73,12 +73,12 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
         </Routes>
       </MemoryRouter>,
     )
-    expect(await screen.findByText('Phiên bản chính sách: 77')).toBeInTheDocument()
+    expect(await screen.findByText('Phiên bản cấu hình: 77')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('link', { name: 'Chuyển ca' }))
-    expect(screen.queryByText('Phiên bản chính sách: 77')).not.toBeInTheDocument()
+    expect(screen.queryByText('Phiên bản cấu hình: 77')).not.toBeInTheDocument()
     expect(screen.queryByText('Không yêu cầu ảnh')).not.toBeInTheDocument()
     await waitFor(() => expect(getPolicy).toHaveBeenLastCalledWith('shift-next'))
-    expect(screen.queryByText('Phiên bản chính sách: 77')).not.toBeInTheDocument()
+    expect(screen.queryByText('Phiên bản cấu hình: 77')).not.toBeInTheDocument()
   })
 
   it('enables Mở khóa máy and Đình chỉ thi for LOCKED non-suspended seats while disabling SUBMITTED/suspended seats', async () => {

@@ -42,7 +42,7 @@ export function ShiftKioskPolicyFields({
 }: ShiftKioskPolicyFieldsProps) {
   return (
     <fieldset className={cn(eoUi.insetBox, 'grid gap-3 px-4 py-3')} disabled={disabled}>
-      <legend className="px-1 text-xs font-bold text-[#1E3A5F]">Chính sách thiết bị Kiosk</legend>
+      <legend className="px-1 text-xs font-bold text-[#1E3A5F]">Cấu hình chung</legend>
       {showCamera ? (
         <label className="grid gap-1 text-xs font-semibold text-[#1E3A5F]">
           Ảnh điểm danh
