@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { FileCheck2, LoaderCircle, Send } from 'lucide-react'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
+import { eoUi } from './eoUi'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
@@ -220,7 +220,7 @@ function RequestExamPreparationDialogContent({
         <DialogFooter variant="calm">
           <button
             type="button"
-            className={ds.outlineButton}
+            className={eoUi.btnOutline}
             onClick={onClose}
             disabled={busy}
           >
@@ -229,7 +229,7 @@ function RequestExamPreparationDialogContent({
           <button
             type="submit"
             form="eo-request-preparation-form"
-            className={ds.primaryButton}
+            className={eoUi.btnPrimary}
             disabled={busy}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
@@ -244,17 +244,17 @@ function RequestExamPreparationDialogContent({
         onSubmit={(event) => void handleSubmit(event)}
         className="grid gap-3.5"
       >
-        <p className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]">
-          Đợt thi: <strong className="text-[#0F2854]">{sessionTitle}</strong>.{' '}
+        <p className={cn(eoUi.insetBox, 'px-3.5 py-2.5 text-xs text-[#1E3A5F]')}>
+          Đợt thi: <strong className="font-semibold text-[#0F2854]">{sessionTitle}</strong>.{' '}
           {activeShiftCount === 0 ? (
             <>
               Mức đề xuất mặc định khi chưa xếp ca:{' '}
-              <strong className="text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
+              <strong className="font-semibold text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
             </>
           ) : (
             <>
               Gợi ý theo cấu hình ca thi hiện tại:{' '}
-              <strong className="text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
+              <strong className="font-semibold text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
               {typeof activeShiftCount === 'number' ? ` (${activeShiftCount} ca thi đang mở)` : ''}
             </>
           )}
@@ -265,7 +265,7 @@ function RequestExamPreparationDialogContent({
         {activeShiftCount === 0 && !apiError ? (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] px-3.5 py-2.5 text-xs font-semibold text-[#1E3A5F]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200/80 bg-blue-50/60 px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]"
           >
             <span>
               Đợt thi hiện chưa có ca thi — bạn vẫn có thể đặt đề sớm cho Trưởng Bộ môn và tạo ca
@@ -274,7 +274,7 @@ function RequestExamPreparationDialogContent({
             {onGoToCreateShifts ? (
               <button
                 type="button"
-                className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
                 onClick={() => {
                   onClose()
                   onGoToCreateShifts()
@@ -289,13 +289,13 @@ function RequestExamPreparationDialogContent({
         {apiError ? (
           <div
             role="alert"
-            className="space-y-2 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+            className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
           >
             <p>{apiError}</p>
             {shiftsRequiredError && onGoToCreateShifts ? (
               <button
                 type="button"
-                className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
                 onClick={() => {
                   onClose()
                   onGoToCreateShifts()
@@ -321,7 +321,7 @@ function RequestExamPreparationDialogContent({
               step={1}
               disabled={busy}
               aria-invalid={Boolean(countError)}
-              className={cn(ds.field, countError && fieldInvalidClass)}
+              className={cn(eoUi.inputField, countError && fieldInvalidClass)}
               value={requiredSetCount}
               onChange={(event) => {
                 setRequiredSetCountDraft(event.target.value)
@@ -341,7 +341,7 @@ function RequestExamPreparationDialogContent({
               type="datetime-local"
               disabled={busy}
               aria-invalid={Boolean(deadlineError)}
-              className={cn(ds.field, deadlineError && fieldInvalidClass)}
+              className={cn(eoUi.inputField, deadlineError && fieldInvalidClass)}
               value={deadline}
               onChange={(event) => {
                 setDeadlineDraft(event.target.value)
@@ -363,7 +363,7 @@ function RequestExamPreparationDialogContent({
             maxLength={2000}
             disabled={busy}
             aria-invalid={Boolean(notesError)}
-            className={cn(ds.field, 'min-h-24 py-2', notesError && fieldInvalidClass)}
+            className={cn(eoUi.textareaField, 'min-h-24 py-2', notesError && fieldInvalidClass)}
             placeholder="Ví dụ: Cần bàn giao trước ngày thi 2 ngày, đảm bảo đủ bộ đề không trùng cho mỗi phòng 24 SV…"
             value={notes}
             onChange={(event) => {

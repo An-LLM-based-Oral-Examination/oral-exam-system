@@ -150,7 +150,7 @@ export function ReviewTabs({
     return { items, preferred, target, lowest: scores.length ? Math.min(...scores) : null }
   })
   return (
-    <div className={cn('sticky top-0 z-10 shrink-0 border-b border-[#CBD8E6] bg-white px-4 pt-2 sm:px-5', inset && '-mx-4 sm:-mx-5')}>
+    <div className={cn('sticky top-0 z-20 shrink-0 border-b border-[#CBD8E6] bg-white px-4 pt-2 sm:px-5', inset && '-mx-4 sm:-mx-5')}>
       {sections.length > 1 && (
         <div className="mb-2 flex w-full items-center gap-2">
           <FilterDropMenu label="Phần thi" value={current.value} options={sections}
@@ -232,10 +232,19 @@ export function QuestionScores({
     </div>
   )
 }
+function isQuestionPart(item: AuditMainSubmissionItem) {
+  return Boolean(item.questionItemId || item.questionItemPrompt || item.questionItemOrderIndex != null)
+}
+
 export function questionParts(active: AuditMainSubmissionItem | null, all: AuditMainSubmissionItem[]) {
-  if (!active?.questionItemId && !active?.questionItemPrompt && active?.questionItemOrderIndex == null) return []
+  if (!active) return []
+  if (!active.examQuestionId) return isQuestionPart(active) ? [active] : []
   return all.filter(item => item.examQuestionId === active.examQuestionId &&
-    item.sectionId === active.sectionId && (item.questionItemId || item.questionItemPrompt || item.questionItemOrderIndex != null))
+    item.sectionId === active.sectionId && isQuestionPart(item))
+}
+
+export function appealQuestionParts(target: AuditMainSubmissionItem, all: AuditMainSubmissionItem[]) {
+  return isQuestionPart(target) ? [target] : questionParts(target, all)
 }
 
 interface ReviewAnswerProps {
@@ -248,15 +257,16 @@ interface ReviewAnswerProps {
 }
 
 export function ReviewAnswer(props: ReviewAnswerProps & {
+  parentQuestion?: AuditMainSubmissionItem | null
   onPartChange: (id: string) => void
   onEditPart?: (id: string) => void
   targetId?: string | null
   showFinal?: boolean
 }) {
   const { activeSub, mainSubmissions, embedded, onEditPart, targetId, showFinal } = props
-  const parts = embedded ? questionParts(activeSub, mainSubmissions) : []
+  const parts = embedded ? questionParts(activeSub, mainSubmissions).filter(part => !targetId || part.submissionId === targetId) : []
   if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
-  const item = activeSub
+  const item = parts.includes(activeSub) ? activeSub : parts[0]
   const number = item.questionItemOrderIndex ?? parts.indexOf(item) + 1
   const maximum = resolveSubItemMaxPointsFromGroup(item, mainSubmissions)
   const useFinal = showFinal && parts.every(p => p.weightedFinalScore != null || p.finalScore != null)
@@ -274,8 +284,8 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
     const points = weighted ?? (raw == null ? null : raw * max / 10)
     total = total == null || points == null ? null : total + points
   }
-  const image = parts.find(item => item.questionImageUrl)
-  const prompt = parts.find(item => item.questionContent)?.questionContent
+  const image = props.parentQuestion?.questionImageUrl ? props.parentQuestion : parts.find(item => item.questionImageUrl)
+  const prompt = props.parentQuestion?.questionContent || parts.find(item => item.questionContent)?.questionContent
   return (
     <div className="space-y-4">
       <div>
@@ -291,7 +301,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
         {prompt && <p className="mt-2 text-[15px] font-semibold leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]">{prompt}</p>}
       </div>
       {parts.length > 1 && (
-        <div className="flex border-y border-[#B6CDE5] py-2">
+        <div className="isolate flex border-y border-[#B6CDE5] py-2">
           <StatusTabs label="Các ý trong câu hỏi" value={item.submissionId}
             onChange={props.onPartChange} variant="pills"
             options={parts.map((part, index) => ({

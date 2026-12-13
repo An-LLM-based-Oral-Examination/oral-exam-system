@@ -31,6 +31,12 @@ public partial class StudentExamTicket : ILockableEntity
     public string? CheckInPhotoObjectKey { get; set; }
     public string? CheckInPhotoSha256 { get; set; }
     public DateTime? CheckInPhotoCapturedAt { get; set; }
+    public string DirectCheckInVerificationStatus { get; set; } = "NONE";
+    public DateTime? DirectCheckInVerificationRequestedAt { get; set; }
+    public string? DirectCheckInVerificationReason { get; set; }
+    public Guid? DirectCheckInVerificationConfirmedBy { get; set; }
+    public DateTime? DirectCheckInVerificationConfirmedAt { get; set; }
+    public string? DirectCheckInVerificationNote { get; set; }
     public string Status { get; set; } = ExamTicketStatus.Scheduled;
     public string StudentAcknowledgementStatus { get; set; } = OralExamination.Domain.Enums.StudentAcknowledgementStatus.Pending;
     public bool IsLocked { get; set; } = false;
@@ -43,6 +49,7 @@ public partial class StudentExamTicket : ILockableEntity
     public virtual OfficialExamCandidate Candidate { get; set; } = null!;
     public virtual OfficialExamSessionSet? SessionSet { get; set; }
     public virtual User? LastDeviceUnlockedByUser { get; set; }
+    public virtual User? DirectCheckInVerificationConfirmedByUser { get; set; }
     public virtual ICollection<TicketSectionState> SectionStates { get; set; } = new List<TicketSectionState>();
     public virtual ICollection<TicketSlotState> SlotStates { get; set; } = new List<TicketSlotState>();
     public virtual ICollection<ExamQuestionSubmission> Submissions { get; set; } = new List<ExamQuestionSubmission>();

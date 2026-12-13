@@ -80,6 +80,12 @@ public sealed class CreateAudioUploadAuthorizationCommandHandler(
             ticket.Id,
             ticket.SeatNumber,
             ticket.Student.StudentCode);
+
+        // Cùng lý do như audio từng câu hỏi: key bất biến + presigned PUT kèm If-None-Match: * sẽ trả 412
+        // khi object của lần ghi âm trước còn tồn tại, làm lần nộp lại thất bại vì SHA-256 không khớp.
+        // Vé chưa có AudioVerifiedAt thì object hiện tại chỉ là bản nháp tạm, xoá trước khi cấp URL mới.
+        await storageService.DeleteObjectAsync(objectKey, cancellationToken);
+
         var expiresIn = TimeSpan.FromMinutes(OfficialExamRules.AudioUploadUrlLifetimeMinutes);
         try
         {

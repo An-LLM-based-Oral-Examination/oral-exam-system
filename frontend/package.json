@@ -25,6 +25,7 @@
   "dependencies": {
     "@base-ui/react": "^1.8.0",
     "@fontsource-variable/geist": "^5.3.0",
+    "@google/genai": "^3.8.0",
     "@hookform/resolvers": "^5.9.1",
     "@microsoft/signalr": "^10.0.11",
     "axios": "^1.20.0",

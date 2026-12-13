@@ -14,6 +14,9 @@ public partial class RealExamSessionShift
     public DateTime EndTime { get; set; }
     public Guid? ProctorUserId { get; set; }
     public string Status { get; set; } = "scheduled";
+    // Legacy/in-memory shifts remain opt-out unless the creation command explicitly
+    // selects a policy. API commands and the database default use the proctor fallback.
+    public string CheckInPhotoPolicy { get; set; } = "DISABLED";
     public bool IsExamPublished { get; set; } = false;
     public DateTime? PublishedAt { get; set; }
     public Guid? ExaminerUserId { get; set; }

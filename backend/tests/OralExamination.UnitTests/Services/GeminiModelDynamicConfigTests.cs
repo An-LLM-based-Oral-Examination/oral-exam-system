@@ -15,7 +15,7 @@ namespace OralExamination.UnitTests.Services;
 /// Unit test suite kiểm chứng tính năng cấu hình động mô hình AI (Gemini Dynamic Model Selection)
 /// và cơ chế Fallback ưu tiên tốc độ cao cho GeminiAiGradingService và GeminiQuestionGenerationService (Milestone M3):
 /// - Tự động phân giải Gemini:Model / Gemini__Model / GEMINI_MODEL để xây dựng URL generateContent chính xác.
-/// - Fallback về model ghim phiên bản gemini-2.5-flash khi không có cấu hình.
+/// - Fallback về model ghim phiên bản gemini-3.8-flash khi không có cấu hình.
 /// - Ưu tiên tuyệt đối cho Gemini:ApiUrl / Gemini__ApiUrl khi được cung cấp tường minh (Backward Compatibility).
 /// - Danh sách FallbackApiUrls ưu tiên model ghim phiên bản trước các alias động.
 /// - Cơ chế lọc và xoay vòng candidate API keys loại trừ triệt để placeholder keys.
@@ -53,7 +53,7 @@ public class GeminiModelDynamicConfigTests
         return (string[])field!.GetValue(null)!;
     }
 
-    [Fact(DisplayName = "GeminiModelConfig: Khi không cấu hình model, mặc định URL sử dụng model ghim gemini-2.5-flash")]
+    [Fact(DisplayName = "GeminiModelConfig: Khi không cấu hình model, mặc định URL sử dụng model ghim gemini-3.8-flash")]
     public void Constructor_DefaultModel_WhenNoConfigProvided_ShouldConstructUrlWithPinnedFlash()
     {
         // Arrange
@@ -67,7 +67,7 @@ public class GeminiModelDynamicConfigTests
         var apiUrl = GetInternalApiUrl(service);
 
         // Assert
-        apiUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+        apiUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent");
     }
 
     [Fact(DisplayName = "GeminiModelConfig: Cấu hình Gemini:Model tùy chỉnh tạo đúng URL với model chỉ định")]
@@ -121,7 +121,7 @@ public class GeminiModelDynamicConfigTests
         var apiUrl = GetInternalApiUrl(service);
 
         // Assert
-        apiUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+        apiUrl.Should().Be("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent");
     }
 
     [Fact(DisplayName = "GeminiModelConfig: Cấu hình tường minh Gemini:ApiUrl được ưu tiên hơn Gemini:Model (Bảo toàn tương thích)")]
@@ -176,16 +176,17 @@ public class GeminiModelDynamicConfigTests
 
         // Vị trí 0: model ghim để cùng revision cho kết quả có thể tái hiện.
         fallbacks[0].Should().Be(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
             "model ghim phải ở vị trí ưu tiên số 1");
 
         // Alias động chỉ là fallback sau model ghim.
         fallbacks[1].Should().Be(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent",
-            "alias latest chỉ được dùng sau model ghim");
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+            "model flash-lite ổn định phải được thử ngay sau model chính");
 
         // Các mô hình dự phòng tiếp theo
-        fallbacks.Should().Contain("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent");
+        fallbacks.Should().Contain("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent");
+        fallbacks.Should().NotContain(url => url.Contains("gemini-2.5-") || url.Contains("gemini-3.1-"));
         fallbacks.Should().OnlyContain(url => !url.Contains("gemini-2.0-") && !url.Contains("gemini-1.5-"));
     }
 

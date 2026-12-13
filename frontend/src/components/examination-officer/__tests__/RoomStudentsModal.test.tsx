@@ -410,4 +410,46 @@ describe('RoomStudentsModal', () => {
     expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
   })
+
+  it('does not duplicate Phòng prefix in dialog eyebrow when roomLab already starts with Phòng', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-p101',
+      shiftName: 'Ca 1',
+      roomLab: 'Phòng 101',
+      shiftStatus: 'scheduled',
+      startTime: shiftRoom1.startTime,
+      endTime: shiftRoom1.endTime,
+      totalSeats: 24,
+      assignedTicketsCount: 0,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [],
+    })
+    vi.mocked(officialExamService.getSessionCandidates).mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      totalCount: 0,
+      allocatedCount: 0,
+      unallocatedCount: 0,
+      pageNumber: 1,
+      pageSize: 50,
+      items: [],
+    })
+
+    render(
+      <RoomStudentsModal
+        open
+        sessionId="session-1"
+        shift={{ ...shiftRoom1, id: 'shift-p101', roomLab: 'Phòng 101' }}
+        shifts={[]}
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText(/PHÒNG 101 · 0\/24 GHẾ/i)).toBeInTheDocument()
+    expect(screen.queryByText(/PHÒNG PHÒNG/i)).not.toBeInTheDocument()
+  })
 })

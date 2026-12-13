@@ -1,119 +1,103 @@
 # Backend — Oral Examination API
 
-API của hệ thống luyện thi và đánh giá vấn đáp (FA26SE166). Solution `.NET 8` theo Clean Architecture 4 tầng, PostgreSQL 16 (**`53` bảng 3NF / `53 DbSet<>`**: nền `38` $\to$ `MF-04 v3` `50` $\to$ `MF-04 v4.1` `52` $\to$ `#53 kiosk_emergency_exit_challenges`) qua EF Core 8 Code First, phân quyền **6 vai trò RBAC** (`admin`, `department_head`, `examination_officer`, `lecturer`, `proctor`, `student`), xác thực kép (Google Identity Services ID-Token + Nonce và tài khoản trường cấp `PBKDF2-SHA256`) kèm JWT & HttpOnly Refresh Session.
+Backend API cho hệ thống luyện tập và đánh giá vấn đáp (FA26SE166), xây dựng bằng `.NET 8` theo Clean Architecture 4 tầng, sử dụng PostgreSQL 16 qua EF Core 8 (`53` bảng / `53 DbSet<>`, `9` migrations), phân quyền 6 vai trò (`admin`, `department_head`, `examination_officer`, `lecturer`, `proctor`, `student`), `34` REST controllers dưới `/api/v1` (chuẩn lỗi RFC 7807 `ProblemDetails`), `3` SignalR hubs và `5` background workers.
 
-## Quy mô & Chức năng chính (`33` v1 Controllers · `3` SignalR Hubs · `5` Workers)
+## Các nhóm API chính
 
-| Nhóm | Việc API thực hiện |
+| Nhóm chức năng | Mô tả chính |
 | --- | --- |
-| **Auth & RBAC** | Đăng nhập Google Identity Services (ID-Token + Nonce qua `/auth/google-challenge`) hoặc tài khoản trường cấp (`username`/`password`, `mustChangePassword`), luồng Desktop Kiosk `/auth/kiosk/{password-login,refresh-token}` (`X-Device-Id` + `X-Kiosk-Version` trả `426 KIOSK_UPGRADE_REQUIRED`), thu hồi phiên tức thì qua `users.auth_version`, xoay vòng HttpOnly cookie `oes_refresh_session`, Rate Limiting phân nhóm |
-| **Academic & Classes (R5)** | Chuỗi 4 cấp: Admin tạo Học kỳ & Môn học, gán Trưởng BM (`department_head_user_id`) $\to$ TBM quản lý CLO (`course_clos`, chặn xóa `409`) & phân công GV (`course_lecturers`) $\to$ GV tạo Lớp & mật khẩu (`classes.join_password_hash`) $\to$ SV tự join (`classes/join`, PostgreSQL advisory lock chống vượt sĩ số) |
-| **Practice (MF-01)** | Enrollment Gate (`403`), `Per-Question On-Demand` (Anti-3-Consecutive, follow-up 1–5 khi $4.0 \le \text{Score} \le 8.0$) & `Full-Session Progressive` (3–10 câu, không follow-up), timeout 5p (`410 Gone`), Zero-R2, SignalR `/hubs/practice` |
-| **Mock Exams (MF-02)** | Enrollment Gate (`403`), bốc từ `practice_questions` theo `ExamStructure` (`structureKind = "MOCK"`, `409`), quota ngày GMT+7 theo môn (`max_mock_exams_per_day` $\to$ `429`), đồng hồ server hỗ trợ `pause`/`resume`, Zero-R2 |
-| **Question Bank, Blueprint & Exam Set Bank (MF-03 / `v3 + v4.1`)** | Tách 2 kho đề (R8): `practice_questions` (gắn `cloId`) & `exam_questions` + `exam_question_items` (bắt buộc `questionTypeId`, 1 Rubric gốc $\sum = 10.0$ `422`, Model Answer $\ge 50$ ký tự, ảnh `<= 5MB`, audio ngữ liệu R2 Private `<= 25MB` lưu **`audio_object_key`** + Presigned GET 5p — **không lưu public `audio_url`**). TBM quản lý **7 `QuestionArchetype`** (`CourseQuestionTypesController`), **Khung đề 2 tầng `Section → Slot`** (`OfficialBlueprintsController`, auto-versioning `v1 → v2`, `∑ max_points = 10.00`, `min..max` câu con, `context_source_slot_id` DAG), **Ngân hàng Bộ Đề** (`ExamSetBankController`: chống trùng cùng kỳ, tái sử dụng đa kỳ, bàn giao/thu hồi) & lọc trùng câu tạo tay 70–80% (`OfficialExamCurationController`) |
-| **Official Exams & Kiosk Runtime (MF-04 / `v3 + v4.1`)** | **EO 5 bước:** DSSV (`FE`/`RE`, `official_exam_candidates`) $\to$ Tạo ca (`RealExamSessionShift`, chuẩn 24 SV/phòng, trần 1–40, `ShiftMutationGuard`) $\to$ Yêu cầu & nhận bàn giao bộ đề (`422 SHIFTS_REQUIRED_BEFORE_PREPARATION`, đã gỡ cấu hình Follow-up/VoiceOnly khỏi EO) $\to$ Chia phòng `CSPRNG` cân bằng ca cuối & phát đề không trùng (`uq_tickets_shift_session_set`) $\to$ Công bố điểm (`OneWayLockInterceptor`) & xuất `.xlsx`/PDF ký số PAdES. **Kiosk Runtime `v4.1`:** đồng hồ 2 tầng (`Section` cứng `carry-over = 0`; `Slot` tùy chọn strict + carry-over nội bộ Section, ân hạn `5s`), `POST .../slots/{slotId}/complete`, `POST .../consume-audio-play` nguyên tử, `PUT .../writing-draft` (Optimistic Concurrency), `POST .../media-urls` (Presigned GET 5p), tổng hợp điểm `decimal` chính xác cao (`OfficialExamScoreAggregator`) |
-| **Proctor** | CHỈ điểm danh ghế (`SeatNumber` `1..max_seats`) và báo cáo vi phạm (`exam_anti_cheat_logs` + `/hubs/anti-cheat`); không có quyền thao tác ca/vé/điểm |
-| **In-Class Shifts (MF-05 / R6)** | Chỉ `Class.LecturerId` tạo/điều khiển ca (`ALL_COURSE_BANK` \| `SELECTED_CLOS`, TOTP 6 ký tự xoay vòng 5p + grace 30–60s), chống trùng câu, chấm song song `x12` qua `/hubs/in-class-shift`, GV hậu kiểm & chốt sổ `FINALIZED` (`One-Way Lock`), Zero-R2 |
-| **Appeals (R7 — 5 Bước)** | **100% Cán bộ Khảo thí điều phối:** SV nộp đơn (hạn 3 ngày) $\to$ thông báo Khảo thí & TBM $\to$ Khảo thí phân công GV độc lập ($\le 24$ bài/GV, loại trừ Giám khảo đầu) $\to$ GV chấm lại trên Evidence Panel $\to$ Khảo thí phê duyệt quyết định cuối (`APPROVED`/`REJECTED`) mở ngoại lệ `OneWayLockInterceptor` |
-| **DeadLetterQueue (R2)** | Quét tự động 5p/lần (`OfficialExamDlqReplayWorker`): `admin` replay DLQ MF-01/02; `examination_officer` replay DLQ MF-04; cắt bỏ `department_head` khỏi DLQ |
-| **Storage & Media R2** | Whisper STT stream tạm (Zero-R2 cho MF-01/02/05), upload ảnh câu hỏi (`<= 5MB`), upload audio ngữ liệu R2 Private (`<= 25MB`, `audio_object_key` + Presigned GET 5p), và audio phòng thi MF-04 (`STT_MSSV.webm` + SHA-256) |
+| Xác thực & Phân quyền | Đăng nhập Google OAuth (ID-Token kèm nonce qua `/auth/google-challenge`) hoặc tài khoản trường cấp (`PBKDF2-SHA256`, bắt buộc đổi mật khẩu lần đầu). Refresh token lưu trong HttpOnly cookie `oes_refresh_session`, hỗ trợ thu hồi phiên tức thì qua `auth_version` và rate limiting theo nhóm. Có luồng riêng `/auth/kiosk/*` kiểm tra `X-Device-Id` và `X-Kiosk-Version`. |
+| Học vụ & Lớp học | Quản lý học kỳ, chương trình đào tạo, môn học, CLO theo môn (chặn xóa khi đã được tham chiếu), phân công giảng viên và lớp học có mật khẩu cùng khóa tương tranh sĩ số. |
+| Luyện tập & Phỏng vấn trực tiếp | Yêu cầu đã ghi danh lớp đang hoạt động. Hỗ trợ chế độ hỏi đáp từng câu (chống lặp 3 câu liên tiếp, câu hỏi phụ khi điểm trong khoảng 4.0–8.0), bộ câu hỏi tăng dần (3–10 câu), timeout 5 phút và chế độ phỏng vấn trực tiếp Gemini Live (`/api/v1/practice/live-sessions/*` cấp ephemeral token, hoàn lượt nếu hủy sớm <= 15 giây chưa có lượt trả lời). |
+| Thi thử | Bốc đề từ kho câu hỏi luyện tập theo cấu trúc đề của môn, kiểm soát hạn mức ngày theo múi giờ GMT+7, đồng hồ phía server hỗ trợ tạm dừng và tiếp tục. |
+| Ngân hàng câu hỏi & Bộ đề | Tách riêng kho `practice_questions` và `exam_questions` + `exam_question_items`. Mỗi câu hỏi gắn rubric có tổng trọng số bằng 10.0, câu trả lời mẫu >= 50 ký tự, hỗ trợ ảnh <= 5 MB và audio ngữ liệu private <= 25 MB trên R2 (lưu object key, nghe trước qua presigned URL 5 phút). Trưởng bộ môn quản lý loại câu hỏi, khung đề 2 tầng (Phần → Slot), duyệt câu hỏi và ngân hàng bộ đề đa học kỳ. |
+| Kỳ thi chính thức, Hậu kiểm & Phúc khảo | Nhập danh sách thí sinh (`FE`/`RE`), tạo ca thi và chia phòng ngẫu nhiên cân bằng, runtime Kiosk hỗ trợ đồng hồ 2 tầng (Phần cứng không cộng dồn, Slot linh hoạt trong Phần, ân hạn 5 giây), tự động lưu bài viết có kiểm soát phiên bản, khóa điểm một chiều khi công bố, xuất Excel và PDF ký số. Quy trình phúc khảo do phòng khảo thí điều phối (phân công tối đa 24 bài/giảng viên, khác giám khảo ban đầu). |
+| Giám thị | Chỉ điểm danh thí sinh theo số ghế và ghi nhận vi phạm phòng thi vào `exam_anti_cheat_logs` kèm đồng bộ qua `/hubs/anti-cheat`. |
+| Kiểm tra trong lớp | Chỉ giảng viên phụ trách lớp được tạo và điều khiển ca. Mã OTP 6 ký tự xoay vòng mỗi 5 phút kèm thời gian ân hạn, tự bốc câu chống trùng, chấm nền song song qua `/hubs/in-class-shift`, sinh viên chỉ xem điểm sau khi giảng viên chốt sổ. |
+| Hàng đợi chấm lỗi, Thông báo & Hiệu chuẩn AI | Worker tự quét hàng đợi lỗi mỗi 5 phút (`admin` xử lý luồng luyện tập/thi thử/kiểm tra lớp, `examination_officer` xử lý luồng thi chính thức); cung cấp thông báo trong ứng dụng, nhật ký kiểm toán và thống kê hiệu chuẩn điểm AI. |
 
-- Prefix REST: `/api/v1` (chuẩn lỗi **RFC 7807 `ProblemDetails`**).
-- SignalR Hubs (`3`): `/hubs/practice`, `/hubs/in-class-shift`, `/hubs/anti-cheat`.
-- Background Workers (`5`): `GradingQueueWorker` (`x12`), `InClassShiftAutoCloseWorker`, `OfficialExamDlqReplayWorker`, `OfficialExamGradingDispatcher`, `OfficialExamGradingWorker`.
+- REST prefix: `/api/v1` (mọi lỗi trả về theo định dạng RFC 7807 `ProblemDetails`).
+- SignalR hubs (`3`): `/hubs/practice`, `/hubs/in-class-shift`, `/hubs/anti-cheat`.
+- Background workers (`5`): `GradingQueueWorker`, `InClassShiftAutoCloseWorker`, `OfficialExamDlqReplayWorker`, `OfficialExamGradingDispatcher`, `OfficialExamGradingWorker`.
 
-## Cấu trúc
+## Cấu trúc thư mục
 
 ```text
 backend/
 ├── OralExamination.sln
 ├── Dockerfile
+├── scripts/               # Script chạy integration test với PostgreSQL 16
 ├── src/
-│   ├── Domain/            # 52 tệp Entity (53 DbSet 3NF), enums, interfaces
-│   ├── Application/       # Use cases (CQRS MediatR), DTOs, FluentValidation, KioskSecurityOptions
-│   ├── Infrastructure/    # OralExamDbContext (53 DbSet<>), 3 Migrations, PostgresSchemaReconciler, OneWayLockInterceptor, Gemini, Whisper, R2, PKI
-│   └── API/               # 33 v1 Controllers, 3 SignalR Hubs, 5 Workers, Middleware, Program.cs
-└── tests/                 # UnitTests, PostgreSQL 16 IntegrationTests, NetArchTest
+│   ├── Domain/            # 52 file entity (53 bảng 3NF), enums và interfaces
+│   ├── Application/       # CQRS (MediatR), DTOs, FluentValidation và options
+│   ├── Infrastructure/    # OralExamDbContext (53 DbSet<>), 9 EF migrations, interceptor, Gemini, Whisper, R2, ký số PDF
+│   └── API/               # 34 v1 Controllers, 3 SignalR Hubs, 5 Workers, middleware, Program.cs
+└── tests/
+    ├── OralExamination.UnitTests/         # Unit tests và Architecture tests
+    └── OralExamination.IntegrationTests/  # Integration tests với PostgreSQL 16 (Testcontainers)
 ```
 
-Schema nằm ở `Domain/Entities/` và Fluent API trong `Infrastructure/Persistence/OralExamDbContext.cs` (`12` Composite FKs, PG 16 `NULLS NOT DISTINCT`, `WITH (fillfactor = 80)`). Ba active migrations hiện hành tại `Infrastructure/Migrations/`: `20261201144056_InitialCleanBaseline.cs`, `20261202060757_AddMf04V4MultiArchetypeAndSlotTimers.cs` và `20261204173942_AddKioskEmergencyExitChallenge.cs`.
+## Chạy server local
 
-## Chạy server
+API và PostgreSQL được cấu hình sẵn trong `docker-compose.yml` ở thư mục gốc của repo.
 
-API và Postgres chạy bằng Docker Compose ở thư mục `05_Source_Code/` (nơi có `docker-compose.yml` và `.env`).
-
-Cần Docker Desktop đang chạy và file `.env` (copy từ `.env.example` nếu chưa có). `.NET 8 SDK` chỉ cần khi build/test hoặc tạo migration trên máy.
-
-Trong `.env` cần có ít nhất:
+1. Tạo file `.env` từ `.env.example` và điền các biến tối thiểu:
 
 ```env
 POSTGRES_USER=oralexam
-POSTGRES_PASSWORD=<mật-khẩu>
+POSTGRES_PASSWORD=<mat-khau>
 POSTGRES_DB=oralexam_db
 POSTGRES_PORT=5432
-JWT_SIGNING_KEY=<chuỗi tối thiểu 32 ký tự>
+JWT_SIGNING_KEY=<chuoi-toi-thieu-32-ky-tu>
 GOOGLE_OAUTH_CLIENT_ID=
 ```
 
-`JWT_SIGNING_KEY` bắt buộc. API từ chối khởi động nếu thiếu hoặc ngắn hơn 32 ký tự. Khóa Gemini, Cloudflare và R2 là tùy chọn khi chỉ chạy local cơ bản; thiếu thì tính năng AI/STT/R2 chưa gọi được. Không commit `.env`.
+`JWT_SIGNING_KEY` là bắt buộc; API sẽ dừng khởi động nếu thiếu hoặc ngắn hơn 32 ký tự. Các khóa Gemini, Cloudflare STT và R2 có thể để trống khi chỉ kiểm tra các API cơ bản không gọi AI/media.
 
-Khởi chạy container (lần đầu hoặc sau khi thêm migration):
-
-```powershell
-docker compose up --build -d
-```
-
-Nếu volume Postgres local còn schema cũ xung đột, reset sạch volume (xóa dữ liệu local):
+2. Khởi chạy từ thư mục gốc của repo:
 
 ```powershell
-docker compose down -v
-docker compose up --build -d
-```
-
-Postgres khởi chạy qua healthcheck; API áp migration tự động và chạy `PostgresSchemaReconciler` (fail-closed) trước khi nhận request:
-
-```powershell
+docker compose up --build -d postgres web-api
 docker compose ps
 docker compose logs -f web-api
 ```
 
-| Dịch vụ / Endpoint | Địa chỉ |
+Khi khởi động, API tự áp EF Core migrations và kiểm tra tính nhất quán schema trước khi nhận request. Nếu volume PostgreSQL cũ trên máy bị lệch schema, có thể reset sạch dữ liệu local bằng `docker compose down -v` rồi chạy lại `docker compose up --build -d postgres web-api`.
+
+| Dịch vụ / Endpoint | Địa chỉ local |
 | --- | --- |
-| Swagger | `http://localhost:5000/swagger` |
-| Health | `http://localhost:5000/health` |
+| Swagger UI | `http://localhost:5000/swagger` |
+| Health check | `http://localhost:5000/health` |
 | SignalR Practice | `http://localhost:5000/hubs/practice` |
 | SignalR In-Class Shift | `http://localhost:5000/hubs/in-class-shift` |
 | SignalR Anti-Cheat | `http://localhost:5000/hubs/anti-cheat` |
-| Postgres từ máy host | `localhost:5432` |
+| PostgreSQL (loopback) | `127.0.0.1:5432` |
 
-## Kiểm thử & Đổi schema
+## Kiểm thử và quản lý Migration
 
-Chạy build và test từ thư mục `05_Source_Code/backend/`:
+Chạy từ thư mục `backend/`:
 
 ```powershell
 dotnet build OralExamination.sln --configuration Release -warnaserror -nowarn:NU1900
 dotnet test OralExamination.sln --filter "Category!=Integration"
-# Integration PostgreSQL 16:
 ./scripts/Test-PostgresIntegration.ps1 -Iterations 1 -Configuration Release
 ```
 
-Khi cần thêm thay đổi schema 3NF, đồng bộ `Entity ↔ OralExamDbContext ↔ Migration`:
+Khi thay đổi schema cơ sở dữ liệu (đồng bộ Entity, `OralExamDbContext` và Migration):
 
 ```powershell
 dotnet tool install --global dotnet-ef
-dotnet ef migrations add TenThayDoi -p src/Infrastructure -s src/API
-cd ..
-docker compose up --build -d
+dotnet ef migrations add TenMigrationMoi -p src/Infrastructure -s src/API
 ```
 
-Migration đã apply thì không sửa trực tiếp; tạo migration kế tiếp cho lần đổi mới. Xóa migration mới tạo chưa apply bằng:
+Không chỉnh sửa trực tiếp các migration đã áp dụng trên môi trường khác; tạo migration mới cho mỗi lần thay đổi. Với migration mới tạo chưa áp dụng, có thể gỡ bằng:
 
 ```powershell
 dotnet ef migrations remove -p src/Infrastructure -s src/API
 ```
 
-## Khắc phục sự cố nhanh
+## Xử lý sự cố thường gặp
 
-- Cổng `5000` hoặc `5432` đang bị chiếm: dừng process giữ cổng hoặc đổi `POSTGRES_PORT` trong `.env`.
-- Log `relation ... already exists`: volume chứa schema cũ $\to$ `docker compose down -v && docker compose up --build -d`.
-- Log thiếu `JWT_SIGNING_KEY`: điền chuỗi $\ge 32$ ký tự vào `.env` rồi `docker compose up -d`.
+- Cổng `5000` hoặc `5432` đang được sử dụng: dừng tiến trình đang giữ cổng hoặc đổi `POSTGRES_PORT` trong `.env`.
+- Lỗi `relation ... already exists` khi khởi động DB local: volume đang chứa schema cũ, chạy `docker compose down -v` rồi `docker compose up --build -d`.
+- Lỗi thiếu `JWT_SIGNING_KEY`: điền chuỗi dài >= 32 ký tự vào `.env` rồi chạy lại `docker compose up -d web-api`.

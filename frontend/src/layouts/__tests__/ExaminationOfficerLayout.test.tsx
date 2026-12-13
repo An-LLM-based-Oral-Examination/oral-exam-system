@@ -97,6 +97,11 @@ describe('ExaminationOfficerLayout', () => {
     )
 
     expect(useStudentNotifications).toHaveBeenLastCalledWith(false, true, 'eo-user-1')
+    expect(screen.getByText('Tài khoản')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Hồ sơ & Đổi mật khẩu' })).toHaveAttribute(
+      'href',
+      '/profile',
+    )
 
     vi.mocked(useAuth).mockReturnValue({
       user: {

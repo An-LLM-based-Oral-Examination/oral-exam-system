@@ -772,6 +772,7 @@ describe('MF-04 v3 Wave 1 Foundation: response helpers, services, libs & formatt
                 isSuspended: false,
                 suspensionReason: null,
                 checkedInAt: '2026-11-20T08:01:00.000Z',
+                examStartedAt: '2026-11-20T08:02:00.000Z',
                 submittedAt: '2026-11-20T08:40:00.000Z',
               },
             ],
@@ -823,6 +824,7 @@ describe('MF-04 v3 Wave 1 Foundation: response helpers, services, libs & formatt
 
       const attendance = await proctorService.getShiftAttendance('shift-1')
       expect(attendance.seats[0].isLocked).toBe(true)
+      expect(attendance.seats[0].examStartedAt).toBe('2026-11-20T08:02:00.000Z')
 
       const started = await mockExamService.startSession('00000000-0000-4000-8000-000000000302', false)
       expect(post).toHaveBeenCalledTimes(1)

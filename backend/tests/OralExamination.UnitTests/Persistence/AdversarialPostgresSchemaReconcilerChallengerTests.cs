@@ -27,6 +27,7 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
     private const string ReloadDbMigrationId = "20261207034558_ReloadDB";
     private const string TicketCheckInPhotoMigrationId = "20261207094247_AddTicketCheckInPhoto";
     private const string PracticeLiveVoiceMigrationId = "20261209091945_AddPracticeLiveVoiceMode";
+    private const string CheckInVerificationMigrationId = "20261210052744_AddShiftCheckInPhotoDirectVerificationAndFollowUpAttemptState";
 
     private static readonly string[] RequiredCompositeForeignKeys =
     [
@@ -171,12 +172,13 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             AssignedExamCodeMigrationId,
             ReloadDbMigrationId,
             TicketCheckInPhotoMigrationId,
-            PracticeLiveVoiceMigrationId);
+            PracticeLiveVoiceMigrationId,
+            CheckInVerificationMigrationId);
 
         var migrator = db.GetService<IMigrator>();
-        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: PracticeLiveVoiceMigrationId);
+        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: CheckInVerificationMigrationId);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
-        var downSql = migrator.GenerateScript(fromMigration: PracticeLiveVoiceMigrationId, toMigration: Migration.InitialDatabase);
+        var downSql = migrator.GenerateScript(fromMigration: CheckInVerificationMigrationId, toMigration: Migration.InitialDatabase);
 
         upSql.Should().Contain("CREATE TABLE course_question_types");
         upSql.Should().Contain("CREATE TABLE official_exam_session_sets");

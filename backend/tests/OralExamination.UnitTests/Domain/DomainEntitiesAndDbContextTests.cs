@@ -362,7 +362,7 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(121, "64 core + 8 Wave 2 M1/M2 + 1 QuestionCuration + 24 MF-04 v3 + 18 MF-04 v4.1 + 6 Phase 3 Live check constraints");
+        allCheckConstraints.Count.Should().Be(125, "121 existing constraints + 4 check-in verification and follow-up attempt constraints");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()

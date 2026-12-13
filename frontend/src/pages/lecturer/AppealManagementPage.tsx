@@ -1,4 +1,4 @@
-import { questionParts } from './ReviewAnswer'
+import { appealQuestionParts, questionParts } from './ReviewAnswer'
 import { reviewWeights } from './reviewWeights'
 import { ReviewScoreFields } from '@/components/rubric/ReviewScoreFields'
 import { RefreshButton } from '@/components/common/RefreshButton'
@@ -11,8 +11,6 @@ import {
   UserRound,
   ShieldAlert,
   CheckCircle2,
-  ChevronDown,
-  ClipboardCheck,
   FileAudio2,
   FileText,
   Gavel,
@@ -62,6 +60,7 @@ import { QuestionImage } from '@/components/question/QuestionImage'
 import { AppealRegradeEvidenceDrawer } from '@/components/appeals/AppealRegradeEvidenceDrawer'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
+import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import { appealManagementRoles } from '@/lib/task09Permissions'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
@@ -332,6 +331,7 @@ function AppealManagementPageContent({
   const [lecturerId, setLecturerId] = useState('')
   const [decision, setDecision] = useState<'APPROVED' | 'REJECTED'>('APPROVED')
   const [score, setScore] = useState('')
+  const [scoreDraft, setScoreDraft] = useState<string | null>(null)
   const [notes, setNotes] = useState('')
 
   const [proposal, setProposal] = useState<AppealAllocationProposal | null>(null)
@@ -413,6 +413,7 @@ function AppealManagementPageContent({
       setWaveformSeekState(null)
       setTimelineSelection({ scopeKey: '', markerIndex: null })
       setLecturerId('')
+      setScoreDraft(null)
       setScore(
         canManageAppeals
           ? (appeal?.proposedScore?.toString() ?? '')
@@ -430,15 +431,39 @@ function AppealManagementPageContent({
     [canManageAppeals, resetFieldErrors],
   )
 
+  const evidenceMainSubs = reviewWeights(evidence?.mainSubmissions ?? []).sort((a,b) =>
+    a.orderIndex - b.orderIndex || (a.questionItemOrderIndex ?? 0) - (b.questionItemOrderIndex ?? 0))
+  const appealedMainSub =
+    selected?.submissionId && evidenceMainSubs.length > 0
+      ? (evidenceMainSubs.find((sub) => sub.submissionId === selected.submissionId) ?? null)
+      : null
+  const appealedOrderIndex = appealedMainSub
+    ? appealedMainSub.orderIndex || evidenceMainSubs.indexOf(appealedMainSub) + 1
+    : null
+  const appealedItemLabel =
+    appealedOrderIndex != null
+      ? appealedMainSub?.questionItemOrderIndex != null
+        ? `Câu ${appealedOrderIndex} · Ý ${appealedMainSub.questionItemOrderIndex}`
+        : `Câu ${appealedOrderIndex}`
+      : null
+  const appealedEffectiveMaxPoints = appealedMainSub
+    ? resolveSubItemMaxPointsFromGroup(appealedMainSub, evidenceMainSubs)
+    : null
+  const scoreMaximum = embedded && selected?.submissionId ? appealedEffectiveMaxPoints : 10
+  const weightedPoints = (value: number | null) =>
+    value == null || !scoreMaximum ? null : Math.round(value * scoreMaximum * 10 + 1e-9) / 100
+  const initialPoints = weightedPoints(selected?.proposedScore ?? selected?.originalScore ?? null)
+  const displayedScore = embedded ? (scoreDraft ?? initialPoints?.toString() ?? '') : score
+
   const validateReviewFields = (scoreRequired: boolean) => {
     let nextScoreError = ''
-    const scoreText = score.trim()
+    const scoreText = displayedScore.trim()
     if (!scoreText) {
       if (scoreRequired) nextScoreError = 'Vui lòng nhập điểm.'
     } else {
       const value = Number(scoreText)
-      if (!Number.isFinite(value) || value < 0 || value > 10) {
-        nextScoreError = 'Điểm phải nằm trong khoảng 0 – 10.'
+      if (!Number.isFinite(value) || value < 0 || !scoreMaximum || value > scoreMaximum) {
+        nextScoreError = 'Điểm phải nằm trong khoảng 0 – ' + scoreMaximum + '.'
       }
     }
     const nextNotesError = notes.trim().length < 10
@@ -559,6 +584,7 @@ function AppealManagementPageContent({
             (nextSelected.proposedScore ?? null) !== (previousSelected?.proposedScore ?? null)
           const isReadOnlyDecider = canManageAppeals && nextSelected.status === 'REGRADED_BY_LECTURER'
           if (statusChanged || proposedScoreChanged || isReadOnlyDecider) {
+            setScoreDraft(null)
             setScore(
               canManageAppeals
                 ? (nextSelected.proposedScore?.toString() ?? '')
@@ -902,9 +928,8 @@ function AppealManagementPageContent({
   const appealIndex = filteredAppeals.findIndex((item) => item.id === routeAppealId)
   const requestChange = (change: () => void) => {
     if (embedded && busy) return
-    const initialScore = selected?.proposedScore ?? selected?.originalScore
     if (embedded && routeAppealId && canRegradeAppeal &&
-      (score !== (initialScore?.toString() ?? '') || notes !== (selected?.reviewNotes ?? ''))) {
+      (displayedScore !== (initialPoints?.toString() ?? '') || notes !== (selected?.reviewNotes ?? ''))) {
       setPendingChange(() => change)
       return
     }
@@ -1038,11 +1063,15 @@ function AppealManagementPageContent({
   const submitRegrade = () => {
     if (!selected || !canRegradeAppeal) return
     setLecturerIdError('')
-    if (!validateReviewFields(true)) return
+    if (!scoreMaximum || !validateReviewFields(true)) return
+    // The API stores scores on a 10-point scale. Preserve the original precision for notes-only edits.
+    const newScore = embedded && initialPoints != null && Number(displayedScore) === initialPoints
+      ? (selected.proposedScore ?? selected.originalScore)!
+      : Math.round(Number(displayedScore) * 1000 / scoreMaximum) / 100
     void runAction(
       async () => {
         await appealsService.regrade(selected.id, {
-          newScore: Number(score),
+          newScore,
           reviewNotes: notes.trim(),
         })
         setRegradeOpen(false)
@@ -1112,26 +1141,8 @@ function AppealManagementPageContent({
   }
 
   const currentStepIndex = selected ? getAppealStepIndex(selected.status) : -1
-  const evidenceMainSubs = reviewWeights(evidence?.mainSubmissions ?? []).sort((a,b) =>
-    a.orderIndex - b.orderIndex || (a.questionItemOrderIndex ?? 0) - (b.questionItemOrderIndex ?? 0))
   const closeReview = () => requestChange(() => onNavigateToAppeal?.(''))
   const studentLabel = [selected?.studentCode, selected?.studentName].filter(Boolean).join(' - ') || 'Chi tiết phúc khảo'
-  const appealedMainSub =
-    selected?.submissionId && evidenceMainSubs.length > 0
-      ? (evidenceMainSubs.find((sub) => sub.submissionId === selected.submissionId) ?? null)
-      : null
-  const appealedOrderIndex = appealedMainSub
-    ? appealedMainSub.orderIndex || evidenceMainSubs.indexOf(appealedMainSub) + 1
-    : null
-  const appealedItemLabel =
-    appealedOrderIndex != null
-      ? appealedMainSub?.questionItemOrderIndex != null
-        ? `Câu ${appealedOrderIndex} · Ý ${appealedMainSub.questionItemOrderIndex}`
-        : `Câu ${appealedOrderIndex}`
-      : null
-  const appealedEffectiveMaxPoints = appealedMainSub
-    ? resolveSubItemMaxPointsFromGroup(appealedMainSub, evidenceMainSubs)
-    : null
   const drawerPoints = (value: number | null | undefined) => {
     if (value == null) return '—'
     if (!selected?.submissionId) return formatPoints(value, '10')
@@ -1147,32 +1158,34 @@ function AppealManagementPageContent({
   if (workspaceActive === false) return null
   return (
     <div className={embedded ? ds.page : eoUi.page}>
-      <header className={embedded ? 'hidden' : eoUi.cardPadded}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] text-white shadow-[0_6px_16px_-4px_rgba(28,77,141,0.42)]">
-              <ClipboardCheck className="size-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold tracking-[0.12em] text-[#1C4D8D] uppercase">
-                {canManageAppeals
-                  ? 'Cổng Khảo thí · Phúc khảo 5 bước'
-                  : 'Giảng viên · Chấm phúc khảo'}
-              </p>
-              <h2 className="mt-0.5 text-lg font-bold tracking-[-0.015em] text-[#0F2854]">
-                {canManageAppeals
-                  ? 'Điều phối & Phê duyệt Phúc khảo'
-                  : 'Chấm lại đơn Phúc khảo được phân công'}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#526D8F]">
-                {canManageAppeals
-                  ? 'Phân công giảng viên đúng môn (≤ 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
-                  : 'Đối chiếu bản ghi âm, nhận xét AI và gửi biên bản chấm lại phúc khảo.'}
-              </p>
-            </div>
+      <header className={embedded ? 'hidden' : eoUi.pageHeader}>
+        <div className="min-w-0">
+          <div className="mb-1.5 flex flex-wrap items-center gap-2">
+            <span className={eoUi.bannerPill}>
+              {canManageAppeals
+                ? 'Cổng Khảo thí · Phúc khảo 5 bước'
+                : 'Cổng Giảng viên · Chấm phúc khảo'}
+            </span>
           </div>
-          <RefreshButton onClick={() => void loadAppeals()} busy={loading} />
+          <h2 className={eoUi.pageTitle}>
+            {canManageAppeals
+              ? 'Điều phối & Phê duyệt Phúc khảo'
+              : 'Chấm lại đơn Phúc khảo được phân công'}
+          </h2>
+          <p className={eoUi.pageSubtitle}>
+            {canManageAppeals
+              ? 'Phân công giảng viên đúng môn (≤ 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
+              : 'Đối chiếu bản ghi âm, nhận xét AI và gửi biên bản chấm lại phúc khảo.'}
+          </p>
         </div>
+        <button
+          type="button"
+          className={eoUi.bannerBtnOutline}
+          onClick={() => void loadAppeals()}
+          disabled={loading}
+        >
+          <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
+        </button>
       </header>
 
       {embedded && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
@@ -1180,10 +1193,10 @@ function AppealManagementPageContent({
         <div
           role={error ? 'alert' : 'status'}
           className={cn(
-            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium',
+            'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium',
             error
-              ? 'border-rose-500/30 bg-[#FDF0F2] text-[#B8344B]'
-              : 'border-emerald-600/28 bg-[#EBF9F2] text-[#126E57]',
+              ? 'border-rose-200 bg-rose-50 text-rose-700'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800',
           )}
         >
           <span>{error || notice}</span>
@@ -1196,7 +1209,7 @@ function AppealManagementPageContent({
       )}
 
       {canManageAppeals && (
-        <section className={eoUi.cardPadded}>
+        <section className={cn(eoUi.cardPadded, 'p-4 sm:p-5')}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className={eoUi.cardTitle}>Phân bổ tự động Giảng viên chấm phúc khảo theo môn</h3>
@@ -1230,7 +1243,7 @@ function AppealManagementPageContent({
           </div>
 
           {showProposalPanel && proposal && (
-            <div className="mt-4 space-y-3 rounded-2xl border border-[#4988C4]/25 bg-[#F5F9FE] p-4 text-xs text-[#314C70]">
+            <div className={cn(eoUi.insetBox, 'eo-step-enter mt-4 space-y-3 p-4 text-xs text-[#1E3A5F]')}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold text-[#0F2854]">
                   Tổng đơn chờ: {proposal.totalAppeals} · Giảng viên khả dụng:{' '}
@@ -1276,13 +1289,11 @@ function AppealManagementPageContent({
                           {quota.remainingBeforeBatch})
                           {quota.proposedCount > 0 ? ` · Đề xuất +${quota.proposedCount}` : ''}
                         </p>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#E3EFFA]">
+                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
                           <div
                             className={cn(
                               'h-full rounded-full transition-all',
-                              isFull
-                                ? 'bg-rose-500'
-                                : 'bg-[linear-gradient(90deg,#1C4D8D_0%,#4988C4_100%)]',
+                              isFull ? 'bg-rose-500' : 'bg-[#1C4D8D]',
                             )}
                             style={{ width: `${percent}%` }}
                           />
@@ -1317,53 +1328,47 @@ function AppealManagementPageContent({
                         )}
                         <label className="mt-2.5 block text-[11px] font-semibold text-[#314C70]">
                           GV chấm lại đề xuất
-                          <div className="relative mt-1">
-                            <select
-                              aria-label={`Chọn giảng viên chấm lại cho ${item.studentCode}`}
-                              className={cn(eoUi.selectField, 'min-h-9 py-1.5 text-xs')}
-                              value={chosenId}
-                              onChange={(event) =>
-                                setProposalOverrides((current) => ({
-                                  ...current,
-                                  [item.appealId]: event.target.value,
-                                }))
-                              }
-                            >
-                              <option value="">-- Chưa phân công --</option>
-                              {itemLecturers.map((summary) => {
-                                const quota = getLecturerQuotaInfo(
-                                  summary,
-                                  getLecturerOverrideDelta(summary.lecturerId),
-                                )
-                                const isInitialExaminer =
-                                  Boolean(item.initialExaminerUserId) &&
-                                  summary.lecturerId === item.initialExaminerUserId
-                                const isAtQuota =
-                                  summary.lecturerId !== chosenId &&
-                                  (quota.isAtExistingCap || quota.isFullWithBatch)
-                                return (
-                                  <option
-                                    key={summary.lecturerId}
-                                    value={summary.lecturerId}
-                                    disabled={isInitialExaminer || isAtQuota}
-                                  >
-                                    {summary.lecturerName} (Đang giữ {quota.existingActive}/
-                                    {MAX_APPEALS_PER_LECTURER}, còn {quota.remainingBeforeBatch} ·{' '}
-                                    {quota.totalLoad}/{MAX_APPEALS_PER_LECTURER})
-                                    {isInitialExaminer
-                                      ? ' · Giám khảo đầu'
-                                      : isAtQuota
-                                        ? ' · Đủ định mức'
-                                        : ''}
-                                  </option>
-                                )
-                              })}
-                            </select>
-                            <ChevronDown
-                              className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[#1C4D8D]"
-                              aria-hidden="true"
-                            />
-                          </div>
+                          <select
+                            aria-label={`Chọn giảng viên chấm lại cho ${item.studentCode}`}
+                            className={cn(eoUi.selectField, 'mt-1 text-xs')}
+                            value={chosenId}
+                            onChange={(event) =>
+                              setProposalOverrides((current) => ({
+                                ...current,
+                                [item.appealId]: event.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">-- Chưa phân công --</option>
+                            {itemLecturers.map((summary) => {
+                              const quota = getLecturerQuotaInfo(
+                                summary,
+                                getLecturerOverrideDelta(summary.lecturerId),
+                              )
+                              const isInitialExaminer =
+                                Boolean(item.initialExaminerUserId) &&
+                                summary.lecturerId === item.initialExaminerUserId
+                              const isAtQuota =
+                                summary.lecturerId !== chosenId &&
+                                (quota.isAtExistingCap || quota.isFullWithBatch)
+                              return (
+                                <option
+                                  key={summary.lecturerId}
+                                  value={summary.lecturerId}
+                                  disabled={isInitialExaminer || isAtQuota}
+                                >
+                                  {summary.lecturerName} (Đang giữ {quota.existingActive}/
+                                  {MAX_APPEALS_PER_LECTURER}, còn {quota.remainingBeforeBatch} ·{' '}
+                                  {quota.totalLoad}/{MAX_APPEALS_PER_LECTURER})
+                                  {isInitialExaminer
+                                    ? ' · Giám khảo đầu'
+                                    : isAtQuota
+                                      ? ' · Đủ định mức'
+                                      : ''}
+                                </option>
+                              )
+                            })}
+                          </select>
                         </label>
                       </div>
                     )
@@ -1375,7 +1380,7 @@ function AppealManagementPageContent({
         </section>
       )}
 
-      <section className={embedded ? undefined : 'grid gap-4 lg:grid-cols-[minmax(320px,0.88fr)_minmax(0,1.45fr)]'}>
+      <section className={embedded ? undefined : 'grid items-start gap-4 lg:grid-cols-[minmax(320px,0.88fr)_minmax(0,1.45fr)]'}>
         <div className={embedded ? ds.section : eoUi.card}>
           {embedded ? <>
             <SectionHeader icon={Gavel} title="Đơn phúc khảo" badge={`${filteredAppeals.length} đơn`}
@@ -1405,11 +1410,16 @@ function AppealManagementPageContent({
               {!embedded && <p className={eoUi.cardHint}>Quy trình phúc khảo 5 bước</p>}
             </div>
           </div>
-          <div className="border-b border-[#4988C4]/18 bg-white px-3.5 py-2.5">
-            <StatusTabs variant="pills" label="Nhóm trạng thái đơn phúc khảo" value={statusFilter}
-              options={appealTabOptions} onChange={handleFilterChange} />
+          <div className="border-b-[1.5px] border-[#8AB4DC] bg-white px-3.5 py-2.5">
+            <StatusTabs
+              variant="pills"
+              label="Nhóm trạng thái đơn phúc khảo"
+              value={statusFilter}
+              options={appealTabOptions}
+              onChange={(nextValue) => handleFilterChange(nextValue)}
+            />
           </div>
-          <div className="grid gap-2.5 border-b border-[#4988C4]/18 bg-[#F7FBFF]/75 p-3.5">
+          <div className="grid gap-2.5 border-b-[1.5px] border-[#8AB4DC] bg-[#F4F9FD] p-3.5">
             <label className="relative block">
               <span className="sr-only">Tìm kiếm đơn phúc khảo</span>
               <Search
@@ -1431,8 +1441,10 @@ function AppealManagementPageContent({
               onChange={(nextValue) => requestChange(() => { handleSessionFilterChange(nextValue); setAppealPage(1) })}
               className="w-full"
               menuMinWidth={260}
+              wrapOptions
+              buttonClassName={eoUi.filterButton}
             />
-            <label className="relative block">
+            <label className="block">
               <span className="sr-only">Lọc trạng thái đơn phúc khảo</span>
               <select
                 aria-label="Lọc trạng thái đơn phúc khảo"
@@ -1446,10 +1458,6 @@ function AppealManagementPageContent({
                   </option>
                 ))}
               </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[#1C4D8D]"
-                aria-hidden="true"
-              />
             </label>
           </div>
           </>}
@@ -1464,13 +1472,12 @@ function AppealManagementPageContent({
                     type="button"
                     aria-pressed={embedded ? routeAppealId === appeal.id : undefined}
                     onClick={() => openAppeal(appeal)}
+                    {...(embedded ? {} : eoSpotlightHandlers)}
                     className={cn(
-                      'w-full text-left transition duration-200',
-                      embedded ? cn(ds.dividedListRow, isSelected && routeAppealId === appeal.id
-                        ? ds.listRowViewing : 'hover:bg-[#F4FBFD]') : 'rounded-2xl border p-3.5',
-                      !embedded && (isSelected
-                        ? cn('bg-[#F2F8FF]', eoUi.focusReady)
-                        : 'border-[#4988C4]/25 bg-white hover:-translate-y-0.5 hover:border-[#1C4D8D]/45 hover:bg-[#F9FCFF] hover:shadow-[0_6px_16px_-8px_rgba(28,77,141,0.16)] motion-reduce:transform-none'),
+                      embedded ? cn(ds.dividedListRow, 'w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : 'hover:bg-[#F4FBFD]') : 'eo-spotlight w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                      !embedded && isSelected
+                        ? 'border-[#1C4D8D] bg-[#E3F1FD] ring-2 ring-[#2463C9]/22'
+                        : !embedded && 'border-[#6897C8] bg-white shadow-[0_2px_6px_rgba(15,40,84,0.06)] hover:border-[#1C4D8D] hover:bg-[#F4F9FD]',
                     )}
                   >
                     {embedded ? (
@@ -1579,7 +1586,7 @@ function AppealManagementPageContent({
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#ADCDEE] bg-[#EFF7FF] px-3 py-1.5">
-                <p className="text-xs font-bold text-[#1E3A5F]">{selected.submissionId ? 'Điểm gốc · ' + (appealedItemLabel ?? 'Câu phúc khảo') : 'Điểm gốc toàn bài'}</p>
+                <p className="text-xs font-bold text-[#1E3A5F]">{selected.submissionId ? 'Điểm gốc' : 'Điểm gốc toàn bài'}</p>
                 <p className="text-lg font-black whitespace-nowrap text-[#174785] tabular-nums sm:text-xl">
                   {drawerPoints(selected.originalScore)}
                 </p>
@@ -1594,7 +1601,7 @@ function AppealManagementPageContent({
           </>}
           footer={embedded && canRegradeAppeal && (
             <div className="flex shrink-0 justify-end border-t border-[#9EB7D2] bg-white px-4 py-3">
-              <button type="button" className={ds.primaryButton} disabled={busy} onClick={() => setRegradeOpen(true)}>
+              <button type="button" className={ds.primaryButton} disabled={busy || !scoreMaximum} onClick={() => setRegradeOpen(true)}>
                 <Gavel className="size-4" aria-hidden="true" /> Nhập kết quả chấm lại
               </button>
             </div>
@@ -1622,7 +1629,7 @@ function AppealManagementPageContent({
                 {embedded ? (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={ds.infoChip}>{selected.submissionId ? appealedItemLabel ?? 'Một câu' : 'Toàn bài'}</span>
+                      {!selected.submissionId && <span className={ds.infoChip}>Toàn bài</span>}
                       <h3 className="text-sm font-semibold wrap-anywhere text-[#1E3A5F]">{selected.sessionTitle || 'Đơn phúc khảo'}</h3>
                     </div>
                     <div className="rounded-xl border border-[#C5D9EB] bg-[#F4FBFD] px-3 py-2">
@@ -1641,12 +1648,12 @@ function AppealManagementPageContent({
                       <li
                         key={step.key}
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs leading-snug font-semibold transition',
+                          'inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-2.5 py-1 text-xs leading-snug font-semibold transition',
                           isCurrent
-                            ? 'border-[#1C4D8D] bg-[#EAF4FD] text-[#0F2854] shadow-[0_0_0_2px_rgba(28,77,141,0.10)]'
+                            ? 'border-[#1C4D8D] bg-[#E3F1FD] text-[#0F2854] shadow-[0_0_0_2px_rgba(28,77,141,0.12)]'
                             : completed
-                              ? 'border-[#4988C4]/35 bg-[#F5FAFF] text-[#1C4D8D]'
-                              : 'border-[#4988C4]/20 bg-white text-[#526D8F]',
+                              ? 'border-[#7BA8D6] bg-[#EFF7FE] text-[#154580]'
+                              : 'border-[#8AB4DC] bg-white text-[#3A5A80]',
                         )}
                       >
                         <CheckCircle2
@@ -1760,11 +1767,14 @@ function AppealManagementPageContent({
                     (() => {
                       const mainSubs: AuditMainSubmissionItem[] = embedded ? evidenceMainSubs : evidence.mainSubmissions ?? []
                       const targetSubId = selectedSubmissionId || selected.submissionId || ''
-                      const activeSub =
-                        mainSubs.length > 0
-                          ? (mainSubs.find((sub) => sub.submissionId === targetSubId) ??
-                            mainSubs[0])
-                          : null
+                      if (embedded && selected.submissionId && !appealedMainSub) {
+                        return <p role="alert">Không tìm thấy bài làm thuộc phạm vi phúc khảo.</p>
+                      }
+                      const scopedParts = embedded && appealedMainSub ? appealQuestionParts(appealedMainSub, mainSubs) : []
+                      const activeSub = embedded && appealedMainSub
+                        ? scopedParts.find(part => part.submissionId === targetSubId) ?? scopedParts[0] ?? appealedMainSub
+                        : mainSubs.find(sub => sub.submissionId === targetSubId) ?? mainSubs[0] ?? null
+                      const itemTarget = appealedMainSub && scopedParts.includes(appealedMainSub) ? selected.submissionId : null
                       const activeSubId = activeSub
                         ? activeSub.submissionId
                         : (evidence.submissionId ?? null)
@@ -1863,9 +1873,25 @@ function AppealManagementPageContent({
                       }
                       if (embedded) {
                         const confidence = activeSub ? activeSub.confidenceScore : evidence.confidenceScore
+                        const scopedEvidence = appealedMainSub ? {
+                          ...evidence,
+                          followUpItems: (evidence.followUpItems ?? []).filter(fu => {
+                            if (fu.parentSubmissionId) return fu.parentSubmissionId === activeSub?.submissionId
+                            if (mainSubs.length === 1) return !fu.examQuestionId || fu.examQuestionId === appealedMainSub.examQuestionId
+                            return !!fu.examQuestionId && fu.examQuestionId === appealedMainSub.examQuestionId &&
+                              mainSubs.filter(sub => sub.examQuestionId === fu.examQuestionId).length === 1
+                          }),
+                        } : evidence
                         return (
                           <div className="space-y-4" ref={appealAnswerRef}>
-                            {mainSubs.length > 1 && (
+                            {appealedMainSub ? (
+                              <div className="flex flex-wrap items-center gap-2 border-b border-[#B6CDE5] pb-2">
+                                {(activeSectionTitle || activeSectionOrder != null) && (
+                                  <span className="font-semibold text-[#174785]">{formatSectionHeading(activeSectionOrder, activeSectionTitle)}</span>
+                                )}
+                                <span className={ds.infoChip}>{appealedItemLabel}</span>
+                              </div>
+                            ) : mainSubs.length > 1 && (
                               <ReviewTabs mainSubmissions={mainSubs} activeSub={activeSub} targetId={selected.submissionId} inset
                                 onChange={(id) => {
                                   setSelectedSubmissionId(id)
@@ -1880,11 +1906,11 @@ function AppealManagementPageContent({
                                   <ShieldAlert className="size-4 shrink-0" />
                                   <p><strong>Độ tin cậy AI thấp ({formatConfidence(confidence)}).</strong> Kiểm tra phát âm hoặc chất lượng ghi âm.</p>
                                 </div>
-                              ) : mainSubs.length <= 1 && confidence != null && (
+                              ) : (appealedMainSub || mainSubs.length <= 1) && confidence != null && (
                                 <p className="text-xs font-semibold text-[#526D8F]">Độ tin cậy AI · {formatConfidence(confidence)}</p>
                               )}
                             </div>}
-                            <ReviewAnswer onPartChange={setSelectedSubmissionId} showFinal targetId={selected.submissionId} key={activeTimelineScopeKey} activeCandidate={evidence} activeSub={activeSub}
+                            <ReviewAnswer onPartChange={setSelectedSubmissionId} showFinal targetId={itemTarget} key={activeTimelineScopeKey} activeCandidate={scopedEvidence} activeSub={activeSub} parentQuestion={appealedMainSub}
                               mainSubmissions={mainSubs} activeMaxPoints={activeMaxPoints} embedded enableKeyboardShortcuts={!regradeOpen && !confirmDecisionOpen && !confirmBatchAssignOpen && !pendingChange} />
                           </div>
                         )
@@ -1921,17 +1947,17 @@ function AppealManagementPageContent({
                                         ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white hover:bg-[#0F2854]'
                                         : isAppealedTarget
                                           ? 'border-[#d4a017] bg-[#fff8e6] text-[#8d6118] hover:border-[#1C4D8D]'
-                                          : 'border-[#4988C4]/25 bg-[#F7FAFE] text-[#0F2854] hover:border-[#1C4D8D]',
+                                          : 'border-[#7AA5D2] bg-[#EDF5FD] text-[#0F2854] hover:border-[#1C4D8D]',
                                     )}
                                   >
                                     <span>{formatSubmissionTabLabel(sub, idx)}</span>
                                     {isAppealedTarget ? (
                                       <span
                                         className={cn(
-                                          'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                                          'rounded-md px-1.5 py-0.5 text-[10px] font-semibold',
                                           isActiveTab
-                                            ? 'bg-[#fff4df] text-[#8d6118]'
-                                            : 'bg-[#fde9b8] text-[#7a500c]',
+                                            ? 'bg-amber-50 text-amber-800'
+                                            : 'bg-amber-100 text-amber-900',
                                         )}
                                       >
                                         Phúc khảo
@@ -1989,7 +2015,7 @@ function AppealManagementPageContent({
                           activeQuestionContent ||
                           activeQuestionImageUrl ||
                           activeSub?.questionItemPrompt ? (
-                            <div className="rounded-xl border border-[#4988C4]/25 bg-[#F7FAFE] p-3 text-xs text-[#1E3A5F]">
+                            <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3 text-xs text-[#1E3A5F]">
                               <p className="font-bold text-[#0F2854]">
                                 {activeSubLabel ?? 'Câu hỏi chính'}
                                 {activeQuestionTitle ? `: ${activeQuestionTitle}` : ''}
@@ -2071,7 +2097,7 @@ function AppealManagementPageContent({
                           )}
                           <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
                             {activeIsTextWriting ? (
-                              <div className="rounded-xl border border-[#4988C4]/25 bg-[#F7FAFE] p-3">
+                              <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
                                     <FileText className="size-3.5 text-[#14765e]" aria-hidden="true" />
@@ -2087,7 +2113,7 @@ function AppealManagementPageContent({
                                 </p>
                               </div>
                             ) : (
-                              <div className="rounded-xl border border-[#4988C4]/25 bg-[#F7FAFE] p-3">
+                              <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3">
                                 <p className="font-bold text-[#0F2854]">Nội dung chuyển từ giọng nói</p>
                                 <div className="mt-1">
                                   <HighlightedTranscript
@@ -2106,7 +2132,7 @@ function AppealManagementPageContent({
                                 </div>
                               </div>
                             )}
-                            <div className="rounded-xl border border-[#4988C4]/25 bg-[#F7FAFE] p-3">
+                            <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3">
                               <p className="font-bold text-[#0F2854]">
                                 Điểm AI: {activeAi ?? '—'} · Điểm cuối: {activeFinal ?? '—'}
                               </p>
@@ -2116,7 +2142,7 @@ function AppealManagementPageContent({
                             </div>
                           </div>
                           {activeFollowUps.length > 0 ? (
-                            <div className="space-y-2 rounded-xl border border-[#4988C4]/25 bg-[#F7FAFE] p-3 text-xs text-[#1E3A5F]">
+                            <div className="space-y-2 rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3 text-xs text-[#1E3A5F]">
                               <p className="flex items-center gap-1.5 font-bold text-[#1C4D8D]">
                                 <MessageSquareQuote className="size-3.5" aria-hidden="true" />
                                 Câu hỏi phụ đi kèm ({activeFollowUps.length})
@@ -2125,7 +2151,7 @@ function AppealManagementPageContent({
                                 {activeFollowUps.map((fu) => (
                                   <article
                                     key={fu.submissionId}
-                                    className="space-y-1.5 rounded-lg border border-[#4988C4]/25 bg-white p-2.5"
+                                    className="space-y-1.5 rounded-lg border-[1.5px] border-[#6897C8] bg-white p-2.5 shadow-2xs"
                                   >
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <strong className="text-[#0F2854]">
@@ -2184,26 +2210,20 @@ function AppealManagementPageContent({
                     {(canDecideAppeal || canRegradeAppeal) && (
                       <div className="grid gap-3 sm:grid-cols-2">
                         {canDecideAppeal && (
-                          <label className="text-xs font-semibold text-[#314C70]">
+                          <label className="grid gap-1 text-xs font-semibold text-[#314C70]">
                             Quyết định của Khảo thí
-                            <div className="relative mt-1">
-                              <select
-                                className={eoUi.selectField}
-                                value={decision}
-                                onChange={(event) =>
-                                  setDecision(
-                                    event.target.value === 'REJECTED' ? 'REJECTED' : 'APPROVED',
-                                  )
-                                }
-                              >
-                                <option value="APPROVED">Chấp thuận cập nhật điểm</option>
-                                <option value="REJECTED">Từ chối — giữ nguyên điểm gốc</option>
-                              </select>
-                              <ChevronDown
-                                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[#1C4D8D]"
-                                aria-hidden="true"
-                              />
-                            </div>
+                            <select
+                              className={eoUi.selectField}
+                              value={decision}
+                              onChange={(event) =>
+                                setDecision(
+                                  event.target.value === 'REJECTED' ? 'REJECTED' : 'APPROVED',
+                                )
+                              }
+                            >
+                              <option value="APPROVED">Chấp thuận cập nhật điểm</option>
+                              <option value="REJECTED">Từ chối — giữ nguyên điểm gốc</option>
+                            </select>
                           </label>
                         )}
                         <label className={fieldLabelClass(Boolean(scoreError))}>
@@ -2251,8 +2271,8 @@ function AppealManagementPageContent({
                       <div>
                         <textarea
                           className={cn(
-                            eoUi.inputField,
-                            'min-h-24 py-2.5',
+                            eoUi.textareaField,
+                            'min-h-24',
                             notesError && fieldInvalidClass,
                           )}
                           placeholder="Biên bản giải trình chấm lại / ghi chú phê duyệt (tối thiểu 10 ký tự)"
@@ -2280,57 +2300,51 @@ function AppealManagementPageContent({
                             <Gavel className="size-4" /> Phê duyệt quyết định cuối
                           </button>
                           <div className="min-w-[240px] flex-1">
-                            <div className="relative">
-                              <select
-                                aria-label="Chọn giảng viên chấm lại độc lập"
-                                className={cn(eoUi.selectField, lecturerIdError && fieldInvalidClass)}
-                                value={lecturerId}
-                                disabled={busy || !canAssignAppeal}
-                                onChange={(event) => {
-                                  setLecturerId(event.target.value)
-                                  if (lecturerIdError) setLecturerIdError('')
-                                }}
-                                aria-invalid={Boolean(lecturerIdError)}
-                              >
-                                <option value="">
-                                  {singleLecturerPool.length > 0
-                                    ? '-- Chọn giảng viên chấm lại độc lập --'
-                                    : '-- Nhấn Đề xuất phân bổ để nạp danh sách GV --'}
-                                </option>
-                                {singleLecturerPool.map((summary) => {
-                                  const quota = getLecturerQuotaInfo(summary)
-                                  const isInitialExaminer =
-                                    Boolean(selectedProposalItem?.initialExaminerUserId) &&
-                                    summary.lecturerId === selectedProposalItem?.initialExaminerUserId
-                                  const isAtQuota =
-                                    quota.isAtExistingCap ||
-                                    (summary.existingActiveCount == null &&
-                                      summary.remainingQuota == null &&
-                                      quota.totalLoad >= MAX_APPEALS_PER_LECTURER)
-                                  return (
-                                    <option
-                                      key={summary.lecturerId}
-                                      value={summary.lecturerId}
-                                      disabled={isInitialExaminer || isAtQuota}
-                                    >
-                                      {summary.lecturerName}
-                                      {summary.email ? ` (${summary.email})` : ''} · Đang giữ{' '}
-                                      {quota.existingActive}/{MAX_APPEALS_PER_LECTURER} (còn{' '}
-                                      {quota.remainingBeforeBatch})
-                                      {isInitialExaminer
-                                        ? ' · Giám khảo đầu'
-                                        : isAtQuota
-                                          ? ' · Đủ định mức'
-                                          : ''}
-                                    </option>
-                                  )
-                                })}
-                              </select>
-                              <ChevronDown
-                                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[#1C4D8D]"
-                                aria-hidden="true"
-                              />
-                            </div>
+                            <select
+                              aria-label="Chọn giảng viên chấm lại độc lập"
+                              className={cn(eoUi.selectField, lecturerIdError && fieldInvalidClass)}
+                              value={lecturerId}
+                              disabled={busy || !canAssignAppeal}
+                              onChange={(event) => {
+                                setLecturerId(event.target.value)
+                                if (lecturerIdError) setLecturerIdError('')
+                              }}
+                              aria-invalid={Boolean(lecturerIdError)}
+                            >
+                              <option value="">
+                                {singleLecturerPool.length > 0
+                                  ? '-- Chọn giảng viên chấm lại độc lập --'
+                                  : '-- Nhấn Đề xuất phân bổ để nạp danh sách GV --'}
+                              </option>
+                              {singleLecturerPool.map((summary) => {
+                                const quota = getLecturerQuotaInfo(summary)
+                                const isInitialExaminer =
+                                  Boolean(selectedProposalItem?.initialExaminerUserId) &&
+                                  summary.lecturerId === selectedProposalItem?.initialExaminerUserId
+                                const isAtQuota =
+                                  quota.isAtExistingCap ||
+                                  (summary.existingActiveCount == null &&
+                                    summary.remainingQuota == null &&
+                                    quota.totalLoad >= MAX_APPEALS_PER_LECTURER)
+                                return (
+                                  <option
+                                    key={summary.lecturerId}
+                                    value={summary.lecturerId}
+                                    disabled={isInitialExaminer || isAtQuota}
+                                  >
+                                    {summary.lecturerName}
+                                    {summary.email ? ` (${summary.email})` : ''} · Đang giữ{' '}
+                                    {quota.existingActive}/{MAX_APPEALS_PER_LECTURER} (còn{' '}
+                                    {quota.remainingBeforeBatch})
+                                    {isInitialExaminer
+                                      ? ' · Giám khảo đầu'
+                                      : isAtQuota
+                                        ? ' · Đủ định mức'
+                                        : ''}
+                                  </option>
+                                )
+                              })}
+                            </select>
                             <FieldError message={lecturerIdError} />
                           </div>
                           <button
@@ -2356,7 +2370,7 @@ function AppealManagementPageContent({
                     </div>
                   </>
                 ) : (
-                  <div className="rounded-xl border border-[#4988C4]/25 bg-[#F7FAFE] p-3 text-xs font-semibold text-[#1C4D8D]">
+                  <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3 text-xs font-semibold text-[#1C4D8D]">
                     {isInstructor
                       ? 'Đơn phúc khảo này không ở trạng thái chờ bạn chấm lại. Bạn có thể xem lại biên bản và bằng chứng ở chế độ chỉ đọc.'
                       : 'Đơn phúc khảo đang ở trạng thái chờ Giảng viên chấm lại hoặc đã hoàn tất quy trình 5 bước.'}
@@ -2376,7 +2390,7 @@ function AppealManagementPageContent({
         </ExamReviewDetailSurface>
       </section>
 
-      {embedded && regradeOpen && selected && selected.id === routeAppealId && canRegradeAppeal && (
+      {embedded && regradeOpen && !!scoreMaximum && selected && selected.id === routeAppealId && canRegradeAppeal && (
         <FormDialog
           title="Kết quả chấm lại" eyebrow="Phúc khảo" icon={Gavel} size="sm" nested
           busy={busy} onClose={() => setRegradeOpen(false)}
@@ -2396,12 +2410,10 @@ function AppealManagementPageContent({
             <h3 className="text-base font-bold wrap-anywhere text-[#0F2854]">{studentLabel}</h3>
             <span className={ds.infoChip}>{selected.submissionId ? appealedItemLabel ?? 'Câu phúc khảo' : 'Toàn bài'}</span>
           </div>
-          <ReviewScoreFields inputId="appeal-score" originalLabel="Điểm gốc" originalScore={selected.originalScore}
-            scoreLabel="Điểm sau phúc khảo" score={score} scoreError={scoreError} busy={busy}
-            onChange={value => { setScore(value); setScoreError('') }} />
-          {selected.submissionId && <p className="text-xs leading-relaxed text-[#365679]">
-            Nhập điểm riêng của câu phúc khảo trên thang 10. Hệ thống sẽ quy đổi theo trọng số khi Khảo thí chấp thuận.
-          </p>}
+          <ReviewScoreFields inputId="appeal-score" maximum={scoreMaximum} originalLabel="Điểm gốc" originalScore={weightedPoints(selected.originalScore)}
+            scoreLabel="Điểm sau phúc khảo" score={displayedScore} scoreError={scoreError} busy={busy}
+            onChange={value => { setScoreDraft(value); setScoreError('') }} />
+
           <div>
             <label htmlFor="appeal-review-notes" className="mb-1 block text-sm font-bold text-[#0F2854]">Biên bản chấm lại</label>
             <textarea id="appeal-review-notes" rows={3} disabled={busy} value={notes}

@@ -284,6 +284,7 @@ export function AdminSemestersPage() {
             options={STATUS_FILTER_OPTIONS}
             onChange={(value) => setParams({ status: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -341,7 +342,7 @@ export function AdminSemestersPage() {
             </div>
           )
         ) : (
-          <>
+          <div key={statusFilter} className="eo-panel-swap">
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={cn(adminUi.table, 'min-w-[780px]')}>
@@ -411,7 +412,7 @@ export function AdminSemestersPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {filteredSemesters.map((s) => (
                 <article
                   key={s.id}
@@ -473,7 +474,7 @@ export function AdminSemestersPage() {
                 </article>
               ))}
             </div>
-          </>
+          </div>
         )}
       </section>
 

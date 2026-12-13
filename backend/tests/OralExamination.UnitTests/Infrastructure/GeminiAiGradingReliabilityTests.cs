@@ -563,7 +563,8 @@ public sealed class GeminiAiGradingReliabilityTests
                 };
             }
 
-            if (url.Contains("gemini-flash-lite-latest", StringComparison.OrdinalIgnoreCase))
+            if (url.Contains("gemini-3.8-flash", StringComparison.OrdinalIgnoreCase)
+                || url.Contains("gemini-flash-lite-latest", StringComparison.OrdinalIgnoreCase))
             {
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
                 {
@@ -601,11 +602,11 @@ public sealed class GeminiAiGradingReliabilityTests
         capturedCalls[1].Url.Should().Contain("gemini-2.5-flash");
         capturedCalls[1].HasThinkingConfig.Should().BeFalse("strip-and-retry phải bỏ thinking_config sau lỗi 400 thinking");
 
-        capturedCalls[2].Url.Should().Contain("gemini-flash-lite-latest");
-        capturedCalls[2].HasThinkingConfig.Should().BeFalse();
+        capturedCalls[2].Url.Should().Contain("gemini-3.8-flash");
+        capturedCalls[2].HasThinkingConfig.Should().BeTrue("Gemini 3.6+ uses thinking_level instead of the Gemini 2.5 thinking_budget contract");
 
-        capturedCalls[3].Url.Should().Contain("gemini-3.1-flash-lite");
-        capturedCalls[3].HasThinkingConfig.Should().BeFalse("không gửi thinking_config tới model không phải gemini-2.5");
+        capturedCalls[3].Url.Should().Contain("gemini-3.5-flash-lite");
+        capturedCalls[3].HasThinkingConfig.Should().BeFalse();
     }
 
     [Fact(DisplayName = "1A-400-DEAD-KEY: Tracks dead API_KEY_INVALID keys across passes without retrying dead key in Pass 2")]
@@ -708,7 +709,7 @@ public sealed class GeminiAiGradingReliabilityTests
         okResult.Score.Should().Be(8.5m);
         modelFallbackUrls.Should().HaveCount(2);
         modelFallbackUrls[0].Should().Contain("gemini-2.5-flash");
-        modelFallbackUrls[1].Should().Contain("gemini-flash-lite-latest");
+        modelFallbackUrls[1].Should().Contain("gemini-3.8-flash");
 
         // 2. Payload-fatal 400 short-circuits on key 1 without calling key 2 or key 3
         var payloadConfig = new ConfigurationBuilder()
@@ -799,7 +800,7 @@ public sealed class GeminiAiGradingReliabilityTests
         result.Score.Should().Be(8.5m);
         calledUrls.Should().HaveCount(2);
         calledUrls[0].Should().Contain("gemini-2.5-flash");
-        calledUrls[1].Should().Contain("gemini-flash-lite-latest");
+        calledUrls[1].Should().Contain("gemini-3.8-flash");
     }
 
     [Fact(DisplayName = "1A-GROUNDING-1CHAR: Single-character technical tokens (C, O, 1, n, 0) in quotes do not falsely trigger fabricated grounding")]

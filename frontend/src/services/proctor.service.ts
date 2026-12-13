@@ -19,6 +19,7 @@ import type {
   SuspendExamTicketRequest,
   TicketProctorActionResponse,
   UpdateTicketAttendanceRequest,
+  DirectCheckInVerificationResponse,
 } from '@/types/proctor.types'
 
 function normalizeSeat(value: unknown): ProctorSeatItem {
@@ -45,6 +46,7 @@ function normalizeSeat(value: unknown): ProctorSeatItem {
     isSuspended: readBoolean(record, 'isSuspended') ?? false,
     suspensionReason: readNullableString(record, 'suspensionReason'),
     checkedInAt: readNullableString(record, 'checkedInAt'),
+    examStartedAt: readNullableString(record, 'examStartedAt'),
     submittedAt: readNullableString(record, 'submittedAt'),
     hasCheckInPhoto: readBoolean(record, 'hasCheckInPhoto') ?? undefined,
     checkInPhotoCapturedAtUtc: readNullableString(
@@ -52,6 +54,12 @@ function normalizeSeat(value: unknown): ProctorSeatItem {
       'checkInPhotoCapturedAtUtc',
       'checkInPhotoCapturedAt',
     ),
+    directCheckInVerificationStatus: (readNullableString(record, 'directCheckInVerificationStatus') ?? 'NONE') as ProctorSeatItem['directCheckInVerificationStatus'],
+    directCheckInVerificationRequestedAtUtc: readNullableString(record, 'directCheckInVerificationRequestedAtUtc'),
+    directCheckInVerificationReason: readNullableString(record, 'directCheckInVerificationReason'),
+    directCheckInVerificationConfirmedByUserId: readNullableString(record, 'directCheckInVerificationConfirmedByUserId'),
+    directCheckInVerificationConfirmedAtUtc: readNullableString(record, 'directCheckInVerificationConfirmedAtUtc'),
+    directCheckInVerificationNote: readNullableString(record, 'directCheckInVerificationNote'),
   }
 }
 
@@ -69,9 +77,12 @@ function normalizeAttendance(payload: unknown): ShiftAttendanceMonitor {
     totalSeats: readNumber(record, 'totalSeats', 'maxSeats') ?? (normalizedSeats.length || 24),
     assignedTicketsCount: readNumber(record, 'assignedTicketsCount') ?? 0,
     checkedInCount: readNumber(record, 'checkedInCount') ?? 0,
+    waitingToStartCount: readNumber(record, 'waitingToStartCount') ?? 0,
     inProgressCount: readNumber(record, 'inProgressCount') ?? 0,
     submittedCount: readNumber(record, 'submittedCount') ?? 0,
     suspendedCount: readNumber(record, 'suspendedCount') ?? 0,
+    checkInPhotoPolicy: (readNullableString(record, 'checkInPhotoPolicy') ?? 'DISABLED') as ShiftAttendanceMonitor['checkInPhotoPolicy'],
+    pendingDirectVerificationCount: readNumber(record, 'pendingDirectVerificationCount') ?? 0,
     seats: normalizedSeats,
   }
 }
@@ -115,6 +126,27 @@ export const proctorService = {
   ): Promise<TicketProctorActionResponse> {
     const response = await apiClient.post<unknown>(`/proctor/tickets/${ticketId}/suspend`, payload)
     return normalizeAction(response.data)
+  },
+
+  async confirmDirectCheckInVerification(
+    ticketId: string,
+    note?: string | null,
+  ): Promise<DirectCheckInVerificationResponse> {
+    const response = await apiClient.post<unknown>(
+      `/proctor/tickets/${ticketId}/direct-check-in-verification/confirm`,
+      { note: note?.trim() || null },
+    )
+    const record = requireRecord(unwrapPayload(response.data), 'Phản hồi xác nhận đối chiếu không hợp lệ.')
+    return {
+      ticketId: requiredString(record, 'ticketId', 'Phản hồi thiếu mã vé.'),
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi thiếu mã ca.'),
+      status: requiredString(record, 'status', 'Phản hồi thiếu trạng thái.') as DirectCheckInVerificationResponse['status'],
+      reason: requiredString(record, 'reason', 'Phản hồi thiếu lý do.'),
+      requestedAtUtc: requiredDateString(record, 'requestedAtUtc', 'Phản hồi thiếu thời điểm yêu cầu.'),
+      confirmedByUserId: readNullableString(record, 'confirmedByUserId'),
+      confirmedAtUtc: readNullableString(record, 'confirmedAtUtc'),
+      note: readNullableString(record, 'note'),
+    }
   },
 
   async recordViolation(

@@ -86,8 +86,8 @@ services:
       Gemini__ApiKeys: ${Gemini__ApiKeys:-}
       Gemini__ApiUrl: ${Gemini__ApiUrl:-}
       Gemini__SttApiUrl: ${Gemini__SttApiUrl:-}
-      Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
-      Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-2.5-flash}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-3.8-flash}
+      Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
       Gemini__TtsModel: ${GEMINI_TTS_MODEL:-}
       Resilience__Gemini__RetryCount: ${RESILIENCE_GEMINI_RETRY_COUNT:-3}
       Resilience__Gemini__RetryDelayMilliseconds: ${RESILIENCE_GEMINI_RETRY_DELAY_MS:-2000}
@@ -159,7 +159,11 @@ services:
     volumes:
       - oralexam_uploads:/app/wwwroot/uploads
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1",
+        ]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -192,7 +196,11 @@ services:
     ports:
       - "${FRONTEND_HTTP_PORT:-80}:8080"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3

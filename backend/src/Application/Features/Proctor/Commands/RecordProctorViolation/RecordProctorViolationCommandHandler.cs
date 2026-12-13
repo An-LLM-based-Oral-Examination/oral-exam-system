@@ -145,7 +145,7 @@ public sealed class RecordProctorViolationCommandHandler(
 
                 var effectiveSeverity = normalizedSeverity;
 
-                if (violationCount >= OfficialExamRules.MaxAllowedWindowBlurs)
+                if (violationCount >= OfficialExamRules.ProctorSeverityEscalationThreshold)
                 {
                     effectiveSeverity = AntiCheatSeverity.Critical;
                 }

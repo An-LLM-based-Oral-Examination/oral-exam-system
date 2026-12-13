@@ -232,12 +232,17 @@ function buildRecentActivities(
 ): RecentActivity[] {
   const practiceActivities: Array<RecentActivity & { sortTime: number }> = history.map((item) => {
     const inProgress = item.status === 'in_progress'
+    const isLiveVoice = item.practiceMode === 'live_voice'
     const isFullSession = item.practiceMode === 'full_session'
     const iso = item.endedAt ?? item.startedAt
     return {
       id: `practice-${item.sessionId}`,
       type: isFullSession ? 'guided' : 'practice',
-      typeLabel: isFullSession ? 'Luyện trọn gói' : 'Luyện từng câu',
+      typeLabel: isLiveVoice
+        ? 'Phỏng vấn trực tiếp'
+        : isFullSession
+          ? 'Luyện trọn gói'
+          : 'Luyện từng câu',
       courseCode: item.courseCode,
       courseName: item.courseName,
       title: item.courseName || 'Phiên luyện tập',
@@ -245,9 +250,10 @@ function buildRecentActivities(
       progressLabel: `${item.answeredQuestions}/${item.totalQuestions} câu`,
       resultLabel: item.averageScore === null ? 'Chưa có điểm' : `${item.averageScore.toFixed(2)} / 10`,
       score: item.averageScore,
-      destination: inProgress
-        ? `/practice/session?session=${encodeURIComponent(item.sessionId)}`
-        : `/practice?scorecard=${encodeURIComponent(item.sessionId)}`,
+      destination:
+        inProgress && !isLiveVoice
+          ? `/practice/session?session=${encodeURIComponent(item.sessionId)}`
+          : `/practice?scorecard=${encodeURIComponent(item.sessionId)}`,
       sortTime: new Date(iso).getTime() || 0,
     }
   })

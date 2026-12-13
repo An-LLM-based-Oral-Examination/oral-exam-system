@@ -263,7 +263,9 @@ describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn 
       expect.objectContaining({ deviceId: expect.stringMatching(/^WEB-KIOSK-/) }),
     )
     expect(localStorage.length).toBe(0)
-    expect(sessionStorage.getItem('mf04_kiosk_session_draft_student-1_ticket-1')).toBeTruthy()
+    await waitFor(() =>
+      expect(sessionStorage.getItem('mf04_kiosk_session_draft_student-1_ticket-1')).toBeTruthy(),
+    )
   })
 
   it('fails closed on Mic-Check without AudioContext, stores 1-time check-in sessionToken in sessionStorage, and maps 409 BYOD conflicts', async () => {

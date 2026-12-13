@@ -8,15 +8,18 @@ export function PortalHeader({
   children,
   overlays,
   alignWithContent = false,
+  headerClassName,
 }: {
   children: ReactNode
   overlays?: ReactNode
   alignWithContent?: boolean
+  headerClassName?: string
 }) {
   return (
     <header
       className={cn(
-        'sticky top-0 z-30 flex h-[68px] items-stretch bg-[#EFF4F9] py-2 sm:h-[77px]',
+        'sticky top-0 z-30 flex h-[68px] items-stretch py-2 sm:h-[77px]',
+        headerClassName ?? 'bg-[#EFF4F9]',
         alignWithContent ? portalContentGutters : 'px-3 sm:px-6 xl:px-8',
       )}
     >

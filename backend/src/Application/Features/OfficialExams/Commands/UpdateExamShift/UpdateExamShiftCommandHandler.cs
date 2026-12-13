@@ -25,7 +25,8 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             var maxSeats = request.MaxSeats ?? shift.MaxSeats;
             var validation = await new OpenExamShiftCommandValidator().ValidateAsync(new OpenExamShiftCommand(
                 request.ActorUserId, shift.SessionId, request.ShiftName, request.RoomLab, startTime,
-                endTime, request.ProctorUserId, request.ExaminerUserId, maxSeats), ct);
+                endTime, request.ProctorUserId, request.ExaminerUserId, maxSeats,
+                request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy), ct);
             if (!validation.IsValid) return Result.Failure(validation.Errors[0].ErrorMessage);
             var conflict = await ShiftMutationGuard.Conflict(context, shift, false, ct);
             if (conflict is not null) return Result.Failure(conflict);
@@ -65,6 +66,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             shift.EndTime = endTime;
             shift.ProctorUserId = request.ProctorUserId;
             shift.ExaminerUserId = request.ExaminerUserId;
+            shift.CheckInPhotoPolicy = request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy;
             await context.SaveChangesAsync(ct);
             return Result.Success();
         }, batchCt), cancellationToken);

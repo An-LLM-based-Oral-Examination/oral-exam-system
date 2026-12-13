@@ -184,6 +184,12 @@ public partial class OralExamDbContext
                 t.HasCheckConstraint(
                     "ck_exam_question_submissions_transcript_edit_ratio",
                     "transcript_edit_ratio IS NULL OR (transcript_edit_ratio >= 0 AND transcript_edit_ratio <= 1)");
+                t.HasCheckConstraint(
+                    "ck_exam_question_submissions_follow_up_generation_status",
+                    "follow_up_generation_status IS NULL OR follow_up_generation_status IN ('PROCESSING', 'GENERATED', 'SKIPPED_SYSTEM_ERROR', 'SKIPPED_NO_FOLLOWUP')");
+                t.HasCheckConstraint(
+                    "ck_exam_question_submissions_follow_up_compensated_seconds",
+                    "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 15");
             });
 
             entity.Property(e => e.IsFollowUp).HasColumnName("is_follow_up").HasDefaultValue(false).IsRequired();
@@ -191,6 +197,11 @@ public partial class OralExamDbContext
             entity.Property(e => e.FollowUpIndex).HasColumnName("follow_up_index").HasDefaultValue(0).IsRequired();
             entity.Property(e => e.FollowUpPrompt).HasColumnName("follow_up_prompt");
             entity.Property(e => e.GeneratedFollowUpPrompt).HasColumnName("generated_follow_up_prompt");
+            entity.Property(e => e.FollowUpGenerationStatus).HasColumnName("follow_up_generation_status").HasMaxLength(32);
+            entity.Property(e => e.FollowUpCorrelationId).HasColumnName("follow_up_correlation_id");
+            entity.Property(e => e.FollowUpGenerationStartedAt).HasColumnName("follow_up_generation_started_at");
+            entity.Property(e => e.FollowUpGenerationCompletedAt).HasColumnName("follow_up_generation_completed_at");
+            entity.Property(e => e.FollowUpCompensatedSeconds).HasColumnName("follow_up_compensated_seconds").HasDefaultValue(0);
             entity.Property(e => e.InitialVoiceTranscript).HasColumnName("initial_voice_transcript");
             entity.Property(e => e.TranscriptEditRatio).HasColumnName("transcript_edit_ratio").HasPrecision(5, 4);
             entity.Property(e => e.AudioObjectKey).HasColumnName("audio_object_key").HasMaxLength(512);

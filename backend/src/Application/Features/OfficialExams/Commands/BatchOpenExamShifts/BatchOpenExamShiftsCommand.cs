@@ -12,4 +12,5 @@ public sealed record BatchOpenExamShiftsCommand(
     string? ShiftGroupName,
     DateTime StartTime,
     DateTime EndTime,
-    IReadOnlyList<BatchOpenExamShiftRoomDto>? Rooms) : IRequest<Result<BatchOpenExamShiftsResponse>>;
+    IReadOnlyList<BatchOpenExamShiftRoomDto>? Rooms,
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback) : IRequest<Result<BatchOpenExamShiftsResponse>>;

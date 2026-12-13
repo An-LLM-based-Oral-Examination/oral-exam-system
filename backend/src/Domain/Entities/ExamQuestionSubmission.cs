@@ -14,6 +14,11 @@ public partial class ExamQuestionSubmission
     public int FollowUpIndex { get; set; } = 0;
     public string? FollowUpPrompt { get; set; }
     public string? GeneratedFollowUpPrompt { get; set; }
+    public string? FollowUpGenerationStatus { get; set; }
+    public Guid? FollowUpCorrelationId { get; set; }
+    public DateTime? FollowUpGenerationStartedAt { get; set; }
+    public DateTime? FollowUpGenerationCompletedAt { get; set; }
+    public int FollowUpCompensatedSeconds { get; set; }
     public string? InitialVoiceTranscript { get; set; }
     public decimal? TranscriptEditRatio { get; set; }
     public string? WrittenAnswerText { get; set; }

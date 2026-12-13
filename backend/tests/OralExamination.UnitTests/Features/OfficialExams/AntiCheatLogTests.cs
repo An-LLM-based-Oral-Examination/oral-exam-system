@@ -5,6 +5,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.CheckInExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
@@ -144,7 +145,7 @@ public class AntiCheatLogTests
         res2.Errors.Should().Contain(e => e.PropertyName == "Severity");
     }
 
-    [Fact(DisplayName = "ANTICHEAT-04: WINDOW_BLUR > 3 (lần thứ 4) tự khóa vé LOCKED, clientEventId idempotent không đếm đúp, và chặn BOLA spoofing")]
+    [Fact(DisplayName = "ANTICHEAT-04: Lần mất focus thứ hai tự khóa vé LOCKED, clientEventId idempotent không đếm đúp, và chặn BOLA spoofing")]
     public async Task LogAntiCheatEvent_BlurAutoLock_ClientEventIdIdempotency_AndStudentBola()
     {
         await using var context = CreateDbContext();
@@ -181,13 +182,13 @@ public class AntiCheatLogTests
         spoofResult.IsSuccess.Should().BeFalse();
         spoofResult.Error.Should().StartWith("FORBIDDEN:");
 
-        // 2. Blur 1..3 keeps IN_PROGRESS; duplicate clientEventId is idempotent
+        // 2. Blur 1 keeps IN_PROGRESS; duplicate clientEventId is idempotent
         var blur1 = await handler.Handle(
             new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 1", "evt-blur-1", boundDeviceId, sessionToken),
             CancellationToken.None);
         blur1.IsSuccess.Should().BeTrue();
         blur1.Value.ViolationCount.Should().Be(1);
-        blur1.Value.RemainingStrikes.Should().Be(3);
+        blur1.Value.RemainingStrikes.Should().Be(1);
         blur1.Value.IsLocked.Should().BeFalse();
 
         // Retry same clientEventId "evt-blur-1" -> idempotent!
@@ -202,48 +203,110 @@ public class AntiCheatLogTests
             new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 2", "evt-blur-2", boundDeviceId, sessionToken),
             CancellationToken.None);
         blur2.Value.ViolationCount.Should().Be(2);
-        blur2.Value.RemainingStrikes.Should().Be(2);
-        blur2.Value.IsLocked.Should().BeFalse();
-
-        var blur3 = await handler.Handle(
-            new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 3", "evt-blur-3", boundDeviceId, sessionToken),
-            CancellationToken.None);
-        blur3.Value.ViolationCount.Should().Be(3);
-        blur3.Value.Severity.Should().Be(AntiCheatSeverity.Critical);
-        blur3.Value.RemainingStrikes.Should().Be(1);
-        blur3.Value.IsLocked.Should().BeFalse();
-        (await context.StudentExamTickets.FindAsync(ticket.Id))!.Status.Should().Be(ExamTicketStatus.InProgress);
-
-        // 3. Blur 4 (> 3) auto-locks ticket to LOCKED and writes AuditLog
-        var blur4 = await handler.Handle(
-            new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 4", "evt-blur-4", boundDeviceId, sessionToken),
-            CancellationToken.None);
-        blur4.IsSuccess.Should().BeTrue();
-        blur4.Value.ViolationCount.Should().Be(4);
-        blur4.Value.RemainingStrikes.Should().Be(0);
-        blur4.Value.IsLocked.Should().BeTrue();
-        blur4.Value.MaxViolations.Should().Be(3);
-        blur4.Value.LockThreshold.Should().Be(4);
+        blur2.Value.Severity.Should().Be(AntiCheatSeverity.Critical);
+        blur2.Value.RemainingStrikes.Should().Be(0);
+        blur2.Value.IsLocked.Should().BeTrue();
+        blur2.Value.MaxViolations.Should().Be(1);
+        blur2.Value.LockThreshold.Should().Be(2);
 
         var lockedTicket = await context.StudentExamTickets.FindAsync(ticket.Id);
         lockedTicket!.Status.Should().Be(ExamTicketStatus.Locked);
         (await context.AuditLogs.AnyAsync(a => a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION" && a.EntityId == ticket.Id)).Should().BeTrue();
 
-        // Notifier called exactly 4 times (duplicate retry did NOT re-broadcast)
-        mockNotifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+        // Notifier called exactly 2 times (duplicate retry did NOT re-broadcast)
+        mockNotifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
-    [Fact(DisplayName = "ANTICHEAT-05: Mở khóa vé sau khi khóa blur > 3 đặt lại mốc đếm WINDOW_BLUR mới mà vẫn giữ nguyên log lịch sử")]
+    [Theory(DisplayName = "ANTICHEAT-04B: Tín hiệu môi trường nghiêm trọng tự khóa vé ngay lần đầu")]
+    [InlineData(AntiCheatEventType.VmDetected)]
+    [InlineData(AntiCheatEventType.RemoteControl)]
+    [InlineData(AntiCheatEventType.DeviceDisconnection)]
+    public async Task LogAntiCheatEvent_CriticalEnvironmentEvent_ShouldLockImmediately(string eventType)
+    {
+        await using var context = CreateDbContext();
+
+        var student = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"critical-{Guid.NewGuid():N}@fe.edu.vn",
+            FullName = "SV Critical Environment",
+            StudentCode = $"SE{Random.Shared.Next(100000, 999999)}",
+            Role = UserRole.Student,
+            IsActive = true
+        };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = Guid.NewGuid(),
+            ShiftName = "Ca Critical Environment",
+            RoomLab = "Lab 3",
+            StartTime = DateTime.UtcNow,
+            EndTime = DateTime.UtcNow.AddHours(1),
+            Status = "in_progress"
+        };
+        const string deviceId = "BYOD-CRITICAL-ENVIRONMENT-0001";
+        const string sessionToken = "critical-environment-token-0001";
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.InProgress,
+            DeviceId = deviceId,
+            DeviceLockedAt = DateTime.UtcNow,
+            DeviceSessionTokenHash = OralExamination.Application.Features.OfficialExams.Common.OfficialExamDeviceGuard.HashSessionToken(sessionToken)
+        };
+
+        context.Users.Add(student);
+        context.RealExamSessionShifts.Add(shift);
+        context.StudentExamTickets.Add(ticket);
+        await context.SaveChangesAsync();
+
+        var handler = new LogAntiCheatEventCommandHandler(context);
+        var result = await handler.Handle(
+            new LogAntiCheatEventCommand(
+                student.Id,
+                ticket.Id,
+                shift.Id,
+                student.Id,
+                eventType,
+                AntiCheatSeverity.High,
+                "Critical environment signal",
+                $"critical-{eventType}",
+                deviceId,
+                sessionToken),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Severity.Should().Be(AntiCheatSeverity.Critical);
+        result.Value.IsLocked.Should().BeTrue();
+        (await context.StudentExamTickets.FindAsync(ticket.Id))!.Status.Should().Be(ExamTicketStatus.Locked);
+        (await context.AuditLogs.AnyAsync(a =>
+            a.Action == "TICKET_AUTO_LOCKED_CRITICAL_ENVIRONMENT"
+            && a.EntityId == ticket.Id)).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ANTICHEAT-05: Mở khóa vé sau lần mất focus thứ hai đặt lại mốc đếm WINDOW_BLUR mới mà vẫn giữ nguyên log lịch sử")]
     public async Task UnlockExamTicketDevice_Should_Reset_Active_WindowBlur_Window_While_Preserving_Audit_Logs()
     {
         await using var context = CreateDbContext();
 
         var officer = new User { Id = Guid.NewGuid(), Email = "eo@fe.edu.vn", FullName = "Cán bộ Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var student = new User { Id = Guid.NewGuid(), Email = "sv.unlock@fe.edu.vn", FullName = "SV Mở Khóa", StudentCode = "SE180099", Role = UserRole.Student, IsActive = true };
+        var course = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "CSD201",
+            Name = "Data Structures and Algorithms",
+            SemesterId = Guid.NewGuid(),
+            IsActive = true
+        };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
-            CourseId = Guid.NewGuid(),
+            CourseId = course.Id,
+            Course = course,
             SemesterId = Guid.NewGuid(),
             Title = "CSD201 Final Exam",
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow),
@@ -260,6 +323,7 @@ public class AntiCheatLogTests
             EndTime = DateTime.UtcNow.AddMinutes(45),
             Status = "in_progress",
             IsExamPublished = true,
+            CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled,
             MaxSeats = 24
         };
         var structure = new ExamStructure
@@ -324,6 +388,7 @@ public class AntiCheatLogTests
         };
 
         context.Users.AddRange(officer, student);
+        context.Courses.Add(course);
         context.ExamStructures.Add(structure);
         context.OfficialExamSessions.Add(session);
         context.RealExamSessionShifts.Add(shift);
@@ -335,14 +400,14 @@ public class AntiCheatLogTests
 
         var logHandler = new LogAntiCheatEventCommandHandler(context);
 
-        // 4 lần WINDOW_BLUR -> tự khóa vé LOCKED
-        for (var i = 1; i <= 4; i++)
+        // 2 lần WINDOW_BLUR -> tự khóa vé LOCKED
+        for (var i = 1; i <= OfficialExamRules.WindowBlurLockThreshold; i++)
         {
             var res = await logHandler.Handle(
                 new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, $"Blur trước mở khóa {i}", $"pre-blur-{i}", deviceA, tokenA),
                 CancellationToken.None);
             res.IsSuccess.Should().BeTrue();
-            res.Value.IsLocked.Should().Be(i == 4);
+            res.Value.IsLocked.Should().Be(i == OfficialExamRules.WindowBlurLockThreshold);
         }
 
         (await context.StudentExamTickets.FindAsync(ticket.Id))!.Status.Should().Be(ExamTicketStatus.Locked);
@@ -354,14 +419,14 @@ public class AntiCheatLogTests
             CancellationToken.None);
         unlockRes.IsSuccess.Should().BeTrue();
 
-        // Trước khi điểm danh lại: getCurrentTicket và getTicketState đều báo 0/3 và còn 4 lần
+        // Trước khi điểm danh lại: bộ đếm được đặt lại và còn 2 lần
         var currentTicketHandler = new GetMyWorkstationTicketQueryHandler(context, new GetMyWorkstationTicketQueryValidator());
         var currentAfterUnlock = await currentTicketHandler.Handle(
             new GetMyWorkstationTicketQuery(student.Id, "127.0.0.1", DateTime.UtcNow, deviceB, null),
             CancellationToken.None);
-        currentAfterUnlock.IsSuccess.Should().BeTrue();
+        currentAfterUnlock.IsSuccess.Should().BeTrue(currentAfterUnlock.Error);
         currentAfterUnlock.Value.ViolationCount.Should().Be(0);
-        currentAfterUnlock.Value.RemainingStrikes.Should().Be(4);
+        currentAfterUnlock.Value.RemainingStrikes.Should().Be(2);
         currentAfterUnlock.Value.IsKioskLocked.Should().BeFalse();
 
         var stateHandler = new GetOfficialExamTicketStateQueryHandler(context);
@@ -370,7 +435,7 @@ public class AntiCheatLogTests
             CancellationToken.None);
         stateAfterUnlock.IsSuccess.Should().BeTrue();
         stateAfterUnlock.Value.ViolationCount.Should().Be(0);
-        stateAfterUnlock.Value.RemainingStrikes.Should().Be(4);
+        stateAfterUnlock.Value.RemainingStrikes.Should().Be(2);
         stateAfterUnlock.Value.IsKioskLocked.Should().BeFalse();
 
         // SV điểm danh lại trên thiết bị mới
@@ -381,38 +446,33 @@ public class AntiCheatLogTests
         rebindRes.IsSuccess.Should().BeTrue();
         var tokenB = rebindRes.Value.ActiveSessionToken!;
 
-        // Replay idempotent của log WINDOW_BLUR trước mở khóa không làm sai lệch bộ đếm hậu mở khóa (tránh 4/3 · Còn 4 lần)
+        // Replay idempotent của log WINDOW_BLUR trước mở khóa không làm sai lệch bộ đếm hậu mở khóa.
         var replayPreUnlock = await logHandler.Handle(
-            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Replay blur cũ", "pre-blur-4", deviceB, tokenB),
+            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Replay blur cũ", "pre-blur-2", deviceB, tokenB),
             CancellationToken.None);
         replayPreUnlock.IsSuccess.Should().BeTrue();
         replayPreUnlock.Value.ViolationCount.Should().Be(0);
-        replayPreUnlock.Value.RemainingStrikes.Should().Be(4);
+        replayPreUnlock.Value.RemainingStrikes.Should().Be(2);
         replayPreUnlock.Value.IsLocked.Should().BeFalse();
 
-        // 3 lần blur mới sau mở khóa -> vẫn IN_PROGRESS với 1/3, 2/3, 3/3 và remainingStrikes 3, 2, 1
-        for (var i = 1; i <= 3; i++)
-        {
-            var res = await logHandler.Handle(
-                new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, $"Blur sau mở khóa {i}", $"post-blur-{i}", deviceB, tokenB),
-                CancellationToken.None);
-            res.IsSuccess.Should().BeTrue();
-            res.Value.ViolationCount.Should().Be(i);
-            res.Value.RemainingStrikes.Should().Be(4 - i);
-            res.Value.IsLocked.Should().BeFalse();
-        }
+        // Lần đầu sau mở khóa chỉ cảnh báo; lần thứ hai khóa lại thành LOCKED
+        var warningRes = await logHandler.Handle(
+            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur sau mở khóa 1", "post-blur-1", deviceB, tokenB),
+            CancellationToken.None);
+        warningRes.IsSuccess.Should().BeTrue();
+        warningRes.Value.RemainingStrikes.Should().Be(1);
+        warningRes.Value.IsLocked.Should().BeFalse();
 
-        // Lần blur thứ 4 sau mở khóa -> khóa lại thành LOCKED
         var relockRes = await logHandler.Handle(
-            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur sau mở khóa 4", "post-blur-4", deviceB, tokenB),
+            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur sau mở khóa 2", "post-blur-2", deviceB, tokenB),
             CancellationToken.None);
         relockRes.IsSuccess.Should().BeTrue();
-        relockRes.Value.ViolationCount.Should().Be(4);
+        relockRes.Value.ViolationCount.Should().Be(2);
         relockRes.Value.RemainingStrikes.Should().Be(0);
         relockRes.Value.IsLocked.Should().BeTrue();
 
-        // Toàn bộ 8 bản ghi lịch sử vẫn còn nguyên trong CSDL kiểm toán
-        (await context.ExamAntiCheatLogs.CountAsync(l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur)).Should().Be(8);
+        // Toàn bộ 4 bản ghi lịch sử vẫn còn nguyên trong CSDL kiểm toán
+        (await context.ExamAntiCheatLogs.CountAsync(l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur)).Should().Be(4);
     }
 
     [Fact(DisplayName = "ANTICHEAT-06: Chuẩn hóa độ phân giải 1µs PostgreSQL tránh rơi blur ngay sau mở khóa và GetAntiCheatLogs tính đúng RemainingStrikes")]
@@ -476,6 +536,6 @@ public class AntiCheatLogTests
         var logsRes = await queryHandler.Handle(new GetAntiCheatLogsQuery(shift.Id, ticket.Id, officer.Id), CancellationToken.None);
         logsRes.IsSuccess.Should().BeTrue();
         logsRes.Value.Should().HaveCount(5);
-        logsRes.Value.Should().OnlyContain(l => l.RemainingStrikes == 4);
+        logsRes.Value.Should().OnlyContain(l => l.RemainingStrikes == 2);
     }
 }

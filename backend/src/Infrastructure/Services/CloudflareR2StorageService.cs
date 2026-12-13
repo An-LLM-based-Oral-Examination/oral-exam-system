@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
@@ -59,6 +60,8 @@ public sealed class CloudflareR2StorageService : IStorageService, IDisposable
             ServiceURL = serviceUri.AbsoluteUri.TrimEnd('/'),
             ForcePathStyle = true,
             AuthenticationRegion = "auto",
+            // R2 does not implement the AWS SDK v4 streaming checksum trailer protocol.
+            RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
             // Application pipeline owns retries; avoid SDK × service × worker attempt multiplication.
             MaxErrorRetry = 0
         };
@@ -82,7 +85,10 @@ public sealed class CloudflareR2StorageService : IStorageService, IDisposable
             InputStream = fileStream,
             Key = objectKey,
             BucketName = _bucketName,
-            ContentType = contentType
+            ContentType = contentType,
+            // R2 accepts SigV4 over HTTPS with UNSIGNED-PAYLOAD, avoiding the AWS-only
+            // STREAMING-AWS4-HMAC-SHA256-PAYLOAD wire format.
+            DisablePayloadSigning = true
         };
 
         await _resilience.ExecuteAsync(ExternalDependency.R2, async ct =>

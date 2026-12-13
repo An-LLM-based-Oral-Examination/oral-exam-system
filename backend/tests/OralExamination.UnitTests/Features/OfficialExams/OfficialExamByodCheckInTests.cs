@@ -179,12 +179,12 @@ public class OfficialExamByodCheckInTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value.Status.Should().Be(ExamTicketStatus.InProgress);
+        result.Value.Status.Should().Be(ExamTicketStatus.Scheduled, "check-in only binds the workstation; proctor attendance starts the IN_PROGRESS state");
         result.Value.IpAddress.Should().Be("192.168.1.55");
         result.Value.DeviceId.Should().Be(deviceId);
 
         var updatedTicket = await context.StudentExamTickets.FindAsync(ticket.Id);
-        updatedTicket!.Status.Should().Be(ExamTicketStatus.InProgress);
+        updatedTicket!.Status.Should().Be(ExamTicketStatus.Scheduled);
         updatedTicket.IpAddress.Should().Be("192.168.1.55", "địa chỉ IP phải được ghi nhận động tại thời điểm check-in");
     }
 

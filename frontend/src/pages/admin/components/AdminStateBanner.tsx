@@ -45,7 +45,7 @@ export function AdminStateBanner({
       <div
         role="alert"
         className={cn(
-          'flex flex-col gap-3 rounded-2xl border p-4 shadow-[0_1px_2px_rgba(15,40,84,0.04)] sm:flex-row sm:items-center sm:justify-between',
+          'eo-step-enter flex flex-col gap-3 rounded-2xl border-[1.5px] p-4 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:flex-row sm:items-center sm:justify-between',
           isRateLimited
             ? 'border-amber-400 bg-[#fff8eb] text-amber-900'
             : 'border-rose-300 bg-rose-50 text-rose-900',
@@ -72,7 +72,7 @@ export function AdminStateBanner({
             <Link
               to="/login"
               onClick={handleReLogin}
-              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-500 bg-white px-3.5 text-sm font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 motion-reduce:transition-none"
+              className="inline-flex min-h-10 items-center justify-center rounded-xl border-[1.5px] border-rose-500 bg-white px-3.5 text-sm font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 motion-reduce:transition-none"
             >
               Đăng nhập lại
             </Link>
@@ -81,7 +81,7 @@ export function AdminStateBanner({
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3.5 text-sm font-semibold text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#eef6fd] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-[#7290B0] bg-white px-3.5 text-sm font-semibold text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E4F2FC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
             >
               <RefreshCw className="size-4" strokeWidth={1.85} aria-hidden="true" />
               Thử lại
@@ -105,7 +105,7 @@ export function AdminStateBanner({
     <div
       role="status"
       className={cn(
-        'flex flex-col gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-[0_1px_2px_rgba(15,40,84,0.04)] sm:flex-row sm:items-center sm:justify-between',
+        'eo-step-enter flex flex-col gap-3 rounded-2xl border-[1.5px] border-emerald-400 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-[0_4px_14px_-6px_rgba(5,150,105,0.16)] sm:flex-row sm:items-center sm:justify-between',
         className,
       )}
     >

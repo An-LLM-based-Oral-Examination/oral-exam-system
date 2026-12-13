@@ -8,8 +8,9 @@ import type {
 } from '@/types/officialExam.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
+import { eoUi } from './eoUi'
 import { toast } from '@/components/common/toastStore'
+import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 
@@ -234,7 +235,7 @@ export function AutoAllocateWizardDialog({
           <DialogFooter variant="calm">
             <button
               type="button"
-              className={ds.outlineButton}
+              className={eoUi.btnOutline}
               disabled={
                 runningDryRun ||
                 committing ||
@@ -252,7 +253,7 @@ export function AutoAllocateWizardDialog({
             </button>
             <button
               type="button"
-              className={ds.primaryButton}
+              className={eoUi.btnPrimary}
               disabled={
                 runningDryRun ||
                 committing ||
@@ -266,11 +267,11 @@ export function AutoAllocateWizardDialog({
           </DialogFooter>
         }
       >
-        <div className="space-y-3">
+        <div className="space-y-3.5">
           {error ? (
             <div
               role="alert"
-              className="rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-4 py-3 text-sm font-semibold text-[#a43d4b]"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
             >
               {error}
             </div>
@@ -279,7 +280,7 @@ export function AutoAllocateWizardDialog({
           {insufficientSetsWarning ? (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl border border-[#f3c2c8] bg-[#fff5f6] px-4 py-3 text-xs font-semibold text-[#a43d4b]"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span>
@@ -290,12 +291,12 @@ export function AutoAllocateWizardDialog({
             </div>
           ) : null}
 
-          <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-4">
-            <p className="text-xs font-bold text-[#0F2854] uppercase">
+          <div className={cn(eoUi.insetBox, 'space-y-2.5 p-4')}>
+            <p className="text-xs font-semibold text-[#0F2854]">
               Phòng đích tham gia phân bổ ({effectiveShiftIds.length}/{scheduledShifts.length})
             </p>
             {scheduledShifts.length === 0 ? (
-              <p className="text-xs font-medium text-[#1E3A5F]">
+              <p className="text-xs text-[#64748B]">
                 Chưa có phòng thi nào ở trạng thái đã lên lịch và chưa mở đề. Hãy tạo thêm phòng
                 trước khi chia phòng.
               </p>
@@ -306,10 +307,11 @@ export function AutoAllocateWizardDialog({
                   return (
                     <label
                       key={shift.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#7290B0] bg-white px-3 py-2 text-xs font-semibold text-[#0F2854]"
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border-[1.5px] border-[#6C99C9] bg-white px-3 py-2 text-xs font-medium text-[#0F2854] shadow-2xs transition-colors hover:border-[#1C4D8D] hover:bg-[#F5FAFE]"
                     >
                       <input
                         type="checkbox"
+                        className="accent-[#1C4D8D]"
                         checked={checked}
                         onChange={() => toggleShift(shift.id)}
                       />
@@ -323,14 +325,15 @@ export function AutoAllocateWizardDialog({
               </div>
             )}
             {scheduledShifts.length > 0 && effectiveShiftIds.length === 0 ? (
-              <p className="text-xs font-semibold text-[#8a5511]">
+              <p className="text-xs font-medium text-amber-800">
                 Vui lòng chọn ít nhất một phòng thi để xem trước phân bổ.
               </p>
             ) : null}
 
-            <label className="mt-2 inline-flex items-center gap-2 pt-2 text-xs font-semibold text-[#1C4D8D]">
+            <label className="mt-2 inline-flex cursor-pointer items-center gap-2 pt-2 text-xs font-medium text-[#1C4D8D]">
               <input
                 type="checkbox"
+                className="accent-[#1C4D8D]"
                 checked={assignHandedOverExamSets}
                 onChange={(event) => {
                   setAssignHandedOverExamSets(event.target.checked)
@@ -342,34 +345,34 @@ export function AutoAllocateWizardDialog({
           </div>
 
           {runningDryRun && !dryRunResult ? (
-            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] px-4 py-6 text-xs font-semibold text-[#1E3A5F]">
+            <div className={cn(eoUi.insetBox, 'flex items-center justify-center gap-2 px-4 py-6 text-xs font-medium text-[#3A5A80]')}>
               <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
               Đang tính toán dự kiến chia phòng thi…
             </div>
           ) : dryRunResult ? (
-            <div className="space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#0F2854]">
+            <div className={cn(eoUi.modalSection, 'eo-step-enter space-y-3 p-4')}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#475569]">
                 <span>
-                  Tổng thí sinh hợp lệ: <strong>{dryRunResult.totalEligibleStudents}</strong> · Đã
-                  xếp trước đó: <strong>{dryRunResult.previouslyAllocatedCount}</strong> · Dự kiến
+                  Tổng thí sinh hợp lệ: <strong className="font-semibold text-[#0F2854]">{dryRunResult.totalEligibleStudents}</strong> · Đã
+                  xếp trước đó: <strong className="font-semibold text-[#0F2854]">{dryRunResult.previouslyAllocatedCount}</strong> · Dự kiến
                   xếp mới:{' '}
-                  <strong className="text-[#1C4D8D]">{dryRunResult.newlyAllocatedCount}</strong>
+                  <strong className="font-semibold text-[#1C4D8D]">{dryRunResult.newlyAllocatedCount}</strong>
                 </span>
-                <span className={ds.infoChip}>Bản xem trước</span>
+                <span className={eoUi.pillBrand}>Bản xem trước</span>
               </div>
 
               <div className="space-y-3">
                 {dryRunResult.shiftGroups.map((group, idx) => (
                   <div
                     key={`${group.startTime}-${idx}`}
-                    className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3"
+                    className={cn(eoUi.insetBox, 'p-3')}
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#0F2854]">
+                      <span className="text-xs font-semibold text-[#0F2854]">
                         Khung ca #{idx + 1} · {group.totalAssignedInGroup} thí sinh
                       </span>
                       {group.isFinalBalancedShift ? (
-                        <span className={ds.successChip}>
+                        <span className={eoUi.pillSuccess}>
                           Cân bằng đều ca cuối (chênh &le; 1 SV)
                         </span>
                       ) : null}
@@ -378,15 +381,15 @@ export function AutoAllocateWizardDialog({
                       {group.rooms.map((room) => (
                         <div
                           key={room.shiftId}
-                          className="rounded-lg border border-[#d6e4f2] bg-white p-2.5 text-xs"
+                          className={cn(eoUi.innerCard, 'p-2.5 text-xs')}
                         >
-                          <div className="flex items-center justify-between font-bold text-[#0F2854]">
+                          <div className="flex items-center justify-between font-semibold text-[#0F2854]">
                             <span>{room.roomLab}</span>
-                            <span className="font-mono text-[#1C4D8D]">
+                            <span className="font-mono text-[#1C4D8D] tabular-nums">
                               {room.totalAfter}/{room.maxSeats}
                             </span>
                           </div>
-                          <p className="mt-1 text-[11px] font-medium text-[#1E3A5F]">
+                          <p className="mt-1 text-[11px] text-[#64748B]">
                             Trước: {room.assignedBefore} · Xếp mới: +{room.assignedNow}
                           </p>
                         </div>

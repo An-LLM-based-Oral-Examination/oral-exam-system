@@ -37,4 +37,5 @@ public sealed record KioskHeartbeatResponse(
     Guid? ActiveSlotId = null,
     DateTime? ActiveSlotDeadlineUtc = null,
     int ActiveSlotRemainingSeconds = 0,
-    IReadOnlyList<KioskSlotStateDto>? SlotStates = null);
+    IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
+    bool AllowMultipleDisplays = false);

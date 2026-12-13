@@ -366,7 +366,7 @@ public sealed class BeFixerV4RegressionTests
             new CheckInExamTicketCommand(student.Id, ticket.Id, "10.0.0.5", beforeStartNow, deviceId),
             CancellationToken.None);
         checkInRes.IsSuccess.Should().BeTrue(checkInRes.Error);
-        checkInRes.Value.Status.Should().Be(ExamTicketStatus.InProgress);
+        checkInRes.Value.Status.Should().Be(ExamTicketStatus.Scheduled, "early opening permits workstation binding but proctor attendance remains required before starting the exam");
         checkInRes.Value.DeviceId.Should().Be(deviceId);
     }
 

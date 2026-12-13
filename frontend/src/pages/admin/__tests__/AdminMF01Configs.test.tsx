@@ -2,7 +2,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminConfigsPage } from '../AdminConfigsPage'
-import { MF01_CONFIG_RULES } from '../mf01ConfigRules'
+import { LIVE_PRACTICE_CONFIG_RULES, MF01_CONFIG_RULES } from '../mf01ConfigRules'
 import { adminService, type SystemConfigItem } from '@/services/admin.service'
 import { toast } from '@/components/common/toastStore'
 
@@ -623,6 +623,108 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
     fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
     expect(screen.getByText(/phải nằm trong khoảng từ 3 đến 50/i)).toBeInTheDocument()
+    expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
+  })
+
+  it('13. Phase 3: Quản trị 5 khóa Gemini Live (khởi tạo mặc định, toggle boolean Practice:LiveEnabled và kiểm tra miền 60..600)', async () => {
+    expect(Object.keys(LIVE_PRACTICE_CONFIG_RULES)).toEqual([
+      'Practice:LiveEnabled',
+      'Practice:LiveMaxSessionsPerCoursePerDay',
+      'Practice:LiveMaxDurationSeconds',
+      'Practice:LiveIdleTimeoutSeconds',
+      'Practice:LiveMaxOffTopicStrikes',
+    ])
+
+    const liveConfigs: SystemConfigItem[] = [
+      ...initialMF01Configs,
+      {
+        id: 'cfg-live-1',
+        key: 'Practice:LiveEnabled',
+        value: 'true',
+        description: 'Bật/tắt phỏng vấn trực tiếp',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-2',
+        key: 'Practice:LiveMaxSessionsPerCoursePerDay',
+        value: '3',
+        description: 'Hạn ngạch mỗi môn mỗi ngày',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-3',
+        key: 'Practice:LiveMaxDurationSeconds',
+        value: '300',
+        description: 'Thời lượng tối đa',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-4',
+        key: 'Practice:LiveIdleTimeoutSeconds',
+        value: '45',
+        description: 'Thời gian im lặng',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'cfg-live-5',
+        key: 'Practice:LiveMaxOffTopicStrikes',
+        value: '2',
+        description: 'Số lần cảnh báo lạc đề',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+    ]
+
+    mockGetSystemConfigs
+      .mockResolvedValueOnce(initialMF01Configs)
+      .mockResolvedValueOnce(liveConfigs)
+    mockUpdateSystemConfig.mockResolvedValue(liveConfigs[6])
+
+    render(
+      <MemoryRouter>
+        <AdminConfigsPage />
+      </MemoryRouter>,
+    )
+
+    // Khởi tạo 5 tham số phỏng vấn trực tiếp còn thiếu
+    const initLiveBtn = await screen.findByRole('button', {
+      name: /Khởi tạo 5 tham số phỏng vấn trực tiếp/i,
+    })
+    fireEvent.click(initLiveBtn)
+
+    await waitFor(() => {
+      expect(mockUpdateSystemConfig).toHaveBeenCalledTimes(5)
+      expect(screen.getAllByText('Practice:LiveEnabled').length).toBeGreaterThan(0)
+    })
+
+    // Toggle boolean Practice:LiveEnabled -> false
+    mockUpdateSystemConfig.mockClear()
+    mockUpdateSystemConfig.mockResolvedValueOnce({
+      ...liveConfigs[6],
+      value: 'false',
+    })
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa Practice:LiveEnabled' })[0],
+    )
+    const boolSelect = screen.getByLabelText(/Giá trị cấu hình/i) as HTMLSelectElement
+    expect(boolSelect.tagName).toBe('SELECT')
+    fireEvent.change(boolSelect, { target: { value: 'false' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+
+    await waitFor(() => {
+      expect(mockUpdateSystemConfig).toHaveBeenCalledWith(
+        'Practice:LiveEnabled',
+        expect.objectContaining({ value: 'false' }),
+      )
+    })
+
+    // Validate Practice:LiveMaxDurationSeconds bounds (60..600)
+    mockUpdateSystemConfig.mockClear()
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Chỉnh sửa Practice:LiveMaxDurationSeconds' })[0],
+    )
+    fireEvent.change(screen.getByLabelText(/Giá trị cấu hình/i), { target: { value: '59' } })
+    fireEvent.click(screen.getByRole('button', { name: /lưu cấu hình/i }))
+    expect(screen.getByText(/phải nằm trong khoảng từ 60 đến 600/i)).toBeInTheDocument()
     expect(mockUpdateSystemConfig).not.toHaveBeenCalled()
   })
 })

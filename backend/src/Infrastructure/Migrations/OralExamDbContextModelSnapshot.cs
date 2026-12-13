@@ -1581,6 +1581,29 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("numeric(4,2)")
                         .HasColumnName("final_score");
 
+                    b.Property<int>("FollowUpCompensatedSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("follow_up_compensated_seconds");
+
+                    b.Property<Guid?>("FollowUpCorrelationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("follow_up_correlation_id");
+
+                    b.Property<DateTime?>("FollowUpGenerationCompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("follow_up_generation_completed_at");
+
+                    b.Property<DateTime?>("FollowUpGenerationStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("follow_up_generation_started_at");
+
+                    b.Property<string>("FollowUpGenerationStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("follow_up_generation_status");
+
                     b.Property<int>("FollowUpIndex")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -1698,7 +1721,11 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_exam_question_submissions_draft_version", "draft_version >= 0");
 
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_compensated_seconds", "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 15");
+
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_consistency", "(is_follow_up = false AND parent_submission_id IS NULL AND follow_up_index = 0 AND follow_up_prompt IS NULL) OR (is_follow_up = true AND parent_submission_id IS NOT NULL AND follow_up_index >= 1 AND follow_up_index <= 5 AND follow_up_prompt IS NOT NULL AND btrim(follow_up_prompt) <> '')");
+
+                            t.HasCheckConstraint("ck_exam_question_submissions_follow_up_generation_status", "follow_up_generation_status IS NULL OR follow_up_generation_status IN ('PROCESSING', 'GENERATED', 'SKIPPED_SYSTEM_ERROR', 'SKIPPED_NO_FOLLOWUP')");
 
                             t.HasCheckConstraint("ck_exam_question_submissions_follow_up_index", "follow_up_index >= 0 AND follow_up_index <= 5");
 
@@ -3975,6 +4002,14 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("certificate_thumbprint");
 
+                    b.Property<string>("CheckInPhotoPolicy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("REQUIRED_WITH_PROCTOR_FALLBACK")
+                        .HasColumnName("check_in_photo_policy");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -4060,6 +4095,8 @@ namespace OralExamination.Infrastructure.Migrations
                     b.ToTable("real_exam_session_shifts", null, t =>
                         {
                             t.HasCheckConstraint("ck_shifts_certificate_hash_len", "certificate_hash IS NULL OR length(certificate_hash) = 64");
+
+                            t.HasCheckConstraint("ck_shifts_check_in_photo_policy", "check_in_photo_policy IN ('REQUIRED_WITH_PROCTOR_FALLBACK', 'REQUIRED_PHOTO_ONLY', 'DISABLED')");
 
                             t.HasCheckConstraint("ck_shifts_distinct_proctor_examiner", "proctor_user_id IS NULL OR examiner_user_id IS NULL OR proctor_user_id <> examiner_user_id");
 
@@ -4355,6 +4392,36 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("device_unlock_count");
 
+                    b.Property<DateTime?>("DirectCheckInVerificationConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("direct_check_in_verification_confirmed_at");
+
+                    b.Property<Guid?>("DirectCheckInVerificationConfirmedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("direct_check_in_verification_confirmed_by");
+
+                    b.Property<string>("DirectCheckInVerificationNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("direct_check_in_verification_note");
+
+                    b.Property<string>("DirectCheckInVerificationReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("direct_check_in_verification_reason");
+
+                    b.Property<DateTime?>("DirectCheckInVerificationRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("direct_check_in_verification_requested_at");
+
+                    b.Property<string>("DirectCheckInVerificationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("NONE")
+                        .HasColumnName("direct_check_in_verification_status");
+
                     b.Property<string>("ExamCode")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -4437,6 +4504,8 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("ix_student_exam_tickets_device_id")
                         .HasFilter("device_id IS NOT NULL");
 
+                    b.HasIndex("DirectCheckInVerificationConfirmedBy");
+
                     b.HasIndex("ExamCode")
                         .IsUnique()
                         .HasDatabaseName("uq_student_exam_tickets_exam_code")
@@ -4482,6 +4551,8 @@ namespace OralExamination.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_tickets_device_binding_consistency", "(device_id IS NULL AND device_session_token_hash IS NULL) OR (device_id IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_tickets_device_unlock_count", "device_unlock_count >= 0");
+
+                            t.HasCheckConstraint("ck_tickets_direct_check_in_verification_status", "direct_check_in_verification_status IN ('NONE', 'PENDING', 'CONFIRMED')");
 
                             t.HasCheckConstraint("ck_tickets_seat", "seat_number >= 1 AND seat_number <= 40");
 
@@ -6135,6 +6206,11 @@ namespace OralExamination.Infrastructure.Migrations
 
             modelBuilder.Entity("OralExamination.Domain.Entities.StudentExamTicket", b =>
                 {
+                    b.HasOne("OralExamination.Domain.Entities.User", "DirectCheckInVerificationConfirmedByUser")
+                        .WithMany()
+                        .HasForeignKey("DirectCheckInVerificationConfirmedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("OralExamination.Domain.Entities.User", "LastDeviceUnlockedByUser")
                         .WithMany()
                         .HasForeignKey("LastDeviceUnlockedBy")
@@ -6167,6 +6243,8 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasConstraintName("fk_tickets_candidate_student");
 
                     b.Navigation("Candidate");
+
+                    b.Navigation("DirectCheckInVerificationConfirmedByUser");
 
                     b.Navigation("LastDeviceUnlockedByUser");
 

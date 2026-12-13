@@ -178,6 +178,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         int slot2BDurationSeconds = 90,
         int? slot1AMaxAudioPlays = 2,
         bool shiftPublished = true,
+        bool ticketStarted = true,
         int shiftEndOffsetMinutes = 60,
         int? shiftEndOffsetSeconds = null,
         Action<ExamStructureSlot, ExamQuestion, Course, OralExamDbContext>? configureBeforeSave = null)
@@ -490,7 +491,10 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             MaxSeats = 24,
             ExaminerUserId = lecturer.Id,
             Status = "in_progress",
-            IsExamPublished = shiftPublished
+            IsExamPublished = shiftPublished,
+            // Bộ test clock/audio/writing không kiểm thử chính sách ảnh điểm danh.
+            // Tắt policy này trong fixture để mỗi test chỉ thất bại vì contract đang kiểm thử.
+            CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled
         };
         var sessionSet = new OfficialExamSessionSet
         {
@@ -518,7 +522,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             CandidateId = candidate.Id,
             SessionSetId = sessionSet.Id,
             SeatNumber = 7,
-            Status = ExamTicketStatus.Scheduled
+            Status = ticketStarted ? ExamTicketStatus.InProgress : ExamTicketStatus.Scheduled
         };
 
         db.Users.AddRange(head, officer, lecturer, student);
@@ -546,6 +550,16 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         db.StudentExamTickets.Add(ticket);
         configureBeforeSave?.Invoke(slot1B, q2, course, db);
         await db.SaveChangesAsync();
+
+        if (ticketStarted)
+        {
+            await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
+                db,
+                ticket,
+                shift,
+                startUtc,
+                default);
+        }
 
         return new V4KioskFixture(
             db, head, officer, lecturer, student, course, structure,
@@ -1408,6 +1422,34 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         lateHigherVersion.Error.Should().Be(OfficialExamErrors.SubmissionAlreadyExists);
     }
 
+    [Fact(DisplayName = "V4K-11B: Retry chốt Writing cùng nội dung trả submission cũ dù draftVersion cục bộ đã tăng")]
+    public async Task SubmitWriting_IdempotentReplay_AcceptsSameTextWithNewerLocalDraftVersion()
+    {
+        var fx = await SeedV4FixtureAsync(sec1StrictTimers: false, sec1AllowSlotCarryOver: false, sec2StrictTimers: false, sec2AllowSlotCarryOver: false);
+        await using var _ = fx.Db;
+
+        var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc.AddSeconds(10), TimeSpan.Zero));
+        var storage = new StubStorageService(clock);
+        var deviceId = "BYOD-V4-WRITE-RETRY-11B";
+        var checkIn = await new CheckInExamTicketCommandHandler(fx.Db, new CheckInExamTicketCommandValidator(), storage)
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, deviceId, "4.1.0"), default);
+        var token = checkIn.Value.ActiveSessionToken!;
+        var handler = new SubmitOfficialQuestionAnswerCommandHandler(fx.Db, storage, clock);
+
+        var first = await handler.Handle(new SubmitOfficialQuestionAnswerCommand(
+            fx.Student.Id, fx.Ticket.Id, fx.Q2Writing.Id, 0, null,
+            null, null, null, null, null, 25, false, deviceId, token,
+            QuestionItemId: null, WrittenAnswerText: "Same final essay", DraftVersion: 1), default);
+        var replay = await handler.Handle(new SubmitOfficialQuestionAnswerCommand(
+            fx.Student.Id, fx.Ticket.Id, fx.Q2Writing.Id, 0, null,
+            null, null, null, null, null, 30, false, deviceId, token,
+            QuestionItemId: null, WrittenAnswerText: "Same final essay", DraftVersion: 2), default);
+
+        first.IsSuccess.Should().BeTrue(first.Error);
+        replay.IsSuccess.Should().BeTrue(replay.Error);
+        replay.Value.SubmissionId.Should().Be(first.Value.SubmissionId);
+    }
+
     [Fact(DisplayName = "V4K-12: TicketMediaPreCacheHelper Defense-in-Depth chặn ký key official-exams/, general/, khác môn và non-32-hex")]
     public async Task TicketMediaPreCacheHelper_RefusesToSignNonCourseScopedKeys()
     {
@@ -1487,11 +1529,11 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         bundle.QuestionAudioUrls.Should().NotContainKey(qInvalidName.Id);
     }
 
-    [Fact(DisplayName = "V4K-13: Check-in sớm tại Lobby (scheduled) -> UpdateExamShiftStatus & KioskHeartbeat đều khởi tạo đồng hồ 2 tầng đầy đủ")]
-    public async Task LobbyCheckInBeforeShiftOpen_InitializesTwoTierClocks_OnShiftOpenAndHeartbeat()
+    [Fact(DisplayName = "V4K-13: Check-in Lobby, mở ca và Heartbeat không khởi chạy clock trước điểm danh + Student /start")]
+    public async Task LobbyCheckInAndHeartbeat_DoNotStartClocksBeforeAttendanceAndStudentStart()
     {
-        // Nhánh A: SV check-in khi ca scheduled + chưa publish -> EO mở ca (UpdateExamShiftStatus -> in_progress) khởi tạo ngay Section/Slot states
-        var fx = await SeedV4FixtureAsync(shiftPublished: false);
+        // Nhánh A: SV check-in khi ca scheduled + chưa publish -> EO mở ca vẫn không khởi chạy clock.
+        var fx = await SeedV4FixtureAsync(shiftPublished: false, ticketStarted: false);
         await using var _ = fx.Db;
 
         fx.Shift.Status = ExamShiftWindow.Scheduled;
@@ -1504,7 +1546,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var checkIn = await new CheckInExamTicketCommandHandler(fx.Db, new CheckInExamTicketCommandValidator(), storage)
             .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, deviceA, "4.1.0"), default);
         checkIn.IsSuccess.Should().BeTrue(checkIn.Error);
-        checkIn.Value.Status.Should().Be(ExamTicketStatus.InProgress);
+        checkIn.Value.Status.Should().Be(ExamTicketStatus.Scheduled);
         checkIn.Value.SectionStates.Should().BeEmpty();
         checkIn.Value.SlotStates.Should().BeEmpty();
         checkIn.Value.MediaPreCache.Should().BeEmpty();
@@ -1517,22 +1559,19 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             .Where(s => s.TicketId == fx.Ticket.Id)
             .OrderBy(s => s.SectionOrderIndex)
             .ToListAsync();
-        secStatesAfterOpen.Should().HaveCount(2);
-        secStatesAfterOpen[0].Status.Should().Be(TicketSectionStatus.InProgress);
-        secStatesAfterOpen[1].Status.Should().Be(TicketSectionStatus.NotStarted);
+        secStatesAfterOpen.Should().BeEmpty();
 
         var slotStatesAfterOpen = await fx.Db.TicketSlotStates.AsNoTracking()
             .Where(s => s.TicketId == fx.Ticket.Id)
             .ToListAsync();
-        slotStatesAfterOpen.Should().HaveCount(4);
-        slotStatesAfterOpen.Single(s => s.SlotId == fx.Slot1A.Id).Status.Should().Be(TicketSlotStatus.InProgress);
+        slotStatesAfterOpen.Should().BeEmpty();
 
         var updatedTicket = await fx.Db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == fx.Ticket.Id);
-        updatedTicket.ExamStartedAt.Should().NotBeNull();
-        updatedTicket.ExamDeadlineUtc.Should().NotBeNull();
+        updatedTicket.ExamStartedAt.Should().BeNull();
+        updatedTicket.ExamDeadlineUtc.Should().BeNull();
 
-        // Nhánh B: Fallback qua KioskHeartbeat nếu vé IN_PROGRESS chưa có SectionStates khi ca đã chuyển in_progress & IsExamPublished
-        var fxHb = await SeedV4FixtureAsync(shiftPublished: false);
+        // Nhánh B: Heartbeat của vé chưa được điểm danh/start cũng không được tự khởi chạy clock.
+        var fxHb = await SeedV4FixtureAsync(shiftPublished: false, ticketStarted: false);
         await using var _2 = fxHb.Db;
 
         fxHb.Shift.Status = ExamShiftWindow.Scheduled;
@@ -1552,10 +1591,10 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var hbRes = await new KioskHeartbeatCommandHandler(fxHb.Db, hbClock)
             .Handle(new KioskHeartbeatCommand(fxHb.Student.Id, fxHb.Ticket.Id, deviceB, checkInHb.Value.ActiveSessionToken, "4.1.0", "127.0.0.1", 62, true, 1), default);
         hbRes.IsSuccess.Should().BeTrue(hbRes.Error);
-        hbRes.Value.ActiveSectionId.Should().Be(fxHb.Section1.Id);
-        hbRes.Value.ActiveSlotId.Should().Be(fxHb.Slot1A.Id);
-        hbRes.Value.SectionStates.Should().HaveCount(2);
-        hbRes.Value.SlotStates.Should().HaveCount(4);
+        hbRes.Value.ActiveSectionId.Should().BeNull();
+        hbRes.Value.ActiveSlotId.Should().BeNull();
+        hbRes.Value.SectionStates.Should().BeEmpty();
+        hbRes.Value.SlotStates.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "V4K-14: KioskHeartbeat tự nộp bài khi ActiveSectionId == null (đã hoàn thành phần cuối bằng tay) nhưng quá ExamDeadlineUtc + 5s")]
@@ -2162,7 +2201,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         }
     }
 
-    [Fact(DisplayName = "V4K-21: UpdateExamShiftStatus chặn mở ca quá EndTime, chặn còn vé thiếu đề kể cả khi IsExamPublished=true, batch-init nhiều vé lobby, và REPLACE candidates diff in-place")]
+    [Fact(DisplayName = "V4K-21: UpdateExamShiftStatus guards, không start clock vé Lobby, và REPLACE candidates diff in-place")]
     public async Task ShiftOpenGuards_BatchLobbyInit_AndReplaceCandidatesDiffInPlace()
     {
         // A. Chặn mở ca khi EndTime <= UtcNow
@@ -2200,8 +2239,8 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         unassignedOpen.IsSuccess.Should().BeFalse();
         unassignedOpen.Error.Should().StartWith("CONFLICT:");
 
-        // C. Batch-init 2 vé check-in sớm tại Lobby trong 1 lượt mở ca
-        var fxBatch = await SeedV4FixtureAsync(shiftPublished: false);
+        // C. Mở ca cho 2 vé Lobby không được tự khởi chạy clock trước Student /start.
+        var fxBatch = await SeedV4FixtureAsync(shiftPublished: false, ticketStarted: false);
         await using var _3 = fxBatch.Db;
         fxBatch.Shift.Status = ExamShiftWindow.Scheduled;
         var student2 = new User { Id = Guid.NewGuid(), Email = "sv.lobby2.v4@fpt.edu.vn", FullName = "SV Lobby 2", StudentCode = "SE189202", Role = UserRole.Student, IsActive = true };
@@ -2230,11 +2269,11 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         {
             var secs = await fxBatch.Db.TicketSectionStates.AsNoTracking().Where(s => s.TicketId == tid).ToListAsync();
             var slots = await fxBatch.Db.TicketSlotStates.AsNoTracking().Where(s => s.TicketId == tid).ToListAsync();
-            secs.Should().HaveCount(2);
-            slots.Should().HaveCount(4);
+            secs.Should().BeEmpty("mở ca không được tự khởi chạy đồng hồ trước Student /start");
+            slots.Should().BeEmpty("mở ca không được tự khởi chạy đồng hồ trước Student /start");
             var tk = await fxBatch.Db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == tid);
-            tk.ExamStartedAt.Should().NotBeNull();
-            tk.ExamDeadlineUtc.Should().NotBeNull();
+            tk.ExamStartedAt.Should().BeNull();
+            tk.ExamDeadlineUtc.Should().BeNull();
         }
 
         // D. CommitSessionCandidateImport chế độ REPLACE diff tại chỗ (giữ nguyên Id bản ghi trùng, xóa bỏ phần thừa, thêm mới phần thiếu)
@@ -2282,7 +2321,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
     [Fact(DisplayName = "V4K-22: Khi ca thi vẫn ở trạng thái scheduled (dù IsExamPublished=true), chặn ValidateActiveSubmissionWindow, CreateQuestionAudioUploadAuthorization và ẩn dữ liệu đề trên GetOfficialExamTicketState")]
     public async Task ScheduledShift_BlocksActiveSubmissionAndAudioUpload_AndHidesFollowUpsInTicketState()
     {
-        var fx = await SeedV4FixtureAsync(shiftPublished: true);
+        var fx = await SeedV4FixtureAsync(shiftPublished: true, ticketStarted: false);
         await using var _ = fx.Db;
 
         var deviceId = "BYOD-V4-SCHED-GUARD-022";
@@ -2316,7 +2355,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var authRes = await new CreateQuestionAudioUploadAuthorizationCommandHandler(fx.Db, storage)
             .Handle(new CreateQuestionAudioUploadAuthorizationCommand(fx.Student.Id, fx.Ticket.Id, fx.Q1StimulusMulti.Id, 0, null, deviceId, token, fx.StartUtc, fx.Q1Item1.Id), default);
         authRes.IsSuccess.Should().BeFalse();
-        authRes.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+        authRes.Error.Should().Be(OfficialExamErrors.TicketNotInProgress);
 
         // 3. GetOfficialExamTicketState không lộ FollowUps và SubmittedQuestionItemIds khi ca còn scheduled
         var stateRes = await new GetOfficialExamTicketStateQueryHandler(fx.Db)

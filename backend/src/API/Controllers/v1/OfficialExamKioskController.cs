@@ -483,7 +483,13 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
         OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
 
         if (statusCode == StatusCodes.Status426UpgradeRequired)
+        {
             problem.Extensions["errorCode"] = "KIOSK_UPGRADE_REQUIRED";
+            if (KioskVersionPolicy.TryExtractMinimumSupportedVersion(error, out var minimumSupportedVersion))
+            {
+                problem.Extensions["minimumSupportedVersion"] = minimumSupportedVersion;
+            }
+        }
 
         return StatusCode(statusCode, problem);
     }

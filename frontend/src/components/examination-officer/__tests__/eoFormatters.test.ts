@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { eoUi } from '../eoUi'
 import {
   buildShiftRoomRecommendation,
   formatAntiCheatEventLabel,
@@ -7,9 +8,12 @@ import {
   formatDlqTaskTypeLabel,
   formatExamWaveBlockLabel,
   formatPreparationStatusLabel,
+  formatRoomLabLabel,
   formatSeverityLabel,
   formatSuspensionReason,
   getSessionStatusMeta,
+  getShiftStatusMeta,
+  getTicketStatusMeta,
 } from '../eoFormatters'
 
 describe('buildShiftRoomRecommendation', () => {
@@ -131,5 +135,16 @@ describe('EO Vietnamese display formatters', () => {
     expect(formatSuspensionReason('[SUSPENDED - Blur=4] Rời cửa sổ nhiều lần')).toBe(
       'Đình chỉ (4 lần rời màn hình): Rời cửa sổ nhiều lần',
     )
+  })
+
+  it('never duplicates Phòng prefix in formatRoomLabLabel and returns eoUi pill tokens', () => {
+    expect(formatRoomLabLabel('Phòng 101')).toBe('Phòng 101')
+    expect(formatRoomLabLabel('phòng 202')).toBe('phòng 202')
+    expect(formatRoomLabLabel('Lab 401')).toBe('Phòng Lab 401')
+    expect(formatRoomLabLabel('305')).toBe('Phòng 305')
+    expect(formatRoomLabLabel('')).toBe('—')
+    expect(formatRoomLabLabel(null)).toBe('—')
+    expect(getShiftStatusMeta('in_progress').chipClass).toBe(eoUi.pillSuccess)
+    expect(getTicketStatusMeta('PUBLISHED').chipClass).toBe(eoUi.pillSuccess)
   })
 })

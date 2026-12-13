@@ -10,6 +10,8 @@ using OralExamination.Application.Features.Proctor.Commands.RecordProctorViolati
 using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using OralExamination.Application.Features.Proctor.Commands.UpdateTicketAttendance;
 using OralExamination.Application.Features.Proctor.Queries.GetShiftAttendance;
+using OralExamination.Application.Features.OfficialExams.Commands.DirectCheckInVerification;
+using OralExamination.Application.Features.OfficialExams.DTOs;
 
 namespace API.Controllers.v1;
 
@@ -138,6 +140,22 @@ public class ProctorController(ISender sender) : ControllerBase
         }
 
         return Ok(result.Value);
+    }
+
+    [HttpPost("tickets/{ticketId:guid}/direct-check-in-verification/confirm")]
+    [Authorize(Roles = "proctor")]
+    [ProducesResponseType(typeof(DirectCheckInVerificationResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ConfirmDirectCheckInVerification(
+        [FromRoute] Guid ticketId,
+        [FromBody] ConfirmDirectCheckInVerificationRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetCurrentUserId();
+        if (actorId == Guid.Empty) return Unauthorized();
+        var result = await _sender.Send(
+            new ConfirmDirectCheckInVerificationCommand(actorId, ticketId, request?.Note),
+            cancellationToken);
+        return result.IsSuccess ? Ok(result.Value) : ProctorProblem(result.Error);
     }
 
     [HttpPost("shifts/{shiftId:guid}/violations")]

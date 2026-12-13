@@ -1,7 +1,17 @@
 import apiClient from './api.client'
 import type {
+  AbortLivePracticeSessionRequest,
+  AbortLivePracticeSessionResponse,
   ApiPracticeMode,
+  CompleteLivePracticeSessionRequest,
+  CompleteLivePracticeSessionResponse,
   CompletePracticeSessionResponse,
+  CreateLivePracticeTokenRequest,
+  CreateLivePracticeTokenResponse,
+  LivePracticePersona,
+  LivePracticeScorecardDetail,
+  LivePracticeStoredTerminationReason,
+  LivePracticeTerminationReason,
   NextPracticeQuestion,
   NextPracticeQuestionResponse,
   PracticeAnswerDetail,
@@ -23,10 +33,29 @@ import type {
 type JsonRecord = Record<string, unknown>
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const API_PRACTICE_MODES = new Set<ApiPracticeMode>(['per_question', 'full_session'])
+const API_PRACTICE_MODES = new Set<ApiPracticeMode>(['per_question', 'full_session', 'live_voice'])
 const SESSION_STATUSES = new Set<PracticeSessionStatus>(['in_progress', 'completed', 'abandoned', 'timed_out'])
 const ANSWER_STATUSES = new Set<PracticeAnswerStatus>(['pending', 'grading', 'graded', 'failed'])
 const DIFFICULTIES = new Set<PracticeDifficulty>(['easy', 'medium', 'hard'])
+const LIVE_PERSONAS = new Set<LivePracticePersona>(['se_tech_lead', 'se_client', 'ent_examiner'])
+const LIVE_TERMINATION_REASONS = new Set<LivePracticeTerminationReason>([
+  'completed_by_student',
+  'time_limit_reached',
+  'idle_timeout',
+  'off_topic_terminated',
+  'prompt_injection_terminated',
+  'connection_lost',
+])
+const LIVE_STORED_TERMINATION_REASONS = new Set<LivePracticeStoredTerminationReason>([
+  ...LIVE_TERMINATION_REASONS,
+  'aborted',
+])
+const LIVE_TOKEN_TIMEOUT_MS = 50_000
+const LIVE_COMPLETE_TIMEOUT_MS = 140_000
+const LIVE_ABORT_TIMEOUT_MS = 15_000
+const MAX_LIVE_TURNS = 200
+const MAX_LIVE_TRANSCRIPT_CHARS = 40_000
+const MAX_LIVE_OFF_TOPIC_STRIKES = 10
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -207,6 +236,36 @@ function optionalDifficulty(record: JsonRecord): PracticeDifficulty | null {
   return DIFFICULTIES.has(normalized as PracticeDifficulty)
     ? (normalized as PracticeDifficulty)
     : null
+}
+
+function optionalLivePersona(record: JsonRecord, key: string): LivePracticePersona | null {
+  const raw = field(record, key)
+  if (raw === null || raw === undefined) return null
+  if (typeof raw !== 'string') return null
+  const normalized = raw.trim().toLowerCase()
+  return LIVE_PERSONAS.has(normalized as LivePracticePersona)
+    ? (normalized as LivePracticePersona)
+    : null
+}
+
+function optionalLiveStoredTerminationReason(
+  record: JsonRecord,
+  key: string,
+): LivePracticeStoredTerminationReason | null {
+  const raw = field(record, key)
+  if (raw === null || raw === undefined) return null
+  if (typeof raw !== 'string') return null
+  const normalized = raw.trim().toLowerCase()
+  return LIVE_STORED_TERMINATION_REASONS.has(normalized as LivePracticeStoredTerminationReason)
+    ? (normalized as LivePracticeStoredTerminationReason)
+    : null
+}
+
+function optionalNonNegativeInteger(record: JsonRecord, key: string): number | undefined {
+  const raw = field(record, key)
+  if (raw === null || raw === undefined) return undefined
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) return raw
+  return undefined
 }
 
 function normalizeQuestion(payload: unknown): PracticeQuestion {
@@ -437,6 +496,16 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
     'Chi tiết phiên thiếu thời gian hiệu đính transcript.',
   )
 
+  const livePersona = optionalLivePersona(candidate, 'livePersona')
+  const liveDurationSeconds = optionalNonNegativeInteger(candidate, 'liveDurationSeconds')
+  const liveOffTopicStrikes = optionalNonNegativeInteger(candidate, 'liveOffTopicStrikes')
+  const liveTerminationReason = optionalLiveStoredTerminationReason(candidate, 'liveTerminationReason')
+  const liveTranscriptJson = nullableString(
+    candidate,
+    'liveTranscriptJson',
+    'Bản ghi hội thoại phiên phỏng vấn trực tiếp không hợp lệ.',
+  )
+
   return {
     sessionId: requireGuid(candidate, 'sessionId', 'Chi tiết phiên thiếu sessionId hợp lệ.'),
     courseId: requireGuid(candidate, 'courseId', 'Chi tiết phiên thiếu courseId hợp lệ.'),
@@ -452,6 +521,11 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
     endedAt: nullableDateString(candidate, 'endedAt', 'Thời gian kết thúc phiên không hợp lệ.'),
     questions: rawQuestions.map(normalizeQuestion),
     answers: rawAnswers.map(normalizePracticeAnswerDetail),
+    ...(livePersona !== null ? { livePersona } : {}),
+    ...(liveDurationSeconds !== undefined ? { liveDurationSeconds } : {}),
+    ...(liveOffTopicStrikes !== undefined ? { liveOffTopicStrikes } : {}),
+    ...(liveTerminationReason !== null ? { liveTerminationReason } : {}),
+    ...(liveTranscriptJson !== null ? { liveTranscriptJson } : {}),
   }
 }
 
@@ -484,6 +558,11 @@ function normalizeHistoryItem(payload: unknown): PracticeHistoryItem {
     return invalidApiResponse('Số lượng câu hỏi trong lịch sử không được âm.')
   }
 
+  const livePersona = optionalLivePersona(candidate, 'livePersona')
+  const liveDurationSeconds = optionalNonNegativeInteger(candidate, 'liveDurationSeconds')
+  const liveOffTopicStrikes = optionalNonNegativeInteger(candidate, 'liveOffTopicStrikes')
+  const liveTerminationReason = optionalLiveStoredTerminationReason(candidate, 'liveTerminationReason')
+
   return {
     sessionId: requireGuid(candidate, 'sessionId', 'Lịch sử luyện tập thiếu sessionId hợp lệ.'),
     courseId: requireGuid(candidate, 'courseId', 'Lịch sử luyện tập thiếu courseId hợp lệ.'),
@@ -504,6 +583,10 @@ function normalizeHistoryItem(payload: unknown): PracticeHistoryItem {
     totalQuestions,
     answeredQuestions,
     averageScore: nullableNumber(candidate, 'averageScore', 'Điểm trung bình không hợp lệ.'),
+    ...(livePersona !== null ? { livePersona } : {}),
+    ...(liveDurationSeconds !== undefined ? { liveDurationSeconds } : {}),
+    ...(liveOffTopicStrikes !== undefined ? { liveOffTopicStrikes } : {}),
+    ...(liveTerminationReason !== null ? { liveTerminationReason } : {}),
   }
 }
 
@@ -665,6 +748,22 @@ function normalizeRuntimeConfig(value: unknown): PracticeRuntimeConfigDto {
   )
   const clampedMaxPerSession = Math.min(50, Math.max(1, rawMaxPerSession))
   const rawCourseId = field(record, 'courseId')
+  const rawLiveEnabled = field(record, 'liveEnabled')
+  const liveEnabled = typeof rawLiveEnabled === 'boolean' ? rawLiveEnabled : undefined
+  const liveMaxSessionsPerCoursePerDay = optionalNonNegativeInteger(
+    record,
+    'liveMaxSessionsPerCoursePerDay',
+  )
+  const rawLiveRemaining = field(record, 'liveRemainingSessionsTodayForCourse')
+  const liveRemainingSessionsTodayForCourse =
+    rawLiveRemaining === null
+      ? null
+      : typeof rawLiveRemaining === 'number' && Number.isInteger(rawLiveRemaining) && rawLiveRemaining >= 0
+        ? rawLiveRemaining
+        : undefined
+  const liveMaxDurationSeconds = optionalNonNegativeInteger(record, 'liveMaxDurationSeconds')
+  const liveIdleTimeoutSeconds = optionalNonNegativeInteger(record, 'liveIdleTimeoutSeconds')
+  const liveMaxOffTopicStrikes = optionalNonNegativeInteger(record, 'liveMaxOffTopicStrikes')
 
   return {
     minMixedPracticeQuestions: clampedMin,
@@ -686,7 +785,292 @@ function normalizeRuntimeConfig(value: unknown): PracticeRuntimeConfigDto {
       'Thiếu transcriptBufferSeconds.',
     ),
     courseId: typeof rawCourseId === 'string' && rawCourseId.trim() ? rawCourseId : null,
+    ...(liveEnabled !== undefined ? { liveEnabled } : {}),
+    ...(liveMaxSessionsPerCoursePerDay !== undefined ? { liveMaxSessionsPerCoursePerDay } : {}),
+    ...(liveRemainingSessionsTodayForCourse !== undefined
+      ? { liveRemainingSessionsTodayForCourse }
+      : {}),
+    ...(liveMaxDurationSeconds !== undefined ? { liveMaxDurationSeconds } : {}),
+    ...(liveIdleTimeoutSeconds !== undefined ? { liveIdleTimeoutSeconds } : {}),
+    ...(liveMaxOffTopicStrikes !== undefined ? { liveMaxOffTopicStrikes } : {}),
   }
+}
+
+function normalizeLiveTokenResponse(payload: unknown): CreateLivePracticeTokenResponse {
+  const candidate = requireRecord(
+    unwrapPayload(payload),
+    'API không trả về thông tin phiên phỏng vấn trực tiếp hợp lệ.',
+  )
+  const personaRaw = requireNonEmptyString(
+    candidate,
+    'persona',
+    'Phản hồi phiên phỏng vấn thiếu vai diễn giám khảo.',
+  ).toLowerCase()
+  if (!LIVE_PERSONAS.has(personaRaw as LivePracticePersona)) {
+    return invalidApiResponse('Vai diễn giám khảo trong phản hồi không hợp lệ.')
+  }
+
+  return {
+    sessionId: requireGuid(candidate, 'sessionId', 'Phiên phỏng vấn thiếu sessionId hợp lệ.'),
+    questionId: requireGuid(candidate, 'questionId', 'Phiên phỏng vấn thiếu questionId hợp lệ.'),
+    questionTitle: requireString(candidate, 'questionTitle', 'Phiên phỏng vấn thiếu tiêu đề câu hỏi.'),
+    questionContent: requireNonEmptyString(
+      candidate,
+      'questionContent',
+      'Phiên phỏng vấn thiếu nội dung câu hỏi mở đầu.',
+    ),
+    cloCode: nullableString(candidate, 'cloCode', 'Mã CLO phiên phỏng vấn không hợp lệ.'),
+    courseCode: requireNonEmptyString(candidate, 'courseCode', 'Phiên phỏng vấn thiếu mã môn học.'),
+    persona: personaRaw as LivePracticePersona,
+    ephemeralToken: requireNonEmptyString(
+      candidate,
+      'ephemeralToken',
+      'Phiên phỏng vấn thiếu token kết nối tạm thời.',
+    ),
+    model: requireNonEmptyString(candidate, 'model', 'Phiên phỏng vấn thiếu tên mô hình AI.'),
+    expiresAtUtc: requireDateString(
+      candidate,
+      'expiresAtUtc',
+      'Thời hạn token phiên phỏng vấn không hợp lệ.',
+    ),
+    maxDurationSeconds: requireInteger(
+      candidate,
+      'maxDurationSeconds',
+      'Thời lượng tối đa phiên phỏng vấn không hợp lệ.',
+    ),
+    idleTimeoutSeconds: requireInteger(
+      candidate,
+      'idleTimeoutSeconds',
+      'Thời gian chờ im lặng phiên phỏng vấn không hợp lệ.',
+    ),
+    maxOffTopicStrikes: requireInteger(
+      candidate,
+      'maxOffTopicStrikes',
+      'Giới hạn cảnh báo lạc đề không hợp lệ.',
+    ),
+    remainingSessionsTodayForCourse: requireInteger(
+      candidate,
+      'remainingSessionsTodayForCourse',
+      'Số lượt phỏng vấn còn lại hôm nay không hợp lệ.',
+    ),
+  }
+}
+
+function normalizeLiveScorecardDetail(payload: unknown): LivePracticeScorecardDetail {
+  const candidate = requireRecord(payload, 'Chi tiết tiêu chí chấm phiên trực tiếp không hợp lệ.')
+  const rawMaxScore = nullableNumber(candidate, 'maxScore', 'Điểm tối đa của tiêu chí không hợp lệ.')
+  return {
+    criterionId: requireGuid(candidate, 'criterionId', 'Chi tiết chấm thiếu criterionId hợp lệ.'),
+    criterionName: requireString(candidate, 'criterionName', 'Chi tiết chấm thiếu tên tiêu chí.'),
+    score: requireNumber(candidate, 'score', 'Chi tiết chấm thiếu điểm hợp lệ.'),
+    maxScore: rawMaxScore ?? 10,
+    comment: nullableString(candidate, 'comment', 'Nhận xét tiêu chí không hợp lệ.'),
+  }
+}
+
+function normalizeLiveCompleteResponse(payload: unknown): CompleteLivePracticeSessionResponse {
+  const candidate = requireRecord(
+    unwrapPayload(payload),
+    'API không trả về kết quả chấm phiên phỏng vấn trực tiếp hợp lệ.',
+  )
+  const rawDetails = field(candidate, 'details')
+  if (!Array.isArray(rawDetails)) {
+    return invalidApiResponse('Kết quả chấm phiên phỏng vấn thiếu danh sách tiêu chí rubric.')
+  }
+  const terminationRaw = requireNonEmptyString(
+    candidate,
+    'terminationReason',
+    'Kết quả chấm thiếu lý do kết thúc phiên.',
+  ).toLowerCase()
+  if (!LIVE_STORED_TERMINATION_REASONS.has(terminationRaw as LivePracticeStoredTerminationReason)) {
+    return invalidApiResponse('Lý do kết thúc phiên phỏng vấn không hợp lệ.')
+  }
+
+  return {
+    sessionId: requireGuid(candidate, 'sessionId', 'Kết quả chấm thiếu sessionId hợp lệ.'),
+    answerId: requireGuid(candidate, 'answerId', 'Kết quả chấm thiếu answerId hợp lệ.'),
+    score: requireNumber(candidate, 'score', 'Kết quả chấm thiếu tổng điểm hợp lệ.'),
+    confidenceScore: requireNumber(
+      candidate,
+      'confidenceScore',
+      'Kết quả chấm thiếu độ tin cậy hợp lệ.',
+    ),
+    feedback: requireString(candidate, 'feedback', 'Kết quả chấm thiếu nhận xét tổng thể.'),
+    isSuspicious: requireBoolean(candidate, 'isSuspicious', 'Cờ bất thường không hợp lệ.'),
+    suspiciousReason: nullableString(
+      candidate,
+      'suspiciousReason',
+      'Lý do đánh dấu bất thường không hợp lệ.',
+    ),
+    terminationReason: terminationRaw as LivePracticeStoredTerminationReason,
+    offTopicStrikes: requireInteger(
+      candidate,
+      'offTopicStrikes',
+      'Số lần cảnh báo lạc đề không hợp lệ.',
+    ),
+    durationSeconds: requireInteger(
+      candidate,
+      'durationSeconds',
+      'Thời lượng phiên phỏng vấn không hợp lệ.',
+    ),
+    details: rawDetails.map(normalizeLiveScorecardDetail),
+  }
+}
+
+function normalizeLiveAbortResponse(payload: unknown): AbortLivePracticeSessionResponse {
+  const candidate = requireRecord(
+    unwrapPayload(payload),
+    'API không trả về kết quả hủy phiên phỏng vấn hợp lệ.',
+  )
+  return {
+    sessionId: requireGuid(candidate, 'sessionId', 'Kết quả hủy phiên thiếu sessionId hợp lệ.'),
+    status: requireNonEmptyString(candidate, 'status', 'Kết quả hủy phiên thiếu trạng thái.'),
+    quotaRefunded: requireBoolean(
+      candidate,
+      'quotaRefunded',
+      'Kết quả hủy phiên thiếu trạng thái hoàn lượt.',
+    ),
+    remainingSessionsTodayForCourse: requireInteger(
+      candidate,
+      'remainingSessionsTodayForCourse',
+      'Kết quả hủy phiên thiếu số lượt còn lại.',
+    ),
+  }
+}
+
+async function createLiveSessionToken(
+  payload: CreateLivePracticeTokenRequest,
+): Promise<CreateLivePracticeTokenResponse> {
+  assertGuid(payload.courseId, 'courseId')
+  if (payload.difficulty && !DIFFICULTIES.has(payload.difficulty)) {
+    throw {
+      status: 400,
+      title: 'Dữ liệu đầu vào không hợp lệ',
+      detail: 'Mức độ câu hỏi phải là easy, medium hoặc hard.',
+    }
+  }
+  if (payload.persona && !LIVE_PERSONAS.has(payload.persona)) {
+    throw {
+      status: 400,
+      title: 'Dữ liệu đầu vào không hợp lệ',
+      detail: 'Vai diễn giám khảo không hợp lệ.',
+    }
+  }
+
+  try {
+    const response = await apiClient.post<unknown>('/practice/live-sessions/token', payload, {
+      timeout: LIVE_TOKEN_TIMEOUT_MS,
+    })
+    return normalizeLiveTokenResponse(response.data)
+  } catch (error) {
+    return rethrowApiError(error, 'Không thể cấp phiên phỏng vấn trực tiếp lúc này.')
+  }
+}
+
+async function completeLiveSession(
+  sessionId: string,
+  payload: CompleteLivePracticeSessionRequest,
+): Promise<CompleteLivePracticeSessionResponse> {
+  assertGuid(sessionId, 'sessionId')
+  if (!Array.isArray(payload.turns) || payload.turns.length > MAX_LIVE_TURNS) {
+    throw {
+      status: 422,
+      title: 'Dữ liệu hội thoại vượt giới hạn',
+      detail: `Số lượt hội thoại không được vượt quá ${MAX_LIVE_TURNS} lượt.`,
+    }
+  }
+  const totalChars = payload.turns.reduce((sum, turn) => sum + (turn.text?.length ?? 0), 0)
+  if (totalChars > MAX_LIVE_TRANSCRIPT_CHARS) {
+    throw {
+      status: 422,
+      title: 'Dữ liệu hội thoại vượt giới hạn',
+      detail: `Tổng độ dài bản ghi hội thoại không được vượt quá ${MAX_LIVE_TRANSCRIPT_CHARS.toLocaleString('vi-VN')} ký tự.`,
+    }
+  }
+  if (!Number.isInteger(payload.durationSeconds) || payload.durationSeconds < 0) {
+    throw {
+      status: 422,
+      title: 'Dữ liệu đầu vào không hợp lệ',
+      detail: 'Thời lượng phiên phỏng vấn không hợp lệ.',
+    }
+  }
+  if (
+    !Number.isInteger(payload.offTopicStrikes) ||
+    payload.offTopicStrikes < 0 ||
+    payload.offTopicStrikes > MAX_LIVE_OFF_TOPIC_STRIKES
+  ) {
+    throw {
+      status: 422,
+      title: 'Dữ liệu đầu vào không hợp lệ',
+      detail: `Số lần cảnh báo lạc đề phải nằm trong khoảng 0 đến ${MAX_LIVE_OFF_TOPIC_STRIKES}.`,
+    }
+  }
+  if (!LIVE_TERMINATION_REASONS.has(payload.terminationReason)) {
+    throw {
+      status: 422,
+      title: 'Dữ liệu đầu vào không hợp lệ',
+      detail: 'Lý do kết thúc phiên phỏng vấn không hợp lệ.',
+    }
+  }
+
+  try {
+    const response = await apiClient.post<unknown>(
+      `/practice/live-sessions/${encodeURIComponent(sessionId)}/complete`,
+      payload,
+      { timeout: LIVE_COMPLETE_TIMEOUT_MS },
+    )
+    return normalizeLiveCompleteResponse(response.data)
+  } catch (error) {
+    return rethrowApiError(error, 'Không thể hoàn tất và chấm điểm phiên phỏng vấn trực tiếp.')
+  }
+}
+
+async function abortLiveSession(
+  sessionId: string,
+  payload: AbortLivePracticeSessionRequest,
+): Promise<AbortLivePracticeSessionResponse> {
+  assertGuid(sessionId, 'sessionId')
+  try {
+    const response = await apiClient.post<unknown>(
+      `/practice/live-sessions/${encodeURIComponent(sessionId)}/abort`,
+      payload,
+      { timeout: LIVE_ABORT_TIMEOUT_MS },
+    )
+    return normalizeLiveAbortResponse(response.data)
+  } catch (error) {
+    return rethrowApiError(error, 'Không thể hủy phiên phỏng vấn trực tiếp.')
+  }
+}
+
+function sendLiveAbortKeepalive(
+  sessionId: string,
+  payload: AbortLivePracticeSessionRequest,
+): void {
+  if (!UUID_PATTERN.test(sessionId) || typeof fetch !== 'function') return
+
+  let accessToken: string | null = null
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      accessToken = sessionStorage.getItem('access_token')
+    } catch {
+      accessToken = null
+    }
+  }
+
+  const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
+  const url = `${baseUrl}/practice/live-sessions/${encodeURIComponent(sessionId)}/abort`
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`
+  }
+
+  void fetch(url, {
+    method: 'POST',
+    keepalive: true,
+    credentials: 'include',
+    headers,
+    body: JSON.stringify(payload),
+  }).catch(() => undefined)
 }
 
 async function getRuntimeConfig(courseId?: string): Promise<PracticeRuntimeConfigDto> {
@@ -723,6 +1107,10 @@ export const practiceService = {
   submitBatchAnswers: submitBatch,
   completeSession,
   getStudentHistory,
+  createLiveSessionToken,
+  completeLiveSession,
+  abortLiveSession,
+  sendLiveAbortKeepalive,
   startPracticeSession: startSession,
   getPracticeSession: getSession,
   submitPracticeAnswer: submitAnswer,

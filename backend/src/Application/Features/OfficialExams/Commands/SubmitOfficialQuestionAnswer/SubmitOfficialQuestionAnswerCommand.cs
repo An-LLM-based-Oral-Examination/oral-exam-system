@@ -22,4 +22,5 @@ public sealed record SubmitOfficialQuestionAnswerCommand(
     string? KioskSessionToken,
     Guid? QuestionItemId = null,
     string? WrittenAnswerText = null,
-    int? DraftVersion = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;
+    int? DraftVersion = null,
+    string? RecordingLeaseToken = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;

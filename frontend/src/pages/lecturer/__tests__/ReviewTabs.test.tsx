@@ -79,3 +79,18 @@ it('switches parts with a single prompt and image and edits the intended answer'
   fireEvent.click(screen.getByRole('button', { name: 'Chỉnh điểm ý 2' }))
   expect(onEditPart).toHaveBeenCalledWith('part-2')
 })
+
+it('limits an item appeal to the requested answer and keeps the shared prompt', () => {
+  const parts = [1, 2].map(n => ({
+    ...question('part-' + n, 1, 2), examQuestionId: 'same', questionItemOrderIndex: n,
+    questionContent: 'Đề chung', questionItemPrompt: 'Nội dung ' + n,
+    transcriptWhisper: 'Trả lời ' + n, criterionDetails: [], timelineMarkers: [],
+  }))
+  render(<ReviewAnswer onPartChange={vi.fn()} targetId="part-2" activeSub={parts[1]}
+    activeCandidate={{ ticketId: 't' } as AuditEvidenceItem} mainSubmissions={parts}
+    activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
+  expect(screen.getByText('Đề chung')).toBeInTheDocument()
+  expect(screen.getByText('Trả lời 2')).toBeInTheDocument()
+  expect(screen.queryByRole('tab')).toBeNull()
+  expect(screen.queryByText('Trả lời 1')).toBeNull()
+})

@@ -162,7 +162,8 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             ResolveKioskSessionToken(),
             request.QuestionItemId,
             request.WrittenAnswerText,
-            request.DraftVersion), cancellationToken);
+            request.DraftVersion,
+            request.RecordingLeaseToken), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }

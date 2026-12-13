@@ -19,10 +19,10 @@ describe('SearchField', () => {
     const input = screen.getByRole('searchbox', { name: 'Tìm người dùng' })
     expect(input).toHaveClass(
       'pl-9',
-      'border-[#4988C4]',
+      'border-[#6997C6]',
       'bg-white',
-      'h-11',
-      'min-h-11',
+      'h-10',
+      'min-h-10',
       'rounded-xl',
     )
   })

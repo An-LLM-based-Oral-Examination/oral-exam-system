@@ -429,6 +429,7 @@ export function AdminNotificationsPage() {
             options={TYPE_FILTER_OPTIONS}
             onChange={(value) => setParams({ type: value })}
             className="w-full sm:w-52"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -438,6 +439,7 @@ export function AdminNotificationsPage() {
             options={ROLE_FILTER_OPTIONS}
             onChange={(value) => setParams({ role: value })}
             className="w-full sm:w-48"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -447,6 +449,7 @@ export function AdminNotificationsPage() {
             options={[...NOTIFICATION_READ_FILTER_OPTIONS]}
             onChange={(value) => setParams({ read: value })}
             className="w-full sm:w-52"
+            wrapOptions
             buttonClassName={adminUi.filterButton}
           />
 
@@ -498,7 +501,10 @@ export function AdminNotificationsPage() {
             />
           </div>
         ) : (
-          <>
+          <div
+            key={`${typeFilter}-${roleFilter}-${readFilter}-${page}`}
+            className="eo-panel-swap"
+          >
             {/* Desktop Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className={adminUi.table}>
@@ -563,7 +569,7 @@ export function AdminNotificationsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className="space-y-3 p-4 md:hidden">
+            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
               {notifications.map((item) => (
                 <article
                   key={item.id}
@@ -619,7 +625,7 @@ export function AdminNotificationsPage() {
                 onPageChange={(nextPage) => setParams({ page: nextPage })}
               />
             ) : null}
-          </>
+          </div>
         )}
       </section>
 
@@ -671,7 +677,7 @@ export function AdminNotificationsPage() {
                   }))
                   setDispatchFieldErrors((prev) => ({ ...prev, targetScope: undefined, targetUserId: undefined }))
                 }}
-                className={cn(ds.field, adminUi.input, 'mt-1.5')}
+                className={cn(adminUi.select, 'mt-1.5')}
               >
                 {NOTIFICATION_SCOPE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -692,7 +698,7 @@ export function AdminNotificationsPage() {
                   setDispatchForm((prev) => ({ ...prev, type: event.target.value }))
                   setDispatchFieldErrors((prev) => ({ ...prev, type: undefined }))
                 }}
-                className={cn(ds.field, adminUi.input, 'mt-1.5')}
+                className={cn(adminUi.select, 'mt-1.5')}
               >
                 {NOTIFICATION_TYPE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -714,7 +720,7 @@ export function AdminNotificationsPage() {
                 onChange={(event) =>
                   setDispatchForm((prev) => ({ ...prev, targetRole: event.target.value }))
                 }
-                className={cn(ds.field, adminUi.input, 'mt-1.5')}
+                className={cn(adminUi.select, 'mt-1.5')}
               >
                 {ADMIN_ROLE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -727,7 +733,7 @@ export function AdminNotificationsPage() {
           ) : null}
 
           {dispatchForm.targetScope === 'USER' ? (
-            <div className="space-y-3 rounded-xl border border-[#94A3B8] bg-[#f7fafd] p-4">
+            <div className="space-y-3 rounded-xl border-[1.5px] border-[#7EAAD6] bg-[#EDF5FD] p-4">
               <div>
                 <label htmlFor="notif-recipient-search" className={adminUi.label}>
                   Tìm tài khoản người nhận (chỉ tài khoản đang hoạt động)
@@ -776,8 +782,7 @@ export function AdminNotificationsPage() {
                     }}
                     aria-invalid={Boolean(dispatchFieldErrors.targetUserId)}
                     className={cn(
-                      ds.field,
-                      adminUi.input,
+                      adminUi.select,
                       'mt-1.5',
                       dispatchFieldErrors.targetUserId && fieldInvalidClass,
                     )}
