@@ -110,8 +110,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      - name: Restore NuGet Dependencies
-        run: dotnet restore backend/OralExamination.sln
+      - name: Restore and audit NuGet dependencies
+        run: >-
+          dotnet restore backend/OralExamination.sln --force-evaluate
+          -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low
+          -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
       - name: Build Backend Solution (Zero Warnings, Zero Errors)
         run: dotnet build backend/OralExamination.sln --configuration Release --no-restore -warnaserror -nowarn:NU1900
@@ -151,14 +154,6 @@ jobs:
           name: backend-unit-test-evidence
           path: TestResults/unit/
           retention-days: 14
-
-      - name: Scan Vulnerable NuGet Packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet list backend/OralExamination.sln package --vulnerable --include-transitive --format json > nuget-vulnerabilities.json
-          cat nuget-vulnerabilities.json
-          jq -e '[.projects[]?.frameworks[]? | (.topLevelPackages[]?, .transitivePackages[]?)] | length == 0' nuget-vulnerabilities.json
 
   # =========================================================================
   # Job 1b: Backend Integration Quality Gate (PostgreSQL 16 — Consolidated)

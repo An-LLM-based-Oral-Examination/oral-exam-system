@@ -29,8 +29,7 @@ const TONE_STYLE: Record<
   danger: {
     eyebrow: 'Cần xác nhận',
     iconWrap: 'border border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]',
-    confirm:
-      'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(194,65,91,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#a4334b] hover:shadow-[0_12px_22px_rgba(164,51,75,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transform-none',
+    confirm: ds.dangerButton,
     icon: AlertTriangle,
   },
 }
@@ -39,9 +38,10 @@ export function ConfirmDialog({
   title,
   message,
   tone = 'warning',
-  variant = 'default',
+  headerClassName,
   eyebrow,
   icon: Icon,
+  confirmIcon: ConfirmIcon,
   confirmLabel,
   cancelLabel,
   onConfirm,
@@ -52,9 +52,12 @@ export function ConfirmDialog({
   title: string
   message?: string
   tone?: ConfirmTone
+  /** Both legacy variants use the shared confirmation layout. */
   variant?: 'default' | 'calm'
+  headerClassName?: string
   eyebrow?: string
   icon?: LucideIcon
+  confirmIcon?: LucideIcon
   confirmLabel: string
   cancelLabel?: string
   onConfirm: () => void
@@ -73,22 +76,6 @@ export function ConfirmDialog({
   )
   const style = TONE_STYLE[tone]
   const Glyph = Icon ?? style.icon
-  const isCalm = variant === 'calm'
-
-  const calmIconWrap =
-    tone === 'danger'
-      ? 'border border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
-      : tone === 'warning'
-        ? 'border border-[#f3ddb0] bg-[#fff8eb] text-[#855209]'
-        : 'border border-[#CBD8E6] bg-[#F4FBFD] text-[#1C4D8D]'
-
-  const calmCancelClass =
-    'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-4 text-sm font-semibold text-[#1E3A5F] transition-colors duration-150 hover:bg-[#F4FBFD] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
-
-  const calmConfirmClass =
-    tone === 'danger'
-      ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#a4334b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
-      : 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
 
   const pendingRef = useRef(pending)
   const pointerDownStartedInsideRef = useRef(false)
@@ -159,72 +146,46 @@ export function ConfirmDialog({
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
-        className={cn(
-          isCalm
-            ? 'flex w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#94A3B8] bg-white shadow-[0_16px_40px_rgba(15,40,84,0.16)]'
-            : cn(overlay.panelCompact, 'max-w-md'),
-          'focus:outline-none',
-        )}
+        className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#94A3B8] bg-white shadow-[0_16px_40px_rgba(15,40,84,0.16)] focus:outline-none"
       >
-        <div className="p-3.5">
-          <div className="flex items-start gap-3">
-            <span
-              className={cn(
-                'flex size-11 shrink-0 items-center justify-center',
-                isCalm ? cn('rounded-xl', calmIconWrap) : cn('rounded-2xl', style.iconWrap),
-              )}
-            >
+        <div className={cn('shrink-0 border-b border-[#B8D1EA] bg-gradient-to-r from-[#DBF2F8] to-[#F3FAFD] px-4 py-3', headerClassName)}>
+          <div className="flex items-center gap-3">
+            <span className={cn('flex size-10 shrink-0 items-center justify-center rounded-xl', style.iconWrap)}>
               <Glyph className="size-5" strokeWidth={1.9} aria-hidden="true" />
             </span>
-            <div className="min-w-0 flex-1 pt-0.5">
-              <p
-                className={cn(
-                  isCalm
-                    ? 'text-xs font-medium text-[#1E3A5F]'
-                    : 'text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase',
-                  'wrap-anywhere',
-                )}
-              >
+            <div className="min-w-0 flex-1">
+              <p className="wrap-anywhere text-[11px] font-bold uppercase tracking-[0.06em] text-[#28558A]">
                 {context ?? eyebrow ?? style.eyebrow}
               </p>
-              <h2
-                id="confirm-dialog-title"
-                className={
-                  isCalm
-                    ? 'mt-1 text-base font-semibold tracking-[-0.01em] [overflow-wrap:anywhere] break-words text-[#0F2854] sm:text-lg'
-                    : 'mt-1 text-base font-bold tracking-[-0.02em] [overflow-wrap:anywhere] break-words text-[#0F2854] sm:text-lg'
-                }
-              >
+              <h2 id="confirm-dialog-title" className="mt-0.5 wrap-anywhere text-base font-bold leading-snug tracking-[-0.01em] text-[#0F2854] sm:text-lg">
                 {title}
               </h2>
             </div>
             <OverlayCloseButton
               onClose={() => dismissRef.current()}
               busy={pending}
-              className={
-                isCalm ? 'rounded-xl border-[#7290B0] hover:bg-[#F4FBFD]' : 'rounded-full'
-              }
+              className="rounded-xl border-[#7290B0]"
             />
           </div>
         </div>
         {(message || children) && (
-          <div className="dialog-fields space-y-2.5 p-3.5">
+          <div className="dialog-fields min-h-0 space-y-2.5 overflow-y-auto p-4 font-medium">
             {message && (
-              <p className="text-sm leading-relaxed [overflow-wrap:anywhere] break-words text-[#1E3A5F]">
+              <p className="wrap-anywhere text-sm leading-relaxed text-[#1E3A5F]">
                 {message}
               </p>
             )}
             {children && <div>{children}</div>}
           </div>
         )}
-        <DialogFooter variant={variant}>
+        <DialogFooter variant="calm" className="bg-[#F5FAFE] px-4 py-3">
           {cancelLabel && onCancel && (
             <button
               type="button"
               data-space-ignore="true"
               onClick={onCancel}
               disabled={pending}
-              className={isCalm ? calmCancelClass : ds.outlineButton}
+              className={ds.outlineButton}
             >
               {cancelLabel}
             </button>
@@ -235,9 +196,10 @@ export function ConfirmDialog({
             data-space-ignore="true"
             onClick={onConfirm}
             disabled={pending}
-            className={isCalm ? calmConfirmClass : style.confirm}
+            className={style.confirm}
           >
-            {pending && <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />}
+            {pending ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              : ConfirmIcon && <ConfirmIcon className="size-4" aria-hidden="true" />}
             {confirmLabel}
           </button>
         </DialogFooter>

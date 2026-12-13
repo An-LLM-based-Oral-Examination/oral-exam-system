@@ -205,7 +205,7 @@ export function MicrophoneRecoveryBanner({
               data-space-ignore="true"
               onClick={() => void onRetry()}
               disabled={reconnecting}
-              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-700 bg-white px-3.5 text-xs font-bold text-[#92400e] transition hover:border-amber-800 hover:bg-[#fef3c7] disabled:cursor-wait disabled:opacity-60"
+              className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-700 bg-white px-3.5 text-xs font-bold text-[#92400e] transition enabled:hover:border-amber-800 enabled:hover:bg-[#fef3c7] disabled:cursor-wait disabled:opacity-60"
             >
               {reconnecting ? (
                 <LoaderCircle className="size-3.5 animate-spin" />
@@ -281,7 +281,7 @@ export function MicrophoneRecoveryBanner({
             data-space-ignore="true"
             onClick={() => void onRetry()}
             disabled={isRetrying}
-            className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-[0_6px_14px_rgba(28,77,141,0.2)] transition hover:bg-[#0F2854] disabled:cursor-wait disabled:opacity-60"
+            className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-[0_6px_14px_rgba(28,77,141,0.2)] transition enabled:hover:bg-[#0F2854] disabled:cursor-wait disabled:opacity-60"
           >
             {isRetrying ? (
               <LoaderCircle className="size-3.5 animate-spin" />

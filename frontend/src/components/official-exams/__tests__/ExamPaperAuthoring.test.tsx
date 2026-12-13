@@ -1528,10 +1528,9 @@ describe('Soạn bộ đề với các tab cố định', () => {
 
     // No duplicate "Phần 1: Phần 1:" in sidebar or slot header
     expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
-    expect(screen.getAllByText('Phần 1: Lý thuyết cốt lõi').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Phần 1: Lý thuyết cốt lõi')).toBeInTheDocument()
 
-    // Slot 1 pins Analyze -> shows chip and renders static locked Bloom pill (no dropdown button, no 2-line helper)
-    expect(screen.getByText('Bloom bắt buộc: Analyze')).toBeInTheDocument()
+    // Slot 1 pins Analyze in the field without a duplicate chip in the header.
     expect(screen.queryByRole('button', { name: 'Bloom câu hỏi' })).toBeNull()
     expect(screen.getByLabelText('Bloom câu hỏi: Analyze (cố định)')).toBeInTheDocument()
     expect(screen.queryByText(/Vị trí này được Khung đề khóa cố định bậc Bloom/)).toBeNull()

@@ -284,6 +284,7 @@ export interface ExamSetBankItemDto {
   approvedBy: string | null
   approvedAt: string | null
   questionCount: number
+  expectedQuestionCount?: number
   usedInCurrentSemester: boolean
   currentSemesterSessionTitle: string | null
   pastUsageCount: number

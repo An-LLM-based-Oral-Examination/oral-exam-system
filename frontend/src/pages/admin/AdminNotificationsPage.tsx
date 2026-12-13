@@ -1,5 +1,6 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Bell, MailCheck, RefreshCw, Search, Send, Trash2 } from 'lucide-react'
+import { Bell, MailCheck, Search, Send, Trash2 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
@@ -389,19 +390,7 @@ export function AdminNotificationsPage() {
         }
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => void loadNotifications()}
-              disabled={loading}
-              className={adminUi.btnSecondary}
-            >
-              <RefreshCw
-                className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.9}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void loadNotifications()} busy={loading} />
             <button type="button" onClick={handleOpenDispatch} className={adminUi.btnPrimary}>
               <Send className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Phát thông báo mới

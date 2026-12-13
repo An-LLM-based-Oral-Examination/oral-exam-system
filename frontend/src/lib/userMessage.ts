@@ -19,6 +19,9 @@ const TECHNICAL =
 export const SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE =
   'Không thể giảm sức chứa thấp hơn số vé hoặc số ghế cao nhất đã cấp.'
 
+export const NETWORK_ERROR_TOAST =
+  'Không thể kết nối với máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.'
+
 export function extractProblemErrorCode(error: unknown): string | null {
   if (typeof error === 'object' && error !== null) {
     if ('code' in error && typeof error.code === 'string' && error.code.trim()) {
@@ -62,14 +65,22 @@ function readDetail(error: unknown) {
   return ''
 }
 
-/** Câu người dùng đọc được. Lỗi SQL, mã Postgres và stack được thay bằng fallback. */
+export function isNetworkError(error: unknown): boolean {
+  return extractProblemErrorCode(error) === 'ERR_NETWORK' ||
+    /^(?:network\s*error|failed to fetch|load failed|networkerror when attempting to fetch resource)\.?$/i
+      .test(stripLeadingErrorPrefixes(readDetail(error)))
+}
+
+/** Câu người dùng đọc được. Lỗi mạng và chi tiết nội bộ được thay bằng fallback. */
 export function userMessage(error: unknown, fallback: string) {
+  if (isNetworkError(error)) return fallback
   const detail = stripLeadingErrorPrefixes(readDetail(error))
   if (!detail || TECHNICAL.test(detail)) return fallback
   return detail
 }
 
 export function clarifyToastText(message: string) {
+  if (isNetworkError(message)) return NETWORK_ERROR_TOAST
   const detail = stripLeadingErrorPrefixes(message)
   if (!detail || TECHNICAL.test(detail)) return 'Không thực hiện được thao tác. Vui lòng thử lại.'
   return detail

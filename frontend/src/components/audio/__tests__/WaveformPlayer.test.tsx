@@ -180,6 +180,42 @@ describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
     globalThis.fetch = originalFetch
   })
 
+  it('uses the compact waveform instead of native controls and supports playback and seeking', async () => {
+    const context = { clearRect: vi.fn(), fillRect: vi.fn(), stroke: vi.fn() }
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    vi.stubGlobal('AudioContext', class {
+      async decodeAudioData() {
+        return { duration: 60, getChannelData: () => new Float32Array(960) }
+      }
+      async close() {}
+    })
+    try {
+      const { container } = render(
+        <WaveformPlayer compact enableKeyboardShortcuts studentCode="SE180001" seatNumber={1}
+          audioUrl="https://example.com/review.webm" />,
+      )
+      const audio = container.querySelector('audio')!
+      expect(audio.controls).toBe(false)
+      const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+      const slider = await screen.findByRole('slider', { name: 'Tua trên sóng âm' })
+      expect(context.fillRect).toHaveBeenCalled()
+      expect(context.stroke).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Phát bản ghi âm' }))
+      expect(play).toHaveBeenCalled()
+      fireEvent.change(slider, { target: { value: '15' } })
+      expect(audio.currentTime).toBe(15)
+      fireEvent.keyDown(window, { key: 'ArrowRight' })
+      expect(audio.currentTime).toBe(20)
+      fireEvent.click(screen.getByLabelText('Tốc độ phát bản ghi âm'))
+      fireEvent.click(await screen.findByText('1.25×'))
+      expect(audio.playbackRate).toBe(1.25)
+    } finally {
+      canvas.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   const sampleMarkers = [
     {
       startSec: 5,

@@ -1,5 +1,6 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { CalendarDays, Layers, Pencil, Plus, RefreshCw, ShieldAlert } from 'lucide-react'
+import { CalendarDays, Layers, Pencil, Plus, ShieldAlert } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
@@ -241,19 +242,7 @@ export function AdminSemestersPage() {
         }
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => void loadSemesters()}
-              disabled={loading}
-              className={adminUi.btnSecondary}
-            >
-              <RefreshCw
-                className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.9}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void loadSemesters()} busy={loading} />
             <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
               <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Thêm học kỳ mới

@@ -5228,7 +5228,7 @@ function OfficialExamLivePage() {
               type="button"
               disabled={isRefreshingMedia || busy}
               onClick={() => void handleRefreshMediaUrls()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#7290B0] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#7290B0] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] disabled:opacity-50"
             >
               <RefreshCw
                 className={cn(
@@ -5309,7 +5309,7 @@ function OfficialExamLivePage() {
                       : undefined
                   }
                   onClick={() => void handleCheckIn()}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
                 >
                   <CheckCircle2 className="size-4" />
                   {!isInProgress
@@ -5334,7 +5334,7 @@ function OfficialExamLivePage() {
                         isDisciplinaryLocked
                       }
                       onClick={() => setConfirmSubmitOpen(true)}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#b33d52] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#932c3f] disabled:opacity-50 motion-reduce:transform-none"
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#b33d52] px-4 text-sm font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#932c3f] disabled:opacity-50 motion-reduce:transform-none"
                     >
                       <UploadCloud className="size-4" />
                       {busy ? 'Đang lưu...' : 'Nộp bài và niêm phong'}
@@ -5344,7 +5344,7 @@ function OfficialExamLivePage() {
                     type="button"
                     disabled={busy}
                     onClick={() => void refreshTicket()}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#7290B0] bg-[#F4FBFD] px-4 text-sm font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#4988C4]/16 disabled:opacity-50"
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#7290B0] bg-[#F4FBFD] px-4 text-sm font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#4988C4]/16 disabled:opacity-50"
                   >
                     <RefreshCw className="size-4" />
                     Tải lại trạng thái vé
@@ -5360,8 +5360,8 @@ function OfficialExamLivePage() {
                       className={cn(
                         'inline-flex h-10 items-center gap-2 rounded-xl border px-4 text-sm font-bold transition disabled:opacity-50',
                         micTested
-                          ? 'border-[#16836a] bg-[#effbf6] text-[#16785f]'
-                          : 'border-[#7290B0] bg-[#F4FBFD] text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#4988C4]/16',
+                          ? 'border-[#16836a] bg-[#effbf6] text-[#16785f] enabled:hover:bg-[#d9f3e7]'
+                          : 'border-[#7290B0] bg-[#F4FBFD] text-[#1C4D8D] enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#4988C4]/16',
                       )}
                     >
                       <Volume2 className="size-4" />
@@ -5388,7 +5388,7 @@ function OfficialExamLivePage() {
                         : undefined
                     }
                     onClick={() => void handleStartRecording()}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
+                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-50 motion-reduce:transform-none"
                   >
                     <Mic2 className="size-4" />
                     {hasAnyOralQuestion
@@ -5403,7 +5403,7 @@ function OfficialExamLivePage() {
                     busy || completingSection || completingSlot || isTurnBusy || isDisciplinaryLocked
                   }
                   onClick={() => setConfirmSubmitOpen(true)}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#b33d52] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#932c3f] disabled:opacity-50 motion-reduce:transform-none"
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#b33d52] px-4 text-sm font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#932c3f] disabled:opacity-50 motion-reduce:transform-none"
                 >
                   <UploadCloud className="size-4" />
                   {busy ? 'Đang lưu...' : 'Nộp bài và niêm phong'}
@@ -5590,7 +5590,7 @@ function OfficialExamLivePage() {
                                   type="button"
                                   disabled={busy || completingSection || completingSlot || isTurnBusy}
                                   onClick={() => void handleRetryFollowUpCheck(mainTurnKey)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-3 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-3 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
                                 >
                                   {retryingFollowUpKey === mainTurnKey ? (
                                     <LoaderCircle className="size-3.5 animate-spin" />
@@ -5668,8 +5668,8 @@ function OfficialExamLivePage() {
                                               className={cn(
                                                 'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-white transition disabled:opacity-50',
                                                 recordingTurnKey === fuKey
-                                                  ? 'bg-[#b33d52]'
-                                                  : 'bg-[#1C4D8D]',
+                                                  ? 'bg-[#b33d52] enabled:hover:bg-[#942e41]'
+                                                  : 'bg-[#1C4D8D] enabled:hover:bg-[#0F2854]',
                                               )}
                                             >
                                               <Mic2 className="size-3" />
@@ -5696,7 +5696,7 @@ function OfficialExamLivePage() {
                                                 followUp.followUpIndex,
                                               )
                                             }
-                                            className="inline-flex items-center gap-1 rounded-lg border border-[#d97706] bg-[#fffbeb] px-2.5 py-1 text-xs font-bold text-[#92400e] transition hover:bg-[#fef3c7] disabled:opacity-50"
+                                            className="inline-flex items-center gap-1 rounded-lg border border-[#d97706] bg-[#fffbeb] px-2.5 py-1 text-xs font-bold text-[#92400e] transition enabled:hover:bg-[#fef3c7] disabled:opacity-50"
                                           >
                                             <RefreshCw className="size-3" />
                                             Thử bóc băng lại
@@ -5726,7 +5726,7 @@ function OfficialExamLivePage() {
                                                     null,
                                                 )
                                               }
-                                              className="inline-flex items-center gap-1 rounded-lg bg-[#16836a] px-2.5 py-1 text-xs font-bold text-white transition hover:bg-[#106c55] disabled:opacity-50"
+                                              className="inline-flex items-center gap-1 rounded-lg bg-[#16836a] px-2.5 py-1 text-xs font-bold text-white transition enabled:hover:bg-[#106c55] disabled:opacity-50"
                                             >
                                               <Send className="size-3" /> Lưu câu phụ #
                                               {followUp.followUpIndex}
@@ -5742,7 +5742,7 @@ function OfficialExamLivePage() {
                                               isTurnBusy
                                             }
                                             onClick={() => void handleRetryFollowUpCheck(fuKey)}
-                                            className="inline-flex items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                                            className="inline-flex items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
                                           >
                                             <RefreshCw className="size-3" />
                                             Kiểm tra lại câu hỏi phụ
@@ -6030,8 +6030,8 @@ function OfficialExamLivePage() {
                                           className={cn(
                                             'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition disabled:opacity-50',
                                             recordingTurnKey === mainTurnKey
-                                              ? 'bg-[#b33d52] text-white'
-                                              : 'bg-[#1C4D8D] text-white',
+                                              ? 'bg-[#b33d52] text-white enabled:hover:bg-[#942e41]'
+                                              : 'bg-[#1C4D8D] text-white enabled:hover:bg-[#0F2854]',
                                           )}
                                         >
                                           <Mic2 className="size-3.5" />
@@ -6055,7 +6055,7 @@ function OfficialExamLivePage() {
                                             0,
                                           )
                                         }
-                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#d97706] bg-[#fffbeb] px-3 py-1.5 text-xs font-bold text-[#92400e] transition hover:bg-[#fef3c7] disabled:opacity-50"
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#d97706] bg-[#fffbeb] px-3 py-1.5 text-xs font-bold text-[#92400e] transition enabled:hover:bg-[#fef3c7] disabled:opacity-50"
                                       >
                                         <RefreshCw className="size-3.5" />
                                         Thử bóc băng lại
@@ -6082,7 +6082,7 @@ function OfficialExamLivePage() {
                                               null,
                                             )
                                           }
-                                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#106c55] disabled:opacity-50"
+                                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition enabled:hover:bg-[#106c55] disabled:opacity-50"
                                         >
                                           {submittingTurnKey === mainTurnKey ? (
                                             <LoaderCircle className="size-3.5 animate-spin" />
@@ -6101,7 +6101,7 @@ function OfficialExamLivePage() {
                                           busy || completingSection || completingSlot || isTurnBusy
                                         }
                                         onClick={() => void handleRetryFollowUpCheck(mainTurnKey)}
-                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1C4D8D] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
                                       >
                                         {retryingFollowUpKey === mainTurnKey ? (
                                           <LoaderCircle className="size-3.5 animate-spin" />
@@ -6466,7 +6466,7 @@ function OfficialExamLivePage() {
             type="button"
             disabled={busy}
             onClick={() => void refreshSubmission()}
-            className="rounded-xl border border-[#7290B0] bg-[#F4FBFD] px-3.5 py-2 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#4988C4]/16"
+            className="rounded-xl border border-[#7290B0] bg-[#F4FBFD] px-3.5 py-2 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#4988C4]/16"
           >
             Cập nhật trạng thái
           </button>

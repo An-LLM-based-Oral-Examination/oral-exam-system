@@ -354,7 +354,7 @@ export function StimulusMultiOralCard({
                     }
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white transition disabled:opacity-50',
-                      st.isRecording ? 'bg-[#b33d52]' : 'bg-[#1C4D8D]',
+                      st.isRecording ? 'bg-[#b33d52] enabled:hover:bg-[#922D41]' : 'bg-[#1C4D8D] enabled:hover:bg-[#0F2854]',
                     )}
                   >
                     <Mic2 className="size-3.5" aria-hidden="true" />
@@ -379,7 +379,7 @@ export function StimulusMultiOralCard({
                         item?.orderIndex ?? null,
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#d97706] bg-[#fffbeb] px-3 py-1.5 text-xs font-bold text-[#92400e] transition hover:bg-[#fef3c7] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#d97706] bg-[#fffbeb] px-3 py-1.5 text-xs font-bold text-[#92400e] transition enabled:hover:bg-[#fef3c7] disabled:opacity-50"
                   >
                     <RefreshCw className="size-3.5" aria-hidden="true" />
                     Thử bóc băng lại
@@ -402,7 +402,7 @@ export function StimulusMultiOralCard({
                         item?.orderIndex ?? null,
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#106c55] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition enabled:hover:bg-[#106c55] disabled:opacity-50"
                   >
                     {st.isSubmitting ? (
                       <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -606,7 +606,7 @@ export function StimulusMultiOralCard({
                       completingScope
                     }
                     onClick={() => void handlePlayAudio()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition enabled:hover:bg-[#0F2854] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isConsumingAudioPlay ? (
                       <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -632,7 +632,7 @@ export function StimulusMultiOralCard({
                         type="button"
                         disabled={isRefreshingMedia || busy}
                         onClick={() => void onRefreshMediaUrls()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#7290B0] bg-[#F4FBFD] px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#7290B0] bg-[#F4FBFD] px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] disabled:opacity-50"
                       >
                         <RefreshCw
                           className={cn(

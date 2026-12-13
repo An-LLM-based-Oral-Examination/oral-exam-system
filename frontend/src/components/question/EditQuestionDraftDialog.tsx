@@ -1017,10 +1017,7 @@ function EditQuestionDraftForm({
                       type="button"
                       disabled={isSaving || isUploadingImage}
                       onClick={handleRemoveImage}
-                      className={cn(
-                        ds.outlineButton,
-                        'border-rose-500 text-red-700 hover:border-rose-600 hover:bg-red-50',
-                      )}
+                      className={ds.dangerOutlineButton}
                     >
                       <X className="size-4" />
                       Xóa ảnh
@@ -1253,7 +1250,7 @@ function EditQuestionDraftForm({
                 type="button"
                 onClick={addCriterion}
                 disabled={isSaving}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#F4FBFD] px-3 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB]"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#F4FBFD] px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB]"
               >
                 <Plus className="size-3.5" />
                 Thêm tiêu chí

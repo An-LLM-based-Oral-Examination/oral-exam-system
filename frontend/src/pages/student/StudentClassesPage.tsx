@@ -11,7 +11,7 @@ export function StudentClassesPage() {
           className="z-[25] overflow-visible"
           icon={UsersRound}
           eyebrow="Lớp học phần"
-          title="Quản lý lớp học"
+          title="Lớp học của tôi"
           description="Tìm lớp theo học kỳ, tham gia bằng mật khẩu hoặc mở chi tiết lớp để xem lịch kiểm tra."
           extras={
             <div className="flex w-full flex-wrap items-center gap-2">

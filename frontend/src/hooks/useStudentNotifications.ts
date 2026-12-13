@@ -35,7 +35,7 @@ export function useStudentNotifications(isOpen: boolean, enabled = true, userId?
     }
 
     try {
-      const result = await notificationService.list(targetPage, PAGE_SIZE, controller.signal)
+      const result = await notificationService.list(targetPage, PAGE_SIZE, controller.signal, silent)
       if (currentRequest !== requestId.current || controller.signal.aborted) return
 
       setItems((current) => {

@@ -363,6 +363,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
           studentCode: 'SE180001',
           fullName: student.fullName,
           seatNumber: 1,
+          submissionId: ticketId,
           status: 'AI_GRADED',
           audioR2Url: null,
           audioHashSha256: 'a'.repeat(64),
@@ -391,15 +392,18 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
 
     await page.goto(`/lecturer/audit?shiftId=${shiftId}`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByText('SE180001').first()).toBeVisible()
-    await expect(page.getByText(/Độ tin cậy AI dưới 70%/)).toBeVisible()
+    await expect(page.getByText('Độ tin cậy thấp', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Xem bài' }).click()
+    await page.getByRole('button', { name: 'Chỉnh điểm câu này' }).click()
     await expect(page.getByRole('button', { name: /Công bố điểm/ })).toHaveCount(0)
 
-    await page.getByLabel(/Điểm chính thức/).fill('8')
+    await page.getByLabel('Điểm sau hậu kiểm').fill('8')
     await page
-      .getByPlaceholder(/Đối chiếu bản ghi âm, nội dung trả lời và từng tiêu chí chấm điểm/)
+      .getByLabel('Lý do điều chỉnh')
       .fill('Đã đối chiếu audio: thí sinh giải thích đầy đủ DIP và ví dụ DI.')
-    await page.getByRole('button', { name: 'Lưu điểm hậu kiểm' }).click()
+    await page.getByRole('button', { name: 'Lưu điểm', exact: true }).click()
 
+    await expect(page.getByRole('dialog', { name: 'Điều chỉnh điểm' })).toHaveCount(0)
     const overrideRequests = apiMocks.getRequests(
       `/api/v1/official-exams/tickets/${ticketId}/override-score`,
     )

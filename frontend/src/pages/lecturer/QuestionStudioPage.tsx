@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { DialogScope } from '@/design/DialogContext'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
@@ -57,6 +58,7 @@ import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 
 type WorkspaceTab = 'review' | 'mine' | 'bank'
 
@@ -66,6 +68,8 @@ function isSelfSubmitted(
 ) {
   return Boolean(userId && submittedBy && submittedBy.toLowerCase() === userId.toLowerCase())
 }
+
+const LECTURER_QUESTION_PAGE_SIZE = 10
 
 const MY_STATUS_TABS: Array<{
   value: QuestionApprovalStatus | ''
@@ -126,7 +130,7 @@ function getBloomLabel(level?: string | null): string {
 }
 
 const BLOOM_OPTIONS = [
-  { value: '', label: 'Tất cả bậc Bloom' },
+  { value: '', label: 'Tất cả Bloom' },
   { value: 'Remember', label: 'Nhớ' },
   { value: 'Understand', label: 'Hiểu' },
   { value: 'Apply', label: 'Vận dụng' },
@@ -284,7 +288,7 @@ export function QuestionStudioPage() {
   const [isBankSearchOpen, setIsBankSearchOpen] = useState(false)
   const [approvedByMe, setApprovedByMe] = useState(false)
   const [isSentHistoryOpen, setIsSentHistoryOpen] = useState(false)
-  const appliedSearch = searchInput.query
+  const appliedSearch = workspace === 'mine' ? '' : searchInput.query
   const [filters, setFilters] = useState<QuestionFilters>({
     pageNumber: 1,
     pageSize: 12,
@@ -376,6 +380,7 @@ export function QuestionStudioPage() {
         const query: QuestionFilters = {
           ...filters,
           pageNumber,
+          pageSize: isDepartmentWorkspace ? filters.pageSize : LECTURER_QUESTION_PAGE_SIZE,
           search: appliedSearch.trim() || undefined,
           usageScope: effectiveScope,
         }
@@ -414,18 +419,21 @@ export function QuestionStudioPage() {
             : await questionService.getQuestions(query)
         if (controller.signal.aborted) return
 
-        const pageSize = filters.pageSize ?? 12
+        const pageSize = query.pageSize ?? 12
         const items = assignedItems
           ? assignedItems.slice((pageNumber - 1) * pageSize, pageNumber * pageSize)
           : (result?.items ?? [])
 
+        const pageCount = assignedItems
+          ? Math.max(1, Math.ceil(assignedItems.length / pageSize))
+          : Math.max(result?.totalPages ?? 1, 1)
+        if (!isDepartmentWorkspace && pageNumber > pageCount) {
+          setPageNumber(pageCount)
+          return
+        }
         setQuestions(items)
         setTotalCount(assignedItems ? assignedItems.length : (result?.totalCount ?? 0))
-        setTotalPages(
-          assignedItems
-            ? Math.max(1, Math.ceil(assignedItems.length / pageSize))
-            : Math.max(result?.totalPages ?? 1, 1),
-        )
+        setTotalPages(pageCount)
         if (workspace === 'review') {
           setReviewQueueCount(result?.totalCount ?? items.length)
         }
@@ -470,6 +478,7 @@ export function QuestionStudioPage() {
     approvedByMe,
     canReviewQuestions,
     appliedSearch,
+    isDepartmentWorkspace,
     bankCourses,
     filters,
     needsCoursesForBank,
@@ -846,11 +855,7 @@ export function QuestionStudioPage() {
         'Gửi Trưởng Bộ môn thẩm định từ chi tiết câu hỏi.',
         user?.id,
       )
-      const updatedDetail: QuestionDetail = {
-        ...selectedQuestion,
-        approvalStatus: result.approvalStatus,
-      }
-      setSelectedQuestion(updatedDetail)
+      setSelectedQuestion({ ...selectedQuestion, approvalStatus: result.approvalStatus })
       setQuestions((current) =>
         current.map((item) =>
           item.id === selectedQuestion.id
@@ -1031,7 +1036,9 @@ export function QuestionStudioPage() {
   const showDraftSelectionActions = workspace === 'mine' && statusTab === 'DRAFT'
   const showReviewActions = workspace === 'review' && canReviewQuestions
   const showRowCheckbox = showDraftSelectionActions || showReviewActions
-  const showActionToolbar = showDraftSelectionActions || showReviewActions
+  const showActionToolbar = showReviewActions || (
+    showDraftSelectionActions && (isDepartmentWorkspace || (!isLoading && questions.length > 0))
+  )
 
   return (
     <DialogScope name={workspace === 'mine' ? 'Câu hỏi của tôi' : 'Ngân hàng câu hỏi'}>
@@ -1211,7 +1218,7 @@ export function QuestionStudioPage() {
                   { value: 'practice', label: 'Câu luyện tập' },
                   { value: 'exam', label: 'Câu chính thức' },
                 ]}
-                className={cn(ds.filterFlow, 'w-full min-w-0 sm:w-44')}
+                className={ds.filterFlow}
                 menuMinWidth={ds.filterMenuMinWidth}
               />
               <FilterDropMenu
@@ -1229,11 +1236,11 @@ export function QuestionStudioPage() {
                 value={filters.bloomLevel ?? ''}
                 onChange={(value) => updateFilter('bloomLevel', value)}
                 options={BLOOM_OPTIONS}
-                className={cn(ds.filterBloom, 'w-full min-w-0 sm:w-44')}
+                className={ds.filterBloom}
                 menuMinWidth={ds.filterMenuMinWidth}
                 wrapOptions
               />
-              {workspace === 'bank' && !isBankSearchOpen ? (
+              {workspace !== 'mine' && (workspace === 'bank' && !isBankSearchOpen ? (
                 <button
                   type="button"
                   aria-label="Mở tìm kiếm câu hỏi"
@@ -1249,11 +1256,13 @@ export function QuestionStudioPage() {
                 <SearchField
                   type="search"
                   aria-label="Tìm kiếm câu hỏi"
+                  hideNativeClear={workspace === 'bank'}
                   autoFocus={workspace === 'bank'}
                   value={searchInput.draft}
                   onChange={(event) => searchInput.change(event.target.value)}
                   onKeyDown={(event) => {
                     if (workspace === 'bank' && event.key === 'Escape') {
+                      event.preventDefault()
                       searchInput.change('')
                       setIsBankSearchOpen(false)
                     } else searchInput.onKeyDown(event)
@@ -1269,23 +1278,14 @@ export function QuestionStudioPage() {
                       searchInput.change('')
                       setIsBankSearchOpen(false)
                     }}
-                    className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-[#1E3A5F] hover:text-[#1C4D8D]"
+                    className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-[#1E3A5F] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
                   >
                     <X className="size-4" aria-hidden="true" />
                   </button>
                 )}
               </div>
-              )}
-              {workspace !== 'bank' && <button
-                type="button"
-                aria-label={isLoading ? 'Đang làm mới' : 'Làm mới'}
-                title="Làm mới"
-                onClick={() => setReloadKey((key) => key + 1)}
-                disabled={isLoading}
-                className={cn(ds.outlineButton, 'size-10 shrink-0 justify-center p-0')}
-              >
-                <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} aria-hidden="true" />
-              </button>}
+              ))}
+              {workspace !== 'bank' && <RefreshButton onClick={() => setReloadKey((key) => key + 1)} busy={isLoading} />}
             </div>
           </div>
         </div>
@@ -1293,12 +1293,20 @@ export function QuestionStudioPage() {
         {/* Tab trạng thái (folder style) và thao tác chọn câu hỏi */}
         <div className="bg-white">
           {workspace === 'mine' && (
-            <div className="px-4 pt-3 sm:px-6">
+            <div className={isDepartmentWorkspace ? 'px-4 pt-3 sm:px-6' : ds.listFilters}>
               <div className="flex flex-wrap items-end justify-between gap-x-3 border-b-2 border-[#1C4D8D]">
-              <StatusTabs className="border-b-0" label="Lọc theo trạng thái thẩm định" value={statusTab} options={MY_STATUS_TABS.map(tab => ({ ...tab, count: statusCounts[tab.value || 'ALL'] }))} onChange={switchStatusTab} />
-              {!canReviewQuestions && <button type="button" className={cn(ds.outlineButton, 'mb-2 shrink-0')} onClick={() => setIsSentHistoryOpen(true)}>
-                <History className="size-4" aria-hidden="true" /> Yêu cầu đã gửi
-              </button>}
+                <StatusTabs
+                  className="border-b-0"
+                  label="Lọc theo trạng thái thẩm định"
+                  value={statusTab}
+                  options={MY_STATUS_TABS.map((tab) => ({ ...tab, count: statusCounts[tab.value || 'ALL'] }))}
+                  onChange={switchStatusTab}
+                />
+                {!canReviewQuestions && (
+                  <button type="button" className={cn(ds.outlineButton, 'mb-2 shrink-0')} onClick={() => setIsSentHistoryOpen(true)}>
+                    <History className="size-4" aria-hidden="true" /> Yêu cầu đã gửi
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1306,8 +1314,8 @@ export function QuestionStudioPage() {
           {showActionToolbar && (
             <div
               className={cn(
-                'flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 sm:px-6',
-                workspace === 'mine' ? undefined : 'border-t-0',
+                'flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] py-[8px]',
+                isDepartmentWorkspace ? 'px-4 sm:px-6' : 'px-5',
               )}
             >
               {showDraftSelectionActions && (
@@ -1316,7 +1324,7 @@ export function QuestionStudioPage() {
                     type="button"
                     onClick={toggleAllDrafts}
                     disabled={draftQuestions.length === 0}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
                   >
                     {allSelectableDraftsChecked ? (
                       <X className="size-3.5" aria-hidden="true" />
@@ -1328,14 +1336,14 @@ export function QuestionStudioPage() {
                   {selectedQuestions.length > 0 && (
                     <button
                       type="button"
-                      className={cn(ds.primaryButton, 'min-h-9 whitespace-nowrap')}
+                      className={cn(ds.primaryButton, ds.listRowAction, 'gap-1.5 whitespace-nowrap')}
                       onClick={() => {
                         setSubmissionNotes('')
                         setSubmissionOpen(true)
                       }}
                     >
                       <Send className="size-3.5" aria-hidden="true" />
-                      Gửi Trưởng Bộ môn duyệt
+                      Gửi duyệt
                     </button>
                   )}
                 </div>
@@ -1346,7 +1354,7 @@ export function QuestionStudioPage() {
                     type="button"
                     onClick={toggleAllReviewQuestions}
                     disabled={approvablePendingQuestions.length === 0}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
                   >
                     <Check className="size-3.5" aria-hidden="true" />
                     {allApprovableChecked ? 'Bỏ chọn' : 'Chọn tất cả'}
@@ -1355,7 +1363,7 @@ export function QuestionStudioPage() {
                     type="button"
                     onClick={() => void handleBatchApprovePending()}
                     disabled={isReviewing || approvablePendingQuestions.length === 0}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#197158] px-3 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#135a46] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#197158] px-3 text-xs font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#135a46] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
                   >
                     {isReviewing ? (
                       <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -1378,34 +1386,16 @@ export function QuestionStudioPage() {
         </div>
 
         {isLoading ? (
-          <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
-            <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-            <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">
-              Đang tải ngân hàng câu hỏi...
-            </p>
-          </div>
-        ) : loadError ? (
-          <div className="p-4 sm:p-5">
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#efc8cc] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a93d48]"
-            >
-              <span className="flex items-center gap-2">
-                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-                {loadError}
-              </span>
-              <button
-                type="button"
-                onClick={() => setReloadKey((key) => key + 1)}
-                className={ds.outlineButton}
-              >
-                <RefreshCw className="size-4" aria-hidden="true" />
-                Thử lại
-              </button>
+          isDepartmentWorkspace ? (
+            <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
+              <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" aria-hidden="true" />
+              <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">Đang tải ngân hàng câu hỏi...</p>
             </div>
-          </div>
+          ) : <SectionListLoading label="Đang tải ngân hàng câu hỏi..." />
+        ) : loadError ? (
+          <SectionListError />
         ) : questions.length === 0 ? (
-          <div className="px-4 py-5 sm:px-5">
+          <div className={ds.listState}>
             <EmptyState
               icon={CircleDashed}
               title="Chưa có câu hỏi phù hợp"
@@ -1414,8 +1404,8 @@ export function QuestionStudioPage() {
                   ? 'Hiện chưa có câu hỏi chờ phê duyệt phù hợp với bộ lọc.'
                   : workspace === 'mine'
                     ? canCreateInSelectedScope
-                      ? 'Thay đổi bộ lọc hoặc tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
-                      : 'Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
+                      ? 'Tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
+                      : 'Câu hỏi thi thật do gảng vgichyiên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
                     : 'Chưa có câu hỏi đã duyệt cho môn được phân công với bộ lọc hiện tại.'
               }
               action={
@@ -1429,7 +1419,10 @@ export function QuestionStudioPage() {
             />
           </div>
         ) : (
-          <DividedList as="div">
+          <DividedList
+            as="div"
+            className={isDepartmentWorkspace ? undefined : ds.dividedList}
+          >
             {questions.map((question) => {
               const selfSubmitted = isSelfSubmitted(question.submittedBy, user?.id)
               const isSelected = showReviewActions
@@ -1462,14 +1455,15 @@ export function QuestionStudioPage() {
                     }
                   }}
                   className={cn(
-                    'relative grid cursor-pointer gap-6 px-4 py-4 transition sm:px-5',
+                    'relative grid cursor-pointer transition',
+                    isDepartmentWorkspace ? 'gap-6 px-4 py-4 sm:px-5' : cn(ds.dividedListRow, 'gap-3 lg:gap-6'),
                     showRowCheckbox
                       ? 'lg:grid-cols-[auto_minmax(0,1fr)_100px_100px_auto] lg:items-center'
                       : 'lg:grid-cols-[minmax(0,1fr)_100px_100px_auto] lg:items-center',
                     isViewing
-                      ? 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55'
+                      ? ds.listRowViewing
                       : isSelected
-                        ? 'bg-[#4988C4]/16'
+                        ? ds.listRowSelected
                         : 'hover:bg-[#F4FBFD]',
                   )}
                 >
@@ -1560,13 +1554,11 @@ export function QuestionStudioPage() {
                       void openDetail(question.id)
                     }}
                     className={cn(
-                      'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                      isViewing
-                        ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                        : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
+                      isViewing ? ds.primaryButton : ds.outlineButton,
+                      ds.listRowAction,
                     )}
                   >
-                    <Eye className="size-3.5" aria-hidden="true" />
+                    <Eye className="size-4 shrink-0" aria-hidden="true" />
                     {isViewing ? 'Đang xem' : 'Xem chi tiết'}
                   </button>
                 </article>
@@ -1577,6 +1569,7 @@ export function QuestionStudioPage() {
 
         {!isLoading && questions.length > 0 && (
           <ListPagination
+              compact={!isDepartmentWorkspace}
               label="Phân trang câu hỏi luyện tập"
               page={pageNumber}
               pageCount={totalPages}
@@ -1695,25 +1688,20 @@ export function QuestionStudioPage() {
               (canReviewQuestions &&
                 (selectedQuestion.approvalStatus === 'SUBMITTED_FOR_REVIEW' ||
                   selectedQuestion.approvalStatus === 'APPROVED'))) && (
-              <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 {(selectedQuestion.approvalStatus === 'DRAFT' ||
                   selectedQuestion.approvalStatus === 'NEEDS_REVISION') &&
                   (isSelfSubmitted(selectedQuestion.submittedBy, user?.id) ||
                     canReviewQuestions) && (
-                    <div
-                      className={cn(
-                        'grid gap-2',
-                        selectedQuestion.approvalStatus === 'DRAFT' ? 'grid-cols-2' : 'grid-cols-1',
-                      )}
-                    >
+                    <>
                       <button
                         type="button"
                         disabled={isSubmitting || isMutatingQuestion}
                         onClick={() => setIsEditOpen(true)}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none"
+                        className={cn(ds.outlineButton, 'whitespace-nowrap px-2.5 sm:px-4')}
                       >
                         <PencilLine className="size-3.5 shrink-0" />
-                        Chỉnh sửa câu hỏi
+                        Chỉnh sửa
                       </button>
 
                       {selectedQuestion.approvalStatus === 'DRAFT' && (
@@ -1721,13 +1709,13 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isSubmitting || isMutatingQuestion}
                           onClick={() => setIsDeleteConfirmOpen(true)}
-                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff2f3] px-3 text-xs font-bold text-[#a93d48] transition duration-200 hover:-translate-y-0.5 hover:bg-[#fde4e7] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none"
+                          className={cn(ds.dangerOutlineButton, 'whitespace-nowrap px-2.5 sm:px-4')}
                         >
                           <Trash2 className="size-3.5 shrink-0" />
-                          Thu hồi bản nháp
+                          Thu hồi
                         </button>
                       )}
-                    </div>
+                    </>
                   )}
 
                 {(selectedQuestion.approvalStatus === 'DRAFT' ||
@@ -1737,14 +1725,14 @@ export function QuestionStudioPage() {
                       type="button"
                       disabled={isSubmitting || isMutatingQuestion}
                       onClick={() => void handleSubmitSingleFromDrawer()}
-                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none"
+                      className={cn(ds.primaryButton, 'whitespace-nowrap px-2.5 sm:px-4')}
                     >
                       {isSubmitting ? (
-                        <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                        <LoaderCircle className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
                       ) : (
-                        <Send className="size-3.5" />
+                        <Send className="size-3.5 shrink-0" />
                       )}
-                      Gửi Trưởng BM duyệt
+                      Gửi duyệt
                     </button>
                   )}
 
@@ -1754,10 +1742,10 @@ export function QuestionStudioPage() {
                     disabled={isMutatingQuestion}
                     onClick={() => void handleToggleQuestionActive()}
                     className={cn(
-                      'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border px-4 text-sm font-bold transition duration-200 hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none',
+                      'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border px-4 text-sm font-bold transition duration-200 enabled:hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none',
                       selectedQuestion.isActive
-                        ? 'border-rose-500 bg-[#fff2f3] text-[#a93d48] hover:bg-[#fde4e7]'
-                        : 'border-emerald-600 bg-[#e8f8f1] text-[#14765e] hover:bg-[#d8f3e7]',
+                        ? 'border-rose-500 bg-[#fff2f3] text-[#a93d48] enabled:hover:bg-[#fde4e7]'
+                        : 'border-emerald-600 bg-[#e8f8f1] text-[#14765e] enabled:hover:bg-[#d8f3e7]',
                     )}
                   >
                     {isMutatingQuestion ? (
@@ -1785,7 +1773,7 @@ export function QuestionStudioPage() {
                             isSelfSubmitted(selectedQuestion.submittedBy, user?.id)
                           }
                           onClick={() => void handleReviewDecision('APPROVED')}
-                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#197158] px-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#135a46] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#197158] px-2 text-xs font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#135a46] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
                         >
                           <CheckCircle2 className="size-3.5 shrink-0" />
                           Phê duyệt
@@ -1794,7 +1782,7 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isReviewing}
                           onClick={() => void handleReviewDecision('NEEDS_REVISION')}
-                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#96550d] px-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#7c440a] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#96550d] px-2 text-xs font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#7c440a] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
                         >
                           <RefreshCw className="size-3.5 shrink-0" />
                           Yêu cầu sửa
@@ -1803,7 +1791,7 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isReviewing}
                           onClick={() => void handleReviewDecision('REJECTED')}
-                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#b33d52] px-2 text-xs font-bold text-white transition duration-200 hover:-translate-y-0.5 hover:bg-[#932c3f] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                          className="inline-flex h-10 items-center justify-center gap-1 rounded-xl bg-[#b33d52] px-2 text-xs font-bold text-white transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#932c3f] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
                         >
                           <X className="size-3.5 shrink-0" />
                           Từ chối
@@ -1841,7 +1829,7 @@ export function QuestionStudioPage() {
                 </section>
               )}
 
-              <QuestionDetailContent question={selectedQuestion} />
+              <QuestionDetailContent question={selectedQuestion} imageInPopup sampleAnswerBeforeRubric />
 
               {canReviewQuestions &&
                 selectedQuestion.approvalStatus === 'SUBMITTED_FOR_REVIEW' && (

@@ -186,11 +186,7 @@ export function SamplePaperCreateDialog({
     [excludedQuestionIds, initialQuestionIds],
   )
 
-  const [setCode, setSetCode] = useState(
-    () =>
-      initialPaper?.setCode ??
-      `MAU-${courseCode}${initialBlueprint?.version ? `-V${initialBlueprint.version}` : ''}`,
-  )
+  const [editedCode, setSetCode] = useState<string | null>(initialPaper?.setCode ?? null)
   const [difficulty, setDifficulty] = useState('')
   const [cloId, setCloId] = useState('')
   const [questionTypeFilter, setQuestionTypeFilter] = useState('')
@@ -268,6 +264,7 @@ export function SamplePaperCreateDialog({
       : blueprintState?.key === bpRequestKey
         ? (blueprintState.blueprint ?? null)
         : null
+  const setCode = editedCode ?? `MAU-${courseCode}${resolvedBlueprint?.version ? `-V${resolvedBlueprint.version}` : ''}`
   const blueprintLoading =
     !(initialBlueprint && initialBlueprint.id === structureId) &&
     blueprintState?.key !== bpRequestKey
@@ -1268,10 +1265,7 @@ export function SamplePaperViewerDialog({
             {canDelete && !confirmingDelete && (
               <button
                 type="button"
-                className={cn(
-                  ds.outlineButton,
-                  'mr-auto border-[#c2415b] text-[#9f1239] enabled:hover:border-[#9f1239] enabled:hover:bg-[#fff1f3]',
-                )}
+                className={cn(ds.dangerOutlineButton, 'mr-auto')}
                 disabled={busy}
                 onClick={() => {
                   setConfirmingDelete(true)
@@ -1297,10 +1291,7 @@ export function SamplePaperViewerDialog({
                 </button>
                 <button
                   type="button"
-                  className={cn(
-                    ds.primaryButton,
-                    'bg-[#c2415b] enabled:hover:bg-[#a83249]',
-                  )}
+                  className={ds.dangerButton}
                   disabled={busy}
                   onClick={() => void handleDelete()}
                 >

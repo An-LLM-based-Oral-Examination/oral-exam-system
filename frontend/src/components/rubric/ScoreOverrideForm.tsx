@@ -1,3 +1,5 @@
+import { ReviewScoreFields } from '@/components/rubric/ReviewScoreFields'
+import { eoUi } from '@/components/examination-officer/eoUi'
 import { useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, LockKeyhole, Save } from 'lucide-react'
 import { FieldError } from '@/components/common/formField'
@@ -5,6 +7,8 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { cn } from '@/lib/utils'
 
 interface ScoreOverrideFormProps {
+  dialogFormId?: string
+  weightedScore?: number | null
   initialScore?: number | null
   maxPoints?: number | null
   sectionLabel?: string | null
@@ -16,6 +20,8 @@ interface ScoreOverrideFormProps {
 }
 
 export function ScoreOverrideForm({
+  dialogFormId,
+  weightedScore,
   initialScore,
   maxPoints = null,
   sectionLabel = null,
@@ -25,11 +31,10 @@ export function ScoreOverrideForm({
   persistenceAvailable = true,
   onSaveOverride,
 }: ScoreOverrideFormProps) {
-  const [scoreInput, setScoreInput] = useState(() =>
-    initialScore !== null && initialScore !== undefined && Number.isFinite(initialScore)
-      ? String(initialScore)
-      : '0',
-  )
+  const maximum = dialogFormId && maxPoints != null && maxPoints > 0 ? maxPoints : 10
+  const initialPoints = !dialogFormId ? initialScore : weightedScore ??
+    (initialScore == null ? null : Math.round(initialScore * maximum * 10) / 100)
+  const [scoreInput, setScoreInput] = useState(() => String(initialPoints ?? 0))
   const [reason, setReason] = useState('')
   const [scoreError, setScoreError] = useState('')
   const [reasonError, setReasonError] = useState('')
@@ -50,8 +55,8 @@ export function ScoreOverrideForm({
     if (isReadOnly || !onSaveOverride) return
 
     const nextScoreError =
-      !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 10
-        ? 'Điểm chính thức phải nằm trong khoảng từ 0 đến 10.'
+      !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > maximum
+        ? 'Điểm phải nằm trong khoảng từ 0 đến ' + maximum + '.'
         : ''
     const nextReasonError =
       reason.trim().length < 10 ? 'Bắt buộc nhập lý do giải trình khi điều chỉnh điểm (tối thiểu 10 ký tự).' : ''
@@ -59,17 +64,22 @@ export function ScoreOverrideForm({
     setReasonError(nextReasonError)
     if (nextScoreError || nextReasonError) return
 
-    await onSaveOverride(parsedScore, reason.trim())
+    // The API expects a score out of ten. Preserve the original if the displayed value was rounded.
+    const rawScore = !dialogFormId ? parsedScore : parsedScore === initialPoints && initialScore != null
+      ? initialScore
+      : (parsedScore * 10) / maximum
+    await onSaveOverride(rawScore, reason.trim())
   }
 
   return (
     <form
+      id={dialogFormId}
       noValidate
       onSubmit={handleSubmit}
-      className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
-      aria-labelledby="score-review-title"
+      className={dialogFormId ? undefined : 'overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]'}
+      aria-labelledby={dialogFormId ? undefined : 'score-review-title'}
     >
-      <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      {!dialogFormId && <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div>
           <h3 id="score-review-title" className="text-sm font-bold text-[#0F2854]">
             Điểm hậu kiểm của giảng viên
@@ -92,9 +102,9 @@ export function ScoreOverrideForm({
           )}
           {isLocked ? 'Đã khóa điểm chính thức' : 'Đang hậu kiểm'}
         </span>
-      </div>
+      </div>}
 
-      <div className="space-y-3 p-4 sm:p-5">
+      <div className={dialogFormId ? "space-y-3" : "space-y-3 p-4 sm:p-5"}>
         {!persistenceAvailable && !isLocked && (
           <div className="flex gap-2 rounded-xl border border-[#f0deb9] bg-[#fff9ec] p-3 text-xs leading-relaxed text-[#80591d]">
             <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -105,7 +115,17 @@ export function ScoreOverrideForm({
           </div>
         )}
 
-        <div className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)]">
+        <div className={cn("grid gap-3", !dialogFormId && "sm:grid-cols-[150px_minmax(0,1fr)]")}>
+          {dialogFormId ? (
+            <div>
+            <ReviewScoreFields inputId="audit-score" originalLabel="Điểm hiện tại" originalScore={initialPoints}
+              maximum={maximum} scoreLabel="Điểm sau hậu kiểm" score={scoreInput} scoreError={scoreError}
+              busy={isReadOnly || isSaving} onChange={value => { setScoreInput(value); setScoreError('') }} />
+            {(!maxPoints || maxPoints < 0) && (
+              <p className="mt-2 text-xs text-amber-800">Chưa có trọng số câu hỏi. Nhập điểm gốc trên thang 10.</p>
+            )}
+            </div>
+          ) : (
           <label className="block">
             <span className={fieldLabelClass(Boolean(scoreError))}>
               Điểm chính thức
@@ -144,13 +164,17 @@ export function ScoreOverrideForm({
             )}
             <FieldError message={scoreError} />
           </label>
+          )}
 
           <label className="block">
-            <span className={cn(fieldLabelClass(Boolean(reasonError)), 'flex items-center justify-between gap-2')}>
+            {dialogFormId ? (
+              <span className="mb-1 block text-sm font-bold text-[#0F2854]">Lý do điều chỉnh</span>
+            ) : <span className={cn(fieldLabelClass(Boolean(reasonError)), 'flex items-center justify-between gap-2')}>
               Lý do điều chỉnh
               <span className="text-[#b33c48] normal-case">Bắt buộc khi điều chỉnh</span>
-            </span>
+            </span>}
             <textarea
+              rows={dialogFormId ? 3 : undefined}
               value={reason}
               onChange={(event) => {
                 setReason(event.target.value)
@@ -160,27 +184,28 @@ export function ScoreOverrideForm({
               minLength={10}
               maxLength={2000}
               aria-invalid={Boolean(reasonError)}
-              placeholder="Đối chiếu bản ghi âm, nội dung trả lời và từng tiêu chí chấm điểm trước khi giải trình..."
+              placeholder={dialogFormId ? 'Nêu căn cứ điều chỉnh điểm…' : 'Đối chiếu bản ghi âm, nội dung trả lời và từng tiêu chí chấm điểm trước khi giải trình...'}
               className={cn(
-                'mt-1.5 min-h-24 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#0F2854] transition outline-none placeholder:text-[#27476E] focus:border-[#6991ee] focus:ring-2 focus:ring-[#4988C4]/30 disabled:cursor-not-allowed disabled:opacity-60',
+                dialogFormId ? eoUi.inputField : 'mt-1.5 min-h-24 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#0F2854] transition outline-none placeholder:text-[#27476E] focus:border-[#6991ee] focus:ring-2 focus:ring-[#4988C4]/30 disabled:cursor-not-allowed disabled:opacity-60',
+                dialogFormId && 'h-auto resize-none overflow-y-auto py-2.5',
                 reasonError && fieldInvalidClass,
               )}
             />
-            <FieldError message={reasonError} />
+            {dialogFormId && !reasonError ? <span className="mt-1 block text-xs text-[#526D8F]">Tối thiểu 10 ký tự</span> : <FieldError message={reasonError} />}
           </label>
         </div>
       </div>
 
-      <div className="flex justify-end border-t border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
+      {!dialogFormId && <div className="flex justify-end border-t border-[#CBD8E6] bg-white px-4 py-3 sm:px-5">
         <button
           type="submit"
           disabled={isReadOnly || isSaving}
-          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-xs font-bold text-white shadow-[0_8px_20px_rgba(36,94,234,0.2)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:bg-[#aab8cb] disabled:shadow-none motion-reduce:transform-none"
+          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-xs font-bold text-white shadow-[0_8px_20px_rgba(36,94,234,0.2)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:bg-[#aab8cb] disabled:shadow-none motion-reduce:transform-none"
         >
           <Save className="size-4" aria-hidden="true" />
           {isSaving ? 'Đang lưu...' : 'Lưu điểm hậu kiểm'}
         </button>
-      </div>
+      </div>}
     </form>
   )
 }

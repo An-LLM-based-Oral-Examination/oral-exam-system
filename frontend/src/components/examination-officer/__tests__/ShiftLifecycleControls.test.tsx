@@ -559,7 +559,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     expect(screen.getByRole('button', { name: /^Vắng thi/i })).toBeInTheDocument()
 
     // Finalize button is blocked until unmarked SCHEDULED absent student is marked 0đ
-    const finalizeBtn = screen.getByRole('button', { name: /Chốt điểm toàn ca/i })
+    const finalizeBtn = screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i })
     expect(finalizeBtn).toBeDisabled()
 
     // Check AI đã chấm tab shows reassuring banner
@@ -585,12 +585,12 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
 
     // Now Finalize button becomes enabled!
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Chốt điểm toàn ca/i })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i })).toBeEnabled(),
     )
-    fireEvent.click(screen.getByRole('button', { name: /Chốt điểm toàn ca/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i }))
     const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText(/Xác nhận chốt điểm toàn bộ ca thi/i)).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận chốt điểm toàn ca' }))
+    expect(within(dialog).getByText(/Hoàn tất hậu kiểm toàn ca/i)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
     await waitFor(() =>
       expect(officialExamService.finalizeShiftGrading).toHaveBeenCalledWith('shift-audit-1'),
     )

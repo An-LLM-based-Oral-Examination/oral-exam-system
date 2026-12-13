@@ -404,5 +404,10 @@ public class GetAuditEvidenceQueryHandlerTests
         // Trung bình cộng (6.00 + 9.00) / 2 = 7.50 thay vì chỉ lấy câu cuối 9.00
         result.Value[0].AiScore.Should().Be(7.50m);
         result.Value[0].FinalScore.Should().Be(7.50m);
+        var questions = result.Value[0].MainSubmissions ?? [];
+        questions.Should().HaveCount(2);
+        questions.Should().OnlyContain(q => q.EffectiveMaxPoints == 5m);
+        questions.Select(q => q.WeightedAiScore).Should().BeEquivalentTo(new decimal?[] { 3m, 4.5m });
+        questions.Sum(q => q.WeightedFinalScore).Should().Be(7.50m);
     }
 }

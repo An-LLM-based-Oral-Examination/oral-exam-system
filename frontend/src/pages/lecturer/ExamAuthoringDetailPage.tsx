@@ -17,7 +17,8 @@ import {
 import { useParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useExamPreparationDetail } from '@/hooks/useExamPreparationDetail'
-import { ds } from '@/design/system'
+import { ds, SECTION_LIST_PAGE_SIZE } from '@/design/system'
+import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { SectionHeader } from '@/design/ui'
 import { FormDialog, DialogFooter } from '@/design/overlays'
 import { cn } from '@/lib/utils'
@@ -182,11 +183,9 @@ export function ExamAuthoringDetailPage() {
         <section className={ds.section}>
           <SectionHeader icon={FilePenLine} title="Chi tiết phân công" />
           {loading ? (
-            <LoadingState />
+            <SectionListLoading label="Đang tải phân công…" />
           ) : (
-            <div className="p-5">
-              <ExamLoadError message={error ?? 'Không thể tải phân công.'} onRetry={refresh} />
-            </div>
+            <SectionListError />
           )}
         </section>
       </div>
@@ -271,7 +270,7 @@ export function ExamAuthoringDetailPage() {
         ? isPaperHandedOver(p, handedOverSetIds)
         : p.status === tabValue
   const filtered = papers.filter((p) => matchesStatusTab(p, status))
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 8))
+  const pageCount = Math.max(1, Math.ceil(filtered.length / SECTION_LIST_PAGE_SIZE))
   const currentPage = Math.min(page, pageCount)
   const selected = papers.find((p) => p.id === selectedId)
   const selectedIndex = filtered.findIndex((p) => p.id === selectedId)
@@ -419,7 +418,6 @@ export function ExamAuthoringDetailPage() {
           )}
         </section>
       </div>
-      {error && <ExamLoadError message={error} onRetry={refresh} />}
       <section className={ds.section}>
         <SectionHeader
           icon={BookOpenCheck}
@@ -467,7 +465,15 @@ export function ExamAuthoringDetailPage() {
             </div>
           }
         />
-        <div className="px-4 pt-3 sm:px-5">
+        {!locked && (
+          <p id="authoring-submit-progress-note" className="px-5 pt-5 text-xs text-[#1E3A5F]">
+            Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ
+            {hasExtraReadyDrafts
+              ? ` (có ${ready.length - neededCount} bản nháp dự phòng). Bấm "Gửi duyệt" để chọn đúng các bộ đề muốn nộp.`
+              : '. Có thể soạn thêm; chỉ gửi các bản nháp hoàn chỉnh.'}
+          </p>
+        )}
+        <div className={ds.listFilters}>
           <StatusTabs
             label="Trạng thái bộ đề của tôi"
             value={status}
@@ -497,7 +503,7 @@ export function ExamAuthoringDetailPage() {
           />
         </div>
         {!locked && status === 'DRAFT' && ready.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               {hasExtraReadyDrafts && (
                 <button
@@ -505,7 +511,7 @@ export function ExamAuthoringDetailPage() {
                   disabled={loading}
                   title={`Chọn đúng ${neededCount} bản nháp hoàn chỉnh theo chỉ tiêu còn thiếu`}
                   onClick={() => setCheckedIds(ready.slice(0, neededCount).map((p) => p.id))}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition duration-200 hover:-translate-y-0.5 hover:bg-[#E7F3FB] disabled:opacity-45 motion-reduce:transform-none"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#E7F3FB] disabled:opacity-45 motion-reduce:transform-none"
                 >
                   <Check className="size-3.5" aria-hidden="true" />
                   Chọn đủ {neededCount} đề
@@ -517,7 +523,7 @@ export function ExamAuthoringDetailPage() {
                   disabled={loading}
                   title="Chọn tất cả bản nháp hoàn chỉnh sẵn sàng gửi duyệt"
                   onClick={() => setCheckedIds(ready.map((p) => p.id))}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-white disabled:opacity-45 motion-reduce:transform-none"
                 >
                   <Check className="size-3.5" aria-hidden="true" />
                   Chọn tất cả
@@ -528,7 +534,7 @@ export function ExamAuthoringDetailPage() {
                   type="button"
                   disabled={loading}
                   onClick={() => setCheckedIds([])}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:border-[#4988C4] disabled:opacity-45"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#9EB7D2] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 enabled:hover:border-[#4988C4] disabled:opacity-45"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                   Bỏ chọn
@@ -560,14 +566,6 @@ export function ExamAuthoringDetailPage() {
             )}
           </div>
         )}
-        {!locked && (
-          <p id="authoring-submit-progress-note" className="px-5 pt-3 text-xs text-[#1E3A5F]">
-            Đã có {committed + ready.length}/{assignment.setCount} bộ đề hợp lệ
-            {hasExtraReadyDrafts
-              ? ` (có ${ready.length - neededCount} bản nháp dự phòng). Bấm "Gửi duyệt" để chọn đúng các bộ đề muốn nộp.`
-              : '. Có thể soạn thêm; chỉ gửi các bản nháp hoàn chỉnh.'}
-          </p>
-        )}
         {!locked && exceedingDraftPapers.length > 0 && (
           <div
             role="alert"
@@ -583,10 +581,11 @@ export function ExamAuthoringDetailPage() {
             </div>
           </div>
         )}
+        {!loading && error && <SectionListError />}
         {loading ? (
-          <LoadingState />
+          <SectionListLoading label="Đang tải bộ đề…" />
         ) : !filtered.length ? (
-          <div className="p-5">
+          !error && <div className={ds.listState}>
             <EmptyState
               icon={BookOpenCheck}
               title={papers.length ? 'Chưa có bộ đề phù hợp' : 'Chưa có bộ đề'}
@@ -613,7 +612,8 @@ export function ExamAuthoringDetailPage() {
         ) : (
           <>
             <ExamPaperRows
-              papers={filtered.slice((currentPage - 1) * 8, currentPage * 8).map((paper) => ({
+              fullWidth
+              papers={filtered.slice((currentPage - 1) * SECTION_LIST_PAGE_SIZE, currentPage * SECTION_LIST_PAGE_SIZE).map((paper) => ({
                 ...paper,
                 status: isPaperHandedOver(paper, handedOverSetIds) ? 'HANDED_OVER' : paper.status,
               }))}
@@ -644,7 +644,7 @@ export function ExamAuthoringDetailPage() {
                   : undefined
               }
             />
-            <ListPagination
+            <ListPagination compact
               label="Phân trang bộ đề"
               page={currentPage}
               pageCount={pageCount}
@@ -925,7 +925,7 @@ export function ExamAuthoringDetailPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => setSubmitIds(ready.slice(0, neededCount).map((p) => p.id))}
-                  className="inline-flex h-7 items-center rounded-lg border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition-colors hover:bg-[#E7F3FB] disabled:opacity-45"
+                  className="inline-flex h-7 items-center rounded-lg border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:opacity-45"
                 >
                   Chọn đúng {neededCount} đề
                 </button>
@@ -935,7 +935,7 @@ export function ExamAuthoringDetailPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => setSubmitIds(ready.map((p) => p.id))}
-                  className="inline-flex h-7 items-center rounded-lg border border-[#9EB7D2] bg-white px-2.5 text-xs font-semibold text-[#1E3A5F] transition-colors hover:border-[#4988C4] disabled:opacity-45"
+                  className="inline-flex h-7 items-center rounded-lg border border-[#9EB7D2] bg-white px-2.5 text-xs font-semibold text-[#1E3A5F] transition-colors enabled:hover:border-[#4988C4] disabled:opacity-45"
                 >
                   Chọn tất cả
                 </button>
@@ -945,7 +945,7 @@ export function ExamAuthoringDetailPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => setSubmitIds([])}
-                  className="inline-flex h-7 items-center rounded-lg border border-[#9EB7D2] bg-white px-2.5 text-xs font-semibold text-[#1E3A5F] transition-colors hover:border-[#4988C4] disabled:opacity-45"
+                  className="inline-flex h-7 items-center rounded-lg border border-[#9EB7D2] bg-white px-2.5 text-xs font-semibold text-[#1E3A5F] transition-colors enabled:hover:border-[#4988C4] disabled:opacity-45"
                 >
                   Bỏ chọn
                 </button>
@@ -1079,7 +1079,7 @@ export function ExamAuthoringDetailPage() {
               </button>
               <button
                 type="button"
-                className={cn(ds.primaryButton, 'bg-[#c2415b] hover:bg-[#a83249]')}
+                className={ds.dangerButton}
                 disabled={busy}
                 onClick={() => void archiveDraft()}
               >

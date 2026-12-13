@@ -1,10 +1,10 @@
-import { useRef, type KeyboardEvent } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { useGlidingPill } from '@/components/examination-officer/useGlidingPill'
 
 interface StatusOption<T extends string> {
   value: T
-  label: string
+  label: ReactNode
   count?: number
   dotClass?: string
   countIdleClass?: string

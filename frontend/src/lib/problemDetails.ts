@@ -1,4 +1,4 @@
-import { clarifyToastText, extractProblemErrorCode, userMessage } from '@/lib/userMessage'
+import { clarifyToastText, extractProblemErrorCode, isNetworkError, userMessage } from '@/lib/userMessage'
 
 export interface NormalizedProblem {
   status: number | null
@@ -155,7 +155,9 @@ export function extractProblemDetails(error: unknown, fallback: string): Normali
   const resolvedFallback = statusFallbackMessage(status, fallback)
   let detail: string
 
-  if (typeof error === 'string') {
+  if (isNetworkError(error) || isNetworkError(payload)) {
+    detail = resolvedFallback
+  } else if (typeof error === 'string') {
     detail = userMessage(error, resolvedFallback)
   } else {
     const rawDetail = readOptionalString(payload, 'detail', 'Detail', 'message', 'Message')

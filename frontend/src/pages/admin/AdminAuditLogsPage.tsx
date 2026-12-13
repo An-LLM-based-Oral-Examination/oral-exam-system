@@ -1,5 +1,6 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Eye, FileText, RefreshCw, UserRound } from 'lucide-react'
+import { Eye, FileText, UserRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { RoleAvatar } from '@/components/examination-officer/PortalVipPrimitives'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
@@ -255,24 +256,15 @@ export function AdminAuditLogsPage() {
         count={totalCount}
         description="Tra cứu lịch sử thay đổi dữ liệu theo đối tượng, hành động hoặc người thực hiện và xem chi tiết Trước / Sau."
         actions={
-          <button
-            type="button"
+          <RefreshButton
             onClick={() => {
               void loadLogs()
               if (actorsError) {
                 void loadActors()
               }
             }}
-            disabled={loading}
-            className={adminUi.btnSecondary}
-          >
-            <RefreshCw
-              className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-              strokeWidth={1.9}
-              aria-hidden="true"
-            />
-            Làm mới
-          </button>
+            busy={loading}
+          />
         }
       />
 

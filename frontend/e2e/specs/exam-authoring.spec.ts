@@ -160,6 +160,15 @@ for (const viewport of [
         method = route.request().method()
       const json = (body: unknown) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      const officialBlueprint = { ...blueprint, courseId: E2E_IDS.course, courseCode: 'PRN231', isActive: true, version: 1 }
+      if (path.endsWith('/official-blueprint')) return json({ hasBlueprint: true, blueprint: officialBlueprint })
+      if (path.endsWith('/exam-set-bank')) return json({
+        items: papers.map(p => ({ ...p, questionCount: p.questions.length, expectedQuestionCount: 2,
+          isSampleSet: false, structureVersion: 1, pastSemesterCodes: [] })),
+        totalCount: papers.length, pageNumber: 1, pageSize: 100, totalPages: 1,
+      })
+      const detail = papers.find(p => path.endsWith('/exam-sets/' + p.id))
+      if (detail && method === 'GET') return json(detail)
       if (path === '/api/v1/official-exams/preparations') return json([prep])
       if (path === '/api/v1/official-exams/sessions')
         return json([
@@ -229,21 +238,13 @@ for (const viewport of [
       }
       if (path.endsWith('/history')) return json([])
       if (path === `/api/v1/courses/${E2E_IDS.course}/authoring-assignments` && method === 'GET') {
-        return json([])
+        return json([{ ...prep.assignments[0], courseId: E2E_IDS.course, sessionId, sessionTitle: prep.title, isBankAssignment: false, structureName: prep.title, structureVersion: 1 }])
       }
       if (
         path === `/api/v1/courses/${E2E_IDS.course}/official-blueprint/versions/${blueprint.id}` &&
         method === 'GET'
       ) {
-        return route.fulfill({
-          status: 404,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            status: 404,
-            title: 'Not Found',
-            detail: 'Cấu trúc phẳng chưa có phiên bản khung đề nhiều phần.',
-          }),
-        })
+        return json(officialBlueprint)
       }
       if (path === `/api/v1/courses/${E2E_IDS.course}/question-types` && method === 'GET') {
         return json([])
@@ -251,9 +252,9 @@ for (const viewport of [
       return route.fallback()
     })
     await page.goto(root)
-    await page.getByRole('link', { name: /Thi cuối kỳ PRN231/ }).click()
-    await expect(page.getByRole('button', { name: 'Gửi duyệt (1)' })).toBeDisabled()
-    const row = page.getByRole('button', { name: 'Xem bộ đề PRN-FE-01', exact: true })
+    const row = page.getByRole('group', { name: 'Bộ đề PRN-FE-01', exact: true })
+    await expect(row).toBeVisible()
+    await expect(row.getByRole('checkbox')).toHaveCount(0)
     await row.getByRole('button', { name: 'Chỉnh sửa', exact: true }).click()
     const editor = page.getByRole('dialog', { name: 'Chỉnh sửa bộ đề', exact: true })
     await expect(editor.getByLabel('Tiêu đề', { exact: true })).toHaveValue('Câu dễ soạn thủ công')
@@ -291,12 +292,13 @@ for (const viewport of [
     await expect(editor.getByLabel('Tên rubric', { exact: true })).toHaveAttribute('readonly')
     await editor.getByRole('button', { name: 'Lưu bản nháp', exact: true }).click()
     await expect(editor).toHaveCount(0)
+    await page.getByRole('button', { name: 'Chọn tất cả' }).click()
     await page.getByRole('button', { name: 'Gửi duyệt (2)', exact: true }).click()
-    const submit = page.getByRole('dialog', { name: 'Gửi bộ đề duyệt', exact: true })
-    await submit.getByRole('button', { name: 'Xác nhận gửi', exact: true }).click()
+    const submit = page.getByRole('dialog', { name: 'Gửi duyệt bộ đề', exact: true })
+    await submit.getByRole('button', { name: 'Gửi duyệt', exact: true }).click()
     await expect(submit).toHaveCount(0)
     expect(submitted).toEqual(expect.arrayContaining([paperId, secondId]))
-    await page.getByRole('button', { name: 'Xem bộ đề PRN-FE-01', exact: true }).click()
+    await row.getByRole('button', { name: 'Xem đề' }).click()
     const drawer = page.getByRole('dialog', { name: 'Xem bộ đề', exact: true })
     await expect(drawer.getByRole('tab', { name: /Câu 2/ })).toBeVisible()
     await expect(drawer.getByRole('button', { name: 'Duyệt bộ đề' })).toHaveCount(0)

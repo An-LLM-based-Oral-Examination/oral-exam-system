@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   BookOpen,
@@ -5,7 +6,6 @@ import {
   GraduationCap,
   Pencil,
   Plus,
-  RefreshCw,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
@@ -646,19 +646,7 @@ export function AdminCoursesPage() {
         description="Quản lý chương trình đào tạo, danh mục môn học, hạn ngạch thi thử mỗi ngày, Trưởng bộ môn và chuẩn đầu ra."
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => void loadData()}
-              disabled={loading}
-              className={adminUi.btnSecondary}
-            >
-              <RefreshCw
-                className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.9}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void loadData()} busy={loading} />
             <button type="button" onClick={handleOpenCreateCourse} className={adminUi.btnPrimary}>
               <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
               Thêm môn học mới

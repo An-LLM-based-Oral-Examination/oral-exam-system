@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import '@/styles/eoPortal.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -619,22 +620,11 @@ export function ProctorAttendancePage() {
               </div>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-9 shrink-0 border-[#B8CDE3] px-3 text-xs shadow-none hover:shadow-none sm:min-h-10 sm:px-3.5 sm:text-sm"
-              disabled={loading || !shiftId}
+            <RefreshButton
               onClick={() => void loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })}
-            >
-              <RefreshCw
-                className={cn(
-                  'size-3.5 shrink-0',
-                  loading && 'animate-spin motion-reduce:animate-none',
-                )}
-                aria-hidden="true"
-              />
-              Làm mới
-            </Button>
+              busy={loading}
+              disabled={loading || !shiftId}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

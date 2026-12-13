@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   FileAudio2,
@@ -372,15 +373,11 @@ export function AppealRegradeEvidenceDrawer({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <RefreshButton
+              label="Tải lại bằng chứng phúc khảo"
               onClick={() => void loadEvidence()}
-              disabled={loading}
-              className={ds.outlineButton}
-              aria-label="Tải lại bằng chứng phúc khảo"
-            >
-              <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />
-            </button>
+              busy={loading}
+            />
             <button
               type="button"
               onClick={handleCloseDrawer}
@@ -589,10 +586,10 @@ export function AppealRegradeEvidenceDrawer({
                   <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
                     <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
                       <ShieldCheck className="size-4 text-[#0f765b]" aria-hidden="true" />
-                      Mã xác thực toàn vẹn bản ghi âm
+                      Mã đối chiếu bản ghi âm
                     </p>
                     <p className="mt-1 break-all font-mono text-[11px] text-[#1C4D8D]">
-                      {activeAudioHash || 'Chưa có mã xác thực toàn vẹn bản ghi âm.'}
+                      {activeAudioHash || 'Chưa có mã đối chiếu.'}
                     </p>
                   </div>
                 </>

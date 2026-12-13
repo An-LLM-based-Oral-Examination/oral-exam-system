@@ -16,6 +16,7 @@ const initial: Props = {
       appealDeadlineAtUtc: '2026-11-17T00:00:00Z', appealEndpoint: '/api/v1/appeals',
     } },
   appeal: undefined, appealReason: 'Xin xem xét lại', appealReasonError: '',
+  focusAppeal: true,
   onChangeAppealReason: vi.fn(), onAcknowledge: vi.fn(), onCreateAppeal: vi.fn(), busy: false,
 }
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
@@ -61,7 +62,8 @@ describe('official result appeal controls', () => {
     vi.useFakeTimers()
     // Client laptop clock is 2 hours past deadline, while server still authorized canAppeal=true
     vi.setSystemTime(new Date('2026-11-17T02:00:00Z'))
-    render(<OfficialExamScorecardView {...initial} />)
+    render(<OfficialExamScorecardView {...initial} focusAppeal={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Phúc khảo' }))
     const button = screen.getByRole('button', { name: 'Gửi đơn phúc khảo' }) as HTMLButtonElement
     expect(button.disabled).toBe(false)
     fireEvent.click(button)
@@ -80,11 +82,11 @@ describe('official result appeal controls', () => {
     expect(initial.onCreateAppeal).not.toHaveBeenCalled()
   })
   it('blocks acknowledgement while the server reports an active appeal', () => {
-    render(<OfficialExamScorecardView {...initial} grade={{ ...initial.grade, internalAppeal: {
+    render(<OfficialExamScorecardView {...initial} focusAppeal={false} grade={{ ...initial.grade, internalAppeal: {
       ...initial.grade.internalAppeal, canAcknowledge: false, canAppeal: false,
       instruction: 'Đơn phúc khảo đang xử lý.',
     } }} />)
-    const button = screen.getByRole('button', { name: 'Xác nhận đồng ý điểm thi' }) as HTMLButtonElement
+    const button = screen.getByRole('button', { name: 'Xác nhận điểm' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)
     fireEvent.click(button)
     expect(initial.onAcknowledge).not.toHaveBeenCalled()
@@ -97,7 +99,7 @@ describe('official result appeal controls', () => {
   })
   it('does not permit appeal from an acknowledged grade even with stale permission', () => {
     render(<OfficialExamScorecardView {...initial} grade={{ ...initial.grade, studentAcknowledgementStatus: 'ACKNOWLEDGED' }} />)
-    expect(screen.queryByRole('button', { name: 'Xác nhận đồng ý điểm thi' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Xác nhận điểm' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Gửi đơn phúc khảo' })).not.toBeInTheDocument()
   })
 
@@ -197,14 +199,18 @@ describe('official result appeal controls', () => {
       />,
     )
 
-    expect(screen.getByText(/Phòng Khảo thí/)).toBeInTheDocument()
+    expect(screen.queryByText('Người công bố:')).not.toBeInTheDocument()
     expect(screen.getByText(/Phòng AL-R301/)).toBeInTheDocument()
     expect(screen.queryByText(/Phòng Phòng/)).not.toBeInTheDocument()
-    expect(screen.getByText('Phần 1: Lý thuyết cốt lõi')).toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: 'Các phần của bài thi' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Phần 1:\s*Phần 1:/)).not.toBeInTheDocument()
-    expect(screen.getByText('Lý thuyết')).toBeInTheDocument()
-    expect(screen.getByText('4.80/6.00 đ')).toBeInTheDocument()
-    expect(screen.getByText('Bỏ trống · 0đ')).toBeInTheDocument()
+    expect(screen.queryByText('Tổng điểm quy đổi theo trọng số đề thi')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Câu 2' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Bỏ trống · 0đ')).not.toBeInTheDocument()
+    const unansweredQuestion = screen.getByText(/Câu 2 ·/).closest('details')
+    const questions = unansweredQuestion?.parentElement
+    expect(questions?.querySelector('details')).toHaveAttribute('open')
+    expect(unansweredQuestion).not.toHaveAttribute('open')
   })
 
   it('disables appeal textarea and scope selector when cannot appeal and displays multiple appeals', () => {

@@ -17,7 +17,7 @@ import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
 import { cn } from '@/lib/utils'
-import { userMessage } from '@/lib/userMessage'
+import { isNetworkError, NETWORK_ERROR_TOAST, userMessage } from '@/lib/userMessage'
 import { useAuth } from '@/hooks/useAuth'
 import { isRouteAllowedForRole } from '@/routes/routeAccess'
 import { authService } from '@/services/auth.service'
@@ -62,6 +62,7 @@ function safeSerialize(val: unknown): string {
 }
 
 function getLoginErrorMessage(error: unknown): string {
+  if (isNetworkError(error)) return NETWORK_ERROR_TOAST
   return userMessage(error, DEFAULT_LOGIN_ERROR)
 }
 

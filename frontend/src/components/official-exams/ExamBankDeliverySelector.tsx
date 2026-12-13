@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
@@ -6,7 +7,6 @@ import {
   CheckCircle2,
   Library,
   Lock,
-  RefreshCw,
   Send,
   Sparkles,
   Undo2,
@@ -396,15 +396,7 @@ export function ExamBankDeliverySelector({
             >
               Tìm
             </button>
-            <button
-              type="button"
-              className={ds.outlineButton}
-              disabled={loading}
-              onClick={() => void load()}
-            >
-              <RefreshCw className={cn('size-4', loading && 'animate-spin')} aria-hidden="true" />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void load()} busy={loading} />
             {preparation.examStructureId && (
               <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 text-xs font-semibold text-[#1E3A5F]">
                 <input
