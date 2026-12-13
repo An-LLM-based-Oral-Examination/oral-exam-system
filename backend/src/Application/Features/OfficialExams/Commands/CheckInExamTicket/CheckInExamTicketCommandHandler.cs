@@ -223,13 +223,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
                         }
 
-                        var deviceTaken = await _context.StudentExamTickets
-                            .AsNoTracking()
-                            .AnyAsync(
-                                t => t.ShiftId == ticket.ShiftId
-                                    && t.Id != ticket.Id
-                                    && t.DeviceId == normalizedDeviceId,
-                                ct);
+                        var deviceTaken = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
+                            _context, ticket, normalizedDeviceId, ct);
                         if (deviceTaken)
                         {
                             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceInUseOtherTicket);
@@ -311,13 +306,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                     }
 
-                    var deviceInUse = await _context.StudentExamTickets
-                        .AsNoTracking()
-                        .AnyAsync(
-                            t => t.ShiftId == ticket.ShiftId
-                                && t.Id != ticket.Id
-                                && t.DeviceId == normalizedDeviceId,
-                            ct);
+                    var deviceInUse = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
+                        _context, ticket, normalizedDeviceId, ct);
                     if (deviceInUse)
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceInUseOtherTicket);

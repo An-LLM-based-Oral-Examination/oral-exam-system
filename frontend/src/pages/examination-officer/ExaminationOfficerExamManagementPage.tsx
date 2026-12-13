@@ -1571,9 +1571,11 @@ export function ExaminationOfficerExamManagementPage() {
             proctorUserId: onlyRoom.proctorUserId,
             examinerUserId: onlyRoom.examinerUserId,
             maxSeats: onlyRoom.maxSeats,
-            ...(shiftForm.checkInPhotoPolicy
-              ? { checkInPhotoPolicy: shiftForm.checkInPhotoPolicy }
-              : {}),
+            checkInPhotoPolicy: shiftForm.checkInPhotoPolicy ?? 'REQUIRED_WITH_PROCTOR_FALLBACK',
+            allowMultipleDisplays: shiftForm.allowMultipleDisplays ?? false,
+            enforceUniqueDevice: shiftForm.enforceUniqueDevice ?? true,
+            enableKeyboardLockdown: shiftForm.enableKeyboardLockdown ?? true,
+            enableFocusMonitoring: shiftForm.enableFocusMonitoring ?? true,
           })
           createdAnyRoomInThisAttempt = true
           if (created?.id) {
@@ -1583,6 +1585,11 @@ export function ExaminationOfficerExamManagementPage() {
         } else if (canUseBatchOpen) {
           const batchResult = await officialExamService.batchOpenShifts(session.id, {
             shiftGroupName: shiftItem.shiftName,
+            checkInPhotoPolicy: shiftForm.checkInPhotoPolicy ?? 'REQUIRED_WITH_PROCTOR_FALLBACK',
+            allowMultipleDisplays: shiftForm.allowMultipleDisplays ?? false,
+            enforceUniqueDevice: shiftForm.enforceUniqueDevice ?? true,
+            enableKeyboardLockdown: shiftForm.enableKeyboardLockdown ?? true,
+            enableFocusMonitoring: shiftForm.enableFocusMonitoring ?? true,
             startTime: shiftItem.startIso,
             endTime: shiftItem.endIso,
             ...(shiftForm.checkInPhotoPolicy
@@ -1618,9 +1625,11 @@ export function ExaminationOfficerExamManagementPage() {
               proctorUserId: room.proctorUserId,
               examinerUserId: room.examinerUserId,
               maxSeats: room.maxSeats,
-              ...(shiftForm.checkInPhotoPolicy
-                ? { checkInPhotoPolicy: shiftForm.checkInPhotoPolicy }
-                : {}),
+              checkInPhotoPolicy: shiftForm.checkInPhotoPolicy ?? 'REQUIRED_WITH_PROCTOR_FALLBACK',
+              allowMultipleDisplays: shiftForm.allowMultipleDisplays ?? false,
+              enforceUniqueDevice: shiftForm.enforceUniqueDevice ?? true,
+              enableKeyboardLockdown: shiftForm.enableKeyboardLockdown ?? true,
+              enableFocusMonitoring: shiftForm.enableFocusMonitoring ?? true,
             })
             createdAnyRoomInThisAttempt = true
             if (created?.id) {

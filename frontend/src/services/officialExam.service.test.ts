@@ -6,6 +6,24 @@ const sessionId = '00000000-0000-4000-8000-000000000020'
 const shiftId = '00000000-0000-4000-8000-000000000021'
 const ticketId = '00000000-0000-4000-8000-000000000022'
 
+describe('kiosk shift policy contract', () => {
+  it('preserves explicit false settings and camera policy when reading a shift', async () => {
+    const policy = {
+      shiftId,
+      allowMultipleDisplays: true,
+      enforceUniqueDevice: false,
+      enableKeyboardLockdown: false,
+      enableFocusMonitoring: false,
+      checkInPhotoPolicy: 'DISABLED',
+      policyVersion: 4,
+    }
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({ data: policy })
+    await expect(officialExamService.getKioskEnvironmentPolicy(shiftId)).resolves.toEqual(policy)
+    expect(get).toHaveBeenCalledWith(`/official-exams/shifts/${shiftId}/kiosk-environment-policy`)
+    get.mockRestore()
+  })
+})
+
 const sessionPayload = {
   id: sessionId,
   courseId: '00000000-0000-4000-8000-000000000023',

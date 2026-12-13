@@ -146,6 +146,56 @@ public sealed class TicketCheckInPhotoTests
         return (student, proctor, examiner, officer, shift, ticket);
     }
 
+    public static IEnumerable<object[]> DeviceReuseCases()
+    {
+        foreach (var status in ExamTicketStatus.All)
+        foreach (var enforceUniqueDevice in new[] { false, true })
+            yield return new object[] { status, enforceUniqueDevice };
+    }
+
+    [Theory]
+    [MemberData(nameof(DeviceReuseCases))]
+    public async Task UploadCheckInPhoto_ReuseOnlyTerminalBindingsWhenPolicyAllows(
+        string previousStatus, bool enforceUniqueDevice)
+    {
+        await using var context = CreateDbContext();
+        var (student, _, _, _, shift, ticket) = await SeedOfficialScenarioAsync(context);
+        shift.EnforceUniqueDevice = enforceUniqueDevice;
+        var otherStudent = MakeUser(UserRole.Student, "previous-student", "SE180099");
+        context.Users.Add(otherStudent);
+        context.StudentExamTickets.Add(new StudentExamTicket
+        {
+            ShiftId = shift.Id, StudentId = otherStudent.Id, SeatNumber = 8,
+            Status = previousStatus, DeviceId = "BYOD-PHOTO-REUSE-0001",
+            DeviceLockedAt = DateTime.UtcNow.AddMinutes(-5)
+        });
+        await context.SaveChangesAsync();
+        var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        storage.Setup(s => s.UploadFileAsync(It.IsAny<Stream>(), It.IsAny<string>(), "image/jpeg"))
+            .ReturnsAsync((Stream _, string key, string _) => key);
+        storage.Setup(s => s.CreatePresignedDownloadUrlAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, TimeSpan _, CancellationToken _) =>
+                new StoragePresignedDownloadResult("https://r2.private.test/reuse", key, DateTime.UtcNow.AddMinutes(5)));
+        using var stream = new MemoryStream(ValidJpegBytes);
+
+        var result = await new UploadTicketCheckInPhotoCommandHandler(context, storage.Object).Handle(
+            new(student.Id, ticket.Id, stream, ValidJpegBytes.Length, "BYOD-PHOTO-REUSE-0001"), default);
+
+        var previousEnded = previousStatus is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded
+            or ExamTicketStatus.Audited or ExamTicketStatus.Published;
+        if (!enforceUniqueDevice && previousEnded)
+        {
+            result.IsSuccess.Should().BeTrue(result.Error);
+            ticket.CheckInPhotoObjectKey.Should().NotBeNullOrWhiteSpace();
+        }
+        else
+        {
+            result.Error.Should().Be(OfficialExamErrors.DeviceInUseOtherTicket);
+            ticket.CheckInPhotoObjectKey.Should().BeNull();
+            storage.Verify(s => s.UploadFileAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+    }
+
     [Fact(DisplayName = "PHOTO-01: Upload JPEG hợp lệ lưu 3 cột 3NF + SHA-256 + R2 Private key và trả presigned GET 5 phút")]
     public async Task UploadCheckInPhoto_ValidJpeg_ShouldPersist3NfColumnsAndReturnPresignedPreview()
     {

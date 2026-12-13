@@ -188,7 +188,10 @@ public class PostgresSchemaReconcilerTests
             TicketCheckInPhotoMigrationId,
             PracticeLiveVoiceMigrationId,
             CheckInVerificationMigrationId,
-            PracticeLiveSummaryTextMigrationId);
+            "20261211093653_AddShiftKioskPolicyColumns",
+            PracticeLiveSummaryTextMigrationId,
+            "20261213124131_AddShiftFocusMonitoring",
+            "20261213193738_PreserveLockedTicketDeviceBindings");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

@@ -443,6 +443,11 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             shift.CertificateHash,
             attemptType,
             assignedTicketsCount,
-            remainingSeats);
+            remainingSeats,
+            shift.CheckInPhotoPolicy,
+            shift.AllowMultipleDisplays,
+            shift.EnforceUniqueDevice,
+            shift.EnableKeyboardLockdown,
+            shift.PolicyVersion, shift.EnableFocusMonitoring);
     }
 }

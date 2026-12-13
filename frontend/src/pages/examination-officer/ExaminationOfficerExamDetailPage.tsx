@@ -1,3 +1,4 @@
+import { ShiftKioskPolicyFields } from '@/components/examination-officer/ShiftKioskPolicyFields'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -294,8 +295,19 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [editCheckInPhotoPolicy, setEditCheckInPhotoPolicy] = useState<
     NonNullable<ExamShift['checkInPhotoPolicy']>
   >('REQUIRED_WITH_PROCTOR_FALLBACK')
+  const [editAllowMultipleDisplays, setEditAllowMultipleDisplays] = useState(false)
+  const [editEnforceUniqueDevice, setEditEnforceUniqueDevice] = useState(true)
+  const [editEnableKeyboardLockdown, setEditEnableKeyboardLockdown] = useState(true)
+  const [editEnableFocusMonitoring, setEditEnableFocusMonitoring] = useState(true)
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState('')
+  const editErrorRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!editError) return
+    editErrorRef.current?.scrollIntoView({ block: 'nearest' })
+    editErrorRef.current?.focus({ preventScroll: true })
+  }, [editError])
 
   const [confirmPublishShift, setConfirmPublishShift] = useState<ExamShift | null>(null)
   const [publishBusy, setPublishBusy] = useState(false)
@@ -659,6 +671,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     setEditProctorUserId(shift.proctorUserId ?? '')
     setEditExaminerUserId(shift.examinerUserId ?? '')
     setEditCheckInPhotoPolicy(shift.checkInPhotoPolicy ?? 'REQUIRED_WITH_PROCTOR_FALLBACK')
+    setEditAllowMultipleDisplays(shift.allowMultipleDisplays ?? false)
+    setEditEnforceUniqueDevice(shift.enforceUniqueDevice ?? true)
+    setEditEnableKeyboardLockdown(shift.enableKeyboardLockdown ?? true)
+    setEditEnableFocusMonitoring(shift.enableFocusMonitoring ?? true)
     setEditMaxSeats(String(shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY))
     setEditError('')
   }
@@ -777,6 +793,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         examinerUserId: examinerId,
         maxSeats: capacityCheck.value,
         checkInPhotoPolicy: editCheckInPhotoPolicy,
+        allowMultipleDisplays: editAllowMultipleDisplays,
+        enforceUniqueDevice: editEnforceUniqueDevice,
+        enableKeyboardLockdown: editEnableKeyboardLockdown,
+        enableFocusMonitoring: editEnableFocusMonitoring,
       })
       toast.success('Đã cập nhật ca thi thành công.')
       setEditingShift(null)
@@ -2573,7 +2593,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             >
               {editError ? (
                 <div
+                  ref={editErrorRef}
                   role="alert"
+                  tabIndex={-1}
                   className={cn(
                     eoUi.focusDanger,
                     'rounded-xl border px-4 py-3 text-sm font-medium text-[#B8344B]',
@@ -2759,6 +2781,16 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   <option value="DISABLED">Tắt kiểm tra ảnh</option>
                 </select>
               </label>
+              <ShiftKioskPolicyFields
+                value={{ allowMultipleDisplays: editAllowMultipleDisplays, enforceUniqueDevice: editEnforceUniqueDevice, enableKeyboardLockdown: editEnableKeyboardLockdown, enableFocusMonitoring: editEnableFocusMonitoring }}
+                disabled={editBusy}
+                onChange={(key, value) => {
+                  if (key === 'allowMultipleDisplays') setEditAllowMultipleDisplays(value as boolean)
+                  if (key === 'enforceUniqueDevice') setEditEnforceUniqueDevice(value as boolean)
+                  if (key === 'enableKeyboardLockdown') setEditEnableKeyboardLockdown(value as boolean)
+                  if (key === 'enableFocusMonitoring') setEditEnableFocusMonitoring(value as boolean)
+                }}
+              />
             </form>
           </FormDialog>
         ) : null}

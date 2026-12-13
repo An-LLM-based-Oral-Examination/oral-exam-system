@@ -130,6 +130,11 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 GradesPublishedAt = sh.StudentExamTickets.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt),
                 sh.CertificateHash,
                 sh.CheckInPhotoPolicy,
+                sh.AllowMultipleDisplays,
+                sh.EnforceUniqueDevice,
+                sh.EnableKeyboardLockdown,
+                sh.EnableFocusMonitoring,
+                sh.PolicyVersion,
                 AssignedTicketsCount = sh.StudentExamTickets.Count()
             })
             .ToListAsync(cancellationToken);
@@ -177,7 +182,11 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 attemptType,
                 sh.AssignedTicketsCount,
                 remainingSeats,
-                sh.CheckInPhotoPolicy);
+                sh.CheckInPhotoPolicy,
+                sh.AllowMultipleDisplays,
+                sh.EnforceUniqueDevice,
+                sh.EnableKeyboardLockdown,
+                sh.PolicyVersion, sh.EnableFocusMonitoring);
         }).ToList();
 
         return Result<List<ExamShiftResponse>>.Success(shifts);

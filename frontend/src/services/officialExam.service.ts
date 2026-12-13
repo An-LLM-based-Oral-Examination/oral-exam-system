@@ -32,6 +32,7 @@ import type {
   KioskWritingDraftStateDto,
 } from '@/types/mf04V3.types'
 import type {
+  KioskEnvironmentPolicy,
   AcknowledgeOfficialGradeResponse,
   AddSessionCandidatesRequest,
   AddSessionCandidatesResponse,
@@ -633,6 +634,11 @@ function normalizeShift(value: unknown): ExamShift {
     assignedTicketsCount,
     remainingSeats,
     checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as ExamShift['checkInPhotoPolicy'],
+    allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+    enforceUniqueDevice: readBoolean(record, 'enforceUniqueDevice') ?? true,
+    enableKeyboardLockdown: readBoolean(record, 'enableKeyboardLockdown') ?? true,
+    enableFocusMonitoring: readBoolean(record, 'enableFocusMonitoring') ?? true,
+    policyVersion: readNumber(record, 'policyVersion') ?? 1,
   }
 }
 
@@ -1897,7 +1903,7 @@ export const officialExamService = {
 
   async getKioskEnvironmentPolicy(
     shiftId: string,
-  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+  ): Promise<KioskEnvironmentPolicy> {
     const response = await apiClient.get<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
     )
@@ -1905,13 +1911,18 @@ export const officialExamService = {
     return {
       shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
       allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+      enableKeyboardLockdown: readBoolean(record, 'enableKeyboardLockdown') ?? true,
+      enableFocusMonitoring: readBoolean(record, 'enableFocusMonitoring') ?? true,
+      enforceUniqueDevice: readBoolean(record, 'enforceUniqueDevice') ?? true,
+      checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as KioskEnvironmentPolicy['checkInPhotoPolicy'],
+      policyVersion: readNumber(record, 'policyVersion') ?? 1,
     }
   },
 
   async updateKioskEnvironmentPolicy(
     shiftId: string,
     allowMultipleDisplays: boolean,
-  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+  ): Promise<KioskEnvironmentPolicy> {
     const response = await apiClient.put<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
       { allowMultipleDisplays },
@@ -1920,6 +1931,11 @@ export const officialExamService = {
     return {
       shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
       allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+      enableKeyboardLockdown: readBoolean(record, 'enableKeyboardLockdown') ?? true,
+      enableFocusMonitoring: readBoolean(record, 'enableFocusMonitoring') ?? true,
+      enforceUniqueDevice: readBoolean(record, 'enforceUniqueDevice') ?? true,
+      checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as KioskEnvironmentPolicy['checkInPhotoPolicy'],
+      policyVersion: readNumber(record, 'policyVersion') ?? 1,
     }
   },
 

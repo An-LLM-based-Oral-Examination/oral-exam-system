@@ -386,6 +386,10 @@ public sealed class BatchOpenExamShiftsRequest
     public DateTime StartTime { get; set; }
     public DateTime EndTime { get; set; }
     public string CheckInPhotoPolicy { get; set; } = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback;
+    public bool AllowMultipleDisplays { get; set; }
+    public bool EnforceUniqueDevice { get; set; } = true;
+    public bool EnableKeyboardLockdown { get; set; } = true;
+    public bool EnableFocusMonitoring { get; set; } = true;
     public IReadOnlyList<BatchOpenExamShiftRoomDto> Rooms { get; set; } = Array.Empty<BatchOpenExamShiftRoomDto>();
 }
 
@@ -437,6 +441,10 @@ public sealed class OpenExamShiftRequest
     public Guid ExaminerUserId { get; set; }
     public int MaxSeats { get; set; } = OfficialExamRules.DefaultShiftCapacity;
     public string CheckInPhotoPolicy { get; set; } = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback;
+    public bool AllowMultipleDisplays { get; set; }
+    public bool EnforceUniqueDevice { get; set; } = true;
+    public bool EnableKeyboardLockdown { get; set; } = true;
+    public bool EnableFocusMonitoring { get; set; } = true;
 }
 
 public sealed record ExamShiftResponse(
@@ -459,7 +467,12 @@ public sealed record ExamShiftResponse(
     string ExamAttemptType = OralExamination.Domain.Enums.OfficialExamAttemptType.FinalExam,
     int AssignedTicketsCount = 0,
     int RemainingSeats = OfficialExamRules.DefaultShiftCapacity,
-    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback);
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback,
+    bool AllowMultipleDisplays = false,
+    bool EnforceUniqueDevice = true,
+    bool EnableKeyboardLockdown = true,
+    int PolicyVersion = 1,
+    bool EnableFocusMonitoring = true);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {

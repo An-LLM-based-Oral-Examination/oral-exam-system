@@ -80,3 +80,6 @@ test-results/
 frontend/test-results/
 frontend/playwright-report/
 
+# Disposable local fixtures, SDK shims and test evidence (never application source).
+/tmp/
+

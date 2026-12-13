@@ -10,7 +10,6 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Common;
-using OralExamination.Application.Features.OfficialExams.KioskEnvironmentPolicy;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -253,18 +252,13 @@ public sealed class KioskHeartbeatCommandHandler(
             || examExpired
             || !ExamShiftWindow.IsOpenStatus(currentShiftStatus);
 
-        var multipleDisplayValue = await context.SystemConfigs
-            .AsNoTracking()
-            .Where(config => config.Key == KioskEnvironmentPolicyKeys.ForShift(ticket.ShiftId))
-            .Select(config => config.Value)
-            .SingleOrDefaultAsync(cancellationToken);
-        var allowMultipleDisplays = KioskEnvironmentPolicyKeys.Parse(multipleDisplayValue);
+        var allowMultipleDisplays = ticket.Shift.AllowMultipleDisplays;
 
         var notice = BuildNotice(
             isLocked,
             shouldTerminateExam,
             request.DisplayCount,
-            request.IsFullscreen,
+            ticket.Shift.EnableFocusMonitoring ? request.IsFullscreen : null,
             request.AudioLevelDb,
             allowMultipleDisplays);
 
@@ -289,7 +283,7 @@ public sealed class KioskHeartbeatCommandHandler(
             ActiveSlotDeadlineUtc: activeSlot?.DeadlineUtc,
             ActiveSlotRemainingSeconds: activeSlotRemainingSeconds,
             SlotStates: slotStateDtos,
-            AllowMultipleDisplays: allowMultipleDisplays));
+            AllowMultipleDisplays: allowMultipleDisplays, EnableFocusMonitoring: ticket.Shift.EnableFocusMonitoring));
     }
 
     private static string? BuildNotice(
