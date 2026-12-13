@@ -1,4 +1,4 @@
-import { Suspense } from 'react'
+import { lazy, Suspense } from 'react'
 import { Navigate, Outlet, Route, createRoutesFromElements } from 'react-router-dom'
 import { AdminDashboardRouteEntry } from '@/routes/AdminDashboardRouteEntry'
 import { AppLayout } from '@/components/layout/AppLayout'
@@ -23,11 +23,9 @@ import {
   DepartmentCourseDetailPage,
   QuestionReviewRequestsPage,
   ExamAuthoringPage,
-  ExamAuthoringDetailPage,
   ExamPreparationPage,
   ExamPreparationDetailPage,
   AppealManagementPage,
-  AuditEvidencePage,
   CreateQuestionPage,
   DeadLetterQueuePage,
   InClassLiveRedirect,
@@ -67,6 +65,9 @@ import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import { UnauthorizedPage } from '@/pages/auth/UnauthorizedPage'
 import { NotFoundPage } from '@/pages/auth/NotFoundPage'
 import { PortalSuspenseOutlet } from '@/routes/PortalSuspenseOutlet'
+
+const LecturerExamReviewPage = lazy(() => import('@/pages/lecturer/LecturerExamReviewPage')
+  .then((module) => ({ default: module.LecturerExamReviewPage })))
 
 export const appRoutes = createRoutesFromElements(
   <Route errorElement={<RouterErrorElement />}>
@@ -287,7 +288,7 @@ export const appRoutes = createRoutesFromElements(
           >
             <Route path={ROUTE_PATHS.lecturer.dashboard} element={<LecturerDashboardPage />} />
             <Route path="/lecturer/exam-authoring" element={<ExamAuthoringPage />} />
-            <Route path="/lecturer/exam-authoring/:sessionId/:assignmentId" element={<ExamAuthoringDetailPage />} />
+            <Route path="/lecturer/exam-authoring/:sessionId/:assignmentId" element={<ExamAuthoringPage />} />
             <Route path={ROUTE_PATHS.lecturer.classes} element={<LecturerClassManagementPage />} />
             <Route path={`${ROUTE_PATHS.lecturer.classes}/:classId`} element={<LecturerClassDetailPage />} />
             <Route
@@ -296,10 +297,11 @@ export const appRoutes = createRoutesFromElements(
             />
             <Route path={ROUTE_PATHS.lecturer.questionBank} element={<QuestionStudioPage />} />
             <Route path={ROUTE_PATHS.lecturer.createQuestion} element={<CreateQuestionPage />} />
-            <Route path={ROUTE_PATHS.lecturer.audit} element={<AuditEvidencePage />} />
+            <Route path={ROUTE_PATHS.lecturer.audit} element={<LecturerExamReviewPage />} />
+            <Route path={`${ROUTE_PATHS.lecturer.audit}/:shiftId`} element={<LecturerExamReviewPage />} />
             <Route
               path={`${ROUTE_PATHS.lecturer.appeals}/:appealId?`}
-              element={<AppealManagementPage />}
+              element={<LecturerExamReviewPage />}
             />
           </Route>
         </Route>

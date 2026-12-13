@@ -1,5 +1,6 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, Check, LoaderCircle, RefreshCw, Search, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react'
+import { CalendarDays, Check, LoaderCircle, Search, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { RosterDate } from '@/components/common/RosterDate'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -436,7 +437,7 @@ export function DepartmentLecturerAssignmentPage({
                   type="button"
                   aria-label="Xóa tìm kiếm"
                   disabled={saving || loadingAssignments}
-                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#1E3A5F] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]"
+                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D]"
                   onClick={() => {
                     setLookup({ search: '', delay: SEARCH_DELAY_MS })
                     setRemoteSearchState(null)
@@ -488,7 +489,7 @@ export function DepartmentLecturerAssignmentPage({
                     type="button"
                     disabled={saving || loadingAssignments}
                     onClick={toggleAllVisible}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
                   >
                     {allVisibleSelected ? (
                       <X className="size-3.5" aria-hidden="true" />
@@ -519,7 +520,7 @@ export function DepartmentLecturerAssignmentPage({
                           'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition',
                           checked
                             ? 'border-[#4988C4] bg-[#E7F3FB]'
-                            : 'border-[#7290B0] bg-[#F8FBFD] hover:border-[#4988C4]',
+                            : 'border-[#7290B0] bg-[#F8FBFD] enabled:hover:border-[#4988C4]',
                         )}
                       >
                         <span
@@ -606,10 +607,7 @@ export function DepartmentLecturerAssignmentPage({
                     }}
                   />
                 </div>}
-                <button type="button" className={ds.outlineButton} disabled={saving || loadingAssignments} onClick={refresh}>
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  Làm mới
-                </button>
+                <RefreshButton onClick={refresh} disabled={saving || loadingAssignments} />
                 <button type="button" className={ds.primaryButton} disabled={disabled} onClick={() => setAddOpen(true)}>
                   <UserRoundPlus className="size-4" aria-hidden="true" /> Thêm phân công
                 </button>
@@ -640,7 +638,7 @@ export function DepartmentLecturerAssignmentPage({
                     <RosterDate label="Ngày phân công" value={row.assignedAt} />
                     <button
                       type="button"
-                      className={cn(ds.outlineButton, 'ml-auto h-9 shrink-0 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed] focus-visible:outline-[#b8344b]')}
+                      className={cn(ds.dangerOutlineButton, 'ml-auto h-9 shrink-0 px-3 text-xs')}
                       disabled={disabled}
                       aria-label={`Gỡ phân công ${row.fullName}`}
                       onClick={() =>

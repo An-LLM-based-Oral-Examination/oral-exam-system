@@ -16,16 +16,18 @@ export const palette = {
 
 const panelShadow = 'shadow-[0_1px_0_#fff_inset,0_4px_12px_rgba(15,40,84,0.1)]'
 
+export const SECTION_LIST_PAGE_SIZE = 5
+
 export const ds = {
   page: 'space-y-6',
   /** Chiều rộng theo loại bộ lọc trên trang, không dùng trong form/popup. */
   filterCourse: 'w-56 max-w-full shrink-0',
   filterSemester: 'w-40 max-w-full shrink-0',
-  filterBloom: 'w-36 max-w-full shrink-0',
+  filterBloom: 'w-full min-w-0 max-w-full shrink-0 sm:w-36',
   filterStatus: 'w-44 max-w-full shrink-0',
   filterClass: 'w-48 max-w-full shrink-0',
   filterRole: 'w-48 max-w-full shrink-0',
-  filterFlow: 'w-48 max-w-full shrink-0',
+  filterFlow: 'w-full min-w-0 max-w-full shrink-0 sm:w-40',
   searchControl: 'w-60 max-w-full shrink-0',
   /** Menu rộng bằng ô mở; component vẫn giới hạn theo viewport. */
   filterMenuMinWidth: 0,
@@ -53,10 +55,22 @@ export const ds = {
     'rounded-full border border-[#9EB7D2] bg-white px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]',
   sectionHint: 'mt-0.5 text-sm text-[#1E3A5F]',
   sectionBody: 'rounded-b-2xl bg-white p-5',
+  dividedList: 'divide-y divide-[#B7CBE0] border-b border-[#B7CBE0] bg-white',
+  dividedListRow: 'px-4 py-4 sm:px-5',
+  listRowViewing: 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55',
+  listRowSelected: 'bg-[#4988C4]/16',
+  listState: 'bg-white p-5',
+  listFilters: 'bg-white px-5 pt-2',
+  listRowAction: 'h-9 min-h-9 px-3 text-xs',
+  listRowIcon: 'grid size-10 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]',
   primaryButton:
-    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
+    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] [&:any-link]:hover:-translate-y-0.5 [&:any-link]:hover:bg-[#0F2854] [&:any-link]:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   outlineButton:
-    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
+    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] [&:any-link]:hover:-translate-y-0.5 [&:any-link]:hover:border-[#1C4D8D] [&:any-link]:hover:bg-[#E7F3FB] [&:any-link]:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
+  dangerButton:
+    'inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#c2415b] px-4 text-sm font-bold text-white shadow-[0_8px_16px_rgba(194,65,91,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#a4334b] enabled:hover:shadow-[0_12px_22px_rgba(164,51,75,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transform-none',
+  dangerOutlineButton:
+    'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#d45b66] bg-[#fff0f1] px-4 text-sm font-bold text-[#a32232] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#a32232] enabled:hover:bg-[#ffe1e5] enabled:hover:text-[#8a1927] enabled:hover:shadow-[0_8px_16px_rgba(163,34,50,0.14)] focus-visible:outline-2 focus-visible:outline-[#a32232] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   successChip:
     'inline-flex items-center gap-1 rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]',
   dangerChip:
@@ -88,7 +102,7 @@ export const overlay = {
   scrimCenter:
     'fixed inset-0 flex items-center justify-center bg-[#0F2854]/50 p-4 backdrop-blur-[3px] sm:p-5',
   scrimDrawer:
-    'fixed inset-0 bg-[#0F2854]/25 backdrop-blur-[1px] lg:bg-[#0F2854]/15',
+    'pointer-events-auto fixed inset-0 bg-transparent backdrop-blur-0 lg:pointer-events-none',
   panel:
     'flex w-full flex-col overflow-hidden rounded-t-3xl border border-[#9EB7D2] bg-white shadow-[0_24px_60px_rgba(15,40,84,0.22)] sm:rounded-3xl',
   panelCompact:
@@ -101,7 +115,7 @@ export const overlay = {
   footer:
     'shrink-0 flex flex-col-reverse gap-2 border-t border-[#9EB7D2] bg-[#F4FBFD] px-5 py-3.5 sm:flex-row sm:justify-end sm:px-5',
   close:
-    'flex size-11 sm:size-10 shrink-0 items-center justify-center rounded-xl border border-[#7290B0] bg-white text-[#1E3A5F] transition hover:bg-[#F4FBFD] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-45 motion-reduce:transition-none',
+    'flex size-11 sm:size-10 shrink-0 items-center justify-center rounded-xl border border-[#7290B0] bg-white text-[#1E3A5F] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-45 motion-reduce:transition-none',
   iconWrap:
     'flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[#1C4D8D] text-white',
   eyebrow: 'text-[11px] font-bold tracking-[0.08em] text-[#1C4D8D] uppercase',

@@ -5,7 +5,11 @@ import { cn } from '@/lib/utils'
 
 const EXPLICIT_LEFT_PADDING_PATTERN = /(?:^|\s)(?:pl|ps)-\S+/
 
-export function SearchField({ className, ...props }: ComponentPropsWithRef<'input'>) {
+export function SearchField({
+  className,
+  hideNativeClear = false,
+  ...props
+}: ComponentPropsWithRef<'input'> & { hideNativeClear?: boolean }) {
   const hasExplicitPaddingLeft =
     typeof className === 'string' && EXPLICIT_LEFT_PADDING_PATTERN.test(className)
 
@@ -23,6 +27,7 @@ export function SearchField({ className, ...props }: ComponentPropsWithRef<'inpu
           'h-10 rounded-full pr-3 pl-9',
           className,
           !hasExplicitPaddingLeft && 'pl-9',
+          hideNativeClear && '[&::-webkit-search-cancel-button]:hidden',
         )}
       />
     </>

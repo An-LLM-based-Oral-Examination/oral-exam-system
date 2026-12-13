@@ -11,7 +11,6 @@ import {
   BookOpen,
   CalendarDays,
   ChevronLeft,
-  ClipboardCheck,
   ClipboardList,
   FileCheck2,
   FilePenLine,
@@ -79,8 +78,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Quản lý lớp học', path: ROUTE_PATHS.lecturer.classes, icon: UsersRound },
     { label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank, icon: BookOpenCheck, end: true },
     { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
-    { label: 'Hậu kiểm thi thật', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
-    { label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
+    { label: 'Công tác chấm thi', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
   ],
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },
@@ -317,7 +315,8 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                     className={({ isActive }) =>
                       cn(
                         'group relative flex min-h-11 items-center gap-3 overflow-hidden rounded-xl px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
-                        (isActive || (path === ROUTE_PATHS.departmentHead.questionReview && location.pathname === ROUTE_PATHS.departmentHead.questionBank))
+                        (isActive || (path === ROUTE_PATHS.lecturer.audit && location.pathname.startsWith(ROUTE_PATHS.lecturer.appeals)) ||
+                          (path === ROUTE_PATHS.departmentHead.questionReview && location.pathname === ROUTE_PATHS.departmentHead.questionBank))
                           ? 'bg-[#1C4D8D] text-white'
                           : 'bg-[#D7F1F8] text-[#1C4D8D] hover:bg-[#c5e8f3] hover:text-[#0F2854]',
                         collapsed && 'md:justify-center md:px-0',

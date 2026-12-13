@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarDays, Clock3, DoorOpen, RefreshCw, Ticket } from 'lucide-react'
@@ -179,18 +180,7 @@ export function ProctorShiftsPage() {
             <p className={ds.sectionHint}>Các ca bạn được phân công coi thi tại phòng</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void load()}
-              className={cn(ds.outlineButton, 'min-h-10')}
-              disabled={loading}
-            >
-              <RefreshCw
-                className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void load()} busy={loading} />
           </div>
         </div>
 

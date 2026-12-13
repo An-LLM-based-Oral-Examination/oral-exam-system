@@ -1,10 +1,10 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
   ClipboardList,
   LoaderCircle,
-  RefreshCw,
   RotateCcw,
 } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
@@ -350,19 +350,7 @@ export function DeadLetterQueuePage() {
                 className={ds.filterStatus}
                 buttonClassName={adminUi.filterButton}
               />
-              <button
-                type="button"
-                className={adminUi.btnSecondary}
-                onClick={() => void load()}
-                disabled={loading}
-              >
-                <RefreshCw
-                  className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                  strokeWidth={1.85}
-                  aria-hidden="true"
-                />
-                Làm mới
-              </button>
+              <RefreshButton onClick={() => void load()} busy={loading} />
             </div>
           </div>
         ) : (
@@ -391,19 +379,7 @@ export function DeadLetterQueuePage() {
                   className={ds.filterStatus}
                   buttonClassName="min-h-11 rounded-xl border-[#4988C4] font-medium text-[#0F2854]"
                 />
-                <button
-                  type="button"
-                  className={adminUi.btnSecondary}
-                  onClick={() => void load()}
-                  disabled={loading}
-                >
-                  <RefreshCw
-                    className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                    strokeWidth={1.85}
-                    aria-hidden="true"
-                  />
-                  Làm mới
-                </button>
+                <RefreshButton onClick={() => void load()} busy={loading} />
               </div>
             }
           />

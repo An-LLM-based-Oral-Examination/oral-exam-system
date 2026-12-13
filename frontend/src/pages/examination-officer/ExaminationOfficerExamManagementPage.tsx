@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
@@ -1339,14 +1340,7 @@ export function ExaminationOfficerExamManagementPage() {
               className="w-full shrink-0 sm:w-44"
               menuMinWidth={184}
             />
-            <button
-              type="button"
-              onClick={() => void loadPage()}
-              disabled={isLoading}
-              className={cn(eoUi.btnOutline, 'shrink-0')}
-            >
-              <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
-            </button>
+            <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
           </div>
         </div>
 

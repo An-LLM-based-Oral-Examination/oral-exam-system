@@ -32,6 +32,7 @@ public sealed class AuditEvidenceItemDto
     }
     public decimal? FinalScore { get; set; }
     public bool IsLocked { get; set; }
+    public bool IsManuallyReviewed { get; set; }
     public Guid? SubmissionId { get; set; }
     public string? OverrideReason { get; set; }
     public Guid? QuestionId { get; set; }

@@ -17,8 +17,10 @@ interface FilterDropMenuProps {
   options: FilterDropMenuOption[]
   onChange: (value: string) => void
   className?: string
+  descriptionClassName?: string
   buttonClassName?: string
   menuMinWidth?: number
+  compact?: boolean
   wrapOptions?: boolean
   /** Kiểu bo góc nút mở: 'rounded' (12px mềm hiện đại) hoặc 'pill' (bo tròn đầy). */
   triggerShape?: 'rounded' | 'pill'
@@ -48,8 +50,10 @@ export function FilterDropMenu({
   options,
   onChange,
   className,
+  descriptionClassName,
   buttonClassName,
   menuMinWidth = 176,
+  compact = false,
   wrapOptions = false,
   triggerShape = 'rounded',
   emptyText = 'Không có dữ liệu',
@@ -200,7 +204,7 @@ export function FilterDropMenu({
           triggerShape === 'pill' ? 'rounded-full pl-4 pr-11' : 'rounded-xl',
           invalid
             ? 'border-[#c2415b] bg-[#fff7f8] focus-visible:border-[#c2415b] focus-visible:ring-3 focus-visible:ring-[#c2415b]/20'
-            : 'border-[#4988C4]/45 hover:border-[#1C4D8D]/70 hover:bg-[#F8FBFF] focus-visible:border-[#1C4D8D] focus-visible:ring-3 focus-visible:ring-[#1C4D8D]/12',
+            : 'border-[#4988C4]/45 enabled:hover:border-[#1C4D8D]/70 enabled:hover:bg-[#F8FBFF] focus-visible:border-[#1C4D8D] focus-visible:ring-3 focus-visible:ring-[#1C4D8D]/12',
           unavailable ? 'cursor-default opacity-65 text-[#1E3A5F]' : 'cursor-pointer text-[#0F2854]',
           open && !invalid && 'border-[#1C4D8D] bg-white ring-3 ring-[#1C4D8D]/12',
           open && invalid && 'ring-3 ring-[#c2415b]/20',
@@ -233,7 +237,10 @@ export function FilterDropMenu({
               width: box.width,
               maxHeight: box.maxHeight,
             }}
-            className="fixed z-[120] overflow-y-auto rounded-2xl border border-[#4988C4]/35 bg-white/98 p-1.5 backdrop-blur-md shadow-[0_18px_40px_-12px_rgba(15,40,84,0.18),0_4px_12px_-4px_rgba(28,77,141,0.10)] animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none"
+            className={cn(
+              'fixed z-[120] overflow-y-auto border border-[#4988C4]/35 bg-white/98 backdrop-blur-md shadow-[0_18px_40px_-12px_rgba(15,40,84,0.18),0_4px_12px_-4px_rgba(28,77,141,0.10)] animate-in fade-in-0 zoom-in-95 duration-150 motion-reduce:animate-none',
+              compact ? 'rounded-xl p-1' : 'rounded-2xl p-1.5',
+            )}
           >
             {options.map((option) => {
               const isSelected = selectedValues.includes(option.value)
@@ -255,11 +262,12 @@ export function FilterDropMenu({
                     }}
                     className={cn(
                       'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:bg-[#EDF6FE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1C4D8D]/45 motion-reduce:transition-none',
+                      compact && 'min-h-8 gap-0.5 rounded-lg px-1 py-1 text-xs tabular-nums',
                       isOptionDisabled
                         ? 'cursor-not-allowed text-[#526D8F] opacity-50'
                         : isSelected
                           ? 'bg-[#EDF6FE] font-semibold text-[#1C4D8D]'
-                          : 'font-medium text-[#0F2854] hover:bg-[#F3F8FE] hover:text-[#1C4D8D]',
+                          : 'font-medium text-[#0F2854] enabled:hover:bg-[#F3F8FE] enabled:hover:text-[#1C4D8D]',
                     )}
                   >
                     <span className="min-w-0 flex-1">
@@ -272,12 +280,12 @@ export function FilterDropMenu({
                         {option.label}
                       </span>
                       {option.description ? (
-                        <span className="mt-0.5 block truncate text-xs font-normal text-[#526D8F]">
+                        <span className={cn('mt-0.5 block truncate text-xs font-normal text-[#526D8F]', descriptionClassName)}>
                           {option.description}
                         </span>
                       ) : null}
                     </span>
-                    {isSelected && <Check className="size-4 shrink-0 text-[#1C4D8D]" />}
+                    {isSelected && <Check className={cn('shrink-0 text-[#1C4D8D]', compact ? 'size-3' : 'size-4')} />}
                   </button>
                 </li>
               )

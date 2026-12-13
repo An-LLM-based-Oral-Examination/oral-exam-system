@@ -1,4 +1,3 @@
-import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import {
   AlertCircle,
@@ -15,6 +14,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react'
+import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { TwoStepProgress } from '@/design/TwoStepProgress'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
@@ -41,7 +41,6 @@ import { userMessage } from '@/lib/userMessage'
 import { preparationError } from '@/lib/examPreparation'
 import {
   bloomOptions,
-  formatSectionHeading,
   questionErrors,
   slotRequiresAudio,
   slotToConstraints,
@@ -191,7 +190,6 @@ export function PaperQuestionFields({
   const availableBloomOptions = pinnedBloom ? [pinnedBloom] : bloomOptions
   const bloomFixed = readOnly || Boolean(pinnedBloom && q.bloomLevel === pinnedBloom)
   const bloomLocked = bloomFixed || busy
-  const clo = clos.find((c) => c.id === q.cloId)
   async function upload(file?: File) {
     if (!file || !canEditImage || busy || isUploadingRef.current) return
     const normalizedType = file.type.toLowerCase()
@@ -257,21 +255,16 @@ export function PaperQuestionFields({
     })
   }
   return (
-    <div className="min-w-0 space-y-3">
+    <div className="min-w-0 space-y-[10px]">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-bold text-[#0F2854]">Câu {index + 1}</h3>
         <QuestionDifficultyBadge difficulty={slot.difficulty} />
-        {slot.sectionTitle && (
-          <span className={ds.infoChip}>
-            {formatSectionHeading(slot.sectionOrderIndex, slot.sectionTitle)}
-          </span>
-        )}
         {slot.questionTypeName && (
           <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
             {slot.questionTypeName}
           </span>
         )}
-        {!archetypeMeta.isSimpleStandard && (
+        {!slot.questionTypeName && !archetypeMeta.isSimpleStandard && (
           <span className={ds.infoChip}>{archetypeMeta.shortLabel}</span>
         )}
         {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
@@ -286,53 +279,35 @@ export function PaperQuestionFields({
         {hasSlotMaxAudioPlays && (
           <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lượt</span>
         )}
-        {slot.allowNotepad && <span className={ds.mutedChip}>Bảng nháp</span>}
         {!archetypeMeta.isSimpleStandard && slot.keepStimulusVisible === false && (
           <span className="inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-bold text-[#94600e]">
             Ẩn ngữ liệu khi trả lời
           </span>
         )}
-        {!archetypeMeta.isSimpleStandard &&
-          ((slot.prepSeconds ?? 0) > 0 || slot.maxAudioPlays != null) &&
-          slot.keepStimulusVisible !== false && (
-            <span className={ds.mutedChip}>Giữ ngữ liệu</span>
-          )}
         {slot.contextSourceGlobalOrderIndex != null && (
           <span className={ds.infoChip}>
             Đối chiếu Câu {slot.contextSourceGlobalOrderIndex}
           </span>
         )}
-        {slot.targetCloId && (
-          <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
-            CLO bắt buộc: {requiredCloLabel ?? 'Theo Khung đề'}
-          </span>
-        )}
-        {pinnedBloom && (
-          <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#F4FBFD] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
-            Bloom bắt buộc: {pinnedBloom}
-          </span>
-        )}
         {typeof slot.maxPoints === 'number' && (
           <span className={ds.successChip}>Trọng số {slot.maxPoints.toFixed(2)} đ</span>
         )}
-        <span className={ds.infoChip}>
-          {readOnly
-            ? 'Từ ngân hàng · Chỉ đọc'
-            : q.origin === 'ai'
-              ? 'Nguồn AI · Cần rà soát'
-              : 'Soạn thủ công'}
-        </span>
-        {(onPickFromBank || onClear) && (
+        {(readOnly || q.origin === 'ai') && (
+          <span className={ds.infoChip}>
+            {readOnly ? 'Từ ngân hàng · Chỉ đọc' : 'Nguồn AI · Cần rà soát'}
+          </span>
+        )}
+        {onClear && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {onPickFromBank && (
               <button
                 type="button"
                 onClick={onPickFromBank}
                 disabled={busy}
-                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#F4FBFD] px-3 text-xs font-bold text-[#1C4D8D] transition-colors hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-45"
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-[#F4FBFD] px-3 text-xs font-bold text-[#1C4D8D] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-45"
               >
                 <BookOpen className="size-3.5" aria-hidden="true" />
-                {onClear ? 'Đổi từ kho' : 'Chọn từ kho'}
+                Đổi từ kho
               </button>
             )}
             {onClear && (
@@ -340,7 +315,7 @@ export function PaperQuestionFields({
                 type="button"
                 onClick={onClear}
                 disabled={busy}
-                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff1f2] px-3 text-xs font-bold text-[#b8344b] transition-colors hover:border-[#b8344b] hover:bg-[#ffe4e8] focus-visible:outline-2 focus-visible:outline-[#b8344b] disabled:opacity-45"
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-rose-500 bg-[#fff1f2] px-3 text-xs font-bold text-[#b8344b] transition-colors enabled:hover:border-[#b8344b] enabled:hover:bg-[#ffe4e8] focus-visible:outline-2 focus-visible:outline-[#b8344b] disabled:opacity-45"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" /> Xóa
               </button>
@@ -359,7 +334,7 @@ export function PaperQuestionFields({
         canAdvance
         onStepChange={onStep}
       />
-      <fieldset disabled={busy} className="min-w-0 space-y-3 disabled:opacity-70">
+      <fieldset disabled={busy} className="min-w-0 space-y-[10px] disabled:opacity-70">
         {readOnly && (!archetypeMeta.isSimpleStandard || showAudioField || showSubItemsEditor || showWritingConfig) && (
           <div className="flex items-start gap-2 rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2 text-xs text-[#1E3A5F]">
             <Lock className="mt-0.5 size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
@@ -374,7 +349,7 @@ export function PaperQuestionFields({
           <>
             <div
               className={cn(
-                'grid min-w-0 gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] sm:p-4',
+                'grid min-w-0 gap-2 rounded-2xl border border-[#9EB7D2] bg-white p-[16px] sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
                 ds.panelShadow,
               )}
             >
@@ -398,12 +373,6 @@ export function PaperQuestionFields({
                   menuMinWidth={0}
                 />
                 <FieldError message={errors.cloId} />
-                {clo && (
-                  <p className="mt-1.5 text-xs text-[#1E3A5F]">
-                    Bloom mục tiêu CLO:{' '}
-                    <span className="font-semibold text-[#1C4D8D]">{clo.bloomLevel}</span>
-                  </p>
-                )}
               </div>
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.bloomLevel))}>
@@ -413,10 +382,10 @@ export function PaperQuestionFields({
                   <div
                     role="note"
                     aria-label={`Bloom câu hỏi: ${q.bloomLevel || '—'} (cố định)`}
-                    className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F4F8FC] px-3.5 text-sm font-bold text-[#1C4D8D]"
+                    className="mt-1.5 flex h-10 w-full min-w-0 items-center gap-2 rounded-xl border border-[#4988C4]/45 bg-[#F4F8FC] px-3.5 text-sm font-medium text-[#1E3A5F]"
                   >
                     <Lock className="size-3.5 shrink-0 text-[#4A6788]" aria-hidden="true" />
-                    <span>{q.bloomLevel || '—'}</span>
+                    <span className="truncate">{q.bloomLevel || '—'}</span>
                   </div>
                 ) : (
                   <FilterDropMenu
@@ -437,7 +406,7 @@ export function PaperQuestionFields({
               ref={pasteScopeRef}
               onPaste={handleImagePaste}
               className={cn(
-                'mb-2! min-w-0 space-y-3 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4',
+                'min-w-0 space-y-[10px] rounded-2xl border border-[#9EB7D2] bg-white p-[16px]',
                 ds.panelShadow,
               )}
             >
@@ -460,11 +429,26 @@ export function PaperQuestionFields({
               </label>
               <TextareaField
                 label="Nội dung câu hỏi"
-                className="[field-sizing:content] min-h-28"
+                labelAction={(
+                  <button
+                    type="button"
+                    onClick={() => void handlePreviewTts()}
+                    disabled={!isTestingTts && (!q.content.trim() || busy)}
+                    className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {isTestingTts ? (
+                      <Square className="size-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="size-3.5" aria-hidden="true" />
+                    )}
+                    {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                  </button>
+                )}
+                className="h-[calc(3lh+1.25rem+2px)] min-h-0 resize-none overflow-y-auto"
                 onBlur={() => touch('content')}
                 value={q.content}
                 readOnly={readOnly}
-                rows={4}
+                rows={3}
                 placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
                 onChange={(e) => update({ content: e.target.value })}
                 error={errors.content}
@@ -481,20 +465,18 @@ export function PaperQuestionFields({
                   </code>{' '}
                   để ngắt nhịp ngắn
                 </p>
-                <button
-                  type="button"
-                  onClick={() => void handlePreviewTts()}
-                  disabled={!isTestingTts && (!q.content.trim() || busy)}
-                  className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {isTestingTts ? (
-                    <Square className="size-3.5 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="size-3.5" aria-hidden="true" />
-                  )}
-                  {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
-                </button>
               </div>
+              <div className="grid min-w-0 gap-y-[10px] [&>*]:min-w-0">
+              {(canEditImage || q.imageUrl || !readOnly) && (
+              <div className={cn('space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3.5',
+                (imageError || errors.imageUrl) && fieldInvalidClass)}>
+                <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-b border-[#DCE8F2] pb-2">
+                  <div className="flex items-center gap-1.5">
+                    <ImagePlus className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span className={fieldLabelClass(Boolean(imageError || errors.imageUrl))}>Tệp hình ảnh</span>
+                  </div>
+                  <span className={ds.mutedChip}>{readOnly ? 'Chỉ xem' : 'Tùy chọn'}</span>
+                </div>
               {q.imageUrl && (
                 <QuestionImage
                   imageUrl={q.imageUrl}
@@ -502,37 +484,38 @@ export function PaperQuestionFields({
                 />
               )}
               {canEditImage ? (
-                <div>
+                <div className="space-y-2">
                   <input
                     ref={fileRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     className="hidden"
+                    aria-label="Chọn tệp hình ảnh"
                     onChange={(e) => void upload(e.target.files?.[0])}
                   />
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                    <span className="break-words text-xs text-[#1E3A5F]">
+                      {q.imageUrl ? 'Đã đính kèm ảnh' : 'PNG, JPG, WebP · Tối đa 5 MB · Có thể dán ảnh'}
+                    </span>
+                    <div className="order-first flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      className={ds.outlineButton}
+                      className={cn(ds.outlineButton, 'h-8 rounded-lg px-2.5 text-xs')}
                       onClick={() => fileRef.current?.click()}
                     >
                       <ImagePlus className="size-4" />
                       {q.imageUrl ? 'Đổi ảnh' : 'Thêm ảnh'}
                     </button>
-                    {!q.imageUrl && (
-                      <span className="text-xs text-[#1E3A5F]">
-                        PNG, JPG, WebP · tối đa 5 MB · Dán ảnh bằng Ctrl+V
-                      </span>
-                    )}
                     {q.imageUrl && (
                       <button
                         type="button"
-                        className={ds.outlineButton}
+                        className={cn(ds.dangerOutlineButton, 'h-8 rounded-lg px-2.5 text-xs')}
                         onClick={() => update({ imageUrl: '', imageDescription: '' })}
                       >
                         Bỏ ảnh
                       </button>
                     )}
+                    </div>
                   </div>
                   <FieldError message={imageError || errors.imageUrl} />
                 </div>
@@ -558,6 +541,7 @@ export function PaperQuestionFields({
               {q.imageUrl && (canEditImage || readOnly) && (
                 <TextareaField
                   label="Mô tả ảnh"
+                  className="h-[calc(2lh+1.25rem+2px)] min-h-0 resize-none overflow-y-auto"
                   value={q.imageDescription}
                   readOnly={readOnly}
                   maxLength={2000}
@@ -567,6 +551,8 @@ export function PaperQuestionFields({
                   onChange={(e) => update({ imageDescription: e.target.value })}
                   error={errors.imageDescription}
                 />
+              )}
+              </div>
               )}
               {showAudioField && (
                 <QuestionAudioStimulusField
@@ -590,6 +576,7 @@ export function PaperQuestionFields({
                   }}
                 />
               )}
+              </div>
               {showSubItemsEditor && (
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
@@ -606,7 +593,7 @@ export function PaperQuestionFields({
                 />
               )}
               {showWritingConfig && (
-                <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
+                <div className="space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
                   <p className={fieldLabelClass(Boolean(errors.authoringConfig))}>
                     Giới hạn số từ bài viết (tùy chọn)
                   </p>
@@ -693,7 +680,7 @@ export function PaperQuestionFields({
                   </span>
                 </span>
                 <textarea
-                  rows={4}
+                  rows={3}
                   value={q.sampleAnswer}
                   readOnly={readOnly}
                   onChange={(e) => update({ sampleAnswer: e.target.value })}
@@ -702,23 +689,24 @@ export function PaperQuestionFields({
                   aria-label="Đáp án mẫu"
                   aria-invalid={Boolean(errors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 [field-sizing:content] min-h-28 w-full max-w-full min-w-0 resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 h-[calc(3lh+1.25rem+2px)] w-full max-w-full min-w-0 resize-none overflow-y-auto rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     errors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
                 <FieldError message={errors.sampleAnswer} />
               </label>
-              <details className="mt-3 min-w-0">
+              <details className="min-w-0">
                 <summary className="cursor-pointer text-sm font-semibold text-[#0F2854]">
                   Ý chính (tùy chọn)
                 </summary>
                 <textarea
                   aria-label="Ý chính, mỗi dòng một ý"
+                  rows={3}
                   value={q.keyPoints.join('\n')}
                   readOnly={readOnly}
                   onChange={(e) => update({ keyPoints: e.target.value.split('\n') })}
                   placeholder={'Khái niệm trọng tâm\nLập luận cần có\nVí dụ hoặc tình huống'}
-                  className="mt-1.5 min-h-24 w-full max-w-full min-w-0 resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
+                  className="mt-1.5 h-[calc(3lh+1.25rem+2px)] w-full max-w-full min-w-0 resize-none overflow-y-auto rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                 />
               </details>
             </section>
@@ -770,7 +758,7 @@ export function PaperQuestionFields({
             </details>
             <section
               className={cn(
-                'mb-2! min-w-0 space-y-3 rounded-2xl border-2 bg-white p-3 sm:p-4',
+                'min-w-0 space-y-[10px] rounded-2xl border-2 bg-white p-3.5',
                 isRubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]',
                 ds.panelShadow,
               )}

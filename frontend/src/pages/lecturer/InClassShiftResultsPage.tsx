@@ -1,3 +1,4 @@
+import { ViewSubmissionButton } from './ViewSubmissionButton'
 import { DialogScope } from '@/design/DialogContext'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { SearchField } from '@/components/common/SearchField'
@@ -6,7 +7,6 @@ import { useSearchInput } from '@/hooks/useSearchInput'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   CalendarClock,
@@ -15,13 +15,11 @@ import {
   CircleStop,
   ClipboardList,
   Download,
-  Eye,
   GraduationCap,
   LoaderCircle,
   Lock,
   Pencil,
   Presentation,
-  RefreshCw,
   Save,
   Timer,
   UsersRound,
@@ -35,7 +33,9 @@ import { toast } from '@/components/common/toastStore'
 import { lockBodyScroll } from '@/design/bodyScrollLock'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds, overlay } from '@/design/system'
+import { ds, overlay, SECTION_LIST_PAGE_SIZE } from '@/design/system'
+import { ListPagination } from '@/components/common/ListPagination'
+import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -253,7 +253,8 @@ export function InClassShiftResultsPage() {
   const [submissions, setSubmissions] = useState<InClassSubmission[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [filter, setFilter] = useState<SubmissionFilter>('ALL')
-  const searchInput = useSearchInput()
+  const [page, setPage] = useState(1)
+  const searchInput = useSearchInput(() => setPage(1))
   const search = searchInput.query
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -445,6 +446,10 @@ export function InClassShiftResultsPage() {
       )
     })
   }, [submissions, filter, search])
+  const pageCount = Math.max(1, Math.ceil(filtered.length / SECTION_LIST_PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const start = (currentPage - 1) * SECTION_LIST_PAGE_SIZE
+  const visibleSubmissions = filtered.slice(start, start + SECTION_LIST_PAGE_SIZE)
 
   const stats = useMemo(() => {
     const activeParticipants = submissions.filter((item) => !isAbsent(item.status))
@@ -839,21 +844,23 @@ export function InClassShiftResultsPage() {
           to={classId ? `/lecturer/classes/${classId}?tab=shifts` : shift?.classId ? `/lecturer/classes/${shift.classId}?tab=shifts` : '/lecturer/classes'}>Về lớp</BackLink>
 
         <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby="shift-results-title">
-        <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between')}>
-          <div className={ds.sectionHeading}>
-            <div className={ds.sectionTitleRow}>
-              <span className={ds.sectionIconWrap}><ClipboardList className={ds.sectionIcon} aria-hidden="true" /></span>
-              <h1 id="shift-results-title" className={ds.sectionTitle}>{shift?.title ?? 'Đang tải thông tin ca...'}</h1>
-              {shift && (
-                <span className={shift.status === 'ACTIVE' && !locked ? ds.successChip : ds.infoChip}>{shiftStatusLabel(shift.status)}</span>
-              )}
+        <div className={cn(ds.sectionHeader, 'flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between')}>
+          <div className={cn(ds.sectionHeading, 'min-w-0 flex-1')}>
+            <div className="flex items-start gap-2.5">
+              <span className={cn(ds.sectionIconWrap, 'shrink-0')}><ClipboardList className={ds.sectionIcon} aria-hidden="true" /></span>
+              <div className={cn(ds.sectionTitleRow, 'min-w-0')}>
+                <h1 id="shift-results-title" className={cn(ds.sectionTitle, 'min-w-0 break-words')}>{shift?.title ?? 'Đang tải thông tin ca...'}</h1>
+                {shift && (
+                  <span className={cn(shift.status === 'ACTIVE' && !locked ? ds.successChip : ds.infoChip, 'shrink-0')}>{shiftStatusLabel(shift.status)}</span>
+                )}
+              </div>
             </div>
             {shift && (
               <ul className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-[#1E3A5F] tabular-nums">
-                {(shift.className || shift.courseCode) && (
+                {(shift.className || (shift.courseCode && !shift.title.includes(shift.courseCode))) && (
                   <li className="inline-flex items-start gap-1.5">
                     <GraduationCap className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                    <span className="font-semibold">{[shift.className, shift.courseCode].filter(Boolean).join(' · ')}</span>
+                    <span className="font-semibold">{[shift.className, shift.courseCode && !shift.title.includes(shift.courseCode) ? shift.courseCode : null].filter(Boolean).join(' · ')}</span>
                   </li>
                 )}
                 <li className="inline-flex items-start gap-1.5">
@@ -882,55 +889,44 @@ export function InClassShiftResultsPage() {
               <p className={cn(ds.sectionHint, 'line-clamp-1')}>{shift.description}</p>
             ) : null}
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:max-w-[48%] sm:justify-end">
+          <div className="flex flex-wrap items-center gap-2 xl:max-w-[46%] xl:justify-end">
                     {shift?.status === 'SCHEDULED' && !locked && (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void activateShift()}
-                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
+                        className={ds.primaryButton}
                       >
                         <CheckCircle2 className="size-3.5" />
                         Kích hoạt ca
                       </button>
                     )}
                     {shift?.status === 'ACTIVE' && !locked && (
-                      <>
                         <button
                           type="button"
                           onClick={() => setProjectorOpen(true)}
-                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#0F2854]"
+                          className={ds.primaryButton}
                         >
                           <Presentation className="size-3.5" />
-                          Chiếu mã vào phòng
+                          Chiếu mã
                         </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setConfirmCloseShift(true)}
-                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-[#fff5f6] px-3 py-1.5 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
-                        >
-                          <CircleStop className="size-3.5" />
-                          Đóng ca
-                        </button>
-                      </>
                     )}
                     {canMutateAttendance && effectiveClassId && (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void openAbsentPicker()}
-                        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#f0c5c9] bg-white px-3 py-1.5 text-xs font-bold text-[#a43c47] transition hover:bg-[#fff5f6] disabled:opacity-50"
+                        className={ds.dangerOutlineButton}
                       >
                         <UserX className="size-3.5" />
-                        Đánh dấu SV vắng mặt
+                        Đánh vắng
                       </button>
                     )}
                     <button
                       type="button"
                       disabled={exporting || loading}
                       onClick={() => void exportExcel()}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                      className={ds.outlineButton}
                     >
                       {exporting ? (
                         <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -941,49 +937,35 @@ export function InClassShiftResultsPage() {
                     </button>
           </div>
         </div>
-        <div className="space-y-5 bg-white p-5 pt-3">
-          <div className="relative">
-            <StatusTabs label="Lọc trạng thái bài làm" value={filter} options={SUBMISSION_TABS.map(tab => ({ ...tab, count: filterCounts[tab.value] }))} onChange={setFilter} className="lg:pr-64" />
-            <div className={cn(ds.searchControl, 'relative mt-3 lg:absolute lg:right-0 lg:bottom-2 lg:mt-0')}>
-              <SearchField
-                value={searchInput.draft}
-                onChange={(event) => searchInput.change(event.target.value)}
-                onKeyDown={searchInput.onKeyDown}
-                placeholder="MSSV hoặc họ tên..."
-                aria-label="Tìm sinh viên"
-                className="h-10 w-full rounded-full border border-[#4988C4] bg-white pr-3 pl-9 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#4988C4]/30"
-              />
-            </div>
+        <div className={ds.listFilters}>
+          <div className="flex flex-wrap items-end justify-between gap-x-3 border-b-2 border-[#1C4D8D]">
+          <StatusTabs
+            label="Lọc trạng thái bài làm"
+            className="border-b-0"
+            value={filter}
+            options={SUBMISSION_TABS.map((tab) => ({ ...tab, count: filterCounts[tab.value] }))}
+            onChange={(status) => {
+              setFilter(status)
+              setPage(1)
+            }}
+          />
+          <div className={cn(ds.searchControl, 'relative mb-2 ml-auto')}>
+            <SearchField
+              value={searchInput.draft}
+              onChange={(event) => searchInput.change(event.target.value)}
+              onKeyDown={searchInput.onKeyDown}
+              placeholder="MSSV hoặc họ tên..."
+              aria-label="Tìm sinh viên"
+              className="h-10 w-full rounded-full border border-[#4988C4] bg-white pr-3 pl-9 text-sm font-semibold outline-none focus:ring-2 focus:ring-[#4988C4]/30"
+            />
           </div>
-
-        {loadError && (
-          <div
-            role="alert"
-            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47] sm:mx-6"
-          >
-            <span className="flex items-center gap-2">
-              <AlertCircle className="size-4 shrink-0" />
-              {loadError}
-            </span>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void load(true)}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
-            >
-              <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} />
-              Thử lại
-            </button>
           </div>
-        )}
-
+        </div>
+        {!loading && loadError && <SectionListError />}
         {loading ? (
-          <div className="flex min-h-72 flex-col items-center justify-center text-center">
-            <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-            <p className="mt-3 text-sm font-semibold text-[#5b6b84]">Đang tải bài nộp...</p>
-          </div>
-        ) : loadError && submissions.length === 0 ? null : filtered.length === 0 ? (
-          <div className="p-4 sm:p-5">
+          <SectionListLoading label="Đang tải bài nộp..." />
+        ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
+          <div className={ds.listState}>
             <EmptyState
               icon={CircleDashed}
               title="Chưa có bài làm phù hợp"
@@ -991,8 +973,8 @@ export function InClassShiftResultsPage() {
             />
           </div>
         ) : (
-          <div className="divide-y divide-[#4988C4]/30">
-            {filtered.map((item) => {
+          <div className={ds.dividedList}>
+            {visibleSubmissions.map((item) => {
               const viewing = reviewOpen && item.id === selectedId
               const inProgress = isInProgress(item.status)
               const absent = isAbsent(item.status)
@@ -1018,7 +1000,8 @@ export function InClassShiftResultsPage() {
                     }
                   }}
                   className={cn(
-                    'relative grid cursor-pointer gap-3 px-4 py-4 transition lg:grid-cols-[minmax(0,1fr)_7rem_minmax(11rem,20rem)_110px_110px_auto] lg:items-center',
+                    ds.dividedListRow,
+                    'relative grid cursor-pointer gap-3 transition xl:grid-cols-[minmax(0,1fr)_7rem_minmax(8rem,1fr)_6rem_6rem_auto] xl:items-center xl:gap-6',
                     viewing
                       ? 'bg-[#D7F1F8] shadow-[inset_4px_0_0_0_#1C4D8D] ring-1 ring-inset ring-[#4988C4]/55'
                       : 'hover:bg-[#F4FBFD]',
@@ -1093,35 +1076,22 @@ export function InClassShiftResultsPage() {
                             studentCode: item.studentCode,
                           })
                         }}
-                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:opacity-50"
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c2415b] disabled:opacity-50"
                       >
                         <UserX className="size-3.5" aria-hidden="true" />
                         Đánh dấu vắng
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        openReview(item.id)
-                      }}
-                      className={cn(
-                        'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                        viewing
-                          ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                          : 'border-[#4988C4] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#4988C4]/18',
-                      )}
-                    >
-                      <Eye className="size-4" aria-hidden="true" />
-                      {viewing ? 'Đang xem' : 'Xem bài'}
-                    </button>
+                    <ViewSubmissionButton viewing={viewing} onOpen={() => openReview(item.id)} />
                   </div>
                 </article>
               )
             })}
           </div>
         )}
-        </div>
+        {!loading && filtered.length > 0 && (
+          <ListPagination compact label="Phân trang bài làm" page={currentPage} pageCount={pageCount} onPageChange={setPage} />
+        )}
       </section>
       </div>
 
@@ -1139,7 +1109,7 @@ export function InClassShiftResultsPage() {
                 role="dialog"
                 aria-modal="true"
               >
-                <div className={cn(overlay.header, 'bg-white')}>
+                <div className={cn(overlay.header, 'bg-white !px-4 !py-3')}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className={overlay.eyebrow}>
@@ -1147,7 +1117,9 @@ export function InClassShiftResultsPage() {
                         {reviewIndex >= 0 ? ` · ${reviewIndex + 1}/${filtered.length}` : ''}
                       </p>
                       <h2 className={cn(overlay.title, 'truncate')}>
-                        {selected.studentName}
+                        {selected.studentCode !== '—'
+                          ? `${selected.studentCode} - ${selected.studentName}`
+                          : selected.studentName}
                       </h2>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -1155,7 +1127,7 @@ export function InClassShiftResultsPage() {
                         type="button"
                         disabled={!hasPrevReview}
                         onClick={() => openAdjacentReview(-1)}
-                        className="flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                        className="flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition enabled:hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                         aria-label="Sinh viên trước"
                         title="Sinh viên trước (←)"
                       >
@@ -1165,7 +1137,7 @@ export function InClassShiftResultsPage() {
                         type="button"
                         disabled={!hasNextReview}
                         onClick={() => openAdjacentReview(1)}
-                        className="flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                        className="flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition enabled:hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                         aria-label="Sinh viên tiếp"
                         title="Sinh viên tiếp (→)"
                       >
@@ -1182,16 +1154,13 @@ export function InClassShiftResultsPage() {
                       </button>
                     </div>
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <span className="rounded-full border border-[#9EB7D2] bg-[#D7F1F8] px-2.5 py-1 text-xs font-bold text-[#1C4D8D]">
-                      MSSV {selected.studentCode !== '—' ? selected.studentCode : 'chưa có'}
-                    </span>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
                     {selected.studentEmail ? (
-                      <span className="max-w-full truncate rounded-full border border-[#9EB7D2] bg-[#D7F1F8] px-2.5 py-1 text-xs font-semibold text-[#1C4D8D]">
+                        <span className="max-w-full truncate rounded-full border border-[#9EB7D2] bg-[#D7F1F8] px-2 py-0.5 text-[11px] font-semibold text-[#1C4D8D]">
                         {selected.studentEmail}
                       </span>
                     ) : null}
-                    <span className="rounded-full border border-[#CBD8E6] bg-[#eef3f8] px-2.5 py-1 text-xs font-semibold text-[#5b6b84]">
+                    <span className="rounded-full border border-[#CBD8E6] bg-[#eef3f8] px-2 py-0.5 text-[11px] font-semibold text-[#5b6b84]">
                       {viewingAbsent
                         ? 'Vắng mặt'
                         : viewingInProgress
@@ -1202,18 +1171,18 @@ export function InClassShiftResultsPage() {
                     </span>
                   </div>
                   {!viewingInProgress && !viewingAbsent && (
-                    <div className="mt-3 grid grid-cols-2 gap-3">
-                      <div className="rounded-xl bg-[#D7F1F8] px-3 py-3 transition hover:bg-[#BDE8F5]">
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-[#D7F1F8] px-3 py-2 transition hover:bg-[#BDE8F5]">
                         <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm AI cả bài</p>
-                        <p className="mt-1 font-mono text-2xl font-black text-[#1C4D8D]">
+                        <p className="mt-0.5 font-mono text-xl font-black text-[#1C4D8D]">
                           {submissionBucket(selected) !== 'GRADING' && selected.aiScore != null
                             ? selected.aiScore.toFixed(1)
                             : '—'}
                         </p>
                       </div>
-                      <div className="rounded-xl bg-[#D7F1F8] px-3 py-3 transition hover:bg-[#BDE8F5]">
+                      <div className="rounded-xl bg-[#D7F1F8] px-3 py-2 transition hover:bg-[#BDE8F5]">
                         <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">Điểm cuối cả bài</p>
-                        <p className="mt-1 font-mono text-2xl font-black text-[#0F2854]">
+                        <p className="mt-0.5 font-mono text-xl font-black text-[#0F2854]">
                           {submissionBucket(selected) !== 'GRADING' && selected.finalScore != null
                             ? selected.finalScore.toFixed(1)
                             : '—'}
@@ -1277,7 +1246,7 @@ export function InClassShiftResultsPage() {
                                 studentCode: selected.studentCode,
                               })
                             }
-                            className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                            className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] disabled:opacity-50"
                           >
                             <UserX className="size-3.5" />
                             Đánh dấu vắng mặt
@@ -1392,7 +1361,7 @@ export function InClassShiftResultsPage() {
                 {!viewingInProgress && !viewingAbsent && (
                   <div className={cn(overlay.footer, 'bg-white')}>
                     {!locked ? (
-                      <div className="flex w-full flex-col gap-2 sm:flex-row">
+                      <div className="flex w-full flex-col items-end justify-end gap-2 sm:flex-row sm:items-center">
                         <button
                           type="button"
                           disabled={
@@ -1401,7 +1370,7 @@ export function InClassShiftResultsPage() {
                             activeAnswer.answerId.startsWith('pending-')
                           }
                           onClick={() => openGradeDialog('answer')}
-                          className={cn(ds.primaryButton, 'flex-1')}
+                          className={cn(ds.primaryButton, 'w-fit')}
                         >
                           <Pencil className="size-3.5" />
                           Chỉnh điểm câu này
@@ -1456,7 +1425,7 @@ export function InClassShiftResultsPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmCloseShift(true)}
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#c2415b] bg-[#fff5f6] px-3.5 text-sm font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                  className={ds.dangerOutlineButton}
                 >
                   <CircleStop className="size-4" />
                   Đóng ca
@@ -1467,7 +1436,7 @@ export function InClassShiftResultsPage() {
                 disabled={busy || !canFinalize}
                 title={finalizeBlockedReason || undefined}
                 onClick={() => setConfirmFinalize(true)}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#16836a] px-4 text-sm font-bold text-white shadow-[0_8px_18px_rgba(22,131,106,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#136f5a] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#16836a] px-4 text-sm font-bold text-white shadow-[0_8px_18px_rgba(22,131,106,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#136f5a] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
               >
                 <Lock className="size-4" />
                 Chốt bảng điểm thành phần
@@ -1622,7 +1591,7 @@ export function InClassShiftResultsPage() {
               <button
                 type="button"
                 onClick={() => void openAbsentPicker()}
-                className="rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-xs font-bold text-[#a43c47]"
+                className="rounded-lg border border-[#c2415b] bg-white px-2.5 py-1 text-xs font-bold text-[#a43c47] transition-colors enabled:hover:border-[#a43c47] enabled:hover:bg-[#fff0f1]"
               >
                 Thử lại
               </button>
@@ -1660,7 +1629,7 @@ export function InClassShiftResultsPage() {
                         studentCode: student.studentCode || '—',
                       })
                     }}
-                    className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg border border-[#f0c5c9] bg-[#fff5f6] px-2.5 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+                    className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg border border-[#f0c5c9] bg-[#fff5f6] px-2.5 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] disabled:opacity-50"
                   >
                     <UserX className="size-3.5" />
                     Đánh dấu vắng
@@ -1690,7 +1659,7 @@ export function InClassShiftResultsPage() {
 
       {confirmCloseShift && shift && (
         <ConfirmDialog
-          tone="warning"
+          tone="danger"
           title="Đóng ca kiểm tra?"
           message={`Đóng “${shift.title}” ngay. Sinh viên không vào ca hoặc nộp bài được nữa, sau đó bạn có thể hoàn tất hậu kiểm và chốt bảng điểm.`}
           confirmLabel="Đóng ca"

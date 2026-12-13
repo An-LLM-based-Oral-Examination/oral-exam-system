@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { TextareaField } from '@/components/common/TextareaField'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -209,10 +210,10 @@ export default function DepartmentCourseClosPage({
           />
         </div>
       )}
-      <button type="button" className={button} disabled={loading || busy} onClick={() => { prepareLoad(); setRevision(value => value + 1) }}>
-        <RefreshCw className="size-3.5" aria-hidden="true" />
-        Làm mới
-      </button>
+      <RefreshButton
+        onClick={() => { prepareLoad(); setRevision(value => value + 1) }}
+        disabled={loading || busy}
+      />
       <button className={ds.primaryButton} disabled={loading || busy || Boolean(loadError)} onClick={() => startEdit()}>
         <Plus className="size-4" aria-hidden="true" /> Thêm CLO
       </button>
@@ -284,7 +285,7 @@ export default function DepartmentCourseClosPage({
                   </button>
                   <button
                     type="button"
-                    className={cn(button, 'h-9 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed]')}
+                    className={cn(button, 'h-9 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] enabled:hover:border-[#b8344b] enabled:hover:bg-[#ffe9ed]')}
                     aria-label={`Xóa ${clo.cloCode}`}
                     disabled={busy}
                     onClick={() => { setDeleting(clo); setError(''); setNotice('') }}
@@ -346,7 +347,7 @@ export default function DepartmentCourseClosPage({
             aria-checked={form.isActive}
             disabled={busy}
             onClick={() => setForm({ ...form, isActive: !form.isActive })}
-            className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-white px-3 py-3 text-left transition hover:border-[#4988C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50 sm:col-span-2"
+            className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-white px-3 py-3 text-left transition enabled:hover:border-[#4988C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50 sm:col-span-2"
           >
             <span>
               <span className="block text-sm font-bold text-[#0F2854]">Hoạt động</span>

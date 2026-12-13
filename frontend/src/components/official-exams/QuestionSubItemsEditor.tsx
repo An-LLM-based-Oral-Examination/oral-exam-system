@@ -1,7 +1,6 @@
-import { Check, ListChecks, Lock, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, ListChecks, Lock, Plus, Trash2 } from 'lucide-react'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
-import { ds } from '@/design/system'
 import { computeSubItemScaledPoints } from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
 
@@ -105,21 +104,14 @@ export function QuestionSubItemsEditor({
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+    <div className="space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-[12px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <ListChecks className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
             <h4 className="text-xs font-bold tracking-[0.06em] text-[#0F2854] uppercase">
-              Câu con do giảng viên soạn ({items.length}/{effectiveMax})
+              Câu hỏi con
             </h4>
           </div>
-          <p className="mt-0.5 text-xs text-[#1E3A5F]">
-            Trưởng bộ môn đặt khoảng số câu và điểm tối đa của phần. Bạn chọn số câu thực tế,
-            viết nội dung, đáp án và chia trọng số; hệ thống quy đổi về điểm của phần. Các câu con
-            dùng chung thời gian của phần.
-          </p>
-        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {effectiveMax > 0 && (
             <span
@@ -130,21 +122,20 @@ export function QuestionSubItemsEditor({
                   : 'border-[#efbdc6] bg-[#fff0f1] text-[#b8344b]',
               )}
             >
-              {isInCorridor && <Check className="size-3" aria-hidden="true" />}
-              Cho phép {effectiveMin}–{effectiveMax} câu con
+              {effectiveMin === effectiveMax ? effectiveMax : `${effectiveMin}–${effectiveMax}`} câu
             </span>
           )}
           {readOnly ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A5F]">
               <Lock className="size-3" aria-hidden="true" />
-              Từ ngân hàng · Khóa cứng
+              Chỉ đọc
             </span>
           ) : (
             <button
               type="button"
               disabled={disabled || items.length >= effectiveMax}
               onClick={addItem}
-              className="inline-flex min-h-8 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-8 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_4px_10px_rgba(15,40,84,0.12)] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               Thêm câu con ({items.length}/{effectiveMax})
@@ -155,18 +146,15 @@ export function QuestionSubItemsEditor({
 
       {!readOnly && items.length < effectiveMin && (
         <p className="rounded-lg border border-[#eed39a] bg-[#fff4df] px-3 py-2 text-xs font-semibold text-[#855209]" role="status">
-          Cần thêm {effectiveMin - items.length} câu con để đạt mức tối thiểu của phần.
+          Cần thêm {effectiveMin - items.length} câu con.
         </p>
       )}
 
-      {items.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-[#9EB7D2] bg-white px-3 py-3 text-xs text-[#1E3A5F]">
-          {readOnly
-            ? 'Câu hỏi này không có câu hỏi con.'
-            : 'Chưa có câu hỏi con nào. Nhấn “Thêm câu con” để bổ sung trong khung cho phép.'}
-        </p>
-      ) : (
-        <div className="space-y-2.5">
+      {items.length === 0 && (readOnly || effectiveMin === 0) && (
+        <p className="text-xs text-[#1E3A5F]">Chưa có câu con.</p>
+      )}
+      {items.length > 0 && (
+        <div className="space-y-[10px]">
           {items.map((item, idx) => {
             const promptErr = errors[`item-${idx}-prompt`]
             const expectedErr = errors[`item-${idx}-expected`]
@@ -182,35 +170,36 @@ export function QuestionSubItemsEditor({
             return (
               <div
                 key={item.id ?? item.localId ?? `sub-item-row-${idx}`}
-                className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-white p-3"
+                className="relative rounded-xl border border-[#CBD8E6] bg-white px-2.5 py-2"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-[#0F2854]">
-                      Câu hỏi con #{idx + 1}
-                    </span>
-                    {hasSlotMaxPoints && typeof scaled === 'number' && (
-                      <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D] tabular-nums">
-                        → {scaled.toFixed(2)} đ
-                      </span>
-                    )}
-                  </div>
                   {!readOnly && (
                     <button
                       type="button"
                       disabled={disabled || items.length <= effectiveMin}
                       aria-label={`Xóa câu con ${idx + 1}`}
                       onClick={() => removeItem(idx)}
-                      className="inline-flex size-7 items-center justify-center rounded-lg border border-rose-500 bg-red-50 text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
+                      className="absolute top-2 right-2.5 inline-flex size-7 items-center justify-center rounded-lg border border-rose-500 bg-red-50 text-red-700 transition enabled:hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" />
                     </button>
                   )}
-                </div>
-
+                <details className="group" open={promptErr || expectedErr || notesErr || weightErr ? true : undefined}>
+                  <summary className={cn('flex min-h-7 cursor-pointer list-none flex-wrap items-center gap-2 [&::-webkit-details-marker]:hidden', !readOnly && 'mr-9')}>
+                    <ChevronDown className="size-4 shrink-0 text-[#1C4D8D] group-open:rotate-180" aria-hidden="true" />
+                    <span className="text-sm font-bold text-[#0F2854]">
+                      Câu con {idx + 1}
+                    </span>
+                    {hasSlotMaxPoints && typeof scaled === 'number' && (
+                      <span className="inline-flex items-center rounded-full border border-[#83ABD1] bg-[#DCECF8] px-2 py-0.5 text-xs font-bold text-[#174678] tabular-nums">
+                        → {scaled.toFixed(2)} đ
+                      </span>
+                    )}
+                  </summary>
+                <div className="mt-1 space-y-1">
+                <div className="grid min-w-0 gap-x-2 gap-y-1.5 lg:grid-cols-2">
                 <label className="block min-w-0">
                   <span className={fieldLabelClass(Boolean(promptErr))}>
-                    Nội dung câu hỏi con #{idx + 1} <span className="text-[#c2415b]">*</span>
+                    Nội dung <span className="text-[#c2415b]">*</span>
                   </span>
                   <textarea
                     rows={2}
@@ -219,10 +208,10 @@ export function QuestionSubItemsEditor({
                     disabled={disabled || readOnly}
                     aria-label={`Câu hỏi con #${idx + 1}`}
                     aria-invalid={Boolean(promptErr)}
-                    placeholder="Nhập yêu cầu cụ thể mà thí sinh cần trả lời cho ý này..."
+                    placeholder="Nhập nội dung câu con"
                     onChange={(event) => updateItem(idx, { promptText: event.target.value })}
                     className={cn(
-                      'mt-1 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:bg-[#F4F8FC] disabled:text-[#1E3A5F]',
+                      'mt-1 block w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:bg-[#F4F8FC] disabled:text-[#1E3A5F]',
                       promptErr && fieldInvalidClass,
                     )}
                   />
@@ -231,7 +220,7 @@ export function QuestionSubItemsEditor({
 
                 <label className="block min-w-0">
                   <span className={fieldLabelClass(Boolean(expectedErr))}>
-                    Đáp án chuẩn #{idx + 1} <span className="text-[#c2415b]">*</span>
+                    Đáp án chuẩn <span className="text-[#c2415b]">*</span>
                   </span>
                   <textarea
                     rows={2}
@@ -240,20 +229,21 @@ export function QuestionSubItemsEditor({
                     disabled={disabled || readOnly}
                     aria-label={`Đáp án chuẩn câu con #${idx + 1}`}
                     aria-invalid={Boolean(expectedErr)}
-                    placeholder="Đáp án chuẩn hoặc các ý bắt buộc cần nêu cho câu con này..."
+                    placeholder="Nhập đáp án hoặc các ý bắt buộc"
                     onChange={(event) => updateItem(idx, { expectedAnswer: event.target.value })}
                     className={cn(
-                      'mt-1 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:bg-[#F4F8FC] disabled:text-[#1E3A5F]',
+                      'mt-1 block w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:bg-[#F4F8FC] disabled:text-[#1E3A5F]',
                       expectedErr && fieldInvalidClass,
                     )}
                   />
                   <FieldError message={expectedErr} />
                 </label>
 
-                <div className="grid min-w-0 gap-2.5 sm:grid-cols-[minmax(0,1fr)_136px]">
+                </div>
+                <div className="grid min-w-0 gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,7rem)]">
                   <label className="block min-w-0">
                     <span className={fieldLabelClass(Boolean(notesErr))}>
-                      Tiêu chí / điểm bán phần (1 dòng)
+                      Ghi chú chấm điểm
                     </span>
                     <input
                       type="text"
@@ -275,7 +265,7 @@ export function QuestionSubItemsEditor({
 
                   <label className="block min-w-0">
                     <span className={fieldLabelClass(Boolean(weightErr))}>
-                      Trọng số câu con <span className="text-[#c2415b]">*</span>
+                      Trọng số <span className="text-[#c2415b]">*</span>
                     </span>
                     <input
                       type="number"
@@ -295,6 +285,8 @@ export function QuestionSubItemsEditor({
                     <FieldError message={weightErr} />
                   </label>
                 </div>
+                </div>
+                </details>
               </div>
             )
           })}
@@ -302,21 +294,21 @@ export function QuestionSubItemsEditor({
       )}
 
       {items.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2 text-xs font-semibold text-[#1E3A5F] tabular-nums">
-          <span>
-            Tổng trọng số:{' '}
-            <strong className="font-mono text-[#0F2854]">{totalInternalWeight.toFixed(2)}</strong>
-          </span>
+        <dl className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-[#CBD8E6] bg-[#EFF6FB] px-3 py-1.5 text-xs text-[#1E3A5F] tabular-nums">
           {hasSlotMaxPoints ? (
-            <span className={ds.successChip}>
-              Điểm phần sau quy đổi: {totalScaledPoints.toFixed(2)} / {slotMaxPoints.toFixed(2)} đ
-            </span>
+            <div className="flex items-baseline gap-1.5">
+              <dt>Điểm quy đổi</dt>
+              <dd className="text-sm font-bold text-[#14765e]">
+                {totalScaledPoints.toFixed(2)} / {slotMaxPoints.toFixed(2)} đ
+              </dd>
+            </div>
           ) : (
-            <span className="text-[11px] text-[#1E3A5F]">
-              Sẽ tự quy đổi theo trọng số vị trí khi ghép vào Khung đề thi thật.
-            </span>
+            <div className="flex items-baseline gap-1.5">
+              <dt>Tổng trọng số</dt>
+              <dd className="text-sm font-bold text-[#0F2854]">{totalInternalWeight.toFixed(2)}</dd>
+            </div>
           )}
-        </div>
+        </dl>
       )}
 
       <FieldError message={errors.items} />

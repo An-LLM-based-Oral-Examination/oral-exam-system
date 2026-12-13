@@ -464,7 +464,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled}
                 onClick={onOpenSavedPhoto}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#F4FBFD] disabled:opacity-50"
               >
                 <Eye className="size-3.5" aria-hidden="true" />
                 Xem ảnh đã chụp
@@ -474,7 +474,7 @@ export function CheckInPhotoPreCheckCard({
               type="button"
               disabled={disabled}
               onClick={handleStartRetake}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#1C4D8D] bg-[#E7F3FB] px-3.5 text-xs font-bold text-[#0F2854] shadow-2xs transition hover:bg-[#D7F1F8] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#1C4D8D] bg-[#E7F3FB] px-3.5 text-xs font-bold text-[#0F2854] shadow-2xs transition enabled:hover:bg-[#D7F1F8] disabled:opacity-50"
             >
               <RefreshCw className="size-3.5" aria-hidden="true" />
               Chụp lại
@@ -522,7 +522,7 @@ export function CheckInPhotoPreCheckCard({
               type="button"
               disabled={disabled || !videoFrameReady}
               onClick={() => void handleCapture()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-4 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-4 text-xs font-bold text-white transition enabled:hover:bg-[#0F2854] disabled:opacity-50"
             >
               <Camera className="size-3.5" aria-hidden="true" />
               Chụp ảnh
@@ -532,7 +532,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled}
                 onClick={() => void startCamera()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#F4FBFD] disabled:opacity-50"
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 Thử mở lại camera
@@ -543,7 +543,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled || confirmingFallback}
                 onClick={() => void handleContinueWithoutCamera()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition hover:bg-[#feefc7] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition enabled:hover:bg-[#feefc7] disabled:opacity-50"
               >
                 {confirmingFallback ? (
                   <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -558,7 +558,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled}
                 onClick={handleCancelRetake}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition hover:bg-[#F4FBFD] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition enabled:hover:bg-[#F4FBFD] disabled:opacity-50"
               >
                 Hủy chụp lại
               </button>
@@ -601,7 +601,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled}
                 onClick={() => void startCamera()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#F4FBFD] disabled:opacity-50"
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 Thử mở lại camera
@@ -613,7 +613,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled || confirmingFallback}
                 onClick={() => void handleContinueWithoutCamera()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition hover:bg-[#feefc7] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition enabled:hover:bg-[#feefc7] disabled:opacity-50"
               >
                 {confirmingFallback ? (
                   <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -629,7 +629,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled}
                 onClick={handleCancelRetake}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition hover:bg-[#F4FBFD]"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition enabled:hover:bg-[#F4FBFD]"
               >
                 Dùng lại ảnh đã chụp
               </button>
@@ -646,7 +646,7 @@ export function CheckInPhotoPreCheckCard({
               type="button"
               disabled={disabled}
               onClick={() => void startCamera()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white transition hover:bg-[#0F2854] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white transition enabled:hover:bg-[#0F2854] disabled:opacity-50"
             >
               <Camera className="size-3.5" aria-hidden="true" />
               Mở camera chụp ảnh
@@ -656,7 +656,7 @@ export function CheckInPhotoPreCheckCard({
                 type="button"
                 disabled={disabled || confirmingFallback}
                 onClick={() => void handleContinueWithoutCamera()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition hover:bg-[#feefc7] disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition enabled:hover:bg-[#feefc7] disabled:opacity-50"
               >
                 {confirmingFallback ? (
                   <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />

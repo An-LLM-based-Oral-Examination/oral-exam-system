@@ -1,5 +1,8 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { StatusTabs } from '@/components/common/StatusTabs'
+import { ListPagination } from '@/components/common/ListPagination'
+import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { SearchField } from '@/components/common/SearchField'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { TwoStepProgress } from '@/design/TwoStepProgress'
@@ -33,7 +36,7 @@ import { toast } from '@/components/common/toastStore'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
+import { ds, SECTION_LIST_PAGE_SIZE } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
@@ -1059,7 +1062,7 @@ function CreateInClassShiftDialog({
                     if (!hasFollowUp)
                       setMaxFollowUpQuestions((count) => Math.min(5, Math.max(1, count || 2)))
                   }}
-                  className="flex h-10 items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
+                  className="flex h-10 items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
                 >
                   Câu hỏi phụ
                   <span
@@ -1277,7 +1280,7 @@ function CreateInClassShiftDialog({
                             {poolStats.clos.find((clo) => clo.cloId === id)?.cloCode ?? 'CLO'}
                             <button type="button" aria-label={`Bỏ ${poolStats.clos.find((clo) => clo.cloId === id)?.cloCode ?? 'CLO'}`} disabled={busy}
                               onClick={() => { setSelectedCloIds((current) => current.filter((cloId) => cloId !== id)); clearFieldError('pool') }}
-                              className="flex size-6 items-center justify-center rounded-full text-[#1E3A5F] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]">
+                              className="flex size-6 items-center justify-center rounded-full text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D]">
                               <X className="size-3.5" aria-hidden="true" />
                             </button>
                           </span>)}
@@ -1315,7 +1318,8 @@ export function InClassShiftHubPage({
   const [shifts, setShifts] = useState<InClassShift[]>([])
   const [classFilter, setClassFilter] = useState(() => lockedClassId || searchParams.get('classId') || 'ALL')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL')
-  const searchInput = useSearchInput()
+  const [page, setPage] = useState(1)
+  const searchInput = useSearchInput(() => setPage(1))
   const search = searchInput.query
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -1439,6 +1443,10 @@ export function InClassShiftHubPage({
         return left.title.localeCompare(right.title, 'vi')
       })
   }, [classScopedShifts, statusFilter, search])
+  const pageCount = Math.max(1, Math.ceil(filtered.length / SECTION_LIST_PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const start = (currentPage - 1) * SECTION_LIST_PAGE_SIZE
+  const visibleShifts = embedded ? filtered.slice(start, start + SECTION_LIST_PAGE_SIZE) : filtered
 
   const activate = async (shift: InClassShift) => {
     if (activatePendingRef.current) return
@@ -1534,15 +1542,7 @@ export function InClassShiftHubPage({
                   className={cn(ds.searchControl, 'h-10 rounded-full border border-[#4988C4] bg-white py-0 pr-4 pl-9 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(23,48,96,0.04)] outline-none placeholder:font-medium placeholder:text-[#27476E] focus:border-[#4988C4] focus:ring-2 focus:ring-[#1C4D8D]/15')}
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => setReloadKey((key) => key + 1)}
-                disabled={loading}
-                className={ds.outlineButton}
-              >
-                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-                Làm mới
-              </button>
+              <RefreshButton onClick={() => setReloadKey((key) => key + 1)} busy={loading} />
               <button
                 type="button"
                 onClick={() => setCreateOpen(true)}
@@ -1554,53 +1554,42 @@ export function InClassShiftHubPage({
             </div>
         </div>
 
-        <div className="bg-white">
-          <div className="px-5 pt-3">
-            <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: statusCounts[tab.value] }))} onChange={setStatusFilter} />
-          </div>
+        <div className={ds.listFilters}>
+            <StatusTabs
+              label="Lọc trạng thái ca"
+              value={statusFilter}
+              options={STATUS_FILTERS.map(tab => ({ ...tab, count: statusCounts[tab.value] }))}
+              onChange={(status) => {
+                setStatusFilter(status)
+                setPage(1)
+              }}
+            />
         </div>
 
-        <div className={cn(ds.sectionBody, 'border-t-0', (loading || filtered.length > 0) && 'pt-3')}>
-          {loadError && (
-            <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
-            >
-              <span className="flex items-center gap-2">
-                <AlertCircle className="size-4 shrink-0" />
-                {loadError}
-              </span>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => setReloadKey((key) => key + 1)}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
-              >
-                <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} />
-                Thử lại
-              </button>
-            </div>
-          )}
+        <div className={embedded ? undefined : ds.sectionBody}>
+          {!loading && loadError && <SectionListError />}
           {loading ? (
-            <div className="flex min-h-40 flex-col items-center justify-center gap-3 text-sm text-[#1E3A5F]">
-              <LoaderCircle className="size-7 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-              Đang tải danh sách ca...
+            <SectionListLoading label="Đang tải danh sách ca..." />
+          ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
+            <div className={ds.listState}>
+              <EmptyState
+                icon={UsersRound}
+                title="Chưa có ca phù hợp"
+                description="Tạo ca kiểm tra vấn đáp cho lớp đang dạy để sinh viên vào bằng mã vào phòng chiếu trên lớp."
+                action={
+                  <button type="button" onClick={() => setCreateOpen(true)} className={ds.primaryButton}>
+                    <Plus className="size-4" />
+                    Tạo ca kiểm tra
+                  </button>
+                }
+              />
             </div>
-          ) : loadError && shifts.length === 0 ? null : filtered.length === 0 ? (
-            <EmptyState
-              icon={UsersRound}
-              title="Chưa có ca phù hợp"
-              description="Tạo ca kiểm tra vấn đáp cho lớp đang dạy để sinh viên vào bằng mã vào phòng chiếu trên lớp."
-              action={
-                <button type="button" onClick={() => setCreateOpen(true)} className={ds.primaryButton}>
-                  <Plus className="size-4" />
-                  Tạo ca kiểm tra
-                </button>
-              }
-            />
           ) : (
-            <ul className="divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]">
-              {filtered.map((shift) => {
+            <ul
+              aria-label="Danh sách ca kiểm tra"
+              className={embedded ? ds.dividedList : 'divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]'}
+            >
+              {visibleShifts.map((shift) => {
                 const start = formatShiftPoint(shift.startTime)
                 const end = formatShiftPoint(shift.endTime)
                 const endLabel = start && end && toDateKey(end) !== toDateKey(start)
@@ -1613,8 +1602,10 @@ export function InClassShiftHubPage({
                   : start
                     ? formatShiftClock(start)
                     : ''
-                const factClass =
-                  'inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const factClass = embedded
+                  ? 'inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]'
+                  : 'inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const actionSize = embedded ? ds.listRowAction : 'min-h-10'
                 const resultsPath = shift.classId
                   ? `/lecturer/classes/${shift.classId}/shifts/${shift.id}/results`
                   : '/lecturer/classes'
@@ -1625,8 +1616,18 @@ export function InClassShiftHubPage({
                     if (shouldIgnoreRowClick(event)) return
                     navigate(resultsPath)
                   }}
-                  className="flex cursor-pointer flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#EBF5FC] sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  className={cn(
+                    'cursor-pointer',
+                    embedded
+                      ? cn(ds.dividedListRow, 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:items-center xl:gap-6')
+                      : 'flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#EBF5FC] sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                  )}
                 >
+                  {embedded && (
+                    <span className={ds.listRowIcon} aria-hidden="true">
+                      <ClipboardList className="size-5" />
+                    </span>
+                  )}
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {statusChip(shift.status)}
@@ -1634,10 +1635,10 @@ export function InClassShiftHubPage({
                         {shift.className}
                       </span>
                     </div>
-                    <h3 className="mt-2 truncate text-xl font-bold tracking-[-0.02em] text-[#0F2854]">
+                    <h3 className={cn('font-bold text-[#0F2854]', embedded ? 'mt-1.5 text-base leading-snug [overflow-wrap:anywhere]' : 'mt-2 truncate text-xl tracking-[-0.02em]')}>
                       {shift.title}
                     </h3>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <div className={cn('flex flex-wrap items-center', embedded ? 'mt-1.5 gap-x-3 gap-y-1' : 'mt-2 gap-1.5')}>
                       <span className={factClass}>
                         <Clock3 className="size-3.5 shrink-0 text-[#1C4D8D]" />
                         {start ? (
@@ -1687,7 +1688,10 @@ export function InClassShiftHubPage({
                   </div>
                   <div
                     data-row-click-ignore="true"
-                    className="flex flex-wrap items-center gap-2 sm:shrink-0"
+                    className={cn(
+                      'flex flex-wrap items-center gap-2',
+                      embedded ? 'col-start-2 xl:col-start-3 xl:max-w-80 xl:justify-end' : 'sm:shrink-0',
+                    )}
                   >
                     {shift.status === 'SCHEDULED' && (
                       <>
@@ -1695,7 +1699,7 @@ export function InClassShiftHubPage({
                           type="button"
                           disabled={activatingId === shift.id}
                           onClick={() => void activate(shift)}
-                          className={cn(ds.primaryButton, 'min-h-10')}
+                          className={cn(ds.primaryButton, actionSize)}
                         >
                           {activatingId === shift.id ? (
                             <LoaderCircle className="size-3.5 animate-spin" />
@@ -1707,7 +1711,7 @@ export function InClassShiftHubPage({
                         <button
                           type="button"
                           onClick={() => setEditingShift(shift)}
-                          className={cn(ds.outlineButton, 'min-h-10')}
+                          className={cn(ds.outlineButton, actionSize)}
                         >
                           <Pencil className="size-3.5" />
                           Sửa
@@ -1716,8 +1720,8 @@ export function InClassShiftHubPage({
                           type="button"
                           onClick={() => setDeletingShift(shift)}
                           className={cn(
-                            ds.outlineButton,
-                            'min-h-10 border-rose-500 bg-[#fff7f8] text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed]',
+                            ds.dangerOutlineButton,
+                            actionSize,
                           )}
                         >
                           <Trash2 className="size-3.5" />
@@ -1729,7 +1733,7 @@ export function InClassShiftHubPage({
                       <button
                         type="button"
                         onClick={() => setProjectorShiftId(shift.id)}
-                        className={cn(ds.primaryButton, 'min-h-10')}
+                        className={cn(ds.primaryButton, actionSize)}
                       >
                         <Presentation className="size-3.5" />
                         Chiếu mã
@@ -1739,7 +1743,7 @@ export function InClassShiftHubPage({
                       <button
                         type="button"
                         onClick={() => setClosingShift(shift)}
-                        className={cn(ds.outlineButton, 'min-h-10')}
+                        className={cn(ds.dangerOutlineButton, actionSize)}
                       >
                         <CircleStop className="size-3.5" />
                         Đóng ca
@@ -1747,7 +1751,7 @@ export function InClassShiftHubPage({
                     )}
                     <Link
                       to={shift.classId ? `/lecturer/classes/${shift.classId}/shifts/${shift.id}/results` : '/lecturer/classes'}
-                      className={cn(ds.outlineButton, 'min-h-10')}
+                      className={cn(ds.outlineButton, actionSize)}
                     >
                       {shift.status === 'FINALIZED' ? 'Xem điểm' : 'Bảng điểm'}
                       <ChevronRight className="size-3.5" />
@@ -1759,6 +1763,14 @@ export function InClassShiftHubPage({
             </ul>
           )}
         </div>
+        {embedded && !loading && filtered.length > 0 && (
+          <ListPagination compact
+              label="Phân trang danh sách ca kiểm tra"
+              page={currentPage}
+              pageCount={pageCount}
+              onPageChange={setPage}
+            />
+        )}
       </section>
 
       <CreateInClassShiftDialog
@@ -1790,7 +1802,7 @@ export function InClassShiftHubPage({
 
       {closingShift && (
         <ConfirmDialog
-          tone="warning"
+          tone="danger"
           title="Đóng ca kiểm tra"
           message={`Đóng “${closingShift.title}” ngay. Sinh viên không vào ca hoặc nộp bài được nữa. Bảng điểm vẫn mở để chốt điểm.`}
           confirmLabel="Đóng ca"

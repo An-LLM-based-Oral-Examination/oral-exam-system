@@ -802,19 +802,7 @@ export function MockExamPage() {
                 Đang tải môn học…
               </div>
             ) : coursesError ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-              >
-                <p className="min-w-0 flex-1 font-medium">{coursesError}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadCourses()}
-                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-                >
-                  Thử lại
-                </button>
-              </div>
+              <EmptyState icon={GraduationCap} title="Không tải được danh sách môn học" />
             ) : courses.length === 0 ? (
               <EmptyState
                 icon={GraduationCap}
@@ -962,19 +950,7 @@ export function MockExamPage() {
                 Đang tải lịch sử…
               </div>
             ) : historyError && historyItems.length === 0 ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-              >
-                <p className="min-w-0 flex-1 font-medium">{historyError}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadHistory()}
-                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-                >
-                  Thử lại
-                </button>
-              </div>
+              <EmptyState className="flex-1 justify-center" icon={History} title="Không tải được lịch sử thi thử" />
             ) : historyItems.length === 0 ? (
               <EmptyState
                 className="flex-1 justify-center"
@@ -1023,7 +999,7 @@ export function MockExamPage() {
           aria-expanded={guideOpen}
           className={cn(
             ds.sectionHeader,
-            'flex w-full cursor-pointer items-center justify-between gap-3 text-left',
+            'flex w-full cursor-pointer items-center justify-between gap-3 text-left transition-shadow enabled:hover:shadow-[inset_0_0_0_100px_rgba(28,77,141,0.07)]',
             !guideOpen && 'border-b-0',
           )}
         >

@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   FileAudio2,
   LoaderCircle,
+  Pause,
+  Play,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -12,6 +14,8 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { officialExamService } from '@/services/officialExam.service'
 import type { EvidenceTimelineMarker, EvidenceTimelineMarkerKind } from '@/types/officialExam.types'
 import { formatTimelineTime, isEditableKeyboardTarget } from '@/lib/evidenceTimeline'
@@ -26,6 +30,7 @@ export interface WaveformSeekRequest {
 }
 
 interface WaveformPlayerProps {
+  compact?: boolean
   audioUrl?: string | null
   hashSha256?: string | null
   studentCode: string
@@ -45,6 +50,9 @@ type WaveformState = 'idle' | 'loading' | 'ready' | 'unavailable'
 
 const BAR_COUNT = 96
 const SEEK_STEP_SECONDS = 5
+const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 2].map(rate => ({
+  value: String(rate), label: `${rate}×`,
+}))
 const WAVEFORM_PLAY_EVENT = 'oralexam:waveform-play'
 const FAILED_AUDIO_URL_TTL_MS = 30_000
 const MAX_FAILED_AUDIO_URL_ENTRIES = 200
@@ -150,8 +158,20 @@ function getAudioFileName(seatNumber: number, studentCode: string) {
   return `${String(seatNumber).padStart(2, '0')}_${studentCode}.webm`
 }
 
-function extractAmplitudes(audioBuffer: AudioBuffer) {
+function extractAmplitudes(audioBuffer: AudioBuffer, compact: boolean) {
   const channel = audioBuffer.getChannelData(0)
+  if (compact) {
+    const count = Math.min(512, channel.length)
+    const levels = Array.from({ length: count }, (_, i) => {
+      const start = Math.floor(i * channel.length / count)
+      const end = Math.floor((i + 1) * channel.length / count)
+      let energy = 0
+      for (let j = start; j < end; j++) energy += channel[j] ** 2
+      return Math.sqrt(energy / (end - start))
+    })
+    const peak = Math.max(0.001, ...levels)
+    return levels.map(level => (level / peak) ** 0.7)
+  }
   const blockSize = Math.max(1, Math.floor(channel.length / BAR_COUNT))
   const amplitudes: number[] = []
 
@@ -177,6 +197,7 @@ function drawWaveform(
   markers: EvidenceTimelineMarker[],
   timelineDuration: number,
   selectedMarkerIndex: number | null,
+  compact: boolean,
 ) {
   const bounds = canvas.getBoundingClientRect()
   const pixelRatio = window.devicePixelRatio || 1
@@ -192,6 +213,22 @@ function drawWaveform(
   if (!context) return
 
   context.clearRect(0, 0, width, height)
+  if (compact) {
+    if (!amplitudes?.length) return
+    const count = Math.min(amplitudes.length, Math.max(1, Math.floor(bounds.width / 3)))
+    const step = width / count
+    const barWidth = step * 0.64
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor(i * amplitudes.length / count)
+      const end = Math.floor((i + 1) * amplitudes.length / count)
+      let level = 0
+      for (let j = start; j < end; j++) level = Math.max(level, amplitudes[j])
+      const h = Math.max(3 * pixelRatio, level * height * 0.94)
+      context.fillStyle = (i + 0.5) / count <= progress ? '#008477' : '#91A1B4'
+      context.fillRect(i * step + (step - barWidth) / 2, (height - h) / 2, barWidth, h)
+    }
+    return
+  }
 
   // 1. Vẽ vùng phủ màu cho các mốc sự kiện trước khi vẽ cột sóng âm
   if (timelineDuration > 0 && markers.length > 0) {
@@ -225,7 +262,7 @@ function drawWaveform(
     context.setLineDash([])
   } else {
     const bars = amplitudes
-    const gap = Math.max(1, pixelRatio * 2)
+    const gap = Math.min(pixelRatio * 2, width / (2 * bars.length))
     const barWidth = Math.max(1, (width - gap * (bars.length - 1)) / bars.length)
     const center = height / 2
     const playedBars = Math.floor(progress * bars.length)
@@ -254,6 +291,7 @@ function drawWaveform(
 }
 
 export function WaveformPlayer({
+  compact = false,
   audioUrl,
   hashSha256,
   studentCode,
@@ -286,6 +324,7 @@ export function WaveformPlayer({
   const [duration, setDuration] = useState(0)
   const [decodedDuration, setDecodedDuration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(1)
+  const [playing, setPlaying] = useState(false)
   const [internalSelectedMarkerState, setInternalSelectedMarkerState] = useState<{
     sourceKey: string
     index: number | null
@@ -324,7 +363,7 @@ export function WaveformPlayer({
       ),
     [timelineMarkers],
   )
-  const timelineDuration = Math.max(effectiveDuration, maxMarkerEnd)
+  const timelineDuration = compact ? effectiveDuration : Math.max(effectiveDuration, maxMarkerEnd)
 
   const resolvedSelectedMarkerIndex =
     selectedMarkerIndex !== undefined
@@ -616,6 +655,7 @@ export function WaveformPlayer({
         fetchCompleted = true
         if (cancelled || controller.signal.aborted) return
         if (!response.ok) {
+          if (compact) throw new Error('Waveform unavailable')
           if (canRefresh && autoRefreshAttemptedKeyRef.current !== sourceKey) {
             autoRefreshAttemptedKeyRef.current = sourceKey
             const renewedUrl = await refreshAudioUrl()
@@ -651,10 +691,16 @@ export function WaveformPlayer({
         const finiteDecodedDuration =
           Number.isFinite(decoded.duration) && decoded.duration > 0 ? decoded.duration : 0
         setDecodedDuration(finiteDecodedDuration)
-        setWaveform(extractAmplitudes(decoded))
+        setWaveform(extractAmplitudes(decoded, compact))
         setWaveformState('ready')
       } catch (loadError) {
         if (cancelled || controller.signal.aborted) return
+        // Native playback may still work when the waveform fetch is blocked by CORS.
+        if (compact) {
+          setWaveform(null)
+          setWaveformState('unavailable')
+          return
+        }
         // R2 presigned 403 without CORS headers surfaces as TypeError on fetch -> retry refresh once
         if (
           !fetchCompleted &&
@@ -690,7 +736,7 @@ export function WaveformPlayer({
       controller.abort()
       void audioContext?.close().catch(() => undefined)
     }
-  }, [activeAudioUrl, canRefresh, refreshAudioUrl, retryNonce, sourceKey])
+  }, [activeAudioUrl, canRefresh, compact, refreshAudioUrl, retryNonce, sourceKey])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -701,16 +747,17 @@ export function WaveformPlayer({
         canvas,
         waveform,
         progress,
-        timelineMarkers,
+        compact ? [] : timelineMarkers,
         timelineDuration,
         resolvedSelectedMarkerIndex,
+        compact,
       )
     render()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(render)
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [progress, resolvedSelectedMarkerIndex, timelineDuration, timelineMarkers, waveform])
+  }, [compact, progress, resolvedSelectedMarkerIndex, timelineDuration, timelineMarkers, waveform])
 
   useEffect(() => {
     anomalyCursorRef.current = -1
@@ -732,7 +779,7 @@ export function WaveformPlayer({
     audio.playbackRate = playbackRate
     const finiteAudioDuration =
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
-    const denom = Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
+    const denom = compact ? finiteAudioDuration || decodedDuration : Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
     if (pendingResumeTimeRef.current !== null) {
       const targetTime = pendingResumeTimeRef.current
       pendingResumeTimeRef.current = null
@@ -755,6 +802,7 @@ export function WaveformPlayer({
   }
 
   const handleAudioPlay = () => {
+    setPlaying(true)
     window.dispatchEvent(new CustomEvent(WAVEFORM_PLAY_EVENT, { detail: { playerId } }))
   }
 
@@ -821,7 +869,7 @@ export function WaveformPlayer({
       })
 
     const hit = hitCandidates[0]
-    if (hit) {
+    if (hit && !compact) {
       handleSelectMarker(hit.marker, hit.index, false)
       return
     }
@@ -832,9 +880,9 @@ export function WaveformPlayer({
     <section
       ref={playerRootRef}
       aria-labelledby={titleId}
-      className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]"
+      className={compact ? 'mt-3 border-t border-[#CBD8E6] pt-3' : 'overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]'}
     >
-      <div className="flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className={compact ? 'sr-only' : 'flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5'}>
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#4988C4]/16 text-[#1C4D8D]">
             <FileAudio2 className="size-[18px]" aria-hidden="true" />
@@ -852,25 +900,29 @@ export function WaveformPlayer({
         {effectiveHash ? (
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#bfe9dc] bg-[#effbf7] px-2.5 py-1 text-xs font-bold text-[#14745d]">
             <ShieldCheck className="size-3.5" aria-hidden="true" />
-            Mã xác thực toàn vẹn đã ghi nhận
+            Có mã đối chiếu bản ghi âm
           </span>
         ) : (
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#f1dec0] bg-[#fff9ed] px-2.5 py-1 text-xs font-bold text-[#956319]">
-            Chưa có mã niêm phong
+            Chưa có mã đối chiếu bản ghi âm
           </span>
         )}
       </div>
 
-      <div className="space-y-4 p-4 sm:p-5">
+      <div className={compact ? '' : 'space-y-4 p-4 sm:p-5'}>
         {activeAudioUrl ? (
-          <div className="rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#1E3A5F]">
-              <span className="flex items-center gap-2">
+          <div className={compact ? '' : 'rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4'}>
+            <div className={cn('flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#1E3A5F]', compact ? 'mb-1.5' : 'mb-3')}>
+              {compact && enableKeyboardShortcuts && !hasPlaybackError && !isAudioUnreachable ? (
+                <span className="whitespace-nowrap text-[13px] font-normal text-[#1E3A5F]">
+                  <strong className="text-xs font-bold text-[#365679]">Space</strong> phát/dừng · <strong className="inline-block align-middle text-lg leading-none font-black text-[#174785]">← →</strong> tua {SEEK_STEP_SECONDS}s
+                </span>
+              ) : <span className="flex items-center gap-2">
                 <Volume2 className="size-4 text-[#1C4D8D]" aria-hidden="true" />
                 Nghe lại bản ghi âm
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {anomalyIndices.length > 0 ? (
+              </span>}
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {!compact && anomalyIndices.length > 0 ? (
                   <button
                     type="button"
                     onClick={handleJumpNextAnomaly}
@@ -881,23 +933,16 @@ export function WaveformPlayer({
                   </button>
                 ) : null}
                 {canRefresh &&
-                (waveformState === 'unavailable' ||
+                ((!compact && waveformState === 'unavailable') ||
                   isAudioUnreachable ||
                   hasPlaybackError ||
                   Boolean(refreshError)) ? (
-                  <button
-                    type="button"
-                    disabled={refreshingUrl}
+                  <RefreshButton
+                    label="Làm mới liên kết âm thanh"
+                    busy={refreshingUrl}
+                    className="size-8"
                     onClick={() => void refreshAudioUrl({ preservePlaybackTime: true, manual: true })}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={
-                        refreshingUrl ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'
-                      }
-                    />
-                    {refreshingUrl ? 'Đang làm mới…' : 'Làm mới liên kết âm thanh'}
-                  </button>
+                  />
                 ) : !canRefresh && (isAudioUnreachable || hasPlaybackError) ? (
                   <button
                     type="button"
@@ -913,7 +958,21 @@ export function WaveformPlayer({
                     Thử tải lại bản ghi âm
                   </button>
                 ) : null}
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1C4D8D]">
+                {compact ? (
+                  <>
+                    <span className="hidden text-xs font-normal text-[#365679] sm:inline">Tốc độ</span>
+                    <FilterDropMenu
+                      label="Tốc độ phát bản ghi âm"
+                      compact
+                      className="w-16 shrink-0"
+                      buttonClassName="h-7 rounded-lg pl-1.5 pr-5 text-xs font-bold tabular-nums [&>svg]:right-1 [&>svg]:size-3.5"
+                      menuMinWidth={72}
+                      value={String(playbackRate)}
+                      options={speedOptions}
+                      onChange={value => setPlaybackRate(Number(value))}
+                    />
+                  </>
+                ) : <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1C4D8D]">
                   Tốc độ
                   <select
                     value={playbackRate}
@@ -921,24 +980,70 @@ export function WaveformPlayer({
                     className="rounded-lg border border-[#4988C4] bg-white px-2 py-1 text-xs font-bold text-[#0F2854] outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                     aria-label="Tốc độ phát bản ghi âm"
                   >
+                    <option value={0.5}>0.5x</option>
+                    <option value={0.75}>0.75x</option>
                     <option value={1}>1.0x</option>
                     <option value={1.25}>1.25x</option>
                     <option value={1.5}>1.5x</option>
                     <option value={2}>2.0x</option>
                   </select>
-                </label>
+                </label>}
               </div>
             </div>
 
+            {compact && !isAudioUnreachable && !hasPlaybackError && (
+              <div className="flex items-center gap-2">
+                <button type="button" aria-label={playing ? 'Tạm dừng' : 'Phát bản ghi âm'}
+                  className="grid size-9 shrink-0 place-items-center rounded-full bg-[#1C4D8D] text-white transition hover:bg-[#12396E]"
+                  onClick={() => {
+                    const audio = audioRef.current
+                    if (!audio) return
+                    if (audio.paused) void audio.play().catch(() => setPlaying(false))
+                    else audio.pause()
+                  }}>
+                  {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
+                </button>
+                <div className="relative min-w-0 flex-1 rounded-lg focus-within:ring-2 focus-within:ring-[#4988C4]">
+                  <canvas ref={canvasRef} aria-hidden="true"
+                    className={waveformState === 'ready' ? 'block h-11 w-full' : 'hidden'} />
+                  {waveformState === 'ready' ? (
+                    <input type="range" min={0} max={timelineDuration} step={0.1}
+                      value={Math.min(currentTimeSec, timelineDuration)}
+                      aria-label="Tua trên sóng âm" aria-valuetext={formatTimelineTime(currentTimeSec)}
+                      className="absolute inset-0 size-full cursor-pointer opacity-0"
+                      onChange={event => seekTo(event.currentTarget.valueAsNumber, false)}
+                      onKeyDown={event => {
+                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                        event.preventDefault()
+                        seekTo(currentTimeSec + (event.key === 'ArrowLeft' ? -SEEK_STEP_SECONDS : SEEK_STEP_SECONDS))
+                      }} />
+                  ) : (
+                    <div className="flex h-9 items-center justify-center gap-2 text-[#1C4D8D]">
+                      {waveformState === 'loading' && <LoaderCircle className="size-4 animate-spin" />}
+                      {waveformState === 'unavailable' && (
+                        <span className="text-center text-xs font-normal text-[#526D8F]">Không tải được âm thanh</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <span className="text-xs font-semibold whitespace-nowrap text-[#1E3A5F] tabular-nums">
+                  {formatTimelineTime(currentTimeSec)} / {timelineDuration ? formatTimelineTime(timelineDuration) : '--:--'}
+                </span>
+              </div>
+            )}
             {!isAudioUnreachable && !hasPlaybackError && (
               <audio
                 ref={audioRef}
-                className="mb-3 h-10 w-full"
-                controls
+                aria-label="Nghe lại câu trả lời của sinh viên"
+                className={compact ? 'hidden' : 'mb-3 h-10 w-full'}
+                controls={!compact}
                 preload="metadata"
                 src={activeAudioUrl}
                 onLoadedMetadata={handleLoadedMetadata}
                 onPlay={handleAudioPlay}
+                onPause={() => setPlaying(false)}
+                onEmptied={() => setPlaying(false)}
+                onRateChange={(event) => setPlaybackRate(event.currentTarget.playbackRate)}
                 onTimeUpdate={updateProgress}
                 onSeeked={updateProgress}
                 onEnded={() => setProgress(1)}
@@ -948,7 +1053,7 @@ export function WaveformPlayer({
               </audio>
             )}
 
-            <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2">
+            {!compact && <div className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2">
               <canvas
                 ref={canvasRef}
                 onClick={handleCanvasClick}
@@ -1127,7 +1232,7 @@ export function WaveformPlayer({
                   ) : null}
                 </div>
               ) : null}
-            </div>
+            </div>}
 
             {isAudioUnreachable || hasPlaybackError || refreshError ? (
               <p
@@ -1143,6 +1248,19 @@ export function WaveformPlayer({
               </p>
             ) : null}
           </div>
+        ) : compact ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#526D8F]">
+            <span className="inline-flex items-center gap-1.5">
+              <VolumeX className="size-4" aria-hidden="true" /> Chưa có bản ghi âm.
+            </span>
+            {canRefresh && (
+              <button type="button" disabled={refreshingUrl} onClick={() => void refreshAudioUrl({ manual: true })}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:opacity-50">
+                <RefreshCw aria-hidden="true" className={refreshingUrl ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'} />
+                {refreshingUrl ? 'Đang tải…' : 'Tải lại'}
+              </button>
+            )}
+          </div>
         ) : (
           <EmptyState
             compact
@@ -1155,7 +1273,7 @@ export function WaveformPlayer({
                   type="button"
                   disabled={refreshingUrl}
                   onClick={() => void refreshAudioUrl({ manual: true })}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#eef7fd] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 py-1.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#eef7fd] disabled:opacity-50"
                 >
                   <RefreshCw
                     className={
@@ -1169,14 +1287,17 @@ export function WaveformPlayer({
           />
         )}
 
-        <details className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
+        {!compact && <details className="rounded-xl border border-[#9EB7D2] bg-white px-3 py-2.5">
           <summary className="cursor-pointer text-xs font-bold tracking-[0.08em] text-[#1E3A5F] uppercase">
-            Mã xác thực toàn vẹn
+            Mã đối chiếu bản ghi âm
           </summary>
-          <p className="mt-1 font-mono text-xs leading-relaxed break-all text-[#1E3A5F]">
-            {effectiveHash ?? 'Chưa có mã xác thực toàn vẹn để đối chiếu.'}
+          <p className="mt-1 text-xs text-[#1E3A5F]">
+            Mã này giúp kiểm tra xem tệp ghi âm có bị thay đổi hay không.
           </p>
-        </details>
+          <p className="mt-1 font-mono text-xs leading-relaxed break-all text-[#1E3A5F]">
+            {effectiveHash ?? 'Chưa có mã đối chiếu.'}
+          </p>
+        </details>}
       </div>
     </section>
   )

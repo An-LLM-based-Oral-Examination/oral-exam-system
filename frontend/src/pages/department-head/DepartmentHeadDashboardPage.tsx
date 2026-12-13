@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -10,7 +11,6 @@ import {
   Compass,
   Database,
   Library,
-  RefreshCw,
   UsersRound,
   type LucideIcon,
 } from 'lucide-react'
@@ -439,18 +439,7 @@ export function DepartmentHeadDashboardPage() {
           title={<span id="department-head-workspace-title">Không gian nghiệp vụ</span>}
           hint="Mỗi thao tác được giới hạn theo vai trò Trưởng bộ môn"
           action={
-            <button
-              type="button"
-              onClick={() => void loadKpis()}
-              disabled={loading}
-              className={cn(ds.outlineButton, 'h-9 min-h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
-            >
-              <RefreshCw
-                className={cn('size-3.5 motion-reduce:animate-none', loading && 'animate-spin')}
-                aria-hidden="true"
-              />
-              Làm mới số liệu
-            </button>
+            <RefreshButton label="Làm mới số liệu" onClick={() => void loadKpis()} busy={loading} />
           }
         />
         <div className="grid gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-3">

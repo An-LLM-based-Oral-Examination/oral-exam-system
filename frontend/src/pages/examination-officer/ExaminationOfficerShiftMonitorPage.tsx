@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -12,7 +13,6 @@ import {
   LogOut,
   Play,
   Radio,
-  RefreshCw,
   RotateCcw,
   ScanSearch,
   ShieldAlert,
@@ -544,14 +544,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void load()}
-              disabled={loading}
-              className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
-            >
-              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} /> Làm mới
-            </button>
+            <RefreshButton onClick={() => void load()} busy={loading} />
             {canUpdateShiftStatus && normalizedShiftStatus === 'scheduled' ? (
               <button
                 type="button"

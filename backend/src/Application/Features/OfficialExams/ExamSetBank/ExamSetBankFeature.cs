@@ -33,6 +33,7 @@ public sealed record ExamSetBankItemDto(
     Guid? ApprovedBy,
     DateTime? ApprovedAt,
     int QuestionCount,
+    int ExpectedQuestionCount,
     bool UsedInCurrentSemester,
     string? CurrentSemesterSessionTitle,
     int PastUsageCount,
@@ -575,7 +576,8 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 es.CreatedBy,
                 es.ApprovedBy,
                 es.ApprovedAt,
-                QuestionCount = es.ExamSetQuestions.Count()
+                QuestionCount = es.ExamSetQuestions.Count(),
+                ExpectedQuestionCount = es.Structure.TotalQuestions
             })
             .ToListAsync(ct);
 
@@ -644,6 +646,7 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 row.ApprovedBy,
                 row.ApprovedAt,
                 row.QuestionCount,
+                row.ExpectedQuestionCount,
                 UsedInCurrentSemester: currentSemesterUsage is not null,
                 CurrentSemesterSessionTitle: currentSemesterUsage?.SessionTitle,
                 PastUsageCount: pastSemesterCodes.Count,

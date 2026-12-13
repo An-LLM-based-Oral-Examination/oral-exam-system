@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Maximize2, X } from 'lucide-react'
+import { ds } from '@/design/system'
 import { lockBodyScroll } from '@/design/bodyScrollLock'
 import { cn } from '@/lib/utils'
 import { resolvePublicAssetUrl } from '@/utils/mediaUrl'
@@ -28,6 +29,7 @@ export function QuestionImage({
   triggerLabel,
 }: QuestionImageProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
   const [isExpanded, setIsExpanded] = useState(false)
   const resolvedImageUrl = resolvePublicAssetUrl(imageUrl)
   const caption = imageAlt?.trim() || ''
@@ -37,7 +39,14 @@ export function QuestionImage({
   useEffect(() => {
     if (!isExpanded) return
 
+    const previous = document.activeElement
+    closeRef.current?.focus({ preventScroll: true })
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        event.preventDefault()
+        closeRef.current?.focus()
+        return
+      }
       if (event.key !== 'Escape') return
       event.stopImmediatePropagation()
       setIsExpanded(false)
@@ -47,6 +56,7 @@ export function QuestionImage({
 
     return () => {
       unlock()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
       window.removeEventListener('keydown', handleKeyDown, true)
     }
   }, [isExpanded])
@@ -59,7 +69,8 @@ export function QuestionImage({
         <button
           type="button"
           onClick={() => setIsExpanded(true)}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#7290B0] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D] hover:bg-[#f4faff] focus-visible:outline-2"
+          aria-haspopup="dialog"
+          className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0', className)}
         >
           <Maximize2 className="size-3.5" aria-hidden="true" />
           {triggerLabel}
@@ -130,16 +141,21 @@ export function QuestionImage({
             <button
               type="button"
               onClick={() => setIsExpanded(false)}
+              ref={closeRef}
               aria-label="Đóng hình phóng to"
-              className="absolute right-4 top-4 flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/15 text-white shadow-lg transition hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:right-7 sm:top-7"
+              className="absolute right-4 top-4 z-10 flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/15 text-white shadow-lg transition hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:right-7 sm:top-7"
             >
               <X className="size-5" />
             </button>
-            <img
-              src={resolvedImageUrl}
-              alt={altText}
-              className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] rounded-xl object-contain shadow-2xl sm:max-h-[calc(100vh-4rem)] sm:max-w-[calc(100vw-4rem)]"
-            />
+            <figure className="flex max-h-[90dvh] max-w-full flex-col items-center gap-2">
+              <img src={resolvedImageUrl} alt={altText}
+                className="min-h-0 max-w-full rounded-xl object-contain shadow-2xl" />
+              {triggerLabel && showCaption && caption && (
+                <figcaption className="max-h-[15dvh] max-w-3xl shrink-0 overflow-y-auto text-center text-sm font-medium wrap-anywhere text-white">
+                  {caption}
+                </figcaption>
+              )}
+            </figure>
           </div>,
           document.body,
         )}

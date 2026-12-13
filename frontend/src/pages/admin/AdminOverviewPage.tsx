@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -11,7 +12,6 @@ import {
   FileText,
   GraduationCap,
   LayoutDashboard,
-  RefreshCw,
   SlidersHorizontal,
   UsersRound,
 } from 'lucide-react'
@@ -179,19 +179,7 @@ export function AdminOverviewPage() {
         title="Tổng quan quản trị đào tạo"
         description="Theo dõi tài khoản, học kỳ, danh mục môn học và các bài chấm cần xử lý lại."
         actions={
-          <button
-            type="button"
-            onClick={() => void loadAllOverview()}
-            disabled={overviewLoading}
-            className={adminUi.btnSecondary}
-          >
-            <RefreshCw
-              className={cn('size-4 motion-reduce:animate-none', overviewLoading && 'animate-spin')}
-              strokeWidth={1.85}
-              aria-hidden="true"
-            />
-            Làm mới tổng quan
-          </button>
+          <RefreshButton label="Làm mới tổng quan" onClick={() => void loadAllOverview()} busy={overviewLoading} />
         }
       />
 

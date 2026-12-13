@@ -1,5 +1,6 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, RefreshCw, UploadCloud } from 'lucide-react'
+import { ArrowLeft, UploadCloud } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamSet, ExamShift, OfficialExamSession } from '@/types/officialExam.types'
@@ -126,14 +127,7 @@ export function ExaminationOfficerRosterImportPage() {
           <ArrowLeft className="size-4" />{' '}
           {resolvedSessionId ? 'Quay lại chi tiết đợt thi' : 'Quay lại danh sách kỳ thi'}
         </Link>
-        <button
-          type="button"
-          onClick={() => void loadShift()}
-          disabled={isLoading}
-          className={ds.outlineButton}
-        >
-          <RefreshCw className={isLoading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới ca thi
-        </button>
+        <RefreshButton label="Làm mới ca thi" onClick={() => void loadShift()} busy={isLoading} />
       </div>
 
       {error ? (

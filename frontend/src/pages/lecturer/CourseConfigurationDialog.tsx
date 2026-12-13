@@ -352,7 +352,7 @@ export function CourseConfigurationDialog({
                 onClick={() =>
                   updateDraft((current) => ({ ...current, hasFollowUp: !current.hasFollowUp }))
                 }
-                className="flex h-10 items-center justify-between gap-2 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854]"
+                className="flex h-10 items-center justify-between gap-2 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB]"
               >
                 Câu hỏi phụ
                 <span

@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -968,22 +969,11 @@ export function ProctorAttendancePage() {
               </p>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              className="min-h-11 shrink-0"
-              disabled={loading || !shiftId}
+            <RefreshButton
               onClick={() => void loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })}
-            >
-              <RefreshCw
-                className={cn(
-                  'size-4 shrink-0',
-                  loading && 'animate-spin motion-reduce:animate-none',
-                )}
-                aria-hidden="true"
-              />
-              Làm mới
-            </Button>
+              busy={loading}
+              disabled={loading || !shiftId}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

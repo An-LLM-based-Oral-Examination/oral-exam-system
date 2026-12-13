@@ -1,4 +1,6 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
+import { toast } from '@/components/common/toastStore'
+import { isNetworkError, NETWORK_ERROR_TOAST } from '@/lib/userMessage'
 import type { ProblemDetails } from '@/types/auth.types'
 import { safeJsonParse } from '@/utils/json.utils'
 import { browserAuthSession } from '@/services/browserAuthSession'
@@ -13,6 +15,7 @@ declare module 'axios' {
     _retry?: boolean
     _skipAuthRefresh?: boolean
     _silentAuthFailure?: boolean
+    suppressNetworkToast?: boolean
   }
 }
 
@@ -311,6 +314,17 @@ apiClient.interceptors.response.use(
     }
 
     const config = error.config as RetryConfig | undefined
+    if (!error.response && isNetworkError(error)) {
+      if (!config?._silentAuthFailure && !config?.suppressNetworkToast && typeof window !== 'undefined') {
+        toast.error(NETWORK_ERROR_TOAST)
+      }
+      return Promise.reject({
+        status: 500,
+        code: 'ERR_NETWORK',
+        title: 'Không thể xử lý yêu cầu',
+        detail: 'Không thể hoàn tất yêu cầu.',
+      } satisfies ProblemDetails)
+    }
     const status = error.response?.status
     const url = config?.url ?? ''
     const isAuthEndpoint =

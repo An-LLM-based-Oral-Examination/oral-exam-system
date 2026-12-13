@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Eye,
@@ -6,7 +7,6 @@ import {
   KeyRound,
   Lock,
   Pencil,
-  RefreshCw,
   ShieldCheck,
   Unlock,
   UserCheck,
@@ -566,19 +566,7 @@ export function AdminUsersPage() {
         description="Tạo tài khoản, cập nhật hồ sơ, phân quyền vai trò, khóa/mở và cấp lại mật khẩu tạm thời."
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => void loadUsers()}
-              disabled={loading}
-              className={adminUi.btnSecondary}
-            >
-              <RefreshCw
-                className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.9}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void loadUsers()} busy={loading} />
             <button
               type="button"
               onClick={() => setShowImportDialog(true)}

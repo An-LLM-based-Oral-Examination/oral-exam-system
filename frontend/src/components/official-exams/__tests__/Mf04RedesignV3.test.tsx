@@ -1233,12 +1233,13 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('tab', { name: /Bộ đề chủ động vào Kho môn/i }))
+    fireEvent.click(await screen.findByRole('tab', { name: /Đề chủ động/ }))
     expect(await screen.findByText('MINE-PROACTIVE-01')).toBeInTheDocument()
     expect(screen.queryByText('OTHER-LEC-SET')).not.toBeInTheDocument()
     expect(screen.queryByText('ASSIGNED-SET-01')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa' }))
+    const row = screen.getByRole('group', { name: 'Bộ đề MINE-PROACTIVE-01' })
+    fireEvent.click(within(row).getByRole('button', { name: 'Chỉnh sửa' }))
     await waitFor(() =>
       expect(officialBlueprintService.getVersion).toHaveBeenCalledWith('course-1', 'bp-v1'),
     )

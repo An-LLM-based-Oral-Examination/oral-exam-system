@@ -20,11 +20,12 @@ import { FieldError } from '@/components/common/formField'
 import { darkFieldInvalidClass, fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
 import { useAuth } from '@/hooks/useAuth'
-import { userMessage } from '@/lib/userMessage'
+import { isNetworkError, NETWORK_ERROR_TOAST, userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { getRoleHomePath } from '@/routes/routeAccess'
 
 function getChangePasswordErrorMessage(error: unknown): string {
+  if (isNetworkError(error)) return NETWORK_ERROR_TOAST
   return userMessage(error, 'Đổi mật khẩu thất bại. Vui lòng kiểm tra lại.')
 }
 

@@ -1747,11 +1747,12 @@ public class OfficialExamsController : ControllerBase
     /// </summary>
     [HttpPost("exam-sets/{id:guid}/submit-review")]
     [Authorize(Roles = "lecturer,department_head")]
-    public async Task<IActionResult> SubmitExamSetReview(Guid id, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> SubmitExamSetReview(Guid id, CancellationToken cancellationToken = default,
+        [FromQuery] bool changeAssignment = false, [FromQuery] Guid? assignmentId = null)
     {
         var actorId = GetActorId() ?? Guid.Empty;
         var actorRole = GetActorRole();
-        var command = new SubmitExamSetForReviewCommand(id, actorId, actorRole);
+        var command = new SubmitExamSetForReviewCommand(id, actorId, actorRole, changeAssignment, assignmentId);
         var result = await _sender.Send(command, cancellationToken);
 
         return result.IsSuccess ? Ok(new { success = true, examSetId = id }) : OfficialExamProblem(result.Error);

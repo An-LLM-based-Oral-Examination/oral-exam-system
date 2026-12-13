@@ -361,6 +361,41 @@ public class DuplicateQuestionAndExamSetTests
     }
 
     [Fact]
+    public async Task SubmitWithExpiredTargetKeepsDraftAndOriginalAssignment()
+    {
+        await using var s = new Scenario();
+        await s.Initialize();
+        var set = await s.Create();
+        var assignment = await s.Db.ExamAuthoringAssignments.SingleAsync();
+        assignment.Deadline = DateTime.UtcNow.AddMinutes(-1);
+        await s.Db.SaveChangesAsync();
+
+        var handler = new SubmitExamSetForReviewCommandHandler(s.Db);
+        var result = await handler.Handle(new(set.Id, s.Author.Id, s.Author.Role, true, assignment.Id), default);
+
+        result.IsSuccess.Should().BeFalse();
+        var persisted = await s.Db.ExamSets.AsNoTracking().SingleAsync(p => p.Id == set.Id);
+        persisted.AssignmentId.Should().Be(assignment.Id);
+        persisted.Status.Should().Be(ExamSetStatus.Draft);
+    }
+
+    [Fact]
+    public async Task SubmitWithoutRequestDetachesAssignmentOnSuccess()
+    {
+        await using var s = new Scenario();
+        await s.Initialize();
+        var set = await s.Create();
+
+        var handler = new SubmitExamSetForReviewCommandHandler(s.Db);
+        var result = await handler.Handle(new(set.Id, s.Author.Id, s.Author.Role, true), default);
+
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var persisted = await s.Db.ExamSets.AsNoTracking().SingleAsync(p => p.Id == set.Id);
+        persisted.AssignmentId.Should().BeNull();
+        persisted.Status.Should().Be(ExamSetStatus.SubmittedForReview);
+    }
+
+    [Fact]
     public async Task BloomIsIndependentOfDifficultyAndCloTarget()
     {
         await using var s = new Scenario(); await s.Initialize();
@@ -430,6 +465,29 @@ public class DuplicateQuestionAndExamSetTests
         two.Status.Should().Be(ExamSetStatus.SubmittedForReview);
         incomplete.Status.Should().Be(ExamSetStatus.Draft);
         (await handler.Handle(new(s.AssignmentId, [one.Id, two.Id], s.Author.Id, s.Author.Role), default)).IsSuccess.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task BatchSubmission_ReassignsProactivePapersOnlyWhenTheyFillTheRequest()
+    {
+        await using var s = new Scenario();
+        await s.Initialize();
+        var creator = new CreateExamSetCommandHandler(s.Db);
+        var first = await creator.Handle(new(s.StructureId, s.Course.Id, null, "FREE01", [s.Source.Id], s.Author.Id, s.Author.Role), default);
+        var second = await creator.Handle(new(s.StructureId, s.Course.Id, null, "FREE02", [await s.NewSource()], s.Author.Id, s.Author.Role), default);
+        first.IsSuccess.Should().BeTrue(first.Error);
+        second.IsSuccess.Should().BeTrue(second.Error);
+
+        var handler = new SubmitExamAssignmentCommandHandler(s.Db);
+        var insufficient = await handler.Handle(new(s.AssignmentId, [first.Value.Id], s.Author.Id, s.Author.Role, true), default);
+        insufficient.IsSuccess.Should().BeFalse();
+        (await s.Db.ExamSets.AsNoTracking().SingleAsync(p => p.Id == first.Value.Id)).AssignmentId.Should().BeNull();
+
+        var ids = new[] { first.Value.Id, second.Value.Id };
+        var submitted = await handler.Handle(new(s.AssignmentId, [.. ids], s.Author.Id, s.Author.Role, true), default);
+        submitted.IsSuccess.Should().BeTrue(submitted.Error);
+        var papers = await s.Db.ExamSets.AsNoTracking().Where(p => ids.Contains(p.Id)).ToListAsync();
+        papers.Should().OnlyContain(p => p.AssignmentId == s.AssignmentId && p.Status == ExamSetStatus.SubmittedForReview);
     }
 
     [Fact]

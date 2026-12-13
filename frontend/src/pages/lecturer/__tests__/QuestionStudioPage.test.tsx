@@ -224,10 +224,12 @@ describe('QuestionStudioPage review queue & batch approval', () => {
     await waitFor(() => expect(mocks.getQuestions).toHaveBeenCalledWith(
       expect.objectContaining({ search: 'algorithm', usageScope: 'practice' }),
     ))
+    expect(searchbox).toHaveClass('[&::-webkit-search-cancel-button]:hidden')
     fireEvent.click(screen.getByRole('button', { name: 'Đóng tìm kiếm câu hỏi' }))
     await waitFor(() => expect(mocks.getQuestions).toHaveBeenLastCalledWith(
       expect.objectContaining({ search: undefined, usageScope: 'practice' }),
     ))
+    expect(screen.getByRole('button', { name: 'Mở tìm kiếm câu hỏi' })).toBeInTheDocument()
     mocks.getQuestions.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Lọc loại ngân hàng câu hỏi' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Câu chính thức' }))
@@ -533,9 +535,9 @@ describe('QuestionStudioPage review queue & batch approval', () => {
     )
 
     fireEvent.click(await screen.findByText('Own Draft Question'))
-    expect(await screen.findByRole('button', { name: 'Chỉnh sửa câu hỏi' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: /^Chỉnh sửa$/ })).toBeEnabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi bản nháp' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Thu hồi$/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận thu hồi' }))
 
     await waitFor(() => expect(mocks.deleteDraft).toHaveBeenCalledWith('q-own-draft'))

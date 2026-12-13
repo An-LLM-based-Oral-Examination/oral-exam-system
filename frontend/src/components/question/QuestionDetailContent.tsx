@@ -3,7 +3,10 @@ import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 
 interface QuestionDetailContentProps {
+  imageInPopup?: boolean
+  sampleAnswerBeforeRubric?: boolean
   question: {
+    items?: { id: string; orderIndex: number; promptText: string; scoringNotes?: string | null; expectedAnswer?: string | null }[] | null
     content: string
     imageUrl?: string | null
     imageAlt?: string | null
@@ -22,29 +25,57 @@ interface QuestionDetailContentProps {
   }
 }
 
-export function QuestionDetailContent({ question }: QuestionDetailContentProps) {
+export function QuestionDetailContent({ question, imageInPopup = false, sampleAnswerBeforeRubric = false }: QuestionDetailContentProps) {
+  const sampleAnswer = (
+    <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
+      <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
+        Câu trả lời mẫu
+      </p>
+      <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
+        {question.sampleAnswer || 'Chưa có câu trả lời mẫu.'}
+      </p>
+    </section>
+  )
+
   return (
     <>
       <section
         className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
       >
-        <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
-          Nội dung câu hỏi
-        </p>
-        <QuestionImage
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
+            Nội dung câu hỏi
+          </p>
+          {imageInPopup && <QuestionImage key={question.imageUrl} imageUrl={question.imageUrl}
+            imageAlt={question.imageAlt ?? question.imageDescription} triggerLabel="Xem ảnh" />}
+        </div>
+        {!imageInPopup && <QuestionImage
           imageUrl={question.imageUrl}
           imageAlt={question.imageAlt ?? question.imageDescription}
           className="mt-3"
-        />
+        />}
         <p
           className={cn(
             'text-[15px] leading-relaxed font-medium whitespace-pre-wrap wrap-anywhere text-[#0F2854]',
-            question.imageUrl ? 'mt-4' : 'mt-3',
+            !imageInPopup && question.imageUrl ? 'mt-4' : 'mt-3',
           )}
         >
           {question.content}
         </p>
+        {imageInPopup && question.items?.length ? (
+          <ol className="mt-3 divide-y divide-[#D6E4F3] border-t border-[#D6E4F3]">
+            {[...question.items].sort((a, b) => a.orderIndex - b.orderIndex).map(item => (
+              <li key={item.id} className="space-y-1.5 py-3 text-sm whitespace-pre-wrap wrap-anywhere last:pb-0">
+                <p className="font-semibold text-[#0F2854]"><strong className="text-[#1C4D8D]">Ý {item.orderIndex} · </strong>{item.promptText}</p>
+                {item.expectedAnswer && <p><strong>Đáp án mẫu · </strong>{item.expectedAnswer}</p>}
+                {item.scoringNotes && <p className="text-[#1E3A5F]"><strong>Hướng dẫn chấm bổ sung · </strong>{item.scoringNotes}</p>}
+              </li>
+            ))}
+          </ol>
+        ) : null}
       </section>
+
+      {sampleAnswerBeforeRubric && sampleAnswer}
 
       <section
         className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
@@ -100,16 +131,7 @@ export function QuestionDetailContent({ question }: QuestionDetailContentProps) 
         </div>
       </section>
 
-      <section
-        className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
-      >
-        <p className="text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">
-          Câu trả lời mẫu
-        </p>
-        <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
-          {question.sampleAnswer || 'Chưa có câu trả lời mẫu.'}
-        </p>
-      </section>
+      {!sampleAnswerBeforeRubric && sampleAnswer}
     </>
   )
 }

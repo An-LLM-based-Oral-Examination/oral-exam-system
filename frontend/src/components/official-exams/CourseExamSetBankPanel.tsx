@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
@@ -5,7 +6,6 @@ import {
   Eye,
   Pencil,
   Plus,
-  RefreshCw,
   Trash2,
   UserRoundPlus,
   UsersRound,
@@ -495,22 +495,14 @@ export function CourseExamSetBankPanel({
         hint="Tra cứu toàn bộ bộ đề chính thức, đề chờ duyệt và lịch sử sử dụng qua các học kỳ. Hỗ trợ phân công soạn bổ sung kho đầu kỳ."
         action={
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              className={cn(ds.outlineButton, 'whitespace-nowrap')}
-              disabled={loading || assignmentsLoading}
+            <RefreshButton
               onClick={() => {
                 void loadMeta()
                 void loadBank()
                 void loadAssignments()
               }}
-            >
-              <RefreshCw
-                className={cn('size-4 shrink-0', (loading || assignmentsLoading) && 'animate-spin')}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+              busy={(loading || assignmentsLoading)}
+            />
             <button
               type="button"
               className={cn(ds.primaryButton, 'whitespace-nowrap')}
@@ -661,8 +653,8 @@ export function CourseExamSetBankPanel({
                             : `Không thể gỡ vì giảng viên đã tạo ${linkedPaperCount} bộ đề gắn với phân công này`
                         }
                         className={cn(
-                          ds.outlineButton,
-                          'h-8 border-[#c2415b] bg-[#fff7f8] px-2.5 text-xs text-[#9f1239] hover:border-[#9f1239] hover:bg-[#ffe9ed] disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                          ds.dangerOutlineButton,
+                          'h-8 px-2.5 text-xs disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
                         )}
                         onClick={() => {
                           setDeleteAssignmentError('')

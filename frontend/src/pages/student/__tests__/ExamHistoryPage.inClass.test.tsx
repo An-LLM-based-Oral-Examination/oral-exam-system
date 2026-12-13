@@ -115,6 +115,9 @@ describe('Thi chính thức', () => {
   })
 
   it('excludes in-class history and unpublished official grades, with no details for an unfinished mock exam', async () => {
+    mocks.appealsList.mockResolvedValue([
+      { id: 'appeal-unpub', ticketId: 'tick-unpub', status: 'ASSIGNED_TO_LECTURER' },
+    ])
     mocks.getMockHistory.mockResolvedValue({
       items: [
         {
@@ -177,11 +180,22 @@ describe('Thi chính thức', () => {
     expect(await screen.findByText('Web API')).toBeInTheDocument()
     expect(mocks.listStudentShifts).not.toHaveBeenCalled()
     expect(screen.queryByText('Ca lab chưa chốt')).not.toBeInTheDocument()
+    expect(screen.queryByText('Phúc khảo đang xử lý')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Xem câu hỏi & nhận xét/i })).not.toBeInTheDocument()
   })
 
-  it('only opens the scorecard for the published locked ticket', async () => {
+  it('shows the scorecard action and appeal badge only for the published locked ticket', async () => {
     mocks.listStudentShifts.mockResolvedValue([])
+    mocks.appealsList.mockResolvedValue([
+      'tick-blur-flag',
+      'tick-blur-legacy',
+      'tick-published-locked',
+    ].map((ticketId) => ({
+      id: `appeal-${ticketId}`,
+      ticketId,
+      status: 'ASSIGNED_TO_LECTURER',
+      createdAt: '2026-11-29T16:00:00Z',
+    })))
     mocks.apiGet.mockResolvedValue({
       data: {
         officialExamTickets: [
@@ -254,6 +268,8 @@ describe('Thi chính thức', () => {
     expect(screen.getByText('Blur Locked With Flag')).toBeInTheDocument()
     expect(screen.getByText('Blur Locked Without Flag')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /Xem chi tiết/i })).toHaveLength(1)
+    const appealBadge = screen.getByText('Phúc khảo đang xử lý')
+    expect(appealBadge.closest('li')).toContainElement(screen.getByText('Published Locked Exam'))
   })
 
   it('keeps unpublished locked results private', async () => {

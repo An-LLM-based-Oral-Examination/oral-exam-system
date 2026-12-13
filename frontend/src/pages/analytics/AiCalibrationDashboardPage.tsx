@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import axios from 'axios'
@@ -398,18 +399,7 @@ export function AiCalibrationDashboardPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={loading}
-              className={ds.outlineButton}
-            >
-              <RefreshCw
-                className={cn('size-4', loading && 'animate-spin motion-reduce:animate-none')}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={handleRefresh} busy={loading} />
 
             <button
               type="button"

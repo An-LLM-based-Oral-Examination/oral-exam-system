@@ -113,6 +113,7 @@ export interface AuditEvidenceItem {
   isLocked: boolean
   submissionId?: string | null
   overrideReason?: string | null
+  isManuallyReviewed?: boolean
   auditedByName?: string | null
   questionId?: string | null
   questionTitle?: string | null

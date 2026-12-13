@@ -1,9 +1,9 @@
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 interface StatusOption<T extends string> {
   value: T
-  label: string
+  label: ReactNode
   count?: number
   dotClass?: string
   countIdleClass?: string

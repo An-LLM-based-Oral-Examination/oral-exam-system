@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Security;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Appeals;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Authentication;
@@ -5264,46 +5265,60 @@ public static partial class DevelopmentDataSeeder
 
         await context.SaveChangesAsync(cancellationToken);
 
-        // 5. Đảm bảo đơn phúc khảo AppealRequest (00000000-0000-0000-0000-000000000026) tồn tại và gắn SubmissionId
-        var appeal = await context.AppealRequests
-            .FirstOrDefaultAsync(a => a.Id == AppealHoangId, cancellationToken);
+        var appeal = await context.AppealRequests.FirstOrDefaultAsync(
+            a => a.Id == AppealHoangId && a.TicketId == TicketHoangId &&
+                 a.StudentId == StudentHoangId && a.SessionId == officialSession.Id,
+            cancellationToken);
+        var isPublished = AppealWindowPolicy.IsPublished(ticketHoang);
 
-        var actualHoangSub = await context.ExamQuestionSubmissions
-            .FirstOrDefaultAsync(s => s.TicketId == TicketHoangId, cancellationToken);
-
-        if (appeal == null)
+        // Chỉ seed phúc khảo demo sau khi vé đã công bố điểm.
+        if (ticketHoang.GradesPublishedAt is { } publishedAt && isPublished)
         {
-            context.AppealRequests.Add(new AppealRequest
+            var actualHoangSub = await context.ExamQuestionSubmissions
+                .FirstOrDefaultAsync(s => s.TicketId == TicketHoangId, cancellationToken);
+
+            if (appeal == null && !await context.AppealRequests.AnyAsync(
+                a => a.TicketId == TicketHoangId || a.Id == AppealHoangId, cancellationToken))
             {
-                Id = AppealHoangId,
-                TicketId = TicketHoangId,
-                StudentId = StudentHoangId,
-                SessionId = officialSession.Id,
-                SubmissionId = actualHoangSub?.Id,
-                Reason = "Em xin phúc khảo phần phát biểu về BackgroundService và Dependency Inversion do thời điểm thu âm quạt thông gió phòng Lab 301 bị ồn làm Whisper nhận diện thiếu ý ở cuối câu.",
-                Status = AppealStatus.AssignedToLecturer,
-                AssignedTo = Lecturer2UserId,
-                OriginalScore = 6.80m,
-                CreatedAt = submittedTimestamp.AddHours(2),
-                UpdatedAt = submittedTimestamp.AddHours(2)
-            });
+                context.AppealRequests.Add(new AppealRequest
+                {
+                    Id = AppealHoangId,
+                    TicketId = TicketHoangId,
+                    StudentId = StudentHoangId,
+                    SessionId = officialSession.Id,
+                    SubmissionId = actualHoangSub?.Id,
+                    Reason = "Em xin phúc khảo phần phát biểu về BackgroundService và Dependency Inversion do thời điểm thu âm quạt thông gió phòng Lab 301 bị ồn làm Whisper nhận diện thiếu ý ở cuối câu.",
+                    Status = AppealStatus.AssignedToLecturer,
+                    AssignedTo = Lecturer2UserId,
+                    OriginalScore = 6.80m,
+                    CreatedAt = publishedAt,
+                    UpdatedAt = publishedAt
+                });
+            }
+            else if (appeal != null)
+            {
+                if (appeal.SubmissionId == null && actualHoangSub != null)
+                {
+                    appeal.SubmissionId = actualHoangSub.Id;
+                }
+                if (appeal.AssignedTo == LecturerUserId || appeal.AssignedTo == Guid.Empty)
+                {
+                    appeal.AssignedTo = Lecturer2UserId;
+                }
+                if (string.Equals(appeal.Status, "PENDING", StringComparison.OrdinalIgnoreCase) ||
+                    (string.Equals(appeal.Status, AppealStatus.SubmittedToExamOffice, StringComparison.OrdinalIgnoreCase) &&
+                     appeal.AssignedTo == Lecturer2UserId))
+                {
+                    appeal.Status = AppealStatus.AssignedToLecturer;
+                }
+            }
         }
-        else
+
+        // Dọn đơn demo từ seed cũ khi vé chưa từng công bố điểm.
+        else if (appeal != null && !isPublished && ticketHoang.GradesPublishedAt == null)
         {
-            if (appeal.SubmissionId == null && actualHoangSub != null)
-            {
-                appeal.SubmissionId = actualHoangSub.Id;
-            }
-            if (appeal.AssignedTo == LecturerUserId || appeal.AssignedTo == Guid.Empty)
-            {
-                appeal.AssignedTo = Lecturer2UserId;
-            }
-            if (string.Equals(appeal.Status, "PENDING", StringComparison.OrdinalIgnoreCase) ||
-                (string.Equals(appeal.Status, AppealStatus.SubmittedToExamOffice, StringComparison.OrdinalIgnoreCase) &&
-                 appeal.AssignedTo == Lecturer2UserId))
-            {
-                appeal.Status = AppealStatus.AssignedToLecturer;
-            }
+            context.AppealRequests.Remove(appeal);
+            await context.SaveChangesAsync(cancellationToken);
         }
 
         // 6. Kỳ thi RE riêng biệt cho Ca thi Lab 302 (Ready-to-Test Kiosk — tuân thủ 100% UNIQUE(candidate_id) & không trùng bộ đề cùng kỳ)

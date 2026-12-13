@@ -195,7 +195,21 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(screen.getByText(/10 câu hỏi · khoảng/i)).toBeInTheDocument()
   })
 
-  it('shows inline error with retry button on course load failure and allows clearing numeric count input via Backspace', async () => {
+  it('shows an unavailable state without a retry button when courses cannot load', async () => {
+    vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('Network Error'))
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Không tải được danh sách môn học')).toBeInTheDocument()
+    expect(screen.queryByText('Chưa có môn để luyện tập.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Thử lại/i })).not.toBeInTheDocument()
+  })
+
+  it('allows clearing numeric count input via Backspace', async () => {
     vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
       minMixedPracticeQuestions: 3,
       maxMixedPracticeQuestions: 10,
@@ -205,16 +219,11 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
       transcriptBufferSeconds: 60,
       courseId: '11111111-1111-4111-8111-111111111111',
     })
-    vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('500 Server Error'))
-
     render(
       <MemoryRouter>
         <PracticePage />
       </MemoryRouter>,
     )
-
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
 
     expect(await screen.findByRole('button', { name: 'Chọn môn học' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: /Luyện trọn gói/i }))

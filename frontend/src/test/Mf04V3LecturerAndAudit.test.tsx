@@ -949,7 +949,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     ).toThrow(/Khung đề thi thật/)
   })
 
-  it('4. ExamAuthoringPage avoids double-counting approved+handedOver, fetches pageSize=100 for proactive bank filtering, and closes ConfirmDialog on 422 YELLOW_OVERLAP_THRESHOLD_EXCEEDED', async () => {
+  it('4. ExamAuthoringPage can attach an independent draft to a matching request and keeps the dialog open if submission fails', async () => {
     const bp = buildOfficialBlueprintV3()
     const assignment: ExamAuthoringAssignment = {
       id: 'assign-1',
@@ -959,7 +959,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       sessionId: 'session-1',
       courseId: 'course-1',
       courseCode: 'SWP391',
-      setCount: 3,
+      setCount: 4,
       deadline: '2026-12-20T00:00:00Z',
       notes: null,
       assignedAt: '2026-11-01T00:00:00Z',
@@ -1012,6 +1012,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     ])
     vi.mocked(courseService.getLecturerCourses).mockResolvedValue([
       { id: 'course-1', code: 'SWP391', name: 'Software Development Project' },
+      { id: 'course-2', code: 'ZZZ200', name: 'Môn kiểm thử bộ lọc' },
     ])
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
@@ -1022,14 +1023,17 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       buildQuestionType('qt-theory', 'THEORY', 'Lý thuyết cốt lõi', 1),
     ])
 
-    // First 10 items are noise (assigned, sample, or created by another lecturer); item #11 is user's proactive draft
+    // A request spanning more than one normal page must keep all its papers together.
     const noiseItems: ExamSetBankItemDto[] = [
-      ...Array.from({ length: 4 }, (_, idx) =>
+      ...Array.from({ length: 6 }, (_, idx) =>
         buildBankItem({
           id: `assigned-${idx}`,
           setCode: `ASSIGN-${idx}`,
           assignmentId: 'assign-1',
           createdBy: 'lec-me',
+          status: idx < 2 ? 'OFFICIAL' : 'DRAFT',
+          expectedQuestionCount: 2,
+          questionCount: idx < 3 ? 2 : idx === 3 ? 1 : 3,
         }),
       ),
       ...Array.from({ length: 3 }, (_, idx) =>
@@ -1054,6 +1058,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     const ownProactiveDraft = buildBankItem({
       id: 'pro-me-1',
       setCode: 'PRO-ME-01',
+      structureId: bp.id,
       status: 'DRAFT',
       assignmentId: null,
       isSampleSet: false,
@@ -1061,15 +1066,32 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       questionCount: 2,
     })
 
-    vi.mocked(examSetBankService.list).mockResolvedValue({
-      items: [...noiseItems, ownProactiveDraft],
-      totalCount: 11,
+    vi.mocked(examSetBankService.list).mockImplementation(async (courseId) => courseId === 'course-2' ? ({
+      items: [buildBankItem({ ...ownProactiveDraft, id: 'pro-course-2', courseId: 'course-2', setCode: 'PRO-COURSE-2' })],
+      totalCount: 1,
       pageNumber: 1,
       pageSize: 100,
       totalPages: 1,
-    })
+    }) : ({
+      items: [...noiseItems, ownProactiveDraft, buildBankItem({
+        ...ownProactiveDraft,
+        id: 'pro-me-2',
+        setCode: 'PRO-ME-02',
+        status: 'NEEDS_REVISION',
+        questionCount: 0,
+      }), ...Array.from({ length: 6 }, (_, index) => buildBankItem({
+        ...ownProactiveDraft,
+        id: `pro-approved-${index}`,
+        setCode: `PRO-APPROVED-${index}`,
+        status: 'OFFICIAL',
+      }))],
+      totalCount: 20,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    }))
 
-    vi.mocked(examPreparationService.submitSinglePaper).mockRejectedValue({
+    vi.mocked(examPreparationService.submitAssignment).mockRejectedValue({
       status: 422,
       title: 'Unprocessable Entity',
       code: 'YELLOW_OVERLAP_THRESHOLD_EXCEEDED',
@@ -1083,36 +1105,84 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       </MemoryRouter>,
     )
 
-    // Verify no double counting of approved (2) + handedOver (2)
-    expect(
-      await screen.findByText('2/3 đã duyệt · 0 chờ duyệt · 2 đã bàn giao'),
-    ).toBeInTheDocument()
-    const progressBar = screen.getByRole('progressbar', { name: 'Tiến độ SWP391' })
-    expect(progressBar).toHaveAttribute('value', '2')
-    expect(progressBar).toHaveAttribute('max', '3')
-
-    // Switch to Proactive tab
-    fireEvent.click(screen.getByRole('tab', { name: /Bộ đề chủ động vào Kho môn/ }))
-
-    expect(await screen.findByText('PRO-ME-01')).toBeInTheDocument()
+    expect(await screen.findByText('ASSIGN-0')).toBeInTheDocument()
     expect(examSetBankService.list).toHaveBeenCalledWith(
       'course-1',
       { pageNumber: 1, pageSize: 100 },
       expect.any(AbortSignal),
     )
-    expect(screen.queryByText('ASSIGN-0')).toBeNull()
+    expect(screen.getByText('ASSIGN-0')).toBeInTheDocument()
+    expect(screen.getByText('ASSIGN-5')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Phân trang bộ đề' })).not.toBeInTheDocument()
+    expect(screen.getByText('Đã soạn 3/4 bộ')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lọc bộ đề theo môn' })).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Trạng thái yêu cầu soạn đề' }))
+      .getByRole('tab', { name: /Còn thiếu/ }))
+    expect(screen.queryByRole('checkbox', { name: 'Chọn bộ đề ASSIGN-3' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn bộ đề ASSIGN-2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt (1)' }))
+    const mixedDialog = await screen.findByRole('dialog', { name: 'Gửi duyệt bộ đề' })
+    const mixedSubmit = within(mixedDialog).getByRole('button', { name: 'Gửi duyệt' })
+    expect(within(mixedDialog).getByRole('checkbox', { name: /ASSIGN-2/ })).toBeChecked()
+    expect(within(mixedDialog).queryByRole('checkbox', { name: /PRO-COURSE-2|PRO-ME-02/ })).not.toBeInTheDocument()
+    expect(mixedSubmit).toBeDisabled()
+    fireEvent.click(within(mixedDialog).getByRole('checkbox', { name: /PRO-ME-01/ }))
+    expect(mixedSubmit).toBeEnabled()
+    fireEvent.click(mixedSubmit)
+    await waitFor(() => expect(examPreparationService.submitAssignment).toHaveBeenCalledWith('assign-1', ['assigned-2', 'pro-me-1'], true))
+    await waitFor(() => expect(within(mixedDialog).getByRole('button', { name: 'Hủy' })).toBeEnabled())
+    fireEvent.click(within(mixedDialog).getByRole('button', { name: 'Hủy' }))
     expect(screen.queryByText('SAMPLE-0')).toBeNull()
     expect(screen.queryByText('OTHER-0')).toBeNull()
 
-    // Trigger submit -> ConfirmDialog (role="alertdialog") -> 422 closes dialog & exposes error banner
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi duyệt' }))
-    const confirmDialog = await screen.findByRole('alertdialog')
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận gửi duyệt' }))
-
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    const errorAlert = await screen.findByRole('alert')
-    expect(errorAlert).toHaveTextContent(/Tỷ lệ câu hỏi trùng chờ duyệt vượt quá 70%/)
-    expect(errorAlert.textContent).not.toContain('YELLOW_OVERLAP_THRESHOLD_EXCEEDED:')
+    fireEvent.click(screen.getByRole('tab', { name: /Đề chủ động/ }))
+    expect(screen.queryByText('ASSIGN-0')).not.toBeInTheDocument()
+    const courseFilter = screen.getByRole('button', { name: 'Lọc bộ đề theo môn' })
+    expect(courseFilter).toHaveTextContent('Tất cả môn')
+    fireEvent.click(courseFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'ZZZ200' }))
+    expect(screen.getByText('PRO-COURSE-2')).toBeInTheDocument()
+    expect(screen.queryByText('PRO-ME-01')).not.toBeInTheDocument()
+    fireEvent.click(courseFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả môn' }))
+    expect(screen.getByRole('checkbox', { name: 'Chọn bộ đề PRO-ME-01' })).toBeInTheDocument()
+    const paperStatusTabs = screen.getByRole('tablist', { name: 'Trạng thái bộ đề chủ động' })
+    expect(within(paperStatusTabs).queryByRole('tab', { name: /Tất cả/ })).not.toBeInTheDocument()
+    fireEvent.click(within(paperStatusTabs).getByRole('tab', { name: /Cần chỉnh sửa/ }))
+    const incompletePaper = screen.getByRole('group', { name: 'Bộ đề PRO-ME-02' })
+    expect(within(incompletePaper).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(within(incompletePaper).queryByRole('button', { name: /Gửi duyệt/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: 'Trạng thái yêu cầu soạn đề' })).not.toBeInTheDocument()
+    fireEvent.click(within(paperStatusTabs).getByRole('tab', { name: /Đã duyệt/ }))
+    expect(screen.queryByText('PRO-ME-01')).not.toBeInTheDocument()
+    expect(screen.getByText('6 bộ đã duyệt')).toBeInTheDocument()
+    expect(screen.getByText('PRO-APPROVED-5')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Phân trang bộ đề' })).not.toBeInTheDocument()
+    fireEvent.click(within(paperStatusTabs).getByRole('tab', { name: /Bản nháp/ }))
+    expect(screen.getAllByText('1 bản nháp')).toHaveLength(2)
+    const independentGroupHeader = screen.getByRole('group', { name: /Thao tác nhóm SWP391/ })
+    const independentPaper = screen.getByRole('checkbox', { name: 'Chọn bộ đề PRO-ME-01' })
+    fireEvent.click(within(independentGroupHeader).getByRole('button', { name: 'Chọn tất cả' }))
+    expect(independentPaper).toBeChecked()
+    fireEvent.click(within(independentGroupHeader).getByRole('button', { name: 'Bỏ chọn' }))
+    expect(independentPaper).not.toBeChecked()
+    fireEvent.click(independentPaper)
+    expect(screen.getAllByRole('button', { name: /Gửi duyệt/ })).toHaveLength(1)
+    fireEvent.click(within(independentGroupHeader).getByRole('button', { name: 'Gửi duyệt (1)' }))
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Gửi duyệt bộ đề' })
+    expect(within(confirmDialog).getByText('PRO-ME-01')).toBeInTheDocument()
+    expect(within(confirmDialog).getByText('Không theo yêu cầu')).toBeInTheDocument()
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Yêu cầu soạn đề' }))
+    expect(await screen.findByRole('option', { name: 'Không theo yêu cầu' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /Thi thật SWP391 FE.*còn thiếu 2 bộ/ }))
+    const submitFromIndependent = within(confirmDialog).getByRole('button', { name: 'Gửi duyệt' })
+    expect(within(confirmDialog).getByRole('checkbox', { name: /PRO-ME-01/ })).toBeChecked()
+    expect(within(confirmDialog).getByRole('status')).toHaveTextContent('Đã chọn 1/2 bộ cần nộp')
+    expect(submitFromIndependent).toBeDisabled()
+    fireEvent.click(within(confirmDialog).getByRole('checkbox', { name: /ASSIGN-2/ }))
+    expect(submitFromIndependent).toBeEnabled()
+    fireEvent.click(submitFromIndependent)
+    await waitFor(() => expect(examPreparationService.submitAssignment).toHaveBeenCalledWith('assign-1', ['pro-me-1', 'assigned-2'], true))
   })
 
   it('5. ExamAuthoringDetailPage renders LoadingState modal while getVersion/questionTypes are pending instead of prematurely mounting legacy ExamPaperAuthoringDialog', async () => {
@@ -1402,16 +1472,37 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       </MemoryRouter>,
     )
 
-    // Tab 1 shows TBM bank assignment with approved/setCount progress and "Soạn ngay vào kho"
-    expect(await screen.findByText('Phân công soạn đề vào Kho môn')).toBeInTheDocument()
-    expect(screen.getByText(/2\/4 đã duyệt · 1 chờ duyệt · 1 nháp/)).toBeInTheDocument()
+    expect(await screen.findByText('Yêu cầu soạn đề')).toBeInTheDocument()
+    const requestToggle = await screen.findByRole('button', { name: 'Xem tất cả yêu cầu' })
+    expect(requestToggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(requestToggle)
+    expect(await screen.findByRole('progressbar', { name: 'Tiến độ soạn bộ đề' })).toHaveAttribute('aria-valuenow', '0')
+    fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
+    const blueprintDialog = await screen.findByRole('dialog', { name: 'Xem khung đề' })
+    expect(await within(blueprintDialog).findByRole('heading', { name: bp.name })).toBeInTheDocument()
+    expect(within(blueprintDialog).getByRole('heading', { name: bp.sections[0].title })).toBeInTheDocument()
+    expect(within(blueprintDialog).queryByText('Bộ đề đã nộp')).not.toBeInTheDocument()
+    fireEvent.click(within(blueprintDialog).getByRole('button', { name: 'Đóng' }))
     expect(examSetBankService.listAuthoringAssignments).toHaveBeenCalledWith(
       'course-1',
       { bankOnly: true },
       expect.any(AbortSignal),
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Soạn ngay vào kho/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo bộ đề' }))
+    const createDialog = await screen.findByRole('dialog', { name: 'Tạo bộ đề' })
+    expect(within(createDialog).getByRole('button', { name: 'Tiếp tục' })).toBeDisabled()
+    expect(within(createDialog).queryByRole('button', { name: 'Chọn môn học' })).not.toBeInTheDocument()
+    fireEvent.click(within(createDialog).getByRole('button', { name: /yêu cầu soạn đề/i }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Không theo yêu cầu' }))
+    expect(within(createDialog).getByRole('button', { name: 'Chọn môn học' })).toBeEnabled()
+    expect(within(createDialog).getByRole('button', { name: 'Chọn khung đề' })).toBeDisabled()
+    expect(within(createDialog).getByRole('button', { name: 'Tiếp tục' })).toBeDisabled()
+    fireEvent.click(within(createDialog).getByRole('button', { name: /yêu cầu soạn đề/i }))
+    fireEvent.click(await screen.findByRole('option', { name: /Cần soạn thêm 4 bộ/ }))
+    expect(within(createDialog).getByText('Cần soạn thêm 4 bộ')).toBeInTheDocument()
+    expect(within(createDialog).queryByRole('button', { name: 'Chọn môn học' })).not.toBeInTheDocument()
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Tiếp tục' }))
     expect(await screen.findByLabelText('Mã bộ đề nội bộ')).toHaveTextContent(
       'Hệ thống cấp mã khi lưu bản nháp',
     )
@@ -1430,8 +1521,8 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       ),
     )
 
-    // Switch to Proactive tab: REJECTED proactive paper MUST expose "Chỉnh sửa" (and hide "Gửi duyệt")
-    fireEvent.click(screen.getByRole('tab', { name: /Bộ đề chủ động vào Kho môn/ }))
+    fireEvent.click(await screen.findByRole('tab', { name: /Đề chủ động/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /Từ chối/ }))
     expect(await screen.findByText('PRO-REJ-01')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Chỉnh sửa' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Gửi duyệt' })).toBeNull()

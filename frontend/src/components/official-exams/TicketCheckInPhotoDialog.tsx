@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Camera, Clock3, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -125,15 +126,7 @@ export function TicketCheckInPhotoDialog({
       }
       footer={
         <DialogFooter variant="calm">
-          <button
-            type="button"
-            onClick={() => setReloadNonce((n) => n + 1)}
-            disabled={loading}
-            className={ds.outlineButton}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} />
-            Làm mới ảnh
-          </button>
+          <RefreshButton label="Làm mới ảnh" onClick={() => setReloadNonce((n) => n + 1)} busy={loading} />
           <button type="button" onClick={onClose} className={ds.primaryButton}>
             Đóng
           </button>

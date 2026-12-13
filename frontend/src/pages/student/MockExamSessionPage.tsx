@@ -2116,7 +2116,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       updateDevicePreferences({ autoReadQuestions: next })
                       return next
                     })}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl px-2 py-2 text-left"
+                    className="flex w-full items-center justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors enabled:hover:bg-[#E7F3FB]"
                   >
                     <span>
                       <span className="block text-sm font-semibold">Tự động đọc câu</span>
@@ -2147,7 +2147,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
               aria-label="Rời phòng thi"
               onClick={leaveRoom}
               disabled={isLeaving}
-              className="flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20 disabled:cursor-wait disabled:opacity-60"
+              className="flex size-10 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition enabled:hover:bg-white/20 disabled:cursor-wait disabled:opacity-60"
             >
               {isLeaving ? <LoaderCircle className="size-5 animate-spin" /> : <X className="size-5" />}
             </button>
@@ -2658,7 +2658,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                 data-space-ignore="true"
                 onClick={() => void moveToQuestion(questionIndex - 1)}
                 disabled={questionIndex <= 0 || isRecording || isSendingAnswer || secondsLeft <= 0}
-                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
               >
                 <ArrowLeft className="size-4" />
                 Câu trước
@@ -2670,7 +2670,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     data-space-ignore="true"
                     onClick={() => void advanceToNextMainQuestion()}
                     disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                   >
                     Bỏ qua câu phụ
                     <ArrowRight className="size-4" />
@@ -2694,7 +2694,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     data-space-ignore="true"
                     onClick={() => void moveToQuestion(questionIndex + 1)}
                     disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                   >
                     Bỏ qua
                     <ArrowRight className="size-4" />
@@ -2707,7 +2707,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       data-space-ignore="true"
                       onClick={() => void advanceToNextMainQuestion()}
                       disabled={isRecording || isSendingAnswer || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       Bỏ qua câu phụ
                       <ArrowRight className="size-4" />
@@ -2759,7 +2759,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
               type="button"
               data-space-ignore="true"
               onClick={handleSubmit}
-              className="mt-5 inline-flex h-10 items-center rounded-full bg-[#f5c518] px-5 text-sm font-bold text-[#1b1600]"
+              className="mt-5 inline-flex h-10 items-center rounded-full bg-[#f5c518] px-5 text-sm font-bold text-[#1b1600] transition-colors enabled:hover:bg-[#e5b40f]"
             >
               Nộp bài
             </button>

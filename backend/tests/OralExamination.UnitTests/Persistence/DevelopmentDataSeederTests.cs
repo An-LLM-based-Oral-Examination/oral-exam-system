@@ -347,7 +347,7 @@ public class DevelopmentDataSeederTests
         }
     }
 
-    [Fact(DisplayName = "5. SeedAsync gỡ cờ MustChangePassword cho 6 tài khoản Dev và khởi tạo đầy đủ ExamQuestions (MF-03), Bằng chứng Hậu kiểm & Phúc khảo (MF-04)")]
+    [Fact(DisplayName = "5. SeedAsync khởi tạo tài khoản Dev, ExamQuestions và bằng chứng hậu kiểm, chỉ seed phúc khảo sau công bố điểm")]
     public async Task SeedAsync_Should_Reset_MustChangePassword_And_Seed_ExamQuestions_And_AuditEvidence()
     {
         await using var context = CreateInMemoryContext();
@@ -416,12 +416,11 @@ public class DevelopmentDataSeederTests
         submissions.Should().Contain(s => s.AudioR2Url!.EndsWith("01_SE170001.webm") && s.AiEvaluations.Any(e => e.ConfidenceScore < 0.70m));
         submissions.Should().Contain(s => s.AudioR2Url!.EndsWith("02_SE170002.webm") && s.AiEvaluations.Any(e => e.ConfidenceScore >= 0.70m));
 
-        // 4. Kiểm tra AppealRequest đã được gắn SubmissionId và khớp workflow 5 bước
-        var appeal = await context.AppealRequests.FirstOrDefaultAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
-        appeal.Should().NotBeNull();
-        appeal!.SubmissionId.Should().NotBeNull();
-        appeal.Status.Should().Be(AppealStatus.AssignedToLecturer);
-        appeal.AssignedTo.Should().Be(DevelopmentDataSeeder.Lecturer2UserId);
+        var demoTicket = shiftTickets.Single(t => t.Id == DevelopmentDataSeeder.TicketHoangId);
+        demoTicket.Status.Should().Be(ExamTicketStatus.AiGraded);
+        demoTicket.GradesPublishedAt.Should().BeNull();
+        var hasUnpublishedAppeal = await context.AppealRequests.AnyAsync(a => a.TicketId == demoTicket.Id);
+        hasUnpublishedAppeal.Should().BeFalse();
     }
 
     [Fact(DisplayName = "6. SeedAsync nạp đủ SWT301 (50Q), SWR302 (45Q), SWD392 (36Q) kèm ExamStructure MF-02, 0 ExamQuestion giả và ẩn mềm PRF192/CSD201/DBI202")]
@@ -1046,6 +1045,9 @@ public class DevelopmentDataSeederTests
 
         await DevelopmentDataSeeder.SeedAsync(context);
 
+        var publishedAt = await PublishHoangDemoTicketAsync(context, ExamTicketStatus.Published);
+        await DevelopmentDataSeeder.SeedAsync(context);
+
         // Giả lập AppealHoangId bị rơi về trạng thái PENDING và gán nhầm LecturerUserId, chạy lại SeedAsync để tự chuẩn hóa
         var appeal = await context.AppealRequests.FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
         appeal.Status = "PENDING";
@@ -1069,6 +1071,8 @@ public class DevelopmentDataSeederTests
             .FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
         healedAppeal.Status.Should().Be(AppealStatus.AssignedToLecturer);
         healedAppeal.AssignedTo.Should().Be(DevelopmentDataSeeder.Lecturer2UserId);
+        healedAppeal.SubmissionId.Should().NotBeNull();
+        healedAppeal.CreatedAt.Should().Be(publishedAt);
     }
 
     [Fact(DisplayName = "M1-SEED-02: SeedAsync chuẩn hóa AppealHoangId từ PENDING với AssignedTo == Guid.Empty sang ASSIGNED_TO_LECTURER của Lecturer2UserId")]
@@ -1076,8 +1080,33 @@ public class DevelopmentDataSeederTests
     {
         await using var context = CreateInMemoryContext();
         await DevelopmentDataSeeder.SeedAsync(context);
+        var ticket = await context.StudentExamTickets.SingleAsync(t => t.Id == DevelopmentDataSeeder.TicketHoangId);
+        ticket.Status = ExamTicketStatus.Locked;
+        var realAppealId = Guid.NewGuid();
+        foreach (var appealId in new[] { DevelopmentDataSeeder.AppealHoangId, realAppealId })
+        {
+            context.AppealRequests.Add(new AppealRequest
+            {
+                Id = appealId,
+                TicketId = ticket.Id,
+                StudentId = DevelopmentDataSeeder.StudentHoangId,
+                SessionId = DevelopmentDataSeeder.OfficialSessionPrn231Id,
+                Reason = "Yêu cầu phúc khảo",
+                Status = AppealStatus.AssignedToLecturer
+            });
+        }
+        await context.SaveChangesAsync();
+        await DevelopmentDataSeeder.SeedAsync(context);
+        var remainingAppeal = await context.AppealRequests.SingleAsync(a => a.TicketId == ticket.Id);
+        remainingAppeal.Id.Should().Be(realAppealId);
+        remainingAppeal.Status.Should().Be(AppealStatus.AssignedToLecturer);
+
+        context.AppealRequests.Remove(remainingAppeal);
+        var publishedAt = await PublishHoangDemoTicketAsync(context, ExamTicketStatus.Locked);
+        await DevelopmentDataSeeder.SeedAsync(context);
 
         var appeal = await context.AppealRequests.FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
+        appeal.CreatedAt.Should().Be(publishedAt);
         appeal.Status = "PENDING";
         appeal.AssignedTo = Guid.Empty;
         await context.SaveChangesAsync();
@@ -1088,6 +1117,16 @@ public class DevelopmentDataSeederTests
             .FirstAsync(a => a.Id == DevelopmentDataSeeder.AppealHoangId);
         reconciled.Status.Should().Be(AppealStatus.AssignedToLecturer);
         reconciled.AssignedTo.Should().Be(DevelopmentDataSeeder.Lecturer2UserId);
+    }
+
+    private static async Task<DateTime> PublishHoangDemoTicketAsync(OralExamDbContext context, string status)
+    {
+        var ticket = await context.StudentExamTickets.SingleAsync(t => t.Id == DevelopmentDataSeeder.TicketHoangId);
+        var publishedAt = new DateTime(2026, 10, 16, 2, 0, 0, DateTimeKind.Utc);
+        ticket.Status = status;
+        ticket.GradesPublishedAt = publishedAt;
+        await context.SaveChangesAsync();
+        return publishedAt;
     }
 
     [Fact(DisplayName = "SE-SEED-01: SeedAsync tôn trọng Khung đề SE khi TBM đã nâng cấp phiên bản mới (SWD392 v2, PRN231 v4) không ghi đè hay sinh trùng")]

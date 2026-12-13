@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -209,14 +210,7 @@ export function ExaminationOfficerDashboardPage() {
             Theo dõi đợt thi, phòng thi đang mở, tiến độ công bố điểm và phúc khảo trong học kỳ.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadDashboard()}
-          disabled={isRefreshing}
-          className={eoUi.btnOutline}
-        >
-          <RefreshCw className={cn('size-4', isRefreshing && 'animate-spin')} /> Làm mới
-        </button>
+        <RefreshButton onClick={() => void loadDashboard()} busy={isRefreshing} />
       </header>
 
       {error ? (

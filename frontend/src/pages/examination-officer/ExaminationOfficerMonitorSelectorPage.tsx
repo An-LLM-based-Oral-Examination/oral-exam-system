@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, LoaderCircle, RefreshCw, ScanSearch, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -324,14 +325,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
               Ưu tiên ca đang diễn ra và ca sắp bắt đầu gần nhất lên đầu danh sách.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className={eoUi.btnOutline}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-          </button>
+          <RefreshButton onClick={() => void load()} busy={loading} />
         </div>
 
         <div className="space-y-3 border-b border-[#4988C4]/16 bg-[#F7FAFE] px-5 py-3.5">

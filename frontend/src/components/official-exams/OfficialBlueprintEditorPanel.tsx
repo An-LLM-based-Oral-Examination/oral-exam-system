@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
@@ -12,7 +13,6 @@ import {
   History,
   Layers,
   Plus,
-  RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react'
@@ -1283,15 +1283,7 @@ export function OfficialBlueprintEditorPanel({
               <History className="size-4 shrink-0" aria-hidden="true" />
               Lịch sử phiên bản ({versions.length})
             </button>
-            <button
-              type="button"
-              className={cn(ds.outlineButton, 'whitespace-nowrap')}
-              disabled={loading}
-              onClick={() => void load()}
-            >
-              <RefreshCw className={cn('size-4 shrink-0', loading && 'animate-spin')} aria-hidden="true" />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void load()} busy={loading} />
           </div>
         }
       />
@@ -1654,7 +1646,7 @@ export function OfficialBlueprintEditorPanel({
                           type="button"
                           aria-pressed={isSelected}
                           onClick={() => selectSection(sec.localId)}
-                          className="min-w-0 flex-1 text-left"
+                          className="min-w-0 flex-1 rounded-lg text-left transition-colors enabled:hover:bg-[#E7F3FB]"
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <span
@@ -1697,7 +1689,7 @@ export function OfficialBlueprintEditorPanel({
                               disabled={idx === 0}
                               aria-label={`Đưa Phần ${idx + 1} lên`}
                               onClick={() => moveSection(sec.localId, -1)}
-                              className="rounded p-0.5 text-[#1E3A5F] hover:bg-[#E7F3FB] disabled:opacity-30"
+                              className="rounded p-0.5 text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] disabled:opacity-30"
                             >
                               <ChevronUp className="size-3.5" aria-hidden="true" />
                             </button>
@@ -1706,7 +1698,7 @@ export function OfficialBlueprintEditorPanel({
                               disabled={idx === sections.length - 1}
                               aria-label={`Đưa Phần ${idx + 1} xuống`}
                               onClick={() => moveSection(sec.localId, 1)}
-                              className="rounded p-0.5 text-[#1E3A5F] hover:bg-[#E7F3FB] disabled:opacity-30"
+                              className="rounded p-0.5 text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] disabled:opacity-30"
                             >
                               <ChevronDown className="size-3.5" aria-hidden="true" />
                             </button>
@@ -1862,7 +1854,7 @@ export function OfficialBlueprintEditorPanel({
                             disabled={summary.totalQuestions >= 20}
                             aria-label={`Thêm vị trí câu hỏi vào Phần ${sectionIndex + 1}`}
                             onClick={() => addSlot(section.localId)}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition-colors hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-40"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#1C4D8D] bg-white px-2.5 text-xs font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Plus className="size-3.5" aria-hidden="true" />
                             Thêm câu
@@ -1872,7 +1864,7 @@ export function OfficialBlueprintEditorPanel({
                             disabled={sections.length <= 1}
                             aria-label={`Xóa Phần ${sectionIndex + 1}`}
                             onClick={() => removeSection(section.localId)}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 text-xs font-bold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#c2415b] bg-white px-2.5 text-xs font-bold text-[#9f1239] enabled:hover:bg-[#fff1f3] disabled:opacity-40"
                           >
                             <Trash2 className="size-3.5" aria-hidden="true" />
                             Xóa
@@ -2147,7 +2139,7 @@ export function OfficialBlueprintEditorPanel({
                                   disabled={summary.totalQuestions >= 20}
                                   aria-label={`Nhân bản vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
                                   onClick={() => duplicateSlot(section.localId, slot.localId)}
-                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-40"
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:opacity-40"
                                 >
                                   <Copy className="size-3.5" aria-hidden="true" />
                                   Nhân bản
@@ -2158,7 +2150,7 @@ export function OfficialBlueprintEditorPanel({
                                     disabled={section.slots.length <= 1}
                                     aria-label={`Xóa vị trí ${slotIndex + 1} của Phần ${sectionIndex + 1}`}
                                     onClick={() => removeSlot(section.localId, slot.localId)}
-                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f3] disabled:opacity-40"
+                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#9f1239] enabled:hover:bg-[#fff1f3] disabled:opacity-40"
                                   >
                                     <Trash2 className="size-3.5" aria-hidden="true" />
                                     Xóa

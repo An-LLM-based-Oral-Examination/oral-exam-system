@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -13,7 +14,6 @@ import {
   LoaderCircle,
   Play,
   Radio,
-  RefreshCw,
   ScanSearch,
   Send,
   Shuffle,
@@ -1003,14 +1003,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 </div>
               ) : null}
 
-              <button
-                type="button"
-                onClick={() => void load()}
-                disabled={loading}
-                className={eoUi.btnOutline}
-              >
-                <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-              </button>
+              <RefreshButton onClick={() => void load()} busy={loading} />
             </div>
           </div>
 

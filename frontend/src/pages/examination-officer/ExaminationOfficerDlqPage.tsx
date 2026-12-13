@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
@@ -329,14 +330,7 @@ export function ExaminationOfficerDlqPage() {
                 }}
               />
             </label>
-            <button
-              type="button"
-              className={cn(eoUi.btnOutline, 'shrink-0')}
-              onClick={() => void load()}
-              disabled={loading || isAnyTaskBusy}
-            >
-              <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
-            </button>
+            <RefreshButton onClick={() => void load()} busy={loading} disabled={loading || isAnyTaskBusy} />
           </div>
         </div>
         <div className="border-b border-[#4988C4]/18 bg-[#F7FBFF]/75 px-5 py-3">

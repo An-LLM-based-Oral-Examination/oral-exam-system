@@ -57,8 +57,8 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   '/question-bank': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   '/question-bank/create': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  '/lecturer/audit': { label: 'Hậu kiểm điểm', icon: FileCheck2 },
-  [ROUTE_PATHS.lecturer.appeals]: { label: 'Phúc khảo được giao', icon: ClipboardCheck },
+  [ROUTE_PATHS.lecturer.audit]: { label: 'Công tác chấm thi', icon: FileCheck2 },
+  [ROUTE_PATHS.lecturer.appeals]: { label: 'Công tác chấm thi', icon: FileCheck2 },
   [ROUTE_PATHS.departmentHead.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
   [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
@@ -116,7 +116,8 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
     (location.pathname.startsWith('/lecturer/exam-authoring/')
       ? PAGE_META['/lecturer/exam-authoring']
       : undefined) ??
-    (location.pathname.startsWith('/lecturer/appeals/')
+    ((location.pathname.startsWith(`${ROUTE_PATHS.lecturer.appeals}/`) ||
+      location.pathname.startsWith(`${ROUTE_PATHS.lecturer.audit}/`))
       ? PAGE_META[ROUTE_PATHS.lecturer.appeals]
       : undefined) ??
     ((location.pathname.startsWith('/lecturer/classes/') ||
@@ -244,7 +245,7 @@ export function Navbar({ onOpenSidebar }: NavbarProps) {
         {isStandaloneProctor ? (
           <Link
             to={ROUTE_PATHS.proctor.shifts}
-            className="flex min-w-0 w-fit items-center gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] sm:gap-3"
+            className="flex min-w-0 w-fit items-center gap-2 rounded-lg transition-colors hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] sm:gap-3"
           >
             <img src={universityTechLogo} alt="" className="size-9 shrink-0 object-contain sm:size-11" />
             <span className="min-w-0">

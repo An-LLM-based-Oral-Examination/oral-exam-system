@@ -76,10 +76,10 @@ describe('DesignContrastAndCalmModal regression checks', () => {
     expect(submitButton.querySelector('svg')).toHaveAttribute('stroke-width', '1.9')
   })
 
-  it('renders ConfirmDialog variant="calm" with text-sm font-semibold actions and solid borders', () => {
+  it.each(['default', 'calm'] as const)('uses shared confirmation styling for %s', (variant) => {
     render(
       <ConfirmDialog
-        variant="calm"
+        variant={variant}
         tone="info"
         title="Xác nhận thao tác"
         message="Kiểm tra nút modal calm."
@@ -94,10 +94,10 @@ describe('DesignContrastAndCalmModal regression checks', () => {
     expect(alertDialog).toHaveClass('border-[#94A3B8]')
     expect(screen.getByRole('button', { name: 'Hủy' })).toHaveClass(
       'text-sm',
-      'font-semibold',
-      'border-[#7290B0]',
+      'font-bold',
+      'border-[#4988C4]',
     )
-    expect(screen.getByRole('button', { name: 'Xác nhận' })).toHaveClass('text-sm', 'font-semibold')
+    expect(screen.getByRole('button', { name: 'Xác nhận' })).toHaveClass('text-sm', 'font-bold')
     expect(screen.getByRole('button', { name: 'Đóng' }).querySelector('svg')).not.toHaveAttribute(
       'stroke-width',
       '1.5',

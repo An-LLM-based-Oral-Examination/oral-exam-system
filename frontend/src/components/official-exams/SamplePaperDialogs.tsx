@@ -610,8 +610,8 @@ export function SamplePaperViewerDialog({
             <button
               type="button"
               className={cn(
-                ds.outlineButton,
-                'mr-auto border-[#c2415b] text-[#9f1239] enabled:hover:border-[#9f1239] enabled:hover:bg-[#fff1f3]',
+                ds.dangerOutlineButton,
+                'mr-auto',
               )}
               disabled={busy}
               onClick={() => {
@@ -638,10 +638,7 @@ export function SamplePaperViewerDialog({
               </button>
               <button
                 type="button"
-                className={cn(
-                  ds.primaryButton,
-                  'bg-[#c2415b] enabled:hover:bg-[#a83249]',
-                )}
+                className={ds.dangerButton}
                 disabled={busy}
                 onClick={() => void handleDelete()}
               >

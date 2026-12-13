@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, FileBarChart2, LoaderCircle, RefreshCw, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -356,14 +357,7 @@ export function ExaminationOfficerGradeSelectorPage() {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            disabled={loading}
-            className={eoUi.btnOutline}
-          >
-            <RefreshCw className={loading ? 'size-4 animate-spin' : 'size-4'} /> Làm mới
-          </button>
+          <RefreshButton onClick={() => void load()} busy={loading} />
         </div>
       </header>
 

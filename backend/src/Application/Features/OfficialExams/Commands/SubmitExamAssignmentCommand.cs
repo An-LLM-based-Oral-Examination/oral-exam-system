@@ -13,7 +13,7 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands;
 
-public sealed record SubmitExamAssignmentCommand(Guid AssignmentId, List<Guid>? ExamSetIds, Guid ActorId, string? ActorRole) : IRequest<Result<object>>;
+public sealed record SubmitExamAssignmentCommand(Guid AssignmentId, List<Guid>? ExamSetIds, Guid ActorId, string? ActorRole, bool ChangeAssignment = false) : IRequest<Result<object>>;
 
 public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db) : IRequestHandler<SubmitExamAssignmentCommand, Result<object>>
 {
@@ -39,6 +39,9 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(a => a.Session)
             .FirstOrDefaultAsync(a => a.Id == c.AssignmentId, ct);
         if (assignment is null || assignment.LecturerId != c.ActorId) return Fail(OfficialExamErrors.Forbidden);
+        if (c.ChangeAssignment && (assignment.Deadline <= DateTime.UtcNow ||
+            (assignment.SessionId.HasValue && assignment.Session?.Status != "scheduled")))
+            return Fail("VALIDATION: Yêu cầu đã đóng hoặc quá hạn.");
         var ids = c.ExamSetIds;
         if (ids is null || ids.Count == 0 || ids.Distinct().Count() != ids.Count)
             return Fail("VALIDATION: Chọn các bản nháp khác nhau để gửi duyệt.");
@@ -46,11 +49,24 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(p => p.ExamSetQuestions).ThenInclude(q => q.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .Where(p => ids.Contains(p.Id))
             .ToListAsync(ct);
-        if (papers.Count != ids.Count || papers.Any(p => p.AssignmentId != assignment.Id || p.CreatedBy != c.ActorId || p.Status != ExamSetStatus.Draft || !p.IsActive))
-            return Fail("VALIDATION: Chỉ gửi bản nháp của bạn thuộc đúng phân công.");
+        if (papers.Count != ids.Count || papers.Any(p => p.CreatedBy != c.ActorId || !p.IsActive || p.IsSampleSet ||
+            p.CourseId != assignment.CourseId || p.StructureId != assignment.StructureId ||
+            (!c.ChangeAssignment && p.AssignmentId != assignment.Id) ||
+            (p.Status != ExamSetStatus.Draft && !(c.ChangeAssignment && p.Status == ExamSetStatus.NeedsRevision))))
+            return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
+
+        if (c.ChangeAssignment && await db.OfficialExamSessionSets.AnyAsync(s => ids.Contains(s.ExamSetId), ct))
+            return Fail("VALIDATION: Bộ đề đã được bàn giao cho kỳ thi.");
+
+        var submitted = await db.ExamSets.AsNoTracking().CountAsync(p => p.AssignmentId == assignment.Id && p.IsActive &&
+            (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official), ct);
+        var remaining = Math.Max(0, assignment.SetCount - submitted);
+        if (c.ChangeAssignment && papers.Count != remaining)
+            return Fail($"VALIDATION: Yêu cầu còn thiếu {remaining} bộ đề. Hãy chọn đúng số bộ còn thiếu trước khi gửi duyệt.");
 
         foreach (var paper in papers)
         {
+            if (c.ChangeAssignment) paper.AssignmentId = assignment.Id;
             if (!await ExamPaperRules.CanAuthor(db, paper, c.ActorId, c.ActorRole, ct)) return Fail(OfficialExamErrors.Forbidden);
 
             if (paper.ExamSetQuestions.Any(esq =>
@@ -135,8 +151,6 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             }
         }
 
-        var submitted = await db.ExamSets.AsNoTracking().CountAsync(p => p.AssignmentId == assignment.Id && p.IsActive &&
-            (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official), ct);
         if (submitted + papers.Count < assignment.SetCount)
             return Fail($"VALIDATION: Cần ít nhất {assignment.SetCount} bộ đề hợp lệ theo phân công trước khi gửi duyệt.");
         var reuseError = await Common.ExamReuseRules.ValidateSubmission(db, papers, ct);

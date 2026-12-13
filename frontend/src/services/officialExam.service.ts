@@ -386,6 +386,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     isLocked: readBoolean(record, 'isLocked') ?? false,
     submissionId,
     overrideReason: readNullableString(record, 'overrideReason'),
+    isManuallyReviewed: readBoolean(record, 'isManuallyReviewed') ?? false,
     auditedByName: readNullableString(record, 'auditedByName'),
     questionId,
     questionTitle,
@@ -1923,12 +1924,14 @@ export const officialExamService = {
     shiftId: string,
     ticketId?: string,
     signal?: AbortSignal,
+    suppressNetworkToast = false,
   ): Promise<ExamAntiCheatLog[]> {
     const response = await apiClient.get<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/anti-cheat/logs`,
       {
         params: ticketId ? { ticketId } : undefined,
         ...(signal ? { signal } : {}),
+        ...(suppressNetworkToast ? { suppressNetworkToast } : {}),
       },
     )
     return asArray(response.data, 'API log chống gian lận không trả về danh sách.').map(

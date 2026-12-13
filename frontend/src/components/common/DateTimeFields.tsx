@@ -128,7 +128,7 @@ export function ClockField({
         aria-invalid={invalid || undefined}
         className={cn(
           ds.field,
-          'mt-1.5 flex items-center justify-between gap-2 px-3 text-left',
+          'mt-1.5 flex items-center justify-between gap-2 px-3 text-left transition-colors enabled:hover:bg-[#F4FBFD]',
           invalid && fieldInvalidClass,
         )}
       >
@@ -306,7 +306,7 @@ export function DateField({
         aria-invalid={invalid || undefined}
         className={cn(
           ds.field,
-          'mt-1.5 flex items-center justify-between gap-2 px-3 text-left',
+          'mt-1.5 flex items-center justify-between gap-2 px-3 text-left transition-colors enabled:hover:bg-[#F4FBFD]',
           invalid && fieldInvalidClass,
         )}
       >

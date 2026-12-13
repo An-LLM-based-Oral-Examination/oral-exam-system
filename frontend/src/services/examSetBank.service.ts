@@ -69,6 +69,7 @@ function normalizeExamSetBankItem(value: unknown): ExamSetBankItemDto {
     approvedBy: readNullableString(record, 'approvedBy'),
     approvedAt: readNullableString(record, 'approvedAt'),
     questionCount: readNumber(record, 'questionCount') ?? 0,
+    expectedQuestionCount: readNumber(record, 'expectedQuestionCount') ?? undefined,
     usedInCurrentSemester: readBoolean(record, 'usedInCurrentSemester') ?? false,
     currentSemesterSessionTitle: readNullableString(record, 'currentSemesterSessionTitle'),
     pastUsageCount: readNumber(record, 'pastUsageCount') ?? 0,
