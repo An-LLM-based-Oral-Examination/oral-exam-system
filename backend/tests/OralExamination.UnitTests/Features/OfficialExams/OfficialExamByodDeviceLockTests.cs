@@ -286,6 +286,76 @@ public sealed class OfficialExamByodDeviceLockTests
         afterSubmit.Value.DeviceId.Should().Be(LaptopA);
     }
 
+    public static IEnumerable<object[]> DeviceReuseCases()
+    {
+        foreach (var status in ExamTicketStatus.All)
+        foreach (var enforceUniqueDevice in new[] { false, true })
+        foreach (var recovering in new[] { false, true })
+            yield return new object[] { status, enforceUniqueDevice, recovering };
+    }
+
+    [Theory]
+    [MemberData(nameof(DeviceReuseCases))]
+    public async Task CheckIn_InitialAndRecovery_ReuseOnlyTerminalBindingsWhenPolicyAllows(
+        string previousStatus, bool enforceUniqueDevice, bool recovering)
+    {
+        await using var context = CreateDbContext();
+        var (_, _, _, student2, shift, previous, current) = await SeedByodShiftAsync(context);
+        shift.EnforceUniqueDevice = enforceUniqueDevice;
+        previous.Status = previousStatus;
+        previous.DeviceId = LaptopA;
+        previous.DeviceLockedAt = InsideShift;
+        previous.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken("previous-session");
+        if (recovering)
+        {
+            current.Status = ExamTicketStatus.InProgress;
+            current.DeviceUnlockCount = 1;
+        }
+        await context.SaveChangesAsync();
+
+        var result = await new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator())
+            .Handle(new(student2.Id, current.Id, "10.0.0.2", InsideShift, LaptopA), default);
+
+        var previousEnded = previousStatus is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded
+            or ExamTicketStatus.Audited or ExamTicketStatus.Published;
+        if (!enforceUniqueDevice && previousEnded)
+        {
+            result.IsSuccess.Should().BeTrue(result.Error);
+            current.DeviceId.Should().Be(LaptopA);
+        }
+        else
+        {
+            result.Error.Should().Be(OfficialExamErrors.DeviceInUseOtherTicket);
+            current.DeviceId.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task CheckIn_ReusedDevice_CanRebindAfterOfficerUnlockWhenPreviousTicketEnded()
+    {
+        await using var context = CreateDbContext();
+        var (officer, _, _, student2, shift, previous, current) = await SeedByodShiftAsync(context);
+        shift.EnforceUniqueDevice = false;
+        previous.Status = ExamTicketStatus.Submitted;
+        previous.DeviceId = LaptopA;
+        previous.SubmittedAt = InsideShift.AddMinutes(-1);
+        await context.SaveChangesAsync();
+        var handler = new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator());
+        (await handler.Handle(new(student2.Id, current.Id, "10.0.0.2", InsideShift, LaptopA), default))
+            .IsSuccess.Should().BeTrue();
+        current.Status = ExamTicketStatus.Locked;
+        await context.SaveChangesAsync();
+
+        var unlock = await new UnlockExamTicketDeviceCommandHandler(context)
+            .Handle(new(officer.Id, current.Id, "Khôi phục thiết bị sau khóa tạm."), default);
+        unlock.IsSuccess.Should().BeTrue(unlock.Error);
+        current.DeviceId.Should().BeNull();
+
+        var rebound = await handler.Handle(new(student2.Id, current.Id, "10.0.0.2", InsideShift, LaptopA), default);
+        rebound.IsSuccess.Should().BeTrue(rebound.Error);
+        current.DeviceId.Should().Be(LaptopA);
+    }
+
     [Theory]
     [InlineData(UserRole.Proctor)]
     [InlineData(UserRole.Lecturer)]

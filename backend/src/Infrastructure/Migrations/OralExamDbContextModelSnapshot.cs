@@ -4567,7 +4567,7 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("ShiftId", "DeviceId")
                         .IsUnique()
                         .HasDatabaseName("uq_tickets_shift_device")
-                        .HasFilter("device_id IS NOT NULL AND status IN ('SCHEDULED', 'IN_PROGRESS')");
+                        .HasFilter("device_id IS NOT NULL AND status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')");
 
                     b.HasIndex("ShiftId", "SeatNumber")
                         .IsUnique()

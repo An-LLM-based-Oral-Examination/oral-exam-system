@@ -280,16 +280,8 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
             if (string.IsNullOrWhiteSpace(ticket.DeviceId)
                 && OfficialExamDeviceGuard.TryNormalizeDeviceId(deviceId, out var normalizedDeviceId))
             {
-                var deviceInUse = await context.StudentExamTickets
-                    .AsNoTracking()
-                    .AnyAsync(
-                        t => t.ShiftId == ticket.ShiftId
-                            && t.Id != ticket.Id
-                            && t.DeviceId == normalizedDeviceId
-                            && (ticket.Shift!.EnforceUniqueDevice
-                                || t.Status == ExamTicketStatus.Scheduled
-                                || t.Status == ExamTicketStatus.InProgress),
-                        cancellationToken);
+                var deviceInUse = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
+                    context, ticket, normalizedDeviceId, cancellationToken);
                 if (deviceInUse)
                 {
                     return OfficialExamErrors.DeviceInUseOtherTicket;
