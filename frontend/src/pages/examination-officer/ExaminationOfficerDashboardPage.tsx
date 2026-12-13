@@ -562,7 +562,7 @@ export function ExaminationOfficerDashboardPage() {
             <div className="min-w-0 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-[#526D8F]">
-                  Phúc khảo chờ Khảo thí ({appealsAwaitingOfficer.length})
+                  Phúc khảo cần thao tác ({appealsAwaitingOfficer.length})
                 </h3>
                 {appealsAwaitingOfficer.length > 5 ? (
                   <Link
@@ -575,7 +575,7 @@ export function ExaminationOfficerDashboardPage() {
               </div>
               {appealsAwaitingOfficer.length === 0 ? (
                 <p className="rounded-xl border-[1.5px] border-dashed border-[#6D9BCE] bg-[#EDF5FD] px-3.5 py-3 text-xs font-medium text-[#3A5A80]">
-                  Không có đơn phúc khảo nào chờ phân công hoặc phê duyệt.
+                  Không có đơn phúc khảo nào đang chờ phân công hoặc cập nhật điểm.
                 </p>
               ) : (
                 <>
@@ -598,12 +598,12 @@ export function ExaminationOfficerDashboardPage() {
                                 {appeal.sessionTitle ? ` · ${appeal.sessionTitle}` : ''}
                               </p>
                               <span className={isReadyForApproval ? eoUi.pillBrand : eoUi.pillWarning}>
-                                {isReadyForApproval ? 'Chờ duyệt' : 'Chờ gán GV'}
+                                {isReadyForApproval ? 'Chờ cập nhật điểm' : 'Chờ phân công GV'}
                               </span>
                             </div>
                             <p className="mt-0.5 truncate text-xs text-[#526D8F]">
                               {isReadyForApproval
-                                ? 'Chờ duyệt kết quả phúc khảo'
+                                ? 'Giảng viên đã chấm lại; cần cập nhật điểm theo kết quả.'
                                 : 'Cần phân công giảng viên'}
                             </p>
                           </div>
@@ -611,7 +611,7 @@ export function ExaminationOfficerDashboardPage() {
                             to={`/examination-officer/appeals/${appeal.id}`}
                             className={cn(eoUi.btnOutline, 'h-9 shrink-0 px-3 text-xs whitespace-nowrap')}
                           >
-                            Xử lý đơn <ArrowRight className="size-3.5" />
+                            {isReadyForApproval ? 'Cập nhật điểm' : 'Phân công GV'} <ArrowRight className="size-3.5" />
                           </Link>
                         </li>
                       )
@@ -802,7 +802,7 @@ export function ExaminationOfficerDashboardPage() {
                 </Link>
               ) : null}
             </div>
-            <p className={eoUi.cardHint}>Đơn phúc khảo đang chờ phân công hoặc phê duyệt.</p>
+            <p className={eoUi.cardHint}>Đơn phúc khảo đang chờ phân công hoặc cập nhật điểm.</p>
           </div>
           <div className="flex-1 space-y-2.5 bg-[#DFECF9]/75 p-4 sm:p-5">
             {isLoading && pendingAppeals.length === 0 ? (
@@ -830,7 +830,7 @@ export function ExaminationOfficerDashboardPage() {
                     statusUpper === 'SUBMITTED_TO_EXAM_OFFICE' || !appeal.assignedTo
                       ? 'Chưa phân công'
                       : statusUpper === 'REGRADED_BY_LECTURER'
-                        ? 'Chờ Khảo thí duyệt'
+                        ? 'Chờ cập nhật điểm'
                         : 'Đã phân công'
                   return (
                     <Link
