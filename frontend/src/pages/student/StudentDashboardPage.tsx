@@ -937,17 +937,13 @@ export function StudentDashboardPage() {
                 }
                 description={
                   classesLoadFailed
-                    ? 'Tải lại để kiểm tra các lớp và phiên học của bạn.'
+                    ? undefined
                     : classCount === 0
                       ? 'Tham gia lớp để luyện tập hoặc thi thử.'
                       : 'Bắt đầu luyện tập hoặc thi thử.'
                 }
                 action={
-                  classesLoadFailed ? (
-                    <button type="button" onClick={() => void loadDashboard()} className={ds.primaryButton}>
-                      <RefreshCw className="size-4" aria-hidden="true" /> Thử lại
-                    </button>
-                  ) : classCount === 0 ? (
+                  classesLoadFailed ? undefined : classCount === 0 ? (
                     <Link to="/classes" className={ds.primaryButton}>Tìm lớp</Link>
                   ) : (
                     <>

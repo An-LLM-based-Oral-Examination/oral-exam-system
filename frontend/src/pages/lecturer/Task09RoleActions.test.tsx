@@ -379,7 +379,7 @@ describe('Task 09 publish controls', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
     const canAudit = ['Instructor', 'DepartmentHead'].includes(role)
     expect(Boolean(screen.queryByRole('button', { name: 'Lưu điểm hậu kiểm' }))).toBe(canAudit)
-    expect(Boolean(screen.queryByRole('button', { name: 'Khóa điểm vé thi' }))).toBe(canAudit)
+    expect(Boolean(screen.queryByRole('button', { name: 'Xác nhận' }))).toBe(canAudit)
     expect(mocks.publish).not.toHaveBeenCalled()
   })
 
@@ -414,7 +414,7 @@ describe('Task 09 publish controls', () => {
 describe('Task 09 sidebar portal boundaries', () => {
   it.each([
     ['Instructor', 'Quản lý lớp học', 'Ngân hàng câu hỏi', ['Lỗi chấm ca lớp', 'Phúc khảo được giao', 'Hậu kiểm điểm']],
-    ['Instructor', 'Hậu kiểm thi thật', 'Chấm phúc khảo', ['Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
+    ['Instructor', 'Công tác chấm thi', null, ['Chấm phúc khảo', 'Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
     ['DepartmentHead', 'Quản lý câu hỏi', 'Chuẩn bị đề thi', ['Quản lý phúc khảo']],
     ['Admin', 'Bài chấm cần xử lý', null, ['Quản lý phúc khảo']],
   ] as Array<[string, string, string | null, string[]]>)('%s sees only its permitted portals in the shared sidebar', (role, primaryLink, secondaryLink, hiddenLinks) => {

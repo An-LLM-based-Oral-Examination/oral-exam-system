@@ -39,9 +39,9 @@ export function TwoStepProgress({
                 aria-current={visual === 'current' ? 'step' : undefined}
                 className={cn(
                   'flex size-7 items-center justify-center rounded-full text-xs font-black transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed',
-                  visual === 'done' && 'bg-[#1C4D8D] text-white',
+                  visual === 'done' && 'bg-[#1C4D8D] text-white enabled:hover:bg-[#0F2854]',
                   visual === 'current' && 'bg-[#1C4D8D] text-white ring-[3px] ring-[#1C4D8D]/22',
-                  visual === 'upcoming' && 'border-2 border-[#7290B0] bg-white text-[#1C4D8D]',
+                  visual === 'upcoming' && 'enabled:hover:bg-[#E7F3FB] enabled:hover:border-[#1C4D8D] border-2 border-[#7290B0] bg-white text-[#1C4D8D]',
                 )}
               >
                 {visual === 'done' ? <Check className="size-3.5 stroke-[3]" aria-hidden="true" /> : item.id}

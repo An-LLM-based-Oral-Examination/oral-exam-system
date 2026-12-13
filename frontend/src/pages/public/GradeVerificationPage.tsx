@@ -20,6 +20,8 @@ import {
   type GradeCertificateVerification,
 } from '@/services/gradeVerification.service'
 import { ds } from '@/design/system'
+import { toast } from '@/components/common/toastStore'
+import { NETWORK_ERROR_TOAST } from '@/lib/userMessage'
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
@@ -88,7 +90,7 @@ export function GradeVerificationPage() {
       if (verifyError instanceof GradeVerificationError) {
         setError(verifyError.message)
       } else {
-        setError('Không thể kết nối máy chủ để xác thực chứng thư bảng điểm.')
+        toast.error(NETWORK_ERROR_TOAST)
       }
     } finally {
       if (epoch === verifyEpochRef.current && !controller.signal.aborted) {

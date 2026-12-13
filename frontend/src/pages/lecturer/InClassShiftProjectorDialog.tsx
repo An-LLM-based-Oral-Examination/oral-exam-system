@@ -279,7 +279,7 @@ export function InClassShiftProjectorDialog({
               <button
                 type="button"
                 onClick={() => void refreshPassword(true)}
-                className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F2854]"
+                className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:bg-[#E7F3FB]"
               >
                 <RefreshCw className="size-3.5" />
                 Thử lại

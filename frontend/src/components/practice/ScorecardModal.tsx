@@ -124,7 +124,7 @@ export const ScorecardModal: React.FC<ScorecardModalProps> = ({
             aria-label="Đóng bảng điểm"
             onClick={onClose}
             disabled={isActionPending}
-            className="absolute top-3 right-3 z-10 flex size-9 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="absolute top-3 right-3 z-10 flex size-9 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition enabled:hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
           >
             <X className="size-4" aria-hidden="true" />
           </button>

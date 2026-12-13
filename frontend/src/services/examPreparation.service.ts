@@ -526,10 +526,12 @@ export const examPreparationService = {
       )
     ).data
   },
-  async submitSinglePaper(id: string): Promise<Record<string, unknown>> {
+  async submitSinglePaper(id: string, assignmentId?: string | null): Promise<Record<string, unknown>> {
     return (
       await apiClient.post<Record<string, unknown>>(
         `${root}/exam-sets/${encodeURIComponent(id)}/submit-review`,
+        undefined,
+        { params: assignmentId === undefined ? undefined : { changeAssignment: true, assignmentId } },
       )
     ).data
   },
@@ -559,11 +561,11 @@ export const examPreparationService = {
       )
     ).data
   },
-  async submitAssignment(id: string, examSetIds: string[]) {
+  async submitAssignment(id: string, examSetIds: string[], changeAssignment = false) {
     return (
       await apiClient.post<{ submittedCount: number }>(
         `${root}/preparation/assignments/${encodeURIComponent(id)}/submit-review`,
-        { examSetIds },
+        { examSetIds, ...(changeAssignment ? { changeAssignment } : {}) },
       )
     ).data
   },

@@ -8,13 +8,11 @@ import { CompactPagination } from '@/components/common/CompactPagination'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlertCircle,
   ArrowRight,
   CalendarDays,
   Eye,
   EyeOff,
   Plus,
-  RefreshCw,
   UsersRound,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -260,29 +258,11 @@ export function LecturerClassManagementPage() {
             </div>
         </div>
         <div className={ds.sectionBody}>
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
-            >
-              <span className="flex items-center gap-2">
-                <AlertCircle className="size-4 shrink-0" />
-                {error}
-              </span>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void load(semesterId)}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
-              >
-                <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} />
-                Thử lại
-              </button>
-            </div>
-          )}
           {loading ? (
             <LoadingState label="Đang tải lớp…" />
-          ) : error && classes.length === 0 ? null : visibleClasses.length === 0 ? (
+          ) : error && visibleClasses.length === 0 ? (
+            <EmptyState icon={UsersRound} title="Không tải được danh sách lớp" />
+          ) : visibleClasses.length === 0 ? (
             <EmptyState
               icon={UsersRound}
               title={searchTerm ? 'Không tìm thấy lớp phù hợp' : 'Chưa có lớp trong bộ lọc này'}

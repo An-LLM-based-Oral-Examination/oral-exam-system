@@ -111,7 +111,7 @@ export function useAntiCheatHub(
 
     const syncCatchUpLogs = async () => {
       try {
-        const logs = await officialExamService.getAntiCheatLogs(activeShiftId)
+        const logs = await officialExamService.getAntiCheatLogs(activeShiftId, undefined, undefined, true)
         if (disposed) return
         if (logs.length > 0) {
           setAlerts((current) => mergeAlerts(current, logs))

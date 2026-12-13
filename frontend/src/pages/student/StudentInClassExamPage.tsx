@@ -1,14 +1,16 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { HubConnectionState } from '@microsoft/signalr'
 import { DialogScope } from '@/design/DialogContext'
 import { normalizeMicrophoneLevel, readMicrophoneLevel } from '@/utils/microphoneDiagnostics'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { CompactPagination } from '@/components/common/CompactPagination'
+import { ListPagination } from '@/components/common/ListPagination'
+import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { BackLink } from '@/components/common/BackLink'
 import { classService } from '@/services/class.service'
 import type { StudentClassItem } from '@/types/class.types'
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Clock3, ClipboardCheck, KeyRound, LoaderCircle, Lock, Mic2, RefreshCw, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
+import { Clock3, ClipboardCheck, KeyRound, LoaderCircle, Lock, Mic2, TimerReset, UserRound, Users, UsersRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { FieldError } from '@/components/common/formField'
@@ -16,7 +18,7 @@ import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { BannerFact, PageBanner } from '@/design/ui'
-import { ds } from '@/design/system'
+import { ds, SECTION_LIST_PAGE_SIZE } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { cn } from '@/lib/utils'
@@ -244,6 +246,7 @@ export function StudentInClassExamPage() {
   const [shiftPage, setShiftPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [shiftLoadError, setShiftLoadError] = useState('')
   const [notice, setNotice] = useState('')
   const [joinTarget, setJoinTarget] = useState<InClassShift | null>(null)
   const [joinMode, setJoinMode] = useState<'enter' | 'resume'>('enter')
@@ -260,12 +263,16 @@ export function StudentInClassExamPage() {
   const [resultsShift, setResultsShift] = useState<InClassShift | null>(null)
   const [results, setResults] = useState<StudentExamResult[]>([])
   const [resultsLoading, setResultsLoading] = useState(false)
+  const [selectedResultId, setSelectedResultId] = useState('')
+  const activeResultId = results.some((item) => item.submissionId === selectedResultId)
+    ? selectedResultId
+    : results[0]?.submissionId ?? ''
   const hubConnectedRef = useRef(false)
   const micStatus = MIC_STATUS[micState]
 
   const load = useCallback(async () => {
     setLoading(true)
-    setError('')
+    setShiftLoadError('')
     try {
       const list = await inClassShiftService.listStudentShifts()
       let reconciledAny = false
@@ -276,7 +283,7 @@ export function StudentInClassExamPage() {
       const latest = reconciledAny ? await inClassShiftService.listStudentShifts() : list
       setShifts(applyCompletedInClassShifts(latest))
     } catch (loadError) {
-      setError(getErrorMessage(loadError))
+      setShiftLoadError(getErrorMessage(loadError))
     } finally {
       setLoading(false)
     }
@@ -651,6 +658,7 @@ export function StudentInClassExamPage() {
   const openResults = useCallback(async (shift: InClassShift) => {
     if (!canViewPublishedResults(shift)) return
     setResultsLoading(true)
+    setSelectedResultId('')
     setError('')
     setResultsShift(shift)
     try {
@@ -868,7 +876,7 @@ export function StudentInClassExamPage() {
   const filteredShifts = statusFilter === 'ALL'
     ? orderedShifts
     : orderedShifts.filter((shift) => shift.status === statusFilter)
-  const pageSize = 5
+  const pageSize = SECTION_LIST_PAGE_SIZE
   const pageCount = Math.max(1, Math.ceil(filteredShifts.length / pageSize))
   const currentPage = Math.min(shiftPage, pageCount)
   const pageStart = (currentPage - 1) * pageSize
@@ -991,33 +999,32 @@ export function StudentInClassExamPage() {
                 <ClipboardCheck className={ds.sectionIcon} aria-hidden="true" />
               </span>
               <h2 className={ds.sectionTitle}>{classId ? 'Danh sách ca' : 'Ca kiểm tra của tôi'}</h2>
+              <span className={ds.sectionBadge}>{loading ? '…' : `${filteredShifts.length} ca`}</span>
             </div>
             <p className={ds.sectionHint}>Chọn ca đang mở để nhập mã và vào làm bài</p>
           </div>
-          <button type="button" onClick={() => void load()} disabled={loading} className={ds.outlineButton}>
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
-            Làm mới
-          </button>
+          <RefreshButton onClick={() => void load()} busy={loading} />
         </div>
 
-        <div className={cn(ds.sectionBody, 'space-y-4 px-3.5 py-3')}>
+        <div className={ds.listFilters}>
             <StatusTabs label="Lọc trạng thái ca" value={statusFilter} options={STATUS_FILTERS.map(tab => ({ ...tab, count: tab.value === 'ALL' ? orderedShifts.length : orderedShifts.filter(shift => shift.status === tab.value).length }))} onChange={(status) => {
               setStatusFilter(status)
               setShiftPage(1)
             }} />
+        </div>
+          {!loading && shiftLoadError && <SectionListError />}
           {loading ? (
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#1E3A5F]">
-              <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
-              Đang tải ca kiểm tra…
-            </div>
+            <SectionListLoading label="Đang tải ca kiểm tra…" />
           ) : filteredShifts.length === 0 ? (
-            <EmptyState
-              icon={ClipboardCheck}
-              title={orderedShifts.length ? 'Chưa có ca phù hợp' : 'Chưa có ca kiểm tra'}
-              description={orderedShifts.length ? "Chọn trạng thái khác để xem danh sách ca." : classId ? "Các ca do giảng viên tạo cho lớp sẽ hiển thị tại đây." : "Tham gia lớp học phần để xem các ca kiểm tra."}
-            />
+            !shiftLoadError && <div className={ds.listState}>
+              <EmptyState
+                icon={ClipboardCheck}
+                title={orderedShifts.length ? 'Chưa có ca phù hợp' : 'Chưa có ca kiểm tra'}
+                description={orderedShifts.length ? "Chọn trạng thái khác để xem danh sách ca." : classId ? "Các ca do giảng viên tạo cho lớp sẽ hiển thị tại đây." : "Tham gia lớp học phần để xem các ca kiểm tra."}
+              />
+            </div>
           ) : (
-            <ul className="-mx-3.5 divide-y divide-[#B7CBE0] border-y border-[#B7CBE0] bg-white">
+            <ul className={ds.dividedList}>
               {visibleShifts.map((shift) => {
                 const alreadyDone = participationDone(shift.myParticipationStatus)
                 const myStatusKey = (shift.myParticipationStatus ?? '').toUpperCase()
@@ -1031,7 +1038,7 @@ export function StudentInClassExamPage() {
                 const canOpenResults = alreadyDone && canSeeScores
                 const canOpenJoin = !alreadyDone && myStatusKey !== 'ABSENT' && shift.status === 'ACTIVE'
                 const isInteractive = canOpenResults || canOpenJoin
-                const factClass = 'inline-flex items-center gap-1.5 rounded-lg border border-[#9EB7D2] bg-[#D1EFF8] px-2.5 py-1.5 text-xs font-semibold text-[#1C4D8D]'
+                const factClass = 'inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]'
                 return (
                   <li
                     key={shift.id}
@@ -1044,10 +1051,12 @@ export function StudentInClassExamPage() {
                       }
                     }}
                     className={cn(
-                      'flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      ds.dividedListRow,
+                      'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:items-center xl:gap-6',
                       isInteractive && 'cursor-pointer',
                     )}
                   >
+                    <span className={ds.listRowIcon} aria-hidden="true"><ClipboardCheck className="size-5" /></span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold', status.chip)}>
@@ -1056,7 +1065,7 @@ export function StudentInClassExamPage() {
                         </span>
                         {!classId && <span className={ds.infoChip}>{shift.className}</span>}
                       </div>
-                      <h3 className="mt-2 text-xl font-bold tracking-[-0.02em] text-[#0F2854]">{shift.title}</h3>
+                      <h3 className="mt-1.5 text-base leading-snug font-bold wrap-anywhere text-[#0F2854]">{shift.title}</h3>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5 tabular-nums">
                         <span className={factClass}><Clock3 className="size-3.5 shrink-0" aria-hidden="true" />{formatExamWindow(shift)}</span>
                         <span className={factClass}>Làm bài {examDurationMinutesOf(shift)} phút</span>
@@ -1065,12 +1074,12 @@ export function StudentInClassExamPage() {
                     </div>
                     <div
                       data-row-click-ignore="true"
-                      className="flex shrink-0 flex-wrap items-center gap-2"
+                      className="col-start-2 flex flex-wrap items-center gap-2 xl:col-start-3 xl:justify-end"
                     >
                     {alreadyDone ? (
                       <div className="flex flex-wrap gap-2">
                         {canSeeScores ? (
-                          <button type="button" onClick={() => void openResults(shift)} className={ds.outlineButton}>
+                          <button type="button" onClick={() => void openResults(shift)} className={cn(ds.outlineButton, ds.listRowAction)}>
                             <Lock className="size-3.5" />
                             {shift.status === 'FINALIZED' ? 'Xem kết quả chốt' : 'Xem điểm & nhận xét'}
                           </button>
@@ -1090,7 +1099,7 @@ export function StudentInClassExamPage() {
                         <button
                           type="button"
                           onClick={() => openJoin(shift, inProgress ? 'resume' : 'enter')}
-                          className={ds.outlineButton}
+                          className={cn(ds.outlineButton, ds.listRowAction)}
                         >
                           <KeyRound className="size-3.5" />
                           {inProgress ? 'Tiếp tục làm bài' : 'Tham gia'}
@@ -1112,14 +1121,13 @@ export function StudentInClassExamPage() {
             </ul>
           )}
           {!loading && filteredShifts.length > 0 && (
-            <CompactPagination
+            <ListPagination compact
               label="Phân trang ca kiểm tra"
               page={currentPage}
               pageCount={pageCount}
               onPageChange={setShiftPage}
             />
           )}
-        </div>
       </section>
 
       {joinTarget && (
@@ -1262,7 +1270,7 @@ export function StudentInClassExamPage() {
                   type="button"
                   onClick={() => void handleMicCheck()}
                   disabled={entering || micState === 'checking' || micState === 'testing'}
-                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
                 >
                   {micState === 'checking' || micState === 'testing' ? (
                     <LoaderCircle className="size-3.5 animate-spin" />
@@ -1318,9 +1326,9 @@ export function StudentInClassExamPage() {
           title={resultsShift.title}
           icon={ClipboardCheck}
           onClose={() => setResultsShift(null)}
-          size="md"
+          size="2xl"
           align="center"
-          maxHeight="max-h-[min(40rem,92dvh)]"
+          maxHeight="max-h-[92dvh]"
         >
           {resultsLoading ? (
             <p className="flex items-center gap-2 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tải kết quả...</p>
@@ -1328,7 +1336,7 @@ export function StudentInClassExamPage() {
             <EmptyState compact icon={ClipboardCheck} title="Chưa có bài nộp trong ca này" />
           ) : (
             <div className="space-y-3">
-              <div className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-3">
+              <div className="rounded-xl bg-[#D7F1F8] px-3 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                     Điểm cả bài
@@ -1339,7 +1347,7 @@ export function StudentInClassExamPage() {
                       : 'Chờ giảng viên chốt sổ'}
                   </span>
                 </div>
-                <p className="mt-1 font-mono text-2xl font-black text-[#0F2854] tabular-nums">
+                <p className="mt-0.5 font-mono text-xl font-black text-[#0F2854] tabular-nums">
                   {examScoreLabel}
                 </p>
                 {examLecturerNote ? (
@@ -1348,8 +1356,19 @@ export function StudentInClassExamPage() {
                   </p>
                 ) : null}
               </div>
-              <ul className="space-y-3">
+              <StatusTabs
+                label="Các câu trong bài kiểm tra"
+                className="overflow-x-auto flex-nowrap [&>button]:shrink-0"
+                value={activeResultId}
+                options={results.map((item, index) => ({
+                  value: item.submissionId,
+                  label: `Câu ${item.mainOrderIndex ?? index + 1}${item.isFollowUp ? ` · Phụ #${item.followUpIndex || 1}` : ''}`,
+                }))}
+                onChange={setSelectedResultId}
+              />
+              <ul>
                 {results.map((item, index) => {
+                  if (item.submissionId !== activeResultId) return null
                   const displayScore = item.finalScore ?? item.aiScore
                   const mainNo = item.mainOrderIndex ?? index + 1
                   return (
@@ -1384,7 +1403,7 @@ export function StudentInClassExamPage() {
                         </p>
                       )}
                       {item.transcript && (
-                        <p className="mt-2 text-sm leading-relaxed text-[#0F2854]">
+                        <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[#E7F3FB] p-3 text-sm leading-relaxed text-[#0F2854]">
                           {item.transcript}
                         </p>
                       )}

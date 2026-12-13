@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -364,7 +365,7 @@ function NotificationCenterContent({
           type="button"
           onClick={onLoadMore}
           disabled={isLoadingMore}
-          className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-4 py-2.5 text-xs font-bold text-[#1C4D8D] transition hover:border-[#9EB7D2] hover:bg-[#F4F9FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60"
+          className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-4 py-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#9EB7D2] enabled:hover:bg-[#F4F9FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60"
         >
           {isLoadingMore ? (
             <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -381,7 +382,7 @@ function NotificationCenterContent({
         type="button"
         onClick={onMarkAllRead}
         disabled={unreadCount === 0 || isLoading}
-        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2.5 text-xs font-bold text-[#0F2854] transition hover:border-[#9EB7D2] hover:bg-[#F4F9FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2.5 text-xs font-bold text-[#0F2854] transition enabled:hover:border-[#9EB7D2] enabled:hover:bg-[#F4F9FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
       >
         <CheckCheck className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
         <span>Đọc tất cả</span>
@@ -414,19 +415,7 @@ function NotificationCenterContent({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={onRetry}
-              disabled={isLoading}
-              aria-label="Làm mới thông báo"
-              title="Làm mới thông báo"
-              className="grid size-8 place-items-center rounded-lg text-[#475569] transition hover:bg-[#EFF4F9] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
-            >
-              <RefreshCw
-                className={isLoading ? 'size-4 animate-spin motion-reduce:animate-none' : 'size-4'}
-                aria-hidden="true"
-              />
-            </button>
+            <RefreshButton label="Làm mới thông báo" onClick={onRetry} busy={isLoading} className="size-8" />
             <button
               type="button"
               onClick={onClose}

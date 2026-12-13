@@ -714,8 +714,17 @@ public partial class OralExamDbContext
                     && string.Equals(originalStatus, ExamSetStatus.Official, StringComparison.Ordinal)
                     && !string.Equals(entry.CurrentValues.GetValue<string>(nameof(ExamSet.Status)), ExamSetStatus.Official, StringComparison.Ordinal);
 
+                // Assignment can change in the same write that submits an unpublished draft.
+                var canChangeAssignmentOnSubmit = hasDbSet && !isReferencedBySessionSet &&
+                    originalIsActive && entry.Entity.IsActive &&
+                    originalStatus is (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision) &&
+                    entry.Entity.Status == ExamSetStatus.SubmittedForReview &&
+                    entry.Entity.SubmittedAt.HasValue &&
+                    modifiedProps.All(p => p is nameof(ExamSet.AssignmentId) or nameof(ExamSet.Status)
+                        or nameof(ExamSet.SubmittedAt) or nameof(ExamSet.ReviewNotes));
+
                 var hasImmutableSetMutation = entry.State == EntityState.Modified && (
-                    (entry.Property(nameof(ExamSet.AssignmentId)).IsModified && entry.Entity.AssignmentId != originalAssignmentId)
+                    (!canChangeAssignmentOnSubmit && entry.Property(nameof(ExamSet.AssignmentId)).IsModified && entry.Entity.AssignmentId != originalAssignmentId)
                     || (entry.Property(nameof(ExamSet.CourseId)).IsModified && entry.Entity.CourseId != originalCourseId)
                     || (entry.Property(nameof(ExamSet.StructureId)).IsModified && entry.Entity.StructureId != originalStructureId)
                     || (entry.Property(nameof(ExamSet.CreatedBy)).IsModified && entry.Entity.CreatedBy != originalCreatedBy)

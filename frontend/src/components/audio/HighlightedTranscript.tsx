@@ -89,7 +89,7 @@ export function HighlightedTranscript({
                   type="button"
                   onClick={onHighlightClick}
                   title={highlightLabel ? `Nghe lại đoạn: ${highlightLabel}` : 'Nghe lại đoạn trích dẫn'}
-                  className="inline cursor-pointer rounded text-left font-inherit text-inherit underline decoration-current/60 decoration-dashed underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
+                  className="inline cursor-pointer rounded text-left font-inherit text-inherit underline decoration-current/60 decoration-dashed underline-offset-2 hover:decoration-solid hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]"
                 >
                   {safeTranscript.slice(matchRange.start, matchRange.end)}
                 </button>

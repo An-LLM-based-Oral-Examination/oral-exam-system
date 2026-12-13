@@ -202,7 +202,8 @@ export function PracticePage() {
   const [maxMixedQuestions, setMaxMixedQuestions] = useState(DEFAULT_FULL_SESSION_MAX_QUESTIONS)
   const [questionCount, setQuestionCount] = useState(5)
   const [questionCountInput, setQuestionCountInput] = useState('5')
-  const [loadError, setLoadError] = useState('')
+  const [coursesLoadFailed, setCoursesLoadFailed] = useState(false)
+  const [historyLoadFailed, setHistoryLoadFailed] = useState(false)
   const loadEpochRef = useRef(0)
   const startingRef = useRef(false)
   const microphoneCheck = useMicrophoneCheck()
@@ -298,7 +299,8 @@ export function PracticePage() {
     if (!userId) return
     const epoch = ++loadEpochRef.current
     setIsLoadingData(true)
-    setLoadError('')
+    setCoursesLoadFailed(false)
+    setHistoryLoadFailed(false)
 
     try {
       const [coursesResult, historyResult] = await Promise.allSettled([
@@ -306,21 +308,18 @@ export function PracticePage() {
         practiceService.getStudentHistory(userId),
       ])
       if (loadEpochRef.current !== epoch) return
-      if (coursesResult.status === 'rejected') throw coursesResult.reason
+      setHistoryLoadFailed(historyResult.status === 'rejected')
+      setPracticeHistory(historyResult.status === 'fulfilled' ? historyResult.value : [])
+
+      if (coursesResult.status === 'rejected') {
+        setCourses([])
+        setSelectedCourseId('')
+        setCoursesLoadFailed(true)
+        return
+      }
 
       const availableCourses = coursesResult.value
       setCourses(availableCourses)
-      if (historyResult.status === 'fulfilled') {
-        setPracticeHistory(historyResult.value)
-      } else {
-        setPracticeHistory([])
-        toast.error(
-          userMessage(
-            historyResult.reason,
-            'Đã tải danh sách môn học nhưng chưa tải được lịch sử luyện tập.',
-          ),
-        )
-      }
       const requestedCourse = searchParams.get('course')?.trim().toLowerCase()
       const requestedCourseMatch = requestedCourse
         ? availableCourses.find(
@@ -334,10 +333,6 @@ export function PracticePage() {
           ? current
           : (requestedCourseMatch?.id ?? availableCourses[0]?.id ?? ''),
       )
-    } catch (error) {
-      if (loadEpochRef.current !== epoch) return
-      const message = userMessage(error, 'Không tải được dữ liệu luyện tập. Vui lòng thử lại.')
-      setLoadError(message)
     } finally {
       if (loadEpochRef.current === epoch) setIsLoadingData(false)
     }
@@ -590,23 +585,11 @@ export function PracticePage() {
             </button>
           </div>
 
-          <div className={cn(ds.sectionBody, 'space-y-4 pt-2')}>
+          <div className={cn(ds.sectionBody, 'space-y-4', (isLoadingData || courses.length > 0) && 'pt-2')}>
             {isLoadingData ? (
               <LoadingState label="Đang tải môn học…" className="min-h-10" />
-            ) : loadError ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3.5 py-3 text-sm text-[#a43c47]"
-              >
-                <p className="min-w-0 flex-1 font-medium">{loadError}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadPracticeData()}
-                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-                >
-                  Thử lại
-                </button>
-              </div>
+            ) : coursesLoadFailed ? (
+              <EmptyState compact icon={Info} title="Không tải được danh sách môn học" />
             ) : courses.length === 0 ? (
               <div role="status" className="flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-3.5 py-3 text-sm leading-relaxed text-[#8a641e]">
                 <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -762,7 +745,7 @@ export function PracticePage() {
                           'flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left shadow-sm shadow-[#0F2854]/10 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
                           selected
                             ? option.selectedClassName
-                            : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
+                            : 'border-[#7290B0] bg-white enabled:hover:border-[#4988C4]',
                         )}
                         title={
                           isOnlySelection ? 'Phiên luyện tập cần ít nhất một mức độ.' : undefined
@@ -821,7 +804,7 @@ export function PracticePage() {
                       type="button"
                       onClick={() => updateFullSessionQuestionCount(questionCount - 1)}
                       disabled={questionCount <= minMixedQuestions}
-                      className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                      className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label="Giảm một câu"
                     >
                       <Minus className="size-3.5" />
@@ -867,7 +850,7 @@ export function PracticePage() {
                       type="button"
                       onClick={() => updateFullSessionQuestionCount(questionCount + 1)}
                       disabled={questionCount >= maxMixedQuestions}
-                      className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB] hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                      className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                       aria-label="Tăng một câu"
                     >
                       <Plus className="size-3.5" />
@@ -948,14 +931,21 @@ export function PracticePage() {
                 <div className={ds.sectionTitleRow}>
                   <span className={ds.sectionIconWrap}><History className={ds.sectionIcon} aria-hidden="true" /></span>
                   <h2 className={ds.sectionTitle}>Lịch sử</h2>
-                  <span className={ds.sectionBadge}>{practiceHistory.length > 4 ? `4/${practiceHistory.length}` : `${practiceHistory.length} phiên`}</span>
+                  {!historyLoadFailed && <span className={ds.sectionBadge}>{practiceHistory.length > 4 ? `4/${practiceHistory.length}` : `${practiceHistory.length} phiên`}</span>}
                 </div>
                 <p className={ds.sectionHint}>{practiceHistory.length > 4 ? `4 phiên gần nhất trong ${practiceHistory.length} lượt` : 'Các phiên luyện tập gần nhất'}</p>
               </div>
             </div>
-            <div className={cn(ds.sectionBody, 'flex min-h-0 flex-1 flex-col gap-4 pt-2', !isLoadingData && practiceHistory.length > 0 && 'gap-2.5 pb-3 sm:pb-3')}>
+            <div className={cn(
+              ds.sectionBody,
+              'flex min-h-0 flex-1 flex-col gap-4',
+              isLoadingData && 'pt-2',
+              !isLoadingData && practiceHistory.length > 0 && 'gap-2.5 pt-2 pb-3 sm:pb-3',
+            )}>
               {isLoadingData ? (
                 <LoadingState label="Đang tải lịch sử…" className="flex-1" />
+              ) : historyLoadFailed ? (
+                <EmptyState className="flex-1 justify-center" icon={History} title="Không tải được lịch sử luyện tập" />
               ) : practiceHistory.length === 0 ? (
                 <EmptyState className="flex-1 justify-center" icon={History} title="Chưa có phiên luyện tập nào" description="Lịch sử và điểm sẽ hiện sau khi luyện tập." />
               ) : (

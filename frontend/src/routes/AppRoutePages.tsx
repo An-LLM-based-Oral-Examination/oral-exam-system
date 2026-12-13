@@ -423,3 +423,6 @@ export const AiCalibrationDashboardPage = lazy(
     })),
   ),
 )
+
+export const LecturerExamReviewPage = lazy(() => import('@/pages/lecturer/LecturerExamReviewPage')
+  .then((module) => ({ default: module.LecturerExamReviewPage })))

@@ -149,6 +149,13 @@ body {
   [role='button']:not(:disabled) {
     cursor: pointer;
   }
+  /* Keep a hover affordance on plain buttons, including controls in portalled dialogs. */
+  @media (hover: hover) {
+    :where(button, [role='button']):where(:not(:disabled, [aria-disabled='true'], [role='tab'][aria-selected='true'], [aria-current='step'], [class*='hover:'])):hover {
+      filter: brightness(0.96);
+      box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 8%, transparent);
+    }
+  }
   html {
     @apply font-sans;
   }

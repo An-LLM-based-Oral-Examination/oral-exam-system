@@ -1,5 +1,5 @@
 import { courseCodeTone } from '@/lib/courseCodeTone'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import {
@@ -25,6 +25,12 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { BannerFact, PageBanner } from '@/design/ui'
 import { ds } from '@/design/system'
 import { userMessage } from '@/lib/userMessage'
+
+const LecturerOverviewThreeScene = lazy(() =>
+  import('./LecturerOverviewThreeScene').then((module) => ({
+    default: module.LecturerOverviewThreeScene,
+  })),
+)
 
 interface DashboardMetric {
   label: string
@@ -267,7 +273,6 @@ export function LecturerDashboardPage() {
   return (
     <div className={ds.page}>
       <PageBanner
-        compact
         icon={GraduationCap}
         eyebrow={`Học kỳ ${semester?.name || semesterCode || 'hiện tại'}`}
         title={
@@ -288,6 +293,11 @@ export function LecturerDashboardPage() {
             </BannerFact>
           </>
         }
+        scene={
+          <Suspense fallback={null}>
+            <LecturerOverviewThreeScene />
+          </Suspense>
+        }
       />
 
       {loadError && (
@@ -303,7 +313,7 @@ export function LecturerDashboardPage() {
             type="button"
             disabled={isLoading}
             onClick={() => setReloadTick((tick) => tick + 1)}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition hover:bg-[#ffe9ed] disabled:opacity-50"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] disabled:opacity-50"
           >
             <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin motion-reduce:animate-none')} />
             Thử lại
@@ -353,17 +363,7 @@ export function LecturerDashboardPage() {
           {isLoading ? (
             <p className="text-sm font-semibold text-[#1E3A5F]">Đang tải môn được phân công...</p>
           ) : offeringsFailed && assignedCourses.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-xs font-semibold text-[#a43c47]">
-              <span>Không tải được danh sách môn được phân công. Vui lòng thử lại.</span>
-              <button
-                type="button"
-                onClick={() => setReloadTick((tick) => tick + 1)}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47]"
-              >
-                <RefreshCw className="size-3.5" />
-                Thử lại
-              </button>
-            </div>
+            <EmptyState icon={GraduationCap} title="Không tải được danh sách môn được phân công" />
           ) : assignedCourses.length === 0 ? (
             <EmptyState
               icon={GraduationCap}

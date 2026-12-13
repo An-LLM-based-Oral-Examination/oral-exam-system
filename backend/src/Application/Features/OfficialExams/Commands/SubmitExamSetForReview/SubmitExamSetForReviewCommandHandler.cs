@@ -88,12 +88,40 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         if (!examSet.IsActive)
             return Result.Failure("CONFLICT: Bộ đề đã bị xóa mềm, không thể gửi duyệt.");
 
+        if (request.ChangeAssignment)
+        {
+            if (actor.Role != UserRole.Lecturer || examSet.IsSampleSet ||
+                examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision) ||
+                await context.OfficialExamSessionSets.AnyAsync(s => s.ExamSetId == examSet.Id, cancellationToken))
+                return Result.Failure(OfficialExamErrors.Forbidden);
+
+            var target = request.AssignmentId.HasValue
+                ? await context.ExamAuthoringAssignments.Include(a => a.Session)
+                    .FirstOrDefaultAsync(a => a.Id == request.AssignmentId &&
+                        a.CourseId == examSet.CourseId && a.StructureId == examSet.StructureId &&
+                        a.LecturerId == actor.Id, cancellationToken)
+                : null;
+            if (request.AssignmentId.HasValue &&
+                (target is null || target.Deadline <= DateTime.UtcNow ||
+                    (target.SessionId.HasValue && target.Session?.Status != "scheduled")))
+                return Result.Failure("VALIDATION: Yêu cầu không phù hợp hoặc đã đóng.");
+
+            if (target is not null && await context.ExamSets.CountAsync(p => p.AssignmentId == target.Id &&
+                p.IsActive && (p.Status == ExamSetStatus.SubmittedForReview || p.Status == ExamSetStatus.Official),
+                cancellationToken) >= target.SetCount)
+                return Result.Failure("CONFLICT: Yêu cầu đã nhận đủ bộ đề.");
+
+            examSet.Assignment = target;
+            examSet.AssignmentId = target?.Id;
+        }
+
         if (actor.Role == UserRole.Lecturer && !await ExamPaperRules.CanAuthor(context, examSet, request.ActorUserId, request.ActorRole, cancellationToken))
             return Result.Failure(OfficialExamErrors.Forbidden);
 
         if (examSet.AssignmentId.HasValue)
         {
-            if (examSet.Status != ExamSetStatus.Draft)
+            if (examSet.Status != ExamSetStatus.Draft &&
+                !(request.ChangeAssignment && examSet.Status == ExamSetStatus.NeedsRevision))
             {
                 return Result.Failure(OfficialExamErrors.ExamSetStatusInvalid);
             }

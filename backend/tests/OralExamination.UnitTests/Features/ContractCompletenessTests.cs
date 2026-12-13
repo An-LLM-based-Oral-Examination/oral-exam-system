@@ -932,15 +932,15 @@ public class ContractCompletenessTests
         lockAiOnlyRes.IsSuccess.Should().BeTrue();
         aiOnlySub.FinalScore.Should().Be(7.50m);
 
-        // Kiểm chứng GetAuditEvidence đánh dấu IsSuspicious = true cho bài thi dưới điểm đạt (< 5.00)
+        // Điểm thấp tự nó không phải dấu hiệu bất thường khi hậu kiểm.
         var evidenceHandler = new OralExamination.Application.Features.OfficialExams.Queries.GetAuditEvidence.GetAuditEvidenceQueryHandler(db);
         var evidenceRes = await evidenceHandler.Handle(
             new OralExamination.Application.Features.OfficialExams.Queries.GetAuditEvidence.GetAuditEvidenceQuery(shift.Id, lecturer.Id),
             CancellationToken.None);
         evidenceRes.IsSuccess.Should().BeTrue();
         var lowScoreEvidence = evidenceRes.Value.Single(x => x.TicketId == secondGradedTicket.Id);
-        lowScoreEvidence.IsSuspicious.Should().BeTrue();
-        lowScoreEvidence.SuspiciousReason.Should().Contain("< 5.00");
+        lowScoreEvidence.IsSuspicious.Should().BeFalse();
+        lowScoreEvidence.SuspiciousReason.Should().BeNullOrEmpty();
 
         var finalizeShiftRes = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(db)
             .Handle(new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(lecturer.Id, shift.Id), CancellationToken.None);

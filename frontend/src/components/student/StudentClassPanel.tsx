@@ -202,6 +202,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
   const [appliedKeyword, setAppliedKeyword] = useState('')
   const [searchRetryTick, setSearchRetryTick] = useState(0)
   const searchRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const requestId = useRef(0)
   const loadMineEpochRef = useRef(0)
   const joiningRef = useRef(false)
@@ -397,46 +398,73 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
           }}
         >
           <div ref={searchRef} className="relative min-w-0 sm:w-72">
-            <label className="relative block">
+            <div className="relative">
               <SearchField
+                ref={searchInputRef}
                 value={keyword}
+                hideNativeClear
                 onChange={(event) => {
+                  if (!event.target.value) {
+                    clearSearch()
+                    return
+                  }
                   setSubmittedKeyword('')
                   setKeyword(event.target.value)
                 }}
                 placeholder="Tìm tên lớp hoặc mã môn"
+                aria-label="Tìm tên lớp hoặc mã môn"
                 aria-expanded={!submittedKeyword && searched}
                 aria-controls={submittedKeyword ? undefined : 'class-search-suggestions'}
-                className={cn(ds.field, 'h-10 min-h-10 pr-10 pl-9 [&::-webkit-search-cancel-button]:appearance-none')}
+                className={cn(ds.field, 'h-10 min-h-10 pr-10 pl-9')}
               />
               {keyword && (
                 <button
                   type="button"
                   aria-label="Xóa tìm kiếm"
-                  onClick={clearSearch}
-                  className="absolute top-1/2 right-2 flex size-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#1E3A5F] hover:bg-[#F4FBFD]"
+                  onClick={() => {
+                    clearSearch()
+                    searchInputRef.current?.focus()
+                  }}
+                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-[#1E3A5F] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
                 >
-                  <X className="size-3.5" />
+                  <X className="size-4" aria-hidden="true" />
                 </button>
               )}
-            </label>
+            </div>
             {!submittedKeyword && searched && (
               <div
                 id="class-search-suggestions"
-                className="absolute top-[calc(100%+8px)] left-0 z-40 max-h-80 w-full overflow-y-auto rounded-2xl border border-[#4988C4] bg-white p-2 shadow-[0_16px_36px_rgba(15,40,84,0.18)]"
+                role="region"
+                aria-label="Kết quả tìm lớp"
+                className="absolute top-[calc(100%+8px)] left-0 z-40 flex max-h-80 w-full flex-col overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_12px_32px_rgba(15,40,84,0.16)]"
               >
-                <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-                  <p className="text-xs font-bold text-[#1E3A5F]">
-                    {searching ? 'Đang tìm...' : `${openClasses.length} lớp cho “${appliedKeyword}”`}
-                  </p>
-                  <button type="button" aria-label="Đóng kết quả" onClick={() => setSearched(false)} className="flex size-7 items-center justify-center rounded-lg text-[#1E3A5F] hover:bg-[#F4FBFD]">
-                    <X className="size-3.5" />
+                <div className="flex shrink-0 items-center gap-2 border-b border-[#DCE8F3] bg-[#F4F9FD] px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-[#0F2854]">Kết quả tìm lớp</p>
+                    <p className="truncate text-xs text-[#314C70]" title={appliedKeyword}>“{appliedKeyword}”</p>
+                  </div>
+                  {!searching && !searchFailed && (
+                    <span className={cn(ds.sectionBadge, 'shrink-0')}>{openClasses.length} lớp</span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Đóng kết quả"
+                    onClick={() => {
+                      setSearched(false)
+                      searchInputRef.current?.focus()
+                    }}
+                    className="grid size-7 shrink-0 place-items-center rounded-full text-[#1E3A5F] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
+                  >
+                    <X className="size-4" aria-hidden="true" />
                   </button>
                 </div>
                 {searching ? (
-                  <p className="flex items-center gap-2 px-2 py-3 text-sm text-[#1E3A5F]"><LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" /> Đang tìm lớp...</p>
+                  <p role="status" className="flex items-center gap-2 px-4 py-4 text-sm text-[#1E3A5F]">
+                    <LoaderCircle className="size-4 animate-spin text-[#1C4D8D] motion-reduce:animate-none" aria-hidden="true" />
+                    Đang tìm lớp…
+                  </p>
                 ) : searchFailed ? (
-                  <div className="flex items-center justify-between gap-2 px-2 py-2.5 text-sm text-[#a43c47]">
+                  <div className="flex items-center justify-between gap-2 px-4 py-3 text-sm text-[#a43c47]">
                     <span>Không thể tải kết quả tìm kiếm.</span>
                     <button
                       type="button"
@@ -447,9 +475,17 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                     </button>
                   </div>
                 ) : openClasses.length === 0 ? (
-                  <EmptyState compact icon={Search} title="Không tìm thấy lớp phù hợp" description="Thử tên lớp hoặc mã môn khác." />
+                  <div role="status" className="flex items-start gap-3 px-4 py-4">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#E7F3FB] text-[#1C4D8D]">
+                      <Search className="size-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#0F2854]">Không tìm thấy lớp phù hợp</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-[#314C70]">Thử tên lớp hoặc mã môn khác.</p>
+                    </div>
+                  </div>
                 ) : (
-                  <ul className="space-y-1">
+                  <ul className="min-h-0 divide-y divide-[#C9D9E8] overflow-y-auto overscroll-contain">
                     {openClasses.map((item) => {
                       const isRowInteractive = item.isAlreadyEnrolled || item.canJoin
                       return (
@@ -476,15 +512,19 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                             }
                           }}
                           className={cn(
-                            'rounded-xl px-2 py-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]',
-                            isRowInteractive && 'cursor-pointer hover:bg-[#EBF5FC]',
+                            'px-3.5 py-3 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                            isRowInteractive && 'cursor-pointer hover:bg-[#DCEFFA]',
                           )}
                         >
-                          <div className="flex items-start gap-3">
-                            <span className={cn('mt-0.5 inline-flex h-6 shrink-0 items-center rounded-md px-2 text-[11px] font-bold', courseCodeTone(item.courseCode))}>{item.courseCode}</span>
+                          <div className="flex items-center gap-2.5">
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-bold text-[#0F2854]">{item.className}</p>
-                              <p className="truncate text-xs text-[#1E3A5F]">{item.courseName} · {item.semesterCode} · {item.enrolledCount}/{item.maxStudents} SV</p>
+                              <div className="flex min-w-0 flex-col items-start gap-0.5">
+                                <div className="flex min-w-0 max-w-full items-center gap-1">
+                                  <span className={cn('inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-[10px] font-bold tracking-[0.02em]', courseCodeTone(item.courseCode))}>{item.courseCode}</span>
+                                  <span className="-ml-0.5 truncate text-xs text-[#1E3A5F]">· {item.semesterCode} · {item.enrolledCount}/{item.maxStudents} SV</span>
+                                </div>
+                                <p className="min-w-0 max-w-full truncate text-[15px] font-bold text-[#0F2854]">{item.className}</p>
+                              </div>
                             </div>
                             {item.isAlreadyEnrolled ? (
                               <Link
@@ -526,7 +566,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
             <div className={ds.sectionHeading}>
               <div className={ds.sectionTitleRow}>
                 <span className={ds.sectionIconWrap}><UsersRound className={ds.sectionIcon} /></span>
-                <h2 className={ds.sectionTitle}>{submittedKeyword ? 'Kết quả tìm kiếm' : 'Lớp học của tôi'}</h2>
+                <h2 className={ds.sectionTitle}>{submittedKeyword ? 'Kết quả tìm kiếm' : 'Danh sách lớp học'}</h2>
                 {!submittedKeyword && !loading && <span className={ds.sectionBadge}>{myClasses.length} lớp</span>}
               </div>
               <p className={ds.sectionHint} aria-live="polite">
@@ -607,19 +647,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tải lớp...
               </div>
             ) : error && myClasses.length === 0 ? (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-              >
-                <p className="min-w-0 flex-1 font-medium">{error}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadMine()}
-                  className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-                >
-                  Thử lại
-                </button>
-              </div>
+              <EmptyState icon={UsersRound} title="Không tải được danh sách lớp" />
             ) : (
               <div className="space-y-4">
                 <div>

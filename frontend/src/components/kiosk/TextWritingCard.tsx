@@ -147,7 +147,7 @@ export function TextWritingCard({
                         !value.trim()
                       }
                       onClick={onSyncDraftNow}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#7290B0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#7290B0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] disabled:opacity-50"
                     >
                       {saveStatus.isSyncing ? (
                         <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -160,7 +160,7 @@ export function TextWritingCard({
                       type="button"
                       disabled={busy || completingScope || isSubmittingAnswer || !value.trim()}
                       onClick={onSubmitWritingAnswer}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#106c55] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition enabled:hover:bg-[#106c55] disabled:opacity-50"
                     >
                       {isSubmittingAnswer ? (
                         <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />

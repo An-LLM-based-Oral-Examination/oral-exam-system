@@ -282,8 +282,8 @@ export function ExamPaperAuthoringDialog({
     setErrors({})
     setReplacement(undefined)
   }
-  function fromBank(incoming: IncomingQuestion[]) {
-    const plan = placementPlan(slots, incoming)
+  function fromBank(incoming: IncomingQuestion[], emptyOnly: boolean) {
+    const plan = placementPlan(slots, incoming, { emptyOnly })
     setBank(false)
     if (plan.some((p) => touched(slots[p.target].question))) setReplacement(plan)
     else applyPlan(plan)
@@ -543,7 +543,7 @@ export function ExamPaperAuthoringDialog({
                   type="button"
                   className={cn(
                     ds.primaryButton,
-                    'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                    'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none enabled:hover:z-10 enabled:hover:translate-y-0 enabled:hover:scale-[1.02] enabled:hover:border-[#0F2854] enabled:hover:bg-[#1C4D8D] enabled:hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
                   )}
                   disabled={blocked || !slots.length}
                   onClick={() => setBank(true)}
@@ -555,7 +555,7 @@ export function ExamPaperAuthoringDialog({
                   type="button"
                   className={cn(
                     ds.primaryButton,
-                    'relative min-h-9 min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-2.5 py-1.5 text-xs shadow-none hover:z-10 hover:translate-y-0 hover:scale-[1.02] hover:border-[#0F2854] hover:bg-[#1C4D8D] hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                    'relative min-h-9 min-w-0 rounded-none rounded-r-2xl border border-transparent border-l-white/30 px-2.5 py-1.5 text-xs shadow-none enabled:hover:z-10 enabled:hover:translate-y-0 enabled:hover:scale-[1.02] enabled:hover:border-[#0F2854] enabled:hover:bg-[#1C4D8D] enabled:hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
                   )}
                   disabled={blocked || !aiEligibleRemaining.length || !activeClos.length}
                   title={aiDisabledReason}
@@ -753,7 +753,7 @@ export function ExamPaperAuthoringDialog({
                       'w-full max-w-full min-w-0 shrink-0 overflow-hidden rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
                       active
                         ? 'border-[#1C4D8D] border-l-4 border-l-[#1C4D8D] bg-white shadow-[0_2px_10px_rgba(28,77,141,0.14)] ring-1 ring-[#1C4D8D]/20'
-                        : 'border-[#CBD8E6] bg-white/85 hover:border-[#7CA7CF] hover:bg-white',
+                        : 'border-[#CBD8E6] bg-white/85 enabled:hover:border-[#7CA7CF] enabled:hover:bg-white',
                     )}
                   >
                     <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -811,7 +811,7 @@ export function ExamPaperAuthoringDialog({
             role="tabpanel"
             id="author-question-panel"
             aria-labelledby={`author-tab-${index}`}
-            className="w-full min-w-0 space-y-4 px-4 py-4 md:h-full md:overflow-y-auto md:overscroll-contain sm:px-6 sm:py-5"
+            className="w-full min-w-0 space-y-3 p-3.5 sm:p-5 md:h-full md:overflow-y-auto md:overscroll-contain"
           >
             {slot ? (
               <PaperQuestionFields
@@ -1060,7 +1060,7 @@ export function ExamPaperAuthoringDialog({
               </button>
               <button
                 type="button"
-                className={cn(ds.primaryButton, 'bg-[#c2415b]')}
+                className={ds.dangerButton}
                 onClick={() => {
                   if (confirmClose) {
                     onSaved()

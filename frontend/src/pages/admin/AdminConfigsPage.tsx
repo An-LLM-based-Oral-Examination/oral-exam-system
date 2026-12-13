@@ -1,5 +1,6 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { LoaderCircle, Pencil, Plus, RefreshCw, SlidersHorizontal } from 'lucide-react'
+import { LoaderCircle, Pencil, Plus, SlidersHorizontal } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
@@ -282,19 +283,7 @@ export function AdminConfigsPage() {
         description="Điều chỉnh số câu hỏi mỗi phiên, câu hỏi phụ, thời gian đệm và thời gian tự động đóng phiên luyện tập."
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => void loadConfigs()}
-              disabled={loading}
-              className={adminUi.btnSecondary}
-            >
-              <RefreshCw
-                className={cn('size-4 motion-reduce:animate-none', loading && 'animate-spin')}
-                strokeWidth={1.85}
-                aria-hidden="true"
-              />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void loadConfigs()} busy={loading} />
             {!loading && !listProblem && missingCanonicalKeys.length > 0 ? (
               <button
                 type="button"

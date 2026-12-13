@@ -294,7 +294,7 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
       target: { value: QT_SE_CASE.id },
     })
-    expect(screen.queryByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
 
     // Switch to ENT303
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn môn học' }), {
@@ -308,14 +308,14 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
       target: { value: QT_ENT_STANDARD.id },
     })
-    expect(screen.getByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
     expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
 
     // ENT AUDIO_PROMPT_ORAL -> shown & marked required (*)
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
       target: { value: QT_ENT_AUDIO_QA.id },
     })
-    const audioLabel = screen.getByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)
+    const audioLabel = screen.getByText(/^Tệp âm thanh/i)
     expect(audioLabel.textContent).toContain('*')
 
     // Upload audio on ENT, then switch back to SE -> audio field disappears and state cleared
@@ -332,7 +332,7 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
     await waitFor(() =>
       expect(screen.getByRole('option', { name: /CASE_MULTI_ORAL/i })).toBeInTheDocument(),
     )
-    expect(screen.queryByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
     expect(screen.queryByText('ent-clip.mp3')).not.toBeInTheDocument()
   })
 
@@ -396,7 +396,7 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
     )
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Lưu bản nháp' })).toBeEnabled())
-    expect(screen.queryByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
     await waitFor(() => expect(questionService.updateDraft).toHaveBeenCalledTimes(1))
@@ -424,7 +424,7 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Xóa tệp âm thanh bài nghe' }))
 
     // After removing legacy audio on SE, the audio field disappears completely
-    expect(screen.queryByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
     await waitFor(() =>
@@ -455,7 +455,7 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
     )
 
     await waitFor(() =>
-      expect(screen.getByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).toBeInTheDocument(),
+      expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument(),
     )
     expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
   })
@@ -494,7 +494,7 @@ describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDial
       />,
     )
 
-    expect(screen.queryByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
     expect(screen.getByText(/Mẹo đọc TTS:/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Nghe thử TTS' }))
@@ -520,7 +520,7 @@ describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDial
         onUploading={vi.fn()}
       />,
     )
-    expect(screen.getByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Nghe thử TTS' }))
     await waitFor(() =>
@@ -627,6 +627,6 @@ describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDial
       />,
     )
 
-    expect(screen.queryByText(/Tệp âm thanh bài nghe \(Audio R2\)/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
   })
 })

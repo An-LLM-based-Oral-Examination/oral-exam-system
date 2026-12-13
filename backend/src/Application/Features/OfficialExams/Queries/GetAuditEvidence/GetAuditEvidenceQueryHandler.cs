@@ -118,10 +118,22 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
                 .ToDictionaryAsync(q => q.Id, cancellationToken)
             : new Dictionary<Guid, ExamQuestion>();
 
+        // Individual grade locks count as reviews. Bulk finalization only locks scores.
+        var lockedIds = tickets.Where(t => t.IsLocked).Select(t => t.Id).ToList();
+        var reviewedIds = lockedIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await _context.AuditLogs
+                .Where(log => log.Action == "LOCK_TICKET_GRADE" && log.EntityId.HasValue
+                    && lockedIds.Contains(log.EntityId.Value))
+                .Select(log => log.EntityId!.Value)
+                .ToListAsync(cancellationToken)).ToHashSet();
+
         var items = new List<AuditEvidenceItemDto>(tickets.Count);
         foreach (var ticket in tickets)
         {
-            items.Add(await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken));
+            var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken);
+            item.IsManuallyReviewed = ticket.LecturerAudit != null || reviewedIds.Contains(ticket.Id);
+            items.Add(item);
         }
 
         return Result<List<AuditEvidenceItemDto>>.Success(items);

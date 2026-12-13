@@ -7,4 +7,6 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.SubmitExam
 public sealed record SubmitExamSetForReviewCommand(
     Guid ExamSetId,
     Guid ActorUserId,
-    string? ActorRole = null) : IRequest<Result>;
+    string? ActorRole = null,
+    bool ChangeAssignment = false,
+    Guid? AssignmentId = null) : IRequest<Result>;

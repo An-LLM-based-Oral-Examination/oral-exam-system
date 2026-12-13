@@ -18,6 +18,7 @@ import {
   slotMatchesAudio,
   slotMatchesSubItems,
   slotRequiresAudio,
+  touched,
   type PaperQuestionDraft,
   type QuestionSlot,
 } from '@/lib/examPaperAuthoring'
@@ -53,7 +54,7 @@ export function PaperBankDialog({
   activeSlot?: QuestionSlot
   questionTypes?: CourseQuestionTypeDto[]
   onClose: () => void
-  onApply: (questions: IncomingQuestion[]) => void
+  onApply: (questions: IncomingQuestion[], emptyOnly: boolean) => void
 }) {
   const questionTypeOptions = (() => {
     const opts = questionTypes.map((qt) => ({ value: qt.id, label: qt.name }))
@@ -77,10 +78,8 @@ export function PaperBankDialog({
   const bloomFilterOptions =
     pinnedSlotBlooms.length > 0 ? pinnedSlotBlooms : bloomOptions
   const [difficulty, setDifficulty] = useState('')
-  const [questionTypeId, setQuestionTypeId] = useState(() =>
-    showQuestionTypeFilter ? (activeSlot?.questionTypeId ?? '') : '',
-  )
-  const [bloom, setBloom] = useState(() => singlePinnedBloom ?? activeSlot?.bloomLevel ?? '')
+  const [questionTypeId, setQuestionTypeId] = useState('')
+  const [bloom, setBloom] = useState(() => singlePinnedBloom ?? '')
   const [cloId, setCloId] = useState('')
   const [page, setPage] = useState(1)
   const [result, setResult] = useState<QuestionSummary[]>()
@@ -91,6 +90,9 @@ export function PaperBankDialog({
   const [selected, setSelected] = useState<QuestionSummary[]>([])
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
+  const emptySlots = slots.filter((slot) => !touched(slot.question))
+  const [allowReplacement, setAllowReplacement] = useState(() => emptySlots.length === 0)
+  const targetSlots = allowReplacement ? slots : emptySlots
   useEffect(() => {
     let active = true
     async function load() {
@@ -146,7 +148,7 @@ export function PaperBankDialog({
     }
   }, [courseId, blueprint.id, sessionId, paperId, retry])
   const hasOpenCloSlot = slots.some((s) => Boolean(s.structureSlotId))
-    ? slots.some((s) => !s.targetCloId)
+    ? targetSlots.some((s) => !s.targetCloId)
     : blueprint.cloIds.length === 0
   function reason(q: QuestionSummary) {
     const quota = usage?.find((row) => row.questionId === q.id)
@@ -183,7 +185,7 @@ export function PaperBankDialog({
     if (q.cloId ? !clos.some((c) => c.id === q.cloId) : !hasOpenCloSlot) return 'Ngoài phạm vi CLO'
     const capacity = blueprint[`${q.difficulty}Count`]
     if (!capacity) return 'Cấu trúc không có mức độ khó này'
-    const matchingSlots = slots.filter(
+    const matchingSlots = targetSlots.filter(
       (s) =>
         s.difficulty === q.difficulty &&
         (!s.questionTypeId || s.questionTypeId === resolvedTypeId) &&
@@ -234,7 +236,7 @@ export function PaperBankDialog({
           ),
         }
       })
-      if (!canFitBankSelection(slots, nextSelection)) {
+      if (!canFitBankSelection(targetSlots, nextSelection)) {
         return 'Đã chọn đủ số câu cho vị trí phù hợp trong Khung đề'
       }
     }
@@ -267,7 +269,7 @@ export function PaperBankDialog({
             (q.cloId ? !clos.some((c) => c.id === q.cloId) : !hasOpenCloSlot),
         ) ||
         !canFitBankSelection(
-          slots,
+          targetSlots,
           details.map((q) => ({
             difficulty: q.difficulty,
             questionTypeId: q.questionTypeId ?? null,
@@ -279,7 +281,7 @@ export function PaperBankDialog({
         )
       )
         throw new Error('Có câu hỏi đã thay đổi hoặc không còn phù hợp. Vui lòng chọn lại.')
-      onApply(details.map((q) => ({ difficulty: q.difficulty, question: bankQuestion(q) })))
+      onApply(details.map((q) => ({ difficulty: q.difficulty, question: bankQuestion(q) })), !allowReplacement)
     } catch (failure) {
       setError(preparationError(failure))
     } finally {
@@ -310,8 +312,8 @@ export function PaperBankDialog({
       title="Chọn câu từ ngân hàng"
       eyebrow="Ngân hàng câu hỏi chính thức"
       icon={BookOpen}
-      size="6xl"
-      maxHeight="h-[min(92dvh,900px)] max-h-[92dvh]"
+      size="2xl"
+      maxHeight="max-h-[88dvh]"
       bodyClassName="pb-0 sm:pb-0"
       nested
       busy={busy}
@@ -319,7 +321,7 @@ export function PaperBankDialog({
       footer={
         <DialogFooter>
           <span className="mr-auto text-sm font-semibold text-[#1C4D8D]">
-            Đã chọn {selected.length} câu
+            Đã chọn {selected.length}/{targetSlots.length} câu
           </span>
           <button type="button" className={ds.outlineButton} disabled={busy} onClick={onClose}>
             Hủy
@@ -336,49 +338,60 @@ export function PaperBankDialog({
         </DialogFooter>
       }
     >
-      {activeSlot &&
-        (activeSlot.questionTypeName ||
-          activeSlot.targetCloCode ||
-          activeSlot.bloomLevel ||
-          (activeSlot.maxSubItems ?? 0) > 0 ||
-          slotRequiresAudio(activeSlot)) && (
-          <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] px-3 py-2 text-xs text-[#1E3A5F]">
-            <span className="font-semibold text-[#0F2854]">Yêu cầu vị trí đang chọn:</span>
-            {activeSlot.questionTypeName && (
-              <span className={ds.infoChip}>{activeSlot.questionTypeName}</span>
-            )}
-            {activeSlot.archetypeCode && activeSlot.archetypeCode !== 'ORAL_STANDARD' && (
-              <span className={ds.infoChip}>
-                {getArchetypeMeta(activeSlot.archetypeCode).shortLabel}
-              </span>
-            )}
-            {activeSlot.targetCloCode && (
-              <span className={ds.infoChip}>CLO bắt buộc: {activeSlot.targetCloCode}</span>
-            )}
-            {activeSlot.bloomLevel && (
-              <span className={ds.infoChip}>Bloom bắt buộc: {activeSlot.bloomLevel}</span>
-            )}
-            {(activeSlot.maxSubItems ?? 0) > 0 && (
-              <span className={ds.infoChip}>
-                Khung câu con: {activeSlot.minSubItems ?? 0}–{activeSlot.maxSubItems} câu
-              </span>
-            )}
-            {slotRequiresAudio(activeSlot) && (
-              <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
-                Bắt buộc Audio · tối đa {activeSlot.maxAudioPlays} lượt nghe
-              </span>
-            )}
-            <span className="w-full text-[11px] font-medium text-[#1E3A5F]">
-              Mẹo: Có thể tích chọn nhiều câu một lúc để điền nhanh cho nhiều vị trí trong bộ đề (đổi bộ lọc Loại câu hỏi sang &ldquo;Tất cả&rdquo; nếu muốn chọn nhiều loại cùng lượt).
-            </span>
-          </div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-[#1E3A5F]">
+        <p><strong>{emptySlots.length}/{slots.length}</strong> vị trí còn trống. Câu đã chọn sẽ được xếp vào vị trí phù hợp.</p>
+        {emptySlots.length < slots.length && (
+          <label className="inline-flex items-center gap-2 text-xs font-semibold">
+            <input type="checkbox" className="size-4 accent-[#1C4D8D]" checked={allowReplacement}
+              disabled={busy} onChange={(event) => {
+                const next = event.target.checked
+                setAllowReplacement(next)
+                if (!next) setSelected([])
+              }} />
+            Cho phép thay câu đã soạn
+          </label>
         )}
+      </div>
+      {emptySlots.length > 0 && (
+        <details className="mb-3 text-xs text-[#1E3A5F]">
+          <summary className="w-fit cursor-pointer font-semibold text-[#1C4D8D] hover:text-[#0F2854]">
+            Xem yêu cầu các câu còn thiếu
+          </summary>
+          <ul className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+            {emptySlots.map((slot) => {
+              const index = slots.indexOf(slot)
+              const details = [
+                slot.questionTypeName ?? questionTypes.find((type) => type.id === slot.questionTypeId)?.name,
+                slot.targetCloCode ?? clos.find((clo) => clo.id === slot.targetCloId)?.cloCode,
+                slotRequiresAudio(slot) ? 'Cần audio' : null,
+                (slot.minSubItems ?? 0) > 0 || (slot.maxSubItems ?? 0) > 0
+                  ? slot.minSubItems === slot.maxSubItems
+                    ? `${slot.minSubItems} câu con`
+                    : `${slot.minSubItems ?? 0}–${slot.maxSubItems ?? 'không giới hạn'} câu con`
+                  : null,
+              ].filter(Boolean)
+              return (
+                <li key={index} className="min-w-0 rounded-lg border border-[#D6E6F2] bg-white px-2.5 py-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-[#0F2854]">Câu {index + 1}</span>
+                    <QuestionDifficultyBadge difficulty={slot.difficulty} compact />
+                    {slot.bloomLevel && <span className={cn(ds.infoChip, 'h-[17px] justify-center px-1.5 py-0 text-[11px] leading-none')}>{slot.bloomLevel}</span>}
+                  </div>
+                  {details.length > 0 && (
+                    <p className="mt-0.5 break-words leading-snug">{details.join(' · ')}</p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </details>
+      )}
       <div
         className={cn(
-          'mb-3 grid min-w-0 gap-2',
+          'mb-3 grid min-w-0 grid-cols-2 items-start gap-2',
           showQuestionTypeFilter
-            ? 'sm:grid-cols-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1.2fr)]'
-            : 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]',
+            ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,9rem)_minmax(0,8.5rem)]'
+            : 'sm:grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,8.5rem)]',
         )}
       >
         {showQuestionTypeFilter && (
@@ -395,8 +408,24 @@ export function PaperBankDialog({
             }}
             className="w-full"
             menuMinWidth={0}
+            wrapOptions
           />
         )}
+        <FilterDropMenu
+          label="Lọc CLO"
+          value={cloId}
+          options={[
+            { value: '', label: 'Tất cả CLO' },
+            ...clos.map((c) => ({ value: c.id, label: `${c.cloCode} — ${c.description}` })),
+          ]}
+          wrapOptions
+          onChange={(v) => {
+            setCloId(v)
+            setPage(1)
+          }}
+          className="w-full"
+          menuMinWidth={0}
+        />
         <FilterDropMenu
           label="Độ khó"
           value={difficulty}
@@ -411,8 +440,9 @@ export function PaperBankDialog({
             setDifficulty(v)
             setPage(1)
           }}
-          className="w-full"
+          className="w-full max-w-[9rem]"
           menuMinWidth={0}
+          wrapOptions
         />
         <FilterDropMenu
           label="Bloom"
@@ -430,23 +460,9 @@ export function PaperBankDialog({
             setBloom(v)
             setPage(1)
           }}
-          className="w-full"
+          className="w-full max-w-[8.5rem]"
           menuMinWidth={0}
-        />
-        <FilterDropMenu
-          label="Lọc CLO"
-          value={cloId}
-          options={[
-            { value: '', label: 'Tất cả CLO' },
-            ...clos.map((c) => ({ value: c.id, label: `${c.cloCode} — ${c.description}` })),
-          ]}
           wrapOptions
-          onChange={(v) => {
-            setCloId(v)
-            setPage(1)
-          }}
-          className="w-full"
-          menuMinWidth={0}
         />
       </div>
       {error && (
@@ -468,7 +484,7 @@ export function PaperBankDialog({
           description="Thử điều chỉnh bộ lọc hoặc tạo câu hỏi mới."
         />
       ) : (
-        <div className="space-y-2.5 pb-3">
+        <div className="space-y-2 pb-3">
           {visible.map((q) => {
             const why = reason(q)
             const checked = selected.some((s) => s.id === q.id)
@@ -476,7 +492,7 @@ export function PaperBankDialog({
               <label
                 key={q.id}
                 className={cn(
-                  'flex min-w-0 items-start gap-3 rounded-xl border px-4 py-3.5 transition-colors',
+                  'flex min-w-0 items-start gap-3 rounded-xl border px-3 py-2 transition-colors',
                   why
                     ? 'cursor-not-allowed border-[#DDE8F2] bg-[#F8FBFD] opacity-55'
                     : checked
@@ -521,7 +537,7 @@ export function PaperBankDialog({
                               {resolvedTypeName}
                             </span>
                           )}
-                          {resolvedArchetype !== 'ORAL_STANDARD' && (
+                          {!resolvedTypeName && resolvedArchetype !== 'ORAL_STANDARD' && (
                             <span className={ds.infoChip}>
                               {getArchetypeMeta(resolvedArchetype).shortLabel}
                             </span>
@@ -567,7 +583,7 @@ export function PaperBankDialog({
           })}
         </div>
       )}
-      {!loading && !error && matching.length > 0 && (
+      {!loading && !error && pageCount > 1 && (
         <ListPagination
           label="Phân trang ngân hàng"
           page={currentPage}

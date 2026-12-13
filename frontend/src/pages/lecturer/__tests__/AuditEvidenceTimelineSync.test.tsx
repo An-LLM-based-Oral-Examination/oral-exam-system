@@ -229,7 +229,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
     fireEvent.loadedMetadata(audio)
 
     // Direction 1: Click Rubric criterion jump button (00:14) -> seeks waveform & highlights transcript
-    fireEvent.click(screen.getByRole('button', { name: '00:14' }))
+    fireEvent.click(screen.getByRole('button', { name: /Nghe từ mốc gợi ý 00:14/ }))
     await waitFor(() => expect(audio.currentTime).toBe(14))
     expect(screen.getByTestId('transcript-highlight')).toHaveTextContent(
       'Polly Retry thử lại 3 lần.',
@@ -341,7 +341,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
       fireEvent.loadedMetadata(audio)
 
       // Uppercase vs lowercase criterionId still renders 00:06 jump button and scrolls Waveform into view
-      fireEvent.click(screen.getByRole('button', { name: '00:06' }))
+      fireEvent.click(screen.getByRole('button', { name: /Nghe từ mốc gợi ý 00:06/ }))
       await waitFor(() => expect(audio.currentTime).toBe(6))
       expect(scrollIntoViewSpy).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' }))
 

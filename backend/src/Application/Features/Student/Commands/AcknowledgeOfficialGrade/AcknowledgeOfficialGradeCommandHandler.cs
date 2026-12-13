@@ -47,11 +47,8 @@ public sealed class AcknowledgeOfficialGradeCommandHandler(IApplicationDbContext
         }
 
         var nowUtc = DateTime.UtcNow;
-        if (await context.AppealRequests.AnyAsync(a => a.TicketId == ticket.Id &&
-            (a.Status == AppealStatus.SubmittedToExamOffice ||
-             a.Status == AppealStatus.AssignedToLecturer ||
-             a.Status == AppealStatus.RegradedByLecturer), cancellationToken))
-            return Result<AcknowledgeOfficialGradeResponseDto>.Failure("CONFLICT: Đang có đơn phúc khảo xử lý nên không thể xác nhận đồng ý điểm.");
+        if (await context.AppealRequests.AnyAsync(a => a.TicketId == ticket.Id, cancellationToken))
+            return Result<AcknowledgeOfficialGradeResponseDto>.Failure("CONFLICT: Bài thi đã có đơn phúc khảo. Điểm chính thức được xử lý theo kết quả phúc khảo.");
         if (!string.Equals(ticket.StudentAcknowledgementStatus, "ACKNOWLEDGED", StringComparison.OrdinalIgnoreCase))
         {
             ticket.StudentAcknowledgementStatus = "ACKNOWLEDGED";

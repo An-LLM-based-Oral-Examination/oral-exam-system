@@ -1639,7 +1639,7 @@ export function InClassExamSessionPage() {
                         updateDevicePreferences({ autoReadQuestions: next })
                         return next
                       })}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl px-2 py-2 text-left"
+                      className="flex w-full items-center justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors enabled:hover:bg-[#E7F3FB]"
                     >
                       <span>
                         <span className="block text-sm font-semibold">Tự động đọc câu</span>
@@ -1826,7 +1826,7 @@ export function InClassExamSessionPage() {
                           data-space-ignore="true"
                           onClick={beginReRecord}
                           disabled={busy || isStartingRecording || isTranscribing}
-                          className="ml-auto inline-flex min-h-10 w-fit shrink-0 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
+                          className="ml-auto inline-flex min-h-10 w-fit shrink-0 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-sm font-bold text-[#1C4D8D] transition enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] disabled:opacity-50 motion-reduce:transform-none"
                         >
                           <Mic className="size-4" aria-hidden="true" />
                           Ghi âm lại
@@ -1934,7 +1934,7 @@ export function InClassExamSessionPage() {
                     setQuestionIndex((current) => Math.max(0, current - 1))
                   }}
                   disabled={questionIndex <= 0 || isInteractionLocked || secondsLeft <= 0}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                 >
                   <ArrowLeft className="size-4" />
                   Câu trước
@@ -1946,7 +1946,7 @@ export function InClassExamSessionPage() {
                       data-space-ignore="true"
                       onClick={skipFollowUpOrQuestion}
                       disabled={isInteractionLocked || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       Bỏ qua câu phụ
                       <ArrowRight className="size-4" />
@@ -1963,7 +1963,7 @@ export function InClassExamSessionPage() {
                         setQuestionIndex((current) => current + 1)
                       }}
                       disabled={isInteractionLocked || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] enabled:hover:-translate-y-0.5 enabled:hover:border-[#4988C4] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       Bỏ qua
                       <ArrowRight className="size-4" />
@@ -1975,7 +1975,7 @@ export function InClassExamSessionPage() {
                       data-space-ignore="true"
                       onClick={() => void goNext()}
                       disabled={isInteractionLocked || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       {busy
                         ? 'Đang lưu...'
@@ -1991,7 +1991,7 @@ export function InClassExamSessionPage() {
                       data-space-ignore="true"
                       onClick={() => void submitCurrent()}
                       disabled={isInteractionLocked || secondsLeft <= 0}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none"
                     >
                       Gửi & Câu phụ
                     </button>
@@ -2003,8 +2003,8 @@ export function InClassExamSessionPage() {
                     disabled={isInteractionLocked || secondsLeft <= 0}
                     className={
                       isSubmitPrimary
-                        ? 'inline-flex min-h-10 items-center justify-center rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none'
-                        : 'inline-flex min-h-10 items-center justify-center rounded-xl border border-[#4988C4] bg-white px-5 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#F4FBFD] disabled:opacity-40 motion-reduce:transform-none'
+                        ? 'inline-flex min-h-10 items-center justify-center rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none'
+                        : 'inline-flex min-h-10 items-center justify-center rounded-xl border border-[#4988C4] bg-white px-5 text-sm font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#F4FBFD] disabled:opacity-40 motion-reduce:transform-none'
                     }
                   >
                     Nộp bài

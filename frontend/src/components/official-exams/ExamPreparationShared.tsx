@@ -1,8 +1,8 @@
-import { RefreshCw } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { PAPER_LABELS, PREPARATION_LABELS } from '@/lib/examPreparation'
 import type { ExamBlueprint } from '@/types/examPreparation.types'
+export { RefreshButton as ExamRefreshButton } from '@/components/common/RefreshButton'
 export function ExamStatusBadge({
   status,
   preparation = false,
@@ -36,20 +36,6 @@ export function ExamLoadError({ message, onRetry }: { message: string; onRetry?:
         </button>
       )}
     </div>
-  )
-}
-export function ExamRefreshButton({ onClick, busy }: { onClick: () => void; busy?: boolean }) {
-  return (
-    <button
-      type="button"
-      aria-label="Làm mới"
-      title="Làm mới"
-      onClick={onClick}
-      disabled={busy}
-      className={cn(ds.outlineButton, 'size-10 shrink-0 rounded-full p-0 disabled:opacity-45')}
-    >
-      <RefreshCw className={cn('size-4', busy && 'animate-spin')} aria-hidden="true" />
-    </button>
   )
 }
 export function BlueprintFacts({ blueprint }: { blueprint: Omit<ExamBlueprint, 'id'> }) {

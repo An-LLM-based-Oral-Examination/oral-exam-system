@@ -74,7 +74,7 @@ export function AppLayout({
     <div className={cn('min-h-dvh text-[#0F2854]', canvasClassName ?? 'bg-[#EFF4F9]')}>
       <a
         href="#portal-main-content"
-        className="fixed top-3 left-3 z-[70] inline-flex min-h-11 -translate-y-20 items-center rounded-lg bg-[#1C4D8D] px-4 py-2 text-sm font-bold text-white shadow-lg transition-transform focus:translate-y-0 focus:outline-none motion-reduce:transition-none"
+        className="fixed top-3 left-3 z-[70] inline-flex min-h-11 -translate-y-20 items-center rounded-lg bg-[#1C4D8D] hover:bg-[#0F2854] px-4 py-2 text-sm font-bold text-white shadow-lg transition-transform focus:translate-y-0 focus:outline-none motion-reduce:transition-none"
       >
         Chuyển đến nội dung chính
       </a>

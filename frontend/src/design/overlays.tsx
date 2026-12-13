@@ -22,11 +22,13 @@ function useOverlayChrome({
   containerRef,
   busy = false,
   lockScroll = true,
+  trapFocus = true,
 }: {
   onClose: () => void
   containerRef: { readonly current: HTMLElement | null }
   busy?: boolean
   lockScroll?: LockScrollMode
+  trapFocus?: boolean
 }) {
   const onCloseRef = useRef(onClose)
   const busyRef = useRef(busy)
@@ -67,7 +69,7 @@ function useOverlayChrome({
         return
       }
 
-      if (event.key !== 'Tab' || !topmost) return
+      if (event.key !== 'Tab' || !topmost || !trapFocus) return
       trapOverlayTabKey(event, dialog)
     }
 
@@ -79,7 +81,7 @@ function useOverlayChrome({
         previousFocus.focus()
       }
     }
-  }, [lockScroll, containerRef, previousFocus])
+  }, [lockScroll, containerRef, previousFocus, trapFocus])
 }
 
 function OverlayCloseButton({
@@ -400,6 +402,7 @@ function BareDialogContent({
 }
 
 interface SideDrawerProps {
+  nonModal?: boolean
   open?: boolean
   onClose: () => void
   busy?: boolean
@@ -438,19 +441,20 @@ function SideDrawerContent({
   footer,
   /** Desktop giữ list nền cuộn được; mobile mới khóa body. */
   lockScroll = 'mobile',
+  nonModal = false,
   bodyClassName,
   label,
 }: Omit<SideDrawerProps, 'open'>) {
   const autoId = useId()
   const titleId = titleIdProp ?? autoId
   const drawerRef = useRef<HTMLElement>(null)
-  useOverlayChrome({ onClose, containerRef: drawerRef, busy, lockScroll })
+  useOverlayChrome({ onClose, containerRef: drawerRef, busy, lockScroll: nonModal ? false : lockScroll, trapFocus: !nonModal })
 
   const width = size === '2xl' ? 'max-w-2xl' : size === 'lg' ? 'max-w-lg' : 'max-w-xl'
 
   return (
     <>
-      <button
+      {!nonModal && <button
         type="button"
         disabled={busy}
         className={cn(overlay.scrimDrawer, overlay.z.drawer, busy && 'cursor-wait')}
@@ -458,14 +462,14 @@ function SideDrawerContent({
           if (!busy) onClose()
         }}
         aria-label="Đóng bảng chi tiết"
-      />
+      />}
       <aside
         ref={drawerRef}
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
         className={cn(overlay.drawer, overlay.z.modal, width, 'focus:outline-none')}
         role="dialog"
-        aria-modal="true"
+        aria-modal={nonModal ? undefined : true}
         aria-labelledby={header ? undefined : titleId}
         aria-label={header ? label : undefined}
       >

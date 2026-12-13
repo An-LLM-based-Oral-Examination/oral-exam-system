@@ -34,7 +34,7 @@ describe('OverlayBackdropDismiss', () => {
     cleanup()
   })
 
-  it('allows dismissing SideDrawer by clicking the scrim on desktop without lg:pointer-events-none', () => {
+  it('keeps desktop rows interactive while supporting mobile scrim dismissal', () => {
     const onClose = vi.fn()
     render(
       <SideDrawer open onClose={onClose} title="Chi tiết câu hỏi">
@@ -42,10 +42,10 @@ describe('OverlayBackdropDismiss', () => {
       </SideDrawer>,
     )
 
-    expect(overlay.scrimDrawer).not.toContain('lg:pointer-events-none')
+    expect(overlay.scrimDrawer).toContain('lg:pointer-events-none')
     const scrim = screen.getByRole('button', { name: 'Đóng bảng chi tiết' })
     const drawer = screen.getByRole('dialog', { name: 'Chi tiết câu hỏi' })
-    expect(scrim).not.toHaveClass('lg:pointer-events-none')
+    expect(scrim).toHaveClass('lg:pointer-events-none')
     expect(scrim).toHaveClass('z-[55]')
     expect(drawer).toHaveClass('z-[60]')
 

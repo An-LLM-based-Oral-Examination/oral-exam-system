@@ -154,7 +154,7 @@ export function ExamReuseField({
                   <button
                     type="button"
                     disabled={disabled || loading}
-                    className="mt-2 font-bold underline underline-offset-4"
+                    className="mt-2 font-bold underline underline-offset-4 transition-colors enabled:hover:text-[#643C06]"
                     onClick={() => onChange(notice.suggestedReusePercent!)}
                   >
                     Dùng tỷ lệ {notice.suggestedReusePercent}% để đáp ứng ngân hàng hiện tại
