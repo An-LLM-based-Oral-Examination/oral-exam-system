@@ -33,6 +33,7 @@ interface CourseAppealData {
   lecturers: LecturerAllocationSummary[]
   proposalsByAppeal: Map<string, AppealAssignmentProposalItem>
   loadErrors: string[]
+  proposalError: string
 }
 
 function getReadableSemester(semesterId: string, semesters: SemesterOption[]): string {
@@ -44,6 +45,8 @@ function appealStatusLabel(appeal: Appeal): { text: string; className: string } 
   if (status === 'SUBMITTED_TO_EXAM_OFFICE') return { text: 'Chờ phân công', className: eoUi.pillWarning }
   if (status === 'ASSIGNED_TO_LECTURER') return { text: 'Đã giao chấm lại', className: eoUi.pillBrand }
   if (status === 'REGRADED_BY_LECTURER') return { text: 'Chờ cập nhật điểm', className: eoUi.pillBrand }
+  if (status === 'APPROVED') return { text: 'Đã chốt điểm', className: eoUi.pillSuccess }
+  if (status === 'REJECTED') return { text: 'Đã từ chối', className: eoUi.pillDanger }
   if (status === 'CANCELLED') return { text: 'Đã hủy', className: eoUi.pillDanger }
   return { text: 'Đã hoàn tất', className: eoUi.pillSuccess }
 }
@@ -98,7 +101,7 @@ export function ExaminationOfficerCourseAppealsPage() {
   const semesterId = searchParams.get('semesterId')?.trim() ?? ''
   const highlightId = searchParams.get('highlight')?.trim() ?? ''
   const [data, setData] = useState<CourseAppealData>({
-    appeals: [], sessions: [], semesters: [], lecturers: [], proposalsByAppeal: new Map(), loadErrors: [],
+    appeals: [], sessions: [], semesters: [], lecturers: [], proposalsByAppeal: new Map(), loadErrors: [], proposalError: '',
   })
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -106,6 +109,8 @@ export function ExaminationOfficerCourseAppealsPage() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<AppealFilter>('ALL')
   const [draftAssignments, setDraftAssignments] = useState<Record<string, string>>({})
+  const [reassigningAppealId, setReassigningAppealId] = useState('')
+  const [reassignLecturerId, setReassignLecturerId] = useState('')
   const [busyAppealId, setBusyAppealId] = useState('')
   const [savingBatch, setSavingBatch] = useState(false)
   const loadVersion = useRef(0)
@@ -148,12 +153,16 @@ export function ExaminationOfficerCourseAppealsPage() {
     const appeals = appealsResult.value
     const sessions = sessionsResult.value
     const semesters = semestersResult.status === 'fulfilled' ? semestersResult.value : []
+    const sessionsById = new Map(sessions.map((session) => [session.id, session]))
     const courseSessions = sessions.filter((session) => session.courseId === courseId && session.semesterId)
     const allCourseSessionIds = new Set(courseSessions.map((session) => session.id))
-    const courseAppeals = appeals.filter((appeal) => allCourseSessionIds.has(appeal.sessionId))
-    const appealSessionIds = new Set(courseAppeals.map((appeal) => appeal.sessionId))
-    const appealCourseSessions = courseSessions.filter((session) => appealSessionIds.has(session.id))
-    const availableSemesterIds = [...new Set(appealCourseSessions.map((session) => session.semesterId as string))]
+    const courseAppeals = appeals.filter((appeal) => {
+      const resolvedCourseId = appeal.courseId?.trim() || sessionsById.get(appeal.sessionId)?.courseId?.trim() || ''
+      return resolvedCourseId === courseId || allCourseSessionIds.has(appeal.sessionId)
+    })
+    const availableSemesterIds = [...new Set(courseAppeals
+      .map((appeal) => appeal.semesterId?.trim() || sessionsById.get(appeal.sessionId)?.semesterId?.trim() || '')
+      .filter((id): id is string => Boolean(id)))]
 
     if (!semesterId && availableSemesterIds.length === 1) {
       setSearchParams((current) => {
@@ -161,13 +170,12 @@ export function ExaminationOfficerCourseAppealsPage() {
         next.set('semesterId', availableSemesterIds[0])
         return next
       }, { replace: true })
-      setLoading(false)
       setRefreshing(false)
       return null
     }
 
     if (!semesterId && availableSemesterIds.length > 1) {
-      setData({ appeals: courseAppeals, sessions: courseSessions, semesters, lecturers: [], proposalsByAppeal: new Map(), loadErrors: [] })
+      setData({ appeals: courseAppeals, sessions: courseSessions, semesters, lecturers: [], proposalsByAppeal: new Map(), loadErrors: [], proposalError: '' })
       hasLoaded.current = true
       setLoading(false)
       setRefreshing(false)
@@ -175,16 +183,19 @@ export function ExaminationOfficerCourseAppealsPage() {
     }
 
     if (!semesterId && availableSemesterIds.length === 0) {
-      setData({ appeals: [], sessions: courseSessions, semesters, lecturers: [], proposalsByAppeal: new Map(), loadErrors: [] })
+      setData({ appeals: [], sessions: courseSessions, semesters, lecturers: [], proposalsByAppeal: new Map(), loadErrors: [], proposalError: '' })
       hasLoaded.current = true
       setLoading(false)
       setRefreshing(false)
       return null
     }
 
-    const courseSemesterIds = [...new Set(courseSessions.map((session) => session.semesterId as string))]
+    const courseSemesterIds = [...new Set([
+      ...courseSessions.map((session) => session.semesterId as string),
+      ...availableSemesterIds,
+    ])]
     if (semesterId && !courseSemesterIds.includes(semesterId)) {
-      setData({ appeals: courseAppeals, sessions: courseSessions, semesters, lecturers: [], proposalsByAppeal: new Map(), loadErrors: [] })
+      setData({ appeals: courseAppeals, sessions: courseSessions, semesters, lecturers: [], proposalsByAppeal: new Map(), loadErrors: [], proposalError: '' })
       const message = 'Không tìm thấy kỳ thi của môn này. Hãy chọn lại học kỳ từ danh sách môn.'
       if (!suppressInlineError) setPageError(message)
       hasLoaded.current = true
@@ -195,32 +206,32 @@ export function ExaminationOfficerCourseAppealsPage() {
 
     const scopeSessions = courseSessions.filter((session) => session.semesterId === semesterId)
     const sessionIds = new Set(scopeSessions.map((session) => session.id))
-    const scopedAppeals = courseAppeals.filter((appeal) => sessionIds.has(appeal.sessionId))
-    const proposalResults = await Promise.allSettled(
-      scopeSessions.map(async (session) => ({ sessionId: session.id, proposal: await appealsService.getAllocationProposal(session.id) })),
-    )
+    const scopedAppeals = courseAppeals.filter((appeal) => {
+      const resolvedSemesterId = appeal.semesterId?.trim() || sessionsById.get(appeal.sessionId)?.semesterId?.trim() || ''
+      return resolvedSemesterId === semesterId || sessionIds.has(appeal.sessionId)
+    })
+    const [proposalResult] = await Promise.allSettled([
+      appealsService.getAllocationProposal({ courseId, semesterId }),
+    ])
     if (version !== loadVersion.current) return null
 
     const lecturersById = new Map<string, LecturerAllocationSummary>()
     const proposalsByAppeal = new Map<string, AppealAssignmentProposalItem>()
     const loadErrors: string[] = []
-    for (let index = 0; index < proposalResults.length; index += 1) {
-      const result = proposalResults[index]
-      if (result.status === 'rejected') {
-        loadErrors.push(scopeSessions[index].id)
-        continue
+    let proposalError = ''
+    if (proposalResult.status === 'rejected') {
+      loadErrors.push(...(scopeSessions.length > 0 ? scopeSessions.map((session) => session.id) : [`${courseId}:${semesterId}`]))
+      proposalError = userMessage(
+        proposalResult.reason,
+        'Không tải được danh sách giảng viên đủ điều kiện cho môn và học kỳ này. Vui lòng thử làm mới.',
+      )
+    } else {
+      for (const lecturer of proposalResult.value.lecturerSummaries) {
+        lecturersById.set(lecturer.lecturerId, lecturer)
       }
-      for (const lecturer of result.value.proposal.lecturerSummaries) {
-        const current = lecturersById.get(lecturer.lecturerId)
-        const lecturerLoad = lecturer.existingActiveCount
-          ?? (typeof lecturer.remainingQuota === 'number' ? MAX_ACTIVE_APPEALS_PER_LECTURER - lecturer.remainingQuota : -1)
-        const currentLoad = current?.existingActiveCount
-          ?? (typeof current?.remainingQuota === 'number' ? MAX_ACTIVE_APPEALS_PER_LECTURER - current.remainingQuota : -1)
-        if (!current || lecturerLoad > currentLoad) {
-          lecturersById.set(lecturer.lecturerId, lecturer)
-        }
+      for (const item of proposalResult.value.items) {
+        proposalsByAppeal.set(item.appealId, item)
       }
-      for (const item of result.value.proposal.items) proposalsByAppeal.set(item.appealId, item)
     }
 
     setData({
@@ -230,6 +241,7 @@ export function ExaminationOfficerCourseAppealsPage() {
       lecturers: [...lecturersById.values()].sort((left, right) => left.lecturerName.localeCompare(right.lecturerName)),
       proposalsByAppeal,
       loadErrors,
+      proposalError,
     })
     const pendingIds = new Set(scopedAppeals
       .filter((appeal) => normalizeAppealStatus(appeal.status) === 'SUBMITTED_TO_EXAM_OFFICE')
@@ -256,9 +268,11 @@ export function ExaminationOfficerCourseAppealsPage() {
       if (!isActive) return
       if (scopeChanged) {
         setDraftAssignments({})
+        setReassigningAppealId('')
+        setReassignLecturerId('')
         setSearch('')
         setFilter('ALL')
-        setData({ appeals: [], sessions: [], semesters: [], lecturers: [], proposalsByAppeal: new Map(), loadErrors: [] })
+        setData({ appeals: [], sessions: [], semesters: [], lecturers: [], proposalsByAppeal: new Map(), loadErrors: [], proposalError: '' })
         setLoading(true)
         setRefreshing(false)
       }
@@ -274,7 +288,7 @@ export function ExaminationOfficerCourseAppealsPage() {
     () => {
       const sessionsById = new Map(data.sessions.map((session) => [session.id, session]))
       return [...new Set(data.appeals
-        .map((appeal) => sessionsById.get(appeal.sessionId)?.semesterId)
+        .map((appeal) => appeal.semesterId?.trim() || sessionsById.get(appeal.sessionId)?.semesterId?.trim() || '')
         .filter((id): id is string => Boolean(id)))]
     },
     [data.appeals, data.sessions],
@@ -309,24 +323,36 @@ export function ExaminationOfficerCourseAppealsPage() {
     return numbers
   }, [data.appeals])
 
-  const submitAssignment = useCallback(async (appeal: Appeal, lecturerId: string) => {
+  const submitAssignment = useCallback(async (appeal: Appeal, lecturerId: string, isReassign = false) => {
     setBusyAppealId(appeal.id)
     try {
       await appealsService.assignLecturer(appeal.id, { lecturerId })
-      setDraftAssignments((current) => {
-        const next = { ...current }
-        delete next[appeal.id]
-        return next
-      })
+      if (isReassign) {
+        setReassigningAppealId('')
+        setReassignLecturerId('')
+      } else {
+        setDraftAssignments((current) => {
+          const next = { ...current }
+          delete next[appeal.id]
+          return next
+        })
+      }
       const refreshError = await load(true)
       if (refreshError) {
-        toast.warning(`Đã phân công nhưng chưa tải lại được dữ liệu: ${refreshError}`)
+        toast.warning(isReassign
+          ? `Đã đổi giảng viên nhưng chưa tải lại được dữ liệu: ${refreshError}`
+          : `Đã phân công nhưng chưa tải lại được dữ liệu: ${refreshError}`)
         return
       }
-      toast.success(`Đã phân công chấm lại cho ${appeal.studentName}.`)
+      toast.success(isReassign
+        ? `Đã đổi giảng viên chấm lại cho ${appeal.studentName}.`
+        : `Đã phân công chấm lại cho ${appeal.studentName}.`)
     } catch (error) {
       const refreshError = await load(true)
-      notifyActionFailure(userMessage(error, 'Không phân công được giảng viên.'), refreshError)
+      notifyActionFailure(
+        userMessage(error, isReassign ? 'Không đổi được giảng viên chấm lại.' : 'Không phân công được giảng viên.'),
+        refreshError,
+      )
     } finally {
       setBusyAppealId('')
     }
@@ -519,7 +545,7 @@ export function ExaminationOfficerCourseAppealsPage() {
         <>
           {data.loadErrors.length > 0 ? (
             <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-              Không tải được danh sách giảng viên cho {data.loadErrors.length} kỳ thi. Các đơn thuộc những kỳ này tạm thời không thể phân công; hãy thử làm mới.
+              {data.proposalError || `Không tải được danh sách giảng viên cho ${data.loadErrors.length} kỳ thi. Các đơn thuộc những kỳ này tạm thời không thể phân công; hãy thử làm mới.`}
             </div>
           ) : null}
 
@@ -559,7 +585,9 @@ export function ExaminationOfficerCourseAppealsPage() {
                 ['ALL', 'Tất cả', data.appeals.length],
                 ['UNASSIGNED', 'Chờ phân', waitingAssignmentCount],
                 ['ASSIGNED', 'Đã giao', assignedCount],
-                ['LEGACY', 'Chờ cập nhật', waitingUpdateCount],
+                ...(waitingUpdateCount > 0 || filter === 'LEGACY'
+                  ? ([['LEGACY', 'Chờ cập nhật', waitingUpdateCount]] as const)
+                  : []),
                 ['DONE', 'Hoàn tất', data.appeals.filter((appeal) => ['APPROVED', 'REJECTED', 'CANCELLED'].includes(normalizeAppealStatus(appeal.status))).length],
               ] as const).map(([value, label, count]) => (
                 <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]', filter === value ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]' : 'border-[#B8CCE1] bg-white text-[#48627F] hover:bg-[#F3F8FD]')}>
@@ -585,11 +613,13 @@ export function ExaminationOfficerCourseAppealsPage() {
               {visibleAppeals.map((appeal) => {
                 const status = normalizeAppealStatus(appeal.status)
                 const isPending = status === 'SUBMITTED_TO_EXAM_OFFICE'
+                const isAssigned = status === 'ASSIGNED_TO_LECTURER'
                 const isLegacy = status === 'REGRADED_BY_LECTURER'
+                const isReassigning = isAssigned && reassigningAppealId === appeal.id
                 const assignedLecturer = data.lecturers.find((lecturer) => lecturer.lecturerId === appeal.assignedTo)
                 const effectiveLecturerId = draftAssignments[appeal.id] ?? ''
                 const proposalsAvailable = data.proposalsByAppeal.has(appeal.id)
-                const assignmentUnavailable = data.loadErrors.includes(appeal.sessionId) || !proposalsAvailable
+                const assignmentUnavailable = data.loadErrors.length > 0 || !proposalsAvailable
                 const busy = busyAppealId === appeal.id
                 const appealNumber = appealNumbers.get(appeal.id)
                 return (
@@ -648,10 +678,84 @@ export function ExaminationOfficerCourseAppealsPage() {
                             Phân công
                           </button>
                         </>
+                      ) : isReassigning ? (
+                        <>
+                          <label className="min-w-0 flex-1">
+                            <span className="sr-only">Đổi giảng viên chấm lại cho {appeal.studentName}</span>
+                            <select
+                              className={eoUi.selectField}
+                              value={reassignLecturerId}
+                              disabled={isAnySingleActionBusy || savingBatch || refreshing}
+                              onChange={(event) => setReassignLecturerId(event.currentTarget.value)}
+                            >
+                              <option value="">Chọn giảng viên thay thế...</option>
+                              {data.lecturers.map((lecturer) => {
+                                const isCurrent = lecturer.lecturerId === appeal.assignedTo
+                                const isInitialGrader =
+                                  (Boolean(appeal.initialExaminerUserId) && lecturer.lecturerId === appeal.initialExaminerUserId)
+                                  || (Boolean(appeal.initialAuditorUserId) && lecturer.lecturerId === appeal.initialAuditorUserId)
+                                const currentStudentSet = loads.get(lecturer.lecturerId) ?? new Set<string>()
+                                const courseFull = !isCurrent && !currentStudentSet.has(appeal.studentId) && currentStudentSet.size >= MAX_STUDENTS_PER_COURSE
+                                const selectedDraftCount = draftCounts.get(lecturer.lecturerId) ?? 0
+                                const globalFull = !isCurrent && remainingGlobalQuota(lecturer) <= selectedDraftCount
+                                const disabled = isCurrent || isInitialGrader || courseFull || globalFull
+                                const reason = isCurrent
+                                  ? ' · Đang phụ trách'
+                                  : isInitialGrader
+                                    ? ' · Giám khảo đầu/hậu kiểm'
+                                    : courseFull
+                                      ? ' · Đủ 12/12 SV'
+                                      : globalFull
+                                        ? ' · Đủ tải hệ thống 24 đơn'
+                                        : ''
+                                return (
+                                  <option key={lecturer.lecturerId} value={lecturer.lecturerId} disabled={disabled}>
+                                    {lecturer.lecturerName} ({currentStudentSet.size}/12 SV){reason}
+                                  </option>
+                                )
+                              })}
+                            </select>
+                          </label>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              className={cn(eoUi.btnPrimary, 'h-9 text-xs')}
+                              disabled={!reassignLecturerId || isAnySingleActionBusy || savingBatch || refreshing}
+                              onClick={() => void submitAssignment(appeal, reassignLecturerId, true)}
+                            >
+                              {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}
+                              Lưu đổi GV
+                            </button>
+                            <button
+                              type="button"
+                              className={cn(eoUi.btnOutline, 'h-9 text-xs')}
+                              disabled={busy}
+                              onClick={() => {
+                                setReassigningAppealId('')
+                                setReassignLecturerId('')
+                              }}
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </>
                       ) : (
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="truncate text-sm font-semibold text-[#244B76]">{appeal.assignedToName || assignedLecturer?.lecturerName || 'Chưa rõ giảng viên'}</span>
                           <span className={appealStatusLabel(appeal).className}>{appealStatusLabel(appeal).text}</span>
+                          {isAssigned && data.lecturers.length > 1 && data.loadErrors.length === 0 ? (
+                            <button
+                              type="button"
+                              className={cn(eoUi.btnOutline, 'h-9 text-xs')}
+                              disabled={isAnySingleActionBusy || savingBatch || refreshing}
+                              onClick={() => {
+                                setReassigningAppealId(appeal.id)
+                                setReassignLecturerId('')
+                              }}
+                            >
+                              Đổi GV
+                            </button>
+                          ) : null}
                           {isLegacy ? (
                             <button
                               type="button"

@@ -145,4 +145,29 @@ describe('EO appeal helpers', () => {
     })
     expect(assignments['pending-3']).toBeUndefined()
   })
+
+  it('groups directly from enriched appeal course and semester fields without requiring session lookup', () => {
+    const enriched = [
+      makeAppeal('enriched-1', {
+        studentId: 'student-e1',
+        sessionId: 'session-unloaded',
+        status: 'SUBMITTED_TO_EXAM_OFFICE',
+        courseId: 'course-swt',
+        courseCode: 'SWT301',
+        courseName: 'Software Testing',
+        semesterId: 'sem-fa26',
+        semesterCode: 'FA26',
+      }),
+    ]
+    const result = groupAppealsByCourse(enriched, [], [])
+    expect(result.unmatchedAppeals).toHaveLength(0)
+    expect(result.groups).toHaveLength(1)
+    expect(result.groups[0]).toMatchObject({
+      courseId: 'course-swt',
+      courseCode: 'SWT301',
+      courseName: 'Software Testing',
+      semesterId: 'sem-fa26',
+      semesterCode: 'FA26',
+    })
+  })
 })

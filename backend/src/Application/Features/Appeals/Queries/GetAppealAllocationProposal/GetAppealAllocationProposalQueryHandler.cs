@@ -28,6 +28,11 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             return Result<AppealAllocationProposalDto>.Failure(AppealAuthorization.Forbidden);
         }
 
+        var hasSessionFilter = request.SessionId.HasValue && request.SessionId.Value != Guid.Empty;
+        var hasCourseFilter = request.CourseId.HasValue && request.CourseId.Value != Guid.Empty;
+        var hasSemesterFilter = request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty;
+        var isUnscopedCall = !hasSessionFilter && !hasCourseFilter && !hasSemesterFilter;
+
         var appealQuery = _context.AppealRequests.AsNoTracking()
             .Include(a => a.Session)
             .Include(a => a.Student)
@@ -41,73 +46,197 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 .ThenInclude(t => t.LecturerAudit)
             .Where(a => a.Status == AppealStatus.SubmittedToExamOffice);
 
-        if (request.SessionId.HasValue && request.SessionId.Value != Guid.Empty)
+        if (hasSessionFilter)
         {
-            appealQuery = appealQuery.Where(a => a.SessionId == request.SessionId.Value);
+            var sid = request.SessionId!.Value;
+            appealQuery = appealQuery.Where(a => a.SessionId == sid);
+        }
+
+        if (hasCourseFilter)
+        {
+            var cid = request.CourseId!.Value;
+            appealQuery = appealQuery.Where(a =>
+                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null && a.Ticket.Shift.Session.CourseId == cid)
+                || (a.Session != null && a.Session.CourseId == cid));
+        }
+
+        if (hasSemesterFilter)
+        {
+            var semId = request.SemesterId!.Value;
+            appealQuery = appealQuery.Where(a =>
+                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null && a.Ticket.Shift.Session.SemesterId == semId)
+                || (a.Session != null && a.Session.SemesterId == semId));
         }
 
         var pendingAppeals = await appealQuery
             .OrderBy(a => a.CreatedAt)
             .ToListAsync(cancellationToken);
 
-        var courseIds = pendingAppeals
-            .Select(a => a.Ticket?.Shift?.Session?.CourseId ?? a.Session?.CourseId)
-            .Where(id => id.HasValue && id.Value != Guid.Empty)
-            .Select(id => id!.Value)
-            .Distinct()
-            .ToList();
-
-        if (courseIds.Count == 0 && request.SessionId.HasValue && request.SessionId.Value != Guid.Empty)
+        var targetScopes = new HashSet<(Guid CourseId, Guid? SemesterId)>();
+        foreach (var appeal in pendingAppeals)
         {
-            var sessionCourseId = await _context.OfficialExamSessions
-                .AsNoTracking()
-                .Where(s => s.Id == request.SessionId.Value)
-                .Select(s => (Guid?)s.CourseId)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (sessionCourseId.HasValue && sessionCourseId.Value != Guid.Empty)
+            var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
+            if (session is not null && session.CourseId != Guid.Empty)
             {
-                courseIds.Add(sessionCourseId.Value);
+                Guid? appealSemId = session.SemesterId != Guid.Empty ? session.SemesterId : null;
+                targetScopes.Add((session.CourseId, appealSemId));
             }
         }
 
-        var eligibleLecturerIdsByCourse = new Dictionary<Guid, HashSet<Guid>>();
+        if (hasSessionFilter)
+        {
+            var sessionMeta = await _context.OfficialExamSessions
+                .AsNoTracking()
+                .Where(s => s.Id == request.SessionId!.Value)
+                .Select(s => new { s.CourseId, s.SemesterId })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (sessionMeta is not null && sessionMeta.CourseId != Guid.Empty)
+            {
+                Guid? sessionSemId = sessionMeta.SemesterId != Guid.Empty ? sessionMeta.SemesterId : null;
+                targetScopes.Add((sessionMeta.CourseId, sessionSemId));
+            }
+        }
+
+        if (hasCourseFilter && (hasSemesterFilter || targetScopes.Count == 0))
+        {
+            targetScopes.Add((request.CourseId!.Value, hasSemesterFilter ? request.SemesterId : null));
+        }
+
+        var scopeCourseIds = targetScopes.Select(s => s.CourseId).Distinct().ToList();
+        var eligibleLecturerIdsByScope = new Dictionary<(Guid CourseId, Guid? SemesterId), HashSet<Guid>>();
         var allEligibleLecturerIds = new HashSet<Guid>();
 
-        if (courseIds.Count > 0)
+        if (isUnscopedCall || (!hasSessionFilter && !hasCourseFilter && hasSemesterFilter) || scopeCourseIds.Count > 0)
         {
-            var courseLecturerPairs = await _context.CourseLecturers
+            var clQuery = _context.CourseLecturers
                 .AsNoTracking()
                 .Where(cl =>
-                    courseIds.Contains(cl.CourseId)
-                    && cl.IsActive
+                    cl.IsActive
                     && (cl.Course == null || cl.Course.IsActive)
-                    && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled))
-                .Select(cl => new { cl.CourseId, LecturerId = cl.LecturerUserId })
-                .ToListAsync(cancellationToken);
+                    && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled));
 
-            var classLecturerPairs = await _context.Classes
+            var classQuery = _context.Classes
                 .AsNoTracking()
                 .Where(c =>
-                    courseIds.Contains(c.CourseId)
-                    && c.LecturerId.HasValue
+                    c.LecturerId.HasValue
                     && c.LecturerId.Value != Guid.Empty
                     && c.IsActive
                     && (c.Course == null || c.Course.IsActive)
-                    && (c.CourseOffering == null || c.CourseOffering.IsEnabled))
-                .Select(c => new { c.CourseId, LecturerId = c.LecturerId!.Value })
+                    && (c.CourseOffering == null || c.CourseOffering.IsEnabled));
+
+            if (!isUnscopedCall && scopeCourseIds.Count > 0)
+            {
+                clQuery = clQuery.Where(cl => scopeCourseIds.Contains(cl.CourseId));
+                classQuery = classQuery.Where(c => scopeCourseIds.Contains(c.CourseId));
+            }
+
+            var courseLecturerRows = await clQuery
+                .Select(cl => new
+                {
+                    cl.CourseId,
+                    LecturerId = cl.LecturerUserId,
+                    cl.CourseOfferingId,
+                    OfferingSemesterId = cl.CourseOffering != null ? (Guid?)cl.CourseOffering.SemesterId : null,
+                    cl.SemesterId
+                })
                 .ToListAsync(cancellationToken);
 
-            foreach (var pair in courseLecturerPairs.Concat(classLecturerPairs))
-            {
-                if (!eligibleLecturerIdsByCourse.TryGetValue(pair.CourseId, out var set))
+            var classLecturerRows = await classQuery
+                .Select(c => new
                 {
-                    set = new HashSet<Guid>();
-                    eligibleLecturerIdsByCourse[pair.CourseId] = set;
+                    c.CourseId,
+                    LecturerId = c.LecturerId!.Value,
+                    c.SemesterId
+                })
+                .ToListAsync(cancellationToken);
+
+            static bool CourseLecturerMatchesSemester(
+                Guid? offeringId,
+                Guid? offeringSemesterId,
+                Guid? directSemesterId,
+                Guid? targetSemesterId)
+            {
+                if (!targetSemesterId.HasValue || targetSemesterId.Value == Guid.Empty)
+                {
+                    return true;
                 }
 
-                set.Add(pair.LecturerId);
-                allEligibleLecturerIds.Add(pair.LecturerId);
+                if (offeringSemesterId.HasValue)
+                {
+                    return offeringSemesterId.Value == targetSemesterId.Value;
+                }
+
+                if (directSemesterId.HasValue)
+                {
+                    return directSemesterId.Value == targetSemesterId.Value;
+                }
+
+                return !offeringId.HasValue;
+            }
+
+            static bool ClassMatchesSemester(Guid classSemesterId, Guid? targetSemesterId) =>
+                !targetSemesterId.HasValue
+                || targetSemesterId.Value == Guid.Empty
+                || classSemesterId == targetSemesterId.Value
+                || classSemesterId == Guid.Empty;
+
+            // Khi gọi không tham số (vd. course.service.ts lấy ứng viên xếp ca thi), luôn trả toàn bộ GV đang giảng dạy ở môn/lớp mở.
+            if (isUnscopedCall)
+            {
+                foreach (var row in courseLecturerRows)
+                {
+                    allEligibleLecturerIds.Add(row.LecturerId);
+                }
+
+                foreach (var row in classLecturerRows)
+                {
+                    allEligibleLecturerIds.Add(row.LecturerId);
+                }
+            }
+            else if (!hasSessionFilter && !hasCourseFilter && hasSemesterFilter)
+            {
+                var targetSem = request.SemesterId!.Value;
+                foreach (var row in courseLecturerRows)
+                {
+                    if (CourseLecturerMatchesSemester(row.CourseOfferingId, row.OfferingSemesterId, row.SemesterId, targetSem))
+                    {
+                        allEligibleLecturerIds.Add(row.LecturerId);
+                    }
+                }
+
+                foreach (var row in classLecturerRows)
+                {
+                    if (ClassMatchesSemester(row.SemesterId, targetSem))
+                    {
+                        allEligibleLecturerIds.Add(row.LecturerId);
+                    }
+                }
+            }
+
+            foreach (var scope in targetScopes)
+            {
+                var set = new HashSet<Guid>();
+                foreach (var row in courseLecturerRows)
+                {
+                    if (row.CourseId == scope.CourseId
+                        && CourseLecturerMatchesSemester(row.CourseOfferingId, row.OfferingSemesterId, row.SemesterId, scope.SemesterId))
+                    {
+                        set.Add(row.LecturerId);
+                        allEligibleLecturerIds.Add(row.LecturerId);
+                    }
+                }
+
+                foreach (var row in classLecturerRows)
+                {
+                    if (row.CourseId == scope.CourseId && ClassMatchesSemester(row.SemesterId, scope.SemesterId))
+                    {
+                        set.Add(row.LecturerId);
+                        allEligibleLecturerIds.Add(row.LecturerId);
+                    }
+                }
+
+                eligibleLecturerIdsByScope[scope] = set;
             }
         }
 
@@ -121,7 +250,7 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
         if (pendingAppeals.Count > 0 && lecturers.Count == 0)
         {
             return Result<AppealAllocationProposalDto>.Failure(
-                "Không tìm thấy giảng viên nào đang hoạt động được phân công môn học của đơn phúc khảo để phân công.");
+                "Không tìm thấy giảng viên nào đang hoạt động được phân công môn học của đơn phúc khảo trong học kỳ này.");
         }
 
         int totalAppeals = pendingAppeals.Count;
@@ -135,24 +264,96 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 .GroupBy(a => a.AssignedTo!.Value)
                 .Select(group => new { LecturerId = group.Key, Count = group.Count() })
                 .ToDictionaryAsync(item => item.LecturerId, item => item.Count, cancellationToken);
+
+        var existingCourseStudentRows = lecturerIds.Count == 0
+            ? []
+            : await _context.AppealRequests.AsNoTracking()
+                .Where(a => a.AssignedTo.HasValue
+                    && lecturerIds.Contains(a.AssignedTo.Value)
+                    && AppealWorkflowEffects.CourseSemesterStudentQuotaStatuses.Contains(a.Status))
+                .Select(a => new
+                {
+                    LecturerId = a.AssignedTo!.Value,
+                    a.StudentId,
+                    CourseId = a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
+                        ? a.Ticket.Shift.Session.CourseId
+                        : a.Session != null
+                            ? a.Session.CourseId
+                            : Guid.Empty,
+                    SemesterId = a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
+                        ? a.Ticket.Shift.Session.SemesterId
+                        : a.Session != null
+                            ? a.Session.SemesterId
+                            : Guid.Empty
+                })
+                .ToListAsync(cancellationToken);
+
+        var existingStudentsByScope = new Dictionary<(Guid LecturerId, Guid CourseId, Guid SemesterId), HashSet<Guid>>();
+        var workingStudentsByScope = new Dictionary<(Guid LecturerId, Guid CourseId, Guid SemesterId), HashSet<Guid>>();
+        foreach (var row in existingCourseStudentRows)
+        {
+            if (row.CourseId == Guid.Empty) continue;
+            var key = (row.LecturerId, row.CourseId, row.SemesterId);
+            if (!existingStudentsByScope.TryGetValue(key, out var existingSet))
+            {
+                existingSet = new HashSet<Guid>();
+                existingStudentsByScope[key] = existingSet;
+            }
+            existingSet.Add(row.StudentId);
+
+            if (!workingStudentsByScope.TryGetValue(key, out var workingSet))
+            {
+                workingSet = new HashSet<Guid>();
+                workingStudentsByScope[key] = workingSet;
+            }
+            workingSet.Add(row.StudentId);
+        }
+
+        int GetWorkingCourseStudentCount(Guid lecturerId, Guid courseId, Guid semesterId) =>
+            courseId != Guid.Empty && workingStudentsByScope.TryGetValue((lecturerId, courseId, semesterId), out var set)
+                ? set.Count
+                : 0;
+
+        bool CanTakeCourseStudent(Guid lecturerId, Guid courseId, Guid semesterId, Guid studentId)
+        {
+            if (courseId == Guid.Empty) return true;
+            if (!workingStudentsByScope.TryGetValue((lecturerId, courseId, semesterId), out var set))
+            {
+                return true;
+            }
+            return set.Contains(studentId)
+                || set.Count < AppealWorkflowEffects.MaxDistinctStudentsPerLecturerPerCourseSemester;
+        }
+
+        void RecordWorkingCourseStudent(Guid lecturerId, Guid courseId, Guid semesterId, Guid studentId)
+        {
+            if (courseId == Guid.Empty) return;
+            var key = (lecturerId, courseId, semesterId);
+            if (!workingStudentsByScope.TryGetValue(key, out var set))
+            {
+                set = new HashSet<Guid>();
+                workingStudentsByScope[key] = set;
+            }
+            set.Add(studentId);
+        }
+
         int globalRemainingQuota = lecturers.Sum(lecturer =>
             Math.Max(0, AppealWorkflowEffects.MaxActiveAppealsPerLecturer - activeLoads.GetValueOrDefault(lecturer.Id)));
 
-        // Định mức phân bổ cân bằng:
-        // Nếu tổng bài > N_GV * 24: chia đều số bài cho các GV
-        // Nếu tổng bài <= N_GV * 24: gán tối đa 24 bài/GV và chia đều cân bằng (targetCap)
         var lecturerAssignments = lecturers.ToDictionary(l => l.Id, _ => new List<Guid>());
 
-        // Thuật toán Greedy Min-Load kết hợp Ràng buộc Độc lập (Không gán bài cho GV trùng shift.ExaminerUserId / LecturerAudit và đúng môn học)
-        var appealCandidates = new List<(Domain.Entities.AppealRequest Appeal, List<Domain.Entities.User> Candidates)>();
+        // Thuật toán Greedy Min-Load kết hợp Ràng buộc Độc lập + Trần 12 SV/môn/kỳ + Trần 24 đơn toàn hệ thống
+        var appealCandidates = new List<(Domain.Entities.AppealRequest Appeal, Guid CourseId, Guid SemesterId, List<Domain.Entities.User> Candidates)>();
 
         foreach (var appeal in pendingAppeals)
         {
             var initialExaminerId = appeal.Ticket?.Shift?.ExaminerUserId;
             var initialAuditorId = appeal.Ticket?.LecturerAudit?.LecturerId;
-            var appealCourseId = appeal.Ticket?.Shift?.Session?.CourseId ?? appeal.Session?.CourseId;
-            var courseEligibleLecturers = appealCourseId.HasValue && appealCourseId.Value != Guid.Empty
-                ? eligibleLecturerIdsByCourse.GetValueOrDefault(appealCourseId.Value)
+            var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
+            var appealCourseId = session?.CourseId ?? Guid.Empty;
+            Guid? appealSemesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : null;
+            var courseEligibleLecturers = appealCourseId != Guid.Empty
+                ? eligibleLecturerIdsByScope.GetValueOrDefault((appealCourseId, appealSemesterId))
                 : null;
 
             var candidates = lecturers
@@ -162,7 +363,7 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                     (!initialAuditorId.HasValue || l.Id != initialAuditorId.Value))
                 .ToList();
 
-            appealCandidates.Add((appeal, candidates));
+            appealCandidates.Add((appeal, appealCourseId, appealSemesterId ?? Guid.Empty, candidates));
         }
 
         // Ưu tiên bài có ít ứng viên hợp lệ nhất trước
@@ -171,19 +372,27 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             .ThenBy(x => x.Appeal.CreatedAt)
             .ToList();
 
+        var (coursesById, semestersById) = await AppealWorkflowEffects.LoadCourseAndSemesterLookupsAsync(
+            _context,
+            pendingAppeals.Select(a => a.Ticket?.Shift?.Session ?? a.Session),
+            cancellationToken);
+
         var proposalItems = new List<AppealAssignmentProposalItemDto>();
         bool hasUnassignedDueToQuota = false;
 
-        foreach (var (appeal, candidates) in sortedAppeals)
+        foreach (var (appeal, appealCourseId, appealSemesterId, candidates) in sortedAppeals)
         {
             Domain.Entities.User? chosenLecturer = null;
 
             if (candidates.Count > 0)
             {
                 var underCapCandidates = candidates
-                    .Where(c => activeLoads.GetValueOrDefault(c.Id) + lecturerAssignments[c.Id].Count <
-                        AppealWorkflowEffects.MaxActiveAppealsPerLecturer)
-                    .OrderBy(c => activeLoads.GetValueOrDefault(c.Id) + lecturerAssignments[c.Id].Count)
+                    .Where(c =>
+                        activeLoads.GetValueOrDefault(c.Id) + lecturerAssignments[c.Id].Count <
+                            AppealWorkflowEffects.MaxActiveAppealsPerLecturer
+                        && CanTakeCourseStudent(c.Id, appealCourseId, appealSemesterId, appeal.StudentId))
+                    .OrderBy(c => GetWorkingCourseStudentCount(c.Id, appealCourseId, appealSemesterId))
+                    .ThenBy(c => activeLoads.GetValueOrDefault(c.Id) + lecturerAssignments[c.Id].Count)
                     .ThenBy(c => c.FullName)
                     .ToList();
 
@@ -200,9 +409,15 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             if (chosenLecturer != null)
             {
                 lecturerAssignments[chosenLecturer.Id].Add(appeal.Id);
+                RecordWorkingCourseStudent(chosenLecturer.Id, appealCourseId, appealSemesterId, appeal.StudentId);
             }
 
             var itemEligibleLecturerIds = candidates.Select(c => c.Id).ToList();
+            var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
+            var itemCourseId = session is not null && session.CourseId != Guid.Empty ? session.CourseId : (Guid?)null;
+            var itemSemesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null;
+            var itemCourse = itemCourseId.HasValue ? coursesById.GetValueOrDefault(itemCourseId.Value) : null;
+            var itemSemester = itemSemesterId.HasValue ? semestersById.GetValueOrDefault(itemSemesterId.Value) : null;
 
             proposalItems.Add(new AppealAssignmentProposalItemDto
             {
@@ -211,7 +426,12 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 StudentCode = appeal.Student?.StudentCode ?? string.Empty,
                 StudentName = appeal.Student?.FullName ?? string.Empty,
                 SessionId = appeal.SessionId,
-                SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
+                SessionTitle = session?.Title ?? string.Empty,
+                CourseId = itemCourseId,
+                CourseCode = itemCourse?.Code,
+                CourseName = itemCourse?.Name,
+                SemesterId = itemSemesterId,
+                SemesterCode = itemSemester?.Code,
                 InitialExaminerUserId = appeal.Ticket?.Shift?.ExaminerUserId,
                 InitialExaminerName = appeal.Ticket?.Shift?.ExaminerUser?.FullName,
                 ProposedLecturerId = chosenLecturer?.Id,
@@ -224,9 +444,47 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
 
         proposalItems = proposalItems.OrderBy(p => p.StudentCode).ThenBy(p => p.AppealId).ToList();
 
+        (Guid CourseId, Guid? SemesterId)? singleScope = targetScopes.Count == 1
+            ? targetScopes.First()
+            : hasCourseFilter
+                ? (request.CourseId!.Value, hasSemesterFilter ? request.SemesterId : null)
+                : null;
+
         var summaries = lecturers.Select(l =>
         {
             var existingActiveCount = activeLoads.GetValueOrDefault(l.Id);
+            int? courseStudentCount = null;
+            int? remainingCourseStudentQuota = null;
+
+            if (singleScope.HasValue)
+            {
+                var sc = singleScope.Value;
+                int existingCourseCount;
+                if (sc.SemesterId.HasValue)
+                {
+                    existingCourseCount = existingStudentsByScope.TryGetValue((l.Id, sc.CourseId, sc.SemesterId.Value), out var set)
+                        ? set.Count
+                        : 0;
+                }
+                else
+                {
+                    var mergedStudents = new HashSet<Guid>();
+                    foreach (var kv in existingStudentsByScope)
+                    {
+                        if (kv.Key.LecturerId == l.Id && kv.Key.CourseId == sc.CourseId)
+                        {
+                            mergedStudents.UnionWith(kv.Value);
+                        }
+                    }
+                    existingCourseCount = mergedStudents.Count;
+                }
+
+                courseStudentCount = existingCourseCount;
+                remainingCourseStudentQuota = Math.Max(
+                    0,
+                    AppealWorkflowEffects.MaxDistinctStudentsPerLecturerPerCourseSemester - existingCourseCount);
+            }
+
             return new LecturerAllocationSummaryDto
             {
                 LecturerId = l.Id,
@@ -234,7 +492,9 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                 Email = l.Email,
                 AssignedCount = lecturerAssignments[l.Id].Count,
                 ExistingActiveCount = existingActiveCount,
-                RemainingQuota = Math.Max(0, AppealWorkflowEffects.MaxActiveAppealsPerLecturer - existingActiveCount)
+                RemainingQuota = Math.Max(0, AppealWorkflowEffects.MaxActiveAppealsPerLecturer - existingActiveCount),
+                CourseStudentCount = courseStudentCount,
+                RemainingCourseStudentQuota = remainingCourseStudentQuota
             };
         }).ToList();
 

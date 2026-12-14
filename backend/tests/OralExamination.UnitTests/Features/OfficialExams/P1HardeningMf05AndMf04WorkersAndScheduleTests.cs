@@ -1913,7 +1913,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         };
 
         await appealsController.CreateAppeal(new CreateAppealRequestDto { TicketId = ticket.Id, Reason = "Lý do phúc khảo hợp lệ" }, expectedToken);
-        await appealsController.GetAppeals(null, null, null, null, expectedToken);
+        await appealsController.GetAppeals(null, null, null, null, cancellationToken: expectedToken);
         await appealsController.GetAppealById(appealDto.Id, expectedToken);
         await appealsController.ReviewAppeal(appealDto.Id, new ReviewAppealRequestDto { Decision = "APPROVED", ProposedScore = 8.5m, ReviewNotes = "Đồng ý" }, expectedToken);
 

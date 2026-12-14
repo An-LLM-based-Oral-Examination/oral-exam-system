@@ -748,7 +748,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(scoreInput).toHaveAttribute('max', '6')
     expect(scoreInput).toHaveValue(3.3)
     fireEvent.change(scoreInput, { target: { value: '6.01' } })
-    fireEvent.click(result.getByRole('button', { name: 'Gửi kết quả chấm lại' }))
+    fireEvent.click(result.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
     expect(result.getByText(/Điểm phải nằm trong khoảng/)).toBeInTheDocument()
     expect(result.getByText(/Biên bản cần ít nhất/)).toBeInTheDocument()
     fireEvent.change(scoreInput, { target: { value: '3.9' } })
@@ -759,7 +759,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(reopened.getByLabelText('Điểm sau phúc khảo')).toHaveValue(3.9)
     expect(reopened.getByLabelText('Biên bản chấm lại')).toHaveValue('Đang đối chiếu câu 2')
     expect(mocks.regrade).not.toHaveBeenCalled()
-    fireEvent.click(reopened.getByRole('button', { name: 'Gửi kết quả chấm lại' }))
+    fireEvent.click(reopened.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
     await waitFor(() => expect(mocks.regrade).toHaveBeenCalledWith('appeal-q2', {
       newScore: 6.5, reviewNotes: 'Đang đối chiếu câu 2',
     }))
@@ -837,6 +837,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     const confirmDialog = await screen.findByRole('alertdialog')
     expect(confirmDialog).toHaveTextContent(/Quyết định: Từ chối/)
     expect(confirmDialog).not.toHaveTextContent(/Điểm đề xuất:/)
+    expect(confirmDialog).not.toHaveTextContent(/BƯỚC 5/i)
   })
 
   it('Wave 2C: formats deterministic appeal GUID with last 8 chars + studentCode and prevents duplicate Phần 1: Phần 1: section badge', async () => {
@@ -1326,5 +1327,79 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
     await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2))
     expect(mocks.getEvidence).toHaveBeenCalledTimes(evidenceCallsBeforeRefresh)
+  })
+
+  it('R2.3 & R2.1: renders Đã chốt điểm on embedded APPROVED badge, dedupes identical reviewNotes/decisionNotes, and omits BƯỚC 5 in legacy EO ConfirmDialog', async () => {
+    const duplicateNoteText = 'Biên bản chấm lại và kết quả trùng nội dung.'
+    const approvedDuplicateAppeal: Appeal = {
+      ...regradedAppeal,
+      id: 'appeal-approved-dedupe',
+      status: 'APPROVED',
+      decision: 'APPROVED',
+      assignedTo: 'lecturer-2',
+      assignedToName: 'Giảng viên B',
+      reviewNotes: duplicateNoteText,
+      decisionNotes: `  ${duplicateNoteText}  `,
+      resolvedAt: '2026-11-16T10:00:00.000Z',
+    }
+
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([approvedDuplicateAppeal])
+
+    const embeddedRender = render(
+      <MemoryRouter initialEntries={['/lecturer/appeals/appeal-approved-dedupe']}>
+        <Routes>
+          <Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Tất cả/ }))
+    const rowButton = await screen.findByRole('button', { name: /SE170003/ })
+    expect(within(rowButton).getByText('Đã chốt điểm')).toBeInTheDocument()
+    expect(within(rowButton).queryByText('Đã chấp thuận')).not.toBeInTheDocument()
+
+    fireEvent.click(rowButton)
+    const drawer = await screen.findByRole('dialog', { name: 'SE170003 - Le Van C' })
+    expect(within(drawer).getByText('Biên bản chấm lại')).toBeInTheDocument()
+    expect(within(drawer).queryByText('Kết quả / nhận xét phúc khảo')).not.toBeInTheDocument()
+    expect(within(drawer).getAllByText(duplicateNoteText)).toHaveLength(1)
+    embeddedRender.unmount()
+
+    // Standalone view also dedupes identical decisionNotes === reviewNotes
+    const standaloneRender = render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Biên bản chấm lại của Giảng viên:')).toBeInTheDocument()
+    expect(screen.queryByText('Kết quả / nhận xét phúc khảo:')).not.toBeInTheDocument()
+    expect(screen.getAllByText(duplicateNoteText)).toHaveLength(1)
+    standaloneRender.unmount()
+
+    // Legacy EO ConfirmDialog must not show "BƯỚC 5"
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([regradedAppeal])
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170003')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
+      target: { value: 'Xác nhận cập nhật điểm cho đơn tồn cũ.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt quyết định cuối' }))
+    const confirmDialog = await screen.findByRole('alertdialog')
+    expect(confirmDialog).not.toHaveTextContent(/BƯỚC 5/i)
+    expect(confirmDialog).toHaveTextContent(/ĐƠN TỒN CŨ/i)
   })
 })

@@ -168,9 +168,25 @@ function setupCourseData(appeals: Appeal[], sessions: OfficialExamSession[] = [s
     { id: 'semester-fa', code: 'FA26', name: 'Fall 2026', startDate: '', endDate: '', isActive: true },
     { id: 'semester-sp', code: 'SP26', name: 'Spring 2026', startDate: '', endDate: '', isActive: false },
   ])
-  vi.mocked(appealsService.getAllocationProposal).mockImplementation(async (sessionId) =>
-    makeProposal(appeals.filter((appeal) => appeal.sessionId === sessionId).map((appeal) => makeProposalItem(appeal.id, sessionId))),
-  )
+  vi.mocked(appealsService.getAllocationProposal).mockImplementation(async (params) => {
+    if (typeof params === 'string') {
+      return makeProposal(appeals.filter((appeal) => appeal.sessionId === params).map((appeal) => makeProposalItem(appeal.id, params)))
+    }
+    const matchingSessionIds = new Set(
+      sessions
+        .filter((session) =>
+          (!params?.sessionId || session.id === params.sessionId)
+          && (!params?.courseId || session.courseId === params.courseId)
+          && (!params?.semesterId || session.semesterId === params.semesterId),
+        )
+        .map((session) => session.id),
+    )
+    const scoped = appeals.filter((appeal) =>
+      matchingSessionIds.has(appeal.sessionId)
+      || (Boolean(params?.courseId) && appeal.courseId === params?.courseId && (!params?.semesterId || appeal.semesterId === params.semesterId)),
+    )
+    return makeProposal(scoped.map((appeal) => makeProposalItem(appeal.id, appeal.sessionId)))
+  })
 }
 
 describe('ExaminationOfficerCourseAppealsPage', () => {
@@ -479,5 +495,72 @@ describe('ExaminationOfficerCourseAppealsPage', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(
       '/examination-officer/appeals/courses/course-1?semesterId=semester-fa&highlight=appeal-link',
     ))
+  })
+
+  it('supports reassigning an ASSIGNED_TO_LECTURER appeal while disabling current and initial graders and hiding legacy chip when no legacy appeals exist', async () => {
+    const assigned = makeAppeal('appeal-assigned', 'student-assigned', 'ASSIGNED_TO_LECTURER', {
+      assignedTo: 'lecturer-1',
+      assignedToName: 'Teacher One',
+      initialExaminerUserId: 'lecturer-initial',
+      courseId: 'course-1',
+      courseCode: 'SWD392',
+      courseName: 'Software Architecture',
+      semesterId: 'semester-fa',
+      semesterCode: 'FA26',
+    })
+    setupCourseData([assigned])
+    vi.mocked(appealsService.getAllocationProposal).mockResolvedValue(makeProposal([], [
+      { ...lecturerSummaries[0], existingActiveCount: 1, remainingQuota: 23 },
+      { ...lecturerSummaries[1], existingActiveCount: 2, remainingQuota: 22 },
+      { lecturerId: 'lecturer-initial', lecturerName: 'Initial Examiner', email: 'init@example.edu', assignedCount: 0, existingActiveCount: 0, remainingQuota: 24 },
+    ]))
+
+    renderCoursePage()
+
+    const row = await screen.findByRole('row', { name: /Student student-assigned/ })
+    expect(screen.queryByRole('button', { name: /Chờ cập nhật/ })).not.toBeInTheDocument()
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Đổi GV' }))
+    const select = within(row).getByLabelText('Đổi giảng viên chấm lại cho Student student-assigned')
+    expect(within(select).getByRole('option', { name: /Teacher One.*Đang phụ trách/ })).toBeDisabled()
+    expect(within(select).getByRole('option', { name: /Initial Examiner.*Giám khảo đầu\/hậu kiểm/ })).toBeDisabled()
+    expect(within(select).getByRole('option', { name: /Teacher Two/ })).toBeEnabled()
+
+    fireEvent.change(select, { target: { value: 'lecturer-2' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'Lưu đổi GV' }))
+
+    await waitFor(() =>
+      expect(appealsService.assignLecturer).toHaveBeenCalledWith('appeal-assigned', { lecturerId: 'lecturer-2' }),
+    )
+    expect(toast.success).toHaveBeenCalledWith('Đã đổi giảng viên chấm lại cho Student student-assigned.')
+  })
+
+  it('R2.3: distinguishes APPROVED (Đã chốt điểm) and REJECTED (Đã từ chối) badges with distinct styles', async () => {
+    const approvedAppeal = makeAppeal('appeal-approved-badge', 'student-approved', 'APPROVED', {
+      assignedTo: 'lecturer-1',
+      assignedToName: 'Teacher One',
+      proposedScore: 8.5,
+    })
+    const rejectedAppeal = makeAppeal('appeal-rejected-badge', 'student-rejected', 'REJECTED', {
+      assignedTo: 'lecturer-2',
+      assignedToName: 'Teacher Two',
+      proposedScore: 6.0,
+    })
+    setupCourseData([approvedAppeal, rejectedAppeal])
+
+    renderCoursePage()
+
+    const approvedRow = await screen.findByRole('row', { name: /Student student-approved/ })
+    const rejectedRow = await screen.findByRole('row', { name: /Student student-rejected/ })
+
+    const approvedBadge = within(approvedRow).getByText('Đã chốt điểm')
+    const rejectedBadge = within(rejectedRow).getByText('Đã từ chối')
+
+    expect(approvedBadge).toBeInTheDocument()
+    expect(rejectedBadge).toBeInTheDocument()
+    expect(within(rejectedRow).queryByText('Đã hoàn tất')).not.toBeInTheDocument()
+    expect(approvedBadge.className).not.toBe(rejectedBadge.className)
+    expect(approvedBadge.className).toContain('bg-[#D5F5E7]')
+    expect(rejectedBadge.className).toContain('bg-[#FCDDE3]')
   })
 })

@@ -15,11 +15,18 @@ public sealed class AppealResponseDto
     public string StudentName { get; set; } = string.Empty;
     public Guid SessionId { get; set; }
     public string SessionTitle { get; set; } = string.Empty;
+    public Guid? CourseId { get; set; }
+    public string? CourseCode { get; set; }
+    public string? CourseName { get; set; }
+    public Guid? SemesterId { get; set; }
+    public string? SemesterCode { get; set; }
     public Guid? SubmissionId { get; set; }
     public string Reason { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public Guid? AssignedTo { get; set; }
     public string? AssignedToName { get; set; }
+    public Guid? InitialExaminerUserId { get; set; }
+    public Guid? InitialAuditorUserId { get; set; }
     public Guid? ReviewedBy { get; set; }
     public string? ReviewedByName { get; set; }
     public string? Decision { get; set; }
@@ -158,6 +165,8 @@ public sealed class LecturerAllocationSummaryDto
     public int AssignedCount { get; set; }
     public int ExistingActiveCount { get; set; }
     public int RemainingQuota { get; set; } = AppealWorkflowEffects.MaxActiveAppealsPerLecturer;
+    public int? CourseStudentCount { get; set; }
+    public int? RemainingCourseStudentQuota { get; set; }
 }
 
 public sealed class AppealAssignmentProposalItemDto
@@ -168,6 +177,11 @@ public sealed class AppealAssignmentProposalItemDto
     public string StudentName { get; set; } = string.Empty;
     public Guid SessionId { get; set; }
     public string SessionTitle { get; set; } = string.Empty;
+    public Guid? CourseId { get; set; }
+    public string? CourseCode { get; set; }
+    public string? CourseName { get; set; }
+    public Guid? SemesterId { get; set; }
+    public string? SemesterCode { get; set; }
     public Guid? InitialExaminerUserId { get; set; }
     public string? InitialExaminerName { get; set; }
     public Guid? ProposedLecturerId { get; set; }

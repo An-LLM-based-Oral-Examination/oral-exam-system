@@ -499,11 +499,12 @@ public sealed class TicketCheckInPhotoTests
         var otherProctor = MakeUser(UserRole.Proctor, "other-proctor");
         var unassignedLecturer = MakeUser(UserRole.Lecturer, "unassigned-lec");
         var appealLecturer = MakeUser(UserRole.Lecturer, "appeal-lec");
+        var approvedAppealLecturer = MakeUser(UserRole.Lecturer, "approved-appeal-lec");
         var cancelledAppealLecturer = MakeUser(UserRole.Lecturer, "cancelled-appeal-lec");
         var deptHead = MakeUser(UserRole.DepartmentHead, "dept-head");
         var admin = MakeUser(UserRole.Admin, "admin");
 
-        context.Users.AddRange(otherStudent, otherProctor, unassignedLecturer, appealLecturer, cancelledAppealLecturer, deptHead, admin);
+        context.Users.AddRange(otherStudent, otherProctor, unassignedLecturer, appealLecturer, approvedAppealLecturer, cancelledAppealLecturer, deptHead, admin);
         context.AppealRequests.AddRange(
             new AppealRequest
             {
@@ -514,6 +515,16 @@ public sealed class TicketCheckInPhotoTests
                 Reason = "Đề nghị phúc khảo điểm nói",
                 Status = AppealStatus.AssignedToLecturer,
                 AssignedTo = appealLecturer.Id
+            },
+            new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticket.Id,
+                StudentId = ownerStudent.Id,
+                SessionId = shift.SessionId,
+                Reason = "Đơn đã chấm lại và chốt điểm trực tiếp",
+                Status = AppealStatus.Approved,
+                AssignedTo = approvedAppealLecturer.Id
             },
             new AppealRequest
             {
@@ -554,7 +565,7 @@ public sealed class TicketCheckInPhotoTests
         await context.SaveChangesAsync();
 
         // Allowed roles -> 200 OK
-        foreach (var allowedActorId in new[] { ownerStudent.Id, assignedProctor.Id, officer.Id, assignedExaminer.Id, appealLecturer.Id })
+        foreach (var allowedActorId in new[] { ownerStudent.Id, assignedProctor.Id, officer.Id, assignedExaminer.Id, appealLecturer.Id, approvedAppealLecturer.Id })
         {
             var res = await handler.Handle(new GetTicketCheckInPhotoUrlQuery(allowedActorId, ticket.Id), CancellationToken.None);
             res.IsSuccess.Should().BeTrue($"Actor {allowedActorId} must be authorized");

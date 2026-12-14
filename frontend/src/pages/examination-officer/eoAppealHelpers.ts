@@ -41,9 +41,9 @@ export function groupAppealsByCourse(
 
   for (const appeal of appeals) {
     const session = sessionsById.get(appeal.sessionId)
-    const courseId = session?.courseId?.trim() ?? ''
-    const semesterId = session?.semesterId?.trim() ?? ''
-    if (!session || !courseId || !semesterId) {
+    const courseId = appeal.courseId?.trim() || session?.courseId?.trim() || ''
+    const semesterId = appeal.semesterId?.trim() || session?.semesterId?.trim() || ''
+    if (!courseId || !semesterId) {
       unmatchedAppeals.push(appeal)
       continue
     }
@@ -55,10 +55,10 @@ export function groupAppealsByCourse(
       group = {
         key,
         courseId,
-        courseCode: session.courseCode?.trim() || courseId,
-        courseName: session.courseName?.trim() || 'Môn học',
+        courseCode: appeal.courseCode?.trim() || session?.courseCode?.trim() || courseId,
+        courseName: appeal.courseName?.trim() || session?.courseName?.trim() || 'Môn học',
         semesterId,
-        semesterCode: semester?.code?.trim() || `Kỳ ${semesterId.slice(0, 8)}`,
+        semesterCode: appeal.semesterCode?.trim() || semester?.code?.trim() || `Kỳ ${semesterId.slice(0, 8)}`,
         appeals: [],
         sessionIds: [],
       }

@@ -17,18 +17,23 @@ export function ExaminationOfficerAppealRedirectPage() {
     const resolve = async () => {
       setError('')
       try {
-        const [appeal, sessions] = await Promise.all([
-          appealsService.getById(appealId),
-          officialExamService.getSessions(),
-        ])
+        const appeal = await appealsService.getById(appealId)
         if (!active) return
-        const session = sessions.find((candidate) => candidate.id === appeal.sessionId)
-        if (!session?.courseId || !session.semesterId) {
+        let resolvedCourseId = appeal.courseId?.trim() || ''
+        let resolvedSemesterId = appeal.semesterId?.trim() || ''
+        if (!resolvedCourseId || !resolvedSemesterId) {
+          const sessions = await officialExamService.getSessions()
+          if (!active) return
+          const session = sessions.find((candidate) => candidate.id === appeal.sessionId)
+          resolvedCourseId = resolvedCourseId || session?.courseId?.trim() || ''
+          resolvedSemesterId = resolvedSemesterId || session?.semesterId?.trim() || ''
+        }
+        if (!resolvedCourseId || !resolvedSemesterId) {
           setError('Không xác định được môn hoặc học kỳ của đơn này. Đơn được giữ ở danh sách chung để tránh mở nhầm môn.')
           return
         }
         navigate(
-          `/examination-officer/appeals/courses/${encodeURIComponent(session.courseId)}?semesterId=${encodeURIComponent(session.semesterId)}&highlight=${encodeURIComponent(appeal.id)}`,
+          `/examination-officer/appeals/courses/${encodeURIComponent(resolvedCourseId)}?semesterId=${encodeURIComponent(resolvedSemesterId)}&highlight=${encodeURIComponent(appeal.id)}`,
           { replace: true },
         )
       } catch (requestError) {

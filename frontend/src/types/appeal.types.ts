@@ -15,11 +15,18 @@ export interface Appeal {
   studentName: string
   sessionId: string
   sessionTitle: string
+  courseId?: string | null
+  courseCode?: string | null
+  courseName?: string | null
+  semesterId?: string | null
+  semesterCode?: string | null
   submissionId: string | null
   reason: string
   status: AppealStatus
   assignedTo?: string | null
   assignedToName: string
+  initialExaminerUserId?: string | null
+  initialAuditorUserId?: string | null
   reviewedBy: string | null
   reviewedByName: string | null
   decision: string | null
@@ -42,8 +49,16 @@ export interface CreateAppealRequest {
 export interface GetAppealsParams {
   status?: string
   sessionId?: string
+  courseId?: string
+  semesterId?: string
   studentId?: string
   assignedTo?: string
+}
+
+export interface GetAllocationProposalParams {
+  sessionId?: string
+  courseId?: string
+  semesterId?: string
 }
 
 export interface ReviewAppealRequest {
@@ -69,6 +84,8 @@ export interface LecturerAllocationSummary {
   assignedCount: number
   existingActiveCount?: number
   remainingQuota?: number
+  courseStudentCount?: number
+  remainingCourseStudentQuota?: number
 }
 
 export interface AppealAssignmentProposalItem {
@@ -78,6 +95,11 @@ export interface AppealAssignmentProposalItem {
   studentName: string
   sessionId: string
   sessionTitle: string
+  courseId?: string | null
+  courseCode?: string | null
+  courseName?: string | null
+  semesterId?: string | null
+  semesterCode?: string | null
   initialExaminerUserId: string | null
   initialExaminerName: string | null
   proposedLecturerId: string | null
