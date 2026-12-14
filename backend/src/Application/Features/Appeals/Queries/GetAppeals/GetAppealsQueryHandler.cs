@@ -31,9 +31,12 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
 
         var query = _context.AppealRequests
             .AsNoTracking()
+            .Include(a => a.Session)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+            .Include(a => a.Ticket)
+                .ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
             .Include(a => a.AssignedToUser)
             .Include(a => a.ReviewedByUser)
@@ -53,7 +56,9 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             UserRole.Student => query.Where(appeal => appeal.StudentId == actor.Id),
             UserRole.Lecturer => query.Where(appeal => appeal.AssignedTo == actor.Id),
             UserRole.DepartmentHead => query.Where(appeal =>
-                ownedCourseIds.Contains(appeal.Ticket.Shift.Session.CourseId)),
+                (appeal.Ticket != null && appeal.Ticket.Shift != null && appeal.Ticket.Shift.Session != null
+                    && ownedCourseIds.Contains(appeal.Ticket.Shift.Session.CourseId))
+                || (appeal.Session != null && ownedCourseIds.Contains(appeal.Session.CourseId))),
             UserRole.ExaminationOfficer => query,
             _ => query.Where(_ => false)
         };
@@ -66,6 +71,22 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
         if (request.SessionId.HasValue)
         {
             query = query.Where(a => a.SessionId == request.SessionId.Value);
+        }
+
+        if (request.CourseId.HasValue && request.CourseId.Value != Guid.Empty)
+        {
+            var cid = request.CourseId.Value;
+            query = query.Where(a =>
+                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null && a.Ticket.Shift.Session.CourseId == cid)
+                || (a.Session != null && a.Session.CourseId == cid));
+        }
+
+        if (request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty)
+        {
+            var semId = request.SemesterId.Value;
+            query = query.Where(a =>
+                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null && a.Ticket.Shift.Session.SemesterId == semId)
+                || (a.Session != null && a.Session.SemesterId == semId));
         }
 
         if (request.StudentId.HasValue)
@@ -82,31 +103,17 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             .OrderByDescending(a => a.CreatedAt)
             .ToListAsync(cancellationToken);
 
-        var dtos = appeals.Select(a => new AppealResponseDto
-        {
-            Id = a.Id,
-            TicketId = a.TicketId,
-            StudentId = a.StudentId,
-            StudentCode = a.Student?.StudentCode ?? string.Empty,
-            StudentName = a.Student?.FullName ?? string.Empty,
-            SessionId = a.SessionId,
-            SessionTitle = a.Ticket?.Shift?.Session?.Title ?? string.Empty,
-            SubmissionId = a.SubmissionId,
-            Reason = a.Reason,
-            Status = a.Status,
-            AssignedTo = a.AssignedTo,
-            AssignedToName = a.AssignedToUser?.FullName,
-            ReviewedBy = a.ReviewedBy,
-            ReviewedByName = a.ReviewedByUser?.FullName,
-            Decision = a.Decision,
-            OriginalScore = a.OriginalScore,
-            ProposedScore = a.ProposedScore,
-            ReviewNotes = a.ReviewNotes,
-            DecisionNotes = a.DecisionNotes,
-            CreatedAt = a.CreatedAt,
-            UpdatedAt = a.UpdatedAt,
-            ResolvedAt = a.ResolvedAt
-        }).ToList();
+        var (coursesById, semestersById) = await AppealWorkflowEffects.LoadCourseAndSemesterLookupsAsync(
+            _context,
+            appeals.Select(a => a.Ticket?.Shift?.Session ?? a.Session),
+            cancellationToken);
+
+        var includeInitialExaminerIds = actor.Role == UserRole.ExaminationOfficer;
+        var dtos = appeals.Select(a => AppealWorkflowEffects.ToAppealResponseDto(
+            a,
+            coursesById: coursesById,
+            semestersById: semestersById,
+            includeInitialExaminerIds: includeInitialExaminerIds)).ToList();
 
         return Result<List<AppealResponseDto>>.Success(dtos);
     }

@@ -166,6 +166,10 @@ export function ExaminationOfficerAppealCoursesPage() {
     (total, group) => total + getAppealCounts(group.appeals).waitingAssignment,
     0,
   )
+  const totalWaitingUpdate = grouped.groups.reduce(
+    (total, group) => total + getAppealCounts(group.appeals).waitingUpdate,
+    0,
+  )
 
   return (
     <div className={eoUi.page}>
@@ -222,7 +226,9 @@ export function ExaminationOfficerAppealCoursesPage() {
           {([
             ['ALL', 'Tất cả'],
             ['ASSIGNMENT', 'Chờ phân'],
-            ['LEGACY', 'Chờ cập nhật'],
+            ...(totalWaitingUpdate > 0 || statusFilter === 'LEGACY'
+              ? ([['LEGACY', 'Chờ cập nhật']] as const)
+              : []),
             ['DONE', 'Đã xong'],
           ] as const).map(([value, label]) => (
             <button

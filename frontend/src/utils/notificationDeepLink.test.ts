@@ -220,6 +220,28 @@ describe('resolveNotificationRoute (multi-role)', () => {
         'Instructor',
       ),
     ).toBe(`/lecturer/appeals/${appealId}`)
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'APPEAL_REASSIGNED_OUT',
+          relatedEntityName: 'appeal_requests',
+          relatedEntityId: appealId,
+        }),
+        'Instructor',
+      ),
+    ).toBe('/lecturer/appeals')
+
+    expect(
+      resolveNotificationRoute(
+        notification({
+          type: 'APPEAL_REASSIGNED_OUT',
+          relatedEntityName: 'appeal_requests',
+          relatedEntityId: appealId,
+        }),
+        'Lecturer',
+      ),
+    ).toBe('/lecturer/appeals')
   })
 
   it('routes ExaminationOfficer handover & appeal notifications cleanly and ignores unsafe metadata', () => {

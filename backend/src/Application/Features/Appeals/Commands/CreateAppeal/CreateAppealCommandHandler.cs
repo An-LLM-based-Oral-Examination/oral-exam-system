@@ -239,24 +239,20 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
         AppealWorkflowEffects.AddTransitionAudit(_context, request.StudentId, appeal, null, appeal.Status);
         await _context.SaveChangesAsync(cancellationToken);
 
-        var dto = new AppealResponseDto
+        Semester? semester = null;
+        if (ticket.Shift?.Session is not null && ticket.Shift.Session.SemesterId != Guid.Empty)
         {
-            Id = appeal.Id,
-            TicketId = appeal.TicketId,
-            StudentId = appeal.StudentId,
-            StudentCode = ticket.Student?.StudentCode ?? string.Empty,
-            StudentName = ticket.Student?.FullName ?? string.Empty,
-            SessionId = appeal.SessionId,
-            SessionTitle = ticket.Shift?.Session?.Title ?? string.Empty,
-            SubmissionId = appeal.SubmissionId,
-            Reason = appeal.Reason,
-            Status = appeal.Status,
-            AssignedTo = null,
-            AssignedToName = null,
-            OriginalScore = appeal.OriginalScore,
-            CreatedAt = appeal.CreatedAt,
-            UpdatedAt = appeal.UpdatedAt
-        };
+            semester = await _context.Semesters.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == ticket.Shift.Session.SemesterId, cancellationToken);
+        }
+
+        var dto = AppealWorkflowEffects.ToAppealResponseDto(
+            appeal,
+            sessionOverride: ticket.Shift?.Session,
+            courseOverride: course,
+            semesterOverride: semester);
+        dto.StudentCode = ticket.Student?.StudentCode ?? string.Empty;
+        dto.StudentName = ticket.Student?.FullName ?? string.Empty;
 
         return Result<AppealResponseDto>.Success(dto);
     }

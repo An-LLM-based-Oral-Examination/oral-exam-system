@@ -187,13 +187,24 @@ public static class OfficialExamAuthorization
         return course is not null && AcademicCourseOwnership.IsOwnedBy(course, actorUserId);
     }
 
+    public static Task<bool> CanLecturerAccessCourseAsync(
+        IApplicationDbContext context, Guid courseId, Guid lecturerUserId, CancellationToken cancellationToken) =>
+        CanLecturerAccessCourseAsync(context, courseId, lecturerUserId, semesterId: null, cancellationToken);
+
     public static async Task<bool> CanLecturerAccessCourseAsync(
-        IApplicationDbContext context, Guid courseId, Guid lecturerUserId, CancellationToken cancellationToken)
+        IApplicationDbContext context,
+        Guid courseId,
+        Guid lecturerUserId,
+        Guid? semesterId,
+        CancellationToken cancellationToken)
     {
         if (courseId == Guid.Empty || lecturerUserId == Guid.Empty)
         {
             return false;
         }
+
+        var hasSemesterScope = semesterId.HasValue && semesterId.Value != Guid.Empty;
+        var scopedSemesterId = semesterId.GetValueOrDefault();
 
         var hasCourseAssignment = await context.CourseLecturers
             .AsNoTracking()
@@ -203,7 +214,11 @@ public static class OfficialExamAuthorization
                 && cl.IsActive
                 && cl.Course != null
                 && cl.Course.IsActive
-                && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled),
+                && (cl.CourseOffering == null || cl.CourseOffering.IsEnabled)
+                && (!hasSemesterScope
+                    || (cl.CourseOffering != null && cl.CourseOffering.SemesterId == scopedSemesterId)
+                    || (cl.CourseOffering == null && cl.SemesterId.HasValue && cl.SemesterId.Value == scopedSemesterId)
+                    || (cl.CourseOffering == null && cl.CourseOfferingId == null && !cl.SemesterId.HasValue)),
                 cancellationToken);
         if (hasCourseAssignment)
         {
@@ -218,7 +233,8 @@ public static class OfficialExamAuthorization
                 && c.IsActive
                 && c.Course != null
                 && c.Course.IsActive
-                && (c.CourseOffering == null || c.CourseOffering.IsEnabled),
+                && (c.CourseOffering == null || c.CourseOffering.IsEnabled)
+                && (!hasSemesterScope || c.SemesterId == scopedSemesterId || c.SemesterId == Guid.Empty),
                 cancellationToken);
     }
 

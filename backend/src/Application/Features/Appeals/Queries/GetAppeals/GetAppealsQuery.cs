@@ -15,5 +15,7 @@ public sealed record GetAppealsQuery(
     Guid? StudentId = null,
     Guid? AssignedTo = null,
     Guid? RequesterId = null,
-    string? RequesterRole = null
+    string? RequesterRole = null,
+    Guid? CourseId = null,
+    Guid? SemesterId = null
 ) : IRequest<Result<List<AppealResponseDto>>>;

@@ -179,6 +179,7 @@ function formatAppealStatusLabel(status?: string | null) {
   }
   if (normalized === 'APPROVED') return 'Đã chấp thuận'
   if (normalized === 'REJECTED') return 'Không chấp thuận'
+  if (normalized === 'CANCELLED') return 'Đã hủy'
   return status || 'Đang xử lý'
 }
 
@@ -237,6 +238,7 @@ function AppealTextPreview({ label, notes, className }: { label: string; notes: 
 }
 
 function AppealDetails({ item }: { item: Appeal }) {
+  const feedbackNotes = item.decisionNotes?.trim() || item.reviewNotes?.trim()
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -257,9 +259,9 @@ function AppealDetails({ item }: { item: Appeal }) {
           {formatAppealScore(item) ?? 'Đã chấp thuận phúc khảo'}
         </p>
       )}
-      {item.decisionNotes ? (
+      {feedbackNotes ? (
         <p className="break-words border-t border-[#E2EAF2] pt-2 leading-relaxed text-[#1E3A5F]">
-          <strong>Quyết định của Khảo thí:</strong> {item.decisionNotes}
+          <strong>Kết quả / nhận xét phúc khảo:</strong> {feedbackNotes}
         </p>
       ) : null}
     </>
@@ -324,6 +326,10 @@ export function OfficialExamScorecardView({
   const ticketAppeals = useMemo(
     () => (appeals ? appeals : appeal ? [appeal] : []),
     [appeal, appeals],
+  )
+  const nonCancelledTicketAppeals = useMemo(
+    () => ticketAppeals.filter((item) => item.status.trim().toUpperCase() !== 'CANCELLED'),
+    [ticketAppeals],
   )
   const hasOpenAppeal = ticketAppeals.some((item) => isPendingAppealStatus(item.status))
   const canAppeal =
@@ -459,7 +465,7 @@ export function OfficialExamScorecardView({
 
   const isAcknowledged = grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
   const showCreateAppealForm = !isAcknowledged &&
-    (ticketAppeals.length === 0 || (canAppeal && ticketAppeals.every((a) => a.status !== 'APPROVED')))
+    (nonCancelledTicketAppeals.length === 0 || (canAppeal && nonCancelledTicketAppeals.every((a) => a.status.trim().toUpperCase() !== 'APPROVED')))
 
   return (
     <div className="space-y-3">
@@ -506,7 +512,7 @@ export function OfficialExamScorecardView({
             {grade.totalScore === null ? '—' : grade.totalScore.toFixed(2)}
             {grade.totalScore !== null && <span className="ml-1 text-sm font-semibold">/10</span>}
           </p>
-          {onAcknowledge && ticketAppeals.length === 0 && <OfficialGradeConfirmButton grade={grade} busy={busy} onClick={onAcknowledge} />}
+          {onAcknowledge && nonCancelledTicketAppeals.length === 0 && <OfficialGradeConfirmButton grade={grade} busy={busy} onClick={onAcknowledge} />}
         </div>
       </section>
 
@@ -728,11 +734,11 @@ export function OfficialExamScorecardView({
         )}
       </div>
 
-      {!isAcknowledged && ticketAppeals.length === 0 && (footerActions
+      {!isAcknowledged && nonCancelledTicketAppeals.length === 0 && (footerActions
         ? createPortal(appealButton, footerActions)
         : footerActions === undefined && <div className="flex justify-end">{appealButton}</div>)}
       </div>
-      {appealOpen && ticketAppeals.length === 0 && (
+      {appealOpen && nonCancelledTicketAppeals.length === 0 && (
       <FormDialog
         title={showCreateAppealForm ? 'Gửi đơn phúc khảo' : 'Phúc khảo'}
         icon={MessageSquareText}
@@ -756,7 +762,7 @@ export function OfficialExamScorecardView({
       <div
         ref={focusedAppealId ? undefined : focusAppealSection}
       >
-        {ticketAppeals.length === 0 && (
+        {nonCancelledTicketAppeals.length === 0 && (
           <>
             <div className={cn(
               'flex items-start gap-2 rounded-xl border px-3 py-2 text-sm leading-relaxed',
@@ -923,7 +929,15 @@ function OfficialExamLists({
   const latestByTicket = new Map<string, Appeal>()
   for (const appeal of appeals) {
     const latest = latestByTicket.get(appeal.ticketId)
-    if (!latest || Date.parse(appeal.createdAt) > Date.parse(latest.createdAt)) {
+    if (!latest) {
+      latestByTicket.set(appeal.ticketId, appeal)
+      continue
+    }
+    const appealIsCancelled = appeal.status.trim().toUpperCase() === 'CANCELLED'
+    const latestIsCancelled = latest.status.trim().toUpperCase() === 'CANCELLED'
+    if (latestIsCancelled && !appealIsCancelled) {
+      latestByTicket.set(appeal.ticketId, appeal)
+    } else if (latestIsCancelled === appealIsCancelled && Date.parse(appeal.createdAt) > Date.parse(latest.createdAt)) {
       latestByTicket.set(appeal.ticketId, appeal)
     }
   }
@@ -1429,6 +1443,7 @@ export function StudentOfficialExamsPage() {
                 {visibleAppeals.map((appeal) => {
                   const ticket = officialItems.find((item) => item.ticketId === appeal.ticketId)
                   const scoreSummary = formatAppealScore(appeal)
+                  const feedbackNotes = appeal.decisionNotes?.trim() || appeal.reviewNotes?.trim()
                   return (
                     <li key={appeal.id} className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 py-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,0.6fr)_minmax(0,1.2fr)]">
                       <div className="col-span-2 min-w-0 space-y-1 md:col-span-1">
@@ -1443,10 +1458,10 @@ export function StudentOfficialExamsPage() {
                           {scoreSummary?.replace(/^Điều chỉnh điểm: /, '') ?? '—'}
                         </p>
                       </div>
-                      {appeal.decisionNotes?.trim() && (
+                      {feedbackNotes && (
                         <AppealTextPreview
-                          label="Phản hồi của Khảo thí"
-                          notes={appeal.decisionNotes.trim()}
+                          label="Kết quả / nhận xét phúc khảo"
+                          notes={feedbackNotes}
                           className="col-span-full md:col-span-1"
                         />
                       )}
@@ -1465,7 +1480,7 @@ export function StudentOfficialExamsPage() {
           footer={!modalLoading && !modalLoadFailed && officialGrades[activeModal.id] ? (
               <DialogFooter className="flex-row flex-wrap items-center justify-end">
                 <div ref={setResultFooterActions} />
-                {!appeals.some((item) => item.ticketId === activeModal.id) && <OfficialGradeConfirmButton
+                {!appeals.some((item) => item.ticketId === activeModal.id && item.status.trim().toUpperCase() !== 'CANCELLED') && <OfficialGradeConfirmButton
                   grade={officialGrades[activeModal.id]}
                   busy={actionBusy}
                   onClick={() => void acknowledgeOfficialGrade(activeModal.id)}

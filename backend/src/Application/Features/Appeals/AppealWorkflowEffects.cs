@@ -3,15 +3,26 @@ using System.Collections.Generic;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.Appeals.DTOs;
 using OralExamination.Application.Features.Notifications;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Appeals;
 
 internal static class AppealWorkflowEffects
 {
     internal const int MaxActiveAppealsPerLecturer = 24;
+    internal const int MaxDistinctStudentsPerLecturerPerCourseSemester = 12;
     internal const string AppealRelatedEntityName = "appeal_requests";
+
+    internal static readonly string[] CourseSemesterStudentQuotaStatuses =
+    [
+        AppealStatus.AssignedToLecturer,
+        AppealStatus.RegradedByLecturer,
+        AppealStatus.Approved,
+        AppealStatus.Rejected
+    ];
 
     internal static void AddTransitionAudit(IApplicationDbContext context, Guid actorId, AppealRequest appeal,
         string? fromStatus, string toStatus, string? reason = null)
@@ -32,6 +43,113 @@ internal static class AppealWorkflowEffects
                 reason
             })
         });
+    }
+
+    internal static void AddReassignmentAudit(IApplicationDbContext context, Guid actorId, AppealRequest appeal,
+        Guid? previousAssignedTo, Guid newAssignedTo)
+    {
+        context.AuditLogs.Add(new AuditLog
+        {
+            UserId = actorId,
+            Action = "APPEAL_REASSIGNED",
+            EntityName = nameof(AppealRequest),
+            EntityId = appeal.Id,
+            OldValues = JsonSerializer.Serialize(new { status = appeal.Status, assignedTo = previousAssignedTo }),
+            NewValues = JsonSerializer.Serialize(new { status = appeal.Status, assignedTo = newAssignedTo })
+        });
+    }
+
+    internal static async Task<(Dictionary<Guid, Course> Courses, Dictionary<Guid, Semester> Semesters)>
+        LoadCourseAndSemesterLookupsAsync(
+            IApplicationDbContext context,
+            IEnumerable<OfficialExamSession?> sessions,
+            CancellationToken cancellationToken)
+    {
+        var courseIds = new HashSet<Guid>();
+        var semesterIds = new HashSet<Guid>();
+
+        foreach (var session in sessions)
+        {
+            if (session is null) continue;
+            if (session.CourseId != Guid.Empty) courseIds.Add(session.CourseId);
+            if (session.SemesterId != Guid.Empty) semesterIds.Add(session.SemesterId);
+        }
+
+        var courses = courseIds.Count == 0
+            ? new Dictionary<Guid, Course>()
+            : await context.Courses.AsNoTracking()
+                .Where(c => courseIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, cancellationToken);
+
+        var semesters = semesterIds.Count == 0
+            ? new Dictionary<Guid, Semester>()
+            : await context.Semesters.AsNoTracking()
+                .Where(s => semesterIds.Contains(s.Id))
+                .ToDictionaryAsync(s => s.Id, cancellationToken);
+
+        return (courses, semesters);
+    }
+
+    internal static AppealResponseDto ToAppealResponseDto(
+        AppealRequest appeal,
+        string? assignedToName = null,
+        string? reviewedByName = null,
+        OfficialExamSession? sessionOverride = null,
+        Course? courseOverride = null,
+        Semester? semesterOverride = null,
+        IReadOnlyDictionary<Guid, Course>? coursesById = null,
+        IReadOnlyDictionary<Guid, Semester>? semestersById = null,
+        bool includeInitialExaminerIds = false)
+    {
+        var session = sessionOverride ?? appeal.Ticket?.Shift?.Session ?? appeal.Session;
+        var resolvedCourseId = courseOverride?.Id
+            ?? (session is not null && session.CourseId != Guid.Empty ? session.CourseId : (Guid?)null);
+        var resolvedSemesterId = semesterOverride?.Id
+            ?? (session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null);
+
+        var course = courseOverride
+            ?? session?.Course
+            ?? (resolvedCourseId.HasValue && coursesById is not null
+                ? coursesById.GetValueOrDefault(resolvedCourseId.Value)
+                : null);
+        var semester = semesterOverride
+            ?? session?.Semester
+            ?? (resolvedSemesterId.HasValue && semestersById is not null
+                ? semestersById.GetValueOrDefault(resolvedSemesterId.Value)
+                : null);
+
+        return new AppealResponseDto
+        {
+            Id = appeal.Id,
+            TicketId = appeal.TicketId,
+            StudentId = appeal.StudentId,
+            StudentCode = appeal.Student?.StudentCode ?? string.Empty,
+            StudentName = appeal.Student?.FullName ?? string.Empty,
+            SessionId = appeal.SessionId,
+            SessionTitle = session?.Title ?? string.Empty,
+            CourseId = resolvedCourseId,
+            CourseCode = course?.Code,
+            CourseName = course?.Name,
+            SemesterId = resolvedSemesterId,
+            SemesterCode = semester?.Code,
+            SubmissionId = appeal.SubmissionId,
+            Reason = appeal.Reason,
+            Status = appeal.Status,
+            AssignedTo = appeal.AssignedTo,
+            AssignedToName = assignedToName ?? appeal.AssignedToUser?.FullName,
+            InitialExaminerUserId = includeInitialExaminerIds ? appeal.Ticket?.Shift?.ExaminerUserId : null,
+            InitialAuditorUserId = includeInitialExaminerIds ? appeal.Ticket?.LecturerAudit?.LecturerId : null,
+            ReviewedBy = appeal.ReviewedBy,
+            ReviewedByName = reviewedByName ?? appeal.ReviewedByUser?.FullName,
+            Decision = appeal.Decision,
+            OriginalScore = appeal.OriginalScore,
+            ProposedScore = appeal.ProposedScore,
+            ReviewNotes = appeal.ReviewNotes,
+            DecisionNotes = appeal.DecisionNotes,
+            CreatedAt = appeal.CreatedAt,
+            UpdatedAt = appeal.UpdatedAt,
+            ResolvedAt = appeal.ResolvedAt
+        };
     }
 
     internal static Notification CreateNotification(

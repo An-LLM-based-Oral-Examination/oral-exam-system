@@ -575,7 +575,7 @@ export function ExaminationOfficerDashboardPage() {
               </div>
               {appealsAwaitingOfficer.length === 0 ? (
                 <p className="rounded-xl border-[1.5px] border-dashed border-[#6D9BCE] bg-[#EDF5FD] px-3.5 py-3 text-xs font-medium text-[#3A5A80]">
-                  Không có đơn phúc khảo nào đang chờ phân công hoặc cập nhật điểm.
+                  Không có đơn phúc khảo nào đang chờ phân công.
                 </p>
               ) : (
                 <>
@@ -802,7 +802,7 @@ export function ExaminationOfficerDashboardPage() {
                 </Link>
               ) : null}
             </div>
-            <p className={eoUi.cardHint}>Đơn phúc khảo đang chờ phân công hoặc cập nhật điểm.</p>
+            <p className={eoUi.cardHint}>Đơn phúc khảo đang chờ phân công hoặc giảng viên chấm lại.</p>
           </div>
           <div className="flex-1 space-y-2.5 bg-[#DFECF9]/75 p-4 sm:p-5">
             {isLoading && pendingAppeals.length === 0 ? (

@@ -143,7 +143,7 @@ describe('Task 09 appeal action boundaries', () => {
     mocks.role = 'Instructor'
     mocks.appeals.mockResolvedValue([{ ...appeal, status: 'ASSIGNED_TO_LECTURER', assignedTo: 'actor' }])
     render(<AppealManagementPage />)
-    expect(await screen.findByRole('button', { name: 'Gửi biên bản & điểm chấm lại' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Gửi biên bản & chốt điểm' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Phân công GV chấm lại' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Phê duyệt quyết định cuối' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Đề xuất phân bổ tự động' })).toBeNull()
@@ -153,7 +153,7 @@ describe('Task 09 appeal action boundaries', () => {
     mocks.appeals.mockResolvedValue([{ ...appeal, status: 'ASSIGNED_TO_LECTURER', assignedTo: 'actor' }])
     render(<AppealManagementPage />)
     expect(screen.getByRole('alert')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Gửi biên bản & điểm chấm lại' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Gửi biên bản & chốt điểm' })).toBeNull()
     expect(mocks.appeals).not.toHaveBeenCalled()
   })
 })
