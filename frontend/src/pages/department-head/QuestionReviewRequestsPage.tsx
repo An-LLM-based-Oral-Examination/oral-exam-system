@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { DialogScope } from '@/design/DialogContext'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
@@ -370,16 +371,11 @@ export default function QuestionReviewRequestsPage() {
                   </div>
                 </>
               )}
-              <button
-                type="button"
-                className={cn(ds.outlineButton, 'size-10 shrink-0 justify-center p-0')}
-                aria-label="Làm mới"
-                title="Làm mới"
-                disabled={loading || saving}
+              <RefreshButton
                 onClick={() => setRevision((value) => value + 1)}
-              >
-                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
-              </button>
+                busy={loading}
+                disabled={loading || saving}
+              />
             </div>
           </div>
         </div>

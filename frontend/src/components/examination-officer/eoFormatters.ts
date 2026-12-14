@@ -210,6 +210,7 @@ export const OFFICIAL_ANTI_CHEAT_EVENT_LABELS: Readonly<Record<string, string>> 
   MULTI_MONITOR: 'Phát hiện nhiều màn hình',
   VM_DETECTED: 'Phát hiện máy ảo',
   REMOTE_CONTROL: 'Phát hiện điều khiển từ xa',
+  REMOTE_TOOL_BACKGROUND: 'Công cụ điều khiển từ xa chạy nền',
   REMOTE_DESKTOP: 'Phát hiện điều khiển từ xa',
   DISALLOWED_PROCESS: 'Phát hiện ứng dụng bị cấm',
   AUDIO_TAMPER: 'Nghi vấn can thiệp âm thanh',
@@ -294,6 +295,10 @@ export function formatShiftAuditActionLabel(action?: string | null): string {
       return 'Khóa điểm vé thi'
     case 'PROCTOR_ATTENDANCE_UPDATED':
       return 'Cập nhật điểm danh phòng thi'
+    case 'OFFICIAL_EXAM_SHIFT_AUTO_CLOSED':
+      return 'Hệ thống tự động kết thúc ca hết giờ'
+    case 'SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET':
+      return 'Hạ vé chưa vào Kiosk về Chưa vào thi'
     default:
       return action?.trim() || 'Cập nhật ca thi'
   }
@@ -582,4 +587,14 @@ export function resolveDefaultExamDate(
       baseIso <= endIso && (!startIso || baseIso >= startIso) ? baseIso : endIso
   }
   return candidate
+}
+
+export const MAX_MANUAL_CANDIDATES = 200
+
+export function parseManualStudentCodes(raw: string): string[] {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((item) => item.trim().toUpperCase())
+    .filter((item) => item.length > 0)
+  return Array.from(new Set(tokens))
 }

@@ -149,6 +149,21 @@ public sealed class LogAntiCheatEventCommandHandler(
                     }
                 }
 
+                // The shift policy is authoritative, including events queued by older clients.
+                if (normalizedEventType is AntiCheatEventType.WindowBlur or AntiCheatEventType.FullscreenExit
+                    && shift?.EnableFocusMonitoring == false)
+                {
+                    return (Result<ExamAntiCheatLogDto>.Success(new ExamAntiCheatLogDto
+                    {
+                        TicketId = ticket.Id, ShiftId = ticket.ShiftId, StudentId = ticket.StudentId,
+                        EventType = normalizedEventType, Severity = normalizedSeverity,
+                        ClientEventId = normalizedClientEventId ?? string.Empty,
+                        IgnoredByPolicy = true, IsLocked = ticket.IsLocked || ticket.Status == ExamTicketStatus.Locked,
+                        RemainingStrikes = OfficialExamRules.WindowBlurLockThreshold,
+                        OccurredAt = DateTime.UtcNow
+                    }), false);
+                }
+
                 // Idempotency cho offline queue drain từ Kiosk
                 if (normalizedClientEventId is not null)
                 {
@@ -196,11 +211,15 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                 var violationCount = previousCount + 1;
 
-                var effectiveSeverity = isCameraUnavailableAtCheckIn
+                // A running background service is advisory evidence, not proof of a remote session.
+                // Keep it warning-only even if the client submits critical or observations repeat.
+                var isRemoteToolBackground = normalizedEventType == AntiCheatEventType.RemoteToolBackground;
+                var effectiveSeverity = isCameraUnavailableAtCheckIn || isRemoteToolBackground
                     ? AntiCheatSeverity.Low
                     : normalizedSeverity;
 
                 if (!isCameraUnavailableAtCheckIn
+                    && !isRemoteToolBackground
                     && ((isWindowBlur
                             && violationCount >= OfficialExamRules.WindowBlurLockThreshold)
                         || (!isWindowBlur && violationCount >= 3)
@@ -237,6 +256,7 @@ public sealed class LogAntiCheatEventCommandHandler(
                 // Điều Cấm Kỵ 14: Proctor chỉ ghi biên bản vi phạm, TUYỆT ĐỐI không được kích hoạt khóa/đình chỉ vé thi.
                 var shouldAutoLock = actor.Role == UserRole.Student
                     && !isCameraUnavailableAtCheckIn
+                    && !isRemoteToolBackground
                     && ((isWindowBlur && violationCount >= OfficialExamRules.WindowBlurLockThreshold)
                         || IsCriticalByodEvent(normalizedEventType));
                 if (shouldAutoLock

@@ -343,6 +343,27 @@ export const ExaminationOfficerDlqPage = lazy(
     })),
   ),
 )
+export const ExaminationOfficerAppealCoursesPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/examination-officer/ExaminationOfficerAppealCoursesPage').then((module) => ({
+      default: module.ExaminationOfficerAppealCoursesPage,
+    })),
+  ),
+)
+export const ExaminationOfficerCourseAppealsPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/examination-officer/ExaminationOfficerCourseAppealsPage').then((module) => ({
+      default: module.ExaminationOfficerCourseAppealsPage,
+    })),
+  ),
+)
+export const ExaminationOfficerAppealRedirectPage = lazy(
+  withChunkRetry(() =>
+    import('@/pages/examination-officer/ExaminationOfficerAppealRedirectPage').then((module) => ({
+      default: module.ExaminationOfficerAppealRedirectPage,
+    })),
+  ),
+)
 export const GradeVerificationPage = lazy(
   withChunkRetry(() =>
     import('@/pages/public/GradeVerificationPage').then((module) => ({
@@ -402,3 +423,6 @@ export const AiCalibrationDashboardPage = lazy(
     })),
   ),
 )
+
+export const LecturerExamReviewPage = lazy(() => import('@/pages/lecturer/LecturerExamReviewPage')
+  .then((module) => ({ default: module.LecturerExamReviewPage })))

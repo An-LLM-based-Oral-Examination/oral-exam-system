@@ -20,6 +20,9 @@ export interface PracticeHistoryItem {
   totalQuestions: number
   answeredQuestions: number
   averageScore: number | null
+  liveDurationSeconds?: number | null
+  liveTerminationReason?: string | null
+  hasLiveSummary?: boolean
 }
 
 export interface MockExamQuota {
@@ -37,7 +40,12 @@ export interface OfficialExamTicketOverview {
   shiftName: string
   roomLab: string
   startTime: string
+  endTime?: string
   seatNumber: number
+  shiftStatus?: string
+  submittedAt?: string | null
+  isGradesPublished?: boolean
+  hasNoAnswers?: boolean
   status: string
 }
 
@@ -106,6 +114,9 @@ function mapHistory(record: JsonRecord): PracticeHistoryItem | null {
     totalQuestions: readNumber(record, 'totalQuestions', 'TotalQuestions') ?? 0,
     answeredQuestions: readNumber(record, 'answeredQuestions', 'AnsweredQuestions') ?? 0,
     averageScore: readNumber(record, 'averageScore', 'AverageScore'),
+    liveDurationSeconds: readNumber(record, 'liveDurationSeconds', 'LiveDurationSeconds'),
+    liveTerminationReason: readString(record, 'liveTerminationReason', 'LiveTerminationReason') || null,
+    hasLiveSummary: readBoolean(record, 'hasLiveSummary', 'HasLiveSummary'),
   }
 }
 
@@ -173,8 +184,19 @@ export const studentOverviewService = {
         shiftName: readString(item, 'shiftName', 'ShiftName'),
         roomLab: readString(item, 'roomLab', 'RoomLab'),
         startTime: readString(item, 'startTime', 'StartTime', 'examDate', 'ExamDate'),
+        endTime: readString(item, 'endTime', 'EndTime') || undefined,
         seatNumber: readNumber(item, 'seatNumber', 'SeatNumber') ?? 0,
         status: readString(item, 'status', 'Status'),
+        shiftStatus: readString(item, 'shiftStatus', 'ShiftStatus') || undefined,
+        submittedAt: readString(item, 'submittedAt', 'SubmittedAt') || null,
+        isGradesPublished:
+          typeof (item.isGradesPublished ?? item.IsGradesPublished) === 'boolean'
+            ? Boolean(item.isGradesPublished ?? item.IsGradesPublished)
+            : undefined,
+        hasNoAnswers:
+          typeof (item.hasNoAnswers ?? item.HasNoAnswers) === 'boolean'
+            ? Boolean(item.hasNoAnswers ?? item.HasNoAnswers)
+            : undefined,
       }))
       .filter((t) => Boolean(t.ticketId))
   },

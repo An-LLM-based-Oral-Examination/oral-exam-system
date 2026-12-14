@@ -286,6 +286,10 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
     () => parseLiveTranscriptJson(session.liveTranscriptJson),
     [session.liveTranscriptJson],
   )
+  const isLiveTutorSession =
+    session.practiceMode === 'live_voice' &&
+    (session.totalScore === null || session.totalScore === undefined) &&
+    session.answers.length === 0
 
   const summary = useMemo(() => {
     const mainAnsweredCount = combinedQuestions.filter(
@@ -343,7 +347,9 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
             <div className="min-w-0">
               <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.08em] text-[#BDE8F5] uppercase">
                 <Trophy className="size-3.5" />
-                Bảng điểm & nhận xét phiên luyện tập
+                {isLiveTutorSession
+                  ? 'Tổng kết buổi trò chuyện · Trợ giảng AI Live'
+                  : 'Bảng điểm & nhận xét phiên luyện tập'}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="inline-flex rounded-full border border-white/40 bg-white/15 px-2.5 py-1 text-xs font-bold">
@@ -352,20 +358,26 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                 <span className="inline-flex items-center gap-1 rounded-full border border-white/40 bg-[#BDE8F5]/20 px-2.5 py-1 text-xs font-semibold text-white">
                   <Sparkles className="size-3" />
                   {session.practiceMode === 'live_voice'
-                    ? 'Phỏng vấn trực tiếp'
+                    ? 'Trợ giảng AI Live'
                     : session.practiceMode === 'full_session'
                       ? 'Luyện trọn gói'
                       : 'Luyện từng câu'}
                 </span>
               </div>
               <h2 className="mt-2 text-xl leading-snug font-bold">{session.courseName}</h2>
-              <p className="mt-2 text-sm text-[#d5e2f7]">
-                Đã trả lời {summary.mainAnsweredCount}/{summary.totalMainQuestions} câu chính
-                {summary.totalFollowUps > 0 ? ` · ${summary.totalFollowUps} câu hỏi phụ` : ''}
-              </p>
+              {!isLiveTutorSession ? (
+                <p className="mt-2 text-sm text-[#d5e2f7]">
+                  Đã trả lời {summary.mainAnsweredCount}/{summary.totalMainQuestions} câu chính
+                  {summary.totalFollowUps > 0 ? ` · ${summary.totalFollowUps} câu hỏi phụ` : ''}
+                </p>
+              ) : (
+                <p className="mt-2 text-sm text-[#d5e2f7]">
+                  Buổi trò chuyện học tập theo môn học (không tính điểm số)
+                </p>
+              )}
               {session.practiceMode === 'live_voice' ? (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-[#E7F3FB]">
-                  {session.livePersona ? (
+                  {!isLiveTutorSession && session.livePersona ? (
                     <span className="rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5">
                       {getLivePersonaLabel(session.livePersona)}
                     </span>
@@ -385,23 +397,55 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
               ) : null}
             </div>
 
-            <div className="flex items-center gap-3 self-start rounded-2xl bg-white/10 px-4 py-3">
-              <div>
-                <p className="text-xs font-semibold text-[#BDE8F5]">Điểm trung bình</p>
-                <p className="text-4xl leading-none font-black tracking-[-0.04em]">
-                  {formatScore(summary.averageScore)}
-                  <span className="ml-1 text-sm font-semibold text-[#BDE8F5]">/10</span>
-                </p>
+            {isLiveTutorSession ? (
+              <div className="flex items-center gap-2 self-start rounded-2xl bg-white/10 px-4 py-3">
+                {(() => {
+                  const isGuardTerminated =
+                    session.liveTerminationReason === 'off_topic_terminated' ||
+                    session.liveTerminationReason === 'prompt_injection_terminated'
+                  return (
+                    <span
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-xs font-bold',
+                        isGuardTerminated || session.status === 'abandoned'
+                          ? 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]'
+                          : session.status === 'completed'
+                            ? 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]'
+                            : 'border-[#f3ddb0] bg-[#fff8eb] text-[#8a5511]',
+                      )}
+                    >
+                      {isGuardTerminated
+                        ? 'Kết thúc sớm'
+                        : session.status === 'completed'
+                          ? 'Đã tổng kết'
+                          : session.status === 'abandoned'
+                            ? 'Đã hủy sớm'
+                            : session.status === 'timed_out'
+                              ? 'Hết giờ'
+                              : 'Đang diễn ra'}
+                    </span>
+                  )
+                })()}
               </div>
-              <span
-                className={cn(
-                  'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
-                  classificationClassName,
-                )}
-              >
-                {summary.classification}
-              </span>
-            </div>
+            ) : (
+              <div className="flex items-center gap-3 self-start rounded-2xl bg-white/10 px-4 py-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#BDE8F5]">Điểm trung bình</p>
+                  <p className="text-4xl leading-none font-black tracking-[-0.04em]">
+                    {formatScore(summary.averageScore)}
+                    <span className="ml-1 text-sm font-semibold text-[#BDE8F5]">/10</span>
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    'rounded-full border border-current/25 px-3 py-1 text-xs font-bold',
+                    classificationClassName,
+                  )}
+                >
+                  {summary.classification}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -410,6 +454,40 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
           <p>Kết thúc: {formatDateTime(session.endedAt)}</p>
         </div>
       </section>
+
+      {isLiveTutorSession ? (() => {
+        const isGuardTerminated =
+          session.liveTerminationReason === 'off_topic_terminated' ||
+          session.liveTerminationReason === 'prompt_injection_terminated'
+        return (
+          <section
+            className={cn(
+              'rounded-2xl border p-4',
+              isGuardTerminated
+                ? 'border-[#f0c5c9] bg-[#fff5f6]'
+                : 'border-[#b7e4cf] bg-[#f4fbf8]',
+            )}
+          >
+            <p
+              className={cn(
+                'flex items-center gap-1.5 text-xs font-bold tracking-[0.04em] uppercase',
+                isGuardTerminated ? 'text-[#a43c47]' : 'text-[#14765e]',
+              )}
+            >
+              <MessageSquareText className="size-4" aria-hidden="true" />
+              {isGuardTerminated ? 'Thông báo kết thúc phiên' : 'Bản tổng kết buổi học'}
+            </p>
+            <p className="mt-2 text-sm leading-relaxed whitespace-pre-line text-[#0F2854]">
+              {session.liveSummaryText?.trim() ||
+                (session.status === 'abandoned'
+                  ? 'Phiên trò chuyện đã được hủy sớm trước khi tạo bản tổng kết.'
+                  : session.status === 'timed_out'
+                    ? 'Phiên trò chuyện đã hết thời lượng trước khi chốt bản tổng kết.'
+                    : 'Chưa có bản tổng kết cho phiên trò chuyện này.')}
+            </p>
+          </section>
+        )
+      })() : null}
 
       {session.practiceMode === 'live_voice' && liveTranscriptTurns.length > 0 ? (
         <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white">
@@ -421,7 +499,7 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
           >
             <span className="flex items-center gap-2 text-sm font-bold text-[#0F2854]">
               <MessageSquareText className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-              Xem hội thoại 2 chiều ({liveTranscriptTurns.length} lượt)
+              Xem lại hội thoại 2 chiều ({liveTranscriptTurns.length} lượt)
             </span>
             <ChevronDown
               className={cn(
@@ -444,7 +522,12 @@ export function PracticeSessionScorecard({ session }: { session: PracticeSession
                   )}
                 >
                   <span className="text-xs font-bold text-[#1C4D8D]">
-                    {turn.role === 'student' ? 'Sinh viên' : 'Giám khảo AI'}:
+                    {turn.role === 'student'
+                      ? 'Bạn'
+                      : isLiveTutorSession
+                        ? 'Trợ giảng AI'
+                        : 'Giám khảo AI'}
+                    :
                   </span>{' '}
                   <span>{turn.text}</span>
                 </div>

@@ -7,4 +7,8 @@ public sealed record UpdateExamShiftCommand(Guid ActorUserId, string? ActorRole,
     string? ShiftName, string? RoomLab, DateTime StartTime, DateTime EndTime,
     Guid ProctorUserId, Guid ExaminerUserId,
     int? MaxSeats = null,
-    string? CheckInPhotoPolicy = null) : IRequest<Result>;
+    string? CheckInPhotoPolicy = null,
+    bool? AllowMultipleDisplays = null,
+    bool? EnforceUniqueDevice = null,
+    bool? EnableKeyboardLockdown = null,
+    bool? EnableFocusMonitoring = null) : IRequest<Result>;

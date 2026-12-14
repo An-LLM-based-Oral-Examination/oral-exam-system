@@ -607,12 +607,12 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
 
     // Delete disabled at minItems = 2
     expect(screen.getByRole('button', { name: 'Xóa câu con 1' })).toBeDisabled()
-    expect(screen.getByText(/Trưởng bộ môn đặt khoảng số câu và điểm tối đa của phần/i)).toBeInTheDocument()
-    expect(screen.getByText(/Các câu con dùng chung thời gian của phần/i)).toBeInTheDocument()
+    expect(screen.getByText('2–3 câu')).toBeInTheDocument()
     // Realtime scaled points preview: weight 1 & 3 -> 1.00 đ & 3.00 đ out of 4.00 đ
     expect(screen.getByText('→ 1.00 đ')).toBeInTheDocument()
     expect(screen.getByText('→ 3.00 đ')).toBeInTheDocument()
-    expect(screen.getByText(/Điểm phần sau quy đổi: 4\.00 \/ 4\.00 đ/)).toBeInTheDocument()
+    expect(screen.getByText('Điểm quy đổi')).toBeInTheDocument()
+    expect(screen.getByText('4.00 / 4.00 đ')).toBeInTheDocument()
     // Strictly 4 fields per sub-item row, zero per-item timer or rubric inputs
     expect(screen.queryByText(/Thời lượng câu con/i)).not.toBeInTheDocument()
 
@@ -1097,7 +1097,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     // Switch to Câu 2 (TEXT_WRITING) -> ZERO WaveformPlayer, shows Bài viết + word count
     fireEvent.click(screen.getByRole('tab', { name: /Câu 2/i }))
     expect(screen.queryByTestId('mock-waveform-player')).not.toBeInTheDocument()
-    expect(screen.getByText('Bài viết của thí sinh')).toBeInTheDocument()
+    expect(screen.getByText('Câu trả lời')).toBeInTheDocument()
     expect(
       screen.getByText('Trí tuệ nhân tạo giúp tăng tốc kiểm thử hồi quy và giảm lỗi.'),
     ).toBeInTheDocument()
@@ -1405,7 +1405,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
         onUploading={vi.fn()}
       />,
     )
-    expect(screen.getByText('Giữ ngữ liệu')).toBeInTheDocument()
+    expect(screen.queryByText('Giữ ngữ liệu')).not.toBeInTheDocument()
     expect(screen.queryByText('Ẩn ngữ liệu khi trả lời')).not.toBeInTheDocument()
 
     // TEXT_WRITING minWords/maxWords rejects negative, decimal, scientific notation and keeps JSON synced
@@ -2058,7 +2058,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     expect(
       screen.getByText('Vui lòng chọn môn học trước khi tải tệp âm thanh.'),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Tải tệp âm thanh lên/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Tải âm thanh' })).toBeDisabled()
     const fileInput = screen.getByLabelText('Chọn tệp âm thanh bài nghe')
     expect(fileInput).toBeDisabled()
 

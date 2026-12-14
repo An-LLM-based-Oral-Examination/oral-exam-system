@@ -48,7 +48,7 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/classes': { label: 'Lớp học của tôi', icon: UsersRound },
   '/practice': { label: 'Luyện tập vấn đáp', icon: Mic2 },
   '/practice/session': { label: 'Phiên luyện tập', icon: Mic2 },
-  '/practice/live': { label: 'Phỏng vấn trực tiếp', icon: AudioLines },
+  '/practice/live': { label: 'Trợ giảng AI Live', icon: AudioLines },
   '/mock-exam': { label: 'Thi thử tính giờ', icon: TimerReset },
   '/mock-exam/session': { label: 'Phiên thi thử', icon: TimerReset },
   '/exam': { label: 'Thi chính thức', icon: ClipboardCheck },
@@ -60,8 +60,8 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   '/question-bank': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   '/question-bank/create': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  '/lecturer/audit': { label: 'Hậu kiểm điểm', icon: FileCheck2 },
-  [ROUTE_PATHS.lecturer.appeals]: { label: 'Phúc khảo được giao', icon: ClipboardCheck },
+  [ROUTE_PATHS.lecturer.audit]: { label: 'Công tác chấm thi', icon: FileCheck2 },
+  [ROUTE_PATHS.lecturer.appeals]: { label: 'Công tác chấm thi', icon: FileCheck2 },
   [ROUTE_PATHS.departmentHead.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
   [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
@@ -121,7 +121,8 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
     (location.pathname.startsWith('/lecturer/exam-authoring/')
       ? PAGE_META['/lecturer/exam-authoring']
       : undefined) ??
-    (location.pathname.startsWith('/lecturer/appeals/')
+    ((location.pathname.startsWith(`${ROUTE_PATHS.lecturer.appeals}/`) ||
+      location.pathname.startsWith(`${ROUTE_PATHS.lecturer.audit}/`))
       ? PAGE_META[ROUTE_PATHS.lecturer.appeals]
       : undefined) ??
     ((location.pathname.startsWith('/lecturer/classes/') ||
@@ -252,7 +253,7 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
         {isStandaloneProctor ? (
           <Link
             to={ROUTE_PATHS.proctor.shifts}
-            className="flex min-w-0 w-fit items-center gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] sm:gap-3"
+            className="flex min-w-0 w-fit items-center gap-2 rounded-lg transition-colors hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] sm:gap-3"
           >
             <img src={universityTechLogo} alt="" className="size-9 shrink-0 object-contain sm:size-11" />
             <span className="min-w-0">

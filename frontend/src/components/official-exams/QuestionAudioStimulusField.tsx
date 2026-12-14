@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { LoaderCircle, Lock, RefreshCw, Trash2, Upload, Volume2 } from 'lucide-react'
+import { LoaderCircle, Lock, Trash2, Upload, Volume2 } from 'lucide-react'
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { ds } from '@/design/system'
@@ -219,15 +220,15 @@ export function QuestionAudioStimulusField({
   return (
     <div
       className={cn(
-        'space-y-2.5 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3',
+        'space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3.5',
         displayError && fieldInvalidClass,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-b border-[#DCE8F2] pb-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Volume2 className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
           <span className={fieldLabelClass(Boolean(displayError))}>
-            Tệp âm thanh bài nghe (Audio R2)
+            Tệp âm thanh
             {required && <span className="ml-1 text-[#c2415b]">*</span>}
           </span>
         </div>
@@ -261,7 +262,7 @@ export function QuestionAudioStimulusField({
       )}
 
       {audioObjectKey ? (
-        <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-white p-2.5">
+        <div className="space-y-[10px] rounded-xl border border-[#CBD8E6] bg-white p-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span
               className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-semibold text-[#1C4D8D]"
@@ -271,28 +272,36 @@ export function QuestionAudioStimulusField({
               <span className="truncate">{formatAudioKeyLabel(audioObjectKey)}</span>
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              {canFetchPreview && (
+              {canFetchPreview && (effectivePreviewUrl ? (
+                <RefreshButton
+                  label="Làm mới liên kết"
+                  busy={isLoadingPreview}
+                  disabled={disabled || isUploading}
+                  onClick={() => void handleLoadPreview()}
+                  className="size-8"
+                />
+              ) : (
                 <button
                   type="button"
                   disabled={disabled || isLoadingPreview || isUploading}
                   onClick={() => void handleLoadPreview()}
-                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-45"
+                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-45"
                 >
                   {isLoadingPreview ? (
                     <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
                   ) : (
-                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                    <Volume2 className="size-3.5" aria-hidden="true" />
                   )}
-                  {effectivePreviewUrl ? 'Làm mới liên kết' : 'Nghe thử âm thanh'}
+                  Nghe thử âm thanh
                 </button>
-              )}
+              ))}
               {!readOnly && (
                 <>
                   <button
                     type="button"
                     disabled={uploadDisabled}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#1E3A5F] transition hover:bg-[#F4FBFD] disabled:opacity-45"
+                    className={cn(ds.outlineButton, 'h-8 rounded-lg px-2.5 text-xs')}
                   >
                     {isUploading ? (
                       <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -306,7 +315,7 @@ export function QuestionAudioStimulusField({
                     disabled={disabled || isUploading}
                     onClick={handleRemove}
                     aria-label="Xóa tệp âm thanh bài nghe"
-                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-rose-500 bg-red-50 px-2.5 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-45"
+                    className={cn(ds.dangerOutlineButton, 'h-8 rounded-lg px-2.5 text-xs')}
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                     Xóa
@@ -326,38 +335,37 @@ export function QuestionAudioStimulusField({
                 className="h-9 w-full"
               />
               <p className="text-[11px] text-[#1E3A5F]">
-                Liên kết nghe thử tạm thời (hết hạn sau 5 phút). Dữ liệu câu hỏi chỉ lưu khóa đối tượng
-                riêng tư trên R2.
+                Liên kết nghe thử có hiệu lực trong 5 phút.
               </p>
             </div>
           ) : (
             <p className="text-xs text-[#1E3A5F]">
               {canFetchPreview
-                ? 'Đã gắn tệp âm thanh riêng tư trên R2. Nhấn “Nghe thử âm thanh” để tải liên kết tạm thời.'
-                : 'Đã gắn khóa âm thanh riêng tư trên R2.'}
+                ? 'Bấm “Nghe thử âm thanh” để mở trình phát.'
+                : 'Đã đính kèm âm thanh.'}
             </p>
           )}
         </div>
       ) : readOnly ? (
         <p className="text-xs text-[#1E3A5F]">Câu hỏi này không đính kèm tệp âm thanh bài nghe.</p>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="break-words text-xs text-[#1E3A5F]">
+            MP3, WAV, M4A, WebM… · Tối đa 25 MB
+          </span>
           <button
             type="button"
             disabled={uploadDisabled}
             onClick={() => fileInputRef.current?.click()}
-            className={ds.outlineButton}
+            className={cn(ds.outlineButton, 'order-first h-8 shrink-0 rounded-lg px-2.5 text-xs')}
           >
             {isUploading ? (
               <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
             ) : (
               <Upload className="size-4" aria-hidden="true" />
             )}
-            {isUploading ? 'Đang tải âm thanh…' : 'Tải tệp âm thanh lên'}
+            {isUploading ? 'Đang tải…' : 'Tải âm thanh'}
           </button>
-          <span className="text-xs text-[#1E3A5F]">
-            WebM, MP3, WAV, OGG, MP4, M4A, FLAC · tối đa 25 MB
-          </span>
         </div>
       )}
 

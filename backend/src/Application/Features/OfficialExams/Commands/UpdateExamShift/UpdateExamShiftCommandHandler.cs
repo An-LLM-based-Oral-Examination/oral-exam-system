@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands.OpenExamShift;
@@ -26,9 +27,13 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             var validation = await new OpenExamShiftCommandValidator().ValidateAsync(new OpenExamShiftCommand(
                 request.ActorUserId, shift.SessionId, request.ShiftName, request.RoomLab, startTime,
                 endTime, request.ProctorUserId, request.ExaminerUserId, maxSeats,
-                request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy), ct);
+                request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy,
+                request.AllowMultipleDisplays ?? shift.AllowMultipleDisplays,
+                request.EnforceUniqueDevice ?? shift.EnforceUniqueDevice,
+                request.EnableKeyboardLockdown ?? shift.EnableKeyboardLockdown,
+                        request.EnableFocusMonitoring ?? shift.EnableFocusMonitoring), ct);
             if (!validation.IsValid) return Result.Failure(validation.Errors[0].ErrorMessage);
-            var conflict = await ShiftMutationGuard.Conflict(context, shift, false, ct);
+            var conflict = await ShiftMutationGuard.Conflict(context, shift, false, ct, allowPastStartWhenUnopened: true);
             if (conflict is not null) return Result.Failure(conflict);
             if (startTime <= DateTime.UtcNow) return Result.Failure("Giờ bắt đầu mới phải ở trong tương lai.");
             var proctorValid = await context.Users.AnyAsync(u => u.Id == request.ProctorUserId && u.IsActive
@@ -59,6 +64,15 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             if (existingAllocation is not null &&
                 (existingAllocation.Count > maxSeats || existingAllocation.HighestSeat > maxSeats))
                 return Result.Failure(ShiftMutationErrors.CapacityBelowAllocation);
+            var oldPolicy = new
+            {
+                shift.CheckInPhotoPolicy,
+                shift.AllowMultipleDisplays,
+                shift.EnforceUniqueDevice,
+                shift.EnableKeyboardLockdown,
+                shift.EnableFocusMonitoring,
+                shift.PolicyVersion
+            };
             shift.ShiftName = request.ShiftName!.Trim();
             shift.RoomLab = request.RoomLab!.Trim();
             shift.MaxSeats = maxSeats;
@@ -67,6 +81,37 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             shift.ProctorUserId = request.ProctorUserId;
             shift.ExaminerUserId = request.ExaminerUserId;
             shift.CheckInPhotoPolicy = request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy;
+            shift.AllowMultipleDisplays = request.AllowMultipleDisplays ?? shift.AllowMultipleDisplays;
+            shift.EnforceUniqueDevice = request.EnforceUniqueDevice ?? shift.EnforceUniqueDevice;
+            shift.EnableKeyboardLockdown = request.EnableKeyboardLockdown ?? shift.EnableKeyboardLockdown;
+            shift.EnableFocusMonitoring = request.EnableFocusMonitoring ?? shift.EnableFocusMonitoring;
+            shift.PolicyVersion = Math.Max(1, shift.PolicyVersion);
+            var policyChanged = oldPolicy.CheckInPhotoPolicy != shift.CheckInPhotoPolicy
+                || oldPolicy.AllowMultipleDisplays != shift.AllowMultipleDisplays
+                || oldPolicy.EnforceUniqueDevice != shift.EnforceUniqueDevice
+                || oldPolicy.EnableKeyboardLockdown != shift.EnableKeyboardLockdown
+                || oldPolicy.EnableFocusMonitoring != shift.EnableFocusMonitoring;
+            if (policyChanged)
+            {
+                context.AuditLogs.Add(new OralExamination.Domain.Entities.AuditLog
+                {
+                    UserId = request.ActorUserId,
+                    Action = "UPDATE_OFFICIAL_EXAM_SHIFT_POLICY",
+                    EntityName = nameof(OralExamination.Domain.Entities.RealExamSessionShift),
+                    EntityId = shift.Id,
+                    OldValues = JsonSerializer.Serialize(oldPolicy),
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        shift.CheckInPhotoPolicy,
+                        shift.AllowMultipleDisplays,
+                        shift.EnforceUniqueDevice,
+                        shift.EnableKeyboardLockdown,
+                        shift.EnableFocusMonitoring,
+                        shift.PolicyVersion
+                    }),
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
             await context.SaveChangesAsync(ct);
             return Result.Success();
         }, batchCt), cancellationToken);

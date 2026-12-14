@@ -7,17 +7,15 @@ using OralExamination.Application.Common.Models;
 namespace OralExamination.Application.Common.Interfaces;
 
 /// <summary>
-/// Đầu vào tạo Ephemeral Token cho phiên phỏng vấn thời gian thực (Gemini 3.8 Live).
+/// Đầu vào tạo Ephemeral Token cho phiên trò chuyện học tập cùng Trợ giảng AI Live (Gemini 3.8 Live).
 /// Thiết kế cố ý KHÔNG có trường SampleAnswer để đảm bảo 0% rò rỉ đáp án mẫu vào SystemInstruction.
 /// </summary>
 public sealed record GeminiLiveTokenRequest(
     string CourseCode,
     string CourseName,
+    string? CourseDescription,
     IReadOnlyList<string> ActiveClos,
-    string QuestionTitle,
-    string QuestionContent,
-    IReadOnlyList<string> RubricCriterionNames,
-    string Persona,
+    IReadOnlyList<string> ReferenceTopics,
     bool IsEnglishCourse,
     int MaxDurationSeconds,
     int MaxOffTopicStrikes);

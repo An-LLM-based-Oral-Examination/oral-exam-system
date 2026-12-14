@@ -1,5 +1,6 @@
 import { DialogScope } from '@/design/DialogContext'
 import { SectionHeader } from '@/design/ui'
+import { ListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { BackLink } from '@/components/common/BackLink'
@@ -25,13 +26,14 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
+import { Button } from '@/components/common/Button'
 import { RosterDate } from '@/components/common/RosterDate'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { toast } from '@/components/common/toastStore'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { ds } from '@/design/system'
+import { ds, SECTION_LIST_PAGE_SIZE } from '@/design/system'
 import { scheduleUi } from '@/lib/scheduleUi'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -203,7 +205,7 @@ export function LecturerClassDetailPage() {
             type="button"
             onClick={() => void load(classId)}
             disabled={loading}
-            className="inline-flex min-h-8 items-center rounded-lg border border-rose-500 bg-white px-3 text-xs font-bold text-[#b8344b] transition hover:bg-[#fff7f8] disabled:opacity-60"
+            className="inline-flex min-h-8 items-center rounded-lg border border-rose-500 bg-white px-3 text-xs font-bold text-[#b8344b] transition enabled:hover:bg-[#fff7f8] disabled:opacity-60"
           >
             Thử lại
           </button>
@@ -214,32 +216,40 @@ export function LecturerClassDetailPage() {
         <>
           <section className={cn(ds.section, 'overflow-hidden')}>
             <div className={cn(ds.sectionHeader, 'space-y-3')}>
-              <div className={ds.sectionHeading}>
-                <div className={ds.sectionTitleRow}>
-                  <span className={ds.sectionIconWrap}>
-                    <UsersRound className={ds.sectionIcon} />
-                  </span>
-                  <h1 className={ds.sectionTitle}>{detail.name || detail.code}</h1>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className={cn(ds.sectionHeading, 'flex-1')}>
+                  <div className={ds.sectionTitleRow}>
+                    <span className={ds.sectionIconWrap}>
+                      <UsersRound className={ds.sectionIcon} />
+                    </span>
+                    <h1 className={cn(ds.sectionTitle, 'wrap-anywhere')}>{detail.name || detail.code}</h1>
+                  </div>
+                  <p className={cn(ds.sectionHint, 'flex flex-wrap items-center gap-x-2 gap-y-1')}>
+                    <span>{detail.courseName || detail.code}</span>
+                    {detail.courseCode ? (
+                      <>
+                        <span className="text-[#82aedb]" aria-hidden="true">·</span>
+                        <span className="font-bold text-[#1C4D8D]">{detail.courseCode}</span>
+                      </>
+                    ) : null}
+                    {detail.semesterCode ? (
+                      <>
+                        <span className="text-[#82aedb]" aria-hidden="true">·</span>
+                        <span className="font-bold text-[#1C4D8D]">{detail.semesterCode}</span>
+                      </>
+                    ) : null}
+                  </p>
                 </div>
-                <p className={cn(ds.sectionHint, 'flex flex-wrap items-center gap-x-2 gap-y-1')}>
-                  <span>{detail.courseName || detail.code}</span>
-                  {detail.courseCode ? (
-                    <>
-                      <span className="text-[#82aedb]" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="font-bold text-[#1C4D8D]">{detail.courseCode}</span>
-                    </>
-                  ) : null}
-                  {detail.semesterCode ? (
-                    <>
-                      <span className="text-[#82aedb]" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="font-bold text-[#1C4D8D]">{detail.semesterCode}</span>
-                    </>
-                  ) : null}
-                </p>
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                  <Button type="button" variant="outline" onClick={() => setEditOpen(true)}>
+                    <Pencil className="size-4" aria-hidden="true" />
+                    Sửa lớp
+                  </Button>
+                  <Button type="button" variant="danger" onClick={() => setDeleteOpen(true)}>
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    Xóa lớp
+                  </Button>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -279,26 +289,6 @@ export function LecturerClassDetailPage() {
                   )}
                   {detail.isJoinEnabled ? 'Đang mở' : 'Đã khóa'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(true)}
-                  className={cn(ds.outlineButton, 'h-10 min-h-10 shrink-0 px-3 text-xs')}
-                >
-                  <Pencil className="size-3.5" aria-hidden="true" />
-                  Sửa lớp
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeleteOpen(true)}
-                  className={cn(
-                    ds.outlineButton,
-                    'h-10 min-h-10 shrink-0 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed]',
-                  )}
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                  Xóa lớp
-                </button>
-
               </div>
 
               <div
@@ -353,9 +343,10 @@ export function LecturerClassDetailPage() {
           </section>
 
           {tab === 'shifts' ? (
-            <InClassShiftHubPage classId={detail.classId} embedded />
+            <InClassShiftHubPage key={detail.classId} classId={detail.classId} embedded />
           ) : (
             <StudentRoster
+              key={detail.classId}
               detail={detail}
               onAdd={() => setAddOpen(true)}
               onRemove={setRemoving}
@@ -457,12 +448,17 @@ function StudentRoster({
   onAdd: () => void
   onRemove: (student: ClassStudent) => void
 }) {
-  const keywordInput = useSearchInput()
-  const keyword = keywordInput.query
+  const [page, setPage] = useState(1)
+  const keywordInput = useSearchInput(() => setPage(1))
+  const keyword = keywordInput.query.toLocaleLowerCase('vi-VN')
   const students = detail.students.filter((student) => {
     const text = `${student.fullName} ${student.studentCode} ${student.email}`.toLocaleLowerCase('vi-VN')
-    return text.includes(keyword.trim().toLocaleLowerCase('vi-VN'))
+    return text.includes(keyword)
   })
+  const pageCount = Math.max(1, Math.ceil(students.length / SECTION_LIST_PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const start = (currentPage - 1) * SECTION_LIST_PAGE_SIZE
+  const visibleStudents = students.slice(start, start + SECTION_LIST_PAGE_SIZE)
 
   return (
     <section className={ds.section}>
@@ -491,7 +487,7 @@ function StudentRoster({
         </div>
         }
       />
-      <div className={cn(ds.sectionBody, students.length > 0 && 'p-0')}>
+      <div className={students.length === 0 ? ds.listState : ''}>
         {detail.students.length === 0 ? (
           <EmptyState
             icon={Users}
@@ -507,24 +503,31 @@ function StudentRoster({
         ) : students.length === 0 ? (
           <EmptyState icon={Search} title="Không có sinh viên khớp từ khóa" />
         ) : (
-          <ul aria-label="Danh sách sinh viên trong lớp" className="divide-y divide-[#CBD8E6]">
-            {students.map((student) => (
-              <li key={student.studentId} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 transition-colors sm:px-5 hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_10rem_auto_auto]">
-                <div className="flex min-w-0 basis-full items-center gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-sm font-bold text-[#1C4D8D]" aria-hidden="true">
+          <ul aria-label="Danh sách sinh viên trong lớp" className={ds.dividedList}>
+            {visibleStudents.map((student) => (
+              <li
+                key={student.studentId}
+                className={cn(ds.dividedListRow, 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 transition-colors hover:bg-[#F3F8FC] md:grid-cols-[minmax(0,1fr)_auto_auto] lg:gap-6')}
+              >
+                <div className="col-span-2 flex min-w-0 items-start gap-3 md:col-span-1">
+                  <span className={cn(ds.listRowIcon, 'text-sm font-bold')} aria-hidden="true">
                     {nameInitial(student.fullName)}
                   </span>
-                  <div className="min-w-0 [overflow-wrap:anywhere]">
-                    <p className="text-base font-bold text-[#0F2854]">{student.fullName}</p>
-                    <p className="font-mono text-sm font-bold text-[#1C4D8D]">{student.studentCode || 'Chưa có mã'}</p>
+                  <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                    <p className="text-base leading-snug font-bold text-[#0F2854]">{student.fullName}</p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-mono text-xs font-bold text-[#1C4D8D]">{student.studentCode || 'Chưa có mã'}</span>
+                      <span className="min-w-0 text-sm text-[#1E3A5F]">{student.email}</span>
+                    </div>
                   </div>
                 </div>
-                <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#1E3A5F]">{student.email}</p>
-                <RosterDate label="Ngày tham gia" value={student.enrolledAt} />
-                <span className={cn(ds.infoChip, 'ml-auto text-sm whitespace-nowrap')}>{joinMethodLabel(student.joinMethod)}</span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 md:grid md:grid-cols-[8rem_7.5rem]">
+                  <RosterDate label="Ngày tham gia" value={student.enrolledAt} />
+                  <span className={cn(ds.infoChip, 'w-fit')}>{joinMethodLabel(student.joinMethod)}</span>
+                </div>
                 <button
                   type="button"
-                  className={cn(ds.outlineButton, 'h-9 shrink-0 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] hover:border-[#b8344b] hover:bg-[#ffe9ed] focus-visible:outline-[#b8344b]')}
+                  className={cn(ds.dangerOutlineButton, ds.listRowAction, 'shrink-0 self-end md:self-center')}
                   aria-label={`Xóa ${student.fullName}`}
                   onClick={() => onRemove(student)}
                 >
@@ -535,6 +538,14 @@ function StudentRoster({
           </ul>
         )}
       </div>
+      {students.length > 0 && (
+        <ListPagination compact
+            label="Phân trang danh sách sinh viên"
+            page={currentPage}
+            pageCount={pageCount}
+            onPageChange={setPage}
+          />
+      )}
     </section>
   )
 }
@@ -1055,7 +1066,7 @@ function EditClassDialog({
           aria-checked={isJoinEnabled}
           disabled={busy}
           onClick={() => setIsJoinEnabled((current) => !current)}
-          className="flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
+          className="flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
         >
           <span>Cho phép sinh viên tự vào lớp bằng mật khẩu</span>
           <span

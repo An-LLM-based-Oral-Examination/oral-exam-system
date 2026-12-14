@@ -49,7 +49,8 @@ export function SubmitDialogFooter({
           isCalm
             ? 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none'
             : ds.primaryButton,
-          danger && 'bg-[#a83249] hover:bg-[#8b263a] focus-visible:outline-[#a83249]',
+          danger && ds.dangerButton,
+          danger && isCalm && 'min-h-11 font-semibold',
         )}
       >
         {busy ? (

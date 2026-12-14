@@ -264,6 +264,11 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 ExaminerUserId = room.ExaminerUserId,
                 Status = "scheduled",
                 CheckInPhotoPolicy = request.CheckInPhotoPolicy,
+                AllowMultipleDisplays = request.AllowMultipleDisplays,
+                EnforceUniqueDevice = request.EnforceUniqueDevice,
+                EnableKeyboardLockdown = request.EnableKeyboardLockdown,
+                EnableFocusMonitoring = request.EnableFocusMonitoring,
+                PolicyVersion = 1,
                 IsExamPublished = false,
                 CreatedAt = nowUtc
             });
@@ -282,6 +287,15 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 shiftGroupName = normalizedGroupName,
                 startTime = startTimeUtc,
                 endTime = endTimeUtc,
+                policy = new
+                {
+                    request.CheckInPhotoPolicy,
+                    request.AllowMultipleDisplays,
+                    request.EnforceUniqueDevice,
+                    request.EnableKeyboardLockdown,
+                    request.EnableFocusMonitoring,
+                    policyVersion = 1
+                },
                 rooms = createdShifts.Select(item => new { item.Id, item.RoomLab, item.MaxSeats }).ToArray()
             }),
             CreatedAt = nowUtc
@@ -314,7 +328,12 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 ExamAttemptType: normalizedAttemptType,
                 AssignedTicketsCount: 0,
                 RemainingSeats: shift.MaxSeats,
-                CheckInPhotoPolicy: shift.CheckInPhotoPolicy))
+                CheckInPhotoPolicy: shift.CheckInPhotoPolicy,
+                AllowMultipleDisplays: shift.AllowMultipleDisplays,
+                EnforceUniqueDevice: shift.EnforceUniqueDevice,
+                EnableKeyboardLockdown: shift.EnableKeyboardLockdown,
+                EnableFocusMonitoring: shift.EnableFocusMonitoring,
+                PolicyVersion: shift.PolicyVersion))
             .ToList();
 
         return Result<BatchOpenExamShiftsResponse>.Success(new BatchOpenExamShiftsResponse(

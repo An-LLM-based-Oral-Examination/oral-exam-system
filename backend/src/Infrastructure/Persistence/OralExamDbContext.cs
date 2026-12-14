@@ -691,7 +691,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 t.HasCheckConstraint("ck_practice_sessions_live_duration", "live_duration_seconds IS NULL OR live_duration_seconds >= 0");
                 t.HasCheckConstraint("ck_practice_sessions_live_strikes", "live_off_topic_strikes >= 0");
                 t.HasCheckConstraint("ck_practice_sessions_live_termination", "live_termination_reason IS NULL OR live_termination_reason IN ('completed_by_student', 'time_limit_reached', 'idle_timeout', 'off_topic_terminated', 'prompt_injection_terminated', 'aborted', 'connection_lost')");
-                t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+                t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_summary_text IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
             });
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -710,6 +710,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.LiveOffTopicStrikes).HasColumnName("live_off_topic_strikes").HasDefaultValue(0).IsRequired();
             entity.Property(e => e.LiveTerminationReason).HasColumnName("live_termination_reason").HasMaxLength(40);
             entity.Property(e => e.LiveTranscriptJson).HasColumnName("live_transcript_json").HasColumnType("jsonb");
+            entity.Property(e => e.LiveSummaryText).HasColumnName("live_summary_text").HasColumnType("text");
             entity.Property(e => e.LiveQuotaRefunded).HasColumnName("live_quota_refunded").HasDefaultValue(false).IsRequired();
             entity.HasIndex(e => new { e.StudentId, e.StartedAt }).HasDatabaseName("ix_practice_sessions_student");
             entity.HasIndex(e => new { e.StudentId, e.Status, e.StartedAt }).HasDatabaseName("ix_practice_sessions_student_status");
@@ -1157,6 +1158,12 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.ProctorUserId).HasColumnName("proctor_user_id");
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("scheduled");
             entity.Property(e => e.CheckInPhotoPolicy).HasColumnName("check_in_photo_policy").HasMaxLength(40).HasDefaultValue("REQUIRED_WITH_PROCTOR_FALLBACK").IsRequired();
+            entity.Property(e => e.AllowMultipleDisplays).HasColumnName("allow_multiple_displays").HasDefaultValue(false).IsRequired();
+            entity.Property(e => e.EnforceUniqueDevice).HasColumnName("enforce_unique_device").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.EnableKeyboardLockdown).HasColumnName("enable_keyboard_lockdown").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.EnableFocusMonitoring).HasColumnName("enable_focus_monitoring").HasDefaultValue(true).IsRequired();
+            entity.Property(e => e.PolicyVersion).HasColumnName("policy_version").HasDefaultValue(1).IsRequired();
+            entity.Property(e => e.ExtensionSettingsJson).HasColumnName("extension_settings_json").HasColumnType("jsonb");
             entity.Property(e => e.IsExamPublished).HasColumnName("is_exam_published").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.PublishedAt).HasColumnName("published_at");
             entity.Property(e => e.ExaminerUserId).HasColumnName("examiner_user_id");

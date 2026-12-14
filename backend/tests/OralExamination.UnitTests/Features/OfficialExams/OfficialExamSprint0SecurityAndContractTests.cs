@@ -914,7 +914,7 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         ticketEntity.GetIndexes().Should().Contain(i =>
             i.GetDatabaseName() == "uq_tickets_shift_device"
             && i.IsUnique
-            && i.GetFilter() == "device_id IS NOT NULL");
+            && i.GetFilter() == "device_id IS NOT NULL AND status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')");
 
         // 4. ExamQuestionSubmission follow-up indexes & legacy uq_ticket_question removed (v4.1 PG 16 NULLS NOT DISTINCT)
         var subEntity = db.Model.FindEntityType(typeof(ExamQuestionSubmission))!;

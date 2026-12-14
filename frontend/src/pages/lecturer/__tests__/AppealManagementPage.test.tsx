@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AppealManagementPage } from '../AppealManagementPage'
+import { LecturerExamReviewPage } from '../LecturerExamReviewPage'
 import type { Appeal, AppealAllocationProposal } from '@/types/appeal.types'
 import type { AuditEvidenceItem } from '@/types/officialExam.types'
 
@@ -16,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   batchAssign: vi.fn(),
   regrade: vi.fn(),
   review: vi.fn(),
+  getShifts: vi.fn(),
+  getAuditEvidence: vi.fn(),
 }))
 
 vi.mock('@/hooks/useAuth', () => ({
@@ -36,6 +39,10 @@ vi.mock('@/services/appeals.service', () => ({
     regrade: mocks.regrade,
     review: mocks.review,
   },
+}))
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: { getShifts: mocks.getShifts, getAuditEvidence: mocks.getAuditEvidence },
 }))
 
 const submittedAppeal: Appeal = {
@@ -147,6 +154,46 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     })
     mocks.regrade.mockResolvedValue(regradedAppeal)
     mocks.review.mockResolvedValue({ ...regradedAppeal, status: 'APPROVED', decision: 'APPROVED' })
+  })
+
+  it('shows both lecturer work queues and opens the requested appeal in a drawer', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([assignedAppeal])
+    mocks.getShifts.mockResolvedValue([{
+      id: 'shift-review', sessionId: 'session-1', shiftName: 'Ca hậu kiểm', status: 'completed',
+      startTime: '2026-11-01T08:00:00Z', endTime: '2026-11-01T09:00:00Z', roomLab: 'Lab 1',
+    }])
+    mocks.getAuditEvidence.mockResolvedValue([{ ...sampleEvidence, submissionId: 'sub-review', fullName: 'Nguyen Van Kiem',
+      status: 'SUBMITTED', isSuspicious: true, isLocked: false }])
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/appeals/appeal-assigned-2']}>
+        <Routes>
+          <Route path="/lecturer/audit/:shiftId?" element={<LecturerExamReviewPage />} />
+          <Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const workTabs = screen.getByRole('tablist', { name: 'Hậu kiểm và phúc khảo' })
+    const appealDrawer = await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' })
+    expect(within(appealDrawer).getByRole('button', { name: 'Nhập kết quả chấm lại' })).toBeInTheDocument()
+    expect(within(appealDrawer).getByText('Điểm gốc toàn bài')).toBeInTheDocument()
+    expect(within(appealDrawer).getByText('Điểm sau phúc khảo', { exact: true })).toBeInTheDocument()
+    expect(await within(appealDrawer).findByText('Nhận xét của AI')).toBeInTheDocument()
+    expect(within(appealDrawer).getByText('Câu trả lời')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Chờ chấm lại/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await within(workTabs).findByRole('tab', { name: /Chấm phúc khảo\s*1/ })).toHaveAttribute('aria-selected', 'true')
+    const auditTab = await within(workTabs).findByRole('tab', { name: /Hậu kiểm theo ca\s*1/ })
+    fireEvent.click(within(appealDrawer).getByRole('button', { name: 'Đóng' }))
+    expect(screen.queryByRole('dialog', { name: 'SE170002 - Tran Thi B' })).not.toBeInTheDocument()
+    fireEvent.click(auditTab)
+    fireEvent.click(await screen.findByRole('link', { name: /Ca hậu kiểm.*Xem ca/ }))
+    expect(await screen.findByRole('progressbar', { name: 'Tiến độ hậu kiểm' })).toBeInTheDocument()
+    const reviewRow = await screen.findByRole('button', { name: /Xem bài/ })
+    fireEvent.click(reviewRow)
+    expect(await screen.findByRole('dialog', { name: 'SE170002 - Nguyen Van Kiem' })).toBeInTheDocument()
   })
 
   it('unblocks Instructor at /lecturer/appeals, loads single-ticket evidence, and submits regrade', async () => {
@@ -675,6 +722,80 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     mocks.list.mockResolvedValue([perQuestionAppeal])
     mocks.getEvidence.mockResolvedValue(multiQuestionEvidence)
 
+    const review = render(
+      <MemoryRouter initialEntries={['/lecturer/appeals/appeal-q2']}>
+        <Routes>
+          <Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+    expect(await drawer.findByText('Phần 2: Thiết kế')).toBeInTheDocument()
+    expect(drawer.queryByRole('button', { name: 'Phần thi' })).toBeNull()
+    expect(drawer.queryByText('Lời nói câu 1')).toBeNull()
+    expect(drawer.getByText('Lời nói câu 2 bị phúc khảo')).toBeInTheDocument()
+    expect(drawer.getByText('Điểm AI').parentElement).toHaveTextContent('3.30 / 6.00 đ')
+    expect(drawer.getByText('Điểm sau hậu kiểm').parentElement).toHaveTextContent('3.30 / 6.00 đ')
+    expect(drawer.getByText('Giải thích thêm cơ chế Outbox?')).toBeInTheDocument()
+    expect(drawer.queryByRole('spinbutton')).not.toBeInTheDocument()
+    const openResult = async () => {
+      fireEvent.click(drawer.getByRole('button', { name: 'Nhập kết quả chấm lại' }))
+      return within(await screen.findByRole('dialog', { name: 'Kết quả chấm lại' }))
+    }
+    const result = await openResult()
+    expect(result.getByText('Câu 2')).toBeInTheDocument()
+    const scoreInput = result.getByLabelText('Điểm sau phúc khảo')
+    expect(scoreInput).toHaveAttribute('max', '6')
+    expect(scoreInput).toHaveValue(3.3)
+    fireEvent.change(scoreInput, { target: { value: '6.01' } })
+    fireEvent.click(result.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
+    expect(result.getByText(/Điểm phải nằm trong khoảng/)).toBeInTheDocument()
+    expect(result.getByText(/Biên bản cần ít nhất/)).toBeInTheDocument()
+    fireEvent.change(scoreInput, { target: { value: '3.9' } })
+    fireEvent.change(result.getByLabelText('Biên bản chấm lại'), { target: { value: 'Đang đối chiếu câu 2' } })
+    fireEvent.click(result.getByRole('button', { name: 'Quay lại bài làm' }))
+    const reopened = await openResult()
+    expect(reopened.getByText('Câu 2')).toBeInTheDocument()
+    expect(reopened.getByLabelText('Điểm sau phúc khảo')).toHaveValue(3.9)
+    expect(reopened.getByLabelText('Biên bản chấm lại')).toHaveValue('Đang đối chiếu câu 2')
+    expect(mocks.regrade).not.toHaveBeenCalled()
+    fireEvent.click(reopened.getByRole('button', { name: 'Gửi biên bản & chốt điểm' }))
+    await waitFor(() => expect(mocks.regrade).toHaveBeenCalledWith('appeal-q2', {
+      newScore: 6.5, reviewNotes: 'Đang đối chiếu câu 2',
+    }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Kết quả chấm lại' })).not.toBeInTheDocument())
+    review.unmount()
+
+    const parent = multiQuestionEvidence.mainSubmissions![1]
+    const children = [1, 2].map(n => ({
+      ...parent, submissionId: 'child-' + n, questionItemId: 'item-' + n,
+      questionItemOrderIndex: n, questionItemPrompt: 'Ý nhỏ ' + n,
+      transcriptWhisper: 'Trả lời ý ' + n, effectiveMaxPoints: 3,
+    }))
+    for (const submissionId of ['sub-q2', 'child-2']) {
+      mocks.list.mockResolvedValue([{ ...perQuestionAppeal, submissionId }])
+      mocks.getEvidence.mockResolvedValue({ ...multiQuestionEvidence,
+        mainSubmissions: [...multiQuestionEvidence.mainSubmissions!, ...children] })
+      const scoped = render(
+        <MemoryRouter initialEntries={['/lecturer/appeals/appeal-q2']}>
+          <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+        </MemoryRouter>,
+      )
+      const panel = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+      if (submissionId === 'sub-q2') {
+        expect(await panel.findByText('Trả lời ý 1')).toBeInTheDocument()
+        fireEvent.click(panel.getByRole('tab', { name: /Ý 2/ }))
+      } else {
+        expect(await panel.findByText('Trả lời ý 2')).toBeInTheDocument()
+        expect(panel.queryByRole('tab', { name: /Ý 1/ })).toBeNull()
+      }
+      expect(panel.getByText('Trả lời ý 2')).toBeInTheDocument()
+      expect(panel.queryByText('Lời nói câu 1')).toBeNull()
+      scoped.unmount()
+    }
+    mocks.list.mockResolvedValue([perQuestionAppeal])
+    mocks.getEvidence.mockResolvedValue(multiQuestionEvidence)
+
     const { unmount } = render(
       <MemoryRouter initialEntries={['/lecturer/appeals']}>
         <Routes>
@@ -716,6 +837,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     const confirmDialog = await screen.findByRole('alertdialog')
     expect(confirmDialog).toHaveTextContent(/Quyết định: Từ chối/)
     expect(confirmDialog).not.toHaveTextContent(/Điểm đề xuất:/)
+    expect(confirmDialog).not.toHaveTextContent(/BƯỚC 5/i)
   })
 
   it('Wave 2C: formats deterministic appeal GUID with last 8 chars + studentCode and prevents duplicate Phần 1: Phần 1: section badge', async () => {
@@ -1205,5 +1327,79 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
     await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2))
     expect(mocks.getEvidence).toHaveBeenCalledTimes(evidenceCallsBeforeRefresh)
+  })
+
+  it('R2.3 & R2.1: renders Đã chốt điểm on embedded APPROVED badge, dedupes identical reviewNotes/decisionNotes, and omits BƯỚC 5 in legacy EO ConfirmDialog', async () => {
+    const duplicateNoteText = 'Biên bản chấm lại và kết quả trùng nội dung.'
+    const approvedDuplicateAppeal: Appeal = {
+      ...regradedAppeal,
+      id: 'appeal-approved-dedupe',
+      status: 'APPROVED',
+      decision: 'APPROVED',
+      assignedTo: 'lecturer-2',
+      assignedToName: 'Giảng viên B',
+      reviewNotes: duplicateNoteText,
+      decisionNotes: `  ${duplicateNoteText}  `,
+      resolvedAt: '2026-11-16T10:00:00.000Z',
+    }
+
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([approvedDuplicateAppeal])
+
+    const embeddedRender = render(
+      <MemoryRouter initialEntries={['/lecturer/appeals/appeal-approved-dedupe']}>
+        <Routes>
+          <Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Tất cả/ }))
+    const rowButton = await screen.findByRole('button', { name: /SE170003/ })
+    expect(within(rowButton).getByText('Đã chốt điểm')).toBeInTheDocument()
+    expect(within(rowButton).queryByText('Đã chấp thuận')).not.toBeInTheDocument()
+
+    fireEvent.click(rowButton)
+    const drawer = await screen.findByRole('dialog', { name: 'SE170003 - Le Van C' })
+    expect(within(drawer).getByText('Biên bản chấm lại')).toBeInTheDocument()
+    expect(within(drawer).queryByText('Kết quả / nhận xét phúc khảo')).not.toBeInTheDocument()
+    expect(within(drawer).getAllByText(duplicateNoteText)).toHaveLength(1)
+    embeddedRender.unmount()
+
+    // Standalone view also dedupes identical decisionNotes === reviewNotes
+    const standaloneRender = render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Biên bản chấm lại của Giảng viên:')).toBeInTheDocument()
+    expect(screen.queryByText('Kết quả / nhận xét phúc khảo:')).not.toBeInTheDocument()
+    expect(screen.getAllByText(duplicateNoteText)).toHaveLength(1)
+    standaloneRender.unmount()
+
+    // Legacy EO ConfirmDialog must not show "BƯỚC 5"
+    mocks.role = 'ExaminationOfficer'
+    mocks.userId = 'eo-1'
+    mocks.list.mockResolvedValue([regradedAppeal])
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <Routes>
+          <Route path="/examination-officer/appeals/:appealId?" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170003')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
+      target: { value: 'Xác nhận cập nhật điểm cho đơn tồn cũ.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt quyết định cuối' }))
+    const confirmDialog = await screen.findByRole('alertdialog')
+    expect(confirmDialog).not.toHaveTextContent(/BƯỚC 5/i)
+    expect(confirmDialog).toHaveTextContent(/ĐƠN TỒN CŨ/i)
   })
 })

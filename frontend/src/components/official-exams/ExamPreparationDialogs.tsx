@@ -438,7 +438,7 @@ export function ExamBlueprintDialog({
                 </p>
                 <button
                   type="button"
-                  className="shrink-0 text-sm font-bold text-[#1C4D8D] hover:underline"
+                  className="shrink-0 text-sm font-bold text-[#1C4D8D] enabled:hover:underline"
                   aria-expanded={closExpanded}
                   aria-controls="blueprint-clo-details"
                   disabled={!cloIds.length}
@@ -545,7 +545,7 @@ export function ExamBlueprintDialog({
                       setFollowUp((v) => !v)
                       setErrors((v) => ({ ...v, followUp: '' }))
                     }}
-                    className="flex h-10 items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
+                    className="flex h-10 items-center justify-between gap-3 rounded-xl border border-[#4988C4] bg-white px-3 text-sm font-bold text-[#0F2854] transition-colors enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-60"
                   >
                     Câu hỏi phụ
                     <span
@@ -691,7 +691,7 @@ export function ExamBlueprintDialog({
                               setCloIds((ids) => ids.filter((id) => id !== clo.id))
                               setErrors((errors) => ({ ...errors, clos: '' }))
                             }}
-                            className="flex size-6 items-center justify-center rounded-full text-[#1E3A5F] hover:bg-[#E7F3FB] hover:text-[#1C4D8D]"
+                            className="flex size-6 items-center justify-center rounded-full text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D]"
                           >
                             <X className="size-3.5" aria-hidden="true" />
                           </button>
@@ -764,7 +764,7 @@ export function ExamBlueprintDialog({
                 </p>
                 <button
                   type="button"
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-white disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
                   disabled={!activeClos.length || busy}
                   onClick={() =>
                     setDraftClos(
@@ -1077,7 +1077,7 @@ function QuickCourseLecturerAssignDialog({
                 type="button"
                 disabled={busy}
                 onClick={toggleAllVisible}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
               >
                 {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
               </button>
@@ -1356,7 +1356,7 @@ export function ExamAssignmentDialog({
                   type="button"
                   disabled={busy}
                   onClick={() => setCourseAssignOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
                 >
                   <UserRoundPlus className="size-3.5" aria-hidden="true" /> Thêm GV vào môn
                 </button>
@@ -1380,7 +1380,7 @@ export function ExamAssignmentDialog({
                       setSelection(nextSelection)
                       setErrors((old) => ({ ...old, lecturer: '' }))
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition hover:bg-[#E7F3FB] disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
                   >
                     <Check className="size-3.5" /> Chọn tất cả &amp; chia đều
                   </button>
@@ -1474,7 +1474,7 @@ export function ExamAssignmentDialog({
                               }))
                               setErrors((old) => ({ ...old, [l.lecturerId]: '' }))
                             }}
-                            className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                            className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                           >
                             <Minus className="size-3.5" />
                           </button>
@@ -1515,7 +1515,7 @@ export function ExamAssignmentDialog({
                               }))
                               setErrors((old) => ({ ...old, [l.lecturerId]: '' }))
                             }}
-                            className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
+                            className="flex size-8 items-center justify-center rounded-lg text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-35"
                           >
                             <Plus className="size-3.5" />
                           </button>

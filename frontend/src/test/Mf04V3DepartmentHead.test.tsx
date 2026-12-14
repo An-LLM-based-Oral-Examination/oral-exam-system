@@ -838,7 +838,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     const drawer = await screen.findByRole('dialog', { name: 'Xem bộ đề' })
     expect(within(drawer).getByText(/Phần 1: Lý thuyết nền tảng/)).toBeInTheDocument()
     expect(within(drawer).getByText('Trọng số 5.00 đ')).toBeInTheDocument()
-    expect(within(drawer).getByText('Bất kỳ CLO')).toBeInTheDocument()
+    expect(within(drawer).queryByText('Bất kỳ CLO')).not.toBeInTheDocument()
     expect(within(drawer).queryByRole('button', { name: 'Duyệt bộ đề' })).toBeNull()
     expect(examPreparationService.similarity).not.toHaveBeenCalled()
   })

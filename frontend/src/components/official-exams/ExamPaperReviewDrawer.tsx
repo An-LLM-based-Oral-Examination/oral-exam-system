@@ -1,5 +1,5 @@
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
-import { useEffect, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-react'
-import { FormDialog } from '@/design/overlays'
+import { FormDialog, SideDrawer } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { QuestionDetailContent } from '@/components/question/QuestionDetailContent'
@@ -19,6 +19,7 @@ import { DialogScope } from '@/design/DialogContext'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { TextareaField } from '@/components/common/TextareaField'
 import { LoadingState } from '@/components/common/LoadingState'
+import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import {
@@ -50,6 +51,10 @@ const HISTORY_ACTION_LABELS: Record<string, string> = {
   REVOKED: 'Thu hồi bàn giao',
   RETURNED_FOR_REVISION: 'Trả về chỉnh sửa',
 }
+function PaperReviewPopup(props: Pick<ComponentProps<typeof SideDrawer>, 'label' | 'busy' | 'onClose' | 'bodyClassName' | 'header' | 'footer' | 'children'>) {
+  return <FormDialog {...props} spacing="custom" align="center" size="3xl" maxHeight="max-h-[min(92dvh,880px)]" />
+}
+
 export function ExamPaperReviewDrawer({
   paper,
   author,
@@ -60,8 +65,12 @@ export function ExamPaperReviewDrawer({
   onNext,
   onReviewed,
   reviewer = true,
+  sidePanel = false,
+  sidePanelActions,
 }: {
   reviewer?: boolean
+  sidePanel?: boolean
+  sidePanelActions?: ComponentProps<typeof SideDrawer>['footer']
   paper: ExamPaper
   author: string
   clos: CourseClo[]
@@ -220,13 +229,11 @@ export function ExamPaperReviewDrawer({
       setBusy(false)
     }
   }
+  const ReviewOverlay = sidePanel ? SideDrawer : PaperReviewPopup
   return (
     <DialogScope name={paper.setCode}>
-      <FormDialog
-        spacing="custom"
-        align="center"
-        size="3xl"
-        maxHeight="max-h-[min(92dvh,880px)]"
+      <ReviewOverlay
+        {...(sidePanel ? { nonModal: true } : {})}
         label={reviewer ? 'Xem và duyệt bộ đề' : 'Xem bộ đề'}
         busy={busy}
         onClose={close}
@@ -241,11 +248,13 @@ export function ExamPaperReviewDrawer({
               </div>
               <p className="mt-2 text-sm font-semibold wrap-anywhere text-[#1E3A5F]">{author}</p>
               <p className="mt-1 text-xs text-[#1E3A5F]">
-                {questions.length} câu · Đã xem {Math.min(seen.size, questions.length)}/
                 {questions.length} câu
+                {questions.length > 0 && ` · Đã xem ${Math.min(seen.size, questions.length)}/${questions.length} câu`}
               </p>
             </div>
             <div className="flex shrink-0 gap-1.5">
+              {(onPrevious || onNext) && (
+              <>
               <button
                 type="button"
                 className={navButton}
@@ -264,6 +273,8 @@ export function ExamPaperReviewDrawer({
               >
                 <ArrowRight className="size-4" />
               </button>
+              </>
+              )}
               <button
                 type="button"
                 className={navButton}
@@ -276,7 +287,11 @@ export function ExamPaperReviewDrawer({
             </div>
           </div>
         }
-        footer={
+        footer={sidePanel ? (sidePanelActions && (
+          <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[#9EB7D2] bg-white px-5 py-3">
+            {sidePanelActions}
+          </div>
+        )) : (
           <div className="shrink-0 border-t border-[#9EB7D2] bg-white px-5 py-3">
             {decisionError && !action && (
               <div className="mb-3">
@@ -291,10 +306,7 @@ export function ExamPaperReviewDrawer({
                 <div className="grid w-full shrink-0 grid-cols-3 items-center gap-2 sm:flex sm:w-auto sm:justify-end [&>button]:min-w-0 [&>button]:px-1 [&>button]:text-xs sm:[&>button]:px-4 sm:[&>button]:text-sm">
                   <button
                     type="button"
-                    className={cn(
-                      ds.outlineButton,
-                      'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
-                    )}
+                    className={ds.dangerOutlineButton}
                     disabled={busy}
                     onClick={() => {
                       setAction('reject')
@@ -362,12 +374,13 @@ export function ExamPaperReviewDrawer({
               </div>
             )}
           </div>
-        }
+        )}
       >
+        {questions.length > 0 && (
         <div className="sticky top-0 z-10 border-b border-[#9EB7D2] bg-white px-5 pt-3">
           <StatusTabs
             label="Các câu trong bộ đề"
-            className="flex-wrap [&>button]:min-w-0 [&>button]:justify-center [&>button]:gap-1 [&>button]:px-2 [&>button]:text-xs sm:[&>button]:px-2.5 sm:[&>button]:text-sm"
+            className="flex-wrap gap-x-1.5 gap-y-1 [&>button]:min-w-0 [&>button]:justify-center [&>button]:gap-1.5 [&>button]:px-3 [&>button]:text-xs sm:[&>button]:px-4 sm:[&>button]:text-sm"
             value={questionIndex}
             options={questions.map((q, index) => {
               const simPercent =
@@ -386,6 +399,7 @@ export function ExamPaperReviewDrawer({
             }}
           />
         </div>
+        )}
         <div className="min-w-0 space-y-4 overflow-x-hidden p-5">
           {shouldCheckSimilarity && duplicateError ? (
             <ExamLoadError
@@ -440,34 +454,27 @@ export function ExamPaperReviewDrawer({
           {question ? (
             <>
               <div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
                   {(question.sectionTitle || question.sectionOrderIndex != null) && (
-                    <span className={ds.infoChip}>
+                    <p className="min-w-0 wrap-anywhere text-sm font-semibold text-[#1C4D8D]">
                       {formatSectionHeading(question.sectionOrderIndex, question.sectionTitle)}
-                    </span>
-                  )}
-                  {question.questionTypeName && (
-                    <span className={ds.infoChip}>{question.questionTypeName}</span>
+                    </p>
                   )}
                   {question.maxPoints != null && question.maxPoints > 0 && (
-                    <span className={ds.successChip}>
+                    <span className={cn(ds.successChip, 'ml-auto whitespace-nowrap')}>
                       Trọng số {Number(question.maxPoints).toFixed(2)} đ
                     </span>
                   )}
-                  <span className={ds.infoChip}>
-                    {clo?.cloCode ?? (question.cloId ? 'CLO' : 'Bất kỳ CLO')}
-                  </span>
-                  <QuestionDifficultyBadge difficulty={question.difficulty} />
-                  <span className="inline-flex shrink-0 items-center rounded-lg border border-[#9EB7D2] bg-[#DCEAF5] px-2 py-1 text-xs font-bold text-[#1C4D8D]">
-                    {question.bloomLevel}
-                  </span>
-                  {question.bankCurationStatus === 'PENDING_CURATION' && (
-                    <span className={ds.infoChip}>Câu tạo tay · Chờ lọc kho</span>
-                  )}
                 </div>
-                <h3 className="mt-3 text-base font-bold wrap-anywhere text-[#0F2854]">
+                <h3 className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
                   {question.title}
                 </h3>
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
+                  <QuestionDifficultyBadge difficulty={question.difficulty} />
+                  <span>
+                    {[question.questionTypeName, question.bloomLevel, clo?.cloCode].filter(Boolean).join(' · ')}
+                  </span>
+                </div>
                 {clo && (
                   <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-[#1E3A5F]">
                     {clo.description} · Bloom mục tiêu: {clo.bloomLevel}
@@ -475,8 +482,11 @@ export function ExamPaperReviewDrawer({
                 )}
               </div>
               <QuestionDetailContent
+                imageInPopup
+                sampleAnswerBeforeRubric
                 question={{
                   content: question.content,
+                  items: question.items,
                   imageUrl: question.imageUrl,
                   imageAlt: question.imageDescription,
                   sampleAnswer: question.sampleAnswer,
@@ -496,7 +506,7 @@ export function ExamPaperReviewDrawer({
               />
             </>
           ) : (
-            <p className="text-sm text-[#1E3A5F]">Bộ đề chưa có câu hỏi.</p>
+            <EmptyState compact icon={BookOpenCheck} title="Bộ đề chưa có câu hỏi" />
           )}
           <details
             onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
@@ -537,7 +547,7 @@ export function ExamPaperReviewDrawer({
               ))}
           </details>
         </div>
-      </FormDialog>
+      </ReviewOverlay>
       {promotion && (
         <PaperBankPromotionDialog
           paperId={paper.id}

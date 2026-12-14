@@ -242,12 +242,12 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .GroupBy(x => x.SessionId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var officialSetIdsByCourse = (await db.ExamSets.AsNoTracking()
+        var officialSetsByCourse = (await db.ExamSets.AsNoTracking()
             .Where(e => visibleCourseIds.Contains(e.CourseId) && e.IsActive && !e.IsSampleSet && e.Status == ExamSetStatus.Official)
-            .Select(e => new { e.CourseId, e.Id })
+            .Select(e => new { e.CourseId, e.Id, e.StructureId })
             .ToListAsync(ct))
             .GroupBy(e => e.CourseId)
-            .ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToList());
+            .ToDictionary(g => g.Key, g => g.ToList());
 
         var semesterActiveSessionSets = await db.OfficialExamSessionSets.AsNoTracking()
             .Where(ss => visibleCourseIds.Contains(ss.CourseId)
@@ -305,9 +305,13 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                     sessionIsRevocable && ss.TicketCount == 0))
                 .ToList();
 
-            var effectiveBlueprint = x.ExamStructure ?? activeBlueprintsByCourse.GetValueOrDefault(x.CourseId);
+            var activeCourseBlueprint = activeBlueprintsByCourse.GetValueOrDefault(x.CourseId);
+            var effectiveBlueprint = x.ExamStructure ?? activeCourseBlueprint;
             int? blueprintVersion = effectiveBlueprint?.Version;
             int? blueprintDurationMinutes = effectiveBlueprint?.DurationMinutes;
+            var isUsingOutdatedBlueprint = activeCourseBlueprint is not null
+                && effectiveBlueprint is not null
+                && activeCourseBlueprint.Id != effectiveBlueprint.Id;
             int? maxHandedOverDurationMinutes = handedOverRaw.Count > 0
                 ? handedOverRaw.Max(h => h.StructureDurationMinutes)
                 : null;
@@ -324,12 +328,14 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             var handedOverCount = handedOverSets.Count;
             var requiredSetCount = x.RequiredSetCount ?? 0;
 
-            var courseOfficialSetIds = officialSetIdsByCourse.GetValueOrDefault(x.CourseId) ?? [];
+            var courseOfficialSets = officialSetsByCourse.GetValueOrDefault(x.CourseId) ?? [];
             var usedInOtherSessionSameSemester = (activeSessionSetsByCourseSemester.GetValueOrDefault((x.CourseId, x.SemesterId)) ?? [])
                 .Where(ss => ss.SessionId != x.Id)
                 .Select(ss => ss.ExamSetId)
                 .ToHashSet();
-            var approvedSetCount = courseOfficialSetIds.Count(id => !usedInOtherSessionSameSemester.Contains(id));
+            var approvedSetCount = courseOfficialSets.Count(s =>
+                !usedInOtherSessionSameSemester.Contains(s.Id)
+                && (effectiveBlueprint is null || s.StructureId == effectiveBlueprint.Id));
 
             var sessionAssignments = assignmentsRaw.Where(a => a.SessionId == x.Id).ToList();
             var sessionHandedSetIds = handedOverSets.Select(v => v.ExamSetId).ToHashSet();
@@ -350,6 +356,10 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 x.SemesterId,
                 SemesterCode = x.Semester?.Code ?? string.Empty,
                 ExamStructureId = x.ExamStructureId ?? effectiveBlueprint?.Id,
+                ActiveCourseBlueprintId = activeCourseBlueprint?.Id,
+                ActiveCourseBlueprintVersion = activeCourseBlueprint?.Version,
+                ActiveCourseBlueprintName = activeCourseBlueprint?.Name,
+                IsUsingOutdatedBlueprint = isUsingOutdatedBlueprint,
                 Status = status,
                 ApprovedSetCount = approvedSetCount,
                 HandedOverSetCount = handedOverCount,

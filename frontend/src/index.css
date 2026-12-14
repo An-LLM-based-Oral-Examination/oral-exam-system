@@ -149,6 +149,13 @@ body {
   [role='button']:not(:disabled) {
     cursor: pointer;
   }
+  /* Keep a hover affordance on plain buttons, including controls in portalled dialogs. */
+  @media (hover: hover) {
+    :where(button, [role='button']):where(:not(:disabled, [aria-disabled='true'], [role='tab'][aria-selected='true'], [aria-current='step'], [class*='hover:'])):hover {
+      filter: brightness(0.96);
+      box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 8%, transparent);
+    }
+  }
   html {
     @apply font-sans;
   }
@@ -190,5 +197,63 @@ body {
   input[type='password']::-ms-reveal,
   input[type='password']::-ms-clear {
     display: none;
+  }
+}
+
+@keyframes live-orb-ripple {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes live-orb-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes live-bar-wave {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+    opacity: 0.58;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.live-orb-ripple {
+  animation: live-orb-ripple 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.live-orb-breathe {
+  animation: live-orb-breathe 3.2s ease-in-out infinite;
+}
+
+.live-bar-wave {
+  transform-origin: center;
+  animation: live-bar-wave 0.95s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-orb-ripple,
+  .live-orb-breathe,
+  .live-bar-wave {
+    animation: none;
   }
 }

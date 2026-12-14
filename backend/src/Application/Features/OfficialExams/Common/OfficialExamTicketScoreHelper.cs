@@ -23,6 +23,88 @@ internal static class OfficialExamTicketScoreHelper
         && ticket.LecturerAudit is null
         && !ticket.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase));
 
+    private static bool HasSubstantiveSubmissionContent(ExamQuestionSubmission submission) =>
+        !string.IsNullOrWhiteSpace(submission.TranscriptWhisper)
+        || !string.IsNullOrWhiteSpace(submission.InitialVoiceTranscript)
+        || !string.IsNullOrWhiteSpace(submission.WrittenAnswerText)
+        || !string.IsNullOrWhiteSpace(submission.AudioObjectKey)
+        || !string.IsNullOrWhiteSpace(submission.AudioR2Url)
+        || submission.AudioVerifiedAt.HasValue;
+
+    public static int CountSubstantiveAnswers(StudentExamTicket ticket)
+    {
+        if (ticket.Submissions is null || ticket.Submissions.Count == 0)
+        {
+            return 0;
+        }
+
+        return ticket.Submissions.Count(submission =>
+            !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+            && HasSubstantiveSubmissionContent(submission));
+    }
+
+    /// <summary>
+    /// Phân biệt thí sinh đã vào thi / đã chốt nộp bài nhưng không trả lời bất kỳ câu hỏi nào (0 câu có nội dung)
+    /// với thí sinh Vắng thi ([ABSENT]), Đình chỉ ([SUSPENDED]), Kiosk tự khóa, hoặc đang còn làm bài.
+    /// </summary>
+    public static bool HasNoAnswers(StudentExamTicket ticket)
+    {
+        if (IsAbsent(ticket) || IsSuspended(ticket) || IsViolationLocked(ticket))
+        {
+            return false;
+        }
+
+        var isFinalizedOrSubmitted = ticket.SubmittedAt.HasValue
+            || ticket.Status is ExamTicketStatus.Submitted
+                or ExamTicketStatus.AiGraded
+                or ExamTicketStatus.Audited
+                or ExamTicketStatus.Locked
+                or ExamTicketStatus.Published;
+
+        if (!isFinalizedOrSubmitted)
+        {
+            return false;
+        }
+
+        // Nếu giảng viên hậu kiểm đã chấm điểm > 0 (ví dụ nghe lại ghi âm nhỏ hơn ngưỡng STT), không gắn nhãn không làm câu nào.
+        if (ticket.LecturerAudit is not null && ticket.LecturerAudit.AuditedScore > 0m)
+        {
+            return false;
+        }
+
+        var nonDraftSubmissions = (ticket.Submissions ?? Array.Empty<ExamQuestionSubmission>())
+            .Where(submission => !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (nonDraftSubmissions.Any(HasSubstantiveSubmissionContent))
+        {
+            return false;
+        }
+
+        // Nếu vé có Master Audio nhưng vẫn đang chờ Whisper STT xử lý xong, chưa gắn nhãn không làm câu nào.
+        var hasMasterAudio = !string.IsNullOrWhiteSpace(ticket.AudioObjectKey)
+            || !string.IsNullOrWhiteSpace(ticket.AudioR2Url)
+            || ticket.AudioVerifiedAt.HasValue;
+
+        if (hasMasterAudio)
+        {
+            var hasPendingStt = ticket.Status == ExamTicketStatus.Submitted
+                || nonDraftSubmissions.Any(submission =>
+                    string.Equals(submission.GradingStatus, "pending", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(submission.GradingStatus, "transcribing", StringComparison.OrdinalIgnoreCase)
+                    || (submission.GradingJob is not null
+                        && (string.Equals(submission.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(submission.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase))));
+
+            if (hasPendingStt)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Kiểm tra xem vé thi của sinh viên đã có điểm hoàn chỉnh hay chưa.
     /// Có điểm khi:

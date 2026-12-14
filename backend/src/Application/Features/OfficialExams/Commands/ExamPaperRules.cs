@@ -208,16 +208,16 @@ public static class ExamPaperRules
 
     public static string? ValidateDraftCapacityAndBloom(ExamStructure structure, ExamSet set)
     {
-        if (set.IsSampleSet)
-        {
-            return null;
-        }
-
         var slotCount = structure.Slots?.Count ?? 0;
         var expectedCount = slotCount > 0 ? slotCount : structure.TotalQuestions;
         if (expectedCount > 0 && set.ExamSetQuestions.Count > expectedCount)
         {
             return $"UNPROCESSABLE: Bộ đề chứa {set.ExamSetQuestions.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
+        }
+
+        if (set.IsSampleSet)
+        {
+            return null;
         }
 
         if (slotCount == 0 && expectedCount > 0 && set.ExamSetQuestions.Count == expectedCount)
@@ -510,24 +510,77 @@ public static class ExamPaperRules
             }
         }
 
-        // Kiểm định trần số câu & Bloom TRƯỚC khi chạy bất kỳ Pha 1 SaveChanges nào (tránh commit dang dở)
-        if (!set.IsSampleSet && structure is not null)
+        // Kiểm định trần số câu, Bloom & bám sát Khung đề TRƯỚC khi chạy bất kỳ Pha 1 SaveChanges nào (tránh commit dang dở)
+        if (structure is not null)
         {
             var expectedCount = structureSlots.Count > 0 ? structureSlots.Count : structure.TotalQuestions;
-            if (expectedCount > 0 && desired.Count > expectedCount)
+            if (set.IsSampleSet)
             {
-                return $"UNPROCESSABLE: Bộ đề chứa {desired.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
-            }
-
-            if (structureSlots.Count == 0 && expectedCount > 0 && desired.Count == expectedCount)
-            {
-                var effectiveBloomLevels = desired
-                    .Select(d => (refreshedDirectSourceByPaperId.GetValueOrDefault(d.QuestionId) ?? sourceById[d.QuestionId]).BloomLevel)
-                    .ToList();
-                var bloomErr = ValidateBloomDistribution(structure, effectiveBloomLevels);
-                if (bloomErr is not null)
+                if (desired.Count == 0)
                 {
-                    return bloomErr;
+                    return "VALIDATION: Đề mẫu phải có ít nhất 1 câu hỏi.";
+                }
+
+                if (structureSlots.Count > 0)
+                {
+                    var coveredSampleSlotIds = desired
+                        .Where(d => d.SlotId.HasValue && structureSlotById.ContainsKey(d.SlotId.Value))
+                        .Select(d => d.SlotId!.Value)
+                        .Distinct()
+                        .Count();
+                    if (desired.Count != structureSlots.Count || coveredSampleSlotIds != structureSlots.Count)
+                    {
+                        return $"VALIDATION: Đề mẫu phải gán đủ chính xác {structureSlots.Count} câu hỏi tương ứng với từng Vị trí (Slot) của Khung đề thi thật.";
+                    }
+
+                    foreach (var (slotId, questionId, _) in desired)
+                    {
+                        var targetSlot = structureSlotById[slotId!.Value];
+                        var q = refreshedDirectSourceByPaperId.GetValueOrDefault(questionId) ?? sourceById[questionId];
+                        if (q.QuestionTypeId != targetSlot.QuestionTypeId)
+                        {
+                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp Loại câu hỏi của Khung đề.";
+                        }
+
+                        if (!string.Equals(q.Difficulty, targetSlot.Difficulty, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp độ khó ({targetSlot.Difficulty}) của Khung đề.";
+                        }
+
+                        if (targetSlot.CloId.HasValue && q.CloId != targetSlot.CloId)
+                        {
+                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp CLO mục tiêu của Khung đề.";
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(targetSlot.BloomLevel)
+                            && !string.Equals(q.BloomLevel, targetSlot.BloomLevel, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp mức độ Bloom ({targetSlot.BloomLevel}) của Khung đề.";
+                        }
+                    }
+                }
+                else if (expectedCount > 0 && desired.Count > expectedCount)
+                {
+                    return $"UNPROCESSABLE: Bộ đề mẫu chứa {desired.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
+                }
+            }
+            else
+            {
+                if (expectedCount > 0 && desired.Count > expectedCount)
+                {
+                    return $"UNPROCESSABLE: Bộ đề chứa {desired.Count} câu, vượt quá số lượng tối đa của cấu trúc đề ({expectedCount} câu).";
+                }
+
+                if (structureSlots.Count == 0 && expectedCount > 0 && desired.Count == expectedCount)
+                {
+                    var effectiveBloomLevels = desired
+                        .Select(d => (refreshedDirectSourceByPaperId.GetValueOrDefault(d.QuestionId) ?? sourceById[d.QuestionId]).BloomLevel)
+                        .ToList();
+                    var bloomErr = ValidateBloomDistribution(structure, effectiveBloomLevels);
+                    if (bloomErr is not null)
+                    {
+                        return bloomErr;
+                    }
                 }
             }
         }

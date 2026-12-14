@@ -54,18 +54,18 @@ public sealed class AbortLivePracticeSessionCommandHandler
 
         if (session is null)
         {
-            return Result<AbortLivePracticeSessionResponse>.Failure("NOT_FOUND: Phiên phỏng vấn Live không tồn tại.");
+            return Result<AbortLivePracticeSessionResponse>.Failure("NOT_FOUND: Phiên Trợ giảng AI Live không tồn tại.");
         }
 
         if (session.StudentId != request.StudentId)
         {
-            return Result<AbortLivePracticeSessionResponse>.Failure("FORBIDDEN: Phiên phỏng vấn Live không thuộc về sinh viên này.");
+            return Result<AbortLivePracticeSessionResponse>.Failure("FORBIDDEN: Phiên Trợ giảng AI Live không thuộc về sinh viên này.");
         }
 
         if (!string.Equals(session.PracticeMode, LivePracticeConfigHelper.PracticeModeLiveVoice, StringComparison.OrdinalIgnoreCase))
         {
             return Result<AbortLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên luyện tập này không phải chế độ phỏng vấn Live.");
+                "CONFLICT: Phiên luyện tập này không phải chế độ Trợ giảng AI Live.");
         }
 
         var nowUtc = _clock.GetUtcNow().UtcDateTime;
@@ -91,7 +91,7 @@ public sealed class AbortLivePracticeSessionCommandHandler
         if (!string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
         {
             return Result<AbortLivePracticeSessionResponse>.Failure(
-                "CONFLICT: Phiên phỏng vấn Live đã kết thúc, không thể hủy.");
+                "CONFLICT: Phiên Trợ giảng AI Live đã kết thúc, không thể hủy.");
         }
 
         var elapsedSeconds = Math.Max(0.0, (nowUtc - session.StartedAt).TotalSeconds);

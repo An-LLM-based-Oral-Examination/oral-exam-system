@@ -3807,6 +3807,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("live_quota_refunded");
 
+                    b.Property<string>("LiveSummaryText")
+                        .HasColumnType("text")
+                        .HasColumnName("live_summary_text");
+
                     b.Property<string>("LiveTerminationReason")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
@@ -3882,7 +3886,7 @@ namespace OralExamination.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_practice_sessions_live_duration", "live_duration_seconds IS NULL OR live_duration_seconds >= 0");
 
-                            t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
+                            t.HasCheckConstraint("ck_practice_sessions_live_fields", "(practice_mode = 'live_voice') OR (live_persona IS NULL AND live_duration_seconds IS NULL AND live_termination_reason IS NULL AND live_transcript_json IS NULL AND live_summary_text IS NULL AND live_off_topic_strikes = 0 AND live_quota_refunded = false)");
 
                             t.HasCheckConstraint("ck_practice_sessions_live_persona", "live_persona IS NULL OR live_persona IN ('se_tech_lead', 'se_client', 'ent_examiner')");
 
@@ -3988,6 +3992,12 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<bool>("AllowMultipleDisplays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allow_multiple_displays");
+
                     b.Property<string>("CertificateHash")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -4016,13 +4026,35 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<bool>("EnableFocusMonitoring")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enable_focus_monitoring");
+
+                    b.Property<bool>("EnableKeyboardLockdown")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enable_keyboard_lockdown");
+
                     b.Property<DateTime>("EndTime")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_time");
 
+                    b.Property<bool>("EnforceUniqueDevice")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enforce_unique_device");
+
                     b.Property<Guid?>("ExaminerUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("examiner_user_id");
+
+                    b.Property<string>("ExtensionSettingsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("extension_settings_json");
 
                     b.Property<bool>("IsExamPublished")
                         .ValueGeneratedOnAdd()
@@ -4035,6 +4067,12 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(24)
                         .HasColumnName("max_seats");
+
+                    b.Property<int>("PolicyVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("policy_version");
 
                     b.Property<Guid?>("ProctorUserId")
                         .HasColumnType("uuid")
@@ -4529,7 +4567,7 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("ShiftId", "DeviceId")
                         .IsUnique()
                         .HasDatabaseName("uq_tickets_shift_device")
-                        .HasFilter("device_id IS NOT NULL");
+                        .HasFilter("device_id IS NOT NULL AND status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')");
 
                     b.HasIndex("ShiftId", "SeatNumber")
                         .IsUnique()

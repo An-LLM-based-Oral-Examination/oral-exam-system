@@ -1,4 +1,4 @@
-import { clarifyToastText } from '@/lib/userMessage'
+import { clarifyToastText, NETWORK_ERROR_TOAST } from '@/lib/userMessage'
 
 export type ToastTone = 'success' | 'info' | 'warning' | 'error'
 
@@ -58,6 +58,7 @@ export function dismissToast(id: string) {
 function push(message: string, tone: ToastTone, durationMs?: number) {
   const text = clarifyToastText(message)
   if (!text) return
+  if (text === NETWORK_ERROR_TOAST && toasts.some((item) => item.message === text)) return
 
   const duration = durationMs ?? DURATION_MS[tone]
   const id = `toast-${Date.now()}-${seed++}`

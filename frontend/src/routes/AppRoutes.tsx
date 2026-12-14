@@ -24,11 +24,8 @@ import {
   DepartmentCourseDetailPage,
   QuestionReviewRequestsPage,
   ExamAuthoringPage,
-  ExamAuthoringDetailPage,
   ExamPreparationPage,
   ExamPreparationDetailPage,
-  AppealManagementPage,
-  AuditEvidencePage,
   CreateQuestionPage,
   DeadLetterQueuePage,
   InClassLiveRedirect,
@@ -49,6 +46,9 @@ import {
   ExaminationOfficerGradeSelectorPage,
   ExaminationOfficerGradePublicationPage,
   ExaminationOfficerDlqPage,
+  ExaminationOfficerAppealCoursesPage,
+  ExaminationOfficerCourseAppealsPage,
+  ExaminationOfficerAppealRedirectPage,
   GradeVerificationPage,
   ProfilePage,
   StudentDashboardPage,
@@ -61,6 +61,7 @@ import {
   MockExamPage,
   MockExamSessionPage,
   StudentOfficialExamsPage,
+  LecturerExamReviewPage,
 } from '@/routes/AppRoutePages'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 
@@ -195,9 +196,14 @@ export const appRoutes = createRoutesFromElements(
               path="/examination-officer/grades/:shiftId"
               element={<ExaminationOfficerGradePublicationPage />}
             />
+            <Route path="/examination-officer/appeals" element={<ExaminationOfficerAppealCoursesPage />} />
             <Route
-              path="/examination-officer/appeals/:appealId?"
-              element={<AppealManagementPage />}
+              path="/examination-officer/appeals/courses/:courseId"
+              element={<ExaminationOfficerCourseAppealsPage />}
+            />
+            <Route
+              path="/examination-officer/appeals/:appealId"
+              element={<ExaminationOfficerAppealRedirectPage />}
             />
             <Route path="/examination-officer/dlq" element={<ExaminationOfficerDlqPage />} />
           </Route>
@@ -290,7 +296,7 @@ export const appRoutes = createRoutesFromElements(
           >
             <Route path={ROUTE_PATHS.lecturer.dashboard} element={<LecturerDashboardPage />} />
             <Route path="/lecturer/exam-authoring" element={<ExamAuthoringPage />} />
-            <Route path="/lecturer/exam-authoring/:sessionId/:assignmentId" element={<ExamAuthoringDetailPage />} />
+            <Route path="/lecturer/exam-authoring/:sessionId/:assignmentId" element={<ExamAuthoringPage />} />
             <Route path={ROUTE_PATHS.lecturer.classes} element={<LecturerClassManagementPage />} />
             <Route path={`${ROUTE_PATHS.lecturer.classes}/:classId`} element={<LecturerClassDetailPage />} />
             <Route
@@ -299,10 +305,11 @@ export const appRoutes = createRoutesFromElements(
             />
             <Route path={ROUTE_PATHS.lecturer.questionBank} element={<QuestionStudioPage />} />
             <Route path={ROUTE_PATHS.lecturer.createQuestion} element={<CreateQuestionPage />} />
-            <Route path={ROUTE_PATHS.lecturer.audit} element={<AuditEvidencePage />} />
+            <Route path={ROUTE_PATHS.lecturer.audit} element={<LecturerExamReviewPage />} />
+            <Route path={`${ROUTE_PATHS.lecturer.audit}/:shiftId`} element={<LecturerExamReviewPage />} />
             <Route
               path={`${ROUTE_PATHS.lecturer.appeals}/:appealId?`}
-              element={<AppealManagementPage />}
+              element={<LecturerExamReviewPage />}
             />
           </Route>
         </Route>

@@ -213,6 +213,12 @@ internal static class AuditEvidenceItemBuilder
         var examSetQuestions = ticket.SessionSet?.ExamSet?.ExamSetQuestions?
             .OrderBy(q => q.OrderIndex)
             .ToList();
+        // Match ComputeWeightedTicketScore, including unanswered questions in a flat set.
+        var questionCount = Math.Max(examSetQuestions?.Count ?? 0,
+            orderedSubmissions.Select(s => s.ExamQuestionId).Distinct().Count());
+        decimal? equalPoints = questionCount > 0 &&
+            (examSetQuestions is not { Count: > 0 } || examSetQuestions.Any(q => q.StructureSlot is not { MaxPoints: > 0m }))
+            ? 10m / questionCount : null;
         var setQuestionByQuestionId = examSetQuestions is { Count: > 0 }
             ? examSetQuestions
                 .GroupBy(q => q.ExamQuestionId)
@@ -466,14 +472,15 @@ internal static class AuditEvidenceItemBuilder
                     : OfficialExamScoreAggregator.ComputeQuestionEffectiveScore(main, questionFollowUps, useFinalScore: true))
                 : (decimal?)null;
 
-            decimal? effectiveSlotPoints = slot?.MaxPoints;
-            if (main.QuestionItemId.HasValue && slot is { MaxPoints: > 0m } && mainQuestion?.Items is { Count: > 0 })
+            var questionPoints = equalPoints ?? slot?.MaxPoints;
+            decimal? effectiveSlotPoints = questionPoints;
+            if (main.QuestionItemId.HasValue && questionPoints is > 0m && mainQuestion?.Items is { Count: > 0 })
             {
                 var totalItemWeight = mainQuestion.Items.Sum(i => i.InternalWeight > 0m ? i.InternalWeight : 1.00m);
                 var currentItemWeight = resolvedItem is { InternalWeight: > 0m } ? resolvedItem.InternalWeight : 1.00m;
                 if (totalItemWeight > 0m)
                 {
-                    effectiveSlotPoints = slot.MaxPoints * currentItemWeight / totalItemWeight;
+                    effectiveSlotPoints = questionPoints * currentItemWeight / totalItemWeight;
                 }
             }
 
@@ -500,7 +507,7 @@ internal static class AuditEvidenceItemBuilder
                 SectionOrderIndex = slot?.Section?.OrderIndex,
                 SectionTitle = slot?.Section?.Title,
                 QuestionTypeName = slot?.QuestionType?.Name ?? mainQuestion?.QuestionType?.Name,
-                MaxPoints = slot?.MaxPoints,
+                MaxPoints = questionPoints,
                 EffectiveMaxPoints = effectiveSlotPoints.HasValue
                     ? Math.Round(effectiveSlotPoints.Value, 2, MidpointRounding.AwayFromZero)
                     : null,
@@ -598,11 +605,6 @@ internal static class AuditEvidenceItemBuilder
             isSuspicious = true;
             suspiciousReason = $"Điểm giảng viên chốt ({ticket.LecturerAudit.AuditedScore:F2}) lệch lớn so với AI ban đầu ({ticket.LecturerAudit.OriginalAiScore:F2}).";
         }
-        else if ((finalScore ?? aiScore) is < 5.0m)
-        {
-            isSuspicious = true;
-            suspiciousReason = $"Điểm bài thi dưới mức đạt ({(finalScore ?? aiScore)!.Value:F2} < 5.00). Cần giảng viên hậu kiểm trước khi công bố.";
-        }
 
         ExamQuestion? latestQuestion = null;
         ExamSetQuestion? latestSetQuestion = null;
@@ -682,13 +684,15 @@ internal static class AuditEvidenceItemBuilder
             SectionOrderIndex = latestSlot?.Section?.OrderIndex,
             SectionTitle = latestSlot?.Section?.Title,
             QuestionTypeName = latestSlot?.QuestionType?.Name ?? latestQuestion?.QuestionType?.Name,
-            MaxPoints = latestSlot?.MaxPoints,
-            WeightedAiScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveAi, latestSlot?.MaxPoints),
-            WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveFinal, latestSlot?.MaxPoints),
+            MaxPoints = equalPoints ?? latestSlot?.MaxPoints,
+            WeightedAiScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveAi, equalPoints ?? latestSlot?.MaxPoints),
+            WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(latestEffectiveFinal, equalPoints ?? latestSlot?.MaxPoints),
             TicketTotalAiScore = aiScore,
             TicketTotalFinalScore = finalScore,
             HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
+            HasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket),
+            AnsweredSubmissionCount = OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket),
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
             FollowUpItems = followUpItems.Count > 0 ? followUpItems : null,

@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -12,7 +13,6 @@ import {
   LogOut,
   Play,
   Radio,
-  RefreshCw,
   RotateCcw,
   ScanSearch,
   ShieldAlert,
@@ -28,6 +28,7 @@ import type {
   ExamAntiCheatLog,
   OfficialShiftStatusValue,
   ShiftOverview,
+  KioskEnvironmentPolicy,
 } from '@/types/officialExam.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { eoUi } from '@/components/examination-officer/eoUi'
@@ -94,7 +95,10 @@ function isSeatHardLocked(seat: ShiftAttendanceMonitor['seats'][number]): boolea
   return (seat as SeatWithLockFlag).isLocked === true
 }
 
-function getSeatDisplayStatusMeta(seat: ShiftAttendanceMonitor['seats'][number]): {
+function getSeatDisplayStatusMeta(
+  seat: ShiftAttendanceMonitor['seats'][number],
+  hasNoAnswers = false,
+): {
   label: string
   chipClass: string
 } {
@@ -102,10 +106,14 @@ function getSeatDisplayStatusMeta(seat: ShiftAttendanceMonitor['seats'][number])
   if (seat.isSuspended) {
     return { label: 'Đình chỉ', chipClass: eoUi.pillDanger }
   }
+  if (statusUpper === 'LOCKED' && !isSeatHardLocked(seat)) {
+    return { label: 'Kiosk tự khóa', chipClass: eoUi.pillWarning }
+  }
+  if (hasNoAnswers) {
+    return { label: 'Không làm câu nào (0.00đ)', chipClass: eoUi.pillWarning }
+  }
   if (statusUpper === 'LOCKED') {
-    return isSeatHardLocked(seat)
-      ? { label: 'Đã chốt điểm', chipClass: eoUi.pillBrand }
-      : { label: 'Kiosk tự khóa', chipClass: eoUi.pillWarning }
+    return { label: 'Đã chốt điểm', chipClass: eoUi.pillBrand }
   }
   return getTicketStatusMeta(seat.status)
 }
@@ -199,7 +207,9 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
   const [allowMultipleDisplays, setAllowMultipleDisplays] = useState(false)
-  const [environmentPolicyBusy, setEnvironmentPolicyBusy] = useState(false)
+  const [enableKeyboardLockdown, setEnableKeyboardLockdown] = useState(true)
+  const [enableFocusMonitoring, setEnableFocusMonitoring] = useState(true)
+  const [environmentPolicyDetails, setEnvironmentPolicyDetails] = useState<KioskEnvironmentPolicy | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const loadEpochRef = useRef(0)
@@ -242,7 +252,7 @@ export function ExaminationOfficerShiftMonitorPage() {
     setError('')
     const environmentPolicyRequest = typeof officialExamService.getKioskEnvironmentPolicy === 'function'
       ? officialExamService.getKioskEnvironmentPolicy(shiftId)
-      : Promise.resolve({ shiftId, allowMultipleDisplays: false })
+      : Promise.reject(new Error('Không thể tải chính sách ca thi.'))
     const [attendanceResult, antiCheatResult, environmentPolicyResult, overviewResult] = await Promise.allSettled([
       proctorService.getShiftAttendance(shiftId),
       officialExamService.getAntiCheatLogs(shiftId, undefined, controller.signal),
@@ -262,7 +272,12 @@ export function ExaminationOfficerShiftMonitorPage() {
       setAntiCheatLogs(antiCheatResult.value)
     }
     if (environmentPolicyResult.status === 'fulfilled') {
+      setEnvironmentPolicyDetails(environmentPolicyResult.value)
       setAllowMultipleDisplays(environmentPolicyResult.value.allowMultipleDisplays)
+      setEnableKeyboardLockdown(environmentPolicyResult.value.enableKeyboardLockdown)
+      setEnableFocusMonitoring(environmentPolicyResult.value.enableFocusMonitoring ?? true)
+    } else {
+      setEnvironmentPolicyDetails(null)
     }
     if (overviewResult.status === 'fulfilled') {
       setOverview(overviewResult.value)
@@ -298,6 +313,7 @@ export function ExaminationOfficerShiftMonitorPage() {
     const timer = window.setTimeout(() => {
       if (prevShiftIdRef.current !== shiftId) {
         prevShiftIdRef.current = shiftId
+        setEnvironmentPolicyDetails(null)
         setAttendance(null)
         setOverview(null)
         setEvidence([])
@@ -361,6 +377,15 @@ export function ExaminationOfficerShiftMonitorPage() {
   }, [mergedLogs])
 
   const seats = useMemo(() => attendance?.seats ?? [], [attendance])
+  const noAnswerTicketIds = useMemo(
+    () =>
+      new Set(
+        (overview?.students ?? [])
+          .filter((student) => Boolean(student.hasNoAnswers))
+          .map((student) => student.ticketId),
+      ),
+    [overview],
+  )
 
   const filteredSeats = useMemo(() => {
     return seats.filter((seat) => {
@@ -511,27 +536,6 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
   }
 
-  const updateMultipleDisplayPolicy = async (nextValue: boolean) => {
-    if (!shiftId || environmentPolicyBusy) return
-    setEnvironmentPolicyBusy(true)
-    setError('')
-    try {
-      const updated = await officialExamService.updateKioskEnvironmentPolicy(shiftId, nextValue)
-      setAllowMultipleDisplays(updated.allowMultipleDisplays)
-      toast.success(
-        updated.allowMultipleDisplays
-          ? 'Đã cho phép nhiều màn hình cho ca thi này.'
-          : 'Đã khôi phục yêu cầu chỉ dùng một màn hình.',
-      )
-    } catch (policyError) {
-      const message = userMessage(policyError, 'Không thể cập nhật chính sách màn hình.')
-      setError(message)
-      toast.error(message)
-    } finally {
-      setEnvironmentPolicyBusy(false)
-    }
-  }
-
   return (
     <DialogScope name={attendance?.shiftName}>
       <div className="space-y-3.5">
@@ -659,21 +663,33 @@ export function ExaminationOfficerShiftMonitorPage() {
       <section className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-4 shadow-[0_6px_16px_rgba(15,40,84,0.06)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="font-bold text-[#0F2854]">Cho phép nhiều màn hình</p>
+            <p className="font-bold text-[#0F2854]">Cấu hình chung</p>
             <p className="mt-1 text-sm text-[#526781]">
-              Chỉ áp dụng cho ca thi này. Mặc định tắt; dùng khi trình diễn hoặc phòng thi đã được phê duyệt.
+              Chỉ xem tại đây. Thay đổi tại Bước 2 · Tạo Ca trong chi tiết kỳ thi.
             </p>
           </div>
-          <label className="flex cursor-pointer items-center gap-2 font-semibold text-[#0F2854]">
-            <input
-              type="checkbox"
-              checked={allowMultipleDisplays}
-              disabled={environmentPolicyBusy || loading}
-              onChange={(event) => void updateMultipleDisplayPolicy(event.target.checked)}
-              className="size-5 accent-[#1C4D8D]"
-            />
-            {allowMultipleDisplays ? 'Đang cho phép' : 'Chỉ một màn hình'}
-          </label>
+          {environmentPolicyDetails?.shiftId === shiftId ? <>
+          <div className="rounded-full border border-[#9EB7D2] bg-[#F4F8FC] px-3 py-1.5 font-semibold text-[#0F2854]">
+            {allowMultipleDisplays ? 'Cho phép nhiều màn hình' : 'Chỉ một màn hình'}
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-slate-500">Giám sát mất focus</p>
+            <p className="mt-1 text-sm font-bold text-slate-800">{enableFocusMonitoring ? 'Đang bật' : 'Đang tắt'}</p>
+            <p className="text-xs font-semibold text-slate-500">Khóa bàn phím và tổ hợp phím</p>
+            <p className="mt-1 text-sm font-bold text-slate-800">
+              {enableKeyboardLockdown ? 'Đang bật' : 'Đang tắt'}
+            </p>
+            <p className="text-xs font-semibold text-slate-500">Kiểm tra trùng thiết bị trong ca</p>
+            <p className="mt-1 text-sm font-bold text-slate-800">{environmentPolicyDetails.enforceUniqueDevice ? 'Đang bật' : 'Đang tắt'}</p>
+            <p className="text-xs font-semibold text-slate-500">Ảnh điểm danh</p>
+            <p className="mt-1 text-sm font-bold text-slate-800">{
+              environmentPolicyDetails.checkInPhotoPolicy === 'DISABLED' ? 'Không yêu cầu ảnh' :
+              environmentPolicyDetails.checkInPhotoPolicy === 'REQUIRED_PHOTO_ONLY' ? 'Bắt buộc ảnh, không đối chiếu thay thế' :
+              'Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi'
+            }</p>
+            <p className="mt-1 text-xs text-slate-500">Phiên bản cấu hình: {environmentPolicyDetails.policyVersion}</p>
+          </div>
+          </> : <p role="status" className="text-sm text-amber-800">{loading ? 'Đang tải cấu hình chung…' : 'Chưa tải được cấu hình chung. Vui lòng làm mới để kiểm tra.'}</p>}
         </div>
       </section>
 
@@ -839,7 +855,8 @@ export function ExaminationOfficerShiftMonitorPage() {
               )
               const statusUpper = (seat.status || 'SCHEDULED').trim().toUpperCase()
               const hardLocked = isSeatHardLocked(seat)
-              const ticketStatusMeta = getSeatDisplayStatusMeta(seat)
+              const hasNoAnswers = Boolean(seat.ticketId && noAnswerTicketIds.has(seat.ticketId))
+              const ticketStatusMeta = getSeatDisplayStatusMeta(seat, hasNoAnswers)
               const isFlagged =
                 seat.isSuspended || liveViolations > 0 || (statusUpper === 'LOCKED' && !hardLocked)
               const isSelected = selectedSeat?.seatNumber === seat.seatNumber
@@ -981,8 +998,20 @@ export function ExaminationOfficerShiftMonitorPage() {
                     : 'Chi tiết ghế'}
               </h3>
               {inspectorMode === 'seat' && selectedSeat ? (
-                <span className={getSeatDisplayStatusMeta(selectedSeat).chipClass}>
-                  {getSeatDisplayStatusMeta(selectedSeat).label}
+                <span
+                  className={
+                    getSeatDisplayStatusMeta(
+                      selectedSeat,
+                      Boolean(selectedSeat.ticketId && noAnswerTicketIds.has(selectedSeat.ticketId)),
+                    ).chipClass
+                  }
+                >
+                  {
+                    getSeatDisplayStatusMeta(
+                      selectedSeat,
+                      Boolean(selectedSeat.ticketId && noAnswerTicketIds.has(selectedSeat.ticketId)),
+                    ).label
+                  }
                 </span>
               ) : inspectorMode === 'alerts' ? (
                 <span className={mergedLogs.length > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>

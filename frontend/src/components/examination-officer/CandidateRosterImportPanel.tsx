@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -8,14 +8,17 @@ import {
   Search,
   Trash2,
   UploadCloud,
+  UserPlus,
   UsersRound,
   XCircle,
 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
 import type {
+  AddSessionCandidatesResponse,
   CandidateImportMode,
   CandidateImportPreviewResponse,
   ExamAttemptType,
+  OfficialExamStudentLookup,
   SessionCandidateItem,
   SessionCandidatesResponse,
 } from '@/types/officialExam.types'
@@ -33,6 +36,15 @@ const ACCEPTED_EXTENSIONS = ['.csv', '.xlsx']
 const CANDIDATE_SEARCH_DEBOUNCE_MS = 250
 const PREVIEW_PAGE_SIZE = 50
 const MAX_VISIBLE_PREVIEW_ISSUES = 100
+const MAX_MANUAL_BATCH_SIZE = 200
+
+function parseManualStudentCodes(raw: string): string[] {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((item) => item.trim().toUpperCase())
+    .filter((item) => item.length > 0)
+  return Array.from(new Set(tokens))
+}
 
 interface CandidateRosterImportPanelProps {
   sessionId: string
@@ -57,10 +69,14 @@ export function CandidateRosterImportPanel({
   refreshTrigger = 0,
 }: CandidateRosterImportPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const manualSearchInputRef = useRef<HTMLInputElement>(null)
   const loadEpochRef = useRef(0)
+  const lookupEpochRef = useRef(0)
   const previewPendingRef = useRef(false)
   const commitPendingRef = useRef(false)
   const removePendingRef = useRef(false)
+  const manualAddPendingRef = useRef(false)
+  const [entryMode, setEntryMode] = useState<'file' | 'manual'>('file')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [mode, setMode] = useState<CandidateImportMode>('REPLACE')
   const [preview, setPreview] = useState<CandidateImportPreviewResponse | null>(null)
@@ -78,6 +94,19 @@ export function CandidateRosterImportPanel({
   const [removingBusy, setRemovingBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [manualQuery, setManualQuery] = useState('')
+  const [debouncedManualQuery, setDebouncedManualQuery] = useState('')
+  const [lookupResults, setLookupResults] = useState<OfficialExamStudentLookup[]>([])
+  const [lookupLoading, setLookupLoading] = useState(false)
+  const [lookupError, setLookupError] = useState('')
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([])
+  const [manualCodesInput, setManualCodesInput] = useState('')
+  const [manualAdding, setManualAdding] = useState(false)
+  const [manualResult, setManualResult] = useState<AddSessionCandidatesResponse | null>(null)
+
+  const canManualAdd = typeof officialExamService.addSessionCandidates === 'function'
+  const canSearchStudents = typeof officialExamService.searchStudents === 'function'
+  const parsedManualCodes = useMemo(() => parseManualStudentCodes(manualCodesInput), [manualCodesInput])
 
   useEffect(() => {
     const trimmed = search.trim()
@@ -126,6 +155,117 @@ export function CandidateRosterImportPanel({
       loadEpochRef.current += 1
     }
   }, [loadCandidates, refreshTrigger])
+
+  useEffect(() => {
+    const trimmed = manualQuery.trim()
+    if (trimmed === debouncedManualQuery) return
+    const timer = window.setTimeout(
+      () => setDebouncedManualQuery(trimmed),
+      trimmed === '' ? 0 : CANDIDATE_SEARCH_DEBOUNCE_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [debouncedManualQuery, manualQuery])
+
+  const loadStudentLookup = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!sessionId || !canSearchStudents) return
+      const epoch = ++lookupEpochRef.current
+      setLookupLoading(true)
+      setLookupError('')
+      try {
+        const rows = await officialExamService.searchStudents(
+          {
+            q: debouncedManualQuery || undefined,
+            sessionId,
+            pageSize: 20,
+          },
+          signal,
+        )
+        if (epoch !== lookupEpochRef.current) return
+        setLookupResults(rows)
+      } catch (searchError) {
+        if (signal?.aborted || epoch !== lookupEpochRef.current) return
+        setLookupError(userMessage(searchError, 'Không tìm kiếm được danh sách sinh viên.'))
+      } finally {
+        if (epoch === lookupEpochRef.current) {
+          setLookupLoading(false)
+        }
+      }
+    },
+    [canSearchStudents, debouncedManualQuery, sessionId],
+  )
+
+  useEffect(() => {
+    if (entryMode !== 'manual' || !canSearchStudents) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void loadStudentLookup(controller.signal)
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+      lookupEpochRef.current += 1
+    }
+  }, [canSearchStudents, entryMode, loadStudentLookup, refreshTrigger])
+
+  const toggleStudentSelection = (studentId: string) => {
+    setSelectedStudentIds((prev) =>
+      prev.includes(studentId) ? prev.filter((id) => id !== studentId) : [...prev, studentId],
+    )
+  }
+
+  const submitManualCandidates = async (payload: {
+    studentIds?: string[]
+    studentCodes?: string[]
+  }) => {
+    if (!canManualAdd || manualAddPendingRef.current || manualAdding) return
+    const idCount = payload.studentIds?.length ?? 0
+    const codeCount = payload.studentCodes?.length ?? 0
+    if (idCount === 0 && codeCount === 0) {
+      setError('Vui lòng chọn ít nhất một sinh viên hoặc nhập ít nhất một MSSV.')
+      return
+    }
+    if (idCount + codeCount > MAX_MANUAL_BATCH_SIZE) {
+      setError(
+        `Mỗi lần thêm thủ công tối đa ${MAX_MANUAL_BATCH_SIZE} thí sinh. Với danh sách lớn hơn, hãy dùng tệp Excel/CSV.`,
+      )
+      return
+    }
+    manualAddPendingRef.current = true
+    setManualAdding(true)
+    setError('')
+    setNotice('')
+    setManualResult(null)
+    try {
+      const response = await officialExamService.addSessionCandidates(sessionId, payload)
+      setManualResult(response)
+      if (idCount > 0) setSelectedStudentIds([])
+      if (codeCount > 0) setManualCodesInput('')
+      if (response.addedCount > 0) {
+        const msg = `Đã thêm thủ công ${response.addedCount} thí sinh vào đợt ${formatAttemptTypeLabel(response.examAttemptType)} (tổng ${response.totalCandidateCount} SV · đề xuất ${response.recommendedTotalRooms} phòng).`
+        setNotice(msg)
+        toast.success(`Đã thêm ${response.addedCount} thí sinh vào đợt thi.`)
+      } else {
+        setNotice(
+          `Không có thí sinh mới nào được thêm (tổng hiện tại ${response.totalCandidateCount} SV).`,
+        )
+      }
+      if (pageNumber !== 1) {
+        setPageNumber(1)
+      } else {
+        await loadCandidates()
+      }
+      if (canSearchStudents) {
+        void loadStudentLookup()
+      }
+      await Promise.resolve(onRosterChanged())
+    } catch (addError) {
+      setError(userMessage(addError, 'Không thể thêm thí sinh thủ công vào đợt thi.'))
+    } finally {
+      manualAddPendingRef.current = false
+      setManualAdding(false)
+    }
+  }
 
   const selectFile = (file: File | undefined) => {
     if (!file || previewPendingRef.current || commitPendingRef.current || previewing || committing) {
@@ -318,6 +458,48 @@ export function CandidateRosterImportPanel({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {canManualAdd ? (
+              <div
+                role="tablist"
+                aria-label="Phương thức thêm thí sinh"
+                className="inline-flex rounded-xl border border-[#8AB4DC] bg-[#EDF5FD] p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={entryMode === 'file'}
+                  onClick={() => {
+                    setEntryMode('file')
+                    setError('')
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                    entryMode === 'file'
+                      ? 'bg-[#1C4D8D] text-white shadow-xs'
+                      : 'text-[#1C4D8D] hover:bg-white/70',
+                  )}
+                >
+                  <UploadCloud className="size-3.5" aria-hidden="true" /> Nhập tệp Excel/CSV
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={entryMode === 'manual'}
+                  onClick={() => {
+                    setEntryMode('manual')
+                    setError('')
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                    entryMode === 'manual'
+                      ? 'bg-[#1C4D8D] text-white shadow-xs'
+                      : 'text-[#1C4D8D] hover:bg-white/70',
+                  )}
+                >
+                  <UserPlus className="size-3.5" aria-hidden="true" /> Thêm thủ công
+                </button>
+              </div>
+            ) : null}
             <button
               type="button"
               className={eoUi.btnOutline}
@@ -367,6 +549,228 @@ export function CandidateRosterImportPanel({
             </div>
           ) : null}
 
+          {entryMode === 'manual' && canManualAdd ? (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {canSearchStudents ? (
+                <div className={cn(eoUi.modalSection, 'flex flex-col justify-between gap-3 p-4')}>
+                  <div className="space-y-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-[#0F2854]">
+                        Tìm và chọn sinh viên trực tiếp
+                      </h4>
+                      <p className="mt-0.5 text-xs text-[#64748B]">
+                        Ưu tiên sinh viên đang học môn này trong học kỳ. Tích chọn để thêm nhanh vào đợt thi.
+                      </p>
+                    </div>
+                    <label className="relative block">
+                      <span className="sr-only">Tìm sinh viên theo MSSV, họ tên hoặc email</span>
+                      <Search
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#64748B]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        ref={manualSearchInputRef}
+                        type="search"
+                        className={cn(eoUi.inputField, 'h-9 pl-9 text-xs')}
+                        placeholder="Nhập MSSV, họ tên hoặc email để tìm…"
+                        value={manualQuery}
+                        onChange={(event) => setManualQuery(event.target.value)}
+                      />
+                    </label>
+
+                    {lookupError ? (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
+                      >
+                        {lookupError}
+                      </div>
+                    ) : null}
+
+                    <div className={cn(eoUi.innerCard, 'max-h-64 divide-y divide-[#DCEBF7] overflow-y-auto')}>
+                      {lookupLoading ? (
+                        <div className="flex items-center justify-center gap-2 p-6 text-xs font-medium text-[#64748B]">
+                          <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
+                          Đang tìm kiếm sinh viên…
+                        </div>
+                      ) : lookupResults.length === 0 ? (
+                        <p className="p-5 text-center text-xs text-[#64748B]">
+                          Không tìm thấy sinh viên đang hoạt động phù hợp từ khóa.
+                        </p>
+                      ) : (
+                        lookupResults.map((student) => {
+                          const isChecked = selectedStudentIds.includes(student.studentId)
+                          return (
+                            <label
+                              key={student.studentId}
+                              className={cn(
+                                'flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-xs transition-colors',
+                                student.isAlreadyCandidate
+                                  ? 'cursor-not-allowed bg-slate-50/80 opacity-65'
+                                  : isChecked
+                                    ? 'bg-[#E6F2FD]'
+                                    : 'hover:bg-[#F4F9FD]',
+                              )}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  disabled={student.isAlreadyCandidate || manualAdding}
+                                  checked={student.isAlreadyCandidate || isChecked}
+                                  onChange={() => toggleStudentSelection(student.studentId)}
+                                  className="size-4 shrink-0 accent-[#1C4D8D]"
+                                />
+                                <span className="min-w-0">
+                                  <span className="flex flex-wrap items-center gap-1.5">
+                                    <strong className="font-mono font-semibold text-[#1C4D8D]">
+                                      {student.studentCode || '—'}
+                                    </strong>
+                                    <span className="truncate font-semibold text-[#0F2854]">
+                                      {student.fullName}
+                                    </span>
+                                  </span>
+                                  {student.email ? (
+                                    <span className="block truncate text-[11px] text-[#64748B]">
+                                      {student.email}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </span>
+                              <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                                {student.isAlreadyCandidate ? (
+                                  <span className={eoUi.pillNeutral}>Đã có</span>
+                                ) : student.isEnrolledInCourse ? (
+                                  <span className={eoUi.pillSuccess}>Trong môn</span>
+                                ) : (
+                                  <span className={eoUi.pillWarning}>Ngoài lớp</span>
+                                )}
+                              </span>
+                            </label>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCEBF7] pt-3">
+                    <span className="text-xs font-medium text-[#475569]">
+                      Đã chọn:{' '}
+                      <strong className="font-semibold text-[#0F2854] tabular-nums">
+                        {selectedStudentIds.length}
+                      </strong>{' '}
+                      sinh viên
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {selectedStudentIds.length > 0 ? (
+                        <button
+                          type="button"
+                          disabled={manualAdding}
+                          onClick={() => setSelectedStudentIds([])}
+                          className={cn(eoUi.btnOutline, 'h-8 px-2.5 text-xs')}
+                        >
+                          Bỏ chọn
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={selectedStudentIds.length === 0 || manualAdding}
+                        onClick={() =>
+                          void submitManualCandidates({ studentIds: selectedStudentIds })
+                        }
+                        className={cn(eoUi.btnPrimary, 'h-8 px-3 text-xs')}
+                      >
+                        {manualAdding ? (
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                        ) : (
+                          <UserPlus className="size-3.5" />
+                        )}
+                        Thêm {selectedStudentIds.length > 0 ? `${selectedStudentIds.length} ` : ''}thí sinh
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className={cn(eoUi.modalSection, 'flex flex-col justify-between gap-3 p-4')}>
+                <div className="space-y-2.5">
+                  <div>
+                    <h4 className="text-sm font-semibold text-[#0F2854]">
+                      Nhập nhanh danh sách MSSV
+                    </h4>
+                    <p className="mt-0.5 text-xs text-[#64748B]">
+                      Nhập hoặc dán một hoặc nhiều MSSV cách nhau bằng dấu phẩy, khoảng trắng hoặc xuống dòng (tối đa {MAX_MANUAL_BATCH_SIZE} MSSV/lần).
+                    </p>
+                  </div>
+                  <label className="block" htmlFor={`manual-student-codes-${sessionId}`}>
+                    <span className="sr-only">Danh sách mã số sinh viên nhập thủ công</span>
+                    <textarea
+                      id={`manual-student-codes-${sessionId}`}
+                      rows={6}
+                      disabled={manualAdding}
+                      className={cn(eoUi.textareaField, 'min-h-[152px] font-mono text-xs')}
+                      placeholder={'SE180001, SE180002\nSE180003'}
+                      value={manualCodesInput}
+                      onChange={(event) => {
+                        setManualCodesInput(event.target.value)
+                        if (error) setError('')
+                      }}
+                    />
+                  </label>
+                  {manualResult &&
+                  (manualResult.alreadyExistsStudentCodes.length > 0 ||
+                    manualResult.notFoundStudentCodes.length > 0) ? (
+                    <div
+                      role="status"
+                      className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+                    >
+                      {manualResult.alreadyExistsStudentCodes.length > 0 ? (
+                        <p>
+                          Đã có trong đợt thi ({manualResult.alreadyExistsStudentCodes.length}):{' '}
+                          <span className="font-mono">
+                            {manualResult.alreadyExistsStudentCodes.join(', ')}
+                          </span>
+                        </p>
+                      ) : null}
+                      {manualResult.notFoundStudentCodes.length > 0 ? (
+                        <p>
+                          Không tìm thấy tài khoản sinh viên ({manualResult.notFoundStudentCodes.length}):{' '}
+                          <span className="font-mono">
+                            {manualResult.notFoundStudentCodes.join(', ')}
+                          </span>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCEBF7] pt-3">
+                  <span className="text-xs font-medium text-[#475569]">
+                    Nhận diện:{' '}
+                    <strong className="font-semibold text-[#0F2854] tabular-nums">
+                      {parsedManualCodes.length}
+                    </strong>{' '}
+                    MSSV hợp lệ
+                  </span>
+                  <button
+                    type="button"
+                    disabled={parsedManualCodes.length === 0 || manualAdding}
+                    onClick={() =>
+                      void submitManualCandidates({ studentCodes: parsedManualCodes })
+                    }
+                    className={cn(eoUi.btnPrimary, 'h-8 px-3 text-xs')}
+                  >
+                    {manualAdding ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <UserPlus className="size-3.5" />
+                    )}
+                    Thêm theo MSSV
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="flex flex-wrap items-center gap-4">
             <span className="text-xs font-medium text-[#475569]">Cách cập nhật:</span>
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#0F2854]">
@@ -577,6 +981,8 @@ export function CandidateRosterImportPanel({
               </div>
             </div>
           ) : null}
+            </>
+          )}
         </div>
       </section>
 

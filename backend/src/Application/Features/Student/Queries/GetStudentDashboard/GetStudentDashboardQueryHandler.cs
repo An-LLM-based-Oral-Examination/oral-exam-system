@@ -361,6 +361,8 @@ public sealed class GetStudentDashboardQueryHandler(
                 .Include(t => t.Submissions)
                     .ThenInclude(s => s.QuestionItem)
                 .Include(t => t.Submissions)
+                    .ThenInclude(s => s.GradingJob)
+                .Include(t => t.Submissions)
                     .ThenInclude(s => s.AiEvaluations)
                         .ThenInclude(e => e.Details)
                             .ThenInclude(d => d.Criterion)
@@ -405,6 +407,10 @@ public sealed class GetStudentDashboardQueryHandler(
                 EndTime = t.Shift?.EndTime ?? t.CheckedInAt,
                 SeatNumber = t.SeatNumber,
                 Status = t.Status,
+                ShiftStatus = t.Shift?.Status ?? string.Empty,
+                SubmittedAt = t.SubmittedAt,
+                HasNoAnswers = isGradeVisible
+                    && OralExamination.Application.Features.OfficialExams.Common.OfficialExamTicketScoreHelper.HasNoAnswers(t),
                 FinalScore = visibleScore,
                 IsLocked = t.IsLocked,
                 StudentAcknowledgementStatus = t.StudentAcknowledgementStatus ?? "PENDING",

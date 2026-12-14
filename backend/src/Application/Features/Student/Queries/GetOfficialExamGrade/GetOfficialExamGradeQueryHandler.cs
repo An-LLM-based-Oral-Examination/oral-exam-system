@@ -351,7 +351,9 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
              a.Status == AppealStatus.AssignedToLecturer ||
              a.Status == AppealStatus.RegradedByLecturer), cancellationToken);
         if (hasOpenAppeal) restriction = "Đang có đơn phúc khảo được xử lý.";
-        var canAcknowledge = publishedAt.HasValue && !hasOpenAppeal &&
+        var hasAppeal = hasOpenAppeal || await _context.AppealRequests.AsNoTracking()
+            .AnyAsync(a => a.TicketId == ticket.Id && a.Status != AppealStatus.Cancelled, cancellationToken);
+        var canAcknowledge = publishedAt.HasValue && !hasAppeal &&
             !ticket.StudentAcknowledgementStatus.Equals("ACKNOWLEDGED", StringComparison.OrdinalIgnoreCase);
 
         var publishedBy = ticket.Shift?.Session?.CreatedByUser?.Email

@@ -17,7 +17,9 @@ export function ExamPaperRows({
   onDelete,
   selection,
   incompleteReason,
+  fullWidth = false,
 }: {
+  fullWidth?: boolean
   selection?: { ids: string[]; eligibleIds: string[]; onToggle: (id: string) => void }
   incompleteReason?: (paper: ExamPaper) => string | null
   onEdit?: (id: string) => void
@@ -29,7 +31,7 @@ export function ExamPaperRows({
   onSelect: (id: string) => void
 }) {
   return (
-    <DividedList as="div" className="mt-2 px-4 sm:px-5">
+    <DividedList as="div" className={fullWidth ? ds.dividedList : 'mt-2 px-4 sm:px-5'}>
       {papers.map((p) => {
         const incompleteLabel = incompleteReason?.(p)
         return (
@@ -46,8 +48,11 @@ export function ExamPaperRows({
             }
           }}
           className={cn(
-            'grid min-w-0 cursor-pointer items-center gap-4 border-l-4 border-l-transparent py-4 pr-1 pl-1 focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:grid-cols-[minmax(0,1fr)_130px_75px_auto]',
-            selectedId === p.id && 'border-l-[#1C4D8D] bg-[#E7F3FB]',
+            'grid min-w-0 cursor-pointer items-center focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:grid-cols-[minmax(0,1fr)_130px_75px_auto]',
+            fullWidth ? cn(ds.dividedListRow, 'gap-3 lg:gap-6') : 'gap-4 border-l-4 border-l-transparent py-4 pr-1 pl-1',
+            selectedId === p.id && (fullWidth
+              ? 'bg-[#E7F3FB] shadow-[inset_4px_0_0_0_#1C4D8D]'
+              : 'border-l-[#1C4D8D] bg-[#E7F3FB]'),
           )}
         >
           <div className="flex min-w-0 items-center gap-3">
@@ -97,7 +102,7 @@ export function ExamPaperRows({
             {onEdit && ['DRAFT', 'NEEDS_REVISION'].includes(p.status) && (
               <button
                 type="button"
-                className={ds.outlineButton}
+                className={cn(ds.outlineButton, fullWidth && ds.listRowAction)}
                 onClick={(e) => {
                   e.stopPropagation()
                   onEdit(p.id)
@@ -110,8 +115,8 @@ export function ExamPaperRows({
               <button
                 type="button"
                 className={cn(
-                  ds.outlineButton,
-                  'border-[#c2415b] text-[#9f1239] hover:border-[#9f1239] hover:bg-[#fff1f3]',
+                  ds.dangerOutlineButton,
+                  fullWidth && ds.listRowAction,
                 )}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -124,7 +129,7 @@ export function ExamPaperRows({
             )}
             <button
               type="button"
-              className={cn(ds.outlineButton, 'justify-self-end')}
+              className={cn(ds.outlineButton, fullWidth && ds.listRowAction, 'justify-self-end')}
               onClick={(e) => {
                 e.stopPropagation()
                 onSelect(p.id)
@@ -251,8 +256,8 @@ export function ExamAssignmentRows({
                         : `Không thể gỡ vì giảng viên đã tạo ${linkedPaperCount} bộ đề gắn với phân công này`
                     }
                     className={cn(
-                      ds.outlineButton,
-                      'h-9 border-[#c2415b] bg-[#fff7f8] px-3 text-xs text-[#9f1239] hover:border-[#9f1239] hover:bg-[#ffe9ed] disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                      ds.dangerOutlineButton,
+                      'h-9 px-3 text-xs disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
                     )}
                     onClick={() => onDelete(a)}
                   >

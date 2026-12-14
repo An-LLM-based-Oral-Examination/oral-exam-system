@@ -2683,7 +2683,7 @@ export const PracticeSessionPage: React.FC = () => {
                 aria-label="Kết thúc phiên luyện tập"
                 onClick={openStopConfirmation}
                 disabled={isCompleting}
-                className="flex size-9 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex size-9 items-center justify-center rounded-full border border-white/60 bg-white/10 text-white transition enabled:hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <X className="size-4" />
               </button>
@@ -2803,7 +2803,7 @@ export const PracticeSessionPage: React.FC = () => {
           type="button"
           onClick={() => void reconcilePendingSubmission(runtime)}
           disabled={isSubmitting}
-          className="mx-auto flex h-10 items-center gap-2 rounded-xl border border-amber-600 bg-white px-4 text-sm font-bold text-amber-700 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-amber-50 focus-visible:outline-2 focus-visible:outline-amber-500 disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+          className="mx-auto flex h-10 items-center gap-2 rounded-xl border border-amber-600 bg-white px-4 text-sm font-bold text-amber-700 shadow-sm transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-amber-50 focus-visible:outline-2 focus-visible:outline-amber-500 disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
         >
           <RefreshCw
             className={`size-4 ${isSubmitting ? 'animate-spin motion-reduce:animate-none' : ''}`}
@@ -2817,7 +2817,7 @@ export const PracticeSessionPage: React.FC = () => {
           type="button"
           onClick={() => void synchronizeSession(true)}
           disabled={isManualSyncing}
-          className="mx-auto flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#f1f6ff] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+          className="mx-auto flex min-h-10 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-4 text-sm font-bold text-[#1C4D8D] shadow-sm transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#f1f6ff] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
         >
           <RefreshCw
             className={cn('size-3.5', isManualSyncing && 'animate-spin motion-reduce:animate-none')}
@@ -2850,7 +2850,7 @@ export const PracticeSessionPage: React.FC = () => {
                 type="button"
                 onClick={handleReopenResolvedScorecard}
                 disabled={isSubmitting || isCompleting}
-                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3.5 text-xs font-bold text-[#1C4D8D] shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#edf5ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3.5 text-xs font-bold text-[#1C4D8D] shadow-sm transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#edf5ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
               >
                 <Sparkles className="size-3.5" aria-hidden="true" />
                 Xem lại bảng điểm
@@ -2859,7 +2859,7 @@ export const PracticeSessionPage: React.FC = () => {
                 type="button"
                 onClick={() => void moveAfterScorecard()}
                 disabled={isSubmitting || isCompleting}
-                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-[0_8px_18px_rgba(28,77,141,0.2)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
+                className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-[0_8px_18px_rgba(28,77,141,0.2)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none"
               >
                 <RefreshCw
                   className={cn(
@@ -2948,8 +2948,8 @@ export const PracticeSessionPage: React.FC = () => {
                     className={cn(
                       'inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
                       isReadingQuestion
-                        ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] hover:border-rose-700 hover:bg-[#ffe4e9] focus-visible:outline-[#9f1239]'
-                        : 'border-[#4988C4] bg-white text-[#1C4D8D] hover:border-[#1C4D8D] hover:bg-[#F4FBFD] focus-visible:outline-[#1C4D8D]',
+                        ? 'border-rose-600 bg-[#fff1f3] text-[#9f1239] enabled:hover:border-rose-700 enabled:hover:bg-[#ffe4e9] focus-visible:outline-[#9f1239]'
+                        : 'border-[#4988C4] bg-white text-[#1C4D8D] enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#F4FBFD] focus-visible:outline-[#1C4D8D]',
                     )}
                   >
                     {isReadingQuestion ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
@@ -3279,7 +3279,7 @@ export const PracticeSessionPage: React.FC = () => {
                 }}
                 disabled={!canSubmitCurrentAnswer}
                 className={cn(
-                  'inline-flex min-h-9 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-3 text-xs font-bold text-white shadow-[0_10px_24px_rgba(36,94,234,0.2)] transition hover:-translate-y-0.5 hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none sm:w-auto',
+                  'inline-flex min-h-9 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-3 text-xs font-bold text-white shadow-[0_10px_24px_rgba(36,94,234,0.2)] transition enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none sm:w-auto',
                 )}
               >
                 {isSubmitting ? (
@@ -3329,7 +3329,7 @@ export const PracticeSessionPage: React.FC = () => {
                 persistAnswerDraft(nextDraft, nextMode, false, null)
               }}
               disabled={isInputModeLocked}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none"
             >
               {answerInputMode === 'voice' ? (
                 <>
@@ -3360,7 +3360,7 @@ export const PracticeSessionPage: React.FC = () => {
                     isCompleting
                   }
                   className={cn(
-                    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#0F2854] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 motion-reduce:transform-none',
+                    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-2.5 text-xs font-bold text-[#0F2854] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 motion-reduce:transform-none',
                   )}
                 >
                   <ArrowLeft className="size-3.5" /> Quay lại
@@ -3380,7 +3380,7 @@ export const PracticeSessionPage: React.FC = () => {
                     isCompleting
                   }
                   className={cn(
-                    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
+                    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
                   )}
                 >
                   Bỏ qua <ArrowLeft className="size-3.5 rotate-180" />
@@ -3400,7 +3400,7 @@ export const PracticeSessionPage: React.FC = () => {
                     isCompleting
                   }
                   className={cn(
-                    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-[0_6px_14px_rgba(36,94,234,0.2)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0F2854] hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
+                    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#1C4D8D] px-3.5 text-xs font-bold text-white shadow-[0_6px_14px_rgba(36,94,234,0.2)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
                   )}
                 >
                   <Send className="size-3.5" /> Nộp bài

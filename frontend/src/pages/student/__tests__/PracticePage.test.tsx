@@ -195,7 +195,21 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
     expect(screen.getByText(/10 câu hỏi · khoảng/i)).toBeInTheDocument()
   })
 
-  it('shows inline error with retry button on course load failure and allows clearing numeric count input via Backspace', async () => {
+  it('shows an unavailable state without a retry button when courses cannot load', async () => {
+    vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('Network Error'))
+
+    render(
+      <MemoryRouter>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Không tải được danh sách môn học')).toBeInTheDocument()
+    expect(screen.queryByText('Chưa có môn để luyện tập.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Thử lại/i })).not.toBeInTheDocument()
+  })
+
+  it('allows clearing numeric count input via Backspace', async () => {
     vi.mocked(practiceService.getRuntimeConfig).mockResolvedValue({
       minMixedPracticeQuestions: 3,
       maxMixedPracticeQuestions: 10,
@@ -205,16 +219,11 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
       transcriptBufferSeconds: 60,
       courseId: '11111111-1111-4111-8111-111111111111',
     })
-    vi.mocked(courseService.getEnrolledCourses).mockRejectedValueOnce(new Error('500 Server Error'))
-
     render(
       <MemoryRouter>
         <PracticePage />
       </MemoryRouter>,
     )
-
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Thử lại/i }))
 
     expect(await screen.findByRole('button', { name: 'Chọn môn học' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: /Luyện trọn gói/i }))
@@ -250,12 +259,47 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
         courseCode: 'PRN231',
         courseName: 'Building Cross-Platform Back-End Application With .NET',
         practiceMode: 'live_voice',
-        status: 'in_progress',
-        totalQuestions: 1,
-        answeredQuestions: 1,
+        status: 'completed',
+        totalQuestions: 0,
+        answeredQuestions: 0,
         averageScore: null,
+        liveDurationSeconds: 125,
+        liveTerminationReason: 'completed_by_student',
+        hasLiveSummary: true,
         startedAt: '2026-12-10T02:00:00Z',
-        endedAt: null,
+        endedAt: '2026-12-10T02:02:05Z',
+      },
+      {
+        sessionId: '44444444-4444-4444-8444-444444444444',
+        courseId: '11111111-1111-4111-8111-111111111111',
+        courseCode: 'PRN231',
+        courseName: 'Guard Terminated Session',
+        practiceMode: 'live_voice',
+        status: 'completed',
+        totalQuestions: 0,
+        answeredQuestions: 0,
+        averageScore: null,
+        liveDurationSeconds: 45,
+        liveTerminationReason: 'off_topic_terminated',
+        hasLiveSummary: true,
+        startedAt: '2026-12-10T01:00:00Z',
+        endedAt: '2026-12-10T01:00:45Z',
+      },
+      {
+        sessionId: '55555555-5555-4555-8555-555555555555',
+        courseId: '11111111-1111-4111-8111-111111111111',
+        courseCode: 'PRN231',
+        courseName: 'Abandoned Live Session',
+        practiceMode: 'live_voice',
+        status: 'abandoned',
+        totalQuestions: 0,
+        answeredQuestions: 0,
+        averageScore: null,
+        liveDurationSeconds: 10,
+        liveTerminationReason: 'aborted',
+        hasLiveSummary: false,
+        startedAt: '2026-12-10T00:30:00Z',
+        endedAt: '2026-12-10T00:30:10Z',
       },
     ])
 
@@ -267,8 +311,14 @@ describe('PracticePage — Dynamic Runtime Config Bounds (M1-3)', () => {
 
     expect(await screen.findByRole('radio', { name: /Luyện từng câu/i })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /Luyện trọn gói/i })).toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: /Phỏng vấn trực tiếp/i })).not.toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: /Xem điểm/i })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /Phỏng vấn trực tiếp|Trợ giảng AI Live/i })).not.toBeInTheDocument()
+    expect(await screen.findByText('Đã tổng kết')).toBeInTheDocument()
+    expect(screen.getByText('Kết thúc sớm')).toBeInTheDocument()
+    expect(screen.getByText('Đã bỏ')).toBeInTheDocument()
+    expect(screen.getByText('2p 05s')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xem tổng kết/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Xem chi tiết/i })).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /Xem điểm/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Tiếp tục/i })).not.toBeInTheDocument()
   })
 })

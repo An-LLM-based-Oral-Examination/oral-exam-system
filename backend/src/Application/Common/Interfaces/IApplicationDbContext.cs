@@ -174,6 +174,18 @@ public interface IApplicationDbContext
     Task<T> ExecuteAppealTransitionAsync<T>(Guid appealId, Func<CancellationToken, Task<T>> transition, CancellationToken cancellationToken = default);
     /// <summary>Serialize an appeal decision with its ticket aggregate to keep the locked audit score consistent.</summary>
     Task<T> ExecuteAppealDecisionAsync<T>(Guid appealId, Guid ticketId, Func<CancellationToken, Task<T>> decision, CancellationToken cancellationToken = default);
+    /// <summary>Serialize an appeal decision/regrade with appeal lock first, then official shift/ticket locks in consistent DAG order.</summary>
+    Task<T> ExecuteAppealShiftDecisionAsync<T>(
+        Guid appealId,
+        Guid? shiftId,
+        Guid? ticketId,
+        Func<CancellationToken, Task<T>> decision,
+        CancellationToken cancellationToken = default) =>
+        shiftId.HasValue
+            ? ExecuteShiftMutationAsync(shiftId.Value, isOfficial: true, decision, cancellationToken)
+            : ticketId.HasValue
+                ? ExecuteAppealDecisionAsync(appealId, ticketId.Value, decision, cancellationToken)
+                : ExecuteAppealTransitionAsync(appealId, decision, cancellationToken);
     /// <summary>Serialize appeal assignments and lecturer workload checks under the same transaction.</summary>
     Task<T> ExecuteAppealAssignmentAsync<T>(IReadOnlyCollection<Guid> appealIds, IReadOnlyCollection<Guid> lecturerIds, Func<CancellationToken, Task<T>> assignment, CancellationToken cancellationToken = default);
     /// <summary>Serialize an all-or-nothing roster import for one official-exam shift.</summary>
@@ -297,6 +309,47 @@ public interface IApplicationDbContext
         }
 
         await SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Chuyển phiên bản hoạt động (is_active) giữa các Khung đề thi thật (OFFICIAL) đã tồn tại trong cùng một môn học.
+    /// Phải được gọi bên trong ExecuteCourseBlueprintLockAsync để đảm bảo tuần tự hóa và toàn vẹn partial unique index.
+    /// </summary>
+    async Task<List<Guid>> SwitchActiveOfficialBlueprintVersionAsync(
+        Guid courseId,
+        Guid targetStructureId,
+        CancellationToken cancellationToken = default)
+    {
+        var activeOthers = await ExamStructures
+            .Where(s => s.CourseId == courseId
+                && s.StructureKind == OralExamination.Domain.Enums.ExamStructureKind.Official
+                && s.IsActive
+                && s.Id != targetStructureId)
+            .ToListAsync(cancellationToken);
+
+        var previousIds = activeOthers.Select(s => s.Id).ToList();
+        foreach (var other in activeOthers)
+        {
+            other.IsActive = false;
+        }
+        if (activeOthers.Count > 0)
+        {
+            await SaveChangesAsync(cancellationToken);
+        }
+
+        var target = await ExamStructures
+            .FirstOrDefaultAsync(
+                s => s.Id == targetStructureId
+                    && s.CourseId == courseId
+                    && s.StructureKind == OralExamination.Domain.Enums.ExamStructureKind.Official,
+                cancellationToken);
+        if (target is not null && !target.IsActive)
+        {
+            target.IsActive = true;
+            await SaveChangesAsync(cancellationToken);
+        }
+
+        return previousIds;
     }
 }
 

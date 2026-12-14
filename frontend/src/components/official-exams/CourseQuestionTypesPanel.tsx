@@ -1,3 +1,4 @@
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
@@ -5,7 +6,6 @@ import {
   Pencil,
   Plus,
   Power,
-  RefreshCw,
   Tag,
   Trash2,
 } from 'lucide-react'
@@ -410,15 +410,7 @@ export function CourseQuestionTypesPanel({
               />
               Hiện loại ngừng hoạt động
             </label>
-            <button
-              type="button"
-              className={ds.outlineButton}
-              disabled={loading}
-              onClick={() => void load()}
-            >
-              <RefreshCw className={cn('size-4', loading && 'animate-spin')} aria-hidden="true" />
-              Làm mới
-            </button>
+            <RefreshButton onClick={() => void load()} busy={loading} />
             <button type="button" className={ds.primaryButton} onClick={openCreateDialog}>
               <Plus className="size-4" aria-hidden="true" />
               Thêm loại câu hỏi
@@ -582,8 +574,8 @@ export function CourseQuestionTypesPanel({
                             : `Xóa loại câu hỏi ${item.name}`
                         }
                         className={cn(
-                          ds.outlineButton,
-                          'h-8 gap-1 border-[#c2415b] bg-[#fff7f8] px-2 text-xs whitespace-nowrap text-[#9f1239] hover:border-[#9f1239] hover:bg-[#ffe9ed] disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                          ds.dangerOutlineButton,
+                          'h-8 gap-1 px-2 text-xs whitespace-nowrap disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
                         )}
                         onClick={() => {
                           setDeleteError('')

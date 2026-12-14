@@ -43,6 +43,11 @@ public sealed class ExamPreparationsController(ISender sender) : ControllerBase
     public async Task<IActionResult> Configure(Guid sessionId, ConfigureExamBlueprint body, CancellationToken ct) =>
         Respond(await sender.Send(new ExamPreparationCommand(sessionId, Actor, Role, PreparationAction.Configure, Blueprint: body), ct));
 
+    [HttpPut("sessions/{sessionId:guid}/preparation/blueprint-version")]
+    [Authorize(Roles = "department_head")]
+    public async Task<IActionResult> SwitchBlueprintVersion(Guid sessionId, SwitchPreparationBlueprintVersion body, CancellationToken ct) =>
+        Respond(await sender.Send(new ExamPreparationCommand(sessionId, Actor, Role, PreparationAction.SwitchBlueprint, TargetStructureId: body.StructureId), ct));
+
     [HttpPost("sessions/{sessionId:guid}/preparation/assignments")]
     [Authorize(Roles = "department_head")]
     public async Task<IActionResult> Assign(Guid sessionId, AssignExamAuthor body, CancellationToken ct) =>
@@ -67,7 +72,7 @@ public sealed class ExamPreparationsController(ISender sender) : ControllerBase
     [HttpPost("preparation/assignments/{id:guid}/submit-review")]
     [Authorize(Roles = "lecturer")]
     public async Task<IActionResult> SubmitAssignment(Guid id, SubmitExamAssignment body, CancellationToken ct) =>
-        Respond(await sender.Send(new SubmitExamAssignmentCommand(id, body.ExamSetIds, Actor, Role), ct));
+        Respond(await sender.Send(new SubmitExamAssignmentCommand(id, body.ExamSetIds, Actor, Role, body.ChangeAssignment), ct));
 
     [HttpPut("exam-sets/{id:guid}/draft")]
     [Authorize(Roles = "lecturer")]

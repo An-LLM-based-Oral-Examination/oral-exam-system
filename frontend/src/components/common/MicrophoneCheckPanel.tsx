@@ -44,7 +44,7 @@ export function MicrophoneCheckPanel({ check }: { check: MicrophoneCheck }) {
           type="button"
           onClick={() => void handleDeviceCheck()}
           disabled={deviceState === 'checking' || deviceState === 'testing'}
-          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] hover:-translate-y-0.5 hover:border-[#4988C4] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_3px_8px_rgba(23,48,96,0.05)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
         >
           {deviceState === 'checking' || deviceState === 'testing' ? (
             <LoaderCircle className="size-3.5 animate-spin" />

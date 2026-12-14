@@ -1,0 +1,861 @@
+import {
+  formatConfidence,
+  formatSubmissionTabLabel,
+  questionParts,
+} from './reviewAnswerUtils'
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { CONFIDENCE_THRESHOLD, reviewSections, submissionNeedsAttention } from './reviewSections'
+import { useEffect, useRef, useState } from 'react'
+import {
+  BookOpen,
+  FileSearch,
+  FileText,
+  MessageSquareMore,
+  Pencil,
+  Play,
+  Sparkles,
+} from 'lucide-react'
+import { ds } from '@/design/system'
+import { cn } from '@/lib/utils'
+import { countWords, resolveSubItemMaxPointsFromGroup } from '@/lib/mf04V4Archetypes'
+import type {
+  AuditEvidenceItem,
+  AuditMainSubmissionItem,
+  AuditFollowUpEvidenceItem,
+} from '@/types/officialExam.types'
+import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
+import {
+  buildRubricMarkerLookup,
+  formatTimelineTime,
+  normalizeCriterionId,
+  resolveTranscriptHighlightTone,
+  scrollElementIntoViewNearest,
+} from '@/lib/evidenceTimeline'
+import { QuestionImage } from '@/components/question/QuestionImage'
+import { StatusTabs } from '@/components/common/StatusTabs'
+export { CONFIDENCE_THRESHOLD }
+function cleanComment(text?: string | null) {
+  return (
+    text
+      ?.trim()
+      .replace(/^Đạt\s+\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*[—–-]\s*/iu, '') ?? ''
+  )
+}
+
+function conciseFeedback(text?: string | null, comments: (string | null | undefined)[] = []) {
+  const seen = new Set(comments.map((comment) => comment?.trim().toLowerCase()))
+  return (text ?? '')
+    .split(/\[Bước\s+\d+\s*[-–][^\]]+\]\s*:?\s*|\n/gi)
+    .map((line) => cleanComment(line.trim().replace(/^\[CoT Grading\]\s*/i, '')))
+    .filter((line) => {
+      const key = line.toLowerCase()
+      if (!line || seen.has(key) || /^Confidence\s*=\s*\d/i.test(line)) return false
+      seen.add(key)
+      return true
+    })
+    .join('\n')
+}
+
+function filterFollowUpsForSubmission(
+  allFollowUps: AuditFollowUpEvidenceItem[],
+  activeSub: AuditMainSubmissionItem | null,
+  mainCount: number,
+): AuditFollowUpEvidenceItem[] {
+  if (allFollowUps.length === 0) return []
+  if (!activeSub || mainCount <= 1) return allFollowUps
+  const hasAnyLinkage = allFollowUps.some((fu) =>
+    Boolean(fu.parentSubmissionId || fu.examQuestionId),
+  )
+  if (!hasAnyLinkage) return allFollowUps
+  return allFollowUps.filter(
+    (fu) =>
+      (fu.parentSubmissionId && fu.parentSubmissionId === activeSub.submissionId) ||
+      (!fu.parentSubmissionId &&
+        fu.examQuestionId &&
+        fu.examQuestionId === activeSub.examQuestionId),
+  )
+}
+
+function isTextWritingSubmission(
+  sub: AuditMainSubmissionItem | null,
+  fallbackAudioUrl?: string | null,
+): boolean {
+  if (!sub) return false
+  return (
+    sub.archetypeCode === 'TEXT_WRITING' ||
+    sub.gradingMode === 'TEXT_RUBRIC' ||
+    (Boolean(sub.writtenAnswerText?.trim()) && !sub.audioR2Url && !fallbackAudioUrl)
+  )
+}
+
+function ConfidenceBadge({ score }: { score?: number | null }) {
+  return (
+  <span
+    className={cn(
+      'inline-flex min-w-10 items-center justify-center rounded-full px-2 py-0.5 align-middle font-bold leading-4 whitespace-nowrap tabular-nums',
+      score == null
+        ? 'bg-[#EDF2F7] text-[#526D8F]'
+        : score < CONFIDENCE_THRESHOLD
+          ? 'bg-[#FFE4E8] text-[#A32232]'
+          : 'bg-[#D6F5E6] text-[#086445]',
+    )}
+  >
+    <span className="sr-only">Độ tin cậy AI </span>
+    {score == null ? (
+      <span title="Chưa có dữ liệu về độ tin cậy AI">
+        <span aria-hidden="true" className="inline-block w-5 rounded-full border-t-2 align-middle" />
+        <span className="sr-only">chưa có dữ liệu</span>
+      </span>
+    ) : (
+      formatConfidence(score)
+    )}
+  </span>
+  )
+}
+
+export function ReviewTabs({
+  mainSubmissions,
+  activeSub,
+  onChange,
+  targetId,
+  inset = false,
+}: {
+  mainSubmissions: AuditMainSubmissionItem[]
+  activeSub: AuditMainSubmissionItem | null
+  onChange: (id: string) => void
+  targetId?: string | null
+  inset?: boolean
+}) {
+  const sections = reviewSections(mainSubmissions, targetId)
+  const current = sections.find(section => activeSub && section.questions.includes(activeSub)) ?? sections[0]
+  if (!current) return null
+  const groups = new Map<string, AuditMainSubmissionItem[]>()
+  for (const item of current.questions) {
+    const key = item.examQuestionId || item.submissionId
+    const group = groups.get(key)
+    if (group) group.push(item)
+    else groups.set(key, [item])
+  }
+  const tabs = [...groups.values()].map(items => {
+    const target = items.find(item => item.submissionId === targetId)
+    const selected = items.find(item => item.submissionId === activeSub?.submissionId)
+    const preferred = selected ?? target ?? items.find(submissionNeedsAttention) ?? items[0]
+    const scores = items.flatMap(item => item.confidenceScore == null ? [] : [item.confidenceScore])
+    return { items, preferred, target, lowest: scores.length ? Math.min(...scores) : null }
+  })
+  return (
+    <div className={cn('sticky top-0 z-20 shrink-0 border-b border-[#CBD8E6] bg-white px-4 pt-2 sm:px-5', inset && '-mx-4 sm:-mx-5')}>
+      {sections.length > 1 && (
+        <div className="mb-2 flex w-full items-center gap-2">
+          <FilterDropMenu label="Phần thi" value={current.value} options={sections}
+            className="min-w-0 flex-1" buttonClassName="font-semibold"
+            descriptionClassName="text-sm font-bold text-[#086445]" menuMinWidth={ds.filterMenuMinWidth} wrapOptions
+            onChange={value => {
+              const section = sections.find(item => item.value === value)
+              if (section && section !== current) onChange(section.preferred.submissionId)
+            }} />
+          <span className={cn(ds.successChip, 'h-10 shrink-0 px-3 py-0 text-base font-extrabold tabular-nums')}>{current.scoreLabel}</span>
+        </div>
+      )}
+      <div key={current.value} className="overflow-x-auto overflow-y-hidden">
+      <StatusTabs
+        label="Danh sách câu hỏi của thí sinh"
+        value={activeSub?.submissionId ?? ''}
+        className="min-w-max flex-nowrap [&>button]:shrink-0 [&>button]:gap-0"
+        options={tabs.map(({ preferred: sub, items, target, lowest }, index) => ({
+          value: sub.submissionId,
+          label: (
+            <>
+              {items.length > 1 ? 'Câu ' + (items[0].orderIndex || index + 1) : formatSubmissionTabLabel(sub, index)}
+              <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">·</span>
+              <ConfidenceBadge score={lowest} />
+
+              {target && (
+                <span className="ml-1.5 text-xs font-semibold text-amber-800">Phúc khảo</span>
+              )}
+            </>
+          ),
+        }))}
+        onChange={onChange}
+      />
+      </div>
+
+    </div>
+  )
+}
+export const ReviewPoints = ({ points, maximum }: { points: number | null; maximum: string }) => (
+  <>
+    {points?.toFixed(2) ?? '—'}
+    <span className="text-sm font-semibold opacity-80"> / {maximum} đ</span>
+  </>
+)
+export function QuestionScores({
+  activeMaxPoints,
+  activeWeightedAi,
+  activeWeightedFinal,
+  activeAiScore,
+  activeFinalScore,
+  showFinal,
+}: {
+  activeMaxPoints: number | null
+  activeWeightedAi?: number | null
+  activeWeightedFinal?: number | null
+  activeAiScore: number | null
+  activeFinalScore: number | null
+  showFinal: boolean
+}) {
+  const formatQuestionPoints = (weighted: number | null | undefined, raw: number | null) => {
+    if (activeMaxPoints == null || activeMaxPoints <= 0) return <span title="Chưa có trọng số câu hỏi">—</span>
+    const points = weighted ?? (raw == null ? null : (raw * activeMaxPoints) / 10)
+    return <ReviewPoints points={points} maximum={activeMaxPoints.toFixed(2)} />
+  }
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#ADCDEE] bg-[#EFF7FF] px-3 py-1.5">
+        <p className="text-xs font-bold text-[#1E3A5F]">Điểm AI</p>
+        <p className="text-lg font-black whitespace-nowrap text-[#174785] tabular-nums sm:text-xl">
+          {formatQuestionPoints(activeWeightedAi, activeAiScore)}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#A6DCCD] bg-[#EFFBF6] px-3 py-1.5">
+        <p className="text-xs font-bold text-[#155F51]">Điểm sau hậu kiểm</p>
+        <p className="text-lg font-black whitespace-nowrap text-[#076552] tabular-nums sm:text-xl">
+          {showFinal ? formatQuestionPoints(activeWeightedFinal, activeFinalScore) : '—'}
+        </p>
+      </div>
+    </div>
+  )
+}
+interface ReviewAnswerProps {
+  activeCandidate: AuditEvidenceItem
+  activeMaxPoints: number | null
+  activeSub: AuditMainSubmissionItem | null
+  mainSubmissions: AuditMainSubmissionItem[]
+  embedded: boolean
+  enableKeyboardShortcuts: boolean
+}
+
+export function ReviewAnswer(props: ReviewAnswerProps & {
+  parentQuestion?: AuditMainSubmissionItem | null
+  onPartChange: (id: string) => void
+  onEditPart?: (id: string) => void
+  targetId?: string | null
+  showFinal?: boolean
+}) {
+  const { activeSub, mainSubmissions, embedded, onEditPart, targetId, showFinal } = props
+  const parts = embedded ? questionParts(activeSub, mainSubmissions).filter(part => !targetId || part.submissionId === targetId) : []
+  if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
+  const item = parts.includes(activeSub) ? activeSub : parts[0]
+  const number = item.questionItemOrderIndex ?? parts.indexOf(item) + 1
+  const maximum = resolveSubItemMaxPointsFromGroup(item, mainSubmissions)
+  const useFinal = showFinal && parts.every(p => p.weightedFinalScore != null || p.finalScore != null)
+  let total: number | null = 0
+  let maxTotal = 0
+  for (const part of parts) {
+    const max = resolveSubItemMaxPointsFromGroup(part, mainSubmissions)
+    if (max == null) {
+      maxTotal = 0
+      break
+    }
+    maxTotal += max
+    const weighted = useFinal ? part.weightedFinalScore : part.weightedAiScore
+    const raw = useFinal ? part.finalScore : part.aiScore
+    const points = weighted ?? (raw == null ? null : raw * max / 10)
+    total = total == null || points == null ? null : total + points
+  }
+  const image = props.parentQuestion?.questionImageUrl ? props.parentQuestion : parts.find(item => item.questionImageUrl)
+  const prompt = props.parentQuestion?.questionContent || parts.find(item => item.questionContent)?.questionContent
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="flex items-center gap-2">
+          <BookOpen className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+          <h3 className="text-base font-bold text-[#0F2854]">Câu hỏi</h3>
+          {parts.length > 1 && <span className={cn(useFinal ? ds.successChip : ds.infoChip, 'tabular-nums')}>
+            {useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} · {maxTotal > 0 ? <ReviewPoints points={total} maximum={maxTotal.toFixed(2)} /> : '—'}
+          </span>}
+          {image && <QuestionImage imageUrl={image.questionImageUrl} imageAlt={image.questionImageDescription}
+            triggerLabel="Xem ảnh" className="ml-auto" />}
+        </div>
+        {prompt && <p className="mt-2 text-[15px] font-semibold leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]">{prompt}</p>}
+      </div>
+      {parts.length > 1 && (
+        <div className="isolate flex border-y border-[#B6CDE5] py-2">
+          <StatusTabs label="Các ý trong câu hỏi" value={item.submissionId}
+            onChange={props.onPartChange} variant="pills"
+            options={parts.map((part, index) => ({
+              value: part.submissionId,
+              label: (
+                <>
+                  Ý {part.questionItemOrderIndex ?? index + 1}
+                  <ConfidenceBadge score={part.confidenceScore} />
+                  {part.submissionId === targetId && 'Phúc khảo'}
+                </>
+              ),
+            }))}
+          />
+        </div>
+      )}
+      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-3">
+        {parts.length === 1 && item.confidenceScore != null && <span className={item.confidenceScore < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
+            Độ tin cậy AI · {formatConfidence(item.confidenceScore)}
+        </span>}
+        <div className="flex items-center gap-3 empty:hidden">
+          {item.questionItemPrompt && item.questionItemPrompt.trim() !== prompt?.trim() && (
+            <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt}</p>
+          )}
+          {onEditPart && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+            className={cn(ds.outlineButton, ds.listRowAction, 'ml-auto shrink-0')}
+            onClick={() => onEditPart(item.submissionId)}>
+            <Pencil className="size-4" aria-hidden="true" /> Chỉnh điểm
+          </button>}
+        </div>
+        {item.questionItemScoringNotes?.trim() && (
+          <p className="rounded-lg bg-[#EFF7FF] px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
+            <strong>Hướng dẫn chấm bổ sung · </strong>{item.questionItemScoringNotes}
+          </p>
+        )}
+        <QuestionScores activeMaxPoints={maximum} activeWeightedAi={item.weightedAiScore}
+          activeWeightedFinal={item.weightedFinalScore} activeAiScore={item.aiScore}
+          activeFinalScore={item.finalScore} showFinal={Boolean(showFinal)} />
+        {submissionNeedsAttention(item) && <p className="rounded-lg bg-[#FFEEF0] px-3 py-2 text-sm font-semibold text-[#8C2836]">
+          {item.suspiciousReason?.trim() || (item.confidenceScore != null && item.confidenceScore < CONFIDENCE_THRESHOLD
+            ? 'Độ tin cậy AI thấp. Kiểm tra phát âm hoặc chất lượng ghi âm.' : 'Ý này được đánh dấu cần kiểm tra.')}
+        </p>}
+        <SubmissionAnswer {...props} activeSub={item} activeMaxPoints={maximum} grouped />
+      </section>
+    </div>
+  )
+}
+
+function SubmissionAnswer({
+  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped,
+}: ReviewAnswerProps & { grouped?: boolean }) {
+  const [timelineSelection, setTimelineSelection] = useState<{
+    scopeKey: string
+    markerIndex: number | null
+    nonce?: number
+  }>({ scopeKey: '', markerIndex: null })
+  const [waveformSeekState, setWaveformSeekState] = useState<
+    (WaveformSeekRequest & { scopeKey: string }) | null
+  >(null)
+  const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const rubricTableRef = useRef<HTMLDivElement>(null)
+  const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
+  const seekNonceRef = useRef(0)
+  const activeSubmissionId = activeSub
+    ? activeSub.submissionId
+    : (activeCandidate?.submissionId ?? null)
+  const activeAudioUrl = activeSub ? activeSub.audioR2Url : (activeCandidate?.audioR2Url ?? null)
+  const activeAudioHash = activeSub
+    ? activeSub.audioHashSha256
+    : (activeCandidate?.audioHashSha256 ?? null)
+  const activeTranscript = activeSub
+    ? activeSub.transcriptWhisper
+    : (activeCandidate?.transcriptWhisper ?? null)
+  const activeCotTrace = activeSub ? activeSub.cotTrace : (activeCandidate?.cotTrace ?? null)
+  const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
+  const reviewSectionClass = embedded
+    ? undefined
+    : cn('rounded-2xl border border-[#9EB7D2] bg-white p-4 sm:p-5', ds.panelShadow)
+  const reviewHeadingClass = cn('font-bold text-[#0F2854]', embedded ? 'text-base' : 'text-sm')
+  const questionTextClass =
+    'text-[15px] font-semibold leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]'
+  const answerTextClass =
+    'text-[15px] font-medium leading-[1.75] whitespace-pre-wrap wrap-anywhere text-[#182230]'
+  const feedbackTextClass = 'text-sm font-medium leading-relaxed wrap-anywhere text-[#243044]'
+  const activeIsTextWriting = isTextWritingSubmission(activeSub, activeAudioUrl)
+  const activeSubLabel = activeSub
+    ? formatSubmissionTabLabel(activeSub, Math.max(0, mainSubmissions.indexOf(activeSub)))
+    : null
+  const activeQuestionTitle = activeSub
+    ? activeSub.questionTitle
+    : (activeCandidate?.questionTitle ?? null)
+  const activeQuestionContent = activeSub
+    ? activeSub.questionContent
+    : (activeCandidate?.questionContent ?? null)
+  const activeQuestionImageUrl = activeSub
+    ? activeSub.questionImageUrl
+    : (activeCandidate?.questionImageUrl ?? null)
+  const activeQuestionImageDescription = activeSub
+    ? activeSub.questionImageDescription
+    : (activeCandidate?.questionImageDescription ?? null)
+  const activeCriterionDetails = activeSub
+    ? (activeSub.criterionDetails ?? [])
+    : (activeCandidate?.criterionDetails ?? [])
+  const feedback = embedded
+    ? conciseFeedback(
+        activeCotTrace,
+        activeCriterionDetails.map((item) => cleanComment(item.comment)),
+      )
+    : activeCotTrace
+  const activeTimelineMarkers = activeSub
+    ? (activeSub.timelineMarkers ?? [])
+    : (activeCandidate?.timelineMarkers ?? [])
+  const activeTimelineScopeKey = `${activeCandidate?.ticketId ?? ''}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`
+  const selectedMarkerIndex =
+    timelineSelection.scopeKey === activeTimelineScopeKey ? timelineSelection.markerIndex : null
+  const selectedTimelineMarker =
+    selectedMarkerIndex !== null ? (activeTimelineMarkers[selectedMarkerIndex] ?? null) : null
+  const activeWaveformSeekRequest: WaveformSeekRequest | null =
+    waveformSeekState?.scopeKey === activeTimelineScopeKey
+      ? {
+          timeSec: waveformSeekState.timeSec,
+          nonce: waveformSeekState.nonce,
+          autoPlay: waveformSeekState.autoPlay,
+        }
+      : null
+  const activeTranscriptHighlightTone = resolveTranscriptHighlightTone(selectedTimelineMarker)
+  const rubricMarkerIndexByCriterion = buildRubricMarkerLookup(activeTimelineMarkers)
+
+  const jumpToTimelineMarker = (markerIndex: number) => {
+    const marker = activeTimelineMarkers[markerIndex]
+    if (!marker) return
+    pendingScrollTargetRef.current = 'waveform'
+    setTimelineSelection((prev) => ({
+      scopeKey: activeTimelineScopeKey,
+      markerIndex,
+      nonce: (prev.nonce ?? 0) + 1,
+    }))
+    setWaveformSeekState({
+      scopeKey: activeTimelineScopeKey,
+      timeSec: marker.startSec,
+      nonce: ++seekNonceRef.current,
+      autoPlay: true,
+    })
+  }
+
+  useEffect(() => {
+    const target = pendingScrollTargetRef.current
+    if (!target) return
+    pendingScrollTargetRef.current = null
+    if (target === 'waveform') {
+      scrollElementIntoViewNearest(waveformContainerRef.current)
+      return
+    }
+    if (target === 'criterion') {
+      const activeRow = rubricTableRef.current?.querySelector('tr[data-active-criterion="true"]')
+      scrollElementIntoViewNearest(activeRow)
+    }
+  }, [
+    activeTimelineScopeKey,
+    selectedMarkerIndex,
+    timelineSelection.nonce,
+    waveformSeekState?.nonce,
+  ])
+
+  const handleWaveformSeekHandled = (handledNonce: number) => {
+    setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+  }
+
+  const activeFollowUps = activeCandidate
+    ? filterFollowUpsForSubmission(
+        activeCandidate.followUpItems ?? [],
+        activeSub,
+        mainSubmissions.length,
+      )
+    : []
+  return (
+    <>
+      {!grouped && ((!embedded && activeQuestionTitle) ||
+        activeQuestionContent ||
+        activeQuestionImageUrl ||
+        activeSub?.questionItemPrompt) && (
+        <section className={reviewSectionClass}>
+          <div className="flex items-center gap-2">
+            <BookOpen className="size-4 text-[#1C4D8D]" />
+            <h3 className={reviewHeadingClass}>
+              {embedded
+                ? 'Câu hỏi'
+                : activeSubLabel
+                  ? `Nội dung ${activeSubLabel}`
+                  : 'Nội dung câu hỏi'}
+            </h3>
+            {embedded && activeQuestionImageUrl && (
+              <QuestionImage imageUrl={activeQuestionImageUrl} imageAlt={activeQuestionImageDescription}
+                triggerLabel="Xem ảnh" className="ml-auto" />
+            )}
+          </div>
+          {!embedded &&
+            activeQuestionTitle &&
+            activeQuestionTitle.trim() !== activeQuestionContent?.trim() && (
+              <p className="mt-2 text-sm font-bold text-[#0F2854]">{activeQuestionTitle}</p>
+            )}
+          {activeQuestionContent && (
+            <p
+              className={cn(
+                'mt-1.5',
+                embedded
+                  ? questionTextClass
+                  : 'text-sm leading-relaxed whitespace-pre-wrap text-[#1E3A5F]',
+              )}
+            >
+              {activeQuestionContent}
+            </p>
+          )}
+          {!embedded && activeQuestionImageUrl && (
+            <QuestionImage
+              imageUrl={activeQuestionImageUrl}
+              imageAlt={activeQuestionImageDescription}
+              className="mt-3"
+            />
+          )}
+          {!embedded && (activeSub?.questionItemId || activeSub?.questionItemPrompt) && (
+            <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3 text-xs text-[#1E3A5F]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-[#0F2854]">
+                  Câu hỏi con #{activeSub.questionItemOrderIndex ?? 1}
+                </strong>
+                {typeof activeSub.questionItemWeight === 'number' && (
+                  <span className={ds.infoChip}>Điểm nội bộ: {activeSub.questionItemWeight}</span>
+                )}
+              </div>
+              {activeSub.questionItemPrompt && (
+                <p className="leading-relaxed font-semibold whitespace-pre-wrap text-[#0F2854]">
+                  {activeSub.questionItemPrompt}
+                </p>
+              )}
+              {activeSub.questionItemExpectedAnswer && (
+                <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                  <p className="text-[11px] font-bold text-[#14765e] uppercase">Đáp án chuẩn</p>
+                  <p className="mt-1 leading-relaxed whitespace-pre-wrap text-[#0F2854]">
+                    {activeSub.questionItemExpectedAnswer}
+                  </p>
+                </div>
+              )}
+              {activeSub.questionItemScoringNotes && (
+                <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                  <p className="text-[11px] font-bold text-[#1C4D8D] uppercase">
+                    Tiêu chí / điểm bán phần
+                  </p>
+                  <p className="mt-1 leading-relaxed whitespace-pre-wrap text-[#1E3A5F]">
+                    {activeSub.questionItemScoringNotes}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      <div
+        className={
+          grouped ? 'space-y-4' : embedded ? 'space-y-4 border-t border-[#CBD8E6] pt-4' : 'grid gap-4 xl:grid-cols-2'
+        }
+      >
+        {activeIsTextWriting ? (
+          <section className={reviewSectionClass}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="size-4 text-[#14765e]" />
+                <h3 className={reviewHeadingClass}>Câu trả lời</h3>
+              </div>
+              <span className={ds.successChip}>
+                {countWords(activeWrittenAnswerText?.trim() || activeTranscript || '')} từ
+              </span>
+            </div>
+            <div
+              className={
+                embedded
+                  ? 'mt-2 text-sm'
+                  : 'mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-3'
+              }
+            >
+              <p
+                className={
+                  embedded
+                    ? answerTextClass
+                    : 'text-xs leading-[1.7] whitespace-pre-wrap text-[#0F2854]'
+                }
+              >
+                {activeWrittenAnswerText?.trim() ||
+                  activeTranscript?.trim() ||
+                  'Thí sinh chưa nhập nội dung bài viết.'}
+              </p>
+            </div>
+          </section>
+        ) : (
+          <div className={embedded ? undefined : 'contents'}>
+            <section className={reviewSectionClass}>
+              <div className="flex items-center gap-2">
+                <FileSearch className="size-4 text-[#1C4D8D]" />
+                <h3 className={reviewHeadingClass}>Câu trả lời</h3>
+              </div>
+              <div
+                className={
+                  embedded
+                    ? 'mt-2 text-sm'
+                    : 'mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3'
+                }
+              >
+                <HighlightedTranscript
+                  className={embedded ? answerTextClass : undefined}
+                  transcript={activeTranscript}
+                  emptyMessage="Chưa có nội dung chuyển từ giọng nói để giảng viên đối chiếu."
+                  highlightQuote={embedded ? null : (selectedTimelineMarker?.quote ?? null)}
+                  highlightLabel={embedded ? null : (selectedTimelineMarker?.label ?? null)}
+                  highlightTone={activeTranscriptHighlightTone}
+                  onHighlightClick={
+                    selectedMarkerIndex !== null
+                      ? () => jumpToTimelineMarker(selectedMarkerIndex)
+                      : undefined
+                  }
+                />
+              </div>
+            </section>
+            <div ref={waveformContainerRef}>
+              <WaveformPlayer
+                compact={embedded}
+                key={`waveform-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
+                audioUrl={activeAudioUrl}
+                hashSha256={activeAudioHash}
+                studentCode={activeCandidate.studentCode}
+                seatNumber={activeCandidate.seatNumber}
+                ticketId={activeCandidate.ticketId}
+                submissionId={activeSubmissionId}
+                timelineMarkers={activeTimelineMarkers}
+                selectedMarkerIndex={selectedMarkerIndex}
+                seekRequest={activeWaveformSeekRequest}
+                enableKeyboardShortcuts={enableKeyboardShortcuts}
+                onMarkerSelect={(_, idx) => {
+                  pendingScrollTargetRef.current = 'criterion'
+                  setTimelineSelection((prev) => ({
+                    scopeKey: activeTimelineScopeKey,
+                    markerIndex: idx,
+                    nonce: (prev.nonce ?? 0) + 1,
+                  }))
+                }}
+                onSeekHandled={handleWaveformSeekHandled}
+              />
+            </div>
+          </div>
+        )}
+
+        {(!embedded || feedback || activeCriterionDetails.length > 0) && (
+          <section className={embedded ? 'border-t border-[#CBD8E6] pt-4' : reviewSectionClass}>
+            <div className="flex items-center gap-2">
+              <span className="grid size-7 place-items-center rounded-lg bg-[#DDF5EE] text-[#11644E]">
+                <Sparkles className="size-4" />
+              </span>
+              <h3 className="text-base font-bold text-[#0F2854]">
+                {embedded ? 'Nhận xét của AI' : 'Phân tích AI theo tiêu chí'}
+              </h3>
+            </div>
+            {embedded && feedback && (
+              <div className={cn('mt-2 space-y-1.5', feedbackTextClass)}>
+                {feedback.split('\n').map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+            )}
+            {!embedded && (
+              <p className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] p-3 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                {feedback || 'Chưa có phân tích chấm điểm của AI để hiển thị.'}
+              </p>
+            )}
+            {activeCriterionDetails.length > 0 && (
+              <div
+                ref={rubricTableRef}
+                className="mt-3 overflow-x-auto rounded-xl border border-[#B6CDE5]"
+              >
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#E6F3FB] text-[#174785]">
+                    <tr>
+                      <th className="px-3 py-2 font-bold">Tiêu chí chấm</th>
+                      <th className="w-px py-2 pr-5 pl-1.5 text-left font-bold">Điểm</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#B6CDE5]">
+                    {activeCriterionDetails.map((criterion) => {
+                      const scale = !embedded ? 1 : activeMaxPoints != null && activeMaxPoints > 0
+                        ? activeMaxPoints / 10 : null
+                      const earned = criterion.auditedScore ?? criterion.aiScore
+                      const comment = cleanComment(criterion.comment).replace(
+                        'đáp ứng tốt tiêu chí "' + criterion.criterionName + '"',
+                        'đáp ứng tốt tiêu chí',
+                      )
+                      const matchedIdx =
+                        rubricMarkerIndexByCriterion.byId.get(
+                          normalizeCriterionId(criterion.criterionId),
+                        ) ??
+                        rubricMarkerIndexByCriterion.byName.get(
+                          criterion.criterionName.trim().toLowerCase(),
+                        )
+                      const matchedMarker =
+                        matchedIdx !== undefined ? activeTimelineMarkers[matchedIdx] : undefined
+                      const isSelectedCriterion =
+                        matchedIdx !== undefined && selectedMarkerIndex === matchedIdx
+                      return (
+                        <tr
+                          key={criterion.criterionId}
+                          data-active-criterion={isSelectedCriterion ? 'true' : undefined}
+                          className={cn(
+                            'transition-colors motion-reduce:transition-none',
+                            isSelectedCriterion ? 'bg-[#eefaf5]' : 'bg-white',
+                          )}
+                        >
+                          <td className="py-1.5 pr-2.5 pl-3 text-[#0F2854]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span
+                                className={
+                                  embedded
+                                    ? 'text-sm font-semibold text-[#111827]'
+                                    : 'text-sm font-bold'
+                                }
+                              >
+                                {criterion.criterionName}
+                              </span>
+                              {matchedMarker &&
+                              matchedIdx !== undefined &&
+                              activeAudioUrl &&
+                              !activeIsTextWriting ? (
+                                <button
+                                  type="button"
+                                  title="Nghe từ mốc gợi ý trong bản ghi câu trả lời"
+                                  aria-label={
+                                    'Nghe từ mốc gợi ý ' +
+                                    formatTimelineTime(matchedMarker.startSec) +
+                                    ' cho ' +
+                                    criterion.criterionName
+                                  }
+                                  onClick={() => jumpToTimelineMarker(matchedIdx)}
+                                  aria-pressed={isSelectedCriterion}
+                                  className={cn(
+                                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#14765e] motion-reduce:transition-none',
+                                    isSelectedCriterion
+                                      ? 'border-[#14765e] bg-[#14765e] text-white'
+                                      : 'border-[#a9dfc7] bg-[#eefaf5] text-[#11644e] hover:border-[#14765e]',
+                                  )}
+                                >
+                                  <Play className="size-2.5 fill-current" aria-hidden="true" />
+                                  <span className="font-mono tabular-nums">
+                                    {formatTimelineTime(matchedMarker.startSec)}
+                                  </span>
+                                </button>
+                              ) : null}
+                            </div>
+                            {comment && (
+                              <p
+                                className={cn(
+                                  'mt-0.5 text-[13px] leading-normal',
+                                  embedded ? 'font-medium text-[#344054]' : 'text-[#365679]',
+                                )}
+                              >
+                                {comment}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-1.5 pr-5 pl-1.5 text-left align-top text-sm font-bold whitespace-nowrap text-[#1C4D8D] tabular-nums">
+                            {scale == null ? <span title="Chưa có trọng số câu hỏi">—</span> : (
+                              <>
+                                {earned == null ? '—' : (earned * scale).toFixed(2)}
+                                <span className="font-medium text-[#526D8F]">
+                                  {' '}/ {(criterion.maxScore * scale).toFixed(2)}
+                                </span>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+
+      {activeFollowUps.length > 0 && (
+        <section
+          className={cn(
+            'rounded-2xl border border-[#9EB7D2] bg-white p-4',
+            ds.panelShadow,
+            !embedded && 'sm:p-5',
+          )}
+        >
+          <div className="flex items-center gap-2">
+            <MessageSquareMore className="size-4 text-[#1C4D8D]" />
+            <h3 className={reviewHeadingClass}>
+              Câu hỏi phụ & câu trả lời ({activeFollowUps.length})
+            </h3>
+          </div>
+          <div className="mt-3 space-y-3">
+            {activeFollowUps.map((fu) => {
+              const fuScore = fu.finalScore ?? fu.aiScore
+              const followUpFeedback = embedded ? conciseFeedback(fu.cotTrace) : fu.cotTrace
+              return (
+                <article
+                  key={fu.submissionId}
+                  className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0F2854]">
+                      Câu hỏi phụ #{fu.followUpIndex}
+                    </span>
+                    <span className="rounded-full bg-[#E7F3FB] px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
+                      {fuScore == null ? 'Chưa chấm' : embedded ? 'Tính chung với câu chính' : `${fuScore.toFixed(1)} / 10`}
+                    </span>
+                  </div>
+                  {fu.followUpPrompt && (
+                    <p
+                      className={
+                        embedded ? questionTextClass : 'text-xs font-semibold text-[#0F2854]'
+                      }
+                    >
+                      {fu.followUpPrompt}
+                    </p>
+                  )}
+                  <div className="grid gap-2.5 lg:grid-cols-2">
+                    <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                      <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                        Nội dung trả lời
+                      </p>
+                      <p
+                        className={cn(
+                          'mt-1 whitespace-pre-wrap',
+                          embedded ? answerTextClass : 'text-xs leading-relaxed text-[#1E3A5F]',
+                        )}
+                      >
+                        {fu.transcriptWhisper || 'Chưa có nội dung trả lời.'}
+                      </p>
+                    </div>
+                    {(!embedded || followUpFeedback) && (
+                      <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
+                        <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
+                          Nhận xét của AI
+                        </p>
+                        <p
+                          className={cn(
+                            'mt-1 whitespace-pre-wrap',
+                            embedded ? feedbackTextClass : 'text-xs leading-relaxed text-[#1E3A5F]',
+                          )}
+                        >
+                          {followUpFeedback || 'Chưa có phân tích AI.'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  {fu.audioR2Url && (
+                    <WaveformPlayer
+                      compact={embedded}
+                      key={`waveform-followup-${fu.submissionId}`}
+                      audioUrl={fu.audioR2Url}
+                      hashSha256={fu.audioHashSha256}
+                      studentCode={activeCandidate.studentCode}
+                      seatNumber={activeCandidate.seatNumber}
+                      ticketId={activeCandidate.ticketId}
+                      submissionId={fu.submissionId}
+                      timelineMarkers={fu.timelineMarkers}
+                    />
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      )}
+    </>
+  )
+}

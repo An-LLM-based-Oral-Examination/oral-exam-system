@@ -36,12 +36,10 @@ export interface CreateLivePracticeTokenRequest {
 
 export interface CreateLivePracticeTokenResponse {
   sessionId: string
-  questionId: string
-  questionTitle: string
-  questionContent: string
-  cloCode?: string | null
   courseCode: string
-  persona: LivePracticePersona
+  courseName: string
+  isEnglishCourse: boolean
+  activeClosCount: number
   ephemeralToken: string
   model: string
   expiresAtUtc: string
@@ -49,6 +47,11 @@ export interface CreateLivePracticeTokenResponse {
   idleTimeoutSeconds: number
   maxOffTopicStrikes: number
   remainingSessionsTodayForCourse: number
+  questionId?: string | null
+  questionTitle?: string | null
+  questionContent?: string | null
+  cloCode?: string | null
+  persona?: LivePracticePersona | null
 }
 
 export interface CompleteLivePracticeSessionRequest {
@@ -68,16 +71,17 @@ export interface LivePracticeScorecardDetail {
 
 export interface CompleteLivePracticeSessionResponse {
   sessionId: string
-  answerId: string
-  score: number
-  confidenceScore: number
-  feedback: string
+  summaryText: string
   isSuspicious: boolean
   suspiciousReason?: string | null
   terminationReason: LivePracticeStoredTerminationReason
   offTopicStrikes: number
   durationSeconds: number
-  details: LivePracticeScorecardDetail[]
+  answerId?: string | null
+  score?: number | null
+  confidenceScore?: number | null
+  feedback?: string
+  details?: LivePracticeScorecardDetail[]
 }
 
 export interface AbortLivePracticeSessionRequest {
@@ -267,6 +271,7 @@ export interface PracticeSessionDetail {
   liveOffTopicStrikes?: number
   liveTerminationReason?: LivePracticeStoredTerminationReason | null
   liveTranscriptJson?: string | null
+  liveSummaryText?: string | null
 }
 
 export interface PracticeHistoryItem {
@@ -285,6 +290,7 @@ export interface PracticeHistoryItem {
   liveDurationSeconds?: number | null
   liveOffTopicStrikes?: number
   liveTerminationReason?: LivePracticeStoredTerminationReason | null
+  hasLiveSummary?: boolean
 }
 
 export interface UploadAudioResponse {

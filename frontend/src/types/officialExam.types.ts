@@ -113,6 +113,7 @@ export interface AuditEvidenceItem {
   isLocked: boolean
   submissionId?: string | null
   overrideReason?: string | null
+  isManuallyReviewed?: boolean
   auditedByName?: string | null
   questionId?: string | null
   questionTitle?: string | null
@@ -131,6 +132,8 @@ export interface AuditEvidenceItem {
   ticketTotalFinalScore?: number | null
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
+  hasNoAnswers?: boolean
+  answeredSubmissionCount?: number
   criterionDetails?: AuditCriterionEvidenceItem[]
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
@@ -303,6 +306,19 @@ export interface CreateOfficialExamSessionRequest {
   transcriptBufferSeconds?: number
 }
 
+export interface UpdateOfficialExamSessionRequest {
+  examStructureId?: string | null
+  title: string
+  examDate: string
+  examInputMode?: OfficialExamInputMode | null
+  transcriptBufferSeconds?: number
+}
+
+export interface DeleteExamShiftOptions {
+  revokeUnusedTickets?: boolean
+  allowPastStartIfUnopened?: boolean
+}
+
 export interface ExamShift {
   id: string
   sessionId: string
@@ -324,12 +340,27 @@ export interface ExamShift {
   assignedTicketsCount?: number
   remainingSeats?: number
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
+  policyVersion?: number
 }
 
 export type CheckInPhotoPolicy =
   | 'REQUIRED_WITH_PROCTOR_FALLBACK'
   | 'REQUIRED_PHOTO_ONLY'
   | 'DISABLED'
+
+export interface KioskEnvironmentPolicy {
+  shiftId: string
+  allowMultipleDisplays: boolean
+  enforceUniqueDevice: boolean
+  enableKeyboardLockdown: boolean
+  enableFocusMonitoring: boolean
+  checkInPhotoPolicy: CheckInPhotoPolicy
+  policyVersion: number
+}
 
 export interface GetExamShiftsParams {
   sessionId?: string
@@ -348,6 +379,10 @@ export interface CreateExamShiftRequest {
   examinerUserId: string
   maxSeats?: number
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
 }
 
 export interface UpdateExamShiftRequest {
@@ -359,6 +394,10 @@ export interface UpdateExamShiftRequest {
   examinerUserId: string
   maxSeats?: number | null
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
 }
 
 export interface AssignExamTicketRequest {
@@ -397,6 +436,8 @@ export interface ExamTicket {
   examDeadlineUtc?: string | null
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
+  hasNoAnswers?: boolean
+  answeredSubmissionCount?: number
 }
 
 export interface BulkExamTicketImportIssue {
@@ -818,6 +859,32 @@ export interface SessionCandidatesResponse {
   items: SessionCandidateItem[]
 }
 
+export interface OfficialExamStudentLookup {
+  studentId: string
+  studentCode: string
+  fullName: string
+  email: string
+  isAlreadyCandidate: boolean
+  isEnrolledInCourse: boolean
+}
+
+export interface AddSessionCandidatesRequest {
+  studentCodes?: string[]
+  studentIds?: string[]
+}
+
+export interface AddSessionCandidatesResponse {
+  sessionId: string
+  examAttemptType: ExamAttemptType
+  addedCount: number
+  addedStudentCodes: string[]
+  alreadyExistsStudentCodes: string[]
+  notFoundStudentCodes: string[]
+  totalCandidateCount: number
+  recommendedTotalRooms: number
+  addedAt: string
+}
+
 export interface OfficialExamEnrollmentEstimate {
   sessionId: string
   courseId: string
@@ -854,6 +921,10 @@ export interface BatchOpenShiftsRequest {
   startTime: string
   endTime: string
   checkInPhotoPolicy?: CheckInPhotoPolicy
+  allowMultipleDisplays?: boolean
+  enforceUniqueDevice?: boolean
+  enableKeyboardLockdown?: boolean
+  enableFocusMonitoring?: boolean
   rooms: BatchOpenExamShiftRoomRequest[]
 }
 
@@ -1008,6 +1079,7 @@ export interface ShiftOverviewSummary {
   canMarkAbsent: boolean
   canFinalizeGrading: boolean
   canPublishGrades: boolean
+  noAnswerCount?: number
 }
 
 export interface ShiftOverviewStudent {
@@ -1033,6 +1105,8 @@ export interface ShiftOverviewStudent {
   gradesPublishedAt: string | null
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
+  hasNoAnswers?: boolean
+  answeredSubmissionCount?: number
 }
 
 export interface ShiftAuditLogItem {

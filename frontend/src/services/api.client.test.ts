@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios'
 import apiClient from './api.client'
+import { dismissToast, getToasts } from '@/components/common/toastStore'
+import { NETWORK_ERROR_TOAST } from '@/lib/userMessage'
 
-afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks() })
+afterEach(() => {
+  sessionStorage.clear()
+  for (const { id } of getToasts()) dismissToast(id)
+  vi.restoreAllMocks()
+})
 
 function rejectingAdapter(status: number, data: unknown): AxiosAdapter {
   return async (config) => {
@@ -13,6 +19,29 @@ function rejectingAdapter(status: number, data: unknown): AxiosAdapter {
 }
 
 describe('ProblemDetails consumer', () => {
+  it('shows one Vietnamese toast for simultaneous network failures', async () => {
+    const adapter: AxiosAdapter = async (config) => {
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+    }
+
+    await expect(apiClient.get('/one', { adapter, _silentAuthFailure: true })).rejects.toMatchObject({
+      code: 'ERR_NETWORK',
+    })
+    expect(getToasts()).toHaveLength(0)
+
+    const results = await Promise.allSettled([
+      apiClient.get('/one', { adapter }),
+      apiClient.get('/two', { adapter }),
+    ])
+    for (const result of results) {
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { code: 'ERR_NETWORK', detail: 'Không thể hoàn tất yêu cầu.' },
+      })
+    }
+    expect(getToasts()).toMatchObject([{ tone: 'error', message: NETWORK_ERROR_TOAST }])
+  })
+
   it('uses actual HTTP status and retains errorCode/traceId/extensions', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(apiClient.get('/contract', {

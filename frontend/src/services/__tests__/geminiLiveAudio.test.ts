@@ -5,6 +5,7 @@ import {
   PcmAudioPlayer,
   base64ToFloat32Pcm24k,
   coalesceTurns,
+  containsUnexpectedForeignScript,
   float32ToInt16Pcm,
   getDefaultPersonaForCourse,
   int16ToBase64,
@@ -164,6 +165,20 @@ describe('geminiLiveAudio — Pure helpers & PCM conversion', () => {
     expect(getDefaultPersonaForCourse('ENT104', 'English Preparation')).toBe('ent_examiner')
     expect(getDefaultPersonaForCourse('SWR302', 'Software Requirement')).toBe('se_client')
     expect(getDefaultPersonaForCourse('PRN231', 'Cross-Platform .NET')).toBe('se_tech_lead')
+  })
+
+  it('detects unexpected non-Latin foreign scripts while allowing Vietnamese diacritics and English technical terms', () => {
+    expect(containsUnexpectedForeignScript('')).toBe(false)
+    expect(
+      containsUnexpectedForeignScript(
+        'Middleware trong ASP.NET Core xử lý HTTP request tuần tự theo pipeline và hỗ trợ Dependency Injection.',
+      ),
+    ).toBe(false)
+    expect(containsUnexpectedForeignScript('どういたしまして! Middleware について')).toBe(true)
+    expect(containsUnexpectedForeignScript('哦。胡同里TV是啥？')).toBe(true)
+    expect(containsUnexpectedForeignScript('안녕하세요 반갑습니다')).toBe(true)
+    expect(containsUnexpectedForeignScript('สวัสดีครับ')).toBe(true)
+    expect(containsUnexpectedForeignScript('Привет мир')).toBe(true)
   })
 })
 
@@ -343,6 +358,164 @@ describe('GeminiLiveSessionController — Protocol & Lifecycle', () => {
     controller.dispose()
     expect(mockSession.close).toHaveBeenCalledTimes(1)
     expect(preflight.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('cuts off audio, drops drifted transcript, handles interrupted trailing foreign frames, enforces 8s cooldown, and uses sendRealtimeInput for VI & EN courses', async () => {
+    const { audioContext, createdSources } = createMockAudioContext()
+    const preflight = createFakePreflight(audioContext)
+
+    let capturedConnectParams: LiveConnectParameters | null = null
+    const mockSession: LiveSessionLike = {
+      sendClientContent: vi.fn(),
+      sendRealtimeInput: vi.fn(),
+      sendToolResponse: vi.fn(),
+      close: vi.fn(),
+    }
+
+    let currentMs = 10_000
+    const controller = new GeminiLiveSessionController({
+      now: () => currentMs,
+      createClient: () => ({
+        live: {
+          connect: vi.fn(async (params: LiveConnectParameters) => {
+            capturedConnectParams = params
+            return mockSession
+          }),
+        },
+      }),
+    })
+
+    const onTurnCommitted = vi.fn()
+    await controller.connect({
+      ephemeralToken: 'auth_tokens/ephemeral-lang-guard',
+      model: 'gemini-3.8-live',
+      preflight: preflight.handle,
+      openingPrompt: 'Chào bằng tiếng Việt',
+      isEnglishCourse: false,
+      callbacks: { onTurnCommitted },
+    })
+
+    vi.mocked(mockSession.sendRealtimeInput).mockClear()
+    const sampleAudioB64 = int16ToBase64(new Int16Array([900, -900, 400, -400]))
+
+    // Frame 1: Model drifts into Japanese -> audio cleared immediately, natural Vietnamese prompt sent via sendRealtimeInput
+    capturedConnectParams!.callbacks.onmessage(
+      Object.assign(new LiveServerMessage(), {
+        serverContent: {
+          modelTurn: {
+            parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: sampleAudioB64 } }],
+          },
+          outputTranscription: { text: 'どういたしまして! Middleware について' },
+        },
+      }),
+    )
+
+    expect(createdSources).toHaveLength(1)
+    expect(createdSources[0].stop).toHaveBeenCalledTimes(1)
+    expect(mockSession.sendRealtimeInput).toHaveBeenCalledTimes(1)
+    expect(mockSession.sendRealtimeInput).toHaveBeenCalledWith({
+      text: expect.stringContaining('tiếng Việt'),
+    })
+
+    // Frame 2 (50ms later): interrupted=true WITH trailing Japanese outputTranscription in the SAME frame
+    // Must reset suppression and NOT re-arm suppression for the upcoming Vietnamese recovery turn
+    currentMs += 50
+    capturedConnectParams!.callbacks.onmessage(
+      Object.assign(new LiveServerMessage(), {
+        serverContent: {
+          interrupted: true,
+          modelTurn: {
+            parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: sampleAudioB64 } }],
+          },
+          outputTranscription: { text: 'ご質問はありますか?' },
+        },
+      }),
+    )
+
+    expect(createdSources).toHaveLength(1)
+    expect(mockSession.sendRealtimeInput).toHaveBeenCalledTimes(1)
+    expect(onTurnCommitted).not.toHaveBeenCalled()
+
+    // Frame 3: Recovered Vietnamese turn plays and commits cleanly even without an intervening turnComplete
+    currentMs += 1_000
+    capturedConnectParams!.callbacks.onmessage(
+      Object.assign(new LiveServerMessage(), {
+        serverContent: {
+          modelTurn: {
+            parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: sampleAudioB64 } }],
+          },
+          outputTranscription: { text: 'Mình quay lại giải thích Middleware bằng tiếng Việt nhé.' },
+          turnComplete: true,
+        },
+      }),
+    )
+
+    expect(createdSources).toHaveLength(2)
+    expect(onTurnCommitted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'examiner',
+        text: 'Mình quay lại giải thích Middleware bằng tiếng Việt nhé.',
+      }),
+    )
+
+    // Frame 4 (after >= 8s cooldown, sendRealtimeInput throws): re-arms cooldown and swallows send error safely
+    currentMs += 9_000
+    vi.mocked(mockSession.sendRealtimeInput).mockImplementationOnce(() => {
+      throw new Error('socket closing')
+    })
+    expect(() =>
+      capturedConnectParams!.callbacks.onmessage(
+        Object.assign(new LiveServerMessage(), {
+          serverContent: {
+            outputTranscription: { text: 'ありがとうございます' },
+            generationComplete: true,
+          },
+        }),
+      ),
+    ).not.toThrow()
+    expect(mockSession.sendRealtimeInput).toHaveBeenCalledTimes(2)
+    controller.dispose()
+
+    // English course uses natural English correction prompt
+    const { audioContext: enCtx } = createMockAudioContext()
+    const enPreflight = createFakePreflight(enCtx)
+    let enConnectParams: LiveConnectParameters | null = null
+    const enSession: LiveSessionLike = {
+      sendClientContent: vi.fn(),
+      sendRealtimeInput: vi.fn(),
+      sendToolResponse: vi.fn(),
+      close: vi.fn(),
+    }
+    const enController = new GeminiLiveSessionController({
+      now: () => 50_000,
+      createClient: () => ({
+        live: {
+          connect: vi.fn(async (params: LiveConnectParameters) => {
+            enConnectParams = params
+            return enSession
+          }),
+        },
+      }),
+    })
+    await enController.connect({
+      ephemeralToken: 'auth_tokens/ephemeral-en-guard',
+      model: 'gemini-3.8-live',
+      preflight: enPreflight.handle,
+      openingPrompt: 'Start in English',
+      isEnglishCourse: true,
+      callbacks: {},
+    })
+    enConnectParams!.callbacks.onmessage(
+      Object.assign(new LiveServerMessage(), {
+        serverContent: {
+          outputTranscription: { text: 'どういたしまして' },
+        },
+      }),
+    )
+    expect(enSession.sendRealtimeInput).toHaveBeenCalledWith({
+      text: expect.stringContaining('in English'),
+    })
+    enController.dispose()
   })
 
   it('closes AudioContext and stops MediaStream tracks when runPreflightMic fails at getUserMedia or AudioWorkletNode', async () => {

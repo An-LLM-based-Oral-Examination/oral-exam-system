@@ -881,4 +881,52 @@ public partial class OralExamDbContext
             return result;
         });
     }
+
+    private bool _allowOfficialBlueprintActivationSwitch;
+
+    public async Task<List<Guid>> SwitchActiveOfficialBlueprintVersionAsync(
+        Guid courseId,
+        Guid targetStructureId,
+        CancellationToken cancellationToken = default)
+    {
+        _allowOfficialBlueprintActivationSwitch = true;
+        try
+        {
+            var activeOthers = await ExamStructures
+                .Where(s => s.CourseId == courseId
+                    && s.StructureKind == ExamStructureKind.Official
+                    && s.IsActive
+                    && s.Id != targetStructureId)
+                .ToListAsync(cancellationToken);
+
+            var previousIds = activeOthers.Select(s => s.Id).ToList();
+            if (activeOthers.Count > 0)
+            {
+                foreach (var other in activeOthers)
+                {
+                    other.IsActive = false;
+                }
+                // Lưu tắt bản cũ trước để không vi phạm partial unique index uq_exam_structures_active_official_course trên PostgreSQL.
+                await SaveChangesAsync(cancellationToken);
+            }
+
+            var target = await ExamStructures
+                .FirstOrDefaultAsync(
+                    s => s.Id == targetStructureId
+                        && s.CourseId == courseId
+                        && s.StructureKind == ExamStructureKind.Official,
+                    cancellationToken);
+            if (target is not null && !target.IsActive)
+            {
+                target.IsActive = true;
+                await SaveChangesAsync(cancellationToken);
+            }
+
+            return previousIds;
+        }
+        finally
+        {
+            _allowOfficialBlueprintActivationSwitch = false;
+        }
+    }
 }

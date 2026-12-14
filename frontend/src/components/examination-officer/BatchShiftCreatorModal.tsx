@@ -1,3 +1,4 @@
+import { ShiftKioskPolicyFields } from './ShiftKioskPolicyFields'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Building2, LoaderCircle, Plus, Wand2 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
@@ -134,6 +135,10 @@ function BatchShiftCreatorModalContent({
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
   const [checkInPhotoPolicy, setCheckInPhotoPolicy] = useState<CheckInPhotoPolicy>('REQUIRED_WITH_PROCTOR_FALLBACK')
+  const [allowMultipleDisplays, setAllowMultipleDisplays] = useState(false)
+  const [enforceUniqueDevice, setEnforceUniqueDevice] = useState(true)
+  const [enableKeyboardLockdown, setEnableKeyboardLockdown] = useState(true)
+  const [enableFocusMonitoring, setEnableFocusMonitoring] = useState(true)
   const initialRoomCount = Math.max(1, Math.min(50, recommendedRooms || 1))
   const [rooms, setRooms] = useState<RoomDraftRow[]>(() => {
     const initialBusy = collectBusyScheduleForWindow(
@@ -393,6 +398,10 @@ function BatchShiftCreatorModalContent({
         startTime: new Date(startTime).toISOString(),
         endTime: new Date(endTime).toISOString(),
         checkInPhotoPolicy,
+        allowMultipleDisplays,
+        enforceUniqueDevice,
+        enableKeyboardLockdown,
+        enableFocusMonitoring,
         rooms: rooms.map((room) => ({
           roomLab: room.roomLab.trim(),
           maxSeats:
@@ -501,6 +510,16 @@ function BatchShiftCreatorModalContent({
               Chính sách được chụp tại thời điểm mở ca và áp dụng cho mọi phòng trong nhóm ca này.
             </span>
           </label>
+          <ShiftKioskPolicyFields
+                value={{ allowMultipleDisplays: allowMultipleDisplays, enforceUniqueDevice: enforceUniqueDevice, enableKeyboardLockdown: enableKeyboardLockdown, enableFocusMonitoring: enableFocusMonitoring }}
+                disabled={busy}
+                onChange={(key, value) => {
+                  if (key === 'allowMultipleDisplays') setAllowMultipleDisplays(value as boolean)
+                  if (key === 'enforceUniqueDevice') setEnforceUniqueDevice(value as boolean)
+                  if (key === 'enableKeyboardLockdown') setEnableKeyboardLockdown(value as boolean)
+                  if (key === 'enableFocusMonitoring') setEnableFocusMonitoring(value as boolean)
+                }}
+              />
         </div>
 
         <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-2.5 px-4 py-3')}>

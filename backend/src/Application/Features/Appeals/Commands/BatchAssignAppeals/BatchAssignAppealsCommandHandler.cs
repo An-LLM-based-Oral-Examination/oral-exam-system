@@ -33,6 +33,12 @@ public sealed class BatchAssignAppealsCommandHandler(
         }
 
         var appealIds = request.Assignments.Select(a => a.AppealId).Distinct().ToList();
+        if (appealIds.Count != request.Assignments.Count)
+        {
+            return Result<BatchAssignAppealsResponseDto>.Failure(
+                "UNPROCESSABLE: Danh sách phân công chứa mã đơn phúc khảo bị trùng lặp.");
+        }
+
         var lecturerIds = request.Assignments.Select(a => a.LecturerId).Distinct().ToList();
         return await _context.ExecuteAppealAssignmentAsync(appealIds, lecturerIds,
             ct => HandleSerialized(request, appealIds, lecturerIds, ct), cancellationToken);
@@ -91,9 +97,51 @@ public sealed class BatchAssignAppealsCommandHandler(
             }
         }
 
-        var assignedDtos = new List<AppealResponseDto>();
-        var courseAccessCache = new Dictionary<(Guid CourseId, Guid LecturerId), bool>();
+        // Tải danh sách sinh viên phân biệt đã phân công cho từng (LecturerId, CourseId, SemesterId) để khóa cứng trần 12 SV/môn/kỳ.
+        var existingCourseStudentRows = await _context.AppealRequests.AsNoTracking()
+            .Where(a => a.AssignedTo.HasValue
+                && lecturerIds.Contains(a.AssignedTo.Value)
+                && AppealWorkflowEffects.CourseSemesterStudentQuotaStatuses.Contains(a.Status))
+            .Select(a => new
+            {
+                LecturerId = a.AssignedTo!.Value,
+                a.StudentId,
+                CourseId = a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
+                    ? a.Ticket.Shift.Session.CourseId
+                    : a.Session != null
+                        ? a.Session.CourseId
+                        : Guid.Empty,
+                SemesterId = a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
+                    ? a.Ticket.Shift.Session.SemesterId
+                    : a.Session != null
+                        ? a.Session.SemesterId
+                        : Guid.Empty
+            })
+            .ToListAsync(cancellationToken);
 
+        var distinctStudentsByScope = new Dictionary<(Guid LecturerId, Guid CourseId, Guid SemesterId), HashSet<Guid>>();
+        foreach (var row in existingCourseStudentRows)
+        {
+            if (row.CourseId == Guid.Empty) continue;
+            var key = (row.LecturerId, row.CourseId, row.SemesterId);
+            if (!distinctStudentsByScope.TryGetValue(key, out var studentSet))
+            {
+                studentSet = new HashSet<Guid>();
+                distinctStudentsByScope[key] = studentSet;
+            }
+            studentSet.Add(row.StudentId);
+        }
+
+        var (coursesById, semestersById) = await AppealWorkflowEffects.LoadCourseAndSemesterLookupsAsync(
+            _context,
+            appeals.Select(a => a.Ticket?.Shift?.Session ?? a.Session),
+            cancellationToken);
+
+        var assignedDtos = new List<AppealResponseDto>();
+        var courseAccessCache = new Dictionary<(Guid CourseId, Guid? SemesterId, Guid LecturerId), bool>();
+        var validatedPairs = new List<(Domain.Entities.AppealRequest Appeal, Domain.Entities.User Lecturer)>(request.Assignments.Count);
+
+        // Pass 1: Kiểm tra toàn bộ hợp lệ trước khi biến đổi bất kỳ thực thể nào (đảm bảo all-or-nothing sạch ChangeTracker).
         foreach (var assignment in request.Assignments)
         {
             var appeal = appeals.First(a => a.Id == assignment.AppealId);
@@ -114,58 +162,84 @@ public sealed class BatchAssignAppealsCommandHandler(
                     $"CONFLICT: Giảng viên {lecturer.FullName} đã là Giám khảo chấm ban đầu hoặc Giảng viên hậu kiểm của bài thi {appeal.Id}, không thể phân công chấm lại.");
             }
 
-            var courseId = appeal.Ticket?.Shift?.Session?.CourseId ?? appeal.Session?.CourseId ?? Guid.Empty;
+            var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
+            var courseId = session?.CourseId ?? Guid.Empty;
+            var semesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null;
             if (courseId == Guid.Empty)
             {
                 return Result<BatchAssignAppealsResponseDto>.Failure(
                     "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo.");
             }
 
-            if (!courseAccessCache.TryGetValue((courseId, lecturer.Id), out var canAccessCourse))
+            if (!courseAccessCache.TryGetValue((courseId, semesterId, lecturer.Id), out var canAccessCourse))
             {
                 canAccessCourse = await OfficialExamAuthorization.CanLecturerAccessCourseAsync(
-                    _context, courseId, lecturer.Id, cancellationToken);
-                courseAccessCache[(courseId, lecturer.Id)] = canAccessCourse;
+                    _context, courseId, lecturer.Id, semesterId, cancellationToken);
+                courseAccessCache[(courseId, semesterId, lecturer.Id)] = canAccessCourse;
             }
 
             if (!canAccessCourse)
             {
                 return Result<BatchAssignAppealsResponseDto>.Failure(
-                    "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo.");
+                    "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo trong học kỳ này.");
             }
 
+            var scopeKey = (lecturer.Id, courseId, semesterId ?? Guid.Empty);
+            if (!distinctStudentsByScope.TryGetValue(scopeKey, out var scopedStudents))
+            {
+                scopedStudents = new HashSet<Guid>();
+                distinctStudentsByScope[scopeKey] = scopedStudents;
+            }
+
+            if (!scopedStudents.Contains(appeal.StudentId)
+                && scopedStudents.Count >= AppealWorkflowEffects.MaxDistinctStudentsPerLecturerPerCourseSemester)
+            {
+                return Result<BatchAssignAppealsResponseDto>.Failure(
+                    $"CONFLICT: Phân công vượt định mức tối đa {AppealWorkflowEffects.MaxDistinctStudentsPerLecturerPerCourseSemester} sinh viên phúc khảo cho giảng viên {lecturer.FullName} trong môn học của học kỳ này.");
+            }
+            scopedStudents.Add(appeal.StudentId);
+            validatedPairs.Add((appeal, lecturer));
+        }
+
+        // Pass 2: Toàn bộ lô hợp lệ -> nạp sẵn thông báo đã tồn tại trong 1 truy vấn duy nhất (tránh N+1 khi đang giữ khóa) rồi cập nhật nguyên tử.
+        var existingAssignedNotifPairs = await _context.Notifications.AsNoTracking()
+            .Where(n => lecturerIds.Contains(n.UserId)
+                && n.Type == "APPEAL_ASSIGNED"
+                && (n.RelatedEntityName == AppealWorkflowEffects.AppealRelatedEntityName || n.RelatedEntityName == nameof(Domain.Entities.AppealRequest))
+                && n.RelatedEntityId.HasValue
+                && appealIds.Contains(n.RelatedEntityId.Value))
+            .Select(n => new { n.UserId, AppealId = n.RelatedEntityId!.Value })
+            .ToListAsync(cancellationToken);
+        var notifiedSet = existingAssignedNotifPairs
+            .Select(x => (x.UserId, x.AppealId))
+            .ToHashSet();
+
+        var nowUtc = DateTime.UtcNow;
+        foreach (var (appeal, lecturer) in validatedPairs)
+        {
             var previousStatus = appeal.Status;
             appeal.AssignedTo = lecturer.Id;
             appeal.ReviewedBy = officer.Id;
             appeal.Status = AppealStatus.AssignedToLecturer;
-            appeal.UpdatedAt = DateTime.UtcNow;
+            appeal.UpdatedAt = nowUtc;
             AppealWorkflowEffects.AddTransitionAudit(_context, officer.Id, appeal, previousStatus, appeal.Status);
-            await AppealWorkflowEffects.AddNotificationIfMissingAsync(_context, lecturer.Id, appeal,
-                "APPEAL_ASSIGNED", "Phân công chấm phúc khảo",
-                "Bạn được phân công chấm lại độc lập một đơn phúc khảo.", cancellationToken);
-
-            assignedDtos.Add(new AppealResponseDto
+            if (notifiedSet.Add((lecturer.Id, appeal.Id)))
             {
-                Id = appeal.Id,
-                TicketId = appeal.TicketId,
-                StudentId = appeal.StudentId,
-                StudentCode = appeal.Student?.StudentCode ?? string.Empty,
-                StudentName = appeal.Student?.FullName ?? string.Empty,
-                SessionId = appeal.SessionId,
-                SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
-                SubmissionId = appeal.SubmissionId,
-                Reason = appeal.Reason,
-                Status = appeal.Status,
-                AssignedTo = lecturer.Id,
-                AssignedToName = lecturer.FullName,
-                ReviewedBy = officer.Id,
-                ReviewedByName = officer.FullName,
-                OriginalScore = appeal.OriginalScore,
-                ReviewNotes = appeal.ReviewNotes,
-                DecisionNotes = appeal.DecisionNotes,
-                CreatedAt = appeal.CreatedAt,
-                UpdatedAt = appeal.UpdatedAt
-            });
+                _context.Notifications.Add(AppealWorkflowEffects.CreateNotification(
+                    lecturer.Id,
+                    appeal,
+                    "APPEAL_ASSIGNED",
+                    "Phân công chấm phúc khảo",
+                    "Bạn được phân công chấm lại độc lập một đơn phúc khảo."));
+            }
+
+            assignedDtos.Add(AppealWorkflowEffects.ToAppealResponseDto(
+                appeal,
+                assignedToName: lecturer.FullName,
+                reviewedByName: officer.FullName,
+                coursesById: coursesById,
+                semestersById: semestersById,
+                includeInitialExaminerIds: true));
         }
 
         await _context.SaveChangesAsync(cancellationToken);

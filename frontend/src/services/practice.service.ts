@@ -503,7 +503,12 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
   const liveTranscriptJson = nullableString(
     candidate,
     'liveTranscriptJson',
-    'Bản ghi hội thoại phiên phỏng vấn trực tiếp không hợp lệ.',
+    'Bản ghi hội thoại phiên Trợ giảng AI Live không hợp lệ.',
+  )
+  const liveSummaryText = nullableString(
+    candidate,
+    'liveSummaryText',
+    'Bản tổng kết buổi trò chuyện Trợ giảng AI Live không hợp lệ.',
   )
 
   return {
@@ -526,6 +531,7 @@ function normalizeSessionDetail(payload: unknown): PracticeSessionDetail {
     ...(liveOffTopicStrikes !== undefined ? { liveOffTopicStrikes } : {}),
     ...(liveTerminationReason !== null ? { liveTerminationReason } : {}),
     ...(liveTranscriptJson !== null ? { liveTranscriptJson } : {}),
+    ...(liveSummaryText !== null ? { liveSummaryText } : {}),
   }
 }
 
@@ -562,6 +568,8 @@ function normalizeHistoryItem(payload: unknown): PracticeHistoryItem {
   const liveDurationSeconds = optionalNonNegativeInteger(candidate, 'liveDurationSeconds')
   const liveOffTopicStrikes = optionalNonNegativeInteger(candidate, 'liveOffTopicStrikes')
   const liveTerminationReason = optionalLiveStoredTerminationReason(candidate, 'liveTerminationReason')
+  const rawHasLiveSummary = field(candidate, 'hasLiveSummary')
+  const hasLiveSummary = typeof rawHasLiveSummary === 'boolean' ? rawHasLiveSummary : undefined
 
   return {
     sessionId: requireGuid(candidate, 'sessionId', 'Lịch sử luyện tập thiếu sessionId hợp lệ.'),
@@ -587,6 +595,7 @@ function normalizeHistoryItem(payload: unknown): PracticeHistoryItem {
     ...(liveDurationSeconds !== undefined ? { liveDurationSeconds } : {}),
     ...(liveOffTopicStrikes !== undefined ? { liveOffTopicStrikes } : {}),
     ...(liveTerminationReason !== null ? { liveTerminationReason } : {}),
+    ...(hasLiveSummary !== undefined ? { hasLiveSummary } : {}),
   }
 }
 
@@ -799,49 +808,57 @@ function normalizeRuntimeConfig(value: unknown): PracticeRuntimeConfigDto {
 function normalizeLiveTokenResponse(payload: unknown): CreateLivePracticeTokenResponse {
   const candidate = requireRecord(
     unwrapPayload(payload),
-    'API không trả về thông tin phiên phỏng vấn trực tiếp hợp lệ.',
+    'API không trả về thông tin phiên Trợ giảng AI Live hợp lệ.',
   )
-  const personaRaw = requireNonEmptyString(
-    candidate,
-    'persona',
-    'Phản hồi phiên phỏng vấn thiếu vai diễn giám khảo.',
-  ).toLowerCase()
-  if (!LIVE_PERSONAS.has(personaRaw as LivePracticePersona)) {
-    return invalidApiResponse('Vai diễn giám khảo trong phản hồi không hợp lệ.')
+  const courseCode = requireNonEmptyString(candidate, 'courseCode', 'Phiên trò chuyện thiếu mã môn học.')
+  const rawCourseName = nullableString(candidate, 'courseName', 'Tên môn học không hợp lệ.')
+  const rawIsEnglish = field(candidate, 'isEnglishCourse')
+  const upperCode = courseCode.trim().toUpperCase()
+  const isEnglishCourse =
+    typeof rawIsEnglish === 'boolean'
+      ? rawIsEnglish
+      : upperCode.startsWith('ENT') || upperCode.startsWith('ENG')
+  const activeClosCount = optionalNonNegativeInteger(candidate, 'activeClosCount') ?? 0
+
+  const rawQuestionId = field(candidate, 'questionId')
+  let questionId: string | null = null
+  if (typeof rawQuestionId === 'string' && rawQuestionId.trim()) {
+    if (!UUID_PATTERN.test(rawQuestionId.trim())) {
+      return invalidApiResponse('Mã câu hỏi trong phản hồi phiên Live không hợp lệ.')
+    }
+    questionId = rawQuestionId.trim()
   }
+  const questionTitle = nullableString(candidate, 'questionTitle', 'Tiêu đề câu hỏi không hợp lệ.')
+  const questionContent = nullableString(candidate, 'questionContent', 'Nội dung câu hỏi không hợp lệ.')
+  const cloCode = nullableString(candidate, 'cloCode', 'Mã CLO phiên trò chuyện không hợp lệ.')
+  const persona = optionalLivePersona(candidate, 'persona')
 
   return {
-    sessionId: requireGuid(candidate, 'sessionId', 'Phiên phỏng vấn thiếu sessionId hợp lệ.'),
-    questionId: requireGuid(candidate, 'questionId', 'Phiên phỏng vấn thiếu questionId hợp lệ.'),
-    questionTitle: requireString(candidate, 'questionTitle', 'Phiên phỏng vấn thiếu tiêu đề câu hỏi.'),
-    questionContent: requireNonEmptyString(
-      candidate,
-      'questionContent',
-      'Phiên phỏng vấn thiếu nội dung câu hỏi mở đầu.',
-    ),
-    cloCode: nullableString(candidate, 'cloCode', 'Mã CLO phiên phỏng vấn không hợp lệ.'),
-    courseCode: requireNonEmptyString(candidate, 'courseCode', 'Phiên phỏng vấn thiếu mã môn học.'),
-    persona: personaRaw as LivePracticePersona,
+    sessionId: requireGuid(candidate, 'sessionId', 'Phiên trò chuyện thiếu sessionId hợp lệ.'),
+    courseCode,
+    courseName: rawCourseName?.trim() || courseCode,
+    isEnglishCourse,
+    activeClosCount,
     ephemeralToken: requireNonEmptyString(
       candidate,
       'ephemeralToken',
-      'Phiên phỏng vấn thiếu token kết nối tạm thời.',
+      'Phiên trò chuyện thiếu token kết nối tạm thời.',
     ),
-    model: requireNonEmptyString(candidate, 'model', 'Phiên phỏng vấn thiếu tên mô hình AI.'),
+    model: requireNonEmptyString(candidate, 'model', 'Phiên trò chuyện thiếu tên mô hình AI.'),
     expiresAtUtc: requireDateString(
       candidate,
       'expiresAtUtc',
-      'Thời hạn token phiên phỏng vấn không hợp lệ.',
+      'Thời hạn token phiên trò chuyện không hợp lệ.',
     ),
     maxDurationSeconds: requireInteger(
       candidate,
       'maxDurationSeconds',
-      'Thời lượng tối đa phiên phỏng vấn không hợp lệ.',
+      'Thời lượng tối đa phiên trò chuyện không hợp lệ.',
     ),
     idleTimeoutSeconds: requireInteger(
       candidate,
       'idleTimeoutSeconds',
-      'Thời gian chờ im lặng phiên phỏng vấn không hợp lệ.',
+      'Thời gian chờ im lặng phiên trò chuyện không hợp lệ.',
     ),
     maxOffTopicStrikes: requireInteger(
       candidate,
@@ -851,8 +868,13 @@ function normalizeLiveTokenResponse(payload: unknown): CreateLivePracticeTokenRe
     remainingSessionsTodayForCourse: requireInteger(
       candidate,
       'remainingSessionsTodayForCourse',
-      'Số lượt phỏng vấn còn lại hôm nay không hợp lệ.',
+      'Số lượt trò chuyện còn lại hôm nay không hợp lệ.',
     ),
+    questionId,
+    questionTitle,
+    questionContent,
+    cloCode,
+    persona,
   }
 }
 
@@ -871,31 +893,37 @@ function normalizeLiveScorecardDetail(payload: unknown): LivePracticeScorecardDe
 function normalizeLiveCompleteResponse(payload: unknown): CompleteLivePracticeSessionResponse {
   const candidate = requireRecord(
     unwrapPayload(payload),
-    'API không trả về kết quả chấm phiên phỏng vấn trực tiếp hợp lệ.',
+    'API không trả về kết quả tổng kết phiên Trợ giảng AI Live hợp lệ.',
   )
   const rawDetails = field(candidate, 'details')
-  if (!Array.isArray(rawDetails)) {
-    return invalidApiResponse('Kết quả chấm phiên phỏng vấn thiếu danh sách tiêu chí rubric.')
+  if (rawDetails !== undefined && rawDetails !== null && !Array.isArray(rawDetails)) {
+    return invalidApiResponse('Danh sách chi tiết phiên trực tiếp không hợp lệ.')
   }
   const terminationRaw = requireNonEmptyString(
     candidate,
     'terminationReason',
-    'Kết quả chấm thiếu lý do kết thúc phiên.',
+    'Kết quả tổng kết thiếu lý do kết thúc phiên.',
   ).toLowerCase()
   if (!LIVE_STORED_TERMINATION_REASONS.has(terminationRaw as LivePracticeStoredTerminationReason)) {
-    return invalidApiResponse('Lý do kết thúc phiên phỏng vấn không hợp lệ.')
+    return invalidApiResponse('Lý do kết thúc phiên trò chuyện không hợp lệ.')
   }
 
+  const rawAnswerId = field(candidate, 'answerId')
+  let answerId: string | null = null
+  if (typeof rawAnswerId === 'string' && rawAnswerId.trim()) {
+    if (!UUID_PATTERN.test(rawAnswerId.trim())) {
+      return invalidApiResponse('Mã answerId trong kết quả phiên Live không hợp lệ.')
+    }
+    answerId = rawAnswerId.trim()
+  }
+
+  const rawSummaryText = nullableString(candidate, 'summaryText', 'Bản tổng kết buổi học không hợp lệ.')
+  const rawFeedback = nullableString(candidate, 'feedback', 'Nhận xét phiên trò chuyện không hợp lệ.')
+  const summaryText = rawSummaryText ?? rawFeedback ?? ''
+
   return {
-    sessionId: requireGuid(candidate, 'sessionId', 'Kết quả chấm thiếu sessionId hợp lệ.'),
-    answerId: requireGuid(candidate, 'answerId', 'Kết quả chấm thiếu answerId hợp lệ.'),
-    score: requireNumber(candidate, 'score', 'Kết quả chấm thiếu tổng điểm hợp lệ.'),
-    confidenceScore: requireNumber(
-      candidate,
-      'confidenceScore',
-      'Kết quả chấm thiếu độ tin cậy hợp lệ.',
-    ),
-    feedback: requireString(candidate, 'feedback', 'Kết quả chấm thiếu nhận xét tổng thể.'),
+    sessionId: requireGuid(candidate, 'sessionId', 'Kết quả tổng kết thiếu sessionId hợp lệ.'),
+    summaryText,
     isSuspicious: requireBoolean(candidate, 'isSuspicious', 'Cờ bất thường không hợp lệ.'),
     suspiciousReason: nullableString(
       candidate,
@@ -911,9 +939,17 @@ function normalizeLiveCompleteResponse(payload: unknown): CompleteLivePracticeSe
     durationSeconds: requireInteger(
       candidate,
       'durationSeconds',
-      'Thời lượng phiên phỏng vấn không hợp lệ.',
+      'Thời lượng phiên trò chuyện không hợp lệ.',
     ),
-    details: rawDetails.map(normalizeLiveScorecardDetail),
+    answerId,
+    score: nullableNumber(candidate, 'score', 'Điểm số phiên trực tiếp không hợp lệ.'),
+    confidenceScore: nullableNumber(
+      candidate,
+      'confidenceScore',
+      'Độ tin cậy phiên trực tiếp không hợp lệ.',
+    ),
+    feedback: rawFeedback ?? summaryText,
+    details: Array.isArray(rawDetails) ? rawDetails.map(normalizeLiveScorecardDetail) : [],
   }
 }
 
@@ -963,7 +999,7 @@ async function createLiveSessionToken(
     })
     return normalizeLiveTokenResponse(response.data)
   } catch (error) {
-    return rethrowApiError(error, 'Không thể cấp phiên phỏng vấn trực tiếp lúc này.')
+    return rethrowApiError(error, 'Không thể cấp phiên Trợ giảng AI Live lúc này.')
   }
 }
 
@@ -1021,7 +1057,7 @@ async function completeLiveSession(
     )
     return normalizeLiveCompleteResponse(response.data)
   } catch (error) {
-    return rethrowApiError(error, 'Không thể hoàn tất và chấm điểm phiên phỏng vấn trực tiếp.')
+    return rethrowApiError(error, 'Không thể hoàn tất và tạo bản tổng kết buổi trò chuyện.')
   }
 }
 
@@ -1038,7 +1074,7 @@ async function abortLiveSession(
     )
     return normalizeLiveAbortResponse(response.data)
   } catch (error) {
-    return rethrowApiError(error, 'Không thể hủy phiên phỏng vấn trực tiếp.')
+    return rethrowApiError(error, 'Không thể hủy phiên Trợ giảng AI Live.')
   }
 }
 

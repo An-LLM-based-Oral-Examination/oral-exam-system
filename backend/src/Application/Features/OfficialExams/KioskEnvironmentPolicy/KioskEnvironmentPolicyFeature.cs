@@ -3,13 +3,20 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
-using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.OfficialExams.KioskEnvironmentPolicy;
 
-public sealed record KioskEnvironmentPolicyResponse(Guid ShiftId, bool AllowMultipleDisplays);
+public sealed record KioskEnvironmentPolicyResponse(
+    Guid ShiftId,
+    bool AllowMultipleDisplays,
+    bool EnforceUniqueDevice,
+    bool EnableKeyboardLockdown,
+    string CheckInPhotoPolicy,
+    int PolicyVersion,
+    bool EnableFocusMonitoring = true);
 
 public sealed record GetKioskEnvironmentPolicyQuery(Guid ShiftId)
     : IRequest<Result<KioskEnvironmentPolicyResponse>>;
@@ -18,15 +25,9 @@ public sealed record UpdateKioskEnvironmentPolicyCommand(
     Guid ActorUserId,
     Guid ShiftId,
     bool AllowMultipleDisplays,
-    string? IpAddress)
+    string? IpAddress,
+    bool? EnableFocusMonitoring = null)
     : IRequest<Result<KioskEnvironmentPolicyResponse>>;
-
-public static class KioskEnvironmentPolicyKeys
-{
-    public static string ForShift(Guid shiftId) => $"OfficialExam:{shiftId:N}:AllowMultipleDisplays";
-
-    public static bool Parse(string? value) => bool.TryParse(value, out var parsed) && parsed;
-}
 
 public sealed class GetKioskEnvironmentPolicyQueryHandler(IApplicationDbContext context)
     : IRequestHandler<GetKioskEnvironmentPolicyQuery, Result<KioskEnvironmentPolicyResponse>>
@@ -35,21 +36,23 @@ public sealed class GetKioskEnvironmentPolicyQueryHandler(IApplicationDbContext 
         GetKioskEnvironmentPolicyQuery request,
         CancellationToken cancellationToken)
     {
-        if (request.ShiftId == Guid.Empty || !await context.RealExamSessionShifts
+        var policy = request.ShiftId == Guid.Empty
+            ? null
+            : await context.RealExamSessionShifts
                 .AsNoTracking()
-                .AnyAsync(shift => shift.Id == request.ShiftId, cancellationToken))
-        {
-            return Result<KioskEnvironmentPolicyResponse>.Failure(OfficialExamErrors.ShiftNotFound);
-        }
+                .Where(shift => shift.Id == request.ShiftId)
+                .Select(shift => new KioskEnvironmentPolicyResponse(
+                    shift.Id,
+                    shift.AllowMultipleDisplays,
+                    shift.EnforceUniqueDevice,
+                    shift.EnableKeyboardLockdown,
+                    shift.CheckInPhotoPolicy,
+                    shift.PolicyVersion, shift.EnableFocusMonitoring))
+                .SingleOrDefaultAsync(cancellationToken);
 
-        var value = await context.SystemConfigs
-            .AsNoTracking()
-            .Where(config => config.Key == KioskEnvironmentPolicyKeys.ForShift(request.ShiftId))
-            .Select(config => config.Value)
-            .SingleOrDefaultAsync(cancellationToken);
-
-        return Result<KioskEnvironmentPolicyResponse>.Success(
-            new KioskEnvironmentPolicyResponse(request.ShiftId, KioskEnvironmentPolicyKeys.Parse(value)));
+        return policy is null
+            ? Result<KioskEnvironmentPolicyResponse>.Failure(OfficialExamErrors.ShiftNotFound)
+            : Result<KioskEnvironmentPolicyResponse>.Success(policy);
     }
 }
 
@@ -65,50 +68,50 @@ public sealed class UpdateKioskEnvironmentPolicyCommandHandler(IApplicationDbCon
             return Result<KioskEnvironmentPolicyResponse>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        if (request.ShiftId == Guid.Empty || !await context.RealExamSessionShifts
-                .AsNoTracking()
-                .AnyAsync(shift => shift.Id == request.ShiftId, cancellationToken))
+        return await context.ExecuteShiftMutationAsync(request.ShiftId, isOfficial: true, async ct =>
         {
-            return Result<KioskEnvironmentPolicyResponse>.Failure(OfficialExamErrors.ShiftNotFound);
-        }
-
-        var key = KioskEnvironmentPolicyKeys.ForShift(request.ShiftId);
-        var config = await context.SystemConfigs.SingleOrDefaultAsync(item => item.Key == key, cancellationToken);
-        var oldValue = KioskEnvironmentPolicyKeys.Parse(config?.Value);
-        var newValue = request.AllowMultipleDisplays.ToString();
-        var now = DateTime.UtcNow;
-
-        if (config is null)
-        {
-            config = new SystemConfig
+            var shift = request.ShiftId == Guid.Empty
+                ? null
+                : await context.RealExamSessionShifts
+                    .SingleOrDefaultAsync(item => item.Id == request.ShiftId, ct);
+            if (shift is null)
             {
-                Key = key,
-                Value = newValue,
-                Description = "Cho phép nhiều màn hình cho đúng ca thi Kiosk; mặc định tắt.",
-                UpdatedAt = now
-            };
-            context.SystemConfigs.Add(config);
-        }
-        else
-        {
-            config.Value = newValue;
-            config.UpdatedAt = now;
-        }
+                return Result<KioskEnvironmentPolicyResponse>.Failure(OfficialExamErrors.ShiftNotFound);
+            }
 
-        context.AuditLogs.Add(new AuditLog
-        {
-            UserId = request.ActorUserId,
-            Action = "UPDATE_KIOSK_ENVIRONMENT_POLICY",
-            EntityName = "RealExamSessionShift",
-            EntityId = request.ShiftId,
-            OldValues = JsonSerializer.Serialize(new { allowMultipleDisplays = oldValue }),
-            NewValues = JsonSerializer.Serialize(new { allowMultipleDisplays = request.AllowMultipleDisplays }),
-            IpAddress = request.IpAddress,
-            CreatedAt = now
-        });
+            var conflict = await ShiftMutationGuard.Conflict(context, shift, deleting: false, ct);
+            if (conflict is not null)
+            {
+                return Result<KioskEnvironmentPolicyResponse>.Failure(conflict);
+            }
 
-        await context.SaveChangesAsync(cancellationToken);
-        return Result<KioskEnvironmentPolicyResponse>.Success(
-            new KioskEnvironmentPolicyResponse(request.ShiftId, request.AllowMultipleDisplays));
+            var oldValue = shift.AllowMultipleDisplays;
+            var oldFocusMonitoring = shift.EnableFocusMonitoring;
+            var now = DateTime.UtcNow;
+            shift.AllowMultipleDisplays = request.AllowMultipleDisplays;
+            shift.EnableFocusMonitoring = request.EnableFocusMonitoring ?? shift.EnableFocusMonitoring;
+            shift.PolicyVersion = Math.Max(1, shift.PolicyVersion);
+
+            context.AuditLogs.Add(new AuditLog
+            {
+                UserId = request.ActorUserId,
+                Action = "UPDATE_KIOSK_ENVIRONMENT_POLICY",
+                EntityName = nameof(RealExamSessionShift),
+                EntityId = request.ShiftId,
+                OldValues = JsonSerializer.Serialize(new { allowMultipleDisplays = oldValue, enableFocusMonitoring = oldFocusMonitoring }),
+                NewValues = JsonSerializer.Serialize(new { allowMultipleDisplays = request.AllowMultipleDisplays, enableFocusMonitoring = shift.EnableFocusMonitoring }),
+                IpAddress = request.IpAddress,
+                CreatedAt = now
+            });
+
+            await context.SaveChangesAsync(ct);
+            return Result<KioskEnvironmentPolicyResponse>.Success(new KioskEnvironmentPolicyResponse(
+                shift.Id,
+                shift.AllowMultipleDisplays,
+                shift.EnforceUniqueDevice,
+                shift.EnableKeyboardLockdown,
+                shift.CheckInPhotoPolicy,
+                shift.PolicyVersion, shift.EnableFocusMonitoring));
+        }, cancellationToken);
     }
 }

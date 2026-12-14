@@ -1,50 +1,62 @@
+import {
+  type ReviewGroup,
+  isKioskAutoLocked,
+  isShiftEndedForAudit,
+  isSuspendedCandidate,
+  isAbsentCandidate,
+  formatAuditShiftWindow,
+  getShiftAuditPriority,
+  getShiftStatusBadgeMeta,
+  needsLecturerAttention,
+  hasCompleteScore,
+  isPendingEvaluation,
+  isPublishedShift,
+  reviewGroup,
+  countPendingAuditTickets,
+} from './auditStatus'
+import { submissionNeedsAttention } from './reviewSections'
+import { questionParts, formatConfidence, formatSubmissionTabLabel } from './reviewAnswerUtils'
+import { reviewWeights } from './reviewWeights'
+import { ViewSubmissionButton } from './ViewSubmissionButton'
+import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
+import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { BackLink } from '@/components/common/BackLink'
+import { ROUTE_PATHS } from '@/routes/routePaths'
 import {
   AlertCircle,
+  Pencil,
+  X,
   BadgeCheck,
   Ban,
-  BookOpen,
   Bot,
   Camera,
+  CalendarClock,
+  ClipboardList,
+  MapPin,
   CheckCheck,
   FileSearch,
-  FileText,
   Filter,
   Fingerprint,
   Gauge,
-  LoaderCircle,
   LockKeyhole,
-  MessageSquareMore,
-  Play,
-  RefreshCw,
   ShieldAlert,
   Sparkles,
   UserRoundCheck,
   UsersRound,
   UserX,
-  Download,
 } from 'lucide-react'
-import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
-import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
-import {
-  buildRubricMarkerLookup,
-  formatTimelineTime,
-  normalizeCriterionId,
-  resolveTranscriptHighlightTone,
-  scrollElementIntoViewNearest,
-} from '@/lib/evidenceTimeline'
+import { ReviewAnswer, ReviewTabs, QuestionScores, ReviewPoints, CONFIDENCE_THRESHOLD } from './ReviewAnswer'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
-import { QuestionImage } from '@/components/question/QuestionImage'
 import { ScoreOverrideForm } from '@/components/rubric/ScoreOverrideForm'
 import { officialExamService } from '@/services/officialExam.service'
 import { useAuth } from '@/hooks/useAuth'
 import { canonicalRole } from '@/routes/routeAccess'
 import type {
   AuditEvidenceItem,
-  AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
   ExamShift,
   ExamTicketStatus,
@@ -52,28 +64,38 @@ import type {
 import { cn } from '@/lib/utils'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
 import {
-  countWords,
   getArchetypeMeta,
   getGradingModeMeta,
   resolveSubItemMaxPointsFromGroup,
 } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import { EmptyState } from '@/components/common/EmptyState'
+import { ListPagination } from '@/components/common/ListPagination'
+import { ReviewHeaderSearch } from './ReviewListFilters'
+import { StatusTabs } from '@/components/common/StatusTabs'
+import { ExamReviewDetailSurface, ReviewNavigation } from './ExamReviewDetailSurface'
 import {
   TicketCheckInPhotoDialog,
   type TicketCheckInPhotoTarget,
 } from '@/components/official-exams/TicketCheckInPhotoDialog'
+import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { SectionHeader } from '@/design/ui'
-import { ds } from '@/design/system'
+import { ds, overlay, SECTION_LIST_PAGE_SIZE } from '@/design/system'
 import {
   formatAbsentReason,
   formatSuspensionReason,
   isAbsentOverrideReason,
-  isSuspendedOverrideReason,
 } from '@/components/examination-officer/eoFormatters'
 
-type AuditFilter = 'attention' | 'ai-graded' | 'suspended' | 'absent' | 'all'
+
+function getLowestConfidence(candidate: AuditEvidenceItem): number | null {
+  const scores = [candidate.confidenceScore, ...(candidate.mainSubmissions ?? []).map((sub) => sub.confidenceScore)]
+    .filter((score): score is number => score != null && Number.isFinite(score))
+  return scores.length ? Math.min(...scores) : null
+}
+
+type AuditFilter = ReviewGroup | 'suspended' | 'absent' | 'all'
 
 const UNGRADED_LOCK_BLOCK_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
 
@@ -83,122 +105,17 @@ const STATUS_META: Record<ExamTicketStatus, { label: string; className: string }
   SUBMITTED: { label: 'Đã nộp', className: 'bg-[#4988C4]/16 text-[#1C4D8D]' },
   AI_GRADED: { label: 'AI đã chấm', className: 'bg-[#4988C4]/16 text-[#6256c6]' },
   AUDITED: { label: 'Đã hậu kiểm', className: 'bg-[#eaf9f4] text-[#17745b]' },
-  PUBLISHED: { label: 'Đã công bố', className: 'bg-[#eaf9f4] text-[#17745b]' },
+  PUBLISHED: { label: 'Đã công bố điểm', className: 'bg-[#eaf9f4] text-[#17745b]' },
   LOCKED: { label: 'Đã khóa điểm', className: 'bg-[#fff0f1] text-[#a93d48]' },
-}
-
-function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'overrideReason'>) {
-  return (
-    candidate.status.toUpperCase() === 'LOCKED' &&
-    !candidate.isLocked &&
-    !isSuspendedOverrideReason(candidate.overrideReason)
-  )
-}
-
-function isShiftEndedForAudit(shift: ExamShift | null): boolean {
-  if (!shift) return false
-  const normalized = shift.status.trim().toLowerCase()
-  if (normalized === 'scheduled' || normalized === 'cancelled') {
-    return false
-  }
-  if (
-    normalized === 'completed' ||
-    normalized === 'closed' ||
-    normalized === 'published' ||
-    normalized === 'finalized'
-  ) {
-    return true
-  }
-  const endMs = Date.parse(shift.endTime)
-  return Number.isFinite(endMs) && endMs <= Date.now()
-}
-
-function isSuspendedCandidate(candidate: Pick<AuditEvidenceItem, 'overrideReason'>): boolean {
-  return isSuspendedOverrideReason(candidate.overrideReason)
-}
-
-function isAbsentCandidate(
-  candidate: Pick<AuditEvidenceItem, 'status' | 'overrideReason'>,
-  shiftEnded: boolean,
-): boolean {
-  if (isSuspendedCandidate(candidate)) return false
-  if (isAbsentOverrideReason(candidate.overrideReason)) return true
-  return shiftEnded && candidate.status.toUpperCase() === 'SCHEDULED'
-}
-
-function getShiftAuditPriority(shift: ExamShift): number {
-  const normalized = shift.status.toLowerCase()
-  if ((normalized === 'completed' || normalized === 'closed') && !shift.isGradesPublished) {
-    return 0
-  }
-  if (normalized === 'in_progress' || normalized === 'active') {
-    return 1
-  }
-  if (
-    ((normalized === 'completed' || normalized === 'closed') && Boolean(shift.isGradesPublished)) ||
-    normalized === 'published' ||
-    normalized === 'finalized'
-  ) {
-    return 2
-  }
-  if (normalized === 'scheduled') {
-    return 3
-  }
-  return 4
-}
-
-function getShiftStatusBadgeMeta(shift: ExamShift): { label: string; className: string } {
-  const priority = getShiftAuditPriority(shift)
-  if (priority === 0) {
-    return {
-      label: 'Chờ hậu kiểm',
-      className: 'border-[#efdbaf] bg-[#fff8e8] text-[#925812]',
-    }
-  }
-  if (priority === 1) {
-    return {
-      label: 'Đang diễn ra',
-      className: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]',
-    }
-  }
-  if (priority === 2) {
-    return {
-      label: 'Đã công bố',
-      className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]',
-    }
-  }
-  if (priority === 3) {
-    return {
-      label: 'Đã lên lịch',
-      className: 'border-[#CBD8E6] bg-[#F4F7FA] text-[#1E3A5F]',
-    }
-  }
-  return {
-    label: getShiftStatusLabel(shift.status),
-    className: 'border-[#CBD8E6] bg-[#F4F7FA] text-[#1E3A5F]',
-  }
-}
-
-function getShiftStatusLabel(status: string): string {
-  switch (status.toLowerCase()) {
-    case 'scheduled':
-      return 'Đã lên lịch'
-    case 'in_progress':
-    case 'active':
-      return 'Đang diễn ra'
-    case 'completed':
-    case 'closed':
-      return 'Đã kết thúc'
-    case 'published':
-    case 'finalized':
-      return 'Đã công bố'
-    default:
-      return status
-  }
 }
 
 function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không hoàn tất được yêu cầu hậu kiểm. Vui lòng thử lại.')
+}
+
+function hasReviewResult(candidate: AuditEvidenceItem, published: boolean) {
+  return published || candidate.isLocked || candidate.isManuallyReviewed ||
+    !!candidate.auditedByName || ['AUDITED', 'PUBLISHED'].includes(candidate.status.toUpperCase())
 }
 
 function getTicketDisplayedScore(candidate: AuditEvidenceItem) {
@@ -214,56 +131,37 @@ function getSubDisplayedScore(sub: AuditMainSubmissionItem) {
   return sub.finalScore ?? sub.aiScore
 }
 
-function submissionNeedsAttention(sub: AuditMainSubmissionItem) {
-  const score = getSubDisplayedScore(sub)
-  return (
-    sub.isSuspicious ||
-    (sub.confidenceScore !== null && sub.confidenceScore < 0.7) ||
-    (score !== null && score < 5.0)
-  )
-}
 
-function needsLecturerAttention(candidate: AuditEvidenceItem) {
-  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
-    return false
-  }
-  const effectiveScore = getTicketDisplayedScore(candidate)
-  const anySubAttention = candidate.mainSubmissions?.some(submissionNeedsAttention) ?? false
-  return (
-    candidate.isSuspicious ||
-    anySubAttention ||
-    (candidate.confidenceScore !== null && candidate.confidenceScore < 0.7) ||
-    (effectiveScore !== null && effectiveScore < 5.0)
-  )
-}
+const warningLabels: [RegExp, string][] = [
+  [/SYSTEM_FALLBACK|chấm.*dự phòng/i, 'Chấm dự phòng'],
+  [/AI confidence|độ tin cậy AI thấp/i, 'Độ tin cậy thấp'],
+  [/tiếng ồn|tạp âm|nhiễu âm/i, 'Bản ghi có tiếng ồn'],
+  [/SHA-256|mã băm/i, 'Sai lệch tệp âm thanh'],
+  [/transcript.*chỉnh sửa|chênh lệch.*transcript/i, 'Sai lệch bản ghi'],
+  [/EvidenceQuote|trích dẫn.*không khớp/i, 'Trích dẫn không khớp'],
+  [/dao động điểm|lệch lớn so với AI/i, 'Chênh lệch điểm'],
+  [/dữ liệu bài nộp không hợp lệ/i, 'Dữ liệu không hợp lệ'],
+  [/bỏ trống/i, 'Bỏ trống câu hỏi'],
+  [/lạc đề|off.topic/i, 'Trả lời lạc đề'],
+  [/từ chối trả lời|refusal/i, 'Từ chối trả lời'],
+]
 
-function hasCompleteScore(candidate: AuditEvidenceItem) {
-  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
-    return true
+function auditReasons(candidate: AuditEvidenceItem, lowConfidence: boolean) {
+  const reasons = new Set<string>()
+  if (isKioskAutoLocked(candidate)) reasons.add('Khóa tự động')
+  if (lowConfidence) reasons.add('Độ tin cậy thấp')
+  for (const item of [candidate, ...(candidate.mainSubmissions ?? [])]) {
+    if (!item.isSuspicious) continue
+    if (item.cotTrace?.startsWith('[SYSTEM_FALLBACK]')) reasons.add('Chấm dự phòng')
+    for (const line of item.suspiciousReason?.split('\n') ?? []) {
+      if (!line.trim()) continue
+      const matches = warningLabels.filter(([pattern]) => pattern.test(line))
+      if (!matches.length) reasons.add('Có bất thường')
+      for (const [, label] of matches) reasons.add(label)
+    }
   }
-  if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
-    return candidate.mainSubmissions.every(
-      (sub) => sub.finalScore !== null || sub.aiScore !== null,
-    )
-  }
-  return candidate.finalScore !== null || candidate.aiScore !== null
-}
-
-function isPendingEvaluation(candidate: AuditEvidenceItem) {
-  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
-    return false
-  }
-  const isReviewed =
-    candidate.isLocked ||
-    candidate.status === 'AUDITED' ||
-    candidate.status === 'PUBLISHED'
-  if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
-    return (
-      !hasCompleteScore(candidate) ||
-      (!isReviewed && candidate.mainSubmissions.every((sub) => sub.confidenceScore === null))
-    )
-  }
-  return !hasCompleteScore(candidate) || (candidate.confidenceScore === null && !isReviewed)
+  if (!reasons.size && needsLecturerAttention(candidate)) reasons.add('Có bất thường')
+  return Array.from(reasons)
 }
 
 function isAttentionGroupCandidate(candidate: AuditEvidenceItem, shiftEnded: boolean): boolean {
@@ -284,11 +182,6 @@ function isAiGradedGroupCandidate(candidate: AuditEvidenceItem, shiftEnded: bool
   return !isAttentionGroupCandidate(candidate, shiftEnded)
 }
 
-function formatConfidence(value: number | null) {
-  if (value === null) return 'Chưa có'
-  return `${Math.round(value * 100)}%`
-}
-
 function getEvidenceItemKey(candidate: AuditEvidenceItem): string {
   if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
     return candidate.ticketId
@@ -296,37 +189,19 @@ function getEvidenceItemKey(candidate: AuditEvidenceItem): string {
   return `${candidate.ticketId}:${candidate.submissionId ?? ''}`
 }
 
-function filterFollowUpsForSubmission(
-  allFollowUps: AuditFollowUpEvidenceItem[],
-  activeSub: AuditMainSubmissionItem | null,
-  mainCount: number,
-): AuditFollowUpEvidenceItem[] {
-  if (allFollowUps.length === 0) return []
-  if (!activeSub || mainCount <= 1) return allFollowUps
-  const hasAnyLinkage = allFollowUps.some((fu) => Boolean(fu.parentSubmissionId || fu.examQuestionId))
-  if (!hasAnyLinkage) return allFollowUps
-  return allFollowUps.filter(
-    (fu) =>
-      (fu.parentSubmissionId && fu.parentSubmissionId === activeSub.submissionId) ||
-      (!fu.parentSubmissionId && fu.examQuestionId && fu.examQuestionId === activeSub.examQuestionId),
-  )
-}
-
-function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 0): string {
-  const base = `Câu ${sub.orderIndex || fallbackIndex + 1}`
-  return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
-}
-
-function isTextWritingSubmission(
-  sub: AuditMainSubmissionItem | null,
-  fallbackAudioUrl?: string | null,
-): boolean {
-  if (!sub) return false
-  return (
-    sub.archetypeCode === 'TEXT_WRITING' ||
-    sub.gradingMode === 'TEXT_RUBRIC' ||
-    (Boolean(sub.writtenAnswerText?.trim()) && !sub.audioR2Url && !fallbackAudioUrl)
-  )
+function ReviewStatusBadge({ candidate, published }: { candidate: AuditEvidenceItem; published: boolean }) {
+  if (published || candidate.status.toUpperCase() === 'PUBLISHED') {
+    return <span className={ds.successChip}>Đã công bố điểm</span>
+  }
+  if (candidate.isManuallyReviewed || candidate.auditedByName || candidate.status.toUpperCase() === 'AUDITED') {
+    return <span className={ds.successChip}>Đã hậu kiểm</span>
+  }
+  if (candidate.isLocked) return <span className={ds.infoChip}>Chờ công bố điểm</span>
+  if (isKioskAutoLocked(candidate) || needsLecturerAttention(candidate)) {
+    return <span className={ds.dangerChip}>Cần hậu kiểm</span>
+  }
+  if (isPendingEvaluation(candidate)) return <span className={ds.mutedChip}>Chờ AI chấm</span>
+  return <span className={ds.infoChip}>AI đã chấm</span>
 }
 
 function StatusBadge({
@@ -354,13 +229,17 @@ function StatusBadge({
   )
 }
 
-export function AuditEvidencePage() {
+export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } = {}) {
+  const embedded = detailShiftId !== undefined
   const { user } = useAuth()
   const normalizedRole = canonicalRole(user?.role)
   // Instructor / DepartmentHead evidence audit & ticket lock; EO publishes via /examination-officer/grades.
   const canAudit = normalizedRole === 'Instructor' || normalizedRole === 'DepartmentHead'
   const [searchParams, setSearchParams] = useSearchParams()
-  const routeShiftId = searchParams.get('shiftId') ?? ''
+  const routeShiftId = detailShiftId ?? searchParams.get('shiftId') ?? ''
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [candidateSearch, setCandidateSearch] = useState('')
+  const [candidatePage, setCandidatePage] = useState(1)
   const [availableShifts, setAvailableShifts] = useState<ExamShift[]>([])
   const [isLoadingShifts, setIsLoadingShifts] = useState(false)
   const [draftShiftState, setDraftShiftState] = useState<{
@@ -382,23 +261,12 @@ export function AuditEvidencePage() {
   const [confirmMarkAbsentOpen, setConfirmMarkAbsentOpen] = useState(false)
   const [isMarkingAbsent, setIsMarkingAbsent] = useState(false)
   const [photoTarget, setPhotoTarget] = useState<TicketCheckInPhotoTarget | null>(null)
-  const [timelineSelection, setTimelineSelection] = useState<{
-    scopeKey: string
-    markerIndex: number | null
-    nonce?: number
-  }>({ scopeKey: '', markerIndex: null })
-  const [waveformSeekState, setWaveformSeekState] = useState<
-    (WaveformSeekRequest & { scopeKey: string }) | null
-  >(null)
-  const waveformContainerRef = useRef<HTMLDivElement>(null)
-  const rubricTableRef = useRef<HTMLDivElement>(null)
-  const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
-  const seekNonceRef = useRef(0)
+  const reviewBodyRef = useRef<HTMLDivElement>(null)
+  const [overrideTarget, setOverrideTarget] = useState<string | null>(null)
   const overridePendingRef = useRef(false)
   const lockPendingRef = useRef(false)
   const finalizePendingRef = useRef(false)
   const markAbsentPendingRef = useRef(false)
-  const [isExporting, setIsExporting] = useState<'excel' | 'pdf' | null>(null)
   const [shiftInputError, setShiftInputError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -488,10 +356,14 @@ export function AuditEvidencePage() {
           ).length
           const fallbackTab: AuditFilter = nextAiGradedCount > 0 ? 'ai-graded' : 'all'
           if (isShiftChanged) {
-            setFilter(nextAttentionCount > 0 ? 'attention' : fallbackTab)
+            if (embedded) {
+              setFilter(countPendingAuditTickets(sorted, matchedShift) > 0 ? 'attention' : 'all')
+            } else {
+              setFilter(nextAttentionCount > 0 ? 'attention' : fallbackTab)
+            }
           } else {
             setFilter((current) =>
-              current === 'attention' && nextAttentionCount === 0 ? fallbackTab : current,
+              !embedded && current === 'attention' && nextAttentionCount === 0 ? fallbackTab : current,
             )
           }
         }
@@ -521,13 +393,14 @@ export function AuditEvidencePage() {
       isActive = false
       window.clearTimeout(timer)
     }
-  }, [routeShiftId, reloadKey])
+  }, [embedded, routeShiftId, reloadKey])
 
   const activeShift = useMemo(
     () => sortedShifts.find((shift) => shift.id === routeShiftId) ?? null,
     [routeShiftId, sortedShifts],
   )
   const shiftEnded = useMemo(() => isShiftEndedForAudit(activeShift), [activeShift])
+  const pendingAuditCount = countPendingAuditTickets(evidence, activeShift)
 
   const uniqueTicketCount = useMemo(
     () => new Set(evidence.map((candidate) => candidate.ticketId)).size,
@@ -575,9 +448,7 @@ export function AuditEvidencePage() {
   const completedScoreCount = evidence.filter(hasCompleteScore).length
   const lockedCount = evidence.filter((candidate) => candidate.isLocked).length
   const unlockedCount = evidence.length - lockedCount
-  const alreadyPublished =
-    evidence.length > 0 &&
-    evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
+  const alreadyPublished = isPublishedShift(activeShift, evidence)
 
   const finalizeStats = useMemo(() => {
     let aiKeptCount = 0
@@ -605,7 +476,7 @@ export function AuditEvidencePage() {
         pendingAiCount += 1
         continue
       }
-      if (statusUpper === 'AUDITED' || statusUpper === 'PUBLISHED') {
+      if (candidate.isManuallyReviewed || statusUpper === 'AUDITED' || candidate.auditedByName) {
         manualAuditedCount += 1
       } else {
         aiKeptCount += 1
@@ -632,6 +503,9 @@ export function AuditEvidencePage() {
     if (finalizeStats.kioskAutoLockedCount > 0) {
       return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
     }
+    if (embedded && pendingAuditCount > 0) {
+      return `Còn ${pendingAuditCount} bài cần hậu kiểm trước khi hoàn tất hậu kiểm.`
+    }
     if (finalizeStats.pendingAiCount > 0) {
       return `Còn ${finalizeStats.pendingAiCount} bài thi đang chờ hoàn tất chấm AI.`
     }
@@ -639,6 +513,8 @@ export function AuditEvidencePage() {
   }, [
     activeShift,
     alreadyPublished,
+    embedded,
+    pendingAuditCount,
     finalizeStats.kioskAutoLockedCount,
     finalizeStats.pendingAiCount,
     shiftEnded,
@@ -663,21 +539,47 @@ export function AuditEvidencePage() {
       typeof officialExamService.markAbsentTickets === 'function',
   )
 
+  const confidenceByCandidate = useMemo(() => new Map(
+    evidence.map((candidate) => [candidate, getLowestConfidence(candidate)]),
+  ), [evidence])
+
+  const reviewGroups = useMemo(() => {
+    const groups: Record<ReviewGroup | 'all', AuditEvidenceItem[]> = {
+      attention: [], 'ai-graded': [], waiting: [], reviewed: [], all: [],
+    }
+    for (const candidate of evidence) {
+      const group = reviewGroup(candidate, shiftEnded, alreadyPublished)
+      if (!group) continue
+      if (group !== 'finalized') groups[group].push(candidate)
+      groups.all.push(candidate)
+    }
+    return groups
+  }, [alreadyPublished, evidence, shiftEnded])
+
   const filteredEvidence = useMemo(() => {
+    const query = candidateSearch.trim().toLocaleLowerCase('vi-VN')
+    const source = embedded && filter !== 'suspended' && filter !== 'absent' ? reviewGroups[filter] : evidence
+    const candidates = query ? source.filter((candidate) =>
+      `${candidate.studentCode} ${candidate.fullName ?? ''}`.toLocaleLowerCase('vi-VN').includes(query)) : source
+    if (embedded) return candidates
     if (filter === 'attention') {
-      return evidence.filter((candidate) => isAttentionGroupCandidate(candidate, shiftEnded))
+      return candidates.filter((candidate) => isAttentionGroupCandidate(candidate, shiftEnded))
     }
     if (filter === 'ai-graded') {
-      return evidence.filter((candidate) => isAiGradedGroupCandidate(candidate, shiftEnded))
+      return candidates.filter((candidate) => isAiGradedGroupCandidate(candidate, shiftEnded))
     }
     if (filter === 'suspended') {
-      return evidence.filter(isSuspendedCandidate)
+      return candidates.filter(isSuspendedCandidate)
     }
     if (filter === 'absent') {
-      return evidence.filter((candidate) => isAbsentCandidate(candidate, shiftEnded))
+      return candidates.filter((candidate) => isAbsentCandidate(candidate, shiftEnded))
     }
-    return evidence
-  }, [evidence, filter, shiftEnded])
+    return candidates
+  }, [candidateSearch, embedded, evidence, filter, reviewGroups, shiftEnded])
+  const candidatePageCount = Math.max(1, Math.ceil(filteredEvidence.length / SECTION_LIST_PAGE_SIZE))
+  const currentCandidatePage = Math.min(candidatePage, candidatePageCount)
+  const visibleEvidence = embedded ? filteredEvidence.slice((currentCandidatePage - 1) * SECTION_LIST_PAGE_SIZE,
+    currentCandidatePage * SECTION_LIST_PAGE_SIZE) : filteredEvidence
 
   const visibleSelectedTicketId = filteredEvidence.some(
     (candidate) => getEvidenceItemKey(candidate) === selectedTicketId,
@@ -689,13 +591,27 @@ export function AuditEvidencePage() {
   const activeCandidate =
     evidence.find((candidate) => getEvidenceItemKey(candidate) === visibleSelectedTicketId) ?? null
 
-  const mainSubmissions = activeCandidate?.mainSubmissions ?? []
+  const candidateIndex = filteredEvidence.findIndex((candidate) => getEvidenceItemKey(candidate) === visibleSelectedTicketId)
+  const openCandidate = (candidate: (typeof evidence)[number]) => {
+    const key = getEvidenceItemKey(candidate)
+    const index = filteredEvidence.findIndex((item) => getEvidenceItemKey(item) === key)
+    if (embedded && index >= 0) setCandidatePage(Math.floor(index / SECTION_LIST_PAGE_SIZE) + 1)
+    setSelectedTicketId(key)
+    setSelectedSubmissionId('')
+    setDrawerOpen(true)
+  }
+
+  const mainSubmissions = useMemo(() => reviewWeights(activeCandidate?.mainSubmissions ?? [])
+    .sort((a, b) => a.orderIndex - b.orderIndex ||
+      (a.questionItemOrderIndex ?? 0) - (b.questionItemOrderIndex ?? 0)), [activeCandidate])
   const activeSub: AuditMainSubmissionItem | null =
     mainSubmissions.length > 0
       ? (mainSubmissions.find((sub) => sub.submissionId === selectedSubmissionId) ??
-        mainSubmissions[0])
+        (embedded && mainSubmissions.find(submissionNeedsAttention) || mainSubmissions[0]))
       : null
 
+  const groupedQuestion = embedded && questionParts(activeSub, mainSubmissions).length > 0
+  const scrollKey = groupedQuestion ? activeSub?.examQuestionId : activeSub?.submissionId
   const activeSubmissionId = activeSub
     ? activeSub.submissionId
     : (activeCandidate?.submissionId ?? null)
@@ -705,17 +621,19 @@ export function AuditEvidencePage() {
   const activeConfidence = activeSub
     ? activeSub.confidenceScore
     : (activeCandidate?.confidenceScore ?? null)
-  const activeSuspiciousReason = activeSub
-    ? (activeSub.suspiciousReason ?? activeCandidate?.suspiciousReason ?? null)
-    : (activeCandidate?.suspiciousReason ?? null)
-  const activeAudioUrl = activeSub ? activeSub.audioR2Url : (activeCandidate?.audioR2Url ?? null)
-  const activeAudioHash = activeSub
-    ? activeSub.audioHashSha256
-    : (activeCandidate?.audioHashSha256 ?? null)
-  const activeTranscript = activeSub
-    ? activeSub.transcriptWhisper
-    : (activeCandidate?.transcriptWhisper ?? null)
-  const activeCotTrace = activeSub ? activeSub.cotTrace : (activeCandidate?.cotTrace ?? null)
+  const questionWarning = activeSub ? activeSub.suspiciousReason : activeCandidate?.suspiciousReason
+  const ticketWarning = activeSub && activeCandidate?.isSuspicious && activeCandidate.suspiciousReason?.trim()
+  const unassignedWarning = ticketWarning && !mainSubmissions.some(sub =>
+    sub.suspiciousReason?.trim() === ticketWarning) && !/^(AI confidence|Độ tin cậy AI thấp)/i.test(ticketWarning)
+    ? ticketWarning : null
+  const warningDetails = new Set(
+    (questionWarning ?? '').split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line && !/^(AI confidence|Độ tin cậy AI thấp)/i.test(line)),
+  )
+  const lowConfidence = activeConfidence != null && activeConfidence < CONFIDENCE_THRESHOLD
+    ? activeConfidence.toLocaleString('vi-VN', { style: 'percent', maximumFractionDigits: 2 })
+    : null
   const activeSectionTitle = activeSub
     ? activeSub.sectionTitle
     : (activeCandidate?.sectionTitle ?? null)
@@ -727,97 +645,18 @@ export function AuditEvidencePage() {
     : (activeCandidate?.questionTypeName ?? null)
   const activeArchetype = activeSub?.archetypeCode ?? null
   const activeGradingMode = activeSub?.gradingMode ?? null
-  const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
-  const activeIsTextWriting = isTextWritingSubmission(activeSub, activeAudioUrl)
   const activeSubLabel = activeSub
     ? formatSubmissionTabLabel(activeSub, Math.max(0, mainSubmissions.indexOf(activeSub)))
     : null
   const activeMaxPoints = activeSub
     ? resolveSubItemMaxPointsFromGroup(activeSub, mainSubmissions)
-    : (activeCandidate?.maxPoints ?? null)
+    : (activeCandidate?.effectiveMaxPoints ?? activeCandidate?.maxPoints ?? null)
   const activeWeightedAi = activeSub
     ? activeSub.weightedAiScore
     : (activeCandidate?.weightedAiScore ?? null)
   const activeWeightedFinal = activeSub
     ? activeSub.weightedFinalScore
     : (activeCandidate?.weightedFinalScore ?? null)
-  const activeQuestionTitle = activeSub
-    ? activeSub.questionTitle
-    : (activeCandidate?.questionTitle ?? null)
-  const activeQuestionContent = activeSub
-    ? activeSub.questionContent
-    : (activeCandidate?.questionContent ?? null)
-  const activeQuestionImageUrl = activeSub
-    ? activeSub.questionImageUrl
-    : (activeCandidate?.questionImageUrl ?? null)
-  const activeQuestionImageDescription = activeSub
-    ? activeSub.questionImageDescription
-    : (activeCandidate?.questionImageDescription ?? null)
-  const activeCriterionDetails = activeSub
-    ? (activeSub.criterionDetails ?? [])
-    : (activeCandidate?.criterionDetails ?? [])
-  const activeTimelineMarkers = activeSub
-    ? (activeSub.timelineMarkers ?? [])
-    : (activeCandidate?.timelineMarkers ?? [])
-  const activeTimelineScopeKey = `${activeCandidate?.ticketId ?? ''}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`
-  const selectedMarkerIndex =
-    timelineSelection.scopeKey === activeTimelineScopeKey ? timelineSelection.markerIndex : null
-  const selectedTimelineMarker =
-    selectedMarkerIndex !== null ? (activeTimelineMarkers[selectedMarkerIndex] ?? null) : null
-  const activeWaveformSeekRequest: WaveformSeekRequest | null =
-    waveformSeekState?.scopeKey === activeTimelineScopeKey
-      ? {
-          timeSec: waveformSeekState.timeSec,
-          nonce: waveformSeekState.nonce,
-          autoPlay: waveformSeekState.autoPlay,
-        }
-      : null
-  const activeTranscriptHighlightTone = resolveTranscriptHighlightTone(selectedTimelineMarker)
-  const rubricMarkerIndexByCriterion = buildRubricMarkerLookup(activeTimelineMarkers)
-
-  const jumpToTimelineMarker = (markerIndex: number) => {
-    const marker = activeTimelineMarkers[markerIndex]
-    if (!marker) return
-    pendingScrollTargetRef.current = 'waveform'
-    setTimelineSelection((prev) => ({
-      scopeKey: activeTimelineScopeKey,
-      markerIndex,
-      nonce: (prev.nonce ?? 0) + 1,
-    }))
-    setWaveformSeekState({
-      scopeKey: activeTimelineScopeKey,
-      timeSec: marker.startSec,
-      nonce: ++seekNonceRef.current,
-      autoPlay: true,
-    })
-  }
-
-  useEffect(() => {
-    const target = pendingScrollTargetRef.current
-    if (!target) return
-    pendingScrollTargetRef.current = null
-    if (target === 'waveform') {
-      scrollElementIntoViewNearest(waveformContainerRef.current)
-      return
-    }
-    if (target === 'criterion') {
-      const activeRow = rubricTableRef.current?.querySelector('tr[data-active-criterion="true"]')
-      scrollElementIntoViewNearest(activeRow)
-    }
-  }, [activeTimelineScopeKey, selectedMarkerIndex, timelineSelection.nonce, waveformSeekState?.nonce])
-
-  const handleWaveformSeekHandled = (handledNonce: number) => {
-    setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
-  }
-
-  const activeFollowUps = activeCandidate
-    ? filterFollowUpsForSubmission(
-        activeCandidate.followUpItems ?? [],
-        activeSub,
-        mainSubmissions.length,
-      )
-    : []
-
   const ticketTotalFinal = activeCandidate
     ? (activeCandidate.ticketTotalFinalScore ??
       (mainSubmissions.length > 0 ? activeCandidate.finalScore : null))
@@ -828,6 +667,15 @@ export function AuditEvidencePage() {
     : null
   const ticketTotalDisplayed = ticketTotalFinal ?? ticketTotalAi
 
+  useEffect(() => {
+    if (embedded && drawerOpen && reviewBodyRef.current?.parentElement) {
+      reviewBodyRef.current.parentElement.scrollTop = 0
+    }
+  }, [embedded, drawerOpen, scrollKey, visibleSelectedTicketId])
+
+  const studentLabel = [activeCandidate?.studentCode, activeCandidate?.fullName].filter(Boolean).join(' - ') || 'Chi tiết hậu kiểm'
+  const overallAi = activeCandidate?.ticketTotalAiScore ?? (mainSubmissions.length <= 1 ? activeCandidate?.aiScore : null)
+  const overallFinal = activeCandidate?.ticketTotalFinalScore ?? (mainSubmissions.length <= 1 ? activeCandidate?.finalScore : null)
   const activeSubNeedsAttention = activeSub
     ? submissionNeedsAttention(activeSub)
     : activeCandidate
@@ -841,6 +689,7 @@ export function AuditEvidencePage() {
     : false
   const canLockActiveTicket = Boolean(
     activeCandidate &&
+      !alreadyPublished &&
       !activeCandidate.isLocked &&
       !activeIsKioskAutoLocked &&
       !activeIncompleteForLock,
@@ -850,9 +699,9 @@ export function AuditEvidencePage() {
     : activeCandidate.isLocked
       ? 'Vé thi đã được khóa điểm một chiều.'
       : activeIsKioskAutoLocked
-        ? 'Vé đang bị Kiosk tự khóa (chờ xử lý vi phạm), chưa thể khóa điểm một chiều.'
+        ? 'Cần Phòng Khảo thí xử lý khóa tự động trước khi xác nhận hậu kiểm.'
         : activeIncompleteForLock
-          ? 'Vé thi chưa hoàn tất chấm điểm cho toàn bộ câu hỏi, chưa thể khóa điểm.'
+          ? 'Cần có đủ điểm các câu trước khi xác nhận hậu kiểm.'
           : ''
 
   const openShift = (event: FormEvent<HTMLFormElement>) => {
@@ -879,6 +728,7 @@ export function AuditEvidencePage() {
         auditedScore: newScore,
         overrideReason: reason,
       })
+      setOverrideTarget(null)
       setNotice('Đã lưu điểm hậu kiểm và lý do giải trình.')
       setReloadKey((key) => key + 1)
     } catch (overrideError) {
@@ -898,7 +748,17 @@ export function AuditEvidencePage() {
     try {
       await officialExamService.lockTicket(activeCandidate.ticketId)
       setConfirmLockOpen(false)
-      setNotice('Đã khóa điểm chính thức của thí sinh.')
+      setNotice('Đã xác nhận hậu kiểm bài thi.')
+      if (embedded && filter === 'attention') {
+        const remaining = filteredEvidence.filter((item) => item.ticketId !== activeCandidate.ticketId)
+        const nextIndex = Math.min(candidateIndex, remaining.length - 1)
+        if (nextIndex >= 0) {
+          openCandidate(remaining[nextIndex])
+          setCandidatePage(Math.floor(nextIndex / SECTION_LIST_PAGE_SIZE) + 1)
+        } else {
+          setDrawerOpen(false)
+        }
+      }
       setReloadKey((key) => key + 1)
     } catch (lockError) {
       setConfirmLockOpen(false)
@@ -924,10 +784,10 @@ export function AuditEvidencePage() {
     setError('')
     setNotice('')
     try {
-      const result = await officialExamService.finalizeShiftGrading(routeShiftId)
+      await officialExamService.finalizeShiftGrading(routeShiftId)
       setConfirmFinalizeOpen(false)
       setNotice(
-        result.message || 'Đã chốt điểm toàn ca — Phòng Khảo thí có thể công bố điểm.',
+        'Đã hoàn tất hậu kiểm toàn ca. Phòng Khảo thí có thể công bố điểm.',
       )
       setReloadKey((key) => key + 1)
     } catch (finalizeError) {
@@ -968,44 +828,103 @@ export function AuditEvidencePage() {
     }
   }
 
-  const exportShift = async (kind: 'excel' | 'pdf') => {
-    if (!routeShiftId) return
-    setIsExporting(kind)
-    setError('')
-    try {
-      const file =
-        kind === 'excel'
-          ? await officialExamService.exportShiftExcel(routeShiftId)
-          : await officialExamService.exportShiftPdf(routeShiftId)
-      const blob = file instanceof Blob ? file : file.blob
-      const downloadName =
-        !(file instanceof Blob) && file.fileName?.trim()
-          ? file.fileName.trim()
-          : `official-exam-${routeShiftId}.${kind === 'excel' ? 'xlsx' : 'pdf'}`
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = downloadName
-      anchor.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (exportError) {
-      setError(getErrorMessage(exportError))
-    } finally {
-      setIsExporting(null)
-    }
-  }
-
   const progress =
     evidence.length === 0 ? 0 : Math.round((completedScoreCount / evidence.length) * 100)
 
+  const reviewed = reviewGroups.reviewed.length
+  const totalPapers = reviewGroups.all.length
+  const reviewPercent = totalPapers ? Math.round(reviewed / totalPapers * 100) : 0
+  const shiftBadge = activeShift ? getShiftStatusBadgeMeta(
+    activeShift, evidence.length > 0 && unlockedCount === 0,
+  ) : null
+  const shiftWindow = activeShift ? formatAuditShiftWindow(activeShift) : ''
+  const overrideForm = activeCandidate && (
+    <ScoreOverrideForm
+      key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
+      dialogFormId={embedded ? "audit-score-adjustment" : undefined}
+      initialScore={activeDisplayedScore}
+      weightedScore={embedded ? (activeFinalScore != null ? activeWeightedFinal : activeWeightedAi) : null}
+      maxPoints={activeMaxPoints}
+      sectionLabel={
+        activeSectionTitle
+          ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
+          : null
+      }
+      questionTypeName={activeQuestionTypeName}
+      isLocked={activeCandidate.isLocked}
+      persistenceAvailable
+      isSaving={isSavingOverride}
+      onSaveOverride={saveOverride}
+    />
+  )
+
+  const shiftHeader = embedded && (
+    <div className={cn(ds.sectionHeader, 'flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between')}>
+      <div className={cn(ds.sectionHeading, 'flex-1')}>
+        <div className="flex items-start gap-2.5">
+          <span className={cn(ds.sectionIconWrap, 'shrink-0')}>
+            <ClipboardList className={ds.sectionIcon} aria-hidden="true" />
+          </span>
+          <div className={cn(ds.sectionTitleRow, 'min-w-0')}>
+            <h1 id="audit-shift-title" className={cn(ds.sectionTitle, 'wrap-anywhere')}>
+              {activeShift?.shiftName ?? 'Chi tiết ca hậu kiểm'}
+            </h1>
+            {shiftBadge && (
+              <span className={cn('rounded-full border px-2.5 py-1 text-xs font-bold', shiftBadge.className)}>
+                {shiftBadge.label}
+              </span>
+            )}
+          </div>
+        </div>
+        {activeShift && (
+          <ul className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-[#1E3A5F] tabular-nums">
+            {activeShift.roomLab && (
+              <li className="inline-flex items-center gap-1.5 font-semibold">
+                <MapPin className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+                {activeShift.roomLab}
+              </li>
+            )}
+            {shiftWindow && (
+              <li className="inline-flex items-center gap-1.5">
+                <CalendarClock className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                {shiftWindow}
+              </li>
+            )}
+            {!isLoading && evidence.length > 0 && (
+              <li className="inline-flex items-center gap-1.5">
+                <UsersRound className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+                {reviewGroups.all.length} bài làm
+                {absentCount > 0 && ` · ${absentCount} vắng thi`}
+                {suspendedCount > 0 && ` · ${suspendedCount} đình chỉ`}
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+      <div className="flex max-w-full flex-wrap items-center gap-2 xl:max-w-[55%] xl:justify-end">
+        <ReviewHeaderSearch label="Tìm thí sinh hậu kiểm" placeholder="MSSV hoặc họ tên…" search={candidateSearch}
+          onSearch={(value) => { setCandidateSearch(value); setCandidatePage(1); setDrawerOpen(false) }} />
+        {canMarkAbsent && <button type="button" className={ds.dangerOutlineButton} disabled={isMarkingAbsent}
+          onClick={() => setConfirmMarkAbsentOpen(true)}>
+          <UserX className="size-4" aria-hidden="true" /> Chốt vắng thi ({unmarkedScheduledCount})
+        </button>}
+        {showFinalizeControl && unlockedCount > 0 && <button type="button" className={ds.primaryButton}
+          disabled={Boolean(finalizeBlockedReason) || isFinalizingShift} onClick={() => setConfirmFinalizeOpen(true)}>
+          <CheckCheck className="size-4" aria-hidden="true" /> {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất hậu kiểm'}
+        </button>}
+        <RefreshButton label="Tải lại bằng chứng" busy={isLoading} onClick={() => setReloadKey((key) => key + 1)} />
+      </div>
+    </div>
+  )
+
   return (
-    <div className={ds.page}>
+    <div className={cn(ds.page, embedded && 'space-y-3')}>
+      {embedded ? (
+        <BackLink to={ROUTE_PATHS.lecturer.audit}>Về danh sách ca thi</BackLink>
+      ) : (
       <section className={ds.section}>
-        <SectionHeader
-          icon={Fingerprint}
-          title="Chọn ca thi hậu kiểm"
-          hint="Chọn ca thi được phân công làm Giám khảo để đối chiếu bằng chứng và chấm hậu kiểm."
-        />
+        <SectionHeader icon={Fingerprint} title="Chọn ca thi hậu kiểm"
+          hint="Chọn ca thi được phân công làm Giám khảo để đối chiếu bằng chứng và chấm hậu kiểm." />
         <div className="space-y-3 p-4">
           {sortedShifts.length > 0 && (
             <div className="space-y-2">
@@ -1027,8 +946,6 @@ export function AuditEvidencePage() {
                       aria-pressed={isActiveShift}
                       onClick={() => {
                         setDraftShiftState({ baseRouteShiftId: shift.id, value: shift.id })
-                        setWaveformSeekState(null)
-                        setTimelineSelection({ scopeKey: '', markerIndex: null })
                         setShiftInputError('')
                         setError('')
                         setSearchParams({ shiftId: shift.id })
@@ -1069,8 +986,6 @@ export function AuditEvidencePage() {
                     setDraftShiftState({ baseRouteShiftId: routeShiftId, value: nextId })
                     if (shiftInputError) setShiftInputError('')
                     if (nextId) {
-                      setWaveformSeekState(null)
-                      setTimelineSelection({ scopeKey: '', markerIndex: null })
                       setError('')
                       setSearchParams({ shiftId: nextId })
                     }
@@ -1099,41 +1014,10 @@ export function AuditEvidencePage() {
                 Mở ca thi
               </button>
             </form>
-            {routeShiftId && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  disabled={Boolean(isExporting) || !alreadyPublished}
-                  title={
-                    !alreadyPublished
-                      ? 'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.'
-                      : undefined
-                  }
-                  onClick={() => void exportShift('excel')}
-                >
-                  <Download className="size-3.5" />
-                  {isExporting === 'excel' ? 'Đang xuất...' : 'Xuất Excel'}
-                </button>
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  disabled={Boolean(isExporting) || !alreadyPublished}
-                  title={
-                    !alreadyPublished
-                      ? 'Chỉ xuất bảng điểm sau khi Khảo thí công bố điểm ca thi.'
-                      : undefined
-                  }
-                  onClick={() => void exportShift('pdf')}
-                >
-                  <Download className="size-3.5" />
-                  {isExporting === 'pdf' ? 'Đang xuất...' : 'Xuất PDF'}
-                </button>
-              </div>
-            )}
           </div>
         </div>
       </section>
+      )}
 
       <StatusToast
         notice={notice}
@@ -1169,36 +1053,20 @@ export function AuditEvidencePage() {
           }
         />
       ) : isLoading ? (
-        <section className="flex min-h-[430px] flex-col items-center justify-center rounded-2xl border border-[#9EB7D2] bg-[#F8FBFD]">
-          <LoaderCircle className="size-8 animate-spin text-[#1C4D8D] motion-reduce:animate-none" />
-          <p className="mt-3 text-sm font-semibold text-[#1E3A5F]">
-            Đang tải bằng chứng hậu kiểm của ca thi...
-          </p>
-        </section>
+        <section className={ds.section}>{shiftHeader}<SectionListLoading label="Đang tải bài làm…" /></section>
       ) : evidence.length === 0 && error ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
-        >
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => setReloadKey((key) => key + 1)}
-            className={ds.outlineButton}
-          >
-            <RefreshCw className="size-4" /> Thử lại
-          </button>
-        </div>
+        <section className={ds.section}>{shiftHeader}<SectionListError /></section>
       ) : evidence.length === 0 ? (
-        <EmptyState
-          className="min-h-[430px] justify-center"
-          icon={UsersRound}
-          title="Ca thi chưa có bài nộp"
-          description="Chưa có dữ liệu thí sinh để giảng viên hậu kiểm."
-        />
+        <section className={ds.section}>
+          {shiftHeader}
+          <div className={ds.listState}>
+            <EmptyState icon={UsersRound} title="Ca thi chưa có bài nộp"
+              description="Chưa có dữ liệu thí sinh để giảng viên hậu kiểm." />
+          </div>
+        </section>
       ) : evidence.length > 0 ? (
         <>
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {!embedded && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
               {
                 label: 'Tổng thí sinh',
@@ -1250,10 +1118,27 @@ export function AuditEvidencePage() {
                 <p className="mt-1 text-xs text-[#1E3A5F]">{helper}</p>
               </article>
             ))}
-          </section>
+          </section>}
 
-          <section className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_9px_30px_rgba(31,61,105,0.05)]">
-            <div className="flex flex-col gap-4 border-b border-[#9EB7D2] p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+          <section className={ds.section}>
+            {embedded ? (
+              <>
+                {shiftHeader}
+                <div className="space-y-2.5 border-b border-[#D6E4F0] bg-[#F8FBFD] px-4 py-3 sm:px-5">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-semibold text-[#1E3A5F]">
+                    <span>Đã hậu kiểm <strong className="text-[#1C4D8D] tabular-nums">{reviewed}/{totalPapers}</strong> bài</span>
+                    <div role="progressbar" aria-label="Tiến độ hậu kiểm" aria-valuenow={reviewPercent}
+                      aria-valuetext={`Đã hậu kiểm ${reviewed} trên ${totalPapers} bài`}
+                      className="h-2 min-w-28 flex-1 overflow-hidden rounded-full bg-[#DCE8F3]">
+                      <div className="h-full rounded-full bg-[#4988C4]" style={{ width: `${reviewPercent}%` }} />
+                    </div>
+                  </div>
+                  {showFinalizeControl && unlockedCount > 0 && finalizeBlockedReason && (
+                    <p className="text-xs font-medium text-[#795014]">{finalizeBlockedReason}</p>
+                  )}
+                </div>
+              </>
+            ) : <div className="flex flex-col gap-4 border-b border-[#9EB7D2] p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -1305,11 +1190,11 @@ export function AuditEvidencePage() {
                           className={cn(ds.primaryButton, 'h-9 px-3.5 text-xs')}
                         >
                           <CheckCheck className="size-4" />
-                          {isFinalizingShift ? 'Đang chốt điểm...' : 'Chốt điểm toàn ca'}
+                          {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất hậu kiểm'}
                         </button>
                       ) : (
                         <span className={ds.successChip}>
-                          <CheckCheck className="size-3.5" /> Đã chốt điểm toàn ca
+                          <CheckCheck className="size-3.5" /> Đã hoàn tất hậu kiểm
                         </span>
                       )}
                     </div>
@@ -1317,20 +1202,30 @@ export function AuditEvidencePage() {
                 ) : null}
               </div>
               <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setReloadKey((key) => key + 1)}
-                  className="flex size-10 items-center justify-center rounded-xl border border-[#7290B0] text-[#1E3A5F] transition hover:border-[#1C4D8D] hover:bg-[#4988C4]/18 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
-                  aria-label="Tải lại bằng chứng"
-                >
-                  <RefreshCw className="size-4" />
-                </button>
+                <RefreshButton label="Tải lại bằng chứng" onClick={() => setReloadKey((key) => key + 1)} />
               </div>
-            </div>
+            </div>}
 
-            <div className="grid min-h-[680px] lg:grid-cols-[330px_minmax(0,1fr)]">
-              <aside className="border-b border-[#9EB7D2] bg-white lg:border-r lg:border-b-0">
-                <div className="border-b border-[#9EB7D2] p-3">
+            <div className={embedded ? undefined : 'grid min-h-[680px] lg:grid-cols-[330px_minmax(0,1fr)]'}>
+              <aside className={embedded ? 'bg-white' : 'border-b border-[#9EB7D2] bg-white lg:border-r lg:border-b-0'}>
+                {embedded && (
+                  <div className={ds.listFilters}>
+                      <StatusTabs<AuditFilter> label="Trạng thái hậu kiểm" value={filter}
+                        onChange={(value) => {
+                          setFilter(value)
+                          setCandidatePage(1)
+                          setDrawerOpen(false)
+                        }}
+                        options={[
+                          { value: 'attention', label: 'Cần hậu kiểm', count: reviewGroups.attention.length },
+                          { value: 'ai-graded', label: 'Không bắt buộc', count: reviewGroups['ai-graded'].length },
+                          { value: 'waiting', label: 'Chờ AI chấm', count: reviewGroups.waiting.length },
+                          { value: 'reviewed', label: 'Đã hậu kiểm', count: reviewGroups.reviewed.length },
+                          { value: 'all', label: 'Tất cả', count: reviewGroups.all.length },
+                        ]} />
+                  </div>
+                )}
+                <div className={embedded ? 'hidden' : 'border-b border-[#9EB7D2] p-3'}>
                   <div className="flex items-center gap-2 text-xs font-bold text-[#1E3A5F]">
                     <Filter className="size-3.5" />
                     Phân nhóm hậu kiểm
@@ -1364,8 +1259,6 @@ export function AuditEvidencePage() {
                         type="button"
                         onClick={() => {
                           setFilter(item.value)
-                          setWaveformSeekState(null)
-                          setTimelineSelection({ scopeKey: '', markerIndex: null })
                         }}
                         className={cn(
                           'flex min-h-9 items-center justify-between gap-2 rounded-lg px-2.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
@@ -1384,7 +1277,7 @@ export function AuditEvidencePage() {
                   {filter === 'ai-graded' && aiGradedCount > 0 ? (
                     <div className="mt-2.5 rounded-xl border border-[#b7e4cf] bg-[#effaf6] p-2.5 text-[11px] leading-relaxed font-semibold text-[#146c54]">
                       AI đã chấm ổn định — Giám khảo có thể rà nhanh hoặc giữ nguyên điểm AI và bấm
-                      Chốt điểm toàn ca.
+                      Hoàn tất hậu kiểm.
                     </div>
                   ) : null}
                   {filter === 'absent' && canMarkAbsent ? (
@@ -1400,34 +1293,98 @@ export function AuditEvidencePage() {
                   ) : null}
                 </div>
 
-                <div className="max-h-[560px] space-y-1.5 overflow-y-auto p-2 lg:max-h-[620px]">
+                <div className={embedded ? (filteredEvidence.length ? ds.dividedList : ds.listState) : 'max-h-[560px] space-y-1.5 overflow-y-auto p-2 lg:max-h-[620px]'}>
                   {filteredEvidence.length === 0 ? (
                     <EmptyState
-                      compact
+                      compact={!embedded}
                       icon={BadgeCheck}
                       title="Không có bài trong nhóm này"
-                      description="Chọn nhóm khác để xem bài làm."
+                      description="Thay đổi bộ lọc hoặc từ khóa tìm sinh viên."
                     />
                   ) : (
-                    filteredEvidence.map((candidate) => {
+                    visibleEvidence.map((candidate) => {
                       const itemKey = getEvidenceItemKey(candidate)
                       const active = itemKey === visibleSelectedTicketId
                       const suspended = isSuspendedCandidate(candidate)
                       const absent = isAbsentCandidate(candidate, shiftEnded)
-                      const attention = !suspended && !absent && needsLecturerAttention(candidate)
-                      const pending = !suspended && !absent && isPendingEvaluation(candidate)
+                      const group = embedded ? reviewGroup(candidate, shiftEnded, alreadyPublished) : null
+                      const attention = embedded ? group === 'attention' : !suspended && !absent && needsLecturerAttention(candidate)
+                      const pending = embedded ? group === 'waiting' : !suspended && !absent && isPendingEvaluation(candidate)
                       const score = getTicketDisplayedScore(candidate)
+                      const lowestConfidence = confidenceByCandidate.get(candidate) ?? null
+                      const reasons = embedded || attention
+                        ? auditReasons(candidate, lowestConfidence != null && lowestConfidence < CONFIDENCE_THRESHOLD)
+                        : []
                       const subCount = candidate.mainSubmissions?.length ?? 0
+                      if (embedded) {
+                        const viewing = active && drawerOpen
+                        const showFinalScore = hasReviewResult(candidate, alreadyPublished)
+                        const finalScore = candidate.ticketTotalFinalScore ?? candidate.finalScore
+                        const aiTotal = candidate.ticketTotalAiScore ?? (subCount <= 1 ? candidate.aiScore : null)
+                        const followUpCount = candidate.followUpItems?.length ?? 0
+                        return (
+                          <article key={itemKey} onClick={() => openCandidate(candidate)}
+                            className={cn(ds.dividedListRow, 'grid cursor-pointer items-center gap-3 transition-colors lg:grid-cols-[minmax(0,1.5fr)_minmax(0,2fr)] lg:gap-6',
+                              viewing ? ds.listRowViewing : 'hover:bg-[#F4FBFD]')}>
+                            <div className="flex min-w-0 items-center gap-3">
+                              {candidate.seatNumber > 0 && (
+                                <span className={cn(ds.listRowIcon, 'font-mono text-sm font-bold')}>
+                                  <span className="sr-only">Ghế </span>
+                                  {String(candidate.seatNumber).padStart(2, '0')}
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <h3 className="text-base leading-snug font-bold wrap-anywhere text-[#0F2854]">
+                                  {[candidate.studentCode, candidate.fullName || 'Chưa có họ tên'].filter(Boolean).join(' - ')}
+                                </h3>
+                                {(reasons.length > 0 || filter === 'all' || filter === 'ai-graded' || alreadyPublished) && (
+                                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                    {reasons.map((reason) => <span key={reason} className={ds.dangerChip}>{reason}</span>)}
+                                    {filter === 'ai-graded' ? (
+                                      <span className={lowestConfidence == null ? ds.mutedChip : ds.infoChip}>
+                                        Độ tin cậy thấp nhất · {formatConfidence(lowestConfidence)}
+                                      </span>
+                                    ) : group !== 'attention' && (
+                                      <ReviewStatusBadge candidate={candidate} published={alreadyPublished} />
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div className={cn(
+                              'grid items-center gap-x-3 gap-y-2 tabular-nums',
+                              showFinalScore
+                                ? 'grid-cols-3 sm:grid-cols-[1.3fr_1fr_1fr_auto]'
+                                : 'grid-cols-2 sm:grid-cols-[1.3fr_2fr_auto]',
+                            )}>
+                              <div>
+                                <span className="block text-xs font-medium text-[#526D8F]">Số câu</span>
+                                <span className="mt-0.5 block text-sm font-semibold text-[#1E3A5F]">
+                                  {subCount || 1} chính{followUpCount > 0 && ` · ${followUpCount} phụ`}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="block text-xs font-medium text-[#526D8F]">Điểm AI</span>
+                                <span className="mt-0.5 block text-sm font-semibold text-[#1E3A5F]">
+                                  {aiTotal == null ? '—' : aiTotal.toFixed(2)}
+                                </span>
+                              </div>
+                              {showFinalScore && (
+                                <div>
+                                  <span className="block text-xs font-medium text-[#526D8F]">Điểm sau hậu kiểm</span>
+                                  <strong className="text-base font-bold text-[#0F2854]">{finalScore == null ? '—' : finalScore.toFixed(2)}</strong>
+                                  {finalScore != null && <span className="text-xs font-medium text-[#526D8F]"> / 10</span>}
+                                </div>
+                              )}
+                              <div className="col-span-full justify-self-end sm:col-span-1">
+                                <ViewSubmissionButton viewing={viewing} onOpen={() => openCandidate(candidate)} />
+                              </div>
+                            </div>
+                          </article>
+                        )
+                      }
                       return (
-                        <button
-                          key={itemKey}
-                          type="button"
-                          onClick={() => {
-                            setSelectedTicketId(itemKey)
-                            setSelectedSubmissionId(candidate.mainSubmissions?.[0]?.submissionId ?? '')
-                            setWaveformSeekState(null)
-                            setTimelineSelection({ scopeKey: '', markerIndex: null })
-                          }}
+                        <button key={itemKey} type="button" onClick={() => openCandidate(candidate)}
                           className={cn(
                             'w-full rounded-xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]',
                             active
@@ -1435,7 +1392,7 @@ export function AuditEvidencePage() {
                               : 'border-transparent hover:border-[#7290B0] hover:bg-white',
                           )}
                         >
-                          <div className="flex items-start gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
                             <span
                               className={cn(
                                 'flex size-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-black',
@@ -1474,6 +1431,10 @@ export function AuditEvidencePage() {
                                   <span className="rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2 py-0.5 text-[11px] font-bold text-[#1E3A5F]">
                                     Vắng thi · 0.00đ
                                   </span>
+                                ) : candidate.hasNoAnswers ? (
+                                  <span className="rounded-full border border-[#f3ddb0] bg-[#fff6e5] px-2 py-0.5 text-[11px] font-bold text-[#8d6118]">
+                                    Không làm câu nào · 0.00đ
+                                  </span>
                                 ) : (
                                   <StatusBadge
                                     status={candidate.status}
@@ -1485,11 +1446,9 @@ export function AuditEvidencePage() {
                                     {subCount} câu hỏi
                                   </span>
                                 )}
-                                {attention && (
-                                  <span className="rounded-full border border-[#f3c2c8] bg-[#fff0f1] px-2 py-1 text-xs font-bold text-[#a93d48]">
-                                    Cần xem kỹ
-                                  </span>
-                                )}
+                                {reasons.map((reason) => (
+                                  <span key={reason} className={ds.dangerChip}>{reason}</span>
+                                ))}
                                 {pending && (
                                   <span className="rounded-full border border-[#f3ddb0] bg-[#fff6e5] px-2 py-1 text-xs font-bold text-[#8d6118]">
                                     Chờ phân loại
@@ -1498,7 +1457,7 @@ export function AuditEvidencePage() {
                               </div>
                             </div>
                             <div className="text-right">
-                              <span className="block font-mono text-sm font-black text-[#1C4D8D]">
+                              <span className="font-mono text-base font-black text-[#1C4D8D]">
                                 {suspended || absent
                                   ? '0.0'
                                   : score === null
@@ -1513,12 +1472,79 @@ export function AuditEvidencePage() {
                     })
                   )}
                 </div>
+                {embedded && candidatePageCount > 1 && <ListPagination compact label="Phân trang thí sinh hậu kiểm"
+                  page={currentCandidatePage} pageCount={candidatePageCount} onPageChange={setCandidatePage} />}
               </aside>
 
-              <div className="min-w-0 bg-[#4988C4]/16 p-3 sm:p-4 lg:p-5">
+              <ExamReviewDetailSurface embedded={embedded} open={drawerOpen && Boolean(activeCandidate)}
+                bodyClassName="bg-white p-0"
+                label={studentLabel} onClose={() => setDrawerOpen(false)}
+                header={activeCandidate && <>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className={overlay.eyebrow}>Hậu kiểm · {candidateIndex + 1}/{filteredEvidence.length} · Ghế {activeCandidate.seatNumber}</p>
+                        <ReviewStatusBadge candidate={activeCandidate} published={alreadyPublished} />
+                      </div>
+                      <h2 className={cn(overlay.title, 'wrap-anywhere')}>{studentLabel}</h2>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {activeCandidate.hasCheckInPhoto && normalizedRole !== 'DepartmentHead' && (
+                        <button type="button" aria-label="Xem ảnh xác thực" title="Xem ảnh xác thực"
+                          className={cn(overlay.close, 'size-9 sm:size-9')}
+                          onClick={() => setPhotoTarget({
+                            ticketId: activeCandidate.ticketId, studentCode: activeCandidate.studentCode,
+                            fullName: activeCandidate.fullName, seatNumber: activeCandidate.seatNumber,
+                            capturedAtUtc: activeCandidate.checkInPhotoCapturedAtUtc ?? null,
+                          })}>
+                          <Camera className="size-4" />
+                        </button>
+                      )}
+                      <ReviewNavigation index={candidateIndex} total={filteredEvidence.length}
+                        onSelect={(index) => openCandidate(filteredEvidence[index])} />
+                      <button type="button" aria-label="Đóng" className={cn(overlay.close, 'size-9 sm:size-9')}
+                        onClick={() => setDrawerOpen(false)}><X className="size-4" /></button>
+                    </div>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#ADCDEE] bg-[#EFF7FF] px-3 py-1.5">
+                      <p className="text-xs font-bold text-[#1E3A5F]">Điểm AI cả bài</p>
+                      <p className="text-lg font-black whitespace-nowrap text-[#174785] tabular-nums sm:text-xl">
+                        {overallAi == null ? '—' : <ReviewPoints points={overallAi} maximum={'10'} />}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#A6DCCD] bg-[#EFFBF6] px-3 py-1.5">
+                      <p className="text-xs font-bold text-[#155F51]">Sau hậu kiểm</p>
+                      <p className="text-lg font-black whitespace-nowrap text-[#076552] tabular-nums sm:text-xl">
+                        {hasReviewResult(activeCandidate, alreadyPublished) && overallFinal != null
+                          ? <ReviewPoints points={overallFinal} maximum={'10'} /> : '—'}
+                      </p>
+                    </div>
+                  </div>
+                </>}
+                footer={embedded && canAudit && activeCandidate && !activeCandidate.isLocked && !alreadyPublished && (
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#9EB7D2] bg-white px-4 py-3">
+                    {lockBlockedReason && <p className="min-w-0 flex-1 text-xs text-[#1E3A5F]">{lockBlockedReason}</p>}
+                    {!groupedQuestion && !activeIsKioskAutoLocked && activeSubmissionId && (
+                      <button type="button" className={ds.outlineButton} onClick={() => setOverrideTarget(activeSubmissionId)}>
+                        <Pencil className="size-4" /> Chỉnh điểm câu này
+                      </button>
+                    )}
+                    {canLockActiveTicket && (
+                      <button type="button" className={ds.primaryButton} disabled={isLocking} onClick={() => setConfirmLockOpen(true)}>
+                        <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang xác nhận…' : 'Xác nhận'}
+                      </button>
+                    )}
+                  </div>
+                )}>
+              <div ref={reviewBodyRef} className={cn('min-w-0', embedded ? 'bg-white' : 'bg-[#F4FBFD]')}>
+                {embedded && mainSubmissions.length > 1 && (
+                  <ReviewTabs mainSubmissions={mainSubmissions} activeSub={activeSub} onChange={setSelectedSubmissionId} />
+                )}
                 {activeCandidate ? (
-                  <div className="space-y-4">
-                    <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)]">
+                  <div className={embedded ? 'space-y-4 p-4 sm:px-5' : 'space-y-3 p-4'}>
+                    <div className={embedded ? 'space-y-2 empty:hidden' : cn('rounded-2xl border border-[#9EB7D2] bg-white p-3.5', ds.panelShadow)}>
+                      {!embedded && (
                       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div className="flex items-center gap-3">
                           <span className="flex size-11 items-center justify-center rounded-2xl bg-[#4988C4]/16 font-mono text-xs font-black text-[#1C4D8D]">
@@ -1534,10 +1560,7 @@ export function AuditEvidencePage() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <StatusBadge
-                            status={activeCandidate.status}
-                            isLocked={activeCandidate.isLocked}
-                          />
+                          <StatusBadge status={activeCandidate.status} isLocked={activeCandidate.isLocked} />
                           {activeCandidate.hasCheckInPhoto ? (
                             <>
                               <span className="inline-flex items-center gap-1 rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]">
@@ -1575,6 +1598,7 @@ export function AuditEvidencePage() {
                         </div>
                       </div>
 
+                      )}
                       {activeIsKioskAutoLocked && (
                         <div
                           role="alert"
@@ -1603,6 +1627,24 @@ export function AuditEvidencePage() {
                         </div>
                       )}
 
+                      {activeCandidate.hasNoAnswers &&
+                        !isSuspendedCandidate(activeCandidate) &&
+                        !isAbsentCandidate(activeCandidate, shiftEnded) && (
+                          <div
+                            role="status"
+                            className="mt-3 flex items-start gap-2 rounded-xl border border-[#f3ddb0] bg-[#fff6e5] p-3 text-xs leading-relaxed text-[#855209]"
+                          >
+                            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                            <div>
+                              <p className="font-bold">Không làm câu nào · 0.00đ</p>
+                              <p className="mt-0.5 font-medium">
+                                Thí sinh đã vào phòng thi nhưng không ghi nhận câu trả lời nào trong
+                                suốt ca thi (khác với Vắng thi).
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
                       {isAbsentCandidate(activeCandidate, shiftEnded) && (
                         <div
                           role="status"
@@ -1617,18 +1659,28 @@ export function AuditEvidencePage() {
                               <p className="mt-0.5 font-medium">
                                 {isAbsentOverrideReason(activeCandidate.overrideReason)
                                   ? formatAbsentReason(activeCandidate.overrideReason)
-                                  : 'Vé thi chưa vào phòng sau khi ca thi kết thúc. Hãy bấm Chốt vắng thi (0đ) trước khi chốt điểm toàn ca.'}
+                                  : 'Vé thi chưa vào phòng sau khi ca thi kết thúc. Hãy bấm Chốt vắng thi (0đ) trước khi hoàn tất hậu kiểm.'}
                               </p>
                             </div>
                           </div>
                         </div>
                       )}
 
+                      {embedded ? !groupedQuestion && (
+                        <>
+                          <QuestionScores activeMaxPoints={activeMaxPoints} activeWeightedAi={activeWeightedAi}
+                            activeWeightedFinal={activeWeightedFinal} activeAiScore={activeAiScore} activeFinalScore={activeFinalScore}
+                            showFinal={hasReviewResult(activeCandidate, alreadyPublished)} />
+                          {mainSubmissions.length <= 1 && activeConfidence != null && activeConfidence >= CONFIDENCE_THRESHOLD && (
+                            <p className="text-xs font-semibold text-[#526D8F]">Độ tin cậy AI · {formatConfidence(activeConfidence)}</p>
+                          )}
+                        </>
+                      ) : <>
                       {mainSubmissions.length > 1 && (
                         <div className="mt-3 border-t border-[#E2ECF5] pt-3">
-                          <p className="mb-2 text-xs font-bold text-[#1E3A5F]">
+                          {!embedded && <p className="mb-2 text-xs font-bold text-[#1E3A5F]">
                             Chọn câu hỏi trong vé thi ({mainSubmissions.length} câu)
-                          </p>
+                          </p>}
                           <div
                             role="tablist"
                             aria-label="Danh sách câu hỏi của thí sinh"
@@ -1650,8 +1702,6 @@ export function AuditEvidencePage() {
                                   aria-selected={isSelected}
                                   onClick={() => {
                                     setSelectedSubmissionId(sub.submissionId)
-                                    setWaveformSeekState(null)
-                                    setTimelineSelection({ scopeKey: '', markerIndex: null })
                                   }}
                                   className={cn(
                                     'inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
@@ -1772,7 +1822,7 @@ export function AuditEvidencePage() {
                           <p
                             className={cn(
                               'mt-2 font-mono text-lg font-black',
-                              activeConfidence !== null && activeConfidence < 0.7
+                              activeConfidence !== null && activeConfidence < CONFIDENCE_THRESHOLD
                                 ? 'text-[#b8404b]'
                                 : 'text-[#0f765b]',
                             )}
@@ -1805,340 +1855,36 @@ export function AuditEvidencePage() {
                         </div>
                       </div>
 
-                      {(activeSubNeedsAttention || ticketNeedsAttention) && (
-                        <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#efc8cc] bg-[#fff5f6] p-3 text-xs leading-relaxed text-[#953943]">
-                          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-                          {activeSubNeedsAttention
-                            ? activeSuspiciousReason ||
-                              (activeDisplayedScore !== null && activeDisplayedScore < 5.0
-                                ? 'Bài thi có điểm dưới mức đạt (< 5.0); giảng viên bắt buộc hậu kiểm bằng chứng trước khi công bố.'
-                                : 'Bài nộp bị đánh dấu cần can thiệp; giảng viên phải đối chiếu toàn bộ bằng chứng.')
-                            : 'Vé thi có câu hỏi khác bị đánh dấu cần can thiệp; hãy rà soát các câu có chấm đỏ phía trên trước khi khóa điểm.'}
+                      </>}
+                      {(unassignedWarning || (!groupedQuestion && (activeSubNeedsAttention || warningDetails.size > 0 || (!embedded && ticketNeedsAttention)))) && (
+                        <div className="mt-2 flex items-start gap-2 rounded-lg border border-[#F0A7AE] bg-[#FFEEF0] px-3 py-2 text-xs font-medium leading-4 text-[#8C2836]">
+                          <ShieldAlert className="size-4 shrink-0 text-[#BB3044]" />
+                          <ul className="min-w-0 space-y-1 wrap-anywhere [&:has(li+li)]:list-disc [&:has(li+li)]:pl-4">
+                            {!groupedQuestion && lowConfidence && (
+                              <li><strong>Độ tin cậy AI thấp ({lowConfidence}).</strong> Kiểm tra phát âm hoặc chất lượng ghi âm.</li>
+                            )}
+                            {!groupedQuestion && Array.from(warningDetails, (line) => <li key={line}><strong>{activeSubLabel || 'Bài làm'} · </strong>{line}</li>)}
+                            {unassignedWarning && <li><strong>Cảnh báo toàn bài · </strong>{unassignedWarning}</li>}
+                            {!lowConfidence && !warningDetails.size && !unassignedWarning && <li>Bài làm được đánh dấu bất thường nhưng chưa có lý do cụ thể.</li>}
+                          </ul>
                         </div>
                       )}
-                      {isPendingEvaluation(activeCandidate) && !ticketNeedsAttention && (
+                      {!groupedQuestion && (embedded ? activeDisplayedScore == null && !activeSubNeedsAttention : isPendingEvaluation(activeCandidate) && !ticketNeedsAttention) && (
                         <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#ead9ae] bg-[#fff9ec] p-3 text-xs leading-relaxed text-[#805a20]">
                           <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                           Bài nộp chưa có đủ điểm hoặc thông tin phân loại độ tin cậy. Vui lòng chờ
                           tiến trình AI hoàn tất trước khi hậu kiểm.
                         </div>
                       )}
-                    </section>
-
-                    {(activeQuestionTitle ||
-                      activeQuestionContent ||
-                      activeQuestionImageUrl ||
-                      activeSub?.questionItemPrompt) && (
-                      <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
-                        <div className="flex items-center gap-2">
-                          <BookOpen className="size-4 text-[#1C4D8D]" />
-                          <h3 className="text-sm font-bold text-[#0F2854]">
-                            {activeSubLabel
-                              ? `Nội dung ${activeSubLabel}`
-                              : 'Nội dung câu hỏi'}
-                          </h3>
-                        </div>
-                        {activeQuestionTitle && (
-                          <p className="mt-2 text-sm font-bold text-[#0F2854]">
-                            {activeQuestionTitle}
-                          </p>
-                        )}
-                        {activeQuestionContent && (
-                          <p className="mt-1.5 text-xs leading-[1.7] whitespace-pre-wrap text-[#1E3A5F]">
-                            {activeQuestionContent}
-                          </p>
-                        )}
-                        {activeQuestionImageUrl && (
-                          <QuestionImage
-                            imageUrl={activeQuestionImageUrl}
-                            imageAlt={activeQuestionImageDescription}
-                            className="mt-3"
-                          />
-                        )}
-                        {(activeSub?.questionItemId || activeSub?.questionItemPrompt) && (
-                          <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] p-3 text-xs text-[#1E3A5F]">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <strong className="text-[#0F2854]">
-                                Câu hỏi con #{activeSub.questionItemOrderIndex ?? 1}
-                              </strong>
-                              {typeof activeSub.questionItemWeight === 'number' && (
-                                <span className={ds.infoChip}>
-                                  Điểm nội bộ: {activeSub.questionItemWeight}
-                                </span>
-                              )}
-                            </div>
-                            {activeSub.questionItemPrompt && (
-                              <p className="whitespace-pre-wrap leading-relaxed font-semibold text-[#0F2854]">
-                                {activeSub.questionItemPrompt}
-                              </p>
-                            )}
-                            {activeSub.questionItemExpectedAnswer && (
-                              <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                                <p className="text-[11px] font-bold text-[#14765e] uppercase">
-                                  Đáp án chuẩn
-                                </p>
-                                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#0F2854]">
-                                  {activeSub.questionItemExpectedAnswer}
-                                </p>
-                              </div>
-                            )}
-                            {activeSub.questionItemScoringNotes && (
-                              <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                                <p className="text-[11px] font-bold text-[#1C4D8D] uppercase">
-                                  Tiêu chí / điểm bán phần
-                                </p>
-                                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#1E3A5F]">
-                                  {activeSub.questionItemScoringNotes}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </section>
-                    )}
-
-                    {!activeIsTextWriting && (
-                      <div ref={waveformContainerRef}>
-                        <WaveformPlayer
-                          key={`waveform-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
-                          audioUrl={activeAudioUrl}
-                          hashSha256={activeAudioHash}
-                          studentCode={activeCandidate.studentCode}
-                          seatNumber={activeCandidate.seatNumber}
-                          ticketId={activeCandidate.ticketId}
-                          submissionId={activeSubmissionId}
-                          timelineMarkers={activeTimelineMarkers}
-                          selectedMarkerIndex={selectedMarkerIndex}
-                          seekRequest={activeWaveformSeekRequest}
-                          enableKeyboardShortcuts={
-                            !confirmLockOpen &&
-                            !confirmFinalizeOpen &&
-                            !confirmMarkAbsentOpen &&
-                            !photoTarget
-                          }
-                          onMarkerSelect={(_, idx) => {
-                            pendingScrollTargetRef.current = 'criterion'
-                            setTimelineSelection((prev) => ({
-                              scopeKey: activeTimelineScopeKey,
-                              markerIndex: idx,
-                              nonce: (prev.nonce ?? 0) + 1,
-                            }))
-                          }}
-                          onSeekHandled={handleWaveformSeekHandled}
-                        />
-                      </div>
-                    )}
-
-                    <div className="grid gap-4 xl:grid-cols-2">
-                      {activeIsTextWriting ? (
-                        <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <FileText className="size-4 text-[#14765e]" />
-                              <h3 className="text-sm font-bold text-[#0F2854]">
-                                Bài viết của thí sinh
-                              </h3>
-                            </div>
-                            <span className={ds.successChip}>
-                              {countWords(activeWrittenAnswerText ?? '')} từ
-                            </span>
-                          </div>
-                          <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] p-3">
-                            <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#0F2854]">
-                              {activeWrittenAnswerText?.trim() ||
-                                'Thí sinh chưa nhập nội dung bài viết.'}
-                            </p>
-                          </div>
-                        </section>
-                      ) : (
-                        <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
-                          <div className="flex items-center gap-2">
-                            <FileSearch className="size-4 text-[#1C4D8D]" />
-                            <h3 className="text-sm font-bold text-[#0F2854]">
-                              Nội dung chuyển từ giọng nói
-                            </h3>
-                          </div>
-                          <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3">
-                            <HighlightedTranscript
-                              transcript={activeTranscript}
-                              emptyMessage="Chưa có nội dung chuyển từ giọng nói để giảng viên đối chiếu."
-                              highlightQuote={selectedTimelineMarker?.quote ?? null}
-                              highlightLabel={selectedTimelineMarker?.label ?? null}
-                              highlightTone={activeTranscriptHighlightTone}
-                              onHighlightClick={
-                                selectedMarkerIndex !== null
-                                  ? () => jumpToTimelineMarker(selectedMarkerIndex)
-                                  : undefined
-                              }
-                            />
-                          </div>
-                        </section>
-                      )}
-
-                      <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="size-4 text-[#1C4D8D]" />
-                          <h3 className="text-sm font-bold text-[#0F2854]">
-                            Phân tích AI theo tiêu chí
-                          </h3>
-                        </div>
-                        <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white p-3">
-                          <p className="text-xs leading-[1.7] whitespace-pre-wrap text-[#1E3A5F]">
-                            {activeCotTrace || 'Chưa có phân tích chấm điểm của AI để hiển thị.'}
-                          </p>
-                        </div>
-                        {activeCriterionDetails.length > 0 && (
-                          <div
-                            ref={rubricTableRef}
-                            className="mt-3 overflow-x-auto rounded-xl border border-[#CBD8E6]"
-                          >
-                            <table className="w-full text-left text-xs">
-                              <thead className="bg-[#F4FBFD] text-[#1E3A5F]">
-                                <tr>
-                                  <th className="px-3 py-2 font-bold">Tiêu chí</th>
-                                  <th className="px-2 py-2 text-right font-bold">AI</th>
-                                  <th className="px-2 py-2 text-right font-bold">Tối đa</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#E2ECF5]">
-                                {activeCriterionDetails.map((criterion) => {
-                                  const matchedIdx =
-                                    rubricMarkerIndexByCriterion.byId.get(
-                                      normalizeCriterionId(criterion.criterionId),
-                                    ) ??
-                                    rubricMarkerIndexByCriterion.byName.get(
-                                      criterion.criterionName.trim().toLowerCase(),
-                                    )
-                                  const matchedMarker =
-                                    matchedIdx !== undefined
-                                      ? activeTimelineMarkers[matchedIdx]
-                                      : undefined
-                                  const isSelectedCriterion =
-                                    matchedIdx !== undefined && selectedMarkerIndex === matchedIdx
-                                  return (
-                                    <tr
-                                      key={criterion.criterionId}
-                                      data-active-criterion={isSelectedCriterion ? 'true' : undefined}
-                                      className={cn(
-                                        'transition-colors motion-reduce:transition-none',
-                                        isSelectedCriterion ? 'bg-[#eefaf5]' : 'bg-white',
-                                      )}
-                                    >
-                                      <td className="px-3 py-2 text-[#0F2854]">
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <span className="font-semibold">
-                                            {criterion.criterionName}
-                                          </span>
-                                          {matchedMarker && matchedIdx !== undefined && !activeIsTextWriting ? (
-                                            <button
-                                              type="button"
-                                              onClick={() => jumpToTimelineMarker(matchedIdx)}
-                                              aria-pressed={isSelectedCriterion}
-                                              className={cn(
-                                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#14765e] motion-reduce:transition-none',
-                                                isSelectedCriterion
-                                                  ? 'border-[#14765e] bg-[#14765e] text-white'
-                                                  : 'border-[#a9dfc7] bg-[#eefaf5] text-[#11644e] hover:border-[#14765e]',
-                                              )}
-                                            >
-                                              <Play className="size-2.5 fill-current" aria-hidden="true" />
-                                              <span className="font-mono tabular-nums">
-                                                {formatTimelineTime(matchedMarker.startSec)}
-                                              </span>
-                                            </button>
-                                          ) : null}
-                                        </div>
-                                        {criterion.comment && (
-                                          <p className="mt-0.5 text-[11px] text-[#1E3A5F]">
-                                            {criterion.comment}
-                                          </p>
-                                        )}
-                                      </td>
-                                      <td className="px-2 py-2 text-right font-mono font-bold text-[#1C4D8D] tabular-nums">
-                                        {criterion.auditedScore !== null
-                                          ? criterion.auditedScore.toFixed(2)
-                                          : criterion.aiScore !== null
-                                            ? criterion.aiScore.toFixed(2)
-                                            : '—'}
-                                      </td>
-                                      <td className="px-2 py-2 text-right font-mono text-[#1E3A5F] tabular-nums">
-                                        {criterion.maxScore.toFixed(2)}
-                                      </td>
-                                    </tr>
-                                  )
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </section>
                     </div>
 
-                    {activeFollowUps.length > 0 && (
-                      <section className="rounded-2xl border border-[#9EB7D2] bg-white p-4 shadow-[0_8px_26px_rgba(31,61,105,0.045)] sm:p-5">
-                        <div className="flex items-center gap-2">
-                          <MessageSquareMore className="size-4 text-[#1C4D8D]" />
-                          <h3 className="text-sm font-bold text-[#0F2854]">
-                            Câu hỏi phụ & câu trả lời ({activeFollowUps.length})
-                          </h3>
-                        </div>
-                        <div className="mt-3 space-y-3">
-                          {activeFollowUps.map((fu) => {
-                            const fuScore = fu.finalScore ?? fu.aiScore
-                            return (
-                              <article
-                                key={fu.submissionId}
-                                className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-xs font-bold text-[#0F2854]">
-                                    Câu hỏi phụ #{fu.followUpIndex}
-                                  </span>
-                                  <span className="rounded-full bg-[#E7F3FB] px-2 py-0.5 font-mono text-xs font-bold text-[#1C4D8D]">
-                                    {fuScore === null ? 'Chưa chấm' : `${fuScore.toFixed(1)} / 10`}
-                                  </span>
-                                </div>
-                                {fu.followUpPrompt && (
-                                  <p className="text-xs font-semibold text-[#0F2854]">
-                                    {fu.followUpPrompt}
-                                  </p>
-                                )}
-                                <div className="grid gap-2.5 lg:grid-cols-2">
-                                  <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                                    <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
-                                      Nội dung trả lời
-                                    </p>
-                                    <p className="mt-1 text-xs leading-relaxed whitespace-pre-wrap text-[#1E3A5F]">
-                                      {fu.transcriptWhisper || 'Chưa có nội dung trả lời.'}
-                                    </p>
-                                  </div>
-                                  <div className="rounded-lg border border-[#CBD8E6] bg-white p-2.5">
-                                    <p className="text-[11px] font-bold text-[#1E3A5F] uppercase">
-                                      Nhận xét AI
-                                    </p>
-                                    <p className="mt-1 text-xs leading-relaxed whitespace-pre-wrap text-[#1E3A5F]">
-                                      {fu.cotTrace || 'Chưa có phân tích AI.'}
-                                    </p>
-                                  </div>
-                                </div>
-                                {fu.audioR2Url && (
-                                  <WaveformPlayer
-                                    key={`waveform-followup-${fu.submissionId}`}
-                                    audioUrl={fu.audioR2Url}
-                                    hashSha256={fu.audioHashSha256}
-                                    studentCode={activeCandidate.studentCode}
-                                    seatNumber={activeCandidate.seatNumber}
-                                    ticketId={activeCandidate.ticketId}
-                                    submissionId={fu.submissionId}
-                                    timelineMarkers={fu.timelineMarkers}
-                                  />
-                                )}
-                              </article>
-                            )
-                          })}
-                        </div>
-                      </section>
-                    )}
+                    <ReviewAnswer onPartChange={setSelectedSubmissionId} key={activeCandidate.ticketId + ':' + scrollKey} activeCandidate={activeCandidate}
+                      activeSub={activeSub} activeMaxPoints={activeMaxPoints} mainSubmissions={mainSubmissions} embedded={embedded}
+                      showFinal={hasReviewResult(activeCandidate, alreadyPublished)}
+                      onEditPart={canAudit && !activeCandidate.isLocked && !alreadyPublished && !activeIsKioskAutoLocked &&
+                        !isSuspendedCandidate(activeCandidate) && !isAbsentOverrideReason(activeCandidate.overrideReason)
+                        ? id => { setSelectedSubmissionId(id); setOverrideTarget(id) } : undefined}
+                      enableKeyboardShortcuts={!overrideTarget && !confirmLockOpen && !confirmFinalizeOpen && !confirmMarkAbsentOpen && !photoTarget} />
 
                     {canAudit && (activeCandidate.overrideReason || activeCandidate.auditedByName) && (
                       <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F]">
@@ -2179,23 +1925,35 @@ export function AuditEvidencePage() {
                           Ca thi đang diễn ra và vé đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.
                         </div>
                       ) : (
-                        <ScoreOverrideForm
-                          key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
-                          initialScore={activeDisplayedScore}
-                          maxPoints={activeMaxPoints}
-                          sectionLabel={
-                            activeSectionTitle
-                              ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
-                              : null
-                          }
-                          questionTypeName={activeQuestionTypeName}
-                          isLocked={activeCandidate.isLocked}
-                          persistenceAvailable
-                          isSaving={isSavingOverride}
-                          onSaveOverride={saveOverride}
-                        />
+                        embedded ? (
+                          !activeCandidate.isLocked && !alreadyPublished && !activeIsKioskAutoLocked && activeSubmissionId && (
+                            drawerOpen && overrideTarget === activeSubmissionId && (
+                              <FormDialog title="Điều chỉnh điểm" eyebrow="Hậu kiểm bài thi"
+                                icon={Pencil} size="sm" nested busy={isSavingOverride}
+                                onClose={() => setOverrideTarget(null)}
+                                headerClassName="py-3" bodyClassName="bg-white p-4" spacing="custom"
+                                footer={<DialogFooter className="px-4 py-3">
+                                  <button type="button" className={ds.outlineButton} disabled={isSavingOverride}
+                                    onClick={() => setOverrideTarget(null)}>Quay lại bài làm</button>
+                                  <button type="submit" form="audit-score-adjustment" className={ds.primaryButton} disabled={isSavingOverride}>
+                                    <BadgeCheck className="size-4" aria-hidden="true" />
+                                    {isSavingOverride ? 'Đang lưu…' : 'Lưu điểm'}
+                                  </button>
+                                </DialogFooter>}>
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                  <h3 className="text-sm font-bold wrap-anywhere text-[#0F2854]">
+                                    {[activeCandidate.studentCode, activeCandidate.fullName || 'Sinh viên'].filter(Boolean).join(' - ')}
+                                  </h3>
+                                  {activeSubLabel && <span className={ds.infoChip}>{activeSubLabel}</span>}
+                                </div>
+                                {overrideForm}
+                                {error && <p role="alert" className="mt-2 text-sm font-medium text-[#A32232]">{error}</p>}
+                              </FormDialog>
+                            )
+                          )
+                        ) : overrideForm
                       ))}
-                    {canAudit && (
+                    {!embedded && canAudit && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9EB7D2] bg-white p-4">
                         <p className="text-xs font-medium text-[#1E3A5F]">
                           {lockBlockedReason ||
@@ -2206,10 +1964,10 @@ export function AuditEvidencePage() {
                           disabled={!canLockActiveTicket || isLocking}
                           title={lockBlockedReason || undefined}
                           onClick={() => setConfirmLockOpen(true)}
-                          className={cn(ds.primaryButton, 'bg-[#b8404b] hover:bg-[#953943]')}
+                          className={ds.dangerButton}
                         >
                           <LockKeyhole className="size-4" />
-                          {isLocking ? 'Đang khóa...' : 'Khóa điểm vé thi'}
+                          {isLocking ? 'Đang xác nhận…' : 'Xác nhận'}
                         </button>
                       </div>
                     )}
@@ -2223,6 +1981,7 @@ export function AuditEvidencePage() {
                   </div>
                 )}
               </div>
+              </ExamReviewDetailSurface>
             </div>
           </section>
         </>
@@ -2231,12 +1990,12 @@ export function AuditEvidencePage() {
       {confirmLockOpen && activeCandidate && (
         <ConfirmDialog
           variant="calm"
-          tone="danger"
-          icon={LockKeyhole}
-          eyebrow="KHÓA ĐIỂM MỘT CHIỀU (ONE-WAY LOCK)"
-          title="Xác nhận khóa điểm vé thi?"
-          message={`Khóa điểm chính thức cho thí sinh ${activeCandidate.studentCode}${activeCandidate.fullName ? ` (${activeCandidate.fullName})` : ''}. Sau khi khóa, điểm không thể sửa trực tiếp mà chỉ mở ngoại lệ qua quy trình Phúc khảo 5 bước.`}
-          confirmLabel="Xác nhận khóa điểm"
+          tone="warning"
+          icon={BadgeCheck}
+          eyebrow="HẬU KIỂM BÀI THI"
+          title="Xác nhận hậu kiểm bài thi?"
+          message={`Điểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được khóa sau khi xác nhận. Bạn sẽ không thể chỉnh sửa trực tiếp điểm của bài này.`}
+          confirmLabel="Xác nhận"
           cancelLabel="Kiểm tra lại"
           pending={isLocking}
           onConfirm={() => void lockTicket()}
@@ -2251,10 +2010,12 @@ export function AuditEvidencePage() {
           variant="calm"
           tone="warning"
           icon={CheckCheck}
-          eyebrow="CHỐT ĐIỂM TOÀN CA · BÀN GIAO KHẢO THÍ"
-          title="Xác nhận chốt điểm toàn bộ ca thi?"
-          message={`Tổng ${evidence.length} thí sinh gồm: ${finalizeStats.aiKeptCount} bài giữ điểm AI, ${finalizeStats.manualAuditedCount} bài đã hậu kiểm/chỉnh tay, ${finalizeStats.markedAbsentCount} bài Vắng thi (0đ), ${finalizeStats.suspendedTicketCount} bài Đình chỉ (0đ). Sau khi chốt điểm toàn ca, các bài chưa khóa sẽ được khóa điểm để Phòng Khảo thí công bố điểm chính thức.`}
-          confirmLabel="Xác nhận chốt điểm toàn ca"
+          eyebrow="HẬU KIỂM TOÀN CA"
+          title="Hoàn tất hậu kiểm toàn ca?"
+          message={embedded
+            ? `Đã hậu kiểm ${reviewed}/${totalPapers} bài. Hệ thống sẽ giữ điểm hiện tại và khóa các bài còn mở để Phòng Khảo thí công bố điểm.`
+            : `Tổng ${evidence.length} thí sinh gồm: ${finalizeStats.aiKeptCount} bài giữ điểm AI, ${finalizeStats.manualAuditedCount} bài đã hậu kiểm/chỉnh tay, ${finalizeStats.markedAbsentCount} bài Vắng thi (0đ), ${finalizeStats.suspendedTicketCount} bài Đình chỉ (0đ). Sau khi chốt điểm toàn ca, các bài chưa khóa sẽ được khóa điểm để Phòng Khảo thí công bố điểm chính thức.`}
+          confirmLabel="Hoàn tất hậu kiểm"
           cancelLabel="Kiểm tra lại"
           pending={isFinalizingShift}
           onConfirm={() => void executeFinalizeShiftGrading()}
@@ -2271,7 +2032,7 @@ export function AuditEvidencePage() {
           icon={UserX}
           eyebrow="CHỐT VẮNG THI (0.00Đ)"
           title={`Chốt vắng thi (0đ) cho ${unmarkedScheduledCount} thí sinh?`}
-          message={`Hệ thống sẽ ghi nhận 0.00 điểm vắng thi cho ${unmarkedScheduledCount} thí sinh chưa vào phòng sau khi ca thi kết thúc để bạn có thể chốt điểm toàn ca.`}
+          message={`Hệ thống sẽ ghi nhận 0.00 điểm vắng thi cho ${unmarkedScheduledCount} thí sinh chưa vào phòng sau khi ca thi kết thúc để bạn có thể hoàn tất hậu kiểm.`}
           confirmLabel="Xác nhận chốt vắng thi"
           cancelLabel="Hủy"
           pending={isMarkingAbsent}

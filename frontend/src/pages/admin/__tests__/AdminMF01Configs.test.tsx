@@ -685,9 +685,9 @@ describe('AdminConfigsPage — MF-01 Configs Validation & Management (M3)', () =
       </MemoryRouter>,
     )
 
-    // Khởi tạo 5 tham số phỏng vấn trực tiếp còn thiếu
+    // Khởi tạo 5 tham số Trợ giảng AI Live còn thiếu
     const initLiveBtn = await screen.findByRole('button', {
-      name: /Khởi tạo 5 tham số phỏng vấn trực tiếp/i,
+      name: /Khởi tạo 5 tham số Trợ giảng AI Live/i,
     })
     fireEvent.click(initLiveBtn)
 

@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 using OralExamination.Domain.Exceptions;
 using OralExamination.Infrastructure.Persistence;
 using OralExamination.IntegrationTests.Support;
@@ -429,6 +430,189 @@ public sealed class OneWayLockPostgresTests(PostgresFixture fixture)
         persisted.IsLocked.Should().BeTrue();
         persisted.Status.Should().Be("LOCKED");
         persisted.SeatNumber.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectLecturerAppealApproval_UnlocksLockedGradeAggregate_AndRejectsSpoofedTransitions(bool asyncSave)
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        Guid ticketId;
+        Guid submissionId;
+        Guid auditId;
+        Guid assignedAppealId;
+        Guid unassignedAppealId;
+        Guid lecturerId;
+        Guid otherLecturerId;
+        Guid sessionId;
+
+        await using (var seed = database.CreateContext())
+        {
+            var official = await TestData.OfficialAsync(seed, locked: false);
+            lecturerId = official.Academic.Lecturer.Id;
+            sessionId = official.Ticket.Shift.SessionId;
+
+            var otherLecturer = new User
+            {
+                Email = $"{Guid.NewGuid():N}@other.example.test",
+                FullName = "Other Lecturer",
+                Role = UserRole.Lecturer,
+                IsActive = true
+            };
+            var submission = new ExamQuestionSubmission
+            {
+                TicketId = official.Ticket.Id,
+                ExamQuestionId = official.Question.Id,
+                AiScore = 6m,
+                FinalScore = 6m,
+                GradingStatus = "audited"
+            };
+            var audit = new LecturerAudit
+            {
+                TicketId = official.Ticket.Id,
+                LecturerId = lecturerId,
+                OriginalAiScore = 6m,
+                AuditedScore = 6m,
+                OverrideReason = "Initial locked audit",
+                IsLocked = true
+            };
+            official.Ticket.Status = ExamTicketStatus.Locked;
+            official.Ticket.IsLocked = true;
+
+            var assignedAppeal = new AppealRequest
+            {
+                TicketId = official.Ticket.Id,
+                StudentId = official.Academic.Student.Id,
+                SessionId = sessionId,
+                Submission = submission,
+                Reason = "Assigned 3-step appeal",
+                Status = AppealStatus.AssignedToLecturer,
+                AssignedTo = lecturerId,
+                OriginalScore = 6m
+            };
+            var unassignedAppeal = new AppealRequest
+            {
+                TicketId = official.Ticket.Id,
+                StudentId = official.Academic.Student.Id,
+                SessionId = sessionId,
+                Submission = submission,
+                Reason = "Unassigned appeal spoof",
+                Status = AppealStatus.SubmittedToExamOffice,
+                AssignedTo = null,
+                OriginalScore = 6m
+            };
+
+            seed.Users.Add(otherLecturer);
+            seed.ExamQuestionSubmissions.Add(submission);
+            seed.LecturerAudits.Add(audit);
+            seed.AppealRequests.AddRange(assignedAppeal, unassignedAppeal);
+            await seed.SaveChangesAsync();
+
+            ticketId = official.Ticket.Id;
+            submissionId = submission.Id;
+            auditId = audit.Id;
+            assignedAppealId = assignedAppeal.Id;
+            unassignedAppealId = unassignedAppeal.Id;
+            otherLecturerId = otherLecturer.Id;
+        }
+
+        // 1. Spoof: SUBMITTED_TO_EXAM_OFFICE -> APPROVED must be rejected
+        await using (var spoofUnassigned = database.CreateContext())
+        {
+            var appeal = await spoofUnassigned.AppealRequests.SingleAsync(a => a.Id == unassignedAppealId);
+            var sub = await spoofUnassigned.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId);
+            appeal.AssignedTo = lecturerId;
+            appeal.Status = AppealStatus.Approved;
+            appeal.Decision = AppealStatus.Approved;
+            appeal.ProposedScore = 9m;
+            appeal.ReviewNotes = "Spoofed from submitted";
+            sub.FinalScore = 9m;
+            await AssertRejectedAsync(spoofUnassigned, asyncSave);
+        }
+
+        // 2. Spoof: Modifying AssignedTo during ASSIGNED_TO_LECTURER -> APPROVED must be rejected
+        await using (var spoofReassign = database.CreateContext())
+        {
+            var appeal = await spoofReassign.AppealRequests.SingleAsync(a => a.Id == assignedAppealId);
+            var sub = await spoofReassign.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId);
+            appeal.AssignedTo = otherLecturerId;
+            appeal.Status = AppealStatus.Approved;
+            appeal.Decision = AppealStatus.Approved;
+            appeal.ProposedScore = 9m;
+            appeal.ReviewNotes = "Tampered assignee";
+            sub.FinalScore = 9m;
+            await AssertRejectedAsync(spoofReassign, asyncSave);
+        }
+
+        // 3. Spoof: Empty ReviewNotes during ASSIGNED_TO_LECTURER -> APPROVED must be rejected
+        await using (var spoofEmptyNotes = database.CreateContext())
+        {
+            var appeal = await spoofEmptyNotes.AppealRequests.SingleAsync(a => a.Id == assignedAppealId);
+            var sub = await spoofEmptyNotes.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId);
+            appeal.Status = AppealStatus.Approved;
+            appeal.Decision = AppealStatus.Approved;
+            appeal.ProposedScore = 9m;
+            appeal.ReviewNotes = "   ";
+            sub.FinalScore = 9m;
+            await AssertRejectedAsync(spoofEmptyNotes, asyncSave);
+        }
+
+        // 4. Spoof: Detached non-existent AppealRequest stub must be rejected
+        await using (var spoofDetached = database.CreateContext())
+        {
+            var fakeAppeal = new AppealRequest
+            {
+                Id = Guid.NewGuid(),
+                TicketId = ticketId,
+                StudentId = Guid.NewGuid(),
+                SessionId = sessionId,
+                SubmissionId = submissionId,
+                Status = AppealStatus.AssignedToLecturer,
+                AssignedTo = lecturerId
+            };
+            spoofDetached.Attach(fakeAppeal);
+            fakeAppeal.Status = AppealStatus.Approved;
+            fakeAppeal.Decision = AppealStatus.Approved;
+            fakeAppeal.ProposedScore = 9.5m;
+            fakeAppeal.ReviewNotes = "Detached spoof";
+
+            var sub = await spoofDetached.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId);
+            sub.FinalScore = 9.5m;
+            await AssertRejectedAsync(spoofDetached, asyncSave);
+        }
+
+        // Verify none of the 4 spoof attempts altered persisted scores
+        await using (var checkUntouched = database.CreateContext())
+        {
+            (await checkUntouched.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId)).FinalScore.Should().Be(6m);
+            (await checkUntouched.LecturerAudits.SingleAsync(a => a.Id == auditId)).AuditedScore.Should().Be(6m);
+        }
+
+        // 5. Legitimate 3-step ASSIGNED_TO_LECTURER -> APPROVED unlocks locked submission & audit
+        await using (var validContext = database.CreateContext())
+        {
+            var appeal = await validContext.AppealRequests.SingleAsync(a => a.Id == assignedAppealId);
+            var sub = await validContext.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId);
+            var audit = await validContext.LecturerAudits.SingleAsync(a => a.Id == auditId);
+
+            appeal.Status = AppealStatus.Approved;
+            appeal.Decision = AppealStatus.Approved;
+            appeal.ProposedScore = 8.5m;
+            appeal.ReviewNotes = "Verified regrade by assigned lecturer.";
+            sub.FinalScore = 8.5m;
+            sub.GradingStatus = "audited";
+            audit.AuditedScore = 8.5m;
+            audit.OverrideReason = "Verified regrade by assigned lecturer.";
+
+            if (asyncSave) await validContext.SaveChangesAsync();
+            else validContext.SaveChanges();
+        }
+
+        await using var verify = database.CreateContext();
+        (await verify.ExamQuestionSubmissions.SingleAsync(s => s.Id == submissionId)).FinalScore.Should().Be(8.5m);
+        (await verify.LecturerAudits.SingleAsync(a => a.Id == auditId)).AuditedScore.Should().Be(8.5m);
+        (await verify.AppealRequests.SingleAsync(a => a.Id == assignedAppealId)).Status.Should().Be(AppealStatus.Approved);
     }
 
     private static async Task AssertRejectedAsync(OralExamDbContext context, bool asyncSave)

@@ -232,6 +232,7 @@ public static class AntiCheatEventType
     public const string MultiMonitor = "MULTI_MONITOR";
     public const string VmDetected = "VM_DETECTED";
     public const string RemoteControl = "REMOTE_CONTROL";
+    public const string RemoteToolBackground = "REMOTE_TOOL_BACKGROUND";
     public const string AudioTamper = "AUDIO_TAMPER";
     public const string HeartbeatTimeout = "HEARTBEAT_TIMEOUT";
     public const string CameraUnavailableAtCheckIn = "CAMERA_UNAVAILABLE_AT_CHECKIN";
@@ -252,6 +253,7 @@ public static class AntiCheatEventType
         MultiMonitor,
         VmDetected,
         RemoteControl,
+        RemoteToolBackground,
         AudioTamper,
         HeartbeatTimeout,
         CameraUnavailableAtCheckIn

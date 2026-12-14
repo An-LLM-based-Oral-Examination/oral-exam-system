@@ -52,7 +52,6 @@ describe('portal navigation boundaries', () => {
         '/lecturer/question-bank',
         '/lecturer/exam-authoring',
         '/lecturer/audit',
-        '/lecturer/appeals',
       ],
     ],
     [
@@ -126,7 +125,7 @@ describe('portal navigation boundaries', () => {
       </AuthContext.Provider>,
     )
 
-    expect(screen.getByRole('link', { name: 'Phỏng vấn trực tiếp' })).toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('link', { name: 'Trợ giảng AI Live' })).toHaveClass('bg-[#1C4D8D]')
     expect(screen.getByRole('link', { name: 'Luyện tập' })).not.toHaveClass('bg-[#1C4D8D]')
     unmount()
 
@@ -144,7 +143,7 @@ describe('portal navigation boundaries', () => {
     )
 
     expect(screen.getByRole('link', { name: 'Luyện tập' })).toHaveClass('bg-[#1C4D8D]')
-    expect(screen.getByRole('link', { name: 'Phỏng vấn trực tiếp' })).not.toHaveClass('bg-[#1C4D8D]')
+    expect(screen.getByRole('link', { name: 'Trợ giảng AI Live' })).not.toHaveClass('bg-[#1C4D8D]')
   })
 
   it('examination officer navigation contains only MF-04 operations', () => {

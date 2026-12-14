@@ -37,19 +37,6 @@ public class AppealsController : ControllerBase
         _sender = sender;
     }
 
-    private Guid GetCurrentUserId()
-    {
-        var claim = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
-            ?? User?.FindFirst("sub")?.Value;
-
-        if (Guid.TryParse(claim, out var id))
-        {
-            return id;
-        }
-
-        return Guid.Empty;
-    }
-
     private Guid GetAuthenticatedUserId()
     {
         var claim = User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
@@ -110,6 +97,8 @@ public class AppealsController : ControllerBase
         [FromQuery] Guid? sessionId,
         [FromQuery] Guid? studentId,
         [FromQuery] Guid? assignedTo,
+        [FromQuery] Guid? courseId = null,
+        [FromQuery] Guid? semesterId = null,
         CancellationToken cancellationToken = default)
     {
         var requesterId = GetAuthenticatedUserId();
@@ -118,7 +107,7 @@ public class AppealsController : ControllerBase
             return Unauthorized();
         }
         var requesterRole = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("role")?.Value;
-        var query = new GetAppealsQuery(status, sessionId, studentId, assignedTo, requesterId, requesterRole);
+        var query = new GetAppealsQuery(status, sessionId, studentId, assignedTo, requesterId, requesterRole, courseId, semesterId);
         var result = await _sender.Send(query, cancellationToken);
 
         if (!result.IsSuccess)
@@ -243,6 +232,8 @@ public class AppealsController : ControllerBase
     [Authorize(Roles = "examination_officer")]
     public async Task<IActionResult> GetAllocationProposal(
         [FromQuery] Guid? sessionId = null,
+        [FromQuery] Guid? courseId = null,
+        [FromQuery] Guid? semesterId = null,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetAuthenticatedUserId();
@@ -251,7 +242,7 @@ public class AppealsController : ControllerBase
             return Unauthorized();
         }
         var actorRole = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("role")?.Value;
-        var query = new GetAppealAllocationProposalQuery(sessionId, actorId, actorRole);
+        var query = new GetAppealAllocationProposalQuery(sessionId, actorId, actorRole, courseId, semesterId);
         var result = await _sender.Send(query, cancellationToken);
         if (!result.IsSuccess)
         {

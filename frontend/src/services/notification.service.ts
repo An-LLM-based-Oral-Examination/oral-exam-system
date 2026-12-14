@@ -73,10 +73,12 @@ export const notificationService = {
     page = 1,
     pageSize = 20,
     signal?: AbortSignal,
+    suppressNetworkToast = false,
   ): Promise<NotificationListResponse> {
     const response = await apiClient.get<unknown>('/notifications', {
       params: { page, pageSize },
       ...(signal ? { signal } : {}),
+      ...(suppressNetworkToast ? { suppressNetworkToast } : {}),
     })
     const record = unwrapList(response.data)
     const rawItems = field(record, 'items')

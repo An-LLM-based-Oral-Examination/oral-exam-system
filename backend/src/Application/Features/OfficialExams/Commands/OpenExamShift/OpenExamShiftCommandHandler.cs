@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -108,9 +109,34 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     ExaminerUserId = examiner.Id,
                     Status = "scheduled",
                     CheckInPhotoPolicy = request.CheckInPhotoPolicy,
+                    AllowMultipleDisplays = request.AllowMultipleDisplays,
+                    EnforceUniqueDevice = request.EnforceUniqueDevice,
+                    EnableKeyboardLockdown = request.EnableKeyboardLockdown,
+                    EnableFocusMonitoring = request.EnableFocusMonitoring,
+                    PolicyVersion = 1,
                     CreatedAt = DateTime.UtcNow
                 };
                 _context.RealExamSessionShifts.Add(shift);
+                _context.AuditLogs.Add(new AuditLog
+                {
+                    UserId = request.ActorUserId,
+                    Action = "CREATE_OFFICIAL_EXAM_SHIFT",
+                    EntityName = "real_exam_session_shifts",
+                    EntityId = shift.Id,
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        shift.SessionId,
+                        shift.ShiftName,
+                        shift.RoomLab,
+                        shift.CheckInPhotoPolicy,
+                        shift.AllowMultipleDisplays,
+                        shift.EnforceUniqueDevice,
+                        shift.EnableKeyboardLockdown,
+                        shift.EnableFocusMonitoring,
+                        shift.PolicyVersion
+                    }),
+                    CreatedAt = shift.CreatedAt
+                });
                 await _context.SaveChangesAsync(ct);
 
                 return Result<ExamShiftResponse>.Success(new ExamShiftResponse(
@@ -135,7 +161,12 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                         : session.ExamAttemptType,
                     AssignedTicketsCount: 0,
                     RemainingSeats: shift.MaxSeats,
-                    CheckInPhotoPolicy: shift.CheckInPhotoPolicy));
+                    CheckInPhotoPolicy: shift.CheckInPhotoPolicy,
+                    AllowMultipleDisplays: shift.AllowMultipleDisplays,
+                    EnforceUniqueDevice: shift.EnforceUniqueDevice,
+                    EnableKeyboardLockdown: shift.EnableKeyboardLockdown,
+                    EnableFocusMonitoring: shift.EnableFocusMonitoring,
+                    PolicyVersion: shift.PolicyVersion));
             },
             cancellationToken);
     }

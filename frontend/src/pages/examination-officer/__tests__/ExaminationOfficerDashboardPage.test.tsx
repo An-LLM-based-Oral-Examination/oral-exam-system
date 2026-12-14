@@ -150,7 +150,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(screen.getByText(/Chưa phân công trạng thái bước 1 · Chưa phân công/)).toBeInTheDocument()
     expect(screen.getByText(/Đã giao giảng viên · Đã phân công/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Xem thêm 1 đơn/i }))
-    expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ Khảo thí duyệt/)).toBeInTheDocument()
+    expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ cập nhật điểm/)).toBeInTheDocument()
   })
 
   it('links MetricCards to sections and only exposes Công bố điểm for completed shifts', async () => {
@@ -191,7 +191,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Ca Đang Chạy Quá Giờ')).toBeInTheDocument()
+    expect(await within(screen.getByRole('table')).findByText('Ca Đang Chạy Quá Giờ')).toBeInTheDocument()
     const gradeShiftLinks = screen.getAllByRole('link', { name: 'Công bố điểm' })
     // Only the completed shift exposes the per-shift "Công bố điểm" button (NOT in_progress shift)
     expect(gradeShiftLinks.map((el) => el.getAttribute('href'))).toEqual([
@@ -289,7 +289,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Ca Đang Thi')).toBeInTheDocument()
+    expect(await within(screen.getByRole('table')).findByText('Ca Đang Thi')).toBeInTheDocument()
 
     // Table row order: in_progress -> completed && !isGradesPublished -> scheduled
     const rows = screen.getAllByRole('row').slice(1)

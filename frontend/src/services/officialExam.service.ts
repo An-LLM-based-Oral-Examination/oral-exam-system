@@ -32,7 +32,10 @@ import type {
   KioskWritingDraftStateDto,
 } from '@/types/mf04V3.types'
 import type {
+  KioskEnvironmentPolicy,
   AcknowledgeOfficialGradeResponse,
+  AddSessionCandidatesRequest,
+  AddSessionCandidatesResponse,
   AssignExamTicketRequest,
   UpdateExamTicketRequest,
   AutoAllocatedRoom,
@@ -60,6 +63,7 @@ import type {
   CandidateImportPreviewRow,
   CheckInPhotoUrlResponse,
   ConfigureOfficialExamFollowUpRequest,
+  DeleteExamShiftOptions,
   DistributeShiftTicketsItem,
   DistributeShiftTicketsRequest,
   DistributeShiftTicketsResponse,
@@ -93,6 +97,7 @@ import type {
   OfficialExamSession,
   OfficialExamShiftStaffMember,
   OfficialExamShiftStaffResponse,
+  OfficialExamStudentLookup,
   OfficialExamSubmissionStatusResponse,
   OfficialShiftStatusValue,
   OverrideExamScoreRequest,
@@ -122,6 +127,7 @@ import type {
   UnsuspendExamTicketResponse,
   UpdateExamShiftRequest,
   UpdateExamStructureRequest,
+  UpdateOfficialExamSessionRequest,
   WorkstationExamQuestion,
 } from '@/types/officialExam.types'
 
@@ -386,6 +392,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     isLocked: readBoolean(record, 'isLocked') ?? false,
     submissionId,
     overrideReason: readNullableString(record, 'overrideReason'),
+    isManuallyReviewed: readBoolean(record, 'isManuallyReviewed') ?? false,
     auditedByName: readNullableString(record, 'auditedByName'),
     questionId,
     questionTitle,
@@ -408,6 +415,8 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
       'checkInPhotoCapturedAtUtc',
       'checkInPhotoCapturedAt',
     ),
+    hasNoAnswers: readBoolean(record, 'hasNoAnswers') ?? false,
+    answeredSubmissionCount: readNumber(record, 'answeredSubmissionCount') ?? 0,
     criterionDetails,
     mainSubmissions,
     followUpItems: Array.isArray(rawFollowUps)
@@ -625,6 +634,11 @@ function normalizeShift(value: unknown): ExamShift {
     assignedTicketsCount,
     remainingSeats,
     checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as ExamShift['checkInPhotoPolicy'],
+    allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+    enforceUniqueDevice: readBoolean(record, 'enforceUniqueDevice') ?? true,
+    enableKeyboardLockdown: readBoolean(record, 'enableKeyboardLockdown') ?? true,
+    enableFocusMonitoring: readBoolean(record, 'enableFocusMonitoring') ?? true,
+    policyVersion: readNumber(record, 'policyVersion') ?? 1,
   }
 }
 
@@ -1391,6 +1405,42 @@ function normalizeSessionCandidates(payload: unknown): SessionCandidatesResponse
   }
 }
 
+function normalizeStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim())
+}
+
+function normalizeOfficialExamStudentLookup(value: unknown): OfficialExamStudentLookup {
+  const record = requireRecord(value, 'Thông tin tìm kiếm sinh viên không hợp lệ.')
+  return {
+    studentId: requiredString(record, 'studentId', 'Sinh viên thiếu mã người dùng.'),
+    studentCode: readString(record, 'studentCode') ?? '',
+    fullName: readString(record, 'fullName') ?? '',
+    email: readString(record, 'email') ?? '',
+    isAlreadyCandidate: readBoolean(record, 'isAlreadyCandidate') ?? false,
+    isEnrolledInCourse: readBoolean(record, 'isEnrolledInCourse') ?? false,
+  }
+}
+
+function normalizeAddSessionCandidatesResponse(payload: unknown): AddSessionCandidatesResponse {
+  const record = requireRecord(unwrapPayload(payload), 'Phản hồi thêm thí sinh thủ công không hợp lệ.')
+  const totalCandidateCount = readNumber(record, 'totalCandidateCount') ?? 0
+  return {
+    sessionId: requiredString(record, 'sessionId', 'Kết quả thêm thí sinh thiếu mã kỳ thi.'),
+    examAttemptType: normalizeAttemptType(field(record, 'examAttemptType')),
+    addedCount: readNumber(record, 'addedCount') ?? 0,
+    addedStudentCodes: normalizeStringArray(field(record, 'addedStudentCodes')),
+    alreadyExistsStudentCodes: normalizeStringArray(field(record, 'alreadyExistsStudentCodes')),
+    notFoundStudentCodes: normalizeStringArray(field(record, 'notFoundStudentCodes')),
+    totalCandidateCount,
+    recommendedTotalRooms:
+      readNumber(record, 'recommendedTotalRooms') ?? Math.ceil(totalCandidateCount / 24),
+    addedAt: readString(record, 'addedAt') ?? new Date().toISOString(),
+  }
+}
+
 function normalizeEnrollmentEstimate(payload: unknown): OfficialExamEnrollmentEstimate {
   const record = requireRecord(unwrapPayload(payload), 'Ước tính phòng thi không hợp lệ.')
   const maxStudentsPerRoom = readNumber(record, 'maxStudentsPerRoom') ?? 24
@@ -1567,6 +1617,21 @@ export const officialExamService = {
     return normalizeSession(unwrapPayload(response.data))
   },
 
+  async updateSession(
+    sessionId: string,
+    payload: UpdateOfficialExamSessionRequest,
+  ): Promise<OfficialExamSession> {
+    const response = await apiClient.put<unknown>(
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}`,
+      payload,
+    )
+    return normalizeSession(unwrapPayload(response.data))
+  },
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await apiClient.delete<unknown>(`/official-exams/sessions/${encodeURIComponent(sessionId)}`)
+  },
+
   async getShifts(params: GetExamShiftsParams = {}, signal?: AbortSignal): Promise<ExamShift[]> {
     const response = await apiClient.get<unknown>('/official-exams/shifts', {
       params,
@@ -1586,7 +1651,16 @@ export const officialExamService = {
     await apiClient.put<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`, payload)
   },
 
-  async deleteShift(shiftId: string): Promise<void> {
+  async deleteShift(shiftId: string, options?: DeleteExamShiftOptions): Promise<void> {
+    const params: Record<string, boolean> = {}
+    if (options?.revokeUnusedTickets) params.revokeUnusedTickets = true
+    if (options?.allowPastStartIfUnopened) params.allowPastStartIfUnopened = true
+    if (Object.keys(params).length > 0) {
+      await apiClient.delete<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`, {
+        params,
+      })
+      return
+    }
     await apiClient.delete<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`)
   },
 
@@ -1739,6 +1813,30 @@ export const officialExamService = {
     return normalizeSessionCandidates(response.data)
   },
 
+  async searchStudents(
+    params: { q?: string; sessionId?: string; pageSize?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<OfficialExamStudentLookup[]> {
+    const response = await apiClient.get<unknown>('/official-exams/students/search', {
+      params,
+      ...(signal ? { signal } : {}),
+    })
+    return asArray(response.data, 'API tìm kiếm sinh viên không trả về danh sách.').map(
+      normalizeOfficialExamStudentLookup,
+    )
+  },
+
+  async addSessionCandidates(
+    sessionId: string,
+    payload: AddSessionCandidatesRequest,
+  ): Promise<AddSessionCandidatesResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/sessions/${encodeURIComponent(sessionId)}/candidates`,
+      payload,
+    )
+    return normalizeAddSessionCandidatesResponse(response.data)
+  },
+
   async removeSessionCandidate(sessionId: string, studentId: string): Promise<void> {
     await apiClient.delete<unknown>(
       `/official-exams/sessions/${encodeURIComponent(sessionId)}/candidates/${encodeURIComponent(studentId)}`,
@@ -1805,7 +1903,7 @@ export const officialExamService = {
 
   async getKioskEnvironmentPolicy(
     shiftId: string,
-  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+  ): Promise<KioskEnvironmentPolicy> {
     const response = await apiClient.get<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
     )
@@ -1813,13 +1911,18 @@ export const officialExamService = {
     return {
       shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
       allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+      enableKeyboardLockdown: readBoolean(record, 'enableKeyboardLockdown') ?? true,
+      enableFocusMonitoring: readBoolean(record, 'enableFocusMonitoring') ?? true,
+      enforceUniqueDevice: readBoolean(record, 'enforceUniqueDevice') ?? true,
+      checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as KioskEnvironmentPolicy['checkInPhotoPolicy'],
+      policyVersion: readNumber(record, 'policyVersion') ?? 1,
     }
   },
 
   async updateKioskEnvironmentPolicy(
     shiftId: string,
     allowMultipleDisplays: boolean,
-  ): Promise<{ shiftId: string; allowMultipleDisplays: boolean }> {
+  ): Promise<KioskEnvironmentPolicy> {
     const response = await apiClient.put<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/kiosk-environment-policy`,
       { allowMultipleDisplays },
@@ -1828,6 +1931,11 @@ export const officialExamService = {
     return {
       shiftId: requiredString(record, 'shiftId', 'Chính sách môi trường thi thiếu shiftId.'),
       allowMultipleDisplays: readBoolean(record, 'allowMultipleDisplays') ?? false,
+      enableKeyboardLockdown: readBoolean(record, 'enableKeyboardLockdown') ?? true,
+      enableFocusMonitoring: readBoolean(record, 'enableFocusMonitoring') ?? true,
+      enforceUniqueDevice: readBoolean(record, 'enforceUniqueDevice') ?? true,
+      checkInPhotoPolicy: (readString(record, 'checkInPhotoPolicy') ?? 'REQUIRED_WITH_PROCTOR_FALLBACK') as KioskEnvironmentPolicy['checkInPhotoPolicy'],
+      policyVersion: readNumber(record, 'policyVersion') ?? 1,
     }
   },
 
@@ -1952,12 +2060,14 @@ export const officialExamService = {
     shiftId: string,
     ticketId?: string,
     signal?: AbortSignal,
+    suppressNetworkToast = false,
   ): Promise<ExamAntiCheatLog[]> {
     const response = await apiClient.get<unknown>(
       `/official-exams/shifts/${encodeURIComponent(shiftId)}/anti-cheat/logs`,
       {
         params: ticketId ? { ticketId } : undefined,
         ...(signal ? { signal } : {}),
+        ...(suppressNetworkToast ? { suppressNetworkToast } : {}),
       },
     )
     return asArray(response.data, 'API log chống gian lận không trả về danh sách.').map(
@@ -2216,6 +2326,7 @@ export const officialExamService = {
       canMarkAbsent: readBoolean(rawSummary, 'canMarkAbsent') ?? false,
       canFinalizeGrading: readBoolean(rawSummary, 'canFinalizeGrading') ?? false,
       canPublishGrades: readBoolean(rawSummary, 'canPublishGrades') ?? false,
+      noAnswerCount: readNumber(rawSummary, 'noAnswerCount') ?? 0,
     }
     const rawStudents = field(record, 'students')
     const students: ShiftOverviewStudent[] = Array.isArray(rawStudents)
@@ -2248,6 +2359,8 @@ export const officialExamService = {
               'checkInPhotoCapturedAtUtc',
               'checkInPhotoCapturedAt',
             ),
+            hasNoAnswers: readBoolean(item, 'hasNoAnswers') ?? false,
+            answeredSubmissionCount: readNumber(item, 'answeredSubmissionCount') ?? 0,
           }))
       : []
     const rawAuditLogs = field(record, 'recentAuditLogs')
