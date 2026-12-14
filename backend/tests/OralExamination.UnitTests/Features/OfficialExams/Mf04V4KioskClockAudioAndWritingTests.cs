@@ -909,16 +909,28 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var handler = new ConsumeSlotAudioPlayCommandHandler(fx.Db, clock);
 
         // Lượt 1 -> 1/2
-        var play1 = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token), default);
+        var request = new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token);
+        var play1 = await handler.Handle(request, default);
         play1.IsSuccess.Should().BeTrue(play1.Error);
         play1.Value.AudioPlayCount.Should().Be(1);
         play1.Value.RemainingAudioPlays.Should().Be(1);
+
+        fx.Db.ChangeTracker.Clear();
+        clock.Set(new DateTimeOffset(fx.StartUtc.AddSeconds(10), TimeSpan.Zero));
+        var retry = await handler.Handle(request, default);
+        retry.IsSuccess.Should().BeTrue(retry.Error);
+        retry.Value.Should().BeEquivalentTo(play1.Value);
+        (await handler.Handle(request with { DeviceId = "BYOD-OTHER-DEVICE-0001" }, default)).IsSuccess.Should().BeFalse();
 
         // Lượt 2 -> 2/2
         var play2 = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token), default);
         play2.IsSuccess.Should().BeTrue(play2.Error);
         play2.Value.AudioPlayCount.Should().Be(2);
         play2.Value.RemainingAudioPlays.Should().Be(0);
+
+        var delayed = await handler.Handle(request, default);
+        delayed.IsSuccess.Should().BeTrue(delayed.Error);
+        delayed.Value.Should().BeEquivalentTo(play2.Value);
 
         // Lượt 3 -> 409 AUDIO_PLAY_LIMIT_EXCEEDED
         var play3 = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token), default);
@@ -932,7 +944,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
 
         // Quá grace 5s trên Slot 1A -> 409 SLOT_LOCKED
         clock.Set(new DateTimeOffset(fx.StartUtc.AddSeconds(66), TimeSpan.Zero));
-        var lockedPlay = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, null, deviceId, token), default);
+        var lockedPlay = await handler.Handle(request, default);
         lockedPlay.IsSuccess.Should().BeFalse();
         lockedPlay.Error.Should().Contain("SLOT_LOCKED");
 
