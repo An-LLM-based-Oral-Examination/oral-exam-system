@@ -59,7 +59,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             .AsNoTracking()
             .Include(s => s.Course)
                 .ThenInclude(c => c.AcademicProgram)
-            .Include(s => s.Slots)
+            .Include(s => s.Slots).ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == request.StructureId, cancellationToken);
 
         if (structure is null || structure.Course is null || !structure.Course.IsActive)
@@ -239,10 +239,29 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             var maxSubItems = targetSlot.MaxSubItems;
             questionQuery = questionQuery.Where(q => q.Items.Count() >= minSubItems && q.Items.Count() <= maxSubItems);
 
-            if (targetSlot.MaxAudioPlays.HasValue)
+            if (string.Equals(targetSlot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase))
+            {
+                questionQuery = questionQuery.Where(q => q.Items.Any()
+                    && q.Items.All(i => i.PromptTtsAudioKey != null && i.PromptTtsAudioKey.Trim() != "")
+                    && q.Items.Select(i => i.PromptTtsAudioKey).Distinct().Count() == q.Items.Count());
+            }
+            else if (targetSlot.MaxAudioPlays.HasValue || string.Equals(targetSlot.QuestionType?.Code, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase))
             {
                 questionQuery = questionQuery.Where(q => q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "");
             }
+        }
+
+        if (targetSlot?.ItemGroupsJson != null || targetSlot?.RoleplayRulesJson != null)
+        {
+            var candidates = await questionQuery.Select(q => new
+            {
+                q.Id, q.AuthoringConfigJson,
+                Items = q.Items.Select(i => new ExamQuestionItem
+                    { OrderIndex = i.OrderIndex, InternalWeight = i.InternalWeight }).ToList()
+            }).ToListAsync(cancellationToken);
+            var matches = candidates.Where(q => SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items) == null)
+                .Select(q => q.Id).ToList();
+            questionQuery = questionQuery.Where(q => matches.Contains(q.Id));
         }
 
         var rawQuestions = await questionQuery

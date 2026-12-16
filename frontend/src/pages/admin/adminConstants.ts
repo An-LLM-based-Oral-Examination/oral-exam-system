@@ -46,6 +46,7 @@ export const WORKFLOW_NOTIFICATION_TYPE_OPTIONS = [
   { value: 'APPEAL_SUBMITTED', label: 'Nộp yêu cầu phúc khảo' },
   { value: 'APPEAL_FORWARDED', label: 'Chuyển tiếp yêu cầu phúc khảo' },
   { value: 'APPEAL_ASSIGNED', label: 'Phân công chấm phúc khảo' },
+  { value: 'APPEAL_REASSIGNED_OUT', label: 'Chuyển đổi phân công chấm phúc khảo' },
   { value: 'APPEAL_REGRADED', label: 'Đã chấm lại phúc khảo' },
   { value: 'APPEAL_DECIDED', label: 'Quyết định phúc khảo' },
 ] as const

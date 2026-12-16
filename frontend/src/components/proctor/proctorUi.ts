@@ -23,6 +23,7 @@ export const ANTI_CHEAT_EVENT_LABELS: Record<string, string> = {
   MULTI_MONITOR: 'Phát hiện nhiều màn hình',
   VM_DETECTED: 'Phát hiện máy ảo',
   REMOTE_CONTROL: 'Phát hiện điều khiển từ xa',
+  REMOTE_TOOL_BACKGROUND: 'Công cụ điều khiển từ xa chạy nền',
   AUDIO_TAMPER: 'Nghi vấn can thiệp âm thanh',
   HEARTBEAT_TIMEOUT: 'Mất tín hiệu kết nối thiết bị',
   PROCTOR_REPORTED_VIOLATION: 'Vi phạm quy chế',

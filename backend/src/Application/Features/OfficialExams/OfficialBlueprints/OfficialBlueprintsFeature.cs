@@ -43,7 +43,10 @@ public sealed record OfficialBlueprintSlotDto(
     string GradingMode = SlotGradingMode.TranscriptRubric,
     int? MaxAudioPlays = null,
     bool AllowNotepad = false,
-    bool KeepStimulusVisible = true);
+    bool KeepStimulusVisible = true,
+    string? QuestionTypeCode = null,
+    IReadOnlyList<ItemGroupRule>? ItemGroups = null,
+    RoleplayRules? RoleplayRules = null);
 
 public sealed record OfficialBlueprintSectionDto(
     Guid Id,
@@ -113,6 +116,8 @@ public sealed class SaveOfficialBlueprintSlotInput
     public int MaxFollowUpQuestions { get; set; }
     public int? DurationSeconds { get; set; }
     public int? PrepSeconds { get; set; }
+    public IReadOnlyList<ItemGroupRule>? ItemGroups { get; set; }
+    public RoleplayRules? RoleplayRules { get; set; }
     public int MinSubItems { get; set; }
     public int MaxSubItems { get; set; }
     public Guid? ContextSourceSlotId { get; set; }
@@ -371,7 +376,10 @@ internal static class OfficialBlueprintHelpers
                         GradingMode: sl.GradingMode,
                         MaxAudioPlays: sl.MaxAudioPlays,
                         AllowNotepad: sl.AllowNotepad,
-                        KeepStimulusVisible: sl.KeepStimulusVisible))
+                        KeepStimulusVisible: sl.KeepStimulusVisible,
+                        QuestionTypeCode: sl.QuestionType?.Code,
+                        ItemGroups: SlotPresentationRules.ReadGroups(sl.ItemGroupsJson),
+                        RoleplayRules: SlotPresentationRules.ReadRoleplay(sl.RoleplayRulesJson)))
                     .ToList(),
                 HasStrictSlotTimers: sec.HasStrictSlotTimers,
                 AllowSlotCarryOver: sec.AllowSlotCarryOver)).ToList());
@@ -782,6 +790,12 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                         $"UNPROCESSABLE: INVALID_PREP_SECONDS: Thời gian chuẩn bị (prepSeconds) tại vị trí #{currentGlobalOrder} phải nằm trong khoảng 0 đến 600 giây.");
                 }
 
+                var ruleError = SlotPresentationRules.Validate(activeTypesById[slot.QuestionTypeId].Code,
+                    slot.MinSubItems, slot.MaxSubItems, slot.ItemGroups, slot.RoleplayRules);
+                if (ruleError != null)
+                    return Result<SaveOfficialBlueprintResponse>.Failure(
+                        $"UNPROCESSABLE: INVALID_SLOT_PRESENTATION: Vị trí #{currentGlobalOrder}. {ruleError}");
+
                 if (slot.MinSubItems < 0
                     || slot.MaxSubItems < slot.MinSubItems
                     || slot.MaxSubItems > 20
@@ -1024,6 +1038,8 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     MaxFollowUpQuestions = slIn.HasFollowUp ? slIn.MaxFollowUpQuestions : 0,
                     DurationSeconds = secIn.HasStrictSlotTimers ? slIn.DurationSeconds : null,
                     PrepSeconds = slIn.PrepSeconds,
+                    ItemGroupsJson = SlotPresentationRules.Serialize(slIn.ItemGroups is { Count: > 0 } ? slIn.ItemGroups : null),
+                    RoleplayRulesJson = SlotPresentationRules.Serialize(slIn.RoleplayRules),
                     MinSubItems = slIn.MinSubItems,
                     MaxSubItems = slIn.MaxSubItems,
                     ContextSourceSlotId = contextSourceEntity?.Id,

@@ -215,6 +215,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         ? slotQt
                         : null)
                     ?? questionTypesById.GetValueOrDefault(esq.ExamQuestion.QuestionTypeId);
+                var typeCode = resolvedQuestionType?.Code?.Trim().ToUpperInvariant();
+                var audioOnly = typeCode == "AUDIO_QA";
                 var resolvedTypeName = resolvedQuestionType?.Name ?? sc.QuestionTypeName;
                 var resolvedArchetypeCode = resolvedQuestionType?.ArchetypeCode ?? sc.ArchetypeCode;
 
@@ -231,7 +233,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         return new KioskQuestionItemDto(
                             Id: i.Id,
                             OrderIndex: i.OrderIndex,
-                            PromptText: i.PromptText,
+                            PromptText: audioOnly ? string.Empty : i.PromptText,
                             InternalWeight: i.InternalWeight,
                             PromptTtsAudioKey: i.PromptTtsAudioKey,
                             PromptTtsPresignedUrl: signedTts?.DownloadUrl,
@@ -243,12 +245,12 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 questionDtos.Add(new WorkstationExamQuestionDto(
                     esq.ExamQuestionId,
                     esq.OrderIndex,
-                    esq.ExamQuestion.Title,
-                    esq.ExamQuestion.Content,
+                    audioOnly ? "Nghe và trả lời" : esq.ExamQuestion.Title,
+                    audioOnly ? string.Empty : esq.ExamQuestion.Content,
                     esq.ExamQuestion.BloomLevel,
                     esq.ExamQuestion.Difficulty,
-                    esq.ExamQuestion.ImageUrl,
-                    esq.ExamQuestion.ImageDescription,
+                    audioOnly ? null : esq.ExamQuestion.ImageUrl,
+                    audioOnly ? null : esq.ExamQuestion.ImageDescription,
                     sc.StructureSlotId,
                     sc.SectionId,
                     sc.SectionOrderIndex,
@@ -272,7 +274,9 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     AudioObjectKey: esq.ExamQuestion.AudioObjectKey,
                     AudioPresignedUrl: signedAudio?.DownloadUrl,
                     AudioPresignedExpiresAt: signedAudio?.ExpiresAt,
-                    AuthoringConfigJson: esq.ExamQuestion.AuthoringConfigJson,
+                    AuthoringConfigJson: KioskQuestionPresentation.ForTicket(
+                        esq.ExamQuestion.AuthoringConfigJson, typeCode, resolvedArchetypeCode, kioskItems.Count),
+                    QuestionTypeCode: typeCode,
                     Items: kioskItems,
                     SavedWritingDraft: savedDraft,
                     EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code)));

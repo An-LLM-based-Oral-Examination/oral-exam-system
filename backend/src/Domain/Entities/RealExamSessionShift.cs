@@ -17,6 +17,12 @@ public partial class RealExamSessionShift
     // Legacy/in-memory shifts remain opt-out unless the creation command explicitly
     // selects a policy. API commands and the database default use the proctor fallback.
     public string CheckInPhotoPolicy { get; set; } = "DISABLED";
+    public bool AllowMultipleDisplays { get; set; }
+    public bool EnforceUniqueDevice { get; set; } = true;
+    public bool EnableKeyboardLockdown { get; set; } = true;
+    public bool EnableFocusMonitoring { get; set; } = true;
+    public int PolicyVersion { get; set; } = 1;
+    public string? ExtensionSettingsJson { get; set; }
     public bool IsExamPublished { get; set; } = false;
     public DateTime? PublishedAt { get; set; }
     public DateTime? GradingFinalizedAt { get; set; }

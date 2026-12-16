@@ -199,6 +199,82 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         return (officer, examiner, student, shift, ticket, q1, q2, c1);
     }
 
+    [Theory]
+    [InlineData("SKIPPED_SYSTEM_ERROR", "SYSTEM_ERROR")]
+    [InlineData("SKIPPED_NO_FOLLOWUP", "NOT_REQUIRED")]
+    [InlineData("PROCESSING", "PROCESSING")]
+    public async Task FollowUpOutcome_ReplaysPersistedDecisionWithoutCallingAi(string status, string outcome)
+    {
+        await using var context = CreateDbContext();
+        var (_, _, student, _, ticket, q1, _, _) = await SeedTwoQuestionExamAsync(context);
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id,
+            TranscriptWhisper = "CQRS separates read and write models for independent scaling.",
+            FollowUpGenerationStatus = status, FollowUpGenerationStartedAt = DateTime.UtcNow,
+            GradingStatus = "pending"
+        };
+        context.ExamQuestionSubmissions.Add(submission);
+        await context.SaveChangesAsync();
+        var ai = new Mock<IAiGradingService>(MockBehavior.Strict);
+        var result = await new GenerateOfficialExamFollowUpCommandHandler(context, ai.Object).Handle(
+            new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken), default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Outcome.Should().Be(outcome);
+        result.Value.HasMoreFollowUp.Should().BeFalse();
+        result.Value.IsProcessing.Should().Be(status == "PROCESSING");
+        ai.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false, "SYSTEM_ERROR", "SKIPPED_SYSTEM_ERROR")]
+    [InlineData(true, "NOT_REQUIRED", "SKIPPED_NO_FOLLOWUP")]
+    public async Task FollowUpOutcome_DistinguishesUnavailableAiFromSuccessfulNoPrompt(
+        bool serviceAvailable, string outcome, string terminalStatus)
+    {
+        await using var context = CreateDbContext();
+        var (_, _, student, _, ticket, q1, _, _) = await SeedTwoQuestionExamAsync(context);
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id,
+            TranscriptWhisper = "CQRS separates read and write models for independent scaling.", GradingStatus = "pending"
+        };
+        context.ExamQuestionSubmissions.Add(submission);
+        await context.SaveChangesAsync();
+        var ai = new Mock<IAiGradingService>();
+        ai.Setup(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AiGradingResult { Score = 8m });
+        var handler = new GenerateOfficialExamFollowUpCommandHandler(context, serviceAvailable ? ai.Object : null);
+        var command = new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken);
+        var result = await handler.Handle(command, default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Outcome.Should().Be(outcome);
+        result.Value.HasMoreFollowUp.Should().BeFalse();
+        submission.FollowUpGenerationStatus.Should().Be(terminalStatus);
+        var replay = await handler.Handle(command, default);
+        replay.Value.Outcome.Should().Be(outcome);
+        ai.Verify(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()),
+            serviceAvailable ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task FollowUpOutcome_MissingTranscriptProcessingIsNotReportedAsStudentBlank()
+    {
+        await using var context = CreateDbContext();
+        var (_, _, student, _, ticket, q1, _, _) = await SeedTwoQuestionExamAsync(context);
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id, GradingStatus = "pending"
+        };
+        context.ExamQuestionSubmissions.Add(submission);
+        await context.SaveChangesAsync();
+        var result = await new GenerateOfficialExamFollowUpCommandHandler(context).Handle(
+            new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken), default);
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.SystemError);
+        submission.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
+    }
+
     [Fact]
     public async Task PerTurnFollowUpFlow_UppercaseKeys_ChecksumHeader_GeneratedPromptOnly_ZeroScoreLeak_AndFinalizeAutoFills()
     {
@@ -263,6 +339,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
 
         nextFu.IsSuccess.Should().BeTrue();
         nextFu.Value.HasMoreFollowUp.Should().BeTrue();
+        nextFu.Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.Generated);
         nextFu.Value.FollowUpIndex.Should().Be(1);
         nextFu.Value.FollowUpPrompt.Should().Contain("eventual consistency");
 
@@ -274,6 +351,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         var replayFu = await fuHandler.Handle(new GenerateOfficialExamFollowUpCommand(
             student.Id, ticket.Id, mainSubmit.Value.SubmissionId, DeviceId, SessionToken), CancellationToken.None);
         replayFu.IsSuccess.Should().BeTrue();
+        replayFu.Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.Generated);
         replayFu.Value.FollowUpPrompt.Should().Be(nextFu.Value.FollowUpPrompt);
         aiMock.Verify(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()), Times.Once);
 

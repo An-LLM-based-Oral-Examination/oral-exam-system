@@ -90,7 +90,7 @@ const APPEAL_STATUS_OPTIONS = [
   { value: 'SUBMITTED_TO_EXAM_OFFICE', label: 'Chờ Khảo thí phân công' },
   { value: 'ASSIGNED_TO_LECTURER', label: 'Đã giao GV chấm lại' },
   { value: 'REGRADED_BY_LECTURER', label: 'GV đã chấm lại — chờ duyệt' },
-  { value: 'APPROVED', label: 'Đã chấp thuận' },
+  { value: 'APPROVED', label: 'Đã chốt điểm' },
   { value: 'REJECTED', label: 'Đã từ chối' },
 ] as const
 
@@ -154,7 +154,7 @@ function getAppealStatusLabel(status: string): string {
     case 'REGRADED_BY_LECTURER':
       return 'GV đã chấm lại — chờ duyệt'
     case 'APPROVED':
-      return 'Đã chấp thuận'
+      return 'Đã chốt điểm'
     case 'REJECTED':
       return 'Đã từ chối'
     case 'CANCELLED':
@@ -166,23 +166,20 @@ function getAppealStatusLabel(status: string): string {
 
 const APPEAL_STEPS = [
   { key: 'SUBMITTED_TO_EXAM_OFFICE', label: '1. SV nộp đơn' },
-  { key: 'NOTIFIED', label: '2. Báo KT & TBM' },
-  { key: 'ASSIGNED_TO_LECTURER', label: '3. Phân công GV' },
-  { key: 'REGRADED_BY_LECTURER', label: '4. GV chấm lại' },
-  { key: 'DECIDED', label: '5. Khảo thí chốt' },
+  { key: 'ASSIGNED_TO_LECTURER', label: '2. Khảo thí phân công' },
+  { key: 'DECIDED', label: '3. GV chấm & chốt điểm' },
 ] as const
 
 function getAppealStepIndex(status: string): number {
   switch (status.toUpperCase()) {
     case 'SUBMITTED_TO_EXAM_OFFICE':
-      return 1
+      return 0
     case 'ASSIGNED_TO_LECTURER':
-      return 2
     case 'REGRADED_BY_LECTURER':
-      return 3
+      return 1
     case 'APPROVED':
     case 'REJECTED':
-      return 4
+      return 2
     default:
       return 0
   }
@@ -916,11 +913,21 @@ function AppealManagementPageContent({
         dotClass: 'bg-amber-500',
       },
       {
-        value: embedded ? 'REGRADE_SENT' as const : 'REGRADED_BY_LECTURER' as const,
-        label: 'Đã chấm lại',
-        count: countOf(embedded ? 'REGRADE_SENT' : 'REGRADED_BY_LECTURER'),
+        value: embedded ? ('REGRADE_SENT' as const) : ('APPROVED' as const),
+        label: embedded ? 'Đã chấm lại' : 'Đã chốt điểm',
+        count: countOf(embedded ? 'REGRADE_SENT' : 'APPROVED'),
         dotClass: 'bg-emerald-600',
       },
+      ...(!embedded && countOf('REGRADED_BY_LECTURER') > 0
+        ? [
+            {
+              value: 'REGRADED_BY_LECTURER' as const,
+              label: 'Chờ duyệt cũ',
+              count: countOf('REGRADED_BY_LECTURER'),
+              dotClass: 'bg-[#4988C4]',
+            },
+          ]
+        : []),
       {
         value: '' as const,
         label: 'Tất cả',
@@ -1106,7 +1113,7 @@ function AppealManagementPageContent({
         })
         setRegradeId(null)
       },
-      'Đã lưu biên bản và điểm chấm lại phúc khảo.',
+      'Đã lưu biên bản và chốt điểm phúc khảo.',
     )
   }
 
@@ -1193,7 +1200,7 @@ function AppealManagementPageContent({
           <div className="mb-1.5 flex flex-wrap items-center gap-2">
             <span className={eoUi.bannerPill}>
               {canManageAppeals
-                ? 'Cổng Khảo thí · Phúc khảo 5 bước'
+                ? 'Cổng Khảo thí · Phúc khảo 3 bước'
                 : 'Cổng Giảng viên · Chấm phúc khảo'}
             </span>
           </div>
@@ -1437,7 +1444,7 @@ function AppealManagementPageContent({
                 <h3 className={eoUi.cardTitle}>Danh sách đơn</h3>
                 <span className={eoUi.pillBrand}>{filteredAppeals.length} đơn</span>
               </div>
-              {!embedded && <p className={eoUi.cardHint}>Quy trình phúc khảo 5 bước</p>}
+              {!embedded && <p className={eoUi.cardHint}>Quy trình phúc khảo 3 bước</p>}
             </div>
           </div>
           <div className="border-b-[1.5px] border-[#8AB4DC] bg-white px-3.5 py-2.5">
@@ -1672,10 +1679,10 @@ function AppealManagementPageContent({
                     </div>
                     <AppealPaperBadge appeal={selected} evidence={evidence} detailed />
                     {selected.reviewNotes && <p className="text-sm whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]"><strong>Biên bản chấm lại</strong><br />{selected.reviewNotes}</p>}
-                    {selected.decisionNotes && <p className="text-sm whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]"><strong>Quyết định của Khảo thí</strong><br />{selected.decisionNotes}</p>}
+                    {selected.decisionNotes?.trim() && selected.decisionNotes.trim() !== (selected.reviewNotes ?? '').trim() && <p className="text-sm whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]"><strong>Kết quả / nhận xét phúc khảo</strong><br />{selected.decisionNotes}</p>}
                   </div>
                 ) : <>
-                <ol aria-label="Tiến trình phúc khảo 5 bước" className="flex flex-wrap gap-2">
+                <ol aria-label="Tiến trình phúc khảo 3 bước" className="flex flex-wrap gap-2">
                   {APPEAL_STEPS.map((step, index) => {
                     const completed = index <= currentStepIndex
                     const isCurrent = index === currentStepIndex
@@ -1763,10 +1770,10 @@ function AppealManagementPageContent({
                       {selected.reviewNotes}
                     </p>
                   ) : null}
-                  {selected.decisionNotes ? (
+                  {selected.decisionNotes?.trim() && selected.decisionNotes.trim() !== (selected.reviewNotes ?? '').trim() ? (
                     <p className="mt-2 whitespace-pre-wrap">
                       <strong className="font-semibold text-[#0F2854]">
-                        Quyết định của Khảo thí:
+                        Kết quả / nhận xét phúc khảo:
                       </strong>{' '}
                       {selected.decisionNotes}
                     </p>
@@ -2301,7 +2308,7 @@ function AppealManagementPageContent({
                             </p>
                           ) : scopedAppeal ? (
                             <p className="mt-1 text-[11px] font-medium text-[#526D8F]">
-                              Nhập điểm trên thang 10 cho câu được phúc khảo. Khi Khảo thí chấp thuận, hệ thống sẽ tính lại tổng điểm theo trọng số đề.
+                              Nhập điểm thang 10 cho riêng câu hỏi bị phúc khảo; khi bạn gửi biên bản, hệ thống sẽ tự động tính lại tổng điểm quy đổi theo trọng số đề và chốt điểm phúc khảo.
                             </p>
                           ) : null}
                           <FieldError message={scoreError} />
@@ -2363,7 +2370,9 @@ function AppealManagementPageContent({
                                 const isInitialExaminer =
                                   Boolean(selectedProposalItem?.initialExaminerUserId) &&
                                   summary.lecturerId === selectedProposalItem?.initialExaminerUserId
+                                const isCourseStudentCapReached = summary.remainingCourseStudentQuota === 0
                                 const isAtQuota =
+                                  isCourseStudentCapReached ||
                                   quota.isAtExistingCap ||
                                   (summary.existingActiveCount == null &&
                                     summary.remainingQuota == null &&
@@ -2375,14 +2384,19 @@ function AppealManagementPageContent({
                                     disabled={isInitialExaminer || isAtQuota}
                                   >
                                     {summary.lecturerName}
-                                    {summary.email ? ` (${summary.email})` : ''} · Đang giữ{' '}
-                                    {quota.existingActive}/{MAX_APPEALS_PER_LECTURER} (còn{' '}
+                                    {summary.email ? ` (${summary.email})` : ''}
+                                    {typeof summary.courseStudentCount === 'number'
+                                      ? ` · ${summary.courseStudentCount}/12 SV môn`
+                                      : ''}{' '}
+                                    · Đang giữ {quota.existingActive}/{MAX_APPEALS_PER_LECTURER} (còn{' '}
                                     {quota.remainingBeforeBatch})
                                     {isInitialExaminer
                                       ? ' · Giám khảo đầu'
-                                      : isAtQuota
-                                        ? ' · Đủ định mức'
-                                        : ''}
+                                      : isCourseStudentCapReached
+                                        ? ' · Đủ 12/12 SV môn'
+                                        : isAtQuota
+                                          ? ' · Đủ định mức'
+                                          : ''}
                                   </option>
                                 )
                               })}
@@ -2406,7 +2420,7 @@ function AppealManagementPageContent({
                           onClick={submitRegrade}
                           className={eoUi.btnPrimary}
                         >
-                          <Gavel className="size-4" /> Gửi biên bản &amp; điểm chấm lại
+                          <Gavel className="size-4" /> Gửi biên bản &amp; chốt điểm
                         </button>
                       )}
                     </div>
@@ -2415,7 +2429,7 @@ function AppealManagementPageContent({
                   <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3 text-xs font-semibold text-[#1C4D8D]">
                     {isInstructor
                       ? 'Đơn phúc khảo này không ở trạng thái chờ bạn chấm lại. Bạn có thể xem lại biên bản và bằng chứng ở chế độ chỉ đọc.'
-                      : 'Đơn phúc khảo đang ở trạng thái chờ Giảng viên chấm lại hoặc đã hoàn tất quy trình 5 bước.'}
+                      : 'Đơn phúc khảo đang ở trạng thái chờ Giảng viên chấm lại hoặc đã hoàn tất quy trình phúc khảo.'}
                   </div>
                 ))}
               </div>
@@ -2445,7 +2459,7 @@ function AppealManagementPageContent({
             </button>
             <button type="button" className={ds.primaryButton} disabled={busy} onClick={submitRegrade}>
               <CheckCircle2 className="size-4" aria-hidden="true" />
-              {busy ? 'Đang gửi…' : 'Gửi kết quả chấm lại'}
+              {busy ? 'Đang gửi…' : 'Gửi biên bản & chốt điểm'}
             </button>
           </DialogFooter>}
         >
@@ -2481,7 +2495,7 @@ function AppealManagementPageContent({
         <ConfirmDialog
           variant="calm"
           tone={decision === 'APPROVED' ? 'warning' : 'info'}
-          eyebrow="BƯỚC 5 · QUYẾT ĐỊNH PHÚC KHẢO"
+          eyebrow="XÁC NHẬN QUYẾT ĐỊNH PHÚC KHẢO (ĐƠN TỒN CŨ)"
           title={
             decision === 'APPROVED'
               ? 'Xác nhận chấp thuận phúc khảo & cập nhật bảng điểm đã khóa?'

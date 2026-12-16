@@ -1,4 +1,4 @@
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerShiftMonitorPage } from '../ExaminationOfficerShiftMonitorPage'
@@ -17,6 +17,7 @@ vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
     getAuditEvidence: vi.fn(),
     getAntiCheatLogs: vi.fn(),
+    getKioskEnvironmentPolicy: vi.fn(),
     updateShiftStatus: vi.fn(),
     unlockTicketDevice: vi.fn(),
     issueEmergencyExitChallenge: vi.fn(),
@@ -35,6 +36,49 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     vi.clearAllMocks()
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([])
     vi.mocked(officialExamService.getAntiCheatLogs).mockResolvedValue([])
+    vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(new Error('Unavailable'))
+  })
+
+  it('hides the previous shift policy immediately when navigating to a shift whose policy is still pending', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-first',
+      shiftName: 'Ca đầu',
+      roomLab: 'Lab 101',
+      startTime: '2026-12-13T08:00:00.000Z',
+      endTime: '2026-12-13T09:30:00.000Z',
+      shiftStatus: 'in_progress',
+      seats: [],
+      totalSeats: 0,
+      assignedTicketsCount: 0,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+    })
+    const getPolicy = vi.mocked(officialExamService.getKioskEnvironmentPolicy)
+    getPolicy.mockResolvedValueOnce({
+      shiftId: 'shift-first',
+      allowMultipleDisplays: true,
+      enforceUniqueDevice: false,
+      enableKeyboardLockdown: false,
+      enableFocusMonitoring: false,
+      checkInPhotoPolicy: 'DISABLED',
+      policyVersion: 77,
+    }).mockImplementationOnce(() => new Promise(() => {}))
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/shift-first']}>
+        <Link to="/examination-officer/monitor/shift-next">Chuyển ca</Link>
+        <Routes>
+          <Route path="/examination-officer/monitor/:shiftId" element={<ExaminationOfficerShiftMonitorPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Phiên bản cấu hình: 77')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: 'Chuyển ca' }))
+    expect(screen.queryByText('Phiên bản cấu hình: 77')).not.toBeInTheDocument()
+    expect(screen.queryByText('Không yêu cầu ảnh')).not.toBeInTheDocument()
+    await waitFor(() => expect(getPolicy).toHaveBeenLastCalledWith('shift-next'))
+    expect(screen.queryByText('Phiên bản cấu hình: 77')).not.toBeInTheDocument()
   })
 
   it('enables Mở khóa máy and Đình chỉ thi for LOCKED non-suspended seats while disabling SUBMITTED/suspended seats', async () => {

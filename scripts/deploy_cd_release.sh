@@ -246,6 +246,63 @@ rollback() {
   wait_healthy oralexam-api && wait_healthy oralexam-frontend
 }
 
+sync_tls_certificates() {
+  if [[ -d /etc/letsencrypt/live && -d /etc/letsencrypt/archive ]]; then
+    chgrp -R 101 /etc/letsencrypt/live /etc/letsencrypt/archive || return 1
+    chmod -R u+rwX,g+rX,o-rwx /etc/letsencrypt/live /etc/letsencrypt/archive || return 1
+  fi
+
+  if [[ "$use_demo_override" == "true" ]]; then
+    if [[ -d /etc/letsencrypt/live && -d /etc/letsencrypt/archive && -f /etc/letsencrypt/live/oralexam.io.vn/fullchain.pem ]]; then
+      install -d -m 750 -g 101 /opt/oralexam/tls || return 1
+      local stage=""
+      stage="$(mktemp -d /opt/oralexam/tls/.sync-stage.XXXXXX)" || return 1
+      if [[ -z "${stage}" || ! -d "${stage}" ]]; then
+        echo "ERROR: Failed to create TLS staging directory under /opt/oralexam/tls" >&2
+        return 1
+      fi
+      chmod 700 "${stage}" || { rm -rf "${stage}"; return 1; }
+      if ! cp -a /etc/letsencrypt/live /etc/letsencrypt/archive "${stage}/"; then
+        rm -rf "${stage}"
+        echo "ERROR: Failed to stage Let's Encrypt certificates into /opt/oralexam/tls" >&2
+        return 1
+      fi
+      chgrp -R 101 "${stage}/live" "${stage}/archive" || { rm -rf "${stage}"; return 1; }
+      chmod -R u=rwX,g=rX,o= "${stage}/live" "${stage}/archive" || { rm -rf "${stage}"; return 1; }
+
+      rm -rf /opt/oralexam/tls/.prev-live /opt/oralexam/tls/.prev-archive || { rm -rf "${stage}"; return 1; }
+      if [[ -d /opt/oralexam/tls/archive ]]; then
+        mv /opt/oralexam/tls/archive /opt/oralexam/tls/.prev-archive || { rm -rf "${stage}"; return 1; }
+      fi
+      if ! mv "${stage}/archive" /opt/oralexam/tls/archive; then
+        [[ -d /opt/oralexam/tls/.prev-archive ]] && mv /opt/oralexam/tls/.prev-archive /opt/oralexam/tls/archive || true
+        rm -rf "${stage}"
+        echo "ERROR: Failed to promote staged TLS archive into /opt/oralexam/tls" >&2
+        return 1
+      fi
+
+      if [[ -d /opt/oralexam/tls/live ]]; then
+        mv /opt/oralexam/tls/live /opt/oralexam/tls/.prev-live || { rm -rf "${stage}"; return 1; }
+      fi
+      if ! mv "${stage}/live" /opt/oralexam/tls/live; then
+        [[ -d /opt/oralexam/tls/.prev-live ]] && mv /opt/oralexam/tls/.prev-live /opt/oralexam/tls/live || true
+        rm -rf "${stage}"
+        echo "ERROR: Failed to promote staged TLS live directory into /opt/oralexam/tls" >&2
+        return 1
+      fi
+
+      rm -rf /opt/oralexam/tls/.prev-live /opt/oralexam/tls/.prev-archive "${stage}" || return 1
+      chgrp 101 /opt/oralexam/tls || return 1
+      chmod 750 /opt/oralexam/tls || return 1
+    fi
+
+    if [[ ! -f /opt/oralexam/tls/live/oralexam.io.vn/fullchain.pem || ! -f /opt/oralexam/tls/live/oralexam.io.vn/privkey.pem ]]; then
+      echo "ERROR: Demo override requires valid TLS certificates under /opt/oralexam/tls/live/oralexam.io.vn/" >&2
+      return 1
+    fi
+  fi
+}
+
 if ! "${compose[@]}" up -d --no-build --no-deps --force-recreate web-api; then
   rollback
   exit 1
@@ -254,9 +311,9 @@ if ! wait_healthy oralexam-api; then
   rollback
   exit 1
 fi
-if [[ -d /etc/letsencrypt/live && -d /etc/letsencrypt/archive ]]; then
-  chgrp -R 101 /etc/letsencrypt/live /etc/letsencrypt/archive
-  chmod -R g+rX /etc/letsencrypt/live /etc/letsencrypt/archive
+if ! sync_tls_certificates; then
+  rollback
+  exit 1
 fi
 if ! "${compose[@]}" up -d --no-build --no-deps --force-recreate frontend; then
   rollback

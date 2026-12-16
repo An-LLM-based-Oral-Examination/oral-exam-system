@@ -1,3 +1,6 @@
+import { rulesError } from '@/lib/paperPresentation'
+import { SlotRulesEditor } from './SlotRulesEditor'
+import type {ItemGroupRule, RoleplayRules} from '@/types/mf04V3.types'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
@@ -84,6 +87,8 @@ interface EditableSlot {
   maxFollowUpQuestions: string
   durationSeconds: string
   prepSeconds: string
+  itemGroups?: ItemGroupRule[]
+  roleplayRules?: RoleplayRules | null
   minSubItems: string
   maxSubItems: string
   contextSourceLocalId: string
@@ -266,6 +271,7 @@ function mapBlueprintToSections(
                   ? String(slot.durationSeconds)
                   : '',
               prepSeconds: slot.prepSeconds != null ? String(slot.prepSeconds) : '',
+              itemGroups: slot.itemGroups ?? [], roleplayRules: slot.roleplayRules,
               minSubItems: String(minSub),
               maxSubItems: String(maxSub),
               contextSourceLocalId: meta.requiresContextSource ? resolvedSourceLocalId : '',
@@ -827,7 +833,12 @@ export function OfficialBlueprintEditorPanel({
       slots: sec.slots.map((slot) => {
         if (slot.localId !== slotId) return slot
         const next: EditableSlot = { ...slot, [key]: value }
+        if (key === 'itemGroups' && next.itemGroups?.length) {
+          next.minSubItems = next.maxSubItems = String(next.itemGroups.reduce((sum,g)=>sum+g.count,0))
+        }
         if (key === 'questionTypeId') {
+          next.itemGroups = []
+          next.roleplayRules = null
           const prevQt = allQuestionTypesMap.get(slot.questionTypeId)
           const prevArchetype = normalizeQuestionArchetype(prevQt?.archetypeCode)
           const qt = allQuestionTypesMap.get(String(value))
@@ -1047,6 +1058,11 @@ export function OfficialBlueprintEditorPanel({
           return
         }
 
+        const ruleError = rulesError(slot.itemGroups??[],slot.roleplayRules)
+        if(ruleError) {
+          reportValidationIssue({message: ruleError, sectionId:sec.localId, slotId:slot.localId,fieldId:'slot-min-sub-'+slot.localId})
+          return
+        }
         const parsedMinSub = Number(slot.minSubItems.trim() || '0')
         const parsedMaxSub = Number(slot.maxSubItems.trim() || '0')
         if (
@@ -1158,6 +1174,8 @@ export function OfficialBlueprintEditorPanel({
           maxFollowUpQuestions: maxFollowUp,
           durationSeconds,
           prepSeconds,
+          itemGroups: slot.itemGroups?.length ? slot.itemGroups.map(g=>({...g,label:g.label.trim()})) : undefined,
+          roleplayRules: slot.roleplayRules ?? undefined,
           minSubItems: parsedMinSub,
           maxSubItems: parsedMaxSub,
           contextSourceSlotId: null,
@@ -2524,6 +2542,9 @@ export function OfficialBlueprintEditorPanel({
                               </div>
                             </div>
 
+                            <SlotRulesEditor code={qt?.code} groups={slot.itemGroups??[]} roles={slot.roleplayRules}
+                              onGroups={v=>updateSlot(section.localId,slot.localId,'itemGroups',v)}
+                              onRoles={v=>updateSlot(section.localId,slot.localId,'roleplayRules',v)} />
                             {(archMeta.minSubItemsFloor >= 1 ||
                               (!archMeta.isSimpleStandard && !isTextWriting) ||
                               parsedMaxSubLive > 0 ||
@@ -2558,7 +2579,7 @@ export function OfficialBlueprintEditorPanel({
                                     max={archMeta.maxSubItemsCeiling}
                                     step={1}
                                     aria-invalid={slotSubItemsInvalid}
-                                    value={slot.minSubItems}
+                                    readOnly={!!slot.itemGroups?.length} value={slot.minSubItems}
                                     onChange={(event) =>
                                       updateSlot(
                                         section.localId,
@@ -2589,7 +2610,7 @@ export function OfficialBlueprintEditorPanel({
                                     max={archMeta.maxSubItemsCeiling}
                                     step={1}
                                     aria-invalid={slotSubItemsInvalid}
-                                    value={slot.maxSubItems}
+                                    readOnly={!!slot.itemGroups?.length} value={slot.maxSubItems}
                                     onChange={(event) =>
                                       updateSlot(
                                         section.localId,
@@ -3186,6 +3207,10 @@ export function OfficialBlueprintEditorPanel({
                             {slot.prepSeconds != null && slot.prepSeconds > 0 && (
                               <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
                             )}
+                            {slot.itemGroups?.map(group => (
+                              <span key={group.code} className={ds.infoChip}>{group.label} · {group.count} câu × {group.weight}</span>
+                            ))}
+                            {slot.roleplayRules && <span className={ds.infoChip}>Hai vai · {slot.roleplayRules.minCues}–{slot.roleplayRules.maxCues} gợi ý</span>}
                             {maxSub > 0 && (
                               <span className={ds.infoChip}>
                                 {minSub === maxSub

@@ -28,7 +28,6 @@ import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
   CandidateImportPreviewResponse,
-  CheckInPhotoPolicy,
   ExamShift,
   OfficialExamSession,
   OfficialExamStudentLookup,
@@ -69,6 +68,7 @@ import {
   type CreatedShiftNotice,
 } from './shiftStaffHelpers'
 import { ExamRoomSelect } from './ExamRoomSelect'
+import { ShiftKioskPolicyFields } from './ShiftKioskPolicyFields'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
 
 const FALLBACK_EMPTY_ROOM: CreateShiftRoomRow = {
@@ -2224,6 +2224,8 @@ function CreateShiftWizardContent({
 
         {step === 2 ? (
           <div className="space-y-3">
+            <p className="text-xs text-[#526781]">Chính sách dưới đây áp dụng cho các ca và phòng được tạo trong lượt này. Có thể chỉnh riêng từng ca trước khi mở đề hoặc có tương tác thiết bị.</p>
+            <ShiftKioskPolicyFields value={shiftForm} disabled={busy} showCamera onChange={(key, value) => onChangeField(key, value)} />
             <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-2 px-3 py-2')}>
               <div className="flex flex-wrap items-center gap-1.5">
                 {shifts.map((shift, idx) => {
@@ -2347,27 +2349,6 @@ function CreateShiftWizardContent({
                 onChange={updateActiveShiftTimes}
               />
 
-              <label
-                className="grid max-w-md gap-1.5 text-xs font-semibold text-[#334155]"
-                htmlFor="shift-check-in-photo-policy"
-              >
-                Chính sách ảnh điểm danh
-                <select
-                  id="shift-check-in-photo-policy"
-                  className={eoUi.selectField}
-                  value={shiftForm.checkInPhotoPolicy ?? 'REQUIRED_WITH_PROCTOR_FALLBACK'}
-                  disabled={busy}
-                  onChange={(event) =>
-                    onChangeField('checkInPhotoPolicy', event.target.value as CheckInPhotoPolicy)
-                  }
-                >
-                  <option value="REQUIRED_WITH_PROCTOR_FALLBACK">
-                    Bắt buộc ảnh, cho phép Giám thị đối chiếu trực tiếp
-                  </option>
-                  <option value="REQUIRED_PHOTO_ONLY">Bắt buộc ảnh, không cho phép bỏ qua</option>
-                  <option value="DISABLED">Tắt kiểm tra ảnh</option>
-                </select>
-              </label>
             </section>
 
             <section className={cn(eoUi.modalSection, 'p-4')}>

@@ -203,7 +203,17 @@ public class Task09OfficialAuthorizationTests
         context.Users.Add(student);
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
-        var result = await new PublishGradesCommandHandler(context).Handle(new(shift.Id, actor.Id), default);
+        var handler = new PublishGradesCommandHandler(context);
+        if (role == UserRole.ExaminationOfficer)
+        {
+            var beforeHandoff = await handler.Handle(new(shift.Id, actor.Id), default);
+            beforeHandoff.Error.Should().Be(PublishGradesErrors.GradingNotFinalized);
+            ticket.GradesPublishedAt.Should().BeNull();
+        }
+
+        shift.GradingFinalizedAt = DateTime.UtcNow;
+        await context.SaveChangesAsync();
+        var result = await handler.Handle(new(shift.Id, actor.Id), default);
         result.IsSuccess.Should().Be(role == UserRole.ExaminationOfficer);
         (ticket.Status == ExamTicketStatus.Published).Should().Be(role == UserRole.ExaminationOfficer);
         if (role == UserRole.ExaminationOfficer) ticket.GradesPublishedAt.Should().NotBeNull();

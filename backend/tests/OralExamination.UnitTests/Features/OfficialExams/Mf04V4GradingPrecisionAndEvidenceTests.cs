@@ -1360,30 +1360,33 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             await appealDb.SaveChangesAsync();
         }
 
+        string rehashedCert;
         await using (var regradeDb = CreateInMemoryDb(dbName))
         {
             var regradeRes = await new RegradeAppealCommandHandler(regradeDb).Handle(
                 new RegradeAppealCommand(appealId, appealLecturerId, 6.336m, "Giảng viên độc lập chấm lại đạt 6.34 điểm."),
                 CancellationToken.None);
             regradeRes.IsSuccess.Should().BeTrue(regradeRes.Error);
+            regradeRes.Value.Status.Should().Be(AppealStatus.Approved);
+            regradeRes.Value.Decision.Should().Be(AppealStatus.Approved);
             regradeRes.Value.ProposedScore.Should().Be(6.34m, "RegradeAppeal phải làm tròn 2 chữ số thập phân (AwayFromZero)");
-        }
 
-        string rehashedCert;
-        await using (var reviewDb = CreateInMemoryDb(dbName))
-        {
-            var reviewRes = await new ReviewAppealDecisionCommandHandler(reviewDb).Handle(
-                new ReviewAppealDecisionCommand(appealId, officerId, AppealStatus.Approved, 6.34m, "Phê duyệt kết quả chấm phúc khảo câu 1."),
-                CancellationToken.None);
-            reviewRes.IsSuccess.Should().BeTrue(reviewRes.Error);
-
-            var savedOralFu = await reviewDb.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == oralFuId);
+            var savedOralFu = await regradeDb.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == oralFuId);
             savedOralFu.FinalScore.Should().Be(6.34m);
 
-            var savedAudit = await reviewDb.LecturerAudits.AsNoTracking().SingleAsync(a => a.TicketId == ticketId);
+            var savedAudit = await regradeDb.LecturerAudits.AsNoTracking().SingleAsync(a => a.TicketId == ticketId);
             savedAudit.AuditedScore.Should().Be(6.30m);
 
-            rehashedCert = (await reviewDb.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shiftId)).CertificateHash!;
+            rehashedCert = (await regradeDb.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shiftId)).CertificateHash!;
+        }
+
+        await using (var duplicateReviewDb = CreateInMemoryDb(dbName))
+        {
+            var reviewRes = await new ReviewAppealDecisionCommandHandler(duplicateReviewDb).Handle(
+                new ReviewAppealDecisionCommand(appealId, officerId, AppealStatus.Approved, 6.34m, "Phê duyệt kết quả chấm phúc khảo câu 1."),
+                CancellationToken.None);
+            reviewRes.IsSuccess.Should().BeFalse();
+            reviewRes.Error.Should().StartWith("CONFLICT:");
         }
 
         await using (var verifyDb = CreateInMemoryDb(dbName))

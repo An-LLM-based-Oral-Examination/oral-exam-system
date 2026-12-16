@@ -11,10 +11,7 @@ import {
   requireRecord,
   unwrapPayload,
 } from './mf04.response'
-import {
-  normalizeQuestionArchetype,
-  normalizeSlotGradingMode,
-} from '@/lib/mf04V4Archetypes'
+import { normalizeQuestionArchetype, normalizeSlotGradingMode } from '@/lib/mf04V4Archetypes'
 import type {
   BlueprintInputMode,
   OfficialBlueprintDto,
@@ -74,6 +71,22 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
       'questionTypeId',
       'Vị trí câu hỏi trong khung đề thiếu loại câu hỏi.',
     ),
+    questionTypeCode: readNullableString(record, 'questionTypeCode'),
+    itemGroups: Array.isArray(record.itemGroups)
+      ? record.itemGroups.map((group) => ({
+          code: String(group.code),
+          label: String(group.label),
+          count: Number(group.count),
+          weight: Number(group.weight),
+        }))
+      : null,
+    roleplayRules:
+      record.roleplayRules && typeof record.roleplayRules === 'object'
+        ? {
+            minCues: readNumber(record.roleplayRules as Record<string, unknown>, 'minCues') ?? 0,
+            maxCues: readNumber(record.roleplayRules as Record<string, unknown>, 'maxCues') ?? 10,
+          }
+        : null,
     questionTypeName: readString(record, 'questionTypeName') ?? '',
     archetypeCode,
     cloId: readNullableString(record, 'cloId'),
@@ -114,7 +127,9 @@ function normalizeBlueprintSection(value: unknown): OfficialBlueprintSectionDto 
     hasStrictSlotTimers,
     allowSlotCarryOver,
     slots: Array.isArray(rawSlots)
-      ? rawSlots.map(normalizeBlueprintSlot).sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
+      ? rawSlots
+          .map(normalizeBlueprintSlot)
+          .sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
       : [],
   }
 }

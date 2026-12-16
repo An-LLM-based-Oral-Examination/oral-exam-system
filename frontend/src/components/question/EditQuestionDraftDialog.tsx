@@ -1,3 +1,4 @@
+import {mergeWordLimits} from '@/lib/paperPresentation'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -688,8 +689,8 @@ function EditQuestionDraftForm({
       const effectiveAudioKey = showAudioField ? audioObjectKey?.trim() || null : null
       const shouldClearAudio = Boolean(question.audioObjectKey?.trim() && !effectiveAudioKey)
       const nextAuthoringConfig = showWritingConfig
-        ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
-        : null
+        ? mergeWordLimits(question.authoringConfigJson,buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+        : question.authoringConfigJson
       const hadAuthoringConfig = Boolean(question.authoringConfigJson?.trim())
       const hadSubItems = (question.items?.length ?? 0) > 0
       const v4Payload = {

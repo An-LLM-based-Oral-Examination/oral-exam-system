@@ -444,6 +444,12 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             attemptType,
             assignedTicketsCount,
             remainingSeats,
+            shift.CheckInPhotoPolicy,
+            shift.AllowMultipleDisplays,
+            shift.EnforceUniqueDevice,
+            shift.EnableKeyboardLockdown,
+            shift.PolicyVersion,
+            shift.EnableFocusMonitoring,
             GradingFinalizedAt: shift.GradingFinalizedAt);
     }
 }

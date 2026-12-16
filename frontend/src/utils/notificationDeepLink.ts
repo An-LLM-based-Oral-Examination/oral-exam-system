@@ -138,6 +138,9 @@ export function resolveNotificationRoute(
     if (type === 'QUESTION_REVIEW_DECIDED') {
       return '/lecturer/question-bank'
     }
+    if (type === 'APPEAL_REASSIGNED_OUT') {
+      return '/lecturer/appeals'
+    }
     if (type.startsWith('APPEAL_')) {
       return appealId
         ? `/lecturer/appeals/${encodeURIComponent(appealId)}`

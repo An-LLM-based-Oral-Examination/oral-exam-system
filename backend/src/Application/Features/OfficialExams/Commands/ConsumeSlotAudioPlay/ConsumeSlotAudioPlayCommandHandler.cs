@@ -1,6 +1,9 @@
 using System;
 using System.Data.Common;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -121,6 +124,8 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 .ThenInclude(q => q.Items)
             .Include(esq => esq.StructureSlot)
                 .ThenInclude(sl => sl!.Section)
+            .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
             .AsSplitQuery()
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.StructureSlotId == request.SlotId,
@@ -132,6 +137,13 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
         }
 
         var slot = examSetQuestion.StructureSlot;
+        if (slot.QuestionType?.Code == "LISTENING_SPEAKING" && slot.PrepSeconds is > 0
+            && ticket.SlotStates.FirstOrDefault(s => s.SlotId == slot.Id)?.StartedAt is DateTime start
+            && nowUtc < start.AddSeconds(slot.PrepSeconds.Value))
+        {
+            return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.Preparing);
+        }
+
         var hasQuestionAudio = !string.IsNullOrWhiteSpace(examSetQuestion.ExamQuestion?.AudioObjectKey);
         var hasItemTtsAudio = examSetQuestion.ExamQuestion?.Items?.Any(i => !string.IsNullOrWhiteSpace(i.PromptTtsAudioKey)) == true;
         if (!hasQuestionAudio && !hasItemTtsAudio)
@@ -243,6 +255,35 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
+        // The ticket row lock covers both this lookup and the receipt insert. Revalidate
+        // device, deadlines and ownership above even when the client is retrying.
+        AuditLog? receipt = null;
+        if (request.ClientAttemptId is Guid attemptId && attemptId != Guid.Empty)
+        {
+            var key = Encoding.UTF8.GetBytes($"slot-audio:{ticket.Id:N}:{request.SlotId:N}:{attemptId:N}");
+            var receiptId = new Guid(SHA256.HashData(key).AsSpan(0, 16));
+            const string action = "SLOT_AUDIO_PLAY_CONSUMED";
+            if (await context.AuditLogs.AsNoTracking().AnyAsync(
+                a => a.Id == receiptId && a.Action == action && a.EntityId == slotState.Id, cancellationToken))
+            {
+                // A delayed retry must not roll the client back to an earlier quota.
+                var current = await context.TicketSlotStates.AsNoTracking()
+                    .SingleAsync(s => s.Id == slotState.Id, cancellationToken);
+                return Success(current);
+            }
+
+            receipt = new AuditLog
+            {
+                Id = receiptId,
+                Action = action,
+                UserId = request.ActorUserId,
+                EntityName = nameof(TicketSlotState),
+                EntityId = slotState.Id,
+                CreatedAt = nowUtc,
+                NewValues = JsonSerializer.Serialize(new { request.TicketId, request.SlotId, request.ClientAttemptId })
+            };
+        }
+
         // Nhánh PostgreSQL relational: chạy SQL nguyên tử chống race condition
         if (context is DbContext dbContext
             && dbContext.Database.CurrentTransaction is IInfrastructure<DbTransaction> txInfra
@@ -274,19 +315,14 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 .AsNoTracking()
                 .SingleAsync(s => s.TicketId == ticket.Id && s.SlotId == request.SlotId, cancellationToken);
 
-            int? remaining = updated.MaxAudioPlays.HasValue
-                ? Math.Max(0, updated.MaxAudioPlays.Value - updated.AudioPlayCount)
-                : null;
+            if (receipt is not null)
+            {
+                context.AuditLogs.Add(receipt);
+                await context.SaveChangesAsync(cancellationToken);
+            }
 
-            return Result<ConsumeSlotAudioPlayResponse>.Success(new ConsumeSlotAudioPlayResponse(
-                TicketId: ticket.Id,
-                SlotId: request.SlotId,
-                AudioPlayCount: updated.AudioPlayCount,
-                MaxAudioPlays: updated.MaxAudioPlays,
-                RemainingAudioPlays: remaining,
-                LastAudioPlayedAt: updated.LastAudioPlayedAt));
+            return Success(updated);
         }
-
         // Nhánh InMemory fallback (trong cùng khóa ExecuteTicketDecisionAsync)
         if (slotState.MaxAudioPlays.HasValue && slotState.AudioPlayCount >= slotState.MaxAudioPlays.Value)
         {
@@ -295,21 +331,26 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
 
         slotState.AudioPlayCount += 1;
         slotState.LastAudioPlayedAt = nowUtc;
+        if (receipt is not null)
+        {
+            context.AuditLogs.Add(receipt);
+        }
         await context.SaveChangesAsync(cancellationToken);
-
-        int? fallbackRemaining = slotState.MaxAudioPlays.HasValue
-            ? Math.Max(0, slotState.MaxAudioPlays.Value - slotState.AudioPlayCount)
-            : null;
-
-        return Result<ConsumeSlotAudioPlayResponse>.Success(new ConsumeSlotAudioPlayResponse(
-            TicketId: ticket.Id,
-            SlotId: request.SlotId,
-            AudioPlayCount: slotState.AudioPlayCount,
-            MaxAudioPlays: slotState.MaxAudioPlays,
-            RemainingAudioPlays: fallbackRemaining,
-            LastAudioPlayedAt: slotState.LastAudioPlayedAt));
+        return Success(slotState);
     }
 
+    private static Result<ConsumeSlotAudioPlayResponse> Success(TicketSlotState state)
+    {
+        return Result<ConsumeSlotAudioPlayResponse>.Success(new ConsumeSlotAudioPlayResponse(
+            TicketId: state.TicketId,
+            SlotId: state.SlotId,
+            AudioPlayCount: state.AudioPlayCount,
+            MaxAudioPlays: state.MaxAudioPlays,
+            RemainingAudioPlays: state.MaxAudioPlays.HasValue
+                ? Math.Max(0, state.MaxAudioPlays.Value - state.AudioPlayCount)
+                : null,
+            LastAudioPlayedAt: state.LastAudioPlayedAt));
+    }
     private static void AddParameter(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();

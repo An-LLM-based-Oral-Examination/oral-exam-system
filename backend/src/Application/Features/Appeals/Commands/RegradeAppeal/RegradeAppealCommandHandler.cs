@@ -11,16 +11,34 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Appeals.Commands.RegradeAppeal;
 
-public sealed class RegradeAppealCommandHandler(IApplicationDbContext context)
+public sealed class RegradeAppealCommandHandler(
+    IApplicationDbContext context,
+    IPdfDigitalSigner? pdfSigner = null)
     : IRequestHandler<RegradeAppealCommand, Result<AppealResponseDto>>
 {
     private readonly IApplicationDbContext _context = context;
+    private readonly IPdfDigitalSigner? _pdfSigner = pdfSigner;
 
     public async Task<Result<AppealResponseDto>> Handle(
         RegradeAppealCommand request,
-        CancellationToken cancellationToken) =>
-        await _context.ExecuteAppealTransitionAsync(request.AppealId,
-            ct => HandleSerialized(request, ct), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var lockTarget = await _context.AppealRequests.AsNoTracking()
+            .Where(a => a.Id == request.AppealId)
+            .Select(a => new
+            {
+                a.TicketId,
+                ShiftId = (Guid?)a.Ticket.ShiftId
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return await _context.ExecuteAppealShiftDecisionAsync(
+            request.AppealId,
+            lockTarget?.ShiftId,
+            lockTarget?.TicketId,
+            ct => HandleSerialized(request, ct),
+            cancellationToken);
+    }
 
     private async Task<Result<AppealResponseDto>> HandleSerialized(
         RegradeAppealCommand request,
@@ -33,7 +51,18 @@ public sealed class RegradeAppealCommandHandler(IApplicationDbContext context)
             return Result<AppealResponseDto>.Failure("FORBIDDEN: Chỉ giảng viên đang hoạt động mới được gửi kết quả chấm lại.");
         }
 
+        if (request.NewScore < 0m || request.NewScore > 10m)
+        {
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Điểm chấm lại phải nằm trong khoảng từ 0 đến 10.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ReviewNotes))
+        {
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Vui lòng nhập nhận xét chuyên môn khi chấm lại phúc khảo.");
+        }
+
         var appeal = await _context.AppealRequests
+            .Include(a => a.Session)
             .Include(a => a.Ticket).ThenInclude(t => t.Shift).ThenInclude(s => s.Session)
             .Include(a => a.Student)
             .FirstOrDefaultAsync(a => a.Id == request.AppealId, cancellationToken);
@@ -52,53 +81,81 @@ public sealed class RegradeAppealCommandHandler(IApplicationDbContext context)
             return Result<AppealResponseDto>.Failure("Giảng viên hiện tại không phải người được phân công chấm lại đơn này.");
         }
 
-        // Quy định R2: Giảng viên chấm lại chỉ nhập ProposedScore và ReviewNotes.
-        // TUYỆT ĐỐI KHÔNG tự ý set Approved và KHÔNG tự ý ghi đè LecturerAudit.AuditedScore.
+        // Luồng 3 bước chốt điểm trực tiếp bởi Giảng viên độc lập:
+        // ASSIGNED_TO_LECTURER -> APPROVED, cập nhật điểm bài nộp + LecturerAudit + CertificateHash
+        // dưới kiểm soát chặt của OneWayLockInterceptor.
         var previousStatus = appeal.Status;
-        appeal.ProposedScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
-        appeal.ReviewNotes = request.ReviewNotes.Trim();
-        appeal.Status = AppealStatus.RegradedByLecturer;
-        appeal.UpdatedAt = DateTime.UtcNow;
+        var normalizedScore = Math.Round(request.NewScore, 2, MidpointRounding.AwayFromZero);
+        var normalizedNotes = request.ReviewNotes.Trim();
+        var nowUtc = DateTime.UtcNow;
 
-        AppealWorkflowEffects.AddTransitionAudit(_context, lecturer.Id, appeal, previousStatus, appeal.Status);
+        appeal.ProposedScore = normalizedScore;
+        appeal.ReviewNotes = normalizedNotes;
+        appeal.Decision = AppealStatus.Approved;
+        appeal.ReviewedBy = lecturer.Id;
+        appeal.Status = AppealStatus.Approved;
+        appeal.ResolvedAt = nowUtc;
+        appeal.UpdatedAt = nowUtc;
+
+        var applied = await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
+            _context,
+            appeal,
+            normalizedScore,
+            lecturer.Id,
+            normalizedNotes,
+            _pdfSigner,
+            cancellationToken);
+        if (!applied.IsSuccess)
+        {
+            return Result<AppealResponseDto>.Failure(applied.Error);
+        }
+
+        AppealWorkflowEffects.AddTransitionAudit(_context, lecturer.Id, appeal, previousStatus, appeal.Status, normalizedNotes);
+
+        await AppealWorkflowEffects.AddNotificationIfMissingAsync(_context, appeal.StudentId, appeal,
+            "APPEAL_DECIDED", "Đơn phúc khảo đã có kết quả",
+            $"Giảng viên độc lập đã hoàn tất chấm lại và cập nhật điểm phúc khảo ({normalizedScore:0.##}/10).",
+            cancellationToken);
+
         var officerIds = await _context.Users.AsNoTracking()
             .Where(u => u.IsActive && u.Role == UserRole.ExaminationOfficer)
             .Select(u => u.Id)
             .ToListAsync(cancellationToken);
-        foreach (var officerId in officerIds)
+        if (officerIds.Count > 0)
         {
-            await AppealWorkflowEffects.AddNotificationIfMissingAsync(_context, officerId, appeal,
-                "APPEAL_REGRADED", "Đơn phúc khảo đã chấm lại",
-                "Giảng viên độc lập đã gửi điểm chấm lại; đơn đang chờ quyết định cuối.", cancellationToken);
+            var existingOfficerNotifUserIds = await _context.Notifications.AsNoTracking()
+                .Where(n => officerIds.Contains(n.UserId)
+                    && n.Type == "APPEAL_REGRADED"
+                    && (n.RelatedEntityName == AppealWorkflowEffects.AppealRelatedEntityName || n.RelatedEntityName == nameof(Domain.Entities.AppealRequest))
+                    && n.RelatedEntityId == appeal.Id)
+                .Select(n => n.UserId)
+                .ToListAsync(cancellationToken);
+            var alreadyNotifiedOfficers = existingOfficerNotifUserIds.ToHashSet();
+
+            foreach (var officerId in officerIds)
+            {
+                if (alreadyNotifiedOfficers.Add(officerId))
+                {
+                    _context.Notifications.Add(AppealWorkflowEffects.CreateNotification(
+                        officerId,
+                        appeal,
+                        "APPEAL_REGRADED",
+                        "Đơn phúc khảo đã hoàn tất chấm lại",
+                        $"Giảng viên {lecturer.FullName} đã chấm lại và chốt điểm phúc khảo ({normalizedScore:0.##}/10)."));
+                }
+            }
         }
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Result<AppealResponseDto>.Success(new AppealResponseDto
-        {
-            Id = appeal.Id,
-            TicketId = appeal.TicketId,
-            StudentId = appeal.StudentId,
-            StudentCode = appeal.Student?.StudentCode ?? string.Empty,
-            StudentName = appeal.Student?.FullName ?? string.Empty,
-            SessionId = appeal.SessionId,
-            SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
-            SubmissionId = appeal.SubmissionId,
-            TargetQuestionId = appeal.TargetQuestionId,
-            TargetItemId = appeal.TargetItemId,
-            Reason = appeal.Reason,
-            Status = appeal.Status,
-            AssignedTo = lecturer.Id,
-            AssignedToName = lecturer.FullName,
-            ReviewedBy = appeal.ReviewedBy,
-            Decision = appeal.Decision,
-            OriginalScore = appeal.OriginalScore,
-            ProposedScore = appeal.ProposedScore,
-            ReviewNotes = appeal.ReviewNotes,
-            DecisionNotes = appeal.DecisionNotes,
-            CreatedAt = appeal.CreatedAt,
-            UpdatedAt = appeal.UpdatedAt,
-            ResolvedAt = appeal.ResolvedAt
-        });
+        var (coursesById, semestersById) = await AppealWorkflowEffects.LoadCourseAndSemesterLookupsAsync(
+            _context, [appeal.Ticket?.Shift?.Session ?? appeal.Session], cancellationToken);
+
+        return Result<AppealResponseDto>.Success(AppealWorkflowEffects.ToAppealResponseDto(
+            appeal,
+            assignedToName: lecturer.FullName,
+            reviewedByName: lecturer.FullName,
+            coursesById: coursesById,
+            semestersById: semestersById));
     }
 }

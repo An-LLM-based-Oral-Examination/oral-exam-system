@@ -649,19 +649,19 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         result.Value.TotalAppeals.Should().Be(51);
         result.Value.ExceedsStandardQuota.Should().BeTrue();
 
-        // 51 bài chia đều cho 2 GV -> 26 bài và 25 bài
+        // 51 bài từ 51 sinh viên khác nhau trong 1 môn/học kỳ chia cho 2 GV -> trần 12 SV/GV/môn/kỳ => 12 và 12 (tổng 24), còn 27 bài chờ
         var counts = result.Value.LecturerSummaries.Select(s => s.AssignedCount).ToList();
-        counts.Sum().Should().Be(48);
-        counts.Should().OnlyContain(count => count == 24);
-        result.Value.Items.Count(item => item.ProposedLecturerId is null).Should().Be(3);
+        counts.Sum().Should().Be(24);
+        counts.Should().OnlyContain(count => count == 12);
+        result.Value.Items.Count(item => item.ProposedLecturerId is null).Should().Be(27);
     }
 
     // =========================================================================
     // SECTION 5: CA BIÊN R2 - REGRADE GIẢNG VIÊN KHÔNG ĐỔI AUDITEDSCORE
     // =========================================================================
 
-    [Fact(DisplayName = "ADV-M2-09: RegradeAppealCommand của Giảng viên tuyệt đối không tự đổi audit.AuditedScore và FinalScore")]
-    public async Task RegradeAppeal_Must_Not_Modify_AuditedScore_Or_FinalScore_Directly()
+    [Fact(DisplayName = "ADV-M2-09: RegradeAppealCommand chốt điểm 3 bước cập nhật AuditedScore/FinalScore và chặn điểm/ghi chú không hợp lệ")]
+    public async Task RegradeAppeal_Finalizes_AuditedScore_And_FinalScore_And_Rejects_Invalid_Inputs()
     {
         await using var context = CreateDbContext();
         var (student, _, _, _, independentLecturer, session, shift, ticket, submission, audit) = await SeedFullBaseDataAsync(context);
@@ -682,20 +682,31 @@ public class AdversarialM2OfficialExamAndAppealChallengerTests
         await context.SaveChangesAsync();
 
         var handler = new RegradeAppealCommandHandler(context);
+        var outOfRange = await handler.Handle(
+            new RegradeAppealCommand(appeal.Id, independentLecturer.Id, 11.0m, "Điểm vượt khung."),
+            CancellationToken.None);
+        outOfRange.IsSuccess.Should().BeFalse();
+
+        var emptyNotes = await handler.Handle(
+            new RegradeAppealCommand(appeal.Id, independentLecturer.Id, 9.0m, "   "),
+            CancellationToken.None);
+        emptyNotes.IsSuccess.Should().BeFalse();
+
         var result = await handler.Handle(
             new RegradeAppealCommand(appeal.Id, independentLecturer.Id, 9.0m, "Giải trình: Bài nói mạch lạc, xuất sắc."),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.Error);
         result.Value.ProposedScore.Should().Be(9.0m);
-        result.Value.Status.Should().Be(AppealStatus.RegradedByLecturer);
+        result.Value.Status.Should().Be(AppealStatus.Approved);
+        result.Value.Decision.Should().Be(AppealStatus.Approved);
 
-        // Xác nhận trong CSDL: Điểm chính thức vẫn bảo toàn nguyên vẹn 6.0m!
+        // Xác nhận trong CSDL: Điểm chính thức được cập nhật nguyên tử lên 9.0m
         var auditInDb = await context.LecturerAudits.FindAsync(audit.Id);
-        auditInDb!.AuditedScore.Should().Be(6.0m);
+        auditInDb!.AuditedScore.Should().Be(9.0m);
 
         var submissionInDb = await context.ExamQuestionSubmissions.FindAsync(submission.Id);
-        submissionInDb!.FinalScore.Should().Be(6.0m);
+        submissionInDb!.FinalScore.Should().Be(9.0m);
     }
 
     [Fact(DisplayName = "ADV-M2-10: Giảng viên không được phân công gọi RegradeAppeal -> Bị từ chối")]

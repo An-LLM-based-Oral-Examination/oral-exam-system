@@ -79,6 +79,7 @@ function getNotificationTypeBadgeClass(type: string): string {
     case 'EXAM_SET_NEEDS_REVISION':
     case 'EXAM_SET_RETURNED_FOR_REVISION':
     case 'EXAM_AUTHORING_ASSIGNMENT_REMOVED':
+    case 'APPEAL_REASSIGNED_OUT':
     case 'APPEAL_SUBMITTED':
       return adminUi.badgeWarning
     case 'EXAM_SET_APPROVED':

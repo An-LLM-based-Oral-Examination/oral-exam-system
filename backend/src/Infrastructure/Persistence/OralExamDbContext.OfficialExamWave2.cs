@@ -139,7 +139,7 @@ public partial class OralExamDbContext
 
             entity.HasIndex(e => new { e.ShiftId, e.DeviceId })
                 .IsUnique()
-                .HasFilter("device_id IS NOT NULL")
+                .HasFilter("device_id IS NOT NULL AND status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')")
                 .HasDatabaseName("uq_tickets_shift_device");
             entity.HasIndex(e => e.DeviceId)
                 .HasFilter("device_id IS NOT NULL")

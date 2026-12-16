@@ -5,6 +5,7 @@ export type StudentNotificationType =
   | 'APPEAL_SUBMITTED'
   | 'APPEAL_FORWARDED'
   | 'APPEAL_ASSIGNED'
+  | 'APPEAL_REASSIGNED_OUT'
   | 'APPEAL_REGRADED'
   | 'APPEAL_DECIDED'
   | string

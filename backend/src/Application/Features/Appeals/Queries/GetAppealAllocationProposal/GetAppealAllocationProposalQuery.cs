@@ -8,5 +8,7 @@ namespace OralExamination.Application.Features.Appeals.Queries.GetAppealAllocati
 public sealed record GetAppealAllocationProposalQuery(
     Guid? SessionId = null,
     Guid? ActorUserId = null,
-    string? ActorRole = null)
+    string? ActorRole = null,
+    Guid? CourseId = null,
+    Guid? SemesterId = null)
     : IRequest<Result<AppealAllocationProposalDto>>;

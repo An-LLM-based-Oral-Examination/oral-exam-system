@@ -1026,9 +1026,10 @@ public sealed class M3OfficialExamReadinessRegressionTests
             res.Value.Severity.Should().Be(AntiCheatSeverity.High);
         }
 
-        // Kiosk AntiCheatEventType.All remains strict (13 events including v2.2 CAMERA_UNAVAILABLE_AT_CHECKIN)
-        AntiCheatEventType.All.Should().HaveCount(13);
+        // Kiosk inventory includes advisory remote-tool evidence without expanding proctor-only events.
+        AntiCheatEventType.All.Should().HaveCount(14).And.OnlyHaveUniqueItems();
         AntiCheatEventType.All.Should().Contain(AntiCheatEventType.CameraUnavailableAtCheckIn);
+        AntiCheatEventType.All.Should().Contain(AntiCheatEventType.RemoteToolBackground);
         AntiCheatEventType.All.Should().NotContain(AntiCheatEventType.ProctorReportedViolation);
     }
 

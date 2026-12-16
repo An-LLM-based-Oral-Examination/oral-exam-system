@@ -358,16 +358,10 @@ public class ReviewAppealDecisionCommandHandlerTests
             new RegradeAppealCommand(appeal.Id, lecturer.Id, 8.25m, "Đã nghe lại audio và đối chiếu transcript."),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Status.Should().Be(AppealStatus.RegradedByLecturer);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.Status.Should().Be(AppealStatus.Approved);
+        result.Value.Decision.Should().Be(AppealStatus.Approved);
         result.Value.ProposedScore.Should().Be(8.25m);
-
-        // Khảo thí phê duyệt quyết định mới cập nhật FinalScore
-        var reviewHandler = new ReviewAppealDecisionCommandHandler(context);
-        var reviewResult = await reviewHandler.Handle(
-            new ReviewAppealDecisionCommand(appeal.Id, officer.Id, AppealStatus.Approved, 8.25m, "Khảo thí duyệt"),
-            CancellationToken.None);
-        reviewResult.IsSuccess.Should().BeTrue();
         submission.FinalScore.Should().Be(8.25m);
     }
 
@@ -420,18 +414,12 @@ public class ReviewAppealDecisionCommandHandlerTests
             new RegradeAppealCommand(appealId, lecturerId, 8.75m, "Chấm lại phúc khảo toàn vé thi Nhóm 2 sau khi nghe lại file ghi âm R2."),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Status.Should().Be(AppealStatus.RegradedByLecturer);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value!.Status.Should().Be(AppealStatus.Approved);
+        result.Value.Decision.Should().Be(AppealStatus.Approved);
         result.Value.ProposedScore.Should().Be(8.75m);
 
-        // Khảo thí phê duyệt
-        var reviewHandler = new ReviewAppealDecisionCommandHandler(activeContext);
-        var reviewResult = await reviewHandler.Handle(
-            new ReviewAppealDecisionCommand(appealId, officerId, AppealStatus.Approved, 8.75m, "Khảo thí phê duyệt kết quả"),
-            CancellationToken.None);
-        reviewResult.IsSuccess.Should().BeTrue();
-
-        var createdAudit = await activeContext.LecturerAudits.SingleOrDefaultAsync(a => a.TicketId == reviewResult.Value.TicketId);
+        var createdAudit = await activeContext.LecturerAudits.SingleOrDefaultAsync(a => a.TicketId == result.Value.TicketId);
         createdAudit.Should().NotBeNull();
         createdAudit!.AuditedScore.Should().Be(8.75m);
         createdAudit.IsLocked.Should().BeTrue();
@@ -439,6 +427,13 @@ public class ReviewAppealDecisionCommandHandlerTests
         // Whole-ticket appeal updates ticket-level LecturerAudit.AuditedScore without overwriting child submissions
         var updatedSubmission = await activeContext.ExamQuestionSubmissions.FindAsync(submissionId);
         updatedSubmission!.FinalScore.Should().Be(5.0m);
+
+        // Legacy /review sau khi đã chốt 3 bước phải trả CONFLICT
+        var duplicateReview = await new ReviewAppealDecisionCommandHandler(activeContext).Handle(
+            new ReviewAppealDecisionCommand(appealId, officerId, AppealStatus.Approved, 8.75m, "Chốt trùng"),
+            CancellationToken.None);
+        duplicateReview.IsSuccess.Should().BeFalse();
+        duplicateReview.Error.Should().StartWith("CONFLICT:");
     }
 
     [Fact(DisplayName = "R3: Chấm lại đơn phúc khảo 1 câu đơn lẻ và Khảo thí duyệt sẽ tính lại trung bình cộng cho LecturerAudit.AuditedScore")]
@@ -487,20 +482,14 @@ public class ReviewAppealDecisionCommandHandlerTests
         await context.SaveChangesAsync();
 
         var handler = new RegradeAppealCommandHandler(context);
-        // Phúc khảo câu 1 từ 5.0 lên 7.0 -> Giảng viên đề xuất 7.0
+        // Phúc khảo câu 1 từ 5.0 lên 7.0 -> Giảng viên chấm lại & chốt trực tiếp -> trung bình vé thi là (7.0 + 8.0) / 2 = 7.50
         var result = await handler.Handle(
-            new RegradeAppealCommand(appeal.Id, lecturer.Id, 7.0m, "Đã nghe lại câu 1 và đề xuất nâng điểm câu 1 lên 7.0."),
+            new RegradeAppealCommand(appeal.Id, lecturer.Id, 7.0m, "Đã nghe lại câu 1 và chốt nâng điểm câu 1 lên 7.0."),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.Status.Should().Be(AppealStatus.Approved);
         result.Value.ProposedScore.Should().Be(7.0m);
-
-        // Khảo thí phê duyệt -> trung bình vé thi phải là (7.0 + 8.0) / 2 = 7.50
-        var reviewHandler = new ReviewAppealDecisionCommandHandler(context);
-        var reviewResult = await reviewHandler.Handle(
-            new ReviewAppealDecisionCommand(appeal.Id, officer.Id, AppealStatus.Approved, 7.0m, "Phê duyệt nâng điểm"),
-            CancellationToken.None);
-        reviewResult.IsSuccess.Should().BeTrue();
 
         sub1.FinalScore.Should().Be(7.0m);
         sub2.FinalScore.Should().Be(8.0m);

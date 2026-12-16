@@ -1,8 +1,40 @@
 import type { ComponentProps } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
-import { OfficialExamScorecardView } from './ExamHistoryPage'
+import { OfficialExamScorecardView, StudentOfficialExamsPage } from './ExamHistoryPage'
+
+const studentMocks = vi.hoisted(() => ({
+  dashboardGet: vi.fn(),
+  appealsList: vi.fn(),
+  getStudentGrade: vi.fn(),
+  acknowledgeGrade: vi.fn(),
+}))
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: { id: 'stu-1', fullName: 'QA', email: 'qa@fpt.edu.vn', role: 'Student' },
+  }),
+}))
+
+vi.mock('@/services/api.client', () => ({
+  default: { get: studentMocks.dashboardGet },
+}))
+
+vi.mock('@/services/appeals.service', () => ({
+  appealsService: {
+    list: studentMocks.appealsList,
+    create: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/officialExam.service', () => ({
+  officialExamService: {
+    getStudentGrade: studentMocks.getStudentGrade,
+    acknowledgeGrade: studentMocks.acknowledgeGrade,
+  },
+}))
 
 type Props = ComponentProps<typeof OfficialExamScorecardView>
 const initial: Props = {
@@ -20,6 +52,12 @@ const initial: Props = {
   onChangeAppealReason: vi.fn(), onAcknowledge: vi.fn(), onCreateAppeal: vi.fn(), busy: false,
 }
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
+beforeEach(() => {
+  studentMocks.dashboardGet.mockResolvedValue({ data: { officialExamTickets: [] } })
+  studentMocks.appealsList.mockResolvedValue([])
+  studentMocks.getStudentGrade.mockResolvedValue(initial.grade)
+  studentMocks.acknowledgeGrade.mockResolvedValue({})
+})
 describe('official result appeal controls', () => {
   it('only offers a whole-paper appeal when the server restricts an absent or blank ticket', () => {
     render(<OfficialExamScorecardView {...initial} onChangeAppealScope={vi.fn()}
@@ -292,5 +330,171 @@ describe('official result appeal controls', () => {
 
     expect(screen.getByText(/Đơn phúc khảo lần 1/)).toBeInTheDocument()
     expect(screen.getByText(/Đơn phúc khảo lần 2/)).toBeInTheDocument()
+  })
+
+  it('R2.1: falls back to reviewNotes on scorecard and appeals modal when decisionNotes is null', async () => {
+    const appealWithReviewNotesOnly = {
+      id: 'appeal-r21-1',
+      ticketId: 'ticket',
+      studentId: 'stu-1',
+      studentCode: 'SE123456',
+      studentName: 'QA',
+      sessionId: 'session-1',
+      sessionTitle: 'Kỳ thi CSD201',
+      submissionId: null,
+      reason: 'Xin xem lại điểm phần thiết kế.',
+      status: 'APPROVED',
+      assignedTo: 'lec-2',
+      assignedToName: 'GV Độc Lập',
+      reviewedBy: 'lec-2',
+      reviewedByName: 'GV Độc Lập',
+      decision: 'APPROVED',
+      originalScore: 6.5,
+      proposedScore: 8.0,
+      reviewNotes: 'Biên bản chấm lại của giảng viên khi decisionNotes null.',
+      decisionNotes: null,
+      createdAt: '2026-11-15T00:00:00Z',
+      updatedAt: '2026-11-16T00:00:00Z',
+      resolvedAt: '2026-11-16T00:00:00Z',
+    }
+
+    const { unmount } = render(
+      <OfficialExamScorecardView {...initial} appeal={appealWithReviewNotesOnly} />,
+    )
+    expect(
+      screen.getByText(/Biên bản chấm lại của giảng viên khi decisionNotes null\./),
+    ).toBeInTheDocument()
+    unmount()
+
+    studentMocks.dashboardGet.mockResolvedValue({
+      data: {
+        officialExamTickets: [
+          {
+            ticketId: 'ticket',
+            shiftId: 'shift',
+            courseCode: 'CSD201',
+            courseName: 'Algorithms',
+            sessionTitle: 'Kỳ thi CSD201',
+            shiftName: 'Ca 1',
+            roomLab: 'Lab 1',
+            examDate: '2026-11-14',
+            startTime: '2026-11-14T01:00:00Z',
+            endTime: '2026-11-14T02:00:00Z',
+            seatNumber: 1,
+            status: 'PUBLISHED',
+            finalScore: 8,
+            isLocked: true,
+            gradesPublishedAt: '2026-11-14T00:00:00Z',
+            studentAcknowledgementStatus: 'PENDING',
+          },
+        ],
+      },
+    })
+    studentMocks.appealsList.mockResolvedValue([appealWithReviewNotesOnly])
+
+    render(
+      <MemoryRouter>
+        <StudentOfficialExamsPage />
+      </MemoryRouter>,
+    )
+
+    const openAppealsBtn = await screen.findByRole('button', { name: /Đơn phúc khảo/ })
+    fireEvent.click(openAppealsBtn)
+    const appealsDialog = await screen.findByRole('dialog', { name: 'Đơn phúc khảo của tôi' })
+    expect(
+      await within(appealsDialog).findByText(/Biên bản chấm lại của giảng viên khi decisionNotes null\./),
+    ).toBeInTheDocument()
+  })
+
+  it('R2.2: keeps Xác nhận điểm and Phúc khảo form available when only CANCELLED appeals exist, and renders Đã hủy', async () => {
+    const cancelledAppeal = {
+      id: 'appeal-cancelled-1',
+      ticketId: 'ticket',
+      studentId: 'stu-1',
+      studentCode: 'SE123456',
+      studentName: 'QA',
+      sessionId: 'session-1',
+      sessionTitle: 'Kỳ thi CSD201',
+      submissionId: null,
+      reason: 'Đơn cũ đã hủy.',
+      status: 'CANCELLED',
+      assignedTo: null,
+      assignedToName: '',
+      reviewedBy: null,
+      reviewedByName: null,
+      decision: null,
+      originalScore: 8,
+      proposedScore: null,
+      reviewNotes: null,
+      decisionNotes: null,
+      createdAt: '2026-11-15T00:00:00Z',
+      updatedAt: '2026-11-15T01:00:00Z',
+      resolvedAt: null,
+    }
+
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-15T12:00:00Z'))
+
+    const { unmount } = render(
+      <OfficialExamScorecardView
+        {...initial}
+        focusAppeal={false}
+        appeals={[cancelledAppeal]}
+      />,
+    )
+
+    expect(screen.getByText('Đã hủy')).toBeInTheDocument()
+    const ackBtn = screen.getByRole('button', { name: 'Xác nhận điểm' }) as HTMLButtonElement
+    expect(ackBtn).toBeEnabled()
+    fireEvent.click(ackBtn)
+    expect(initial.onAcknowledge).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Phúc khảo' }))
+    const submitAppealBtn = screen.getByRole('button', { name: 'Gửi đơn phúc khảo' }) as HTMLButtonElement
+    expect(submitAppealBtn).toBeEnabled()
+    fireEvent.click(submitAppealBtn)
+    expect(initial.onCreateAppeal).toHaveBeenCalledTimes(1)
+    unmount()
+    vi.useRealTimers()
+
+    studentMocks.dashboardGet.mockResolvedValue({
+      data: {
+        officialExamTickets: [
+          {
+            ticketId: 'ticket',
+            shiftId: 'shift',
+            courseCode: 'CSD201',
+            courseName: 'Algorithms',
+            sessionTitle: 'Kỳ thi CSD201',
+            shiftName: 'Ca 1',
+            roomLab: 'Lab 1',
+            examDate: '2026-11-14',
+            startTime: '2026-11-14T01:00:00Z',
+            endTime: '2026-11-14T02:00:00Z',
+            seatNumber: 1,
+            status: 'PUBLISHED',
+            finalScore: 8,
+            isLocked: true,
+            gradesPublishedAt: '2026-11-14T00:00:00Z',
+            studentAcknowledgementStatus: 'PENDING',
+          },
+        ],
+      },
+    })
+    studentMocks.appealsList.mockResolvedValue([cancelledAppeal])
+    studentMocks.getStudentGrade.mockResolvedValue(initial.grade)
+
+    render(
+      <MemoryRouter>
+        <StudentOfficialExamsPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(screen.getByText('Đã hủy đơn phúc khảo')).toBeInTheDocument())
+    fireEvent.click(await screen.findByRole('button', { name: /Xem chi tiết/ }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Chi tiết thi chính thức' })
+    expect(within(detailDialog).getByText('Đã hủy')).toBeInTheDocument()
+    expect(within(detailDialog).getByRole('button', { name: 'Xác nhận điểm' })).toBeEnabled()
+    expect(within(detailDialog).getByRole('button', { name: 'Phúc khảo' })).toBeEnabled()
   })
 })

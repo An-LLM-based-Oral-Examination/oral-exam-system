@@ -12,7 +12,10 @@ public sealed class BatchAssignAppealsCommandValidator : AbstractValidator<Batch
 
         RuleFor(command => command.Assignments)
             .NotEmpty()
-            .WithMessage("Danh sách phân công không được để trống.");
+            .WithMessage("Danh sách phân công không được để trống.")
+            .Must(assignments => assignments is null
+                || assignments.Select(i => i.AppealId).Distinct().Count() == assignments.Count)
+            .WithMessage("UNPROCESSABLE: Danh sách phân công chứa mã đơn phúc khảo bị trùng lặp.");
 
         RuleForEach(command => command.Assignments).ChildRules(item =>
         {

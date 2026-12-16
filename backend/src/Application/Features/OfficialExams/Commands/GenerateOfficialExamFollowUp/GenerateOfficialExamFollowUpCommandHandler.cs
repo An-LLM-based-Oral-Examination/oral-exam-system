@@ -97,6 +97,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .AsNoTracking()
                 .Include(esq => esq.StructureSlot)
                     .ThenInclude(sl => sl!.Section)
+                .Include(esq => esq.StructureSlot)
+                    .ThenInclude(sl => sl!.QuestionType)
                 .FirstOrDefaultAsync(
                     esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestionId == submission.ExamQuestionId,
                     cancellationToken);
@@ -115,7 +117,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: OfficialExamFollowUpOutcome.NotRequired));
         }
 
         var nextFollowUpIndex = submission.FollowUpIndex + 1;
@@ -157,7 +161,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: OfficialExamFollowUpOutcome.TimeExpired));
         }
 
         // Idempotent replay: return previously generated prompt stored in GeneratedFollowUpPrompt
@@ -170,7 +176,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: submission.GeneratedFollowUpPrompt.Trim(),
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: OfficialExamFollowUpOutcome.Generated));
         }
 
         var isVoiceOnly = string.Equals(slotConfig.InputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase);
@@ -315,7 +323,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: preClaim.ExistingPrompt,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: OfficialExamFollowUpOutcome.Generated));
         }
 
         var attemptClaim = await ClaimFollowUpAttemptAsync(
@@ -334,7 +344,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: attemptClaim.Outcome));
         }
 
         if (!attemptClaim.IsOwner)
@@ -347,7 +359,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
                 QuestionItemId: submission.QuestionItemId,
-                IsProcessing: true));
+                IsProcessing: true,
+
+                Outcome: OfficialExamFollowUpOutcome.Processing));
         }
 
         using var followUpTimeout = CancellationTokenSource.CreateLinkedTokenSource(requestCancellationToken);
@@ -444,7 +458,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                             ParentSubmissionId: submission.Id,
                             QuestionId: submission.ExamQuestionId,
                             FollowUpPrompt: null,
-                            QuestionItemId: submission.QuestionItemId));
+                            QuestionItemId: submission.QuestionItemId,
+
+                            Outcome: OfficialExamFollowUpOutcome.TimeExpired));
                     }
 
                     return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -454,7 +470,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         ParentSubmissionId: submission.Id,
                         QuestionId: submission.ExamQuestionId,
                         FollowUpPrompt: subSnap.GeneratedFollowUpPrompt.Trim(),
-                        QuestionItemId: submission.QuestionItemId));
+                        QuestionItemId: submission.QuestionItemId,
+
+                        Outcome: OfficialExamFollowUpOutcome.Generated));
                 }
 
                 if (!string.IsNullOrWhiteSpace(subSnap?.TranscriptWhisper))
@@ -527,7 +545,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         QuestionId: submission.ExamQuestionId,
                         FollowUpPrompt: null,
                         QuestionItemId: submission.QuestionItemId,
-                        IsProcessing: true));
+                        IsProcessing: true,
+
+                        Outcome: OfficialExamFollowUpOutcome.Processing));
                 }
             }
         }
@@ -540,6 +560,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(q => q.Id == submission.ExamQuestionId, cancellationToken);
 
+        var transcriptionUnavailable = !hasExistingEval && string.IsNullOrWhiteSpace(transcript);
         var sttRanFromR2 = false;
         var audioShaVerified = false;
         string? sttTimestampsJson = null;
@@ -586,6 +607,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         transcript = (stt.Text ?? string.Empty).Trim();
                         sttTimestampsJson = stt.TimestampsJson;
                         sttRanFromR2 = true;
+                        transcriptionUnavailable = false;
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -621,7 +643,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 submission.Id,
                 slotConfig.SectionId,
                 slotConfig.StructureSlotId,
-                OfficialExamRules.FollowUpStatusSkippedNoFollowUp,
+                transcriptionUnavailable
+                    ? OfficialExamRules.FollowUpStatusSkippedSystemError
+                    : OfficialExamRules.FollowUpStatusSkippedNoFollowUp,
                 CancellationToken.None);
 
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -631,7 +655,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: transcriptionUnavailable ? OfficialExamFollowUpOutcome.SystemError : OfficialExamFollowUpOutcome.NotRequired));
         }
 
         var priorSubmissions = await context.ExamQuestionSubmissions
@@ -653,6 +679,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var effectiveQuestionContent = question?.Content ?? string.Empty;
+        if (examSetQuestion?.StructureSlot?.QuestionType?.ArchetypeCode == QuestionArchetype.AiRoleplay)
+        {
+            effectiveQuestionContent += KioskQuestionPresentation.RoleplayContext(question?.AuthoringConfigJson);
+            effectiveQuestionContent += "\nContinue in character as the other participant in this scenario. " +
+                "Ask one short, natural question responding to the student's last turn. Stay in the language of the scenario. " +
+                "Do not give feedback, reveal the sample answer or repeat previous questions.";
+        }
         var effectiveSampleAnswer = question?.SampleAnswer ?? string.Empty;
         if (questionItem is not null)
         {
@@ -691,6 +724,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             .FirstOrDefault(s => !s.IsFollowUp)?.TranscriptWhisper ?? transcript;
 
         string? aiFollowUpPrompt = null;
+        var noFollowUpRequired = hasExistingEval && (existingEvalSuspicious || string.IsNullOrWhiteSpace(existingEvalPrompt));
         if (hasExistingEval)
         {
             // Worker đã chấm xong trước: tái sử dụng FollowUpPrompt từ AiEvaluation, không gọi LLM trùng.
@@ -751,6 +785,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 };
 
                 var gradingResult = await aiGradingService.GradeAnswerAsync(aiRequest, cancellationToken);
+                noFollowUpRequired = gradingResult.IsSuspicious || string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt);
                 if (!gradingResult.IsSuspicious && !string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt))
                 {
                     var targetCriterion = orderedCriteria[(nextFollowUpIndex - 1) % orderedCriteria.Count];
@@ -805,7 +840,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 submission.Id,
                 slotConfig.SectionId,
                 slotConfig.StructureSlotId,
-                OfficialExamRules.FollowUpStatusSkippedSystemError,
+                noFollowUpRequired
+                    ? OfficialExamRules.FollowUpStatusSkippedNoFollowUp
+                    : OfficialExamRules.FollowUpStatusSkippedSystemError,
                 CancellationToken.None);
 
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -815,7 +852,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: noFollowUpRequired ? OfficialExamFollowUpOutcome.NotRequired : OfficialExamFollowUpOutcome.SystemError));
         }
 
         return await context.ExecuteTicketDecisionAsync(
@@ -928,7 +967,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         ParentSubmissionId: tracked.Id,
                         QuestionId: tracked.ExamQuestionId,
                         FollowUpPrompt: null,
-                        QuestionItemId: tracked.QuestionItemId));
+                        QuestionItemId: tracked.QuestionItemId,
+
+                        Outcome: OfficialExamFollowUpOutcome.TimeExpired));
                 }
 
                 return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -938,7 +979,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     ParentSubmissionId: tracked.Id,
                     QuestionId: tracked.ExamQuestionId,
                     FollowUpPrompt: tracked.GeneratedFollowUpPrompt!.Trim(),
-                    QuestionItemId: tracked.QuestionItemId));
+                    QuestionItemId: tracked.QuestionItemId,
+
+                    Outcome: OfficialExamFollowUpOutcome.Generated));
             },
             cancellationToken);
         }
@@ -970,7 +1013,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ParentSubmissionId: submission.Id,
                 QuestionId: submission.ExamQuestionId,
                 FollowUpPrompt: null,
-                QuestionItemId: submission.QuestionItemId));
+                QuestionItemId: submission.QuestionItemId,
+
+                Outcome: OfficialExamFollowUpOutcome.SystemError));
         }
         catch (OperationCanceledException)
         {
@@ -983,7 +1028,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
     }
 
-    private static async Task<(bool IsOwner, bool TerminalSkipped)> ClaimFollowUpAttemptAsync(
+    private static async Task<(bool IsOwner, bool TerminalSkipped, string Outcome)> ClaimFollowUpAttemptAsync(
         IApplicationDbContext context,
         Guid ticketId,
         Guid submissionId,
@@ -999,14 +1044,17 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     .FirstOrDefaultAsync(s => s.Id == submissionId && s.TicketId == ticketId, ct);
                 if (tracked is null)
                 {
-                    return (false, true);
+                    return (false, true, OfficialExamFollowUpOutcome.SystemError);
                 }
 
                 if (string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusGenerated, StringComparison.Ordinal)
                     || string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusSkippedSystemError, StringComparison.Ordinal)
                     || string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusSkippedNoFollowUp, StringComparison.Ordinal))
                 {
-                    return (false, true);
+                    return (false, true, string.Equals(tracked.FollowUpGenerationStatus,
+                        OfficialExamRules.FollowUpStatusSkippedNoFollowUp, StringComparison.Ordinal)
+                        ? OfficialExamFollowUpOutcome.NotRequired
+                        : OfficialExamFollowUpOutcome.SystemError);
                 }
 
                 var nowUtc = DateTime.UtcNow;
@@ -1026,10 +1074,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                             OfficialExamRules.FollowUpStatusSkippedSystemError,
                             nowUtc,
                             ct);
-                        return (false, true);
+                        return (false, true, OfficialExamFollowUpOutcome.SystemError);
                     }
 
-                    return (false, false);
+                    return (false, false, OfficialExamFollowUpOutcome.Processing);
                 }
 
                 tracked.FollowUpGenerationStatus = OfficialExamRules.FollowUpStatusProcessing;
@@ -1038,7 +1086,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 tracked.FollowUpGenerationCompletedAt = null;
                 tracked.FollowUpCompensatedSeconds = 0;
                 await context.SaveChangesAsync(ct);
-                return (true, false);
+                return (true, false, OfficialExamFollowUpOutcome.Processing);
             },
             cancellationToken);
     }

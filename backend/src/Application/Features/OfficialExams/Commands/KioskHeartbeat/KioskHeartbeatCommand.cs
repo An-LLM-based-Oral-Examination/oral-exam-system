@@ -38,4 +38,5 @@ public sealed record KioskHeartbeatResponse(
     DateTime? ActiveSlotDeadlineUtc = null,
     int ActiveSlotRemainingSeconds = 0,
     IReadOnlyList<KioskSlotStateDto>? SlotStates = null,
-    bool AllowMultipleDisplays = false);
+    bool AllowMultipleDisplays = false,
+    bool EnableFocusMonitoring = true);

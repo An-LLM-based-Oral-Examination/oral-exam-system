@@ -175,12 +175,16 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             TicketCheckInPhotoMigrationId,
             PracticeLiveVoiceMigrationId,
             CheckInVerificationMigrationId,
-            PracticeLiveSummaryTextMigrationId);
+            "20261211093653_AddShiftKioskPolicyColumns",
+            PracticeLiveSummaryTextMigrationId,
+            "20261213124131_AddShiftFocusMonitoring",
+            "20261213193738_PreserveLockedTicketDeviceBindings",
+            "20261216020608_AddSlotPresentationRules");
 
         var migrator = db.GetService<IMigrator>();
-        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: PracticeLiveSummaryTextMigrationId);
+        var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
-        var downSql = migrator.GenerateScript(fromMigration: PracticeLiveSummaryTextMigrationId, toMigration: Migration.InitialDatabase);
+        var downSql = migrator.GenerateScript(fromMigration: migrations[^1], toMigration: Migration.InitialDatabase);
 
         upSql.Should().Contain("CREATE TABLE course_question_types");
         upSql.Should().Contain("CREATE TABLE official_exam_session_sets");
@@ -194,6 +198,15 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         upSql.Should().Contain("ck_courses_max_live_practice_per_day");
         upSql.Should().Contain("live_transcript_json");
         upSql.Should().Contain("live_summary_text");
+        upSql.Should().Contain("ADD allow_multiple_displays");
+        upSql.Should().Contain("ADD enforce_unique_device");
+        upSql.Should().Contain("ADD enable_keyboard_lockdown");
+        upSql.Should().Contain("ADD enable_focus_monitoring");
+        upSql.Should().Contain("ADD item_groups_json jsonb");
+        upSql.Should().Contain("ADD roleplay_rules_json jsonb");
+        downSql.Should().Contain("DROP COLUMN item_groups_json");
+        downSql.Should().Contain("DROP COLUMN roleplay_rules_json");
+        upSql.Should().Contain("status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')");
         upSql.Should().Contain("Practice:LiveEnabled");
         v4DeltaSql.Should().Contain("NULLS NOT DISTINCT");
         v4DeltaSql.Should().Contain("fillfactor=80");
@@ -206,6 +219,10 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         downSql.Should().Contain("DROP TABLE kiosk_emergency_exit_challenges");
         downSql.Should().Contain("DROP INDEX ix_practice_sessions_student_course_mode_started");
         downSql.Should().Contain("DROP COLUMN live_summary_text");
+        downSql.Should().Contain("DROP COLUMN allow_multiple_displays");
+        downSql.Should().Contain("DROP COLUMN enforce_unique_device");
+        downSql.Should().Contain("DROP COLUMN enable_keyboard_lockdown");
+        downSql.Should().Contain("DROP COLUMN enable_focus_monitoring");
         downSql.Should().Contain("DROP COLUMN live_quota_refunded");
         downSql.Should().Contain("DROP COLUMN max_live_practice_per_day");
 

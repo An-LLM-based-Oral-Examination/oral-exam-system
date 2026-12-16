@@ -2199,6 +2199,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue("VoiceWithTranscriptEdit")
                         .HasColumnName("input_mode");
 
+                    b.Property<string>("ItemGroupsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("item_groups_json");
+
                     b.Property<bool>("KeepStimulusVisible")
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
@@ -2238,6 +2242,10 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<Guid>("QuestionTypeId")
                         .HasColumnType("uuid")
                         .HasColumnName("question_type_id");
+
+                    b.Property<string>("RoleplayRulesJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("roleplay_rules_json");
 
                     b.Property<Guid>("SectionId")
                         .HasColumnType("uuid")
@@ -4002,6 +4010,12 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<bool>("AllowMultipleDisplays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allow_multiple_displays");
+
                     b.Property<string>("CertificateHash")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
@@ -4030,13 +4044,35 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<bool>("EnableFocusMonitoring")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enable_focus_monitoring");
+
+                    b.Property<bool>("EnableKeyboardLockdown")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enable_keyboard_lockdown");
+
                     b.Property<DateTime>("EndTime")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_time");
 
+                    b.Property<bool>("EnforceUniqueDevice")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("enforce_unique_device");
+
                     b.Property<Guid?>("ExaminerUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("examiner_user_id");
+
+                    b.Property<string>("ExtensionSettingsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("extension_settings_json");
 
                     b.Property<DateTime?>("GradingFinalizedAt")
                         .HasColumnType("timestamp with time zone")
@@ -4053,6 +4089,12 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(24)
                         .HasColumnName("max_seats");
+
+                    b.Property<int>("PolicyVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("policy_version");
 
                     b.Property<Guid?>("ProctorUserId")
                         .HasColumnType("uuid")
@@ -4547,7 +4589,7 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("ShiftId", "DeviceId")
                         .IsUnique()
                         .HasDatabaseName("uq_tickets_shift_device")
-                        .HasFilter("device_id IS NOT NULL");
+                        .HasFilter("device_id IS NOT NULL AND status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')");
 
                     b.HasIndex("ShiftId", "SeatNumber")
                         .IsUnique()

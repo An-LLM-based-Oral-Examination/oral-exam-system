@@ -14,4 +14,8 @@ public sealed record OpenExamShiftCommand(
     Guid ProctorUserId,
     Guid ExaminerUserId,
     int MaxSeats = OfficialExamRules.DefaultShiftCapacity,
-    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback) : IRequest<Result<ExamShiftResponse>>;
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback,
+    bool AllowMultipleDisplays = false,
+    bool EnforceUniqueDevice = true,
+    bool EnableKeyboardLockdown = true,
+    bool EnableFocusMonitoring = true) : IRequest<Result<ExamShiftResponse>>;

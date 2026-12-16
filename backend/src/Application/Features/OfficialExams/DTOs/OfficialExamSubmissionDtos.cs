@@ -80,7 +80,17 @@ public sealed record OfficialExamNextFollowUpResponse(
     Guid QuestionId,
     string? FollowUpPrompt,
     Guid? QuestionItemId = null,
-    bool IsProcessing = false);
+    bool IsProcessing = false,
+    string? Outcome = null);
+
+public static class OfficialExamFollowUpOutcome
+{
+    public const string Processing = "PROCESSING";
+    public const string Generated = "GENERATED";
+    public const string NotRequired = "NOT_REQUIRED";
+    public const string SystemError = "SYSTEM_ERROR";
+    public const string TimeExpired = "TIME_EXPIRED";
+}
 
 public sealed record OfficialExamSubmissionStatusResponse(
     Guid TicketId,

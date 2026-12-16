@@ -27,15 +27,26 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             return Result<AppealResponseDto>.Failure(AppealAuthorization.Forbidden);
         }
 
-        var appeal = await _context.AppealRequests
+        var query = _context.AppealRequests
             .AsNoTracking()
+            .Include(a => a.Session)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+            .Include(a => a.Ticket)
+                .ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
             .Include(a => a.AssignedToUser)
             .Include(a => a.ReviewedByUser)
-            .FirstOrDefaultAsync(a => a.Id == request.Id, cancellationToken);
+            .AsQueryable();
+
+        if (actor.Role == UserRole.Lecturer)
+        {
+            query = query.AsSplitQuery()
+                .Include(a => a.Ticket).ThenInclude(t => t.Submissions).ThenInclude(s => s.GradingJob);
+        }
+
+        var appeal = await query.FirstOrDefaultAsync(a => a.Id == request.Id, cancellationToken);
 
         if (appeal == null)
         {
@@ -56,34 +67,14 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             return Result<AppealResponseDto>.Failure(AppealAuthorization.Forbidden);
         }
 
-        var dto = new AppealResponseDto
-        {
-            Id = appeal.Id,
-            TicketId = appeal.TicketId,
-            StudentId = appeal.StudentId,
-            StudentCode = appeal.Student?.StudentCode ?? string.Empty,
-            StudentName = appeal.Student?.FullName ?? string.Empty,
-            SessionId = appeal.SessionId,
-            SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
-            SubmissionId = appeal.SubmissionId,
-            TargetQuestionId = appeal.TargetQuestionId,
-            TargetItemId = appeal.TargetItemId,
-            Reason = appeal.Reason,
-            Status = appeal.Status,
-            AssignedTo = appeal.AssignedTo,
-            AssignedToName = appeal.AssignedToUser?.FullName,
-            ReviewedBy = appeal.ReviewedBy,
-            ReviewedByName = appeal.ReviewedByUser?.FullName,
-            Decision = appeal.Decision,
-            OriginalScore = appeal.OriginalScore,
-            ProposedScore = appeal.ProposedScore,
-            ReviewNotes = appeal.ReviewNotes,
-            DecisionNotes = appeal.DecisionNotes,
-            CreatedAt = appeal.CreatedAt,
-            UpdatedAt = appeal.UpdatedAt,
-            ResolvedAt = appeal.ResolvedAt
-        };
+        var (coursesById, semestersById) = await AppealWorkflowEffects.LoadCourseAndSemesterLookupsAsync(
+            _context, [appeal.Ticket?.Shift?.Session ?? appeal.Session], cancellationToken);
 
-        return Result<AppealResponseDto>.Success(dto);
+        return Result<AppealResponseDto>.Success(AppealWorkflowEffects.ToAppealResponseDto(
+            appeal,
+            coursesById: coursesById,
+            semestersById: semestersById,
+            includeInitialExaminerIds: actor.Role == UserRole.ExaminationOfficer,
+            includePaperStatus: actor.Role == UserRole.Lecturer));
     }
 }

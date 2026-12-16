@@ -1,6 +1,7 @@
 import { courseService, type ShiftStaffCandidate } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
-import type { CheckInPhotoPolicy, ExamAttemptType, ExamShift } from '@/types/officialExam.types'
+import type { ExamAttemptType, ExamShift } from '@/types/officialExam.types'
+import { DEFAULT_SHIFT_KIOSK_POLICY, type ShiftKioskPolicy } from './shiftKioskPolicy'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 
 export interface CreateShiftRoomRow {
@@ -225,7 +226,7 @@ export function extractShiftBlockTag(shiftName?: string | null): ExamBlockType |
   return null
 }
 
-export interface CreateShiftFormState {
+export interface CreateShiftFormState extends ShiftKioskPolicy {
   semesterId: string
   examAttemptType: ExamAttemptType
   examBlock: ExamBlockType
@@ -233,7 +234,6 @@ export interface CreateShiftFormState {
   sessionId: string
   activeShiftId: string
   assignHandedOverExamSets: boolean
-  checkInPhotoPolicy?: CheckInPhotoPolicy
   shifts: CreateShiftGroupRow[]
 }
 
@@ -274,6 +274,7 @@ export function createInitialShiftForm(semester?: SemesterDateBounds): CreateShi
     endTime: defaultWindow.endTime,
   })
   return {
+    ...DEFAULT_SHIFT_KIOSK_POLICY,
     semesterId: '',
     examAttemptType: 'FE',
     examBlock: 'B10W',

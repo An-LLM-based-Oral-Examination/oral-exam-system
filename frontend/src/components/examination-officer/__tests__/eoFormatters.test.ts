@@ -121,6 +121,7 @@ describe('EO Vietnamese display formatters', () => {
     expect(formatDlqTaskTypeLabel('OfficialExamGrading')).toBe('Chấm bài thi chính thức')
     expect(formatAntiCheatEventLabel('WINDOW_BLUR')).toBe('Rời cửa sổ thi')
     expect(formatAntiCheatEventLabel('REMOTE_CONTROL')).toBe('Phát hiện điều khiển từ xa')
+    expect(formatAntiCheatEventLabel('REMOTE_TOOL_BACKGROUND')).toBe('Công cụ điều khiển từ xa chạy nền')
     expect(formatAntiCheatEventLabel('PROCTOR_REPORTED_VIOLATION')).toBe(
       'Giám thị lập biên bản vi phạm',
     )

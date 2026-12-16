@@ -1,0 +1,70 @@
+-- Stage a new inactive official version. Never replace the current structure or existing tickets.
+DO $pen$
+DECLARE
+  base record;
+  blueprint uuid;
+  writing uuid;
+  label text;
+BEGIN
+  FOR base IN
+    SELECT e.*, c.code FROM public.exam_structures e JOIN public.courses c ON c.id=e.course_id
+    WHERE e.structure_kind='OFFICIAL' AND e.is_active
+      AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  LOOP
+    label := 'PEN Integrated v1 - ' || base.code;
+    IF EXISTS (SELECT FROM public.exam_structures WHERE course_id=base.course_id AND name=label) THEN
+      CONTINUE;
+    END IF;
+    INSERT INTO public.course_question_types
+      (id,course_id,code,name,description,display_order,is_active,created_by,created_at,updated_at,archetype_code)
+    SELECT gen_random_uuid(),base.course_id,t.code,t.title,t.title,t.ord,true,base.created_by,now(),now(),t.kind
+    FROM (VALUES
+      ('READ_ALOUD_CLOZE','Read aloud and complete',4,'ORAL_CLOZE_READ_ALOUD'),
+      ('READING_MULTI_ORAL','Reading and oral responses',5,'STIMULUS_MULTI_ORAL'),
+      ('LISTENING_SPEAKING','Listening and speaking',2,'STIMULUS_MULTI_ORAL'),
+      ('ENGLISH_WRITING','English writing',6,'TEXT_WRITING'),
+      ('ORAL_REPRODUCTION','Oral reproduction',7,'ORAL_REPRODUCTION'),
+      ('AI_ROLEPLAY','AI roleplay',8,'AI_ROLEPLAY'),
+      ('AUDIO_QA','Audio Q&A',3,'AUDIO_PROMPT_ORAL')
+    ) t(code,title,ord,kind)
+    WHERE NOT EXISTS (SELECT FROM public.course_question_types q WHERE q.course_id=base.course_id AND q.code=t.code);
+
+    blueprint := gen_random_uuid();
+    writing := gen_random_uuid();
+    INSERT INTO public.exam_structures
+      (id,course_id,created_by,name,structure_kind,version,parent_structure_id,total_questions,
+       easy_count,medium_count,hard_count,duration_minutes,required_set_count,bloom_distribution,is_active,created_at)
+    SELECT blueprint,base.course_id,base.created_by,label,'OFFICIAL',max(version)+1,base.id,
+      8,2,4,2,60,base.required_set_count,'{}'::jsonb,false,now()
+    FROM public.exam_structures WHERE course_id=base.course_id;
+
+    INSERT INTO public.exam_structure_sections
+      (id,structure_id,order_index,title,duration_minutes,allow_slot_carry_over,has_strict_slot_timers)
+    SELECT gen_random_uuid(),blueprint,s.ord,s.title,s.minutes,false,true
+    FROM (VALUES (1,'Read aloud',5),(2,'Reading and listening',17),(3,'Writing',30),(4,'Speaking',8)) s(ord,title,minutes);
+
+    INSERT INTO public.exam_structure_slots
+      (id,section_id,structure_id,slot_order_in_section,global_order_index,question_type_id,
+       difficulty,bloom_level,max_points,input_mode,has_follow_up,max_follow_up_questions,
+       allow_notepad,context_source_slot_id,duration_seconds,grading_mode,keep_stimulus_visible,max_audio_plays,
+       max_sub_items,min_sub_items,prep_seconds)
+    SELECT CASE WHEN t.pos=5 THEN writing ELSE gen_random_uuid() END,s.id,blueprint,t.ord,t.pos,q.id,
+      t.difficulty,t.bloom,t.points,'VoiceOnly',t.pos=7,CASE WHEN t.pos=7 THEN 2 ELSE 0 END,
+      t.pos=4,CASE WHEN t.pos=6 THEN writing END,t.duration,t.grading,t.pos<>8,t.plays,t.items,t.items,t.prep
+    FROM (VALUES
+      (1,1,1,'READ_ALOUD_CLOZE','easy','Understand',1.0,150,'AUDIO_NATIVE_RUBRIC',NULL,0,30),
+      (2,1,2,'READ_ALOUD_CLOZE','easy','Understand',1.0,150,'AUDIO_NATIVE_RUBRIC',NULL,0,30),
+      (3,2,1,'READING_MULTI_ORAL','medium','Understand',1.2,420,'TRANSCRIPT_RUBRIC',NULL,3,240),
+      (4,2,2,'LISTENING_SPEAKING','medium','Apply',2.8,600,'TRANSCRIPT_RUBRIC',2,5,60),
+      (5,3,1,'ENGLISH_WRITING','hard','Evaluate',2.0,1800,'TEXT_RUBRIC',NULL,0,NULL),
+      (6,4,1,'ORAL_REPRODUCTION','medium','Apply',0.4,120,'CROSS_BLOCK_CHECK',NULL,0,30),
+      (7,4,2,'AI_ROLEPLAY','hard','Analyze',0.8,240,'TRANSCRIPT_RUBRIC',NULL,0,30),
+      (8,4,3,'AUDIO_QA','medium','Apply',0.8,120,'TRANSCRIPT_RUBRIC',2,2,NULL)
+    ) t(pos,part,ord,code,difficulty,bloom,points,duration,grading,plays,items,prep)
+    JOIN public.exam_structure_sections s ON s.structure_id=blueprint AND s.order_index=t.part
+    JOIN public.course_question_types q ON q.course_id=base.course_id AND q.code=t.code AND q.is_active;
+    IF (SELECT count(*) FROM public.exam_structure_slots WHERE structure_id=blueprint) <> 8 THEN
+      RAISE EXCEPTION 'Invalid PEN type catalog for %',base.code;
+    END IF;
+  END LOOP;
+END $pen$;

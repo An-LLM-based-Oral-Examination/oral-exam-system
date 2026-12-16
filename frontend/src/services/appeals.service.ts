@@ -20,6 +20,7 @@ import type {
   BatchAssignAppealsRequest,
   BatchAssignAppealsResponse,
   CreateAppealRequest,
+  GetAllocationProposalParams,
   GetAppealsParams,
   LecturerAllocationSummary,
   RegradeAppealRequest,
@@ -29,6 +30,13 @@ import type { AuditEvidenceItem } from '@/types/officialExam.types'
 
 function normalizeAppeal(value: unknown): Appeal {
   const record = requireRecord(value, 'Đơn phúc khảo không hợp lệ.')
+  const courseId = readNullableString(record, 'courseId')
+  const courseCode = readNullableString(record, 'courseCode')
+  const courseName = readNullableString(record, 'courseName')
+  const semesterId = readNullableString(record, 'semesterId')
+  const semesterCode = readNullableString(record, 'semesterCode')
+  const initialExaminerUserId = readNullableString(record, 'initialExaminerUserId')
+  const initialAuditorUserId = readNullableString(record, 'initialAuditorUserId')
   return {
     id: requiredString(record, 'id', 'Đơn phúc khảo thiếu mã đơn.'),
     ticketId: requiredString(record, 'ticketId', 'Đơn phúc khảo thiếu mã vé thi.'),
@@ -37,6 +45,11 @@ function normalizeAppeal(value: unknown): Appeal {
     studentName: requiredString(record, 'studentName', 'Đơn phúc khảo thiếu tên sinh viên.'),
     sessionId: requiredString(record, 'sessionId', 'Đơn phúc khảo thiếu mã kỳ thi.'),
     sessionTitle: requiredString(record, 'sessionTitle', 'Đơn phúc khảo thiếu tên kỳ thi.'),
+    ...(courseId !== null ? { courseId } : {}),
+    ...(courseCode !== null ? { courseCode } : {}),
+    ...(courseName !== null ? { courseName } : {}),
+    ...(semesterId !== null ? { semesterId } : {}),
+    ...(semesterCode !== null ? { semesterCode } : {}),
     submissionId: readNullableString(record, 'submissionId'),
     paperStatus: readNullableString(record, 'paperStatus'),
     targetQuestionId: readNullableString(record, 'targetQuestionId'),
@@ -45,6 +58,8 @@ function normalizeAppeal(value: unknown): Appeal {
     status: requiredString(record, 'status', 'Đơn phúc khảo thiếu trạng thái.'),
     assignedTo: readNullableString(record, 'assignedTo'),
     assignedToName: readNullableString(record, 'assignedToName') ?? '',
+    ...(initialExaminerUserId !== null ? { initialExaminerUserId } : {}),
+    ...(initialAuditorUserId !== null ? { initialAuditorUserId } : {}),
     reviewedBy: readNullableString(record, 'reviewedBy'),
     reviewedByName: readNullableString(record, 'reviewedByName'),
     decision: readNullableString(record, 'decision'),
@@ -62,6 +77,8 @@ function normalizeLecturerSummary(value: unknown): LecturerAllocationSummary {
   const record = requireRecord(value, 'Thông tin phân bổ giảng viên không hợp lệ.')
   const existingActiveCount = readNullableNumber(record, 'existingActiveCount')
   const remainingQuota = readNullableNumber(record, 'remainingQuota')
+  const courseStudentCount = readNullableNumber(record, 'courseStudentCount')
+  const remainingCourseStudentQuota = readNullableNumber(record, 'remainingCourseStudentQuota')
   return {
     lecturerId: requiredString(record, 'lecturerId', 'Thiếu mã giảng viên.'),
     lecturerName: readNullableString(record, 'lecturerName') ?? 'Giảng viên',
@@ -69,6 +86,8 @@ function normalizeLecturerSummary(value: unknown): LecturerAllocationSummary {
     assignedCount: readNumber(record, 'assignedCount') ?? 0,
     ...(existingActiveCount !== null ? { existingActiveCount } : {}),
     ...(remainingQuota !== null ? { remainingQuota } : {}),
+    ...(courseStudentCount !== null ? { courseStudentCount } : {}),
+    ...(remainingCourseStudentQuota !== null ? { remainingCourseStudentQuota } : {}),
   }
 }
 
@@ -78,6 +97,11 @@ function normalizeProposalItem(value: unknown): AppealAssignmentProposalItem {
   const eligibleLecturerIds = Array.isArray(rawEligible)
     ? rawEligible.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : undefined
+  const courseId = readNullableString(record, 'courseId')
+  const courseCode = readNullableString(record, 'courseCode')
+  const courseName = readNullableString(record, 'courseName')
+  const semesterId = readNullableString(record, 'semesterId')
+  const semesterCode = readNullableString(record, 'semesterCode')
   return {
     appealId: requiredString(record, 'appealId', 'Thiếu mã đơn phúc khảo.'),
     ticketId: requiredString(record, 'ticketId', 'Thiếu mã vé thi.'),
@@ -85,6 +109,11 @@ function normalizeProposalItem(value: unknown): AppealAssignmentProposalItem {
     studentName: readNullableString(record, 'studentName') ?? '',
     sessionId: readNullableString(record, 'sessionId') ?? '',
     sessionTitle: readNullableString(record, 'sessionTitle') ?? '',
+    ...(courseId !== null ? { courseId } : {}),
+    ...(courseCode !== null ? { courseCode } : {}),
+    ...(courseName !== null ? { courseName } : {}),
+    ...(semesterId !== null ? { semesterId } : {}),
+    ...(semesterCode !== null ? { semesterCode } : {}),
     initialExaminerUserId: readNullableString(record, 'initialExaminerUserId'),
     initialExaminerName: readNullableString(record, 'initialExaminerName'),
     proposedLecturerId: readNullableString(record, 'proposedLecturerId'),
@@ -127,11 +156,25 @@ export const appealsService = {
     return normalizeAppeal(response.data)
   },
 
-  async getAllocationProposal(sessionId?: string): Promise<AppealAllocationProposal> {
+  async getAllocationProposal(
+    params?: string | GetAllocationProposalParams,
+  ): Promise<AppealAllocationProposal> {
+    const queryParams: GetAllocationProposalParams | undefined =
+      typeof params === 'string'
+        ? params.trim()
+          ? { sessionId: params.trim() }
+          : undefined
+        : params
+          ? {
+              ...(params.sessionId?.trim() ? { sessionId: params.sessionId.trim() } : {}),
+              ...(params.courseId?.trim() ? { courseId: params.courseId.trim() } : {}),
+              ...(params.semesterId?.trim() ? { semesterId: params.semesterId.trim() } : {}),
+            }
+          : undefined
     const response = await apiClient.get<unknown>(
       '/examination-officer/appeals/propose-allocation',
       {
-        params: sessionId ? { sessionId } : undefined,
+        params: queryParams && Object.keys(queryParams).length > 0 ? queryParams : undefined,
       },
     )
     const record = requireRecord(unwrapPayload(response.data), 'Đề xuất phân bổ không hợp lệ.')

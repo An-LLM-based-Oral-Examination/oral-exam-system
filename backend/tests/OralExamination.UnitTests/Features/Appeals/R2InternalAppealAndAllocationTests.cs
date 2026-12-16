@@ -466,10 +466,10 @@ public class R2InternalAppealAndAllocationTests
         result.Value.TotalAppeals.Should().Be(50);
         result.Value.ExceedsStandardQuota.Should().BeTrue();
 
-        // 50 bài chia cho 2 GV -> mỗi GV nhận 25 bài
+        // 50 bài từ 50 sinh viên khác nhau trong 1 môn/học kỳ chia cho 2 GV -> trần 12 SV/GV/môn/kỳ => mỗi GV nhận tối đa 12 bài (24/50)
         result.Value.LecturerSummaries.Should().HaveCount(2);
-        result.Value.LecturerSummaries.Should().OnlyContain(s => s.AssignedCount == 24);
-        result.Value.Items.Count(item => item.ProposedLecturerId is null).Should().Be(2);
+        result.Value.LecturerSummaries.Should().OnlyContain(s => s.AssignedCount == 12);
+        result.Value.Items.Count(item => item.ProposedLecturerId is null).Should().Be(26);
     }
 
     [Fact(DisplayName = "R2-06: Thuật toán đề xuất phân bổ loại trừ Giám khảo chấm ban đầu")]
@@ -635,11 +635,11 @@ public class R2InternalAppealAndAllocationTests
         updated2.AssignedTo.Should().Be(lecturer.Id);
     }
 
-    [Fact(DisplayName = "R2-08: Giảng viên chấm lại chỉ nhập ProposedScore và ReviewNotes, không đổi điểm Audit và không đổi Status Approved")]
-    public async Task RegradeAppeal_Should_Only_Propose_Score_And_Not_Change_Audit_Score()
+    [Fact(DisplayName = "R2-08: Giảng viên chấm lại chốt điểm trực tiếp (3 bước: ASSIGNED_TO_LECTURER -> APPROVED), cập nhật Audit/Submission và gửi thông báo")]
+    public async Task RegradeAppeal_Should_Finalize_Score_Directly_And_Update_Audit_And_Submission()
     {
         await using var context = CreateDbContext();
-        var (student, _, _, lecturer, ticket, submission, _) = await SeedBaseDataAsync(context);
+        var (student, _, officer, lecturer, ticket, submission, _) = await SeedBaseDataAsync(context);
 
         var appeal = new AppealRequest
         {
@@ -661,16 +661,24 @@ public class R2InternalAppealAndAllocationTests
             new RegradeAppealCommand(appeal.Id, lecturer.Id, 8.5m, "Giải trình: Bài nói giải thích chi tiết."),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
+        result.IsSuccess.Should().BeTrue(result.Error);
         result.Value.ProposedScore.Should().Be(8.5m);
-        result.Value.Status.Should().Be(AppealStatus.RegradedByLecturer);
+        result.Value.Status.Should().Be(AppealStatus.Approved);
+        result.Value.Decision.Should().Be(AppealStatus.Approved);
+        result.Value.ResolvedAt.Should().NotBeNull();
 
-        // Kiểm tra trong DB: Điểm Audit và Submission chưa hề bị thay đổi
+        // Kiểm tra trong DB: Điểm Audit và Submission đã được cập nhật trực tiếp theo luồng 3 bước
         var auditInDb = await context.LecturerAudits.FirstOrDefaultAsync(a => a.TicketId == ticket.Id);
-        auditInDb!.AuditedScore.Should().Be(6.0m);
+        auditInDb!.AuditedScore.Should().Be(8.5m);
 
         var subInDb = await context.ExamQuestionSubmissions.FindAsync(submission.Id);
-        subInDb!.FinalScore.Should().Be(6.0m);
+        subInDb!.FinalScore.Should().Be(8.5m);
+
+        // Kiểm tra thông báo gửi đồng thời cho Sinh viên (APPEAL_DECIDED) và Khảo thí (APPEAL_REGRADED)
+        (await context.Notifications.AnyAsync(n => n.UserId == student.Id && n.Type == "APPEAL_DECIDED" && n.RelatedEntityId == appeal.Id))
+            .Should().BeTrue();
+        (await context.Notifications.AnyAsync(n => n.UserId == officer.Id && n.Type == "APPEAL_REGRADED" && n.RelatedEntityId == appeal.Id))
+            .Should().BeTrue();
     }
 
     [Fact(DisplayName = "R2-09: Cán bộ Khảo thí phê duyệt quyết định cuối cùng kích hoạt cập nhật điểm chính thức")]
