@@ -379,6 +379,7 @@ public sealed class BeFixerV4RegressionTests
         await using var db = CreateDbContext();
         var officer = new User { Email = "be8-eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
         var proctor = new User { Email = "be8-pr@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var examiner = new User { Email = "be8-ex@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var student = new User { Email = "be8-sv@fpt.edu.vn", FullName = "SV BE8", StudentCode = "SE188001", Role = UserRole.Student, IsActive = true };
         var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
         var course = new Course { Code = "PRN231", Name = "PRN231", Semester = semester };
@@ -393,10 +394,10 @@ public sealed class BeFixerV4RegressionTests
         {
             Session = session, ShiftName = "Ca BE8", RoomLab = "Lab 8",
             StartTime = DateTime.UtcNow.AddMinutes(-5), EndTime = DateTime.UtcNow.AddMinutes(55),
-            ProctorUser = proctor, Status = ExamShiftWindow.Scheduled, IsExamPublished = true, MaxSeats = 24
+            ProctorUser = proctor, ExaminerUser = examiner, Status = ExamShiftWindow.Scheduled, IsExamPublished = true, MaxSeats = 24
         };
         var ticket = new StudentExamTicket { Shift = shift, Student = student, SessionSet = sessionSet, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
-        db.AddRange(officer, proctor, student, semester, course, qType, structure, sec, slot, examSet, session, sessionSet, shift, ticket);
+        db.AddRange(officer, proctor, examiner, student, semester, course, qType, structure, sec, slot, examSet, session, sessionSet, shift, ticket);
         await db.SaveChangesAsync();
 
         // 1. Giám thị điểm danh trước khi ca mở (DeviceId vẫn null)

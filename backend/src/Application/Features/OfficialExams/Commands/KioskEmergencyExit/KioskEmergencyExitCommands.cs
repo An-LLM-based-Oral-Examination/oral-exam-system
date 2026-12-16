@@ -98,7 +98,7 @@ public sealed class IssueKioskEmergencyExitChallengeCommandHandler(
     }
 
     internal static string Hash(string value) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value.Trim()))).ToLowerInvariant();
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value.Trim().ToUpperInvariant()))).ToLowerInvariant();
 }
 
 public sealed class ConsumeKioskEmergencyExitChallengeCommandHandler(

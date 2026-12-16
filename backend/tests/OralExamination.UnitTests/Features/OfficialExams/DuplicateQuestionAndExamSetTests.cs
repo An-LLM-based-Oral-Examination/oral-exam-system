@@ -524,10 +524,28 @@ public class DuplicateQuestionAndExamSetTests
         (await s.Db.ExamAuthoringAssignments.SingleAsync()).StructureId.Should().Be(original);
         var set = await s.Create(); (await s.Submit(set)).IsSuccess.Should().BeTrue();
         (await new ApproveExamSetCommandHandler(s.Db).Handle(new(set.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeTrue();
-        // v3: hỗ trợ bàn giao đa phiên bản — bộ đề OFFICIAL theo v1 vẫn bàn giao được vào kỳ thi đang trỏ v2 và ghi nhận StructureId == v1
-        var delivered = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+        // M3 strict blueprint matching: kỳ thi đã cấu hình sang v2 chặn bàn giao bộ đề v1 (MIXED_BLUEPRINT_SETS),
+        // nhưng phân công v1 cũ vẫn giữ nguyên StructureId == v1 và bộ đề v1 vẫn bàn giao được vào kỳ thi chưa gắn khung hoặc gắn đúng v1.
+        var mismatchedDelivery = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+        mismatchedDelivery.IsSuccess.Should().BeFalse();
+        mismatchedDelivery.Error.Should().Contain("MIXED_BLUEPRINT_SETS");
+
+        var matchingSession = new OfficialExamSession
+        {
+            CourseId = s.Course.Id,
+            SemesterId = s.Session.SemesterId,
+            Title = "Unconfigured Session Accepting v1",
+            ExamDate = new(2026, 12, 22),
+            PreparationRequestedAt = DateTime.UtcNow,
+            RequiredSetCount = 1,
+            PreparationDeadline = DateTime.UtcNow.AddDays(10)
+        };
+        s.Db.OfficialExamSessions.Add(matchingSession);
+        await s.Db.SaveChangesAsync();
+
+        var delivered = await s.Workflow.Handle(new(matchingSession.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
         delivered.IsSuccess.Should().BeTrue(delivered.Error);
-        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == s.Session.Id && x.ExamSetId == set.Id)).StructureId.Should().Be(original);
+        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == matchingSession.Id && x.ExamSetId == set.Id)).StructureId.Should().Be(original);
     }
 
     [Fact]

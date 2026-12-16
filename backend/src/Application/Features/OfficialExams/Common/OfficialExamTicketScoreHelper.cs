@@ -13,6 +13,43 @@ internal static class OfficialExamTicketScoreHelper
     public static bool IsAbsent(StudentExamTicket ticket) =>
         ticket.LecturerAudit?.OverrideReason?.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase) == true;
 
+    public static bool IsAbsentOrSuspended(StudentExamTicket ticket) =>
+        IsAbsent(ticket) || IsSuspended(ticket);
+
+    public static string? ExtractSuspensionReason(StudentExamTicket ticket)
+    {
+        if (!IsSuspended(ticket))
+        {
+            return null;
+        }
+
+        var raw = ticket.LecturerAudit?.OverrideReason?.Trim();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var closingBracket = raw.IndexOf(']');
+        var cleaned = closingBracket >= 0 && closingBracket + 1 < raw.Length
+            ? raw[(closingBracket + 1)..].Trim()
+            : raw.Length > "[SUSPENDED]".Length && raw.StartsWith("[SUSPENDED]", StringComparison.OrdinalIgnoreCase)
+                ? raw["[SUSPENDED]".Length..].Trim()
+                : string.Empty;
+
+        var firstLine = cleaned
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault()
+            ?.Trim();
+        return string.IsNullOrWhiteSpace(firstLine)
+            ? "Bài thi đã bị đình chỉ do vi phạm quy chế thi."
+            : firstLine;
+    }
+
+    public static bool HasUnresolvedFailedSubmission(System.Collections.Generic.IEnumerable<ExamQuestionSubmission> nonDraftSubmissions) =>
+        nonDraftSubmissions.Any(submission =>
+            string.Equals(submission.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+            && !IsValidScore(submission.FinalScore ?? submission.AiScore));
+
     public static bool IsViolationLocked(StudentExamTicket ticket) =>
         ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked;
 
@@ -141,6 +178,13 @@ internal static class OfficialExamTicketScoreHelper
 
         if (ticket.LecturerAudit != null)
         {
+            if (!IsAbsentOrSuspended(ticket)
+                && nonDraftSubmissions.Count > 0
+                && HasUnresolvedFailedSubmission(nonDraftSubmissions))
+            {
+                return false;
+            }
+
             return IsValidScore(ticket.LecturerAudit.AuditedScore)
                 && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason);
         }

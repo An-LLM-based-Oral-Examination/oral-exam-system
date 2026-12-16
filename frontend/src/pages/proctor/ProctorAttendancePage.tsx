@@ -138,6 +138,7 @@ function formatShiftStatusLabel(status?: string | null) {
   if (normalized === 'SCHEDULED') return 'Chưa bắt đầu'
   if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 'Đang diễn ra'
   if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 'Đã kết thúc'
+  if (normalized === 'CANCELLED') return 'Đã hủy'
   if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
   return status || 'Chưa xác định'
 }
@@ -718,6 +719,8 @@ export function ProctorAttendancePage() {
       </span>
     ) : shiftHeaderStatusUpper === 'SCHEDULED' ? (
       <span className={ds.infoChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
+    ) : shiftHeaderStatusUpper === 'CANCELLED' ? (
+      <span className={ds.dangerChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
     ) : shiftHeaderStatus ? (
       <span className={ds.successChip}>{formatShiftStatusLabel(shiftHeaderStatus)}</span>
     ) : null
@@ -729,9 +732,43 @@ export function ProctorAttendancePage() {
     selectedSeat && isAssignedSeat(selectedSeat)
       ? (() => {
           const seatStatusUpper = (selectedSeat.status ?? '').trim().toUpperCase()
+          const isShiftAttendanceClosed =
+            shiftHeaderStatusUpper === 'COMPLETED' ||
+            shiftHeaderStatusUpper === 'CLOSED' ||
+            shiftHeaderStatusUpper === 'CANCELLED' ||
+            shiftHeaderStatusUpper === 'PUBLISHED'
+          const isViolationActionLocked =
+            seatStatusUpper === 'LOCKED' ||
+            seatStatusUpper === 'PUBLISHED' ||
+            shiftHeaderStatusUpper === 'CANCELLED' ||
+            shiftHeaderStatusUpper === 'PUBLISHED'
+          const isSeatHardLocked = Boolean((selectedSeat as { isLocked?: boolean }).isLocked)
+          const isDirectVerificationLocked =
+            isShiftAttendanceClosed ||
+            selectedSeat.isSuspended ||
+            isSeatHardLocked ||
+            seatStatusUpper === 'LOCKED' ||
+            seatStatusUpper === 'SUBMITTED' ||
+            seatStatusUpper === 'AI_GRADED' ||
+            seatStatusUpper === 'AUDITED' ||
+            seatStatusUpper === 'PUBLISHED'
           const isSeatAttendanceLocked =
-            selectedSeat.isSuspended || NON_EDITABLE_ATTENDANCE_STATUSES.has(seatStatusUpper)
+            isShiftAttendanceClosed ||
+            selectedSeat.isSuspended ||
+            NON_EDITABLE_ATTENDANCE_STATUSES.has(seatStatusUpper)
           const canMarkPresent = !busy && !selectedSeat.isCheckedIn && !isSeatAttendanceLocked
+          const canUndoCheckIn = Boolean(
+            canRecordAttendance &&
+              selectedSeat.ticketId &&
+              selectedSeat.isCheckedIn &&
+              seatStatusUpper === 'IN_PROGRESS' &&
+              !selectedSeat.examStartedAt &&
+              !selectedSeat.submittedAt &&
+              !selectedSeat.deviceId &&
+              !(selectedSeat.deviceUnlockCount && selectedSeat.deviceUnlockCount > 0) &&
+              !selectedSeat.isSuspended &&
+              !isShiftAttendanceClosed,
+          )
           const violationCount = Math.max(
             selectedSeat.violationCount ?? 0,
             selectedSeat.ticketId
@@ -779,7 +816,12 @@ export function ProctorAttendancePage() {
                     <Button
                       type="button"
                       className="mt-3 min-h-10"
-                      disabled={!canRecordAttendance || busy}
+                      disabled={!canRecordAttendance || busy || isDirectVerificationLocked}
+                      title={
+                        isDirectVerificationLocked
+                          ? 'Vé thi đã nộp/khóa hoặc ca thi đã đóng, không thể xác nhận đối chiếu.'
+                          : undefined
+                      }
                       onClick={() => openDirectVerificationDialog(selectedSeat)}
                     >
                       Xác nhận đã đối chiếu
@@ -866,9 +908,11 @@ export function ProctorAttendancePage() {
                         type="button"
                         disabled={!canMarkPresent}
                         title={
-                          isSeatAttendanceLocked
-                            ? 'Vé thi đã nộp bài hoặc bị khóa, không thể điểm danh.'
-                            : undefined
+                          isShiftAttendanceClosed
+                            ? 'Ca thi đã kết thúc hoặc bị hủy — không thể cập nhật điểm danh.'
+                            : isSeatAttendanceLocked
+                              ? 'Vé thi đã nộp bài hoặc bị khóa, không thể điểm danh.'
+                              : undefined
                         }
                         onClick={() => void updateSeat(selectedSeat, true)}
                         className="min-h-11 px-2.5 sm:px-4"
@@ -880,9 +924,11 @@ export function ProctorAttendancePage() {
                         variant="danger"
                         disabled={!canMarkPresent}
                         title={
-                          isSeatAttendanceLocked
-                            ? 'Vé thi đã nộp bài hoặc bị khóa, không thể báo vắng.'
-                            : undefined
+                          isShiftAttendanceClosed
+                            ? 'Ca thi đã kết thúc hoặc bị hủy — không thể cập nhật điểm danh.'
+                            : isSeatAttendanceLocked
+                              ? 'Vé thi đã nộp bài hoặc bị khóa, không thể báo vắng.'
+                              : undefined
                         }
                         onClick={() => void updateSeat(selectedSeat, false)}
                         className="min-h-11 px-2.5 sm:px-4"
@@ -892,23 +938,44 @@ export function ProctorAttendancePage() {
                     </div>
                     {isSeatAttendanceLocked ? (
                       <p className="rounded-xl border border-[#f2d091] bg-[#fff9eb] px-2.5 py-2 text-xs font-semibold text-[#8c5a00]">
-                        Vé đã nộp/khóa — không thể điểm danh.
+                        {isShiftAttendanceClosed
+                          ? 'Ca thi đã kết thúc hoặc bị hủy — không thể cập nhật điểm danh.'
+                          : 'Vé đã nộp/khóa — không thể điểm danh.'}
                       </p>
                     ) : null}
                   </div>
                 ) : null}
 
                 {canRecordAttendance && selectedSeat.ticketId && selectedSeat.isCheckedIn ? (
-                  <Button
-                    type="button"
-                    variant="danger"
-                    disabled={busy}
-                    onClick={openViolationDialog}
-                    className="min-h-11 w-full shrink-0"
-                  >
-                    <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
-                    Báo cáo vi phạm
-                  </Button>
+                  <div className="shrink-0 space-y-2">
+                    {canUndoCheckIn ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void updateSeat(selectedSeat, false)}
+                        className="min-h-10 w-full"
+                      >
+                        <UserX className="size-4 shrink-0" aria-hidden="true" />
+                        Hoàn tác điểm danh
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="danger"
+                      disabled={busy || isViolationActionLocked}
+                      title={
+                        isViolationActionLocked
+                          ? 'Vé thi đã khóa/công bố hoặc ca thi đã hủy, không thể ghi nhận thêm vi phạm.'
+                          : undefined
+                      }
+                      onClick={openViolationDialog}
+                      className="min-h-11 w-full shrink-0"
+                    >
+                      <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+                      Báo cáo vi phạm
+                    </Button>
+                  </div>
                 ) : null}
 
                 <section

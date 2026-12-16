@@ -39,7 +39,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
 
         if (request.ShiftIds is not null && request.ShiftIds.Any(id => id == Guid.Empty))
         {
-            return Result<AutoAllocateSessionStudentsResponse>.Failure("BAD_REQUEST: Danh sách shiftIds chứa mã ca thi không hợp lệ.");
+            return Result<AutoAllocateSessionStudentsResponse>.Failure("BAD_REQUEST: Danh sách phòng thi được chọn chứa mã không hợp lệ.");
         }
 
         return await context.ExecuteOfficialSessionAllocationAsync(
@@ -103,7 +103,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         if (eligibleStudentIds.Count == 0)
         {
             return Result<AutoAllocateSessionStudentsResponse>.Failure(
-                "UNPROCESSABLE: Đợt thi chưa có danh sách thí sinh dự thi (official_exam_candidates). Vui lòng nhập danh sách thí sinh trước khi phân bổ phòng.");
+                "UNPROCESSABLE: Đợt thi chưa có thí sinh nào trong danh sách dự thi. Vui lòng nhập hoặc thêm thí sinh ở Bước 1 trước khi chia phòng.");
         }
 
         var allActiveSessionShifts = await context.RealExamSessionShifts
@@ -145,7 +145,8 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                 "UNPROCESSABLE: Toàn bộ thí sinh trong danh sách dự thi đã được phân bổ phòng thi.");
         }
 
-        var targetShiftsResult = FilterTargetShifts(allActiveSessionShifts, request.ShiftIds);
+        var allocationNowUtc = DateTime.UtcNow;
+        var targetShiftsResult = FilterTargetShifts(allActiveSessionShifts, request.ShiftIds, allocationNowUtc);
         if (!targetShiftsResult.IsSuccess)
         {
             return Result<AutoAllocateSessionStudentsResponse>.Failure(targetShiftsResult.Error);
@@ -212,7 +213,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                     if (availableSetsInRoomCount < room.AssignedNow)
                     {
                         return Result<AutoAllocateSessionStudentsResponse>.Failure(
-                            $"UNPROCESSABLE: Không đủ bộ đề HANDED_OVER khả dụng cho phòng '{room.RoomLab}': cần cấp {room.AssignedNow} bộ đề không trùng lặp, hiện chỉ có {availableSetsInRoomCount} bộ đề khả dụng.");
+                            $"UNPROCESSABLE: Phòng '{room.RoomLab}' cần {room.AssignedNow} bộ đề không trùng, nhưng hiện chỉ có {availableSetsInRoomCount} bộ đề đã bàn giao khả dụng. Hãy yêu cầu Trưởng Bộ môn bàn giao thêm đề hoặc tắt tùy chọn phát đề ngay.");
                     }
                 }
             }
@@ -334,14 +335,16 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
 
     private static Result<List<RealExamSessionShift>> FilterTargetShifts(
         IReadOnlyList<RealExamSessionShift> allActiveSessionShifts,
-        IReadOnlyList<Guid>? requestedShiftIds)
+        IReadOnlyList<Guid>? requestedShiftIds,
+        DateTime nowUtc)
     {
         if (requestedShiftIds is null || requestedShiftIds.Count == 0)
         {
             var eligibleShifts = allActiveSessionShifts
                 .Where(shift =>
                     string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
-                    && !shift.IsExamPublished)
+                    && !shift.IsExamPublished
+                    && (shift.EndTime == default || OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) > nowUtc))
                 .ToList();
             return Result<List<RealExamSessionShift>>.Success(eligibleShifts);
         }
@@ -360,7 +363,13 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
             if (!string.Equals(found.Status, "scheduled", StringComparison.OrdinalIgnoreCase) || found.IsExamPublished)
             {
                 return Result<List<RealExamSessionShift>>.Failure(
-                    $"CONFLICT: Phòng thi '{found.RoomLab}' không còn ở trạng thái scheduled hoặc đã xuất bản đề thi nên không thể phân bổ tự động.");
+                    $"CONFLICT: Phòng thi '{found.RoomLab}' đã mở đề hoặc không còn ở trạng thái Đã lên lịch nên không thể phân bổ tự động.");
+            }
+
+            if (found.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(found.EndTime) <= nowUtc)
+            {
+                return Result<List<RealExamSessionShift>>.Failure(
+                    $"CONFLICT: Phòng thi '{found.RoomLab}' đã quá giờ kết thúc dự kiến nên không thể phân bổ tự động.");
             }
         }
 

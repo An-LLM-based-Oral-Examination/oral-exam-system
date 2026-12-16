@@ -1,5 +1,6 @@
 using System.Text.Json;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 using System.Text.RegularExpressions;
 using OralExamination.Application.Features.QuestionBank;
 
@@ -60,19 +61,21 @@ public static class SlotPresentationRules
     }
 
     public static string? Validate(string? typeCode, int minSubItems, int maxSubItems,
-        IReadOnlyList<ItemGroupRule>? groups, RoleplayRules? roleplayRules)
+        IReadOnlyList<ItemGroupRule>? groups, RoleplayRules? roleplayRules, string? archetypeCode = null)
     {
         var code = typeCode?.Trim().ToUpperInvariant();
+        var archetype = archetypeCode?.Trim().ToUpperInvariant();
         if (roleplayRules is not null)
         {
-            if (code != "AI_ROLEPLAY")
+            if (code != "AI_ROLEPLAY" && archetype != QuestionArchetype.AiRoleplay)
                 return "Chỉ bài đóng vai mới được cấu hình số gợi ý hội thoại.";
             if (roleplayRules.MinCues < 0 || roleplayRules.MaxCues > 10 || roleplayRules.MinCues > roleplayRules.MaxCues)
                 return "Số gợi ý phải nằm trong khoảng 0 đến 10 và tối thiểu không được vượt tối đa.";
         }
 
         if (groups is not { Count: > 0 }) return null;
-        if (code is not ("READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI"))
+        if (code is not ("READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI")
+            && archetype != QuestionArchetype.StimulusMultiOral)
             return "Loại bài này không hỗ trợ nhóm câu hỏi con.";
         if (minSubItems != maxSubItems || maxSubItems > QuestionAuthoringV4Validator.MaxSubItemsPerQuestion)
             return "Bài chia nhóm phải có số câu con cố định, tối đa 20 câu.";

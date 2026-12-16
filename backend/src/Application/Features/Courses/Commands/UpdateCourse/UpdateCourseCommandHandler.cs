@@ -64,6 +64,50 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
         var oldSummary =
             $"code={course.Code};name={course.Name};credits={course.Credits};academicProgramId={course.AcademicProgramId?.ToString() ?? "null"};semesterId={course.SemesterId};departmentHeadUserId={course.DepartmentHeadUserId?.ToString() ?? "null"};maxMockExamsPerDay={course.MaxMockExamsPerDay};maxLivePracticePerDay={course.MaxLivePracticePerDay?.ToString() ?? "null"};isActive={course.IsActive}";
 
+        if (wasActive && !request.IsActive)
+        {
+            var hasActiveOfficialShifts = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Session.CourseId == course.Id &&
+                          sh.Session.Status.ToLower() != "concluded" &&
+                          sh.Session.Status.ToLower() != "cancelled" &&
+                          (sh.Status.ToLower() == "scheduled" || sh.Status.ToLower() == "in_progress"),
+                    cancellationToken);
+            if (hasActiveOfficialShifts)
+            {
+                return Result<CourseDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có ca thi thật ở trạng thái scheduled hoặc in_progress.");
+            }
+
+            var hasActiveInClassShifts = await _context.InClassExamShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Class.CourseId == course.Id &&
+                          !sh.IsLocked &&
+                          (sh.Status.ToUpper() == "IN_PROGRESS" || sh.Status.ToUpper() == "CLOSED"),
+                    cancellationToken);
+            if (hasActiveInClassShifts)
+            {
+                return Result<CourseDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có ca kiểm tra trên lớp (MF-05) đang mở hoặc đã đóng chưa chốt sổ.");
+            }
+
+            var hasOpenAppeals = await _context.AppealRequests
+                .AsNoTracking()
+                .AnyAsync(
+                    a => a.Session.CourseId == course.Id &&
+                         (a.Status == AppealStatus.SubmittedToExamOffice ||
+                          a.Status == AppealStatus.AssignedToLecturer ||
+                          a.Status == AppealStatus.RegradedByLecturer),
+                    cancellationToken);
+            if (hasOpenAppeals)
+            {
+                return Result<CourseDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa môn học khi đang có đơn phúc khảo chưa xử lý xong.");
+            }
+        }
+
         Guid? targetProgramHeadId = null;
         if (request.AcademicProgramId.HasValue)
         {
@@ -214,10 +258,14 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
                     (cl.SemesterId == oldSemesterId || (oldOfferingId.HasValue && cl.CourseOfferingId == oldOfferingId.Value)),
                     cancellationToken);
 
-            if (hasDependentClasses || hasDependentLecturers)
+            var hasDependentOfficialSessions = await _context.OfficialExamSessions
+                .AsNoTracking()
+                .AnyAsync(s => s.CourseId == course.Id && s.SemesterId == oldSemesterId, cancellationToken);
+
+            if (hasDependentClasses || hasDependentLecturers || hasDependentOfficialSessions)
             {
                 return Result<CourseDto>.Failure(
-                    "CONFLICT: Không thể chuyển học kỳ của môn học vì đã có lớp học hoặc phân công giảng viên trong học kỳ hiện tại.");
+                    "CONFLICT: Không thể chuyển học kỳ của môn học vì đã có lớp học, phân công giảng viên hoặc kỳ thi thật trong học kỳ hiện tại.");
             }
 
             // Đồng bộ course_offerings trong cùng transaction
@@ -252,22 +300,39 @@ public sealed class UpdateCourseCommandHandler : IRequestHandler<UpdateCourseCom
                 oldOffering.UpdatedAt = now;
             }
 
+            if (!request.IsActive)
+            {
+                var otherEnabledOfferings = await _context.CourseOfferings
+                    .Where(co => co.CourseId == course.Id && co.IsEnabled)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var offering in otherEnabledOfferings)
+                {
+                    offering.IsEnabled = false;
+                    offering.UpdatedAt = now;
+                }
+            }
+
             course.SemesterId = newSemesterId;
+        }
+        else if (!request.IsActive)
+        {
+            var enabledOfferings = await _context.CourseOfferings
+                .Where(co => co.CourseId == course.Id && co.IsEnabled)
+                .ToListAsync(cancellationToken);
+
+            foreach (var offering in enabledOfferings)
+            {
+                offering.IsEnabled = false;
+                offering.UpdatedAt = now;
+            }
         }
         else if (course.SemesterId != Guid.Empty)
         {
             var currentOffering = await _context.CourseOfferings
                 .FirstOrDefaultAsync(co => co.CourseId == course.Id && co.SemesterId == course.SemesterId, cancellationToken);
 
-            if (!request.IsActive)
-            {
-                if (currentOffering is not null && currentOffering.IsEnabled)
-                {
-                    currentOffering.IsEnabled = false;
-                    currentOffering.UpdatedAt = now;
-                }
-            }
-            else if (currentOffering is null)
+            if (currentOffering is null)
             {
                 _context.CourseOfferings.Add(new CourseOffering
                 {

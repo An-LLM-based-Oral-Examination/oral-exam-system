@@ -30,6 +30,9 @@ import {
 import type {
   AudioSealResponse,
   AudioUploadAuthorization,
+  CheckInPhotoPolicy,
+  DirectCheckInVerificationResponse,
+  DirectCheckInVerificationStatus,
   OfficialExamAnswerSubmissionRequest,
   OfficialExamSubmissionStatusResponse,
   SealOfficialExamAudioRequest,
@@ -67,6 +70,7 @@ import type {
   SaveWritingDraftResponse,
   SectionCompletionReason,
   SlotCompletionReason,
+  StartOfficialExamResponse,
   SubmitOfficialQuestionAnswerRequest,
   SubmitOfficialQuestionAnswerResponse,
   TicketCheckInPhotoResponse,
@@ -107,6 +111,7 @@ function normalizeFollowUpItem(value: unknown): WorkstationFollowUpItem {
       'Câu hỏi phụ thiếu mã câu hỏi.',
       'questionId',
     ),
+    questionItemId: readNullableString(record, 'questionItemId'),
     followUpIndex: readNumber(record, 'followUpIndex') ?? 0,
     followUpPrompt: readNullableString(record, 'followUpPrompt'),
     generatedFollowUpPrompt: readNullableString(record, 'generatedFollowUpPrompt'),
@@ -379,6 +384,7 @@ function normalizeKioskWorkstationTicket(payload: unknown): KioskWorkstationTick
       readBoolean(record, 'isExamPublished') ??
       (base.questions.length > 0 || base.shiftStatus.toLowerCase() === 'in_progress'),
     isKioskLocked,
+    isSuspended: readBoolean(record, 'isSuspended') ?? false,
     deviceId: readNullableString(record, 'deviceId'),
     deviceLockedAt: readNullableString(record, 'deviceLockedAt'),
     deviceUnlockCount: readNumber(record, 'deviceUnlockCount') ?? 0,
@@ -413,6 +419,20 @@ function normalizeKioskWorkstationTicket(payload: unknown): KioskWorkstationTick
       readNullableString(record, 'checkInPhotoCapturedAtUtc', 'checkInPhotoCapturedAt') ??
       base.checkInPhotoCapturedAtUtc,
     requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? base.requireCheckInPhoto,
+    checkInPhotoPolicy:
+      (readNullableString(record, 'checkInPhotoPolicy') as CheckInPhotoPolicy | null) ??
+      base.checkInPhotoPolicy,
+    directCheckInVerificationStatus:
+      (readNullableString(
+        record,
+        'directCheckInVerificationStatus',
+      ) as DirectCheckInVerificationStatus | null) ?? base.directCheckInVerificationStatus,
+    directCheckInVerificationRequestedAtUtc:
+      readNullableString(record, 'directCheckInVerificationRequestedAtUtc') ??
+      base.directCheckInVerificationRequestedAtUtc,
+    directCheckInVerificationConfirmedAtUtc:
+      readNullableString(record, 'directCheckInVerificationConfirmedAtUtc') ??
+      base.directCheckInVerificationConfirmedAtUtc,
   }
 }
 
@@ -433,6 +453,8 @@ function normalizeKioskTicketState(payload: unknown): KioskTicketState {
     isKioskLocked:
       readBoolean(record, 'isKioskLocked', 'isLocked') ??
       (status.toUpperCase() === 'LOCKED' || violationCount >= lockThreshold),
+    isSuspended: readBoolean(record, 'isSuspended') ?? false,
+    examStartedAt: readNullableString(record, 'examStartedAt'),
     violationCount,
     maxViolations,
     lockThreshold,
@@ -470,6 +492,21 @@ function normalizeKioskTicketState(payload: unknown): KioskTicketState {
       'checkInPhotoCapturedAt',
     ),
     requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? undefined,
+    checkInPhotoPolicy: readNullableString(record, 'checkInPhotoPolicy') as
+      | CheckInPhotoPolicy
+      | undefined,
+    directCheckInVerificationStatus: readNullableString(
+      record,
+      'directCheckInVerificationStatus',
+    ) as DirectCheckInVerificationStatus | undefined,
+    directCheckInVerificationRequestedAtUtc: readNullableString(
+      record,
+      'directCheckInVerificationRequestedAtUtc',
+    ),
+    directCheckInVerificationConfirmedAtUtc: readNullableString(
+      record,
+      'directCheckInVerificationConfirmedAtUtc',
+    ),
   }
 }
 
@@ -513,11 +550,15 @@ function normalizeKioskHeartbeatResponse(payload: unknown): KioskHeartbeatRespon
   const record = requireRecord(unwrapPayload(payload), 'Phản hồi heartbeat Kiosk không hợp lệ.')
   const status = readString(record, 'ticketStatus', 'status') ?? 'IN_PROGRESS'
   const normalizedStatus = status.toUpperCase()
-  const isLocked = readBoolean(record, 'isLocked', 'isKioskLocked') ?? normalizedStatus === 'LOCKED'
+  const isSuspended = readBoolean(record, 'isSuspended') ?? false
+  const isLocked =
+    readBoolean(record, 'isLocked', 'isKioskLocked') ??
+    (normalizedStatus === 'LOCKED' || isSuspended)
   const deviceUnlockRequired = readBoolean(record, 'deviceUnlockRequired') ?? false
   const shouldTerminateExam =
     readBoolean(record, 'shouldTerminateExam') ??
     (isLocked ||
+      isSuspended ||
       normalizedStatus === 'LOCKED' ||
       normalizedStatus === 'SUBMITTED' ||
       normalizedStatus === 'PUBLISHED')
@@ -529,6 +570,7 @@ function normalizeKioskHeartbeatResponse(payload: unknown): KioskHeartbeatRespon
     status,
     shiftStatus: readNullableString(record, 'shiftStatus'),
     isLocked,
+    isSuspended,
     deviceUnlockRequired,
     shouldTerminateExam,
     notice: readNullableString(record, 'notice'),
@@ -737,6 +779,56 @@ export const kioskExamService = {
       { headers: mergedHeaders },
     )
     return normalizeKioskCheckIn(response.data)
+  },
+
+  async startExam(
+    ticketId: string,
+    headers?: KioskRequestHeaders,
+  ): Promise<StartOfficialExamResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/start`,
+      undefined,
+      { headers: buildKioskHeaders(headers), timeout: 30_000 },
+    )
+    const record = requireRecord(unwrapPayload(response.data), 'Phản hồi bắt đầu làm bài không hợp lệ.')
+    return {
+      ticketId: requiredString(record, 'ticketId', 'Phản hồi bắt đầu thi thiếu mã vé.'),
+      examStartedAt:
+        readString(record, 'examStartedAt') ?? new Date().toISOString(),
+      examDeadlineUtc: readNullableString(record, 'examDeadlineUtc'),
+      activeSectionId: readNullableString(record, 'activeSectionId'),
+      activeSlotId: readNullableString(record, 'activeSlotId'),
+      activeSlotDeadlineUtc: readNullableString(record, 'activeSlotDeadlineUtc'),
+      autoSubmittedOnTimeout: readBoolean(record, 'autoSubmittedOnTimeout') ?? false,
+    }
+  },
+
+  async requestDirectCheckInVerification(
+    ticketId: string,
+    reason: string,
+    headers?: KioskRequestHeaders,
+  ): Promise<DirectCheckInVerificationResponse> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/direct-check-in-verification/request`,
+      { reason: reason.trim() },
+      { headers: buildKioskHeaders(headers), timeout: 30_000 },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi yêu cầu xác minh trực tiếp không hợp lệ.',
+    )
+    return {
+      ticketId: requiredString(record, 'ticketId', 'Phản hồi xác minh thiếu mã vé.'),
+      shiftId: requiredString(record, 'shiftId', 'Phản hồi xác minh thiếu mã ca thi.'),
+      status: (readNullableString(record, 'status') ??
+        'PENDING') as DirectCheckInVerificationStatus,
+      reason: readString(record, 'reason') ?? reason.trim(),
+      requestedAtUtc:
+        readString(record, 'requestedAtUtc') ?? new Date().toISOString(),
+      confirmedByUserId: readNullableString(record, 'confirmedByUserId'),
+      confirmedAtUtc: readNullableString(record, 'confirmedAtUtc'),
+      note: readNullableString(record, 'note'),
+    }
   },
 
   async uploadCheckInPhoto(
@@ -1000,14 +1092,18 @@ export const kioskExamService = {
     ticketId: string,
     answers: OfficialExamAnswerSubmissionRequest[],
     headers?: KioskRequestHeaders,
-    options?: { finalizePerTurn?: boolean },
+    options?: { finalizePerTurn?: boolean; recordingLeaseToken?: string | null },
   ): Promise<SubmitOfficialExamResponse> {
     const payload: {
       answers: OfficialExamAnswerSubmissionRequest[]
       finalizePerTurn?: boolean
+      recordingLeaseToken?: string | null
     } = { answers }
     if (options?.finalizePerTurn !== undefined) {
       payload.finalizePerTurn = Boolean(options.finalizePerTurn)
+    }
+    if (options?.recordingLeaseToken) {
+      payload.recordingLeaseToken = options.recordingLeaseToken
     }
     const response = await apiClient.put<unknown>(
       `/official-exams/tickets/${encodeURIComponent(ticketId)}/submission`,

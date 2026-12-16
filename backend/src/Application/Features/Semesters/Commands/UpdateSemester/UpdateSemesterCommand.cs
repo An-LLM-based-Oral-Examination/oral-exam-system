@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -7,6 +8,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Semesters.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Semesters.Commands.UpdateSemester;
 
@@ -80,7 +82,98 @@ public sealed class UpdateSemesterCommandHandler
                 $"CONFLICT: Mã học kỳ '{normalizedCode}' đã được sử dụng bởi học kỳ khác.");
         }
 
-        var oldValues = $"{semester.Code} | {semester.Name} | active={semester.IsActive}";
+        var isNarrowingRange = request.StartDate > semester.StartDate || request.EndDate < semester.EndDate;
+        if (isNarrowingRange)
+        {
+            var hasOutOfRangeSession = await _context.OfficialExamSessions
+                .AsNoTracking()
+                .AnyAsync(
+                    s => s.SemesterId == semester.Id &&
+                         s.Status.ToLower() != "cancelled" &&
+                         (s.ExamDate < request.StartDate || s.ExamDate > request.EndDate),
+                    cancellationToken);
+            if (hasOutOfRangeSession)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có kỳ thi thật (OfficialExamSession) nằm ngoài khoảng ngày mới.");
+            }
+
+            var rangeStartUtc = request.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            var rangeEndExclusiveUtc = request.EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+            var hasOutOfRangeOfficialShift = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Session.SemesterId == semester.Id &&
+                          sh.Session.Status.ToLower() != "cancelled" &&
+                          sh.Status.ToLower() != "cancelled" &&
+                          (sh.StartTime < rangeStartUtc || sh.EndTime > rangeEndExclusiveUtc),
+                    cancellationToken);
+            if (hasOutOfRangeOfficialShift)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có ca thi thật (RealExamSessionShift) nằm ngoài khoảng ngày mới.");
+            }
+
+            var hasOutOfRangeInClassShift = await _context.InClassExamShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Class.SemesterId == semester.Id &&
+                          (sh.StartTime < rangeStartUtc || sh.EndTime > rangeEndExclusiveUtc),
+                    cancellationToken);
+            if (hasOutOfRangeInClassShift)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể thu hẹp thời gian học kỳ vì đang có ca kiểm tra trên lớp (InClassExamShift) nằm ngoài khoảng ngày mới.");
+            }
+        }
+
+        if (semester.IsActive && !request.IsActive)
+        {
+            var hasActiveOfficialShifts = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Session.SemesterId == semester.Id &&
+                          sh.Session.Status.ToLower() != "cancelled" &&
+                          (sh.Status.ToLower() == "scheduled" || sh.Status.ToLower() == "in_progress"),
+                    cancellationToken);
+            if (hasActiveOfficialShifts)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca thi thật đang lên lịch hoặc đang diễn ra (scheduled/in_progress).");
+            }
+
+            var hasActiveInClassShifts = await _context.InClassExamShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Class.SemesterId == semester.Id &&
+                          !sh.IsLocked &&
+                          (sh.Status.ToUpper() == "SCHEDULED" ||
+                           sh.Status.ToUpper() == "IN_PROGRESS" ||
+                           sh.Status.ToUpper() == "CLOSED"),
+                    cancellationToken);
+            if (hasActiveInClassShifts)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn ca kiểm tra trên lớp chưa chốt điểm (SCHEDULED/IN_PROGRESS/CLOSED).");
+            }
+
+            var hasOpenAppeals = await _context.AppealRequests
+                .AsNoTracking()
+                .AnyAsync(
+                    a => a.Ticket.Shift.Session.SemesterId == semester.Id &&
+                         (a.Status == AppealStatus.SubmittedToExamOffice ||
+                          a.Status == AppealStatus.AssignedToLecturer ||
+                          a.Status == AppealStatus.RegradedByLecturer),
+                    cancellationToken);
+            if (hasOpenAppeals)
+            {
+                return Result<SemesterItemDto>.Failure(
+                    "CONFLICT: Không thể vô hiệu hóa học kỳ khi vẫn còn đơn phúc khảo đang chờ xử lý.");
+            }
+        }
+
+        var oldValues = $"{semester.Code} | {semester.Name} | start={semester.StartDate:yyyy-MM-dd} | end={semester.EndDate:yyyy-MM-dd} | active={semester.IsActive}";
         semester.Code = normalizedCode;
         semester.Name = trimmedName;
         semester.StartDate = request.StartDate;
@@ -95,7 +188,7 @@ public sealed class UpdateSemesterCommandHandler
             EntityName = "semesters",
             EntityId = semester.Id,
             OldValues = oldValues,
-            NewValues = $"{semester.Code} | {semester.Name} | active={semester.IsActive}",
+            NewValues = $"{semester.Code} | {semester.Name} | start={semester.StartDate:yyyy-MM-dd} | end={semester.EndDate:yyyy-MM-dd} | active={semester.IsActive}",
             CreatedAt = DateTime.UtcNow
         });
 

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -15,25 +16,61 @@ internal static class ShiftMutationGuard
     {
         if (shift.IsExamPublished || shift.PublishedAt.HasValue) return ShiftMutationErrors.Published;
         if (!string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)) return ShiftMutationErrors.NotScheduled;
-        if (!allowPastStartWhenUnopened && shift.StartTime <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
+        if (!allowPastStartWhenUnopened && OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime) <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
         var tickets = context.StudentExamTickets.Where(ticket => ticket.ShiftId == shift.Id);
         if (await context.ExamQuestionSubmissions.AnyAsync(submission => tickets.Any(ticket => ticket.Id == submission.TicketId), cancellationToken))
             return ShiftMutationErrors.HasSubmissions;
         if (await context.ExamAntiCheatLogs.AnyAsync(log => log.ShiftId == shift.Id || tickets.Any(ticket => ticket.Id == log.TicketId), cancellationToken))
             return ShiftMutationErrors.HasAntiCheatLogs;
         if (deleting && !allowRevokeUnusedTickets && await tickets.AnyAsync(cancellationToken)) return ShiftMutationErrors.HasTickets;
-        if (await HasInProgressAttendanceHistoryForTicketsAsync(context, tickets, cancellationToken))
-            return ShiftMutationErrors.HasUsedTickets;
-        if (await tickets.AnyAsync(ticket => ticket.Status != ExamTicketStatus.Scheduled || ticket.IsLocked
-                || ticket.ExamStartedAt.HasValue
-                || ticket.CheckInPhotoCapturedAt.HasValue
-                || ticket.DirectCheckInVerificationConfirmedAt.HasValue
-                || ticket.SubmittedAt.HasValue || ticket.GradesPublishedAt.HasValue
-                || ticket.AudioObjectKey != null || ticket.AudioR2Url != null || ticket.AudioHashSha256 != null
-                || ticket.AudioVerifiedAt.HasValue || ticket.LecturerAudit != null
-                || ticket.DeviceId != null || ticket.DeviceUnlockCount > 0, cancellationToken))
+        if (await HasProtectedTicketActivityAsync(context, tickets, cancellationToken))
             return ShiftMutationErrors.HasUsedTickets;
         return null;
+    }
+
+    internal static async Task<bool> HasProtectedTicketActivityAsync(
+        IApplicationDbContext context,
+        IQueryable<StudentExamTicket> tickets,
+        CancellationToken cancellationToken)
+    {
+        if (await tickets.AnyAsync(ticket => ticket.Status != ExamTicketStatus.Scheduled
+                || ticket.IsLocked
+                || ticket.ExamStartedAt.HasValue
+                || ticket.CheckInPhotoObjectKey != null
+                || ticket.CheckInPhotoCapturedAt.HasValue
+                || ticket.DirectCheckInVerificationRequestedAt.HasValue
+                || ticket.DirectCheckInVerificationConfirmedAt.HasValue
+                || (ticket.DirectCheckInVerificationStatus != null
+                    && ticket.DirectCheckInVerificationStatus != ""
+                    && ticket.DirectCheckInVerificationStatus != "NONE")
+                || ticket.SubmittedAt.HasValue
+                || ticket.GradesPublishedAt.HasValue
+                || ticket.AudioObjectKey != null
+                || ticket.AudioR2Url != null
+                || ticket.AudioHashSha256 != null
+                || ticket.AudioVerifiedAt.HasValue
+                || ticket.LecturerAudit != null
+                || ticket.DeviceId != null
+                || ticket.DeviceLockedAt.HasValue
+                || ticket.DeviceSessionTokenHash != null
+                || ticket.DeviceUnlockCount > 0, cancellationToken))
+        {
+            return true;
+        }
+
+        if (await context.KioskEmergencyExitChallenges.AsNoTracking().AnyAsync(
+            challenge => tickets.Any(ticket => ticket.Id == challenge.TicketId), cancellationToken))
+        {
+            return true;
+        }
+
+        if (await context.AppealRequests.AsNoTracking().AnyAsync(
+            appeal => tickets.Any(ticket => ticket.Id == appeal.TicketId), cancellationToken))
+        {
+            return true;
+        }
+
+        return await HasInProgressAttendanceHistoryForTicketsAsync(context, tickets, cancellationToken);
     }
 
     public static async Task<bool> HasInProgressAttendanceHistoryAsync(
@@ -54,7 +91,7 @@ internal static class ShiftMutationGuard
         return attendanceHistory.Any(log => MatchesInProgressAttendance(log.OldValues, log.NewValues, inProgressStatus));
     }
 
-    private static async Task<bool> HasInProgressAttendanceHistoryForTicketsAsync(
+    internal static async Task<bool> HasInProgressAttendanceHistoryForTicketsAsync(
         IApplicationDbContext context,
         IQueryable<StudentExamTicket> tickets,
         CancellationToken cancellationToken)

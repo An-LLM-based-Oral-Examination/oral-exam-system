@@ -1435,4 +1435,28 @@ describe('PracticeSessionPage M3 fixes', () => {
       }),
     )
   })
+
+  it('shows 410 expiry exit guidance and Đóng hộp thoại cancel label when session is expired on server', async () => {
+    setupRuntime()
+    const baseRuntime = loadPracticeRuntime(SESSION_ID)!
+    savePracticeRuntime({
+      ...baseRuntime,
+      pendingAnswerId: ANSWER_ID,
+      resolvedAnswer: null,
+    })
+    vi.mocked(practiceService.getSession).mockRejectedValueOnce({
+      status: 410,
+      title: 'Session Expired',
+      detail: 'Phiên luyện tập đã hết hạn do không tương tác.',
+    })
+
+    renderPracticeSession()
+
+    expect(
+      await screen.findByText(/Bạn có thể bấm Kết thúc phiên \(X\) để tạo phiên mới/i),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kết thúc phiên luyện tập' }))
+    expect(await screen.findByRole('button', { name: 'Đóng hộp thoại' })).toBeInTheDocument()
+  })
 })

@@ -77,12 +77,32 @@ internal static class AppealGradeApplicationHelper
                 .ThenInclude(q => q.Items)
             .ToListAsync(cancellationToken);
 
-        var scoped = appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue;
-        var auditedScore = approvedScore;
-        if (scoped)
+        var regradeLecturerId = appeal.AssignedTo ?? fallbackLecturerId;
+        var regradeLecturerName = appeal.AssignedToUser?.FullName;
+        if (string.IsNullOrWhiteSpace(regradeLecturerName) && regradeLecturerId != Guid.Empty)
         {
-            // Missing answers have no submission row. Include earlier decisions and this
-            // pending change only for aggregation, without creating student submissions.
+            regradeLecturerName = await context.Users.AsNoTracking()
+                .Where(u => u.Id == regradeLecturerId)
+                .Select(u => u.FullName)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        var regraderLabel = string.IsNullOrWhiteSpace(regradeLecturerName)
+            ? "Giảng viên phúc khảo độc lập"
+            : regradeLecturerName.Trim();
+        var isPerQuestionAppeal = (appeal.SubmissionId.HasValue && appeal.SubmissionId.Value != Guid.Empty)
+            || appeal.TargetQuestionId.HasValue;
+        var appealScopeLabel = isPerQuestionAppeal ? "Phúc khảo câu hỏi" : "Phúc khảo toàn bài";
+        var appealDetailNote = string.IsNullOrWhiteSpace(normalizedNotes)
+            ? (isPerQuestionAppeal
+                ? $"Cập nhật điểm câu hỏi thành {approvedScore:0.##}/10."
+                : $"Điều chỉnh điểm toàn vé thành {approvedScore:0.##}/10.")
+            : normalizedNotes;
+        var appealReasonEntry = $"[{appealScopeLabel} - GV chấm lại: {regraderLabel}] {appealDetailNote}";
+
+        var auditedScore = approvedScore;
+        if (isPerQuestionAppeal)
+        {
             var decisions = await MissingAnswerScores.Approved(context)
                 .Where(a => a.TicketId == appeal.TicketId && a.Id != appeal.Id)
                 .ToListAsync(cancellationToken);
@@ -115,10 +135,19 @@ internal static class AppealGradeApplicationHelper
             .FirstOrDefaultAsync(a => a.TicketId == appeal.TicketId, cancellationToken);
         if (audit != null)
         {
-            if (!string.IsNullOrWhiteSpace(normalizedNotes)
-                && audit.OverrideReason?.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase) != true)
+            var existingReason = audit.OverrideReason?.Trim();
+            if (!string.IsNullOrWhiteSpace(existingReason)
+                && existingReason.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase)
+                && auditedScore > 0m)
             {
-                audit.OverrideReason = normalizedNotes;
+                var archivedAbsentReason = "[ĐÃ ĐIỀU CHỈNH VẮNG THI]" + existingReason["[ABSENT]".Length..];
+                audit.OverrideReason = $"{archivedAbsentReason}\n{appealReasonEntry}";
+            }
+            else
+            {
+                audit.OverrideReason = string.IsNullOrWhiteSpace(existingReason)
+                    ? appealReasonEntry
+                    : $"{existingReason}\n{appealReasonEntry}";
             }
 
             audit.AuditedScore = auditedScore;
@@ -129,14 +158,12 @@ internal static class AppealGradeApplicationHelper
             {
                 Id = Guid.NewGuid(),
                 TicketId = appeal.TicketId,
-                LecturerId = appeal.AssignedTo ?? fallbackLecturerId,
-                OriginalAiScore = (scoped ? null : appeal.OriginalScore)
+                LecturerId = regradeLecturerId,
+                OriginalAiScore = (isPerQuestionAppeal ? null : appeal.OriginalScore)
                     ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(ticketSubmissions, ticketSetQuestions)
                     ?? 0m,
                 AuditedScore = auditedScore,
-                OverrideReason = string.IsNullOrWhiteSpace(normalizedNotes)
-                    ? "Điều chỉnh điểm theo kết quả chấm lại phúc khảo."
-                    : normalizedNotes,
+                OverrideReason = appealReasonEntry,
                 IsLocked = true,
                 AuditedAt = DateTime.UtcNow
             };

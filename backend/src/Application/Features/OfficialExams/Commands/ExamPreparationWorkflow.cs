@@ -191,6 +191,21 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (usages.Values.Any(v => v > ExamReuseRules.Limit(requiredSetCount, b.ReusePercent)))
                 return Fail("CONFLICT: Tỷ lệ mới thấp hơn số lượt câu đã được sử dụng trong kỳ thi.");
 
+            if (await db.OfficialExamSessionSets.AsNoTracking()
+                .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
+            {
+                return Fail("CONFLICT: SESSION_HAS_HANDED_OVER_SETS: Kỳ thi đã có bộ đề được bàn giao. Hãy rút các bộ đề bàn giao trước khi thay đổi cấu trúc đề.");
+            }
+
+            var hasPublishedShift = await db.RealExamSessionShifts.AsNoTracking()
+                .AnyAsync(sh => sh.SessionId == session.Id && sh.Status != "cancelled" && sh.IsExamPublished, ct);
+            var hasTickets = await db.StudentExamTickets.AsNoTracking()
+                .AnyAsync(t => t.Shift != null && t.Shift.SessionId == session.Id, ct);
+            if (hasPublishedShift || hasTickets)
+            {
+                return Fail("CONFLICT: SESSION_ALREADY_PUBLISHED_OR_TICKETED: Kỳ thi đã mở ca hoặc phát vé thi, không thể thay đổi cấu trúc đề.");
+            }
+
             var defaultType = await EnsureDefaultQuestionTypeAsync(session.CourseId, c.ActorId, ct);
             var oldReusePercent = session.ReusePercent;
             session.ReusePercent = b.ReusePercent;
@@ -574,6 +589,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
         if (c.Action == PreparationAction.AssignBatch)
         {
+            if (session.HandedOverAt.HasValue
+                || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
+                return Fail("CONFLICT: Kỳ thi đã bàn giao bộ đề, không thể phân công soạn đề mới.");
+
             var b = c.Assignments;
             if (b is null || b.Lecturers is null || b.Lecturers.Count == 0 || b.Lecturers.Any(x => x is null) ||
                 b.Lecturers.Select(x => x.LecturerId).Distinct().Count() != b.Lecturers.Count || b.Lecturers.Any(x => x.SetCount is < 1 or > MaxAssignmentSetCount) ||
@@ -641,6 +660,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
         if (c.Action == PreparationAction.Assign)
         {
+            if (session.HandedOverAt.HasValue
+                || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct))
+                return Fail("CONFLICT: Kỳ thi đã bàn giao bộ đề, không thể phân công soạn đề mới.");
+
             var b = c.Assignment;
             if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Deadline.ToUniversalTime() > preparationDeadline || b.Notes?.Length > 2000)
                 return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
@@ -712,6 +735,27 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             if (sets.Count != ids.Count || sets.Any(x => x.CourseId != session.CourseId || !x.IsActive || x.IsSampleSet || x.Status != ExamSetStatus.Official))
             {
                 return Fail("UNPROCESSABLE: EXAM_SET_NOT_OFFICIAL: Chỉ có thể bàn giao các bộ đề đã được duyệt chính thức (OFFICIAL) thuộc đúng môn học.");
+            }
+
+            var distinctSelectedStructureIds = sets.Select(x => x.StructureId).Distinct().ToList();
+            if (distinctSelectedStructureIds.Count > 1)
+            {
+                return Fail("UNPROCESSABLE: MIXED_BLUEPRINT_SETS: Tất cả bộ đề bàn giao cho cùng một kỳ thi phải thuộc cùng một phiên bản Khung đề.");
+            }
+
+            if (session.ExamStructureId.HasValue && session.ExamStructureId.Value != distinctSelectedStructureIds[0])
+            {
+                return Fail("CONFLICT: MIXED_BLUEPRINT_SETS: Bộ đề bàn giao không khớp phiên bản Khung đề đã cấu hình cho kỳ thi.");
+            }
+
+            var existingHandedOverStructureIds = await db.OfficialExamSessionSets.AsNoTracking()
+                .Where(ss => ss.SessionId == session.Id && ss.RevokedAt == null)
+                .Select(ss => ss.StructureId)
+                .Distinct()
+                .ToListAsync(ct);
+            if (existingHandedOverStructureIds.Any(id => id != distinctSelectedStructureIds[0]))
+            {
+                return Fail("UNPROCESSABLE: MIXED_BLUEPRINT_SETS: Kỳ thi đã có bộ đề bàn giao thuộc phiên bản Khung đề khác. Không thể bàn giao trộn nhiều phiên bản Khung đề trong cùng một kỳ thi.");
             }
 
             // Chặn trùng bộ đề trong cùng học kỳ (FE vs RE cùng kỳ)
@@ -1184,6 +1228,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             .Include(a => a.Course)
                 .ThenInclude(course => course.AcademicProgram)
             .Include(a => a.Session)
+            .Include(a => a.Structure)
             .FirstOrDefaultAsync(a => a.Id == c.Id, ct);
         if (assignment is null)
             return Fail("NOT_FOUND: Không tìm thấy phân công soạn đề.");
@@ -1202,6 +1247,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         {
             if (session is not null && session.ExamStructureId.HasValue && assignment.StructureId != session.ExamStructureId.Value)
                 return Fail("CONFLICT: Phân công gắn với phiên bản cấu trúc cũ, không thể cập nhật.");
+            if (session is null && !(assignment.Structure?.IsActive ?? false))
+                return Fail("CONFLICT: Phiên bản Khung đề của phân công bổ sung kho đã ngừng hoạt động, không thể cập nhật.");
 
             var b = c.AssignmentUpdate;
             if (b is null || b.SetCount is < 1 or > MaxAssignmentSetCount || b.Deadline.Kind == DateTimeKind.Unspecified ||
@@ -1209,6 +1256,13 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 (session?.PreparationDeadline is not null && b.Deadline.ToUniversalTime() > session.PreparationDeadline.Value) ||
                 b.Notes?.Length > 2000)
                 return Fail($"VALIDATION: Số đề phải từ 1 đến {MaxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và không sau hạn bàn giao.");
+
+            var committedSetCount = await db.ExamSets.AsNoTracking()
+                .CountAsync(x => x.AssignmentId == assignment.Id
+                    && x.IsActive
+                    && (x.Status == ExamSetStatus.SubmittedForReview || x.Status == ExamSetStatus.Official), ct);
+            if (b.SetCount < committedSetCount)
+                return Fail($"CONFLICT: Không thể hạ số bộ đề ({b.SetCount}) thấp hơn số bộ đề đã gửi duyệt hoặc đã duyệt chính thức ({committedSetCount}).");
 
             var newDeadlineUtc = b.Deadline.ToUniversalTime();
             var newNotes = b.Notes?.Trim();

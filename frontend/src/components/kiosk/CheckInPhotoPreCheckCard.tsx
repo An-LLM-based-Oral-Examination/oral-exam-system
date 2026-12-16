@@ -9,7 +9,12 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { kioskExamService } from '@/services/kioskExam.service'
-import type { KioskRequestHeaders, TicketCheckInPhotoResponse } from '@/types/kiosk.types'
+import type {
+  CheckInPhotoPolicy,
+  DirectCheckInVerificationStatus,
+  KioskRequestHeaders,
+  TicketCheckInPhotoResponse,
+} from '@/types/kiosk.types'
 import {
   captureVideoFrameAsJpeg,
   formatCheckInPhotoTime,
@@ -35,12 +40,16 @@ export interface CheckInPhotoPreCheckCardProps {
   hasCheckInPhoto: boolean
   capturedAtUtc?: string | null
   requireCheckInPhoto: boolean
+  checkInPhotoPolicy?: CheckInPhotoPolicy
+  directCheckInVerificationStatus?: DirectCheckInVerificationStatus
   autoStartCamera: boolean
   disabled?: boolean
   fallbackConfirmed: boolean
   headers?: KioskRequestHeaders
   onPhotoUploaded: (response: TicketCheckInPhotoResponse) => void
   onConfirmCameraUnavailable: (details: string) => Promise<void>
+  onRequestDirectCheckInVerification?: (reason: string) => Promise<void>
+  onRefreshDirectVerification?: () => Promise<void>
   onOpenSavedPhoto?: () => void
   onPhaseChange?: (phase: CheckInPhotoCameraPhase) => void
 }
@@ -82,15 +91,24 @@ export function CheckInPhotoPreCheckCard({
   hasCheckInPhoto,
   capturedAtUtc,
   requireCheckInPhoto,
+  checkInPhotoPolicy,
+  directCheckInVerificationStatus = 'NONE',
   autoStartCamera,
   disabled = false,
   fallbackConfirmed,
   headers,
   onPhotoUploaded,
   onConfirmCameraUnavailable,
+  onRequestDirectCheckInVerification,
+  onRefreshDirectVerification,
   onOpenSavedPhoto,
   onPhaseChange,
 }: CheckInPhotoPreCheckCardProps) {
+  const effectivePolicy: CheckInPhotoPolicy =
+    checkInPhotoPolicy ?? (requireCheckInPhoto ? 'REQUIRED_PHOTO_ONLY' : 'DISABLED')
+  const allowProctorFallback = effectivePolicy === 'REQUIRED_WITH_PROCTOR_FALLBACK'
+  const isDirectConfirmed = directCheckInVerificationStatus === 'CONFIRMED'
+  const isDirectPending = directCheckInVerificationStatus === 'PENDING'
   const cameraSupported = isCameraApiAvailable()
   const [retaking, setRetaking] = useState(false)
   const [phase, setPhase] = useState<CheckInPhotoCameraPhase>(() =>
@@ -360,7 +378,7 @@ export function CheckInPhotoPreCheckCard({
   }
 
   const handleContinueWithoutCamera = async () => {
-    if (disabled || confirmingFallback || requireCheckInPhoto) return
+    if (disabled || confirmingFallback) return
     stopCamera()
     setVideoFrameReady(false)
     setConfirmingFallback(true)
@@ -368,7 +386,11 @@ export function CheckInPhotoPreCheckCard({
       const reason = cameraError
         ? `${cameraError.code}: ${cameraError.message}`
         : 'CameraUnavailable: Thiết bị không phát hiện hoặc lỗi camera tại bước Pre-Check.'
-      await onConfirmCameraUnavailable(reason)
+      if (requireCheckInPhoto && allowProctorFallback && onRequestDirectCheckInVerification) {
+        await onRequestDirectCheckInVerification(reason)
+      } else if (!requireCheckInPhoto) {
+        await onConfirmCameraUnavailable(reason)
+      }
     } finally {
       if (mountedRef.current) {
         setConfirmingFallback(false)
@@ -402,6 +424,16 @@ export function CheckInPhotoPreCheckCard({
             <CheckCircle2 className="size-3.5" aria-hidden="true" />
             Đã chụp ảnh xác thực
           </span>
+        ) : isDirectConfirmed ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]">
+            <CheckCircle2 className="size-3.5" aria-hidden="true" />
+            Giám thị đã xác minh trực tiếp
+          </span>
+        ) : isDirectPending ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]">
+            <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+            Chờ Giám thị xác minh
+          </span>
         ) : fallbackConfirmed && !requireCheckInPhoto ? (
           <span className="inline-flex items-center gap-1 rounded-full border border-[#ead9ae] bg-[#fff9ec] px-2.5 py-1 text-xs font-bold text-[#8a5d17]">
             <AlertTriangle className="size-3.5" aria-hidden="true" />
@@ -428,7 +460,48 @@ export function CheckInPhotoPreCheckCard({
         </div>
       ) : null}
 
-      {isConfirmedView ? (
+      {!isConfirmedView && (isDirectConfirmed || isDirectPending) ? (
+        <div
+          className={cn(
+            'mt-3 space-y-2.5 rounded-xl border px-3.5 py-3 text-xs',
+            isDirectConfirmed
+              ? 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
+              : 'border-[#ead9ae] bg-[#fff9ec] text-[#855209]',
+          )}
+        >
+          <p className="font-bold">
+            {isDirectConfirmed
+              ? 'Giám thị đã xác nhận đối chiếu thẻ SV/CCCD trực tiếp. Bạn có thể tiếp tục bắt đầu làm bài.'
+              : 'Đã gửi yêu cầu Giám thị xác minh trực tiếp do không chụp được ảnh webcam. Vui lòng xuất trình thẻ SV/CCCD cho Giám thị phòng thi.'}
+          </p>
+          {isDirectPending ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {onRefreshDirectVerification ? (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void onRefreshDirectVerification()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#F4FBFD] disabled:opacity-50"
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  Kiểm tra lại xác nhận của Giám thị
+                </button>
+              ) : null}
+              {cameraSupported ? (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void startCamera()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7290B0] bg-white px-3 text-xs font-bold text-[#1E3A5F] transition enabled:hover:bg-[#F4FBFD] disabled:opacity-50"
+                >
+                  <Camera className="size-3.5" aria-hidden="true" />
+                  Thử mở lại camera
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : isConfirmedView ? (
         <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5">
             {activePreviewUrl ? (
@@ -587,7 +660,9 @@ export function CheckInPhotoPreCheckCard({
               </p>
               <p className="font-medium">
                 {requireCheckInPhoto
-                  ? 'Kỳ thi này bắt buộc chụp ảnh xác thực khuôn mặt trước khi vào làm bài. Vui lòng cấp quyền camera hoặc báo Giám thị đổi máy có webcam.'
+                  ? allowProctorFallback
+                    ? 'Nếu không có webcam hoặc không cấp quyền được camera, bạn có thể gửi yêu cầu Giám thị đối chiếu thẻ SV/CCCD trực tiếp.'
+                    : 'Kỳ thi này bắt buộc chụp ảnh xác thực khuôn mặt trước khi vào làm bài. Vui lòng cấp quyền camera hoặc báo Giám thị đổi máy có webcam.'
                   : fallbackConfirmed
                     ? 'Hệ thống đã ghi nhận cảnh báo thiếu camera cho Giám thị đối chiếu thẻ SV trực tiếp. Bạn có thể tiếp tục bắt đầu làm bài.'
                     : 'Nếu thiết bị không có webcam hoặc không thể cấp quyền, bạn có thể xác nhận tiếp tục để Giám thị kiểm tra thẻ SV/CCCD trực tiếp.'}
@@ -605,6 +680,22 @@ export function CheckInPhotoPreCheckCard({
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 Thử mở lại camera
+              </button>
+            ) : null}
+
+            {requireCheckInPhoto && allowProctorFallback && onRequestDirectCheckInVerification ? (
+              <button
+                type="button"
+                disabled={disabled || confirmingFallback}
+                onClick={() => void handleContinueWithoutCamera()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#d69e2e] bg-[#fff8e7] px-3 text-xs font-bold text-[#8a5d17] transition enabled:hover:bg-[#feefc7] disabled:opacity-50"
+              >
+                {confirmingFallback ? (
+                  <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="size-3.5" aria-hidden="true" />
+                )}
+                Yêu cầu Giám thị xác minh trực tiếp
               </button>
             ) : null}
 

@@ -39,6 +39,10 @@ public class AiGradingRequest
     public bool EnableCrossFamilyCouncil { get; set; } = false;
     public decimal? SttConfidenceScore { get; set; }
     public decimal? TranscriptEditRatio { get; set; }
+    public string? GradingMode { get; set; }
+    public string? QuestionArchetype { get; set; }
+    public string? CrossBlockSourceText { get; set; }
+    public string? CrossBlockSourcePrompt { get; set; }
 }
 
 public class AiGradingResult
@@ -66,6 +70,15 @@ public class GradingDetailDto
 public interface IAiGradingService
 {
     Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken);
+}
+
+public interface IAudioNativeGradingService
+{
+    Task<AiGradingResult> GradeAudioNativeAsync(
+        AiGradingRequest request,
+        string audioBase64,
+        string audioMimeType,
+        CancellationToken cancellationToken);
 }
 
 public static class FollowUpPromptBuilder

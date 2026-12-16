@@ -1,4 +1,3 @@
-import '@/styles/eoPortal.css'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import type { ExamAntiCheatLog, ExamShift } from '@/types/officialExam.types'
 import type { ProctorSeatItem, ShiftAttendanceMonitor } from '@/types/proctor.types'
@@ -182,7 +181,7 @@ export function severityChipClass(severity?: string | null): string {
 export function attendanceStatusMeta(seat: ProctorSeatItem) {
   if (seat.isSuspended) {
     return {
-      label: 'Tạm dừng',
+      label: 'Đình chỉ thi (0đ)',
       chip: eoUi.pillDanger,
     }
   }

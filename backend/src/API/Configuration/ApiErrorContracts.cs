@@ -1,4 +1,5 @@
 using System.Text.Json;
+using API.Common;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -62,21 +63,24 @@ public static class ApiProblems
         var resolvedTitle = string.IsNullOrWhiteSpace(title) ? ReasonPhrases.GetReasonPhrase(status) : title;
         if (string.IsNullOrWhiteSpace(resolvedTitle)) resolvedTitle = "Yêu cầu không thành công.";
 
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(detail);
+        var resolvedDetail = string.IsNullOrWhiteSpace(cleanDetail) ? resolvedTitle : cleanDetail;
+
         var problem = new ProblemDetails
         {
             Status = status,
             Title = resolvedTitle,
-            Detail = string.IsNullOrWhiteSpace(detail) ? resolvedTitle : detail,
+            Detail = resolvedDetail,
             Type = string.IsNullOrWhiteSpace(type) ? "https://tools.ietf.org/html/rfc7807" : type
         };
 
         if (context is not null)
         {
-            Enrich(context, problem, status, errorCode);
+            Enrich(context, problem, status, errorCode ?? extractedCode);
         }
         else if (!problem.Extensions.ContainsKey("errorCode"))
         {
-            problem.Extensions["errorCode"] = errorCode ?? DefaultCode(status);
+            problem.Extensions["errorCode"] = errorCode ?? extractedCode ?? DefaultCode(status);
         }
 
         return problem;
@@ -87,11 +91,19 @@ public static class ApiProblems
         problem.Status = status;
         problem.Title = string.IsNullOrWhiteSpace(problem.Title) ? ReasonPhrases.GetReasonPhrase(status) : problem.Title;
         if (string.IsNullOrWhiteSpace(problem.Title)) problem.Title = "Yêu cầu không thành công.";
-        problem.Detail = string.IsNullOrWhiteSpace(problem.Detail) ? problem.Title : problem.Detail;
+        var (extractedCode, sanitizedDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(problem.Detail);
+        problem.Detail = string.IsNullOrWhiteSpace(sanitizedDetail) ? problem.Title : sanitizedDetail;
         problem.Type ??= "about:blank";
         problem.Instance = context.Request.Path;
-        if (!problem.Extensions.ContainsKey("errorCode"))
-            problem.Extensions["errorCode"] = errorCode ?? (problem.Extensions.TryGetValue("code", out var code) ? code : null) ?? DefaultCode(status);
+        if (!problem.Extensions.TryGetValue("errorCode", out var existingErrorCode)
+            || existingErrorCode is null
+            || (existingErrorCode is string existingCodeText && string.IsNullOrWhiteSpace(existingCodeText)))
+        {
+            problem.Extensions["errorCode"] = errorCode
+                ?? (problem.Extensions.TryGetValue("code", out var code) ? code : null)
+                ?? extractedCode
+                ?? DefaultCode(status);
+        }
         problem.Extensions["traceId"] = context.TraceIdentifier;
     }
 

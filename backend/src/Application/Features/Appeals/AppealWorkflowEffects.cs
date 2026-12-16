@@ -60,19 +60,35 @@ internal static class AppealWorkflowEffects
         });
     }
 
+    internal static Guid? ResolveEffectiveSemesterId(OfficialExamSession? session, Course? courseOverride = null)
+    {
+        if (session is not null && session.SemesterId != Guid.Empty)
+        {
+            return session.SemesterId;
+        }
+
+        var course = courseOverride ?? session?.Course;
+        if (course is not null && course.SemesterId != Guid.Empty)
+        {
+            return course.SemesterId;
+        }
+
+        return null;
+    }
+
     internal static async Task<(Dictionary<Guid, Course> Courses, Dictionary<Guid, Semester> Semesters)>
         LoadCourseAndSemesterLookupsAsync(
             IApplicationDbContext context,
             IEnumerable<OfficialExamSession?> sessions,
             CancellationToken cancellationToken)
     {
+        var sessionList = sessions.Where(s => s is not null).ToList();
         var courseIds = new HashSet<Guid>();
         var semesterIds = new HashSet<Guid>();
 
-        foreach (var session in sessions)
+        foreach (var session in sessionList)
         {
-            if (session is null) continue;
-            if (session.CourseId != Guid.Empty) courseIds.Add(session.CourseId);
+            if (session!.CourseId != Guid.Empty) courseIds.Add(session.CourseId);
             if (session.SemesterId != Guid.Empty) semesterIds.Add(session.SemesterId);
         }
 
@@ -81,6 +97,16 @@ internal static class AppealWorkflowEffects
             : await context.Courses.AsNoTracking()
                 .Where(c => courseIds.Contains(c.Id))
                 .ToDictionaryAsync(c => c.Id, cancellationToken);
+
+        foreach (var session in sessionList)
+        {
+            if (session!.SemesterId == Guid.Empty && session.CourseId != Guid.Empty
+                && courses.TryGetValue(session.CourseId, out var fallbackCourse)
+                && fallbackCourse.SemesterId != Guid.Empty)
+            {
+                semesterIds.Add(fallbackCourse.SemesterId);
+            }
+        }
 
         var semesters = semesterIds.Count == 0
             ? new Dictionary<Guid, Semester>()
@@ -106,14 +132,16 @@ internal static class AppealWorkflowEffects
         var session = sessionOverride ?? appeal.Ticket?.Shift?.Session ?? appeal.Session;
         var resolvedCourseId = courseOverride?.Id
             ?? (session is not null && session.CourseId != Guid.Empty ? session.CourseId : (Guid?)null);
-        var resolvedSemesterId = semesterOverride?.Id
-            ?? (session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null);
 
         var course = courseOverride
             ?? session?.Course
             ?? (resolvedCourseId.HasValue && coursesById is not null
                 ? coursesById.GetValueOrDefault(resolvedCourseId.Value)
                 : null);
+
+        var resolvedSemesterId = semesterOverride?.Id
+            ?? ResolveEffectiveSemesterId(session, course);
+
         var semester = semesterOverride
             ?? session?.Semester
             ?? (resolvedSemesterId.HasValue && semestersById is not null

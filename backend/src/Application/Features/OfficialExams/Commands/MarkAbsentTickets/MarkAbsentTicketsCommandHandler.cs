@@ -89,7 +89,9 @@ public sealed class MarkAbsentTicketsCommandHandler(
 
                 var now = _clock.GetUtcNow().UtcDateTime;
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase) && now >= shift.EndTime);
+                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && shift.EndTime != default
+                        && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded)
                 {

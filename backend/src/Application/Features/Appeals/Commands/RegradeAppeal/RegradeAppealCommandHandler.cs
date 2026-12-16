@@ -56,29 +56,42 @@ public sealed class RegradeAppealCommandHandler(
             return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Điểm chấm lại phải nằm trong khoảng từ 0 đến 10.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.ReviewNotes))
+        if (string.IsNullOrWhiteSpace(request.ReviewNotes) || request.ReviewNotes.Trim().Length < 10)
         {
-            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Vui lòng nhập nhận xét chuyên môn khi chấm lại phúc khảo.");
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Vui lòng nhập nhận xét chuyên môn khi chấm lại phúc khảo (tối thiểu 10 ký tự).");
         }
 
         var appeal = await _context.AppealRequests
             .Include(a => a.Session)
             .Include(a => a.Ticket).ThenInclude(t => t.Shift).ThenInclude(s => s.Session)
+            .Include(a => a.Ticket).ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
+            .Include(a => a.AssignedToUser)
             .FirstOrDefaultAsync(a => a.Id == request.AppealId, cancellationToken);
         if (appeal is null)
         {
-            return Result<AppealResponseDto>.Failure("Đơn phúc khảo không tồn tại trong hệ thống.");
+            return Result<AppealResponseDto>.Failure("NOT_FOUND: Đơn phúc khảo không tồn tại trong hệ thống.");
         }
 
         if (appeal.Status != AppealStatus.AssignedToLecturer)
         {
-            return Result<AppealResponseDto>.Failure("Đơn phúc khảo chưa được phân công hoặc đã xử lý xong.");
+            return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo chưa được phân công hoặc đã xử lý xong.");
         }
 
         if (appeal.AssignedTo != request.LecturerId)
         {
-            return Result<AppealResponseDto>.Failure("Giảng viên hiện tại không phải người được phân công chấm lại đơn này.");
+            return Result<AppealResponseDto>.Failure("FORBIDDEN: Giảng viên hiện tại không phải người được phân công chấm lại đơn này.");
+        }
+
+        // Phòng thủ chiều sâu chống xung đột lợi ích (Conflict-of-Interest):
+        // Giảng viên chấm lại phúc khảo tuyệt đối không được trùng Giám khảo ca thi hoặc Giảng viên hậu kiểm ban đầu.
+        if ((appeal.Ticket?.Shift?.ExaminerUserId.HasValue == true &&
+             appeal.Ticket.Shift.ExaminerUserId.Value == lecturer.Id) ||
+            (appeal.Ticket?.LecturerAudit != null &&
+             appeal.Ticket.LecturerAudit.LecturerId == lecturer.Id))
+        {
+            return Result<AppealResponseDto>.Failure(
+                "FORBIDDEN: Giảng viên chấm lại phúc khảo không được trùng với Giám khảo hoặc Giảng viên hậu kiểm ban đầu của bài thi này.");
         }
 
         // Luồng 3 bước chốt điểm trực tiếp bởi Giảng viên độc lập:
@@ -112,9 +125,18 @@ public sealed class RegradeAppealCommandHandler(
 
         AppealWorkflowEffects.AddTransitionAudit(_context, lecturer.Id, appeal, previousStatus, appeal.Status, normalizedNotes);
 
+        var isScoreUnchanged = appeal.OriginalScore.HasValue
+            && Math.Abs(normalizedScore - appeal.OriginalScore.Value) < 0.005m;
+        var studentNotificationMessage = isScoreUnchanged
+            ? $"Giảng viên độc lập đã hoàn tất chấm lại phúc khảo: Giữ nguyên điểm ({normalizedScore:0.##}/10)."
+            : $"Giảng viên độc lập đã hoàn tất chấm lại và cập nhật điểm phúc khảo ({normalizedScore:0.##}/10).";
+        var officerNotificationMessage = isScoreUnchanged
+            ? $"Giảng viên {lecturer.FullName} đã hoàn tất chấm lại phúc khảo: Giữ nguyên điểm ({normalizedScore:0.##}/10)."
+            : $"Giảng viên {lecturer.FullName} đã chấm lại và chốt điểm phúc khảo ({normalizedScore:0.##}/10).";
+
         await AppealWorkflowEffects.AddNotificationIfMissingAsync(_context, appeal.StudentId, appeal,
             "APPEAL_DECIDED", "Đơn phúc khảo đã có kết quả",
-            $"Giảng viên độc lập đã hoàn tất chấm lại và cập nhật điểm phúc khảo ({normalizedScore:0.##}/10).",
+            studentNotificationMessage,
             cancellationToken);
 
         var officerIds = await _context.Users.AsNoTracking()
@@ -141,7 +163,7 @@ public sealed class RegradeAppealCommandHandler(
                         appeal,
                         "APPEAL_REGRADED",
                         "Đơn phúc khảo đã hoàn tất chấm lại",
-                        $"Giảng viên {lecturer.FullName} đã chấm lại và chốt điểm phúc khảo ({normalizedScore:0.##}/10)."));
+                        officerNotificationMessage));
                 }
             }
         }

@@ -902,7 +902,9 @@ public sealed class ExamPreparationUpgradesAndMockSeparationTests
             StructureId = originalStructureId,
             SourceType = SessionSetSourceType.FromBank,
             HandedOverBy = head.Id,
-            HandedOverAt = DateTime.UtcNow
+            HandedOverAt = DateTime.UtcNow,
+            RevokedAt = DateTime.UtcNow,
+            RevokedBy = head.Id
         });
         await db.SaveChangesAsync();
 

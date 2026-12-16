@@ -30,6 +30,7 @@ public sealed class AuditEvidenceItemDto
         get => AiChainOfThought;
         set => AiChainOfThought = value;
     }
+    public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public decimal? FinalScore { get; set; }
     public bool IsLocked { get; set; }
     public bool IsManuallyReviewed { get; set; }
@@ -58,6 +59,31 @@ public sealed class AuditEvidenceItemDto
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+}
+
+public sealed class DualModelGradingSummaryDto
+{
+    public string StatusCode { get; set; } = string.Empty;
+    public string? JudgeAModel { get; set; }
+    public string? JudgeBModel { get; set; }
+    public decimal? JudgeARound1Score { get; set; }
+    public decimal? JudgeBRound1Score { get; set; }
+    public decimal? Round1Delta { get; set; }
+    public bool HasRound2 { get; set; }
+    public decimal? JudgeARound2Score { get; set; }
+    public decimal? JudgeBRound2Score { get; set; }
+    public decimal? Round2Delta { get; set; }
+    public decimal? JudgeAShift { get; set; }
+    public decimal? JudgeBShift { get; set; }
+    public decimal? JudgeAFinalScore { get; set; }
+    public decimal? JudgeBFinalScore { get; set; }
+    public decimal? JudgeAWeight { get; set; }
+    public decimal? JudgeBWeight { get; set; }
+    public decimal? FinalScore { get; set; }
+    public decimal? ConfidenceScore { get; set; }
+    public bool IsDegradedSingleModel { get; set; }
+    public string? JudgeAReasoning { get; set; }
+    public string? JudgeBReasoning { get; set; }
 }
 
 public sealed class EvidenceTimelineMarkerDto
@@ -103,6 +129,7 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? SuspiciousReason { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public Guid? SectionId { get; set; }
     public int? SectionOrderIndex { get; set; }
     public string? SectionTitle { get; set; }
@@ -163,6 +190,7 @@ public sealed class AuditFollowUpEvidenceItemDto
     public decimal? AiScore { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
 }
 
@@ -335,7 +363,9 @@ public sealed record CandidateRosterImportPreviewResponse(
     int MaxStudentsPerRoom,
     int RecommendedTotalRooms,
     IReadOnlyList<CandidateRosterImportIssue> Issues,
-    IReadOnlyList<CandidateRosterImportPreviewRowDto> Rows);
+    IReadOnlyList<CandidateRosterImportPreviewRowDto> Rows,
+    int WillRevokeTicketCount = 0,
+    int PreservedTicketCount = 0);
 
 public sealed record CandidateRosterImportCommitResponse(
     Guid SessionId,
@@ -344,7 +374,8 @@ public sealed record CandidateRosterImportCommitResponse(
     int ImportedCount,
     int TotalCandidateCount,
     int RecommendedTotalRooms,
-    DateTime ImportedAt);
+    DateTime ImportedAt,
+    int RevokedTicketCount = 0);
 
 public sealed record SessionCandidateItemDto(
     Guid StudentId,

@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -37,7 +38,6 @@ import type {
 } from '@/types/officialExam.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import { useGlidingPill } from '@/components/examination-officer/useGlidingPill'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
@@ -97,13 +97,18 @@ const SHIFT_STATUS_OPTIONS_BY_CURRENT: Record<
 }
 
 function getAllowedNextShiftStatuses(
-  shift?: Pick<ExamShift, 'status' | 'isExamPublished' | 'assignedTicketsCount'> | null,
+  shift?: Pick<ExamShift, 'status' | 'isExamPublished' | 'assignedTicketsCount' | 'endTime'> | null,
+  nowMs?: number,
 ): Array<{ value: OfficialShiftStatusValue; label: string }> {
   const normalized = (shift?.status ?? '').trim().toLowerCase()
   const baseOptions = SHIFT_STATUS_OPTIONS_BY_CURRENT[normalized] ?? []
   if (normalized === 'scheduled') {
+    const shiftEndMs = shift?.endTime ? Date.parse(shift.endTime) : Number.NaN
+    const hasShiftEnded =
+      typeof nowMs === 'number' && Number.isFinite(shiftEndMs) && shiftEndMs <= nowMs
     const canStartFromScheduled =
-      Boolean(shift?.isExamPublished) || (shift?.assignedTicketsCount ?? 0) > 0
+      !hasShiftEnded &&
+      (Boolean(shift?.isExamPublished) || (shift?.assignedTicketsCount ?? 0) > 0)
     if (!canStartFromScheduled) {
       return baseOptions.filter((option) => option.value !== 'in_progress')
     }
@@ -191,6 +196,7 @@ function resolveEffectiveSessionStatus(
 function resolveInitialWorkflowStep(params: {
   candidateCount: number
   allocatedCount: number
+  totalCapacity: number
   activeShifts: ReadonlyArray<Pick<ExamShift, 'status' | 'isExamPublished'>>
   handedOverCount: number
   requiredSetCount?: number | null
@@ -199,6 +205,7 @@ function resolveInitialWorkflowStep(params: {
   const {
     candidateCount,
     allocatedCount,
+    totalCapacity,
     activeShifts,
     handedOverCount,
     requiredSetCount,
@@ -224,7 +231,7 @@ function resolveInitialWorkflowStep(params: {
   if (candidateCount <= 0 && allocatedCount <= 0) {
     return 1
   }
-  if (activeShifts.length === 0) {
+  if (activeShifts.length === 0 || (candidateCount > 0 && totalCapacity < candidateCount)) {
     return 2
   }
   const minSetsNeeded = requiredSetCount && requiredSetCount > 0 ? requiredSetCount : 1
@@ -326,11 +333,19 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [statusModalError, setStatusModalError] = useState('')
   const [quickStatusTarget, setQuickStatusTarget] = useState<{
     shift: ExamShift
-    nextStatus: 'in_progress' | 'completed'
+    nextStatus: 'in_progress' | 'completed' | 'cancelled'
   } | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
   const [preparationLoadError, setPreparationLoadError] = useState('')
   const [rosterRefreshKey, setRosterRefreshKey] = useState(0)
+  const [referenceNowMs, setReferenceNowMs] = useState(() => new Date().getTime())
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setReferenceNowMs(new Date().getTime())
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const loadEpochRef = useRef(0)
   const stepTablistRef = useRef<HTMLElement | null>(null)
@@ -480,7 +495,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     ) {
       return
     }
-    const allowedOptions = getAllowedNextShiftStatuses(statusShift)
+    const allowedOptions = getAllowedNextShiftStatuses(statusShift, referenceNowMs)
     if (!allowedOptions.some((option) => option.value === nextShiftStatus)) {
       setStatusModalError(
         'Trạng thái chuyển đổi không hợp lệ theo quy trình ca thi. Vui lòng chọn trạng thái hợp lệ.',
@@ -528,7 +543,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       toast.success(
         nextStatus === 'in_progress'
           ? `Đã bắt đầu ca thi "${shift.shiftName || shift.id}".`
-          : `Đã chuyển trạng thái ca thi sang "${getShiftStatusMeta(updated.status).label}".`,
+          : nextStatus === 'cancelled'
+            ? `Đã hủy ca thi "${shift.shiftName || shift.id}" và lưu vết kiểm toán.`
+            : `Đã chuyển trạng thái ca thi sang "${getShiftStatusMeta(updated.status).label}".`,
       )
       setRosterRefreshKey((current) => current + 1)
       await load()
@@ -559,10 +576,13 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     setDeleteBusy(true)
     setError('')
     try {
-      await officialExamService.deleteShift(targetShift.id, {
-        revokeUnusedTickets: assignedCount > 0,
-        allowPastStartIfUnopened: true,
-      })
+      if (assignedCount > 0) {
+        await officialExamService.deleteShift(targetShift.id, {
+          revokeUnusedTickets: true,
+        })
+      } else {
+        await officialExamService.deleteShift(targetShift.id)
+      }
       setConfirmDeleteShift(null)
       toast.success(
         assignedCount > 0
@@ -645,9 +665,22 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     setDeleteSessionBusy(true)
     setError('')
     try {
-      await officialExamService.deleteSession(session.id)
+      const currentImportedCandidates =
+        estimate?.importedCandidateCount ?? session.candidateCount ?? 0
+      const shouldClearUnallocated = currentImportedCandidates > 0
+      if (shouldClearUnallocated) {
+        await officialExamService.deleteSession(session.id, {
+          clearUnallocatedCandidates: true,
+        })
+      } else {
+        await officialExamService.deleteSession(session.id)
+      }
       setConfirmDeleteSession(false)
-      toast.success('Đã xóa đợt thi.')
+      toast.success(
+        shouldClearUnallocated
+          ? `Đã xóa đợt thi và dọn ${currentImportedCandidates} thí sinh chưa xếp phòng.`
+          : 'Đã xóa đợt thi.',
+      )
       navigate(
         session.courseId
           ? `/examination-officer/exams?course=${encodeURIComponent(session.courseId)}`
@@ -773,8 +806,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       setEditError(message)
       return
     }
-    const startDate = new Date(editStartTime)
-    const endDate = new Date(editEndTime)
+    const originalStartLocal = toDateTimeLocalValue(editingShift.startTime)
+    const originalEndLocal = toDateTimeLocalValue(editingShift.endTime)
+    const startDate =
+      editStartTime === originalStartLocal ? new Date(editingShift.startTime) : new Date(editStartTime)
+    const endDate =
+      editEndTime === originalEndLocal ? new Date(editingShift.endTime) : new Date(editEndTime)
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
       const message = 'Thời gian kết thúc phải lớn hơn thời gian bắt đầu ca thi.'
       setEditError(message)
@@ -787,8 +824,8 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       await officialExamService.updateShift(editingShift.id, {
         shiftName: trimmedShiftName,
         roomLab: trimmedRoomLab,
-        startTime: startDate.toISOString(),
-        endTime: endDate.toISOString(),
+        startTime: editStartTime === originalStartLocal ? editingShift.startTime : startDate.toISOString(),
+        endTime: editEndTime === originalEndLocal ? editingShift.endTime : endDate.toISOString(),
         proctorUserId: proctorId,
         examinerUserId: examinerId,
         maxSeats: capacityCheck.value,
@@ -953,6 +990,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     const recommendedStep = resolveInitialWorkflowStep({
       candidateCount: stepStats.candidateCount,
       allocatedCount: stepStats.allocatedCount,
+      totalCapacity: stepStats.totalCapacity,
       activeShifts,
       handedOverCount,
       requiredSetCount: preparation?.requiredSetCount,
@@ -983,6 +1021,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     setSearchParams,
     stepStats.allocatedCount,
     stepStats.candidateCount,
+    stepStats.totalCapacity,
   ])
 
   const sessionStatusHint = session
@@ -999,7 +1038,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     <DialogScope name={sessionTitle}>
       <div className={eoUi.page}>
         <header className={eoUi.card}>
-          <div className="eo-header-strip flex flex-wrap items-center justify-between gap-2.5 border-b-[1.5px] border-[#7EAAD6] px-4 py-2.5 text-[#0F2854] sm:px-5 sm:py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#0F2854] bg-[linear-gradient(118deg,#0F2854_0%,#163E74_58%,#1C4D8D_100%)] px-4 py-3.5 text-white sm:px-5 sm:py-4">
             <div className="flex min-w-0 items-center gap-3">
               <Link
                 to={
@@ -1007,7 +1046,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     ? `/examination-officer/exams?course=${encodeURIComponent(session.courseId)}`
                     : '/examination-officer/exams'
                 }
-                className={cn(eoUi.btnOutline, 'size-9 shrink-0 p-0')}
+                className={cn(eoUi.bannerBtnOutline, 'size-9 shrink-0 p-0')}
                 aria-label="Quay lại danh sách kỳ thi"
               >
                 <ArrowLeft className="size-4" />
@@ -1021,53 +1060,69 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   >
                     {activeAttemptLabel}
                   </span>
-                  <h1 className="truncate text-[15.5px] font-bold tracking-[-0.015em] text-[#0F2854] sm:text-base">
+                  <h1 className={cn(eoUi.pageTitle, 'truncate')}>
                     {sessionTitle}
                   </h1>
                 </div>
-                <p className="mt-0.5 truncate text-xs text-[#416084]">{sessionStatusHint}</p>
+                <p className={cn(eoUi.pageSubtitle, 'truncate')}>{sessionStatusHint}</p>
               </div>
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {session &&
-              (session.status ?? '').trim().toLowerCase() === 'scheduled' &&
-              shifts.length === 0 &&
-              typeof officialExamService.updateSession === 'function' ? (
-                <button
-                  type="button"
-                  onClick={openEditSessionDialog}
-                  disabled={loading}
-                  className={eoUi.bannerBtnOutline}
-                >
-                  <Pencil className="size-3.5" /> Sửa đợt thi
-                </button>
-              ) : null}
-              {session &&
-              (session.status ?? '').trim().toLowerCase() === 'scheduled' &&
-              shifts.length === 0 &&
-              typeof officialExamService.deleteSession === 'function' ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteSession(true)}
-                  disabled={
-                    loading ||
-                    stepStats.candidateCount > 0 ||
-                    handedOverCount > 0 ||
-                    Boolean(preparation)
-                  }
-                  title={
-                    stepStats.candidateCount > 0
-                      ? 'Cần gỡ danh sách thí sinh trước khi xóa đợt thi.'
-                      : handedOverCount > 0 || preparation
-                        ? 'Đợt thi đã có yêu cầu hoặc bộ đề bàn giao, không thể xóa.'
-                        : 'Xóa đợt thi trống chưa có ca thi'
-                  }
-                  className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
-                >
-                  <Trash2 className="size-3.5" /> Xóa đợt thi
-                </button>
-              ) : null}
+              {(() => {
+                const nonCancelledShifts = shifts.filter(
+                  (shiftItem) => (shiftItem.status ?? '').trim().toLowerCase() !== 'cancelled',
+                )
+                const hasAnyTickets = shifts.some(
+                  (shiftItem) => (shiftItem.assignedTicketsCount ?? 0) > 0,
+                )
+                const canMutateSession =
+                  Boolean(session) &&
+                  (session?.status ?? '').trim().toLowerCase() === 'scheduled' &&
+                  nonCancelledShifts.length === 0 &&
+                  !hasAnyTickets
+                if (!canMutateSession || !session) return null
+                const importedCandidateCount =
+                  estimate?.importedCandidateCount ?? session.candidateCount ?? 0
+                const hasAuthoringAssignments = (preparation?.assignments?.length ?? 0) > 0
+                const deleteBlockedReason = preparationLoadError
+                  ? 'Chưa tải được trạng thái yêu cầu chuẩn bị đề. Vui lòng bấm Làm mới trước khi xóa đợt thi.'
+                  : handedOverCount > 0
+                    ? 'Đợt thi đã có bộ đề bàn giao, không thể xóa.'
+                    : hasAuthoringAssignments
+                      ? 'Trưởng Bộ môn đã phân công giảng viên soạn đề cho đợt thi này, không thể xóa.'
+                      : undefined
+                return (
+                  <>
+                    {typeof officialExamService.updateSession === 'function' ? (
+                      <button
+                        type="button"
+                        onClick={openEditSessionDialog}
+                        disabled={loading}
+                        className={eoUi.bannerBtnOutline}
+                      >
+                        <Pencil className="size-3.5" /> Sửa đợt thi
+                      </button>
+                    ) : null}
+                    {typeof officialExamService.deleteSession === 'function' ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSession(true)}
+                        disabled={loading || Boolean(deleteBlockedReason)}
+                        title={
+                          deleteBlockedReason ??
+                          (importedCandidateCount > 0
+                            ? `Xóa đợt thi trống và gỡ ${importedCandidateCount} thí sinh chưa xếp phòng`
+                            : 'Xóa đợt thi trống chưa có ca thi')
+                        }
+                        className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
+                      >
+                        <Trash2 className="size-3.5" /> Xóa đợt thi
+                      </button>
+                    ) : null}
+                  </>
+                )
+              })()}
               <button
                 type="button"
                 onClick={() => void load()}
@@ -1255,6 +1310,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     <Building2 className="size-4 shrink-0" /> + Tạo Ca / Phòng
                   </button>
                 ) : null}
+                {typeof officialExamService.autoAllocateStudents === 'function' &&
+                activeShifts.length > 0 &&
+                Math.max(0, stepStats.candidateCount - stepStats.allocatedCount) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAutoAllocateModal(true)}
+                    className={cn(eoUi.btnOutline, 'whitespace-nowrap')}
+                  >
+                    <Shuffle className="size-4 shrink-0" /> Chia phòng ngẫu nhiên (
+                    {Math.max(0, stepStats.candidateCount - stepStats.allocatedCount)} SV)
+                  </button>
+                ) : null}
                 {activeShifts.length > 0 ? (
                   <button
                     type="button"
@@ -1271,6 +1338,13 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               <span>
                 Thí sinh đã import:{' '}
                 <strong className="font-semibold text-[#0F2854]">{stepStats.candidateCount} SV</strong>
+              </span>
+              <span>
+                Đã xếp / Chưa xếp:{' '}
+                <strong className="font-semibold text-[#0F2854]">
+                  {stepStats.allocatedCount} /{' '}
+                  {Math.max(0, stepStats.candidateCount - stepStats.allocatedCount)} SV
+                </strong>
               </span>
               <span>
                 Tổng sức chứa:{' '}
@@ -1292,7 +1366,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               ) : null}
             </div>
 
-            <div className="eo-stagger grid gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2">
+            <div className="grid gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2">
               {shifts.map((shift) => {
                 const capacity = getShiftCapacityMetrics(shift)
                 const isPublished = Boolean(shift.isExamPublished)
@@ -1311,16 +1385,37 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     shiftDur !== null &&
                     shiftDur < blueprintDurationMinutes,
                 )
-                const canDeleteShift =
+                const shiftStartMs = Date.parse(shift.startTime)
+                const hasReachedStartTime =
+                  Number.isFinite(shiftStartMs) && shiftStartMs <= referenceNowMs
+                const shiftEndMsStep2 = Date.parse(shift.endTime)
+                const hasShiftEndedStep2 =
+                  Number.isFinite(shiftEndMsStep2) && shiftEndMsStep2 <= referenceNowMs
+                const canShowDeleteShift =
                   typeof officialExamService.deleteShift === 'function' &&
                   normalizedShiftStatusForDelete === 'scheduled' &&
                   !isPublished
+                const canDeleteShiftNow = canShowDeleteShift && !hasReachedStartTime
+                const canCancelPastStartShift =
+                  typeof officialExamService.updateShiftStatus === 'function' &&
+                  normalizedShiftStatusForDelete === 'scheduled' &&
+                  !isPublished &&
+                  hasReachedStartTime
+                const canAddMoreStudentsStep2 =
+                  normalizedShiftStatusForDelete === 'scheduled' &&
+                  !isPublished &&
+                  !hasShiftEndedStep2 &&
+                  (capacity.remainingSeats ?? 0) > 0
                 return (
                   <article
                     key={shift.id}
+                    onClick={(event) => {
+                      if (shouldIgnoreRowClick(event)) return
+                      setRoomStudentsShiftId(shift.id)
+                    }}
                     className={cn(
-                      eoUi.subCard,
-                      'flex flex-col justify-between p-4',
+                      eoUi.subCardInteractive,
+                      'flex cursor-pointer flex-col justify-between p-4',
                       isTooShort && eoUi.focusWarn,
                     )}
                   >
@@ -1368,14 +1463,31 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         </div>
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
                           <div
-                            className="eo-bar-grow h-full rounded-full bg-[#1C4D8D] transition-all"
+                            className="h-full rounded-full bg-[#1C4D8D] transition-all"
                             style={{ width: `${fillRatio}%` }}
                           />
                         </div>
                       </div>
                     </div>
 
-                    <div className="mt-4 flex flex-wrap gap-2 border-t border-[#E2EEF7] pt-3">
+                    <div
+                      data-row-click-ignore="true"
+                      className="mt-4 flex flex-wrap gap-2 border-t border-[#E2EEF7] pt-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setRoomStudentsShiftId(shift.id)}
+                        className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+                      >
+                        {canAddMoreStudentsStep2 ? (
+                          <UserPlus className="size-3.5" />
+                        ) : (
+                          <UsersRound className="size-3.5" />
+                        )}
+                        {canAddMoreStudentsStep2
+                          ? `+ Thêm SV (${capacity.assignedTicketsCount})`
+                          : `Danh sách SV (${capacity.assignedTicketsCount})`}
+                      </button>
                       {(() => {
                         const normalizedShiftStatus = (shift.status ?? '').trim().toLowerCase()
                         const isPreOpenEditable =
@@ -1409,6 +1521,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                                     shiftId: shift.id,
                                     shiftName: shift.shiftName,
                                     roomLab: shift.roomLab,
+                                    shiftStatus: shift.status,
                                     courseId: session?.courseId,
                                     semesterId: session?.semesterId,
                                     startTime: shift.startTime,
@@ -1427,9 +1540,28 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                           </>
                         )
                       })()}
-                      {canDeleteShift ? (
+                      {canCancelPastStartShift ? (
                         <button
                           type="button"
+                          disabled={statusBusy}
+                          onClick={() =>
+                            setQuickStatusTarget({ shift, nextStatus: 'cancelled' })
+                          }
+                          title="Ca đã đến giờ thi không thể xóa — dùng Hủy ca để lưu vết và trả ghế chưa sử dụng về danh sách chờ."
+                          className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
+                        >
+                          <Ban className="size-3.5" /> Hủy ca
+                        </button>
+                      ) : null}
+                      {canShowDeleteShift ? (
+                        <button
+                          type="button"
+                          disabled={!canDeleteShiftNow}
+                          title={
+                            hasReachedStartTime
+                              ? 'Ca thi đã đến giờ bắt đầu nên không thể xóa. Hãy dùng "Cập nhật ca" để dời giờ sang tương lai hoặc bấm "Hủy ca" để hủy và lưu vết.'
+                              : undefined
+                          }
                           onClick={() => setConfirmDeleteShift(shift)}
                           className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
                         >
@@ -1451,7 +1583,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     compact
                     icon={CalendarDays}
                     title="Chưa có ca thi / phòng thi nào"
-                    description="Nhấn “+ Tạo Ca / Phòng” để xếp lịch phòng thi. Bạn cũng có thể sang Bước 3 đặt đề sớm cho Trưởng Bộ môn trước khi xếp ca."
+                    description="Nhấn “+ Tạo Ca / Phòng” để tạo ít nhất 1 phòng thi trước khi chuyển sang Bước 3 yêu cầu Trưởng Bộ môn chuẩn bị đề."
                   />
                 </div>
               ) : null}
@@ -1592,7 +1724,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 </div>
               </div>
             ) : null}
-            <div className="eo-stagger grid gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2 xl:grid-cols-3">
               {examSets.map((examSet) => (
                 <article key={examSet.id} className={cn(eoUi.subCard, 'min-w-0 p-3.5')}>
                   <div className="flex items-center justify-between gap-2.5">
@@ -1725,7 +1857,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               </div>
             ) : null}
 
-            <div className="eo-stagger grid gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2">
+            <div className="grid gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2">
               {shifts.map((shift) => {
                 const capacity = getShiftCapacityMetrics(shift)
                 const isPublished = Boolean(shift.isExamPublished)
@@ -1743,14 +1875,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     shiftDur !== null &&
                     shiftDur < blueprintDurationMinutes,
                 )
-                const isRoomAssignable =
-                  normalizedStatus !== 'cancelled' && normalizedStatus !== 'completed'
+                const shiftEndMs = Date.parse(shift.endTime)
+                const hasShiftEnded = Number.isFinite(shiftEndMs) && shiftEndMs <= referenceNowMs
                 const canAddMoreStudents =
-                  normalizedStatus === 'scheduled' && (capacity.remainingSeats ?? 0) > 0
+                  normalizedStatus === 'scheduled' &&
+                  !isPublished &&
+                  !hasShiftEnded &&
+                  (capacity.remainingSeats ?? 0) > 0
                 const canDistribute =
                   typeof officialExamService.distributeShiftTickets === 'function' &&
+                  normalizedStatus === 'scheduled' &&
                   !isPublished &&
-                  isRoomAssignable
+                  !hasShiftEnded
                 const distributeDisabledReason =
                   capacity.assignedTicketsCount === 0
                     ? 'Phòng thi chưa có thí sinh nào được xếp ghế.'
@@ -1761,13 +1897,15 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         : undefined
                 const canPublish = !isPublished && normalizedStatus === 'scheduled'
                 const publishDisabledReason =
-                  capacity.assignedTicketsCount === 0
-                    ? 'Cần phân bổ ít nhất 1 thí sinh vào phòng trước khi mở đề.'
-                    : handedOverCount === 0
-                      ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
-                      : isTooShort
-                        ? `Thời lượng ca thi (${shiftDur} phút) ngắn hơn Khung đề (${blueprintDurationMinutes} phút). Hãy chỉnh giờ ở Bước 2.`
-                        : undefined
+                  hasShiftEnded
+                    ? 'Ca thi đã quá giờ kết thúc dự kiến nên không thể mở đề thi. Hãy về Bước 2 cập nhật lại khung giờ hoặc hủy ca.'
+                    : capacity.assignedTicketsCount === 0
+                      ? 'Cần phân bổ ít nhất 1 thí sinh vào phòng trước khi mở đề.'
+                      : handedOverCount === 0
+                        ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
+                        : isTooShort
+                          ? `Thời lượng ca thi (${shiftDur} phút) ngắn hơn Khung đề (${blueprintDurationMinutes} phút). Hãy chỉnh giờ ở Bước 2.`
+                          : undefined
                 const cardBlockerNote = canPublish
                   ? (publishDisabledReason ?? distributeDisabledReason)
                   : canDistribute
@@ -1776,7 +1914,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 return (
                   <article
                     key={shift.id}
-                    {...eoSpotlightHandlers}
                     onClick={(event) => {
                       if (shouldIgnoreRowClick(event)) return
                       setRoomStudentsShiftId(shift.id)
@@ -1823,7 +1960,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
                           <div
                             className={cn(
-                              'eo-bar-grow h-full rounded-full transition-all',
+                              'h-full rounded-full transition-all',
                               isPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
                             )}
                             style={{ width: `${fillRatio}%` }}
@@ -1927,12 +2064,14 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   Bắt đầu/kết thúc ca thi và mở bảng giám sát trực tiếp phòng thi.
                 </p>
               </div>
-              <div className="eo-stagger grid gap-3.5 p-5 md:grid-cols-2">
+              <div className="grid gap-3.5 p-5 md:grid-cols-2">
                 {shifts.map((shift) => {
                   const capacity = getShiftCapacityMetrics(shift)
                   const isPublished = Boolean(shift.isExamPublished)
                   const statusMeta = getShiftStatusMeta(shift.status)
                   const normalizedStatus = (shift.status || 'scheduled').trim().toLowerCase()
+                  const shiftEndMs = Date.parse(shift.endTime)
+                  const hasShiftEnded = Number.isFinite(shiftEndMs) && shiftEndMs <= referenceNowMs
                   const canQuickStart =
                     typeof officialExamService.updateShiftStatus === 'function' &&
                     isPublished &&
@@ -1946,7 +2085,6 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   return (
                     <article
                       key={shift.id}
-                      {...eoSpotlightHandlers}
                       onClick={(event) => {
                         if (shouldIgnoreRowClick(event)) return
                         navigate(`/examination-officer/monitor/${shift.id}`)
@@ -1998,7 +2136,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             onClick={() =>
                               setQuickStatusTarget({ shift, nextStatus: 'in_progress' })
                             }
-                            disabled={statusBusy}
+                            disabled={statusBusy || hasShiftEnded}
+                            title={
+                              hasShiftEnded
+                                ? 'Ca thi đã quá giờ kết thúc dự kiến nên không thể bắt đầu.'
+                                : undefined
+                            }
                             className={cn(eoUi.btnPrimary, 'h-9 px-3 text-xs')}
                           >
                             <Play className="size-4" /> Bắt đầu ca
@@ -2020,7 +2163,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                           <button
                             type="button"
                             onClick={() => {
-                              const allowed = getAllowedNextShiftStatuses(shift)
+                              const allowed = getAllowedNextShiftStatuses(shift, referenceNowMs)
                               const preferred: OfficialShiftStatusValue = isPublished
                                 ? 'cancelled'
                                 : 'in_progress'
@@ -2244,11 +2387,20 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             recommendedRooms={
               estimate?.recommendedAdditionalRooms || estimate?.recommendedTotalRooms || 1
             }
+            blueprintDurationMinutes={blueprintDurationMinutes}
+            unallocatedStudentCount={Math.max(
+              0,
+              estimate?.unallocatedStudentCount ??
+                stepStats.candidateCount - stepStats.allocatedCount,
+            )}
             proctors={proctors}
             examiners={examiners}
             existingShifts={shifts}
             onClose={() => setShowBatchShiftModal(false)}
-            onCreated={load}
+            onCreated={async () => {
+              setRosterRefreshKey((current) => current + 1)
+              await load()
+            }}
           />
         ) : null}
 
@@ -2259,7 +2411,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             shifts={shifts}
             estimate={estimate}
             onClose={() => setShowAutoAllocateModal(false)}
-            onAllocated={load}
+            onAllocated={async () => {
+              setRosterRefreshKey((current) => current + 1)
+              await load()
+            }}
           />
         ) : null}
 
@@ -2278,34 +2433,68 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           />
         ) : null}
 
-        {quickStatusTarget ? (
-          <ConfirmDialog
-            variant="calm"
-            tone={quickStatusTarget.nextStatus === 'in_progress' ? 'info' : 'warning'}
-            eyebrow={
-              quickStatusTarget.nextStatus === 'in_progress' ? 'BẮT ĐẦU CA THI' : 'KẾT THÚC CA THI'
-            }
-            title={
-              quickStatusTarget.nextStatus === 'in_progress'
-                ? 'Bắt đầu ca thi ngay bây giờ?'
-                : 'Kết thúc ca thi này?'
-            }
-            message={
-              quickStatusTarget.nextStatus === 'in_progress'
-                ? `Chuyển ${quickStatusTarget.shift.shiftName || quickStatusTarget.shift.id} (${formatRoomLabLabel(quickStatusTarget.shift.roomLab)}) sang trạng thái Đang diễn ra để thí sinh có thể bắt đầu làm bài.`
-                : `Chuyển ${quickStatusTarget.shift.shiftName || quickStatusTarget.shift.id} (${formatRoomLabLabel(quickStatusTarget.shift.roomLab)}) sang trạng thái Đã kết thúc. Sau khi kết thúc sẽ không thể mở lại ca thi.`
-            }
-            confirmLabel={
-              quickStatusTarget.nextStatus === 'in_progress'
-                ? 'Xác nhận bắt đầu ca'
-                : 'Xác nhận kết thúc ca'
-            }
-            cancelLabel="Hủy"
-            pending={statusBusy}
-            onConfirm={() => void executeQuickShiftStatus()}
-            onCancel={() => !statusBusy && setQuickStatusTarget(null)}
-          />
-        ) : null}
+        {quickStatusTarget ? (() => {
+          const endMs = quickStatusTarget.shift.endTime
+            ? Date.parse(quickStatusTarget.shift.endTime)
+            : Number.NaN
+          const remainingMinutes =
+            quickStatusTarget.nextStatus === 'completed' &&
+            Number.isFinite(endMs) &&
+            endMs > referenceNowMs
+              ? Math.ceil((endMs - referenceNowMs) / 60_000)
+              : 0
+          const isEarlyClose = remainingMinutes > 0
+          return (
+            <ConfirmDialog
+              variant="calm"
+              tone={
+                quickStatusTarget.nextStatus === 'in_progress'
+                  ? 'info'
+                  : quickStatusTarget.nextStatus === 'cancelled' || isEarlyClose
+                    ? 'danger'
+                    : 'warning'
+              }
+              eyebrow={
+                quickStatusTarget.nextStatus === 'in_progress'
+                  ? 'BẮT ĐẦU CA THI'
+                  : quickStatusTarget.nextStatus === 'cancelled'
+                    ? 'HỦY CA THI & LƯU VẾT'
+                    : isEarlyClose
+                      ? 'CẢNH BÁO KẾT THÚC CA SỚM'
+                      : 'KẾT THÚC CA THI'
+              }
+              title={
+                quickStatusTarget.nextStatus === 'in_progress'
+                  ? 'Bắt đầu ca thi ngay bây giờ?'
+                  : quickStatusTarget.nextStatus === 'cancelled'
+                    ? 'Hủy ca thi này?'
+                    : isEarlyClose
+                      ? 'Kết thúc ca thi trước giờ quy định?'
+                      : 'Kết thúc ca thi này?'
+              }
+              message={
+                quickStatusTarget.nextStatus === 'in_progress'
+                  ? `Chuyển ${quickStatusTarget.shift.shiftName || quickStatusTarget.shift.id} (${formatRoomLabLabel(quickStatusTarget.shift.roomLab)}) sang trạng thái Đang diễn ra để thí sinh có thể bắt đầu làm bài.`
+                  : quickStatusTarget.nextStatus === 'cancelled'
+                    ? `Chuyển ${quickStatusTarget.shift.shiftName || quickStatusTarget.shift.id} (${formatRoomLabLabel(quickStatusTarget.shift.roomLab)}) sang trạng thái Đã hủy. Bản ghi ca thi sẽ được giữ lại để kiểm toán và toàn bộ ghế chưa sử dụng sẽ trả về danh sách chờ phân bổ lại.`
+                    : isEarlyClose
+                      ? `${quickStatusTarget.shift.shiftName || quickStatusTarget.shift.id} (${formatRoomLabLabel(quickStatusTarget.shift.roomLab)}) vẫn còn khoảng ${remainingMinutes} phút mới hết giờ thi. Thao tác này sẽ lập tức ép nộp bài toàn bộ thí sinh đang thi (các câu chưa trả lời sẽ tính 0 điểm) và không thể mở lại ca thi.`
+                      : `Chuyển ${quickStatusTarget.shift.shiftName || quickStatusTarget.shift.id} (${formatRoomLabLabel(quickStatusTarget.shift.roomLab)}) sang trạng thái Đã kết thúc. Sau khi kết thúc sẽ không thể mở lại ca thi.`
+              }
+              confirmLabel={
+                quickStatusTarget.nextStatus === 'in_progress'
+                  ? 'Xác nhận bắt đầu ca'
+                  : quickStatusTarget.nextStatus === 'cancelled'
+                    ? 'Xác nhận hủy ca'
+                    : 'Xác nhận kết thúc ca'
+              }
+              cancelLabel="Hủy"
+              pending={statusBusy}
+              onConfirm={() => void executeQuickShiftStatus()}
+              onCancel={() => !statusBusy && setQuickStatusTarget(null)}
+            />
+          )
+        })() : null}
 
         {confirmDeleteShift ? (
           <ConfirmDialog
@@ -2339,18 +2528,34 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ) : null}
 
         {confirmDeleteSession && session ? (
-          <ConfirmDialog
-            variant="calm"
-            tone="danger"
-            eyebrow="XÓA ĐỢT THI CHÍNH THỨC"
-            title={`Xóa đợt thi “${sessionTitle}”?`}
-            message="Đợt thi chưa có ca thi, thí sinh hay bộ đề bàn giao. Xác nhận xóa vĩnh viễn đợt thi này?"
-            confirmLabel="Xác nhận xóa đợt thi"
-            cancelLabel="Hủy"
-            pending={deleteSessionBusy}
-            onConfirm={() => void executeDeleteSession()}
-            onCancel={() => !deleteSessionBusy && setConfirmDeleteSession(false)}
-          />
+          (() => {
+            const importedCandidateCount =
+              estimate?.importedCandidateCount ?? session.candidateCount ?? 0
+            return (
+              <ConfirmDialog
+                variant="calm"
+                tone="danger"
+                eyebrow="XÓA ĐỢT THI CHÍNH THỨC"
+                title={`Xóa đợt thi “${sessionTitle}”?`}
+                message={
+                  importedCandidateCount > 0
+                    ? `Đợt thi chưa có ca thi, bộ đề bàn giao hay phân công soạn đề (hiện có ${importedCandidateCount} thí sinh chưa xếp phòng). Xác nhận xóa vĩnh viễn đợt thi và gỡ toàn bộ danh sách thí sinh này?`
+                    : preparation
+                      ? 'Đợt thi chưa có ca thi, thí sinh, bộ đề bàn giao hay phân công soạn đề (yêu cầu chuẩn bị đề chưa phân công sẽ được hủy theo). Xác nhận xóa vĩnh viễn đợt thi này?'
+                      : 'Đợt thi chưa có ca thi, thí sinh hay bộ đề bàn giao. Xác nhận xóa vĩnh viễn đợt thi này?'
+                }
+                confirmLabel={
+                  importedCandidateCount > 0
+                    ? 'Xóa đợt thi & Dọn DSSV'
+                    : 'Xác nhận xóa đợt thi'
+                }
+                cancelLabel="Hủy"
+                pending={deleteSessionBusy}
+                onConfirm={() => void executeDeleteSession()}
+                onCancel={() => !deleteSessionBusy && setConfirmDeleteSession(false)}
+              />
+            )
+          })()
         ) : null}
 
         {editingSessionOpen && session ? (
@@ -2480,7 +2685,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 <button
                   type="submit"
                   form="detail-shift-status-form"
-                  disabled={statusBusy || getAllowedNextShiftStatuses(statusShift).length === 0}
+                  disabled={
+                    statusBusy || getAllowedNextShiftStatuses(statusShift, referenceNowMs).length === 0
+                  }
                   className={eoUi.btnPrimary}
                 >
                   {statusBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
@@ -2541,7 +2748,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     if (statusModalError) setStatusModalError('')
                   }}
                 >
-                  {getAllowedNextShiftStatuses(statusShift).map((option) => (
+                  {getAllowedNextShiftStatuses(statusShift, referenceNowMs).map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
@@ -2646,6 +2853,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 endLabel="Kết thúc *"
                 startTime={editStartTime}
                 endTime={editEndTime}
+                originalStartTime={editingShift.startTime}
                 mode="edit"
                 disabled={editBusy}
                 onChange={(nextStart, nextEnd) => {

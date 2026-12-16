@@ -37,6 +37,7 @@ internal static class OfficialExamShiftCloseHelper
 
         if (inProgressTickets.Count == 0)
         {
+            await PromoteDraftSubmissionsOnViolationLockedTicketsAsync(context, shiftId, closedAtUtc, ct);
             return new ShiftCloseFinalizationResult(0, 0);
         }
 
@@ -184,6 +185,67 @@ internal static class OfficialExamShiftCloseHelper
             });
         }
 
+        await PromoteDraftSubmissionsOnViolationLockedTicketsAsync(context, shiftId, closedAtUtc, ct);
+
         return new ShiftCloseFinalizationResult(interactedTickets.Count, untouchedTickets.Count);
+    }
+
+    private static async Task PromoteDraftSubmissionsOnViolationLockedTicketsAsync(
+        IApplicationDbContext context,
+        Guid shiftId,
+        DateTime closedAtUtc,
+        CancellationToken ct)
+    {
+        var violationLockedTicketIds = await context.StudentExamTickets
+            .AsNoTracking()
+            .Where(t => t.ShiftId == shiftId
+                && t.Status == ExamTicketStatus.Locked
+                && !t.IsLocked)
+            .Select(t => t.Id)
+            .ToListAsync(ct);
+
+        if (violationLockedTicketIds.Count == 0)
+        {
+            return;
+        }
+
+        var lockedDrafts = await context.ExamQuestionSubmissions
+            .Where(s => violationLockedTicketIds.Contains(s.TicketId)
+                && s.GradingStatus == "draft")
+            .ToListAsync(ct);
+
+        if (lockedDrafts.Count == 0)
+        {
+            return;
+        }
+
+        var draftSubmissionIds = lockedDrafts.Select(d => d.Id).ToList();
+        var existingJobSubmissionIds = (await context.GradingJobs
+            .AsNoTracking()
+            .Where(j => draftSubmissionIds.Contains(j.SubmissionId))
+            .Select(j => j.SubmissionId)
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        foreach (var draft in lockedDrafts)
+        {
+            draft.GradingStatus = "pending";
+            draft.SubmittedAt = closedAtUtc;
+
+            if (!existingJobSubmissionIds.Contains(draft.Id))
+            {
+                context.GradingJobs.Add(new GradingJob
+                {
+                    Id = Guid.NewGuid(),
+                    SubmissionId = draft.Id,
+                    Status = "pending",
+                    AttemptCount = 0,
+                    NextAttemptAt = closedAtUtc,
+                    CreatedAt = closedAtUtc,
+                    UpdatedAt = closedAtUtc
+                });
+                existingJobSubmissionIds.Add(draft.Id);
+            }
+        }
     }
 }

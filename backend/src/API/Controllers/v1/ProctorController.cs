@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -10,6 +11,7 @@ using OralExamination.Application.Features.Proctor.Commands.RecordProctorViolati
 using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 using OralExamination.Application.Features.Proctor.Commands.UpdateTicketAttendance;
 using OralExamination.Application.Features.Proctor.Queries.GetShiftAttendance;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.DirectCheckInVerification;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 
@@ -193,28 +195,68 @@ public class ProctorController(ISender sender) : ControllerBase
 
     private IActionResult ProctorProblem(string error)
     {
+        var isForbidden = error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(error, OfficialExamErrors.Forbidden, StringComparison.Ordinal);
+        var isLocked = error.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase);
+
         var statusCode = error switch
         {
-            var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
-            var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
-            var err when err.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
+            _ when isForbidden => StatusCodes.Status403Forbidden,
+            var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(err, OfficialExamErrors.TicketNotFound, StringComparison.Ordinal)
+                || string.Equals(err, OfficialExamErrors.ShiftNotFound, StringComparison.Ordinal) => StatusCodes.Status404NotFound,
+            _ when isLocked => StatusCodes.Status403Forbidden,
             var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+            var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
             _ => StatusCodes.Status400BadRequest
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var title = isForbidden
+            ? "Không có quyền truy cập."
+            : isLocked
+                ? "Thao tác bị khóa một chiều."
+                : statusCode switch
+                {
+                    StatusCodes.Status404NotFound => "Không tìm thấy dữ liệu ca thi hoặc vé thi.",
+                    StatusCodes.Status409Conflict => "Xung đột trạng thái vé thi.",
+                    StatusCodes.Status422UnprocessableEntity => "Dữ liệu coi thi không thể xử lý.",
+                    _ => "Dữ liệu coi thi không hợp lệ."
+                };
+
+        var stripped = StripInternalErrorPrefix(error);
+        var (machineCode, currentDraftVersion, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(stripped);
+        var sanitizedDetail = ApiErrorMessageSanitizer.CleanDetail(cleanDetail);
+        var fallbackTypeUri = $"https://oralexam.fpt.edu.vn/errors/proctor-{statusCode}";
+
+        var problem = new ProblemDetails
         {
             Status = statusCode,
-            Title = statusCode switch
+            Title = title,
+            Detail = string.IsNullOrWhiteSpace(sanitizedDetail) ? stripped : sanitizedDetail,
+            Type = OfficialExamProblemHelper.BuildErrorTypeUri(machineCode, fallbackTypeUri)
+        };
+        OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
+
+        return StatusCode(statusCode, problem);
+    }
+
+    private static string StripInternalErrorPrefix(string error)
+    {
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return string.Empty;
+        }
+
+        string[] prefixes = ["FORBIDDEN:", "LOCKED:", "CONFLICT:", "NOT_FOUND:", "BAD_REQUEST:", "UNPROCESSABLE:", "VALIDATION:"];
+        foreach (var prefix in prefixes)
+        {
+            if (error.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                StatusCodes.Status403Forbidden => "Thao tác bị khóa một chiều.",
-                StatusCodes.Status404NotFound => "Không tìm thấy dữ liệu ca thi hoặc vé thi.",
-                StatusCodes.Status409Conflict => "Xung đột trạng thái vé thi.",
-                _ => "Dữ liệu coi thi không hợp lệ."
-            },
-            Detail = error,
-            Type = $"https://oralexam.fpt.edu.vn/errors/proctor-{statusCode}"
-        });
+                return error[prefix.Length..].Trim();
+            }
+        }
+
+        return error.Trim();
     }
 }
 

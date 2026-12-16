@@ -75,12 +75,28 @@ public sealed class FinalizeShiftGradingCommandHandler(
 
                 var now = _clock.GetUtcNow().UtcDateTime;
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase) && now >= shift.EndTime);
+                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && shift.EndTime != default
+                        && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded)
                 {
                     return Result<FinalizeShiftGradingResponseDto>.Failure(
                         "CONFLICT: Không thể chốt điểm khi ca thi chưa kết thúc.");
+                }
+
+                // Khi ca vẫn đang in_progress nhưng đã qua EndTime + ân hạn, bắt buộc chạy bước đóng ca
+                // để hạ vé chỉ mới điểm danh vật lý (chưa vào Kiosk) về SCHEDULED và chốt vé đã tương tác
+                // trước khi gom absentTickets / kiểm tra incompleteCount.
+                var closeResult = new ShiftCloseFinalizationResult(0, 0);
+                if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+                {
+                    closeResult = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
+                        context,
+                        shift.Id,
+                        actor.Id,
+                        now,
+                        ct);
                 }
 
                 var tickets = await context.StudentExamTickets
@@ -114,10 +130,14 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     ticket.SubmittedAt = now;
                     ticket.LecturerAudit = new LecturerAudit
                     {
-                        Id = Guid.NewGuid(), TicketId = ticket.Id, LecturerId = actor.Id,
-                        OriginalAiScore = 0m, AuditedScore = 0m,
+                        Id = Guid.NewGuid(),
+                        TicketId = ticket.Id,
+                        LecturerId = actor.Id,
+                        OriginalAiScore = 0m,
+                        AuditedScore = 0m,
                         OverrideReason = "[ABSENT] Thí sinh chưa vào phòng và không có bài nộp khi ca thi kết thúc.",
-                        IsLocked = false, AuditedAt = now
+                        IsLocked = false,
+                        AuditedAt = now
                     };
                     context.LecturerAudits.Add(ticket.LecturerAudit);
                 }
@@ -167,8 +187,15 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     finalizedCount++;
                 }
 
+                var statusUpdatedToCompleted = string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
+                if (statusUpdatedToCompleted)
+                {
+                    shift.Status = ExamShiftWindow.Completed;
+                }
+
                 // Record the explicit handoff even when every ticket was confirmed individually.
-                if (!shift.GradingFinalizedAt.HasValue)
+                var needsHandoffRecord = !shift.GradingFinalizedAt.HasValue;
+                if (needsHandoffRecord)
                 {
                     shift.GradingFinalizedAt = now;
                     context.AuditLogs.Add(new AuditLog
@@ -187,17 +214,22 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         }),
                         CreatedAt = now
                     });
+                }
 
+                if (statusUpdatedToCompleted || needsHandoffRecord || finalizedCount > 0 || absentTickets.Count > 0
+                    || closeResult.AutoSubmittedCount > 0 || closeResult.DemotedToScheduledCount > 0)
+                {
                     await context.SaveChangesAsync(ct);
                 }
 
+                var finalizedAt = shift.GradingFinalizedAt ?? now;
                 return Result<FinalizeShiftGradingResponseDto>.Success(
                     new FinalizeShiftGradingResponseDto(
                         shift.Id,
                         finalizedCount,
                         alreadyFinalizedCount,
                         tickets.Count,
-                        shift.GradingFinalizedAt.Value,
+                        finalizedAt,
                         "Đã hoàn tất hậu kiểm toàn ca. Phòng Khảo thí có thể công bố điểm."));
             },
             cancellationToken);

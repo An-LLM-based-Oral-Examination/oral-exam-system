@@ -38,7 +38,11 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         {
             return await _context.ExecuteOfficialSessionAllocationAsync(
                 sessionId.Value,
-                ct => HandleLockedAsync(request, ct),
+                sessionCt => _context.ExecuteShiftMutationAsync(
+                    request.ShiftId,
+                    true,
+                    ct => HandleLockedAsync(request, ct),
+                    sessionCt),
                 cancellationToken);
         }
 
@@ -72,19 +76,26 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
-        if (string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
-        {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Không thể gán vé cho ca thi đã kết thúc hoặc bị hủy.");
-        }
-
         if (shift.Session is not null
             && (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
         {
             return Result<ExamTicketResponse>.Failure(
                 "CONFLICT: Không thể gán vé cho kỳ thi đã kết thúc hoặc bị hủy.");
+        }
+
+        if (shift.IsExamPublished
+            || shift.PublishedAt.HasValue
+            || !string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Ca thi đã mở đề hoặc không còn ở trạng thái Đã lên lịch, không thể thêm sinh viên mới.");
+        }
+
+        if (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= DateTime.UtcNow)
+        {
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Ca thi đã quá giờ kết thúc dự kiến, không thể thêm sinh viên mới.");
         }
 
         if (request.SeatNumber > shift.MaxSeats)
@@ -148,38 +159,10 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         }
 
         var resolvedSessionSet = await TryResolveHandedOverSessionSetAsync(_context, shift, cancellationToken);
-        if (resolvedSessionSet is null)
+        if (resolvedSessionSet is null && !request.AllowWithoutExamSet)
         {
-            if (!request.AllowWithoutExamSet)
-            {
-                return Result<ExamTicketResponse>.Failure(
-                    $"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet} Vui lòng yêu cầu Trưởng bộ môn bàn giao thêm bộ đề (HANDED_OVER).");
-            }
-
-            if (shift.IsExamPublished || string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
-            {
-                return Result<ExamTicketResponse>.Failure(
-                    "CONFLICT: Ca thi đã mở đề hoặc đang diễn ra, bắt buộc phải có bộ đề đã bàn giao để xếp thí sinh.");
-            }
-        }
-        else if ((shift.IsExamPublished || string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
-            && shift.StartTime != default
-            && shift.EndTime != default)
-        {
-            var structureDurationMinutes = resolvedSessionSet.Structure?.DurationMinutes
-                ?? await _context.ExamStructures
-                    .AsNoTracking()
-                    .Where(es => es.Id == resolvedSessionSet.StructureId)
-                    .Select(es => (int?)es.DurationMinutes)
-                    .FirstOrDefaultAsync(cancellationToken);
-            var shiftDurationMinutes = (shift.EndTime - shift.StartTime).TotalMinutes;
-            if (structureDurationMinutes.HasValue
-                && structureDurationMinutes.Value > 0
-                && shiftDurationMinutes < structureDurationMinutes.Value)
-            {
-                return Result<ExamTicketResponse>.Failure(
-                    $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({structureDurationMinutes.Value} phút).");
-            }
+            return Result<ExamTicketResponse>.Failure(
+                $"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet} Vui lòng yêu cầu Trưởng Bộ môn bàn giao thêm bộ đề cho đợt thi.");
         }
 
         string? ipAddress = null;
@@ -237,7 +220,7 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             else
                 await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(_context, codeAllocations, cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
             return Result<ExamTicketResponse>.Failure(
                 "CONFLICT: Thí sinh hoặc số ghế vừa được cập nhật đồng thời. Vui lòng tải lại danh sách và thử lại.");
@@ -245,6 +228,20 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
 
         return Result<ExamTicketResponse>.Success(
             ToResponse(ticket, resolvedSessionSet?.ExamSetId, resolvedSessionSet?.ExamSet?.SetCode));
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is System.Data.Common.DbException dbEx
+                && string.Equals(dbEx.SqlState, "23505", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static async Task<OfficialExamSessionSet?> TryResolveHandedOverSessionSetAsync(

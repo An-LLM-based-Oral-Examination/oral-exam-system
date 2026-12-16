@@ -240,8 +240,9 @@ public sealed class KioskHeartbeatCommandHandler(
             || string.Equals(currentStatus, ExamTicketStatus.Locked, StringComparison.Ordinal);
         // ValidateBoundDeviceAndSession(requireBoundDevice: true) đã xác nhận thiết bị đang khớp nên không yêu cầu mở khóa tại nhánh thành công.
         const bool deviceUnlockRequired = false;
-        var shiftExpired = ticket.Shift.EndTime != default && nowUtc >= shiftEndUtc;
-        var examExpired = currentExamDeadlineField.HasValue && examDeadlineUtc.HasValue && nowUtc >= examDeadlineUtc.Value;
+        var graceSeconds = OfficialExamRules.SectionSubmissionGraceSeconds;
+        var shiftExpired = ticket.Shift.EndTime != default && nowUtc > shiftEndUtc.AddSeconds(graceSeconds);
+        var examExpired = currentExamDeadlineField.HasValue && examDeadlineUtc.HasValue && nowUtc > examDeadlineUtc.Value.AddSeconds(graceSeconds);
         var shouldTerminateExam = isLocked
             || currentStatus is ExamTicketStatus.Locked
                 or ExamTicketStatus.Submitted

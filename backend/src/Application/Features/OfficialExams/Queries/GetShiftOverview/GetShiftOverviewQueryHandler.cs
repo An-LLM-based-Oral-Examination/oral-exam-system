@@ -38,7 +38,9 @@ public sealed class GetShiftOverviewQueryHandler(
         "UNLOCK_TICKET_DEVICE",
         "PROCTOR_ATTENDANCE_UPDATED",
         "EMERGENCY_EXIT_CHALLENGE_ISSUED",
-        "EMERGENCY_EXIT_CHALLENGE_CONSUMED"
+        "EMERGENCY_EXIT_CHALLENGE_CONSUMED",
+        "KIOSK_EMERGENCY_EXIT_CHALLENGE_ISSUED",
+        "KIOSK_EMERGENCY_EXIT_CHALLENGE_CONSUMED"
     };
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -263,7 +265,9 @@ public sealed class GetShiftOverviewQueryHandler(
                 HasDeviceLocked: !string.IsNullOrWhiteSpace(ticket.DeviceId),
                 DeviceId: ticket.DeviceId,
                 DeviceUnlockCount: ticket.DeviceUnlockCount,
-                CheckedInAt: ticket.CheckedInAt,
+                CheckedInAt: string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : ticket.CheckedInAt,
                 SubmittedAt: ticket.SubmittedAt,
                 GradesPublishedAt: ticket.GradesPublishedAt,
                 ViolationCount: violationCountByTicket.GetValueOrDefault(ticket.Id, 0),
@@ -286,7 +290,9 @@ public sealed class GetShiftOverviewQueryHandler(
             .Select(t => t.GradesPublishedAt)
             .Max();
         var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-            || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase) && now >= shift.EndTime);
+            || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                && shift.EndTime != default
+                && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
 
         var allTicketsHaveCompleteScore = tickets.Count > 0 && tickets.All(OfficialExamTicketScoreHelper.HasCompleteScore);
         var allTicketsReadyToFinalize = tickets.Count > 0 && tickets.All(t =>
@@ -356,7 +362,7 @@ public sealed class GetShiftOverviewQueryHandler(
             PublishedAt: shift.PublishedAt,
             IsGradesPublished: isGradesPublished,
             GradesPublishedAt: gradesPublishedAt,
-            CertificateHash: shift.CertificateHash,
+            CertificateHash: isProctor ? null : shift.CertificateHash,
             ProctorUserId: shift.ProctorUserId,
             ProctorName: shift.ProctorUser?.FullName,
             ProctorEmail: shift.ProctorUser?.Email,

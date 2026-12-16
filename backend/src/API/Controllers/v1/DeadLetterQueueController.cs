@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.DeadLetterQueue.Commands.ReplayDlqTask;
 using OralExamination.Application.Features.DeadLetterQueue.Commands.ResolveDlqTask;
 using OralExamination.Application.Features.DeadLetterQueue.Queries.GetDlqTasks;
@@ -54,7 +56,7 @@ public class DeadLetterQueueController : ControllerBase
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Forbidden",
-                Detail = "FORBIDDEN: Quản trị viên (Admin) chỉ quản lý DLQ của luồng Luyện tập (PRACTICE), Thi thử (MOCK_EXAM) và Ca thi trong lớp (IN_CLASS_EXAM).",
+                Detail = "Quản trị viên chỉ quản lý tác vụ sự cố của luồng Luyện tập (PRACTICE), Thi thử (MOCK_EXAM) và Ca thi trong lớp (IN_CLASS_EXAM).",
                 Type = "https://tools.ietf.org/html/rfc7807"
             });
         }
@@ -179,7 +181,7 @@ public class DeadLetterQueueController : ControllerBase
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = "FORBIDDEN: Quản trị viên (Admin) chỉ quản lý DLQ của luồng Luyện tập (PRACTICE), Thi thử (MOCK_EXAM) và Ca thi trong lớp (IN_CLASS_EXAM).",
+                    Detail = "Quản trị viên chỉ quản lý tác vụ sự cố của luồng Luyện tập (PRACTICE), Thi thử (MOCK_EXAM) và Ca thi trong lớp (IN_CLASS_EXAM).",
                     Type = "https://tools.ietf.org/html/rfc7807"
                 });
             }
@@ -199,7 +201,7 @@ public class DeadLetterQueueController : ControllerBase
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = "FORBIDDEN: Cán bộ Khảo thí chỉ quản lý DLQ của luồng Thi thật (OFFICIAL_EXAM).",
+                    Detail = "Cán bộ Khảo thí chỉ quản lý tác vụ sự cố của luồng Thi thật (OFFICIAL_EXAM).",
                     Type = "https://tools.ietf.org/html/rfc7807"
                 });
             }
@@ -248,11 +250,30 @@ public class DeadLetterQueueController : ControllerBase
 
     #region Private Helper Methods
 
-    private IActionResult DlqForbidden(string error) => StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+    private IActionResult DlqForbidden(string error) => CreateDlqProblem(
+        StatusCodes.Status403Forbidden,
+        "Forbidden",
+        error);
+
+    private IActionResult CreateDlqProblem(int statusCode, string title, string? rawError)
     {
-        Status = StatusCodes.Status403Forbidden, Title = "Forbidden", Detail = error,
-        Type = "https://tools.ietf.org/html/rfc7807"
-    });
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(rawError);
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            Detail = string.IsNullOrWhiteSpace(cleanDetail) ? title : cleanDetail,
+            Type = "https://tools.ietf.org/html/rfc7807"
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(statusCode);
+        return statusCode switch
+        {
+            StatusCodes.Status400BadRequest => BadRequest(problem),
+            StatusCodes.Status404NotFound => NotFound(problem),
+            StatusCodes.Status409Conflict => Conflict(problem),
+            _ => StatusCode(statusCode, problem)
+        };
+    }
 
     private async Task<IActionResult> ExecuteReplayCommandAsync(Guid id, ReplayDlqTaskCommand command)
     {
@@ -260,58 +281,36 @@ public class DeadLetterQueueController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            if (result.Error.StartsWith("SKIPPED:", StringComparison.OrdinalIgnoreCase))
+            if (result.Error.StartsWith("SKIPPED:", StringComparison.OrdinalIgnoreCase)
+                || result.Error.StartsWith("Bỏ qua xử lý lại", StringComparison.OrdinalIgnoreCase))
             {
                 return Ok(new
                 {
                     id,
                     dlqId = id,
                     status = "skipped",
-                    message = result.Error["SKIPPED:".Length..].Trim()
+                    message = StripInternalErrorPrefix(result.Error)
                 });
             }
 
             if (result.Error.Contains("FORBIDDEN", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return CreateDlqProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error);
             }
 
-            if (result.Error.Contains("không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
+            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.Contains("không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("not found", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
-                {
-                    Status = StatusCodes.Status404NotFound,
-                    Title = "DLQ Task Not Found",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return CreateDlqProblem(StatusCodes.Status404NotFound, "Không tìm thấy tác vụ xử lý lại.", result.Error);
             }
 
             if (result.Error.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase))
             {
-                return Conflict(new ProblemDetails
-                {
-                    Status = StatusCodes.Status409Conflict,
-                    Title = "Conflict",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return CreateDlqProblem(StatusCodes.Status409Conflict, "Conflict", result.Error);
             }
 
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Replay Failed",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return CreateDlqProblem(StatusCodes.Status400BadRequest, "Chạy lại tác vụ thất bại.", result.Error);
         }
 
         return Ok(new
@@ -319,7 +318,7 @@ public class DeadLetterQueueController : ControllerBase
             id,
             dlqId = id,
             status = "requeued",
-            message = "Tác vụ DLQ đã được đưa vào hàng đợi chấm điểm thành công."
+            message = "Tác vụ xử lý lại đã được đưa vào hàng đợi chấm điểm thành công."
         });
     }
 
@@ -331,45 +330,22 @@ public class DeadLetterQueueController : ControllerBase
         {
             if (result.Error.Contains("FORBIDDEN", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return CreateDlqProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error);
             }
 
-            if (result.Error.Contains("không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
+            if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.Contains("không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("not found", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
-                {
-                    Status = StatusCodes.Status404NotFound,
-                    Title = "DLQ Task Not Found",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return CreateDlqProblem(StatusCodes.Status404NotFound, "Không tìm thấy tác vụ xử lý lại.", result.Error);
             }
 
             if (result.Error.Contains("CONFLICT", StringComparison.OrdinalIgnoreCase))
             {
-                return Conflict(new ProblemDetails
-                {
-                    Status = StatusCodes.Status409Conflict,
-                    Title = "Conflict",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return CreateDlqProblem(StatusCodes.Status409Conflict, "Conflict", result.Error);
             }
 
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Resolve Failed",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return CreateDlqProblem(StatusCodes.Status400BadRequest, "Xác nhận xử lý thất bại.", result.Error);
         }
 
         return Ok(new
@@ -377,9 +353,12 @@ public class DeadLetterQueueController : ControllerBase
             id,
             dlqId = id,
             status = "resolved",
-            message = "Tác vụ DLQ đã được đánh dấu giải quyết thành công."
+            message = "Tác vụ xử lý lại đã được đánh dấu giải quyết thành công."
         });
     }
+
+    private static string StripInternalErrorPrefix(string error) =>
+        ApiErrorMessageSanitizer.CleanDetail(error);
 
     private Guid? GetCurrentUserId()
     {

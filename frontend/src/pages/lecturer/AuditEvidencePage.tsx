@@ -147,6 +147,10 @@ function auditReasonChip(reason: string) {
 
 const warningLabels: [RegExp, string][] = [
   [/SYSTEM_FALLBACK|chấm.*dự phòng/i, 'Chấm dự phòng'],
+  [/COUNCIL_ESCALATED|COUNCIL_R2_DIVERGED|Chênh lệch điểm Round 1|khác ngưỡng đạt\/rớt|chưa hội tụ/i, '2 mô hình lệch điểm'],
+  [/ROUND2_PARTIAL_FAILURE/i, 'Vòng 2 gián đoạn'],
+  [/DUAL_MODEL_DEGRADED/i, 'Chấm dự phòng 1 mô hình'],
+  [/QA_RANDOM_SAMPLE/i, 'Mẫu hậu kiểm QA'],
   [/AI confidence|độ tin cậy AI thấp/i, 'Độ tin cậy thấp'],
   [/tiếng ồn|tạp âm|nhiễu âm/i, 'Bản ghi có tiếng ồn'],
   [/SHA-256|mã băm/i, 'Sai lệch tệp âm thanh'],
@@ -707,6 +711,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       : false
   const ticketNeedsAttention = activeCandidate ? needsLecturerAttention(activeCandidate) : false
   const activeIsKioskAutoLocked = activeCandidate ? isKioskAutoLocked(activeCandidate) : false
+  const activeKioskLockBlocksEdit = activeIsKioskAutoLocked && Boolean(activeShift) && !shiftEnded
   const activeIncompleteForLock = activeCandidate
     ? UNGRADED_LOCK_BLOCK_STATUSES.has(activeCandidate.status.toUpperCase()) ||
       !hasCompleteScore(activeCandidate)
@@ -723,7 +728,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     : activeCandidate.isLocked
       ? 'Vé thi đã được khóa điểm một chiều.'
       : activeIsKioskAutoLocked
-        ? 'Cần Phòng Khảo thí xử lý khóa tự động trước khi xác nhận hậu kiểm.'
+        ? shiftEnded
+          ? 'Cần chỉnh điểm hậu kiểm hoặc để Phòng Khảo thí đình chỉ trước khi xác nhận.'
+          : 'Cần Phòng Khảo thí xử lý khóa tự động trước khi xác nhận hậu kiểm.'
         : activeIncompleteForLock
           ? 'Cần có đủ điểm các câu trước khi xác nhận hậu kiểm.'
           : ''
@@ -1946,7 +1953,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       onPartChange={setSelectedSubmissionId} key={activeCandidate.ticketId + ':' + scrollKey} activeCandidate={activeCandidate}
                       activeSub={activeSub} activeMaxPoints={activeMaxPoints} mainSubmissions={mainSubmissions} embedded={embedded}
                       showFinal={hasReviewResult(activeCandidate, alreadyPublished)}
-                      onEditPart={canAudit && !activeCandidate.isLocked && !alreadyPublished && !activeIsKioskAutoLocked &&
+                      onEditPart={canAudit && !activeCandidate.isLocked && !alreadyPublished && !activeKioskLockBlocksEdit &&
                         !isSuspendedCandidate(activeCandidate) && !isAbsentOverrideReason(activeCandidate.overrideReason)
                         ? id => { setSelectedSubmissionId(id); setOverrideTarget(id) } : undefined}
                       enableKeyboardShortcuts={!overrideTarget && !confirmLockOpen && !confirmFinalizeOpen && !confirmMarkAbsentOpen && !photoTarget} />
@@ -1980,7 +1987,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         </div>
                       ) : (
                         embedded ? (
-                          !activeCandidate.isLocked && !alreadyPublished && !activeIsKioskAutoLocked && activeSubmissionId && (
+                          !activeCandidate.isLocked && !alreadyPublished && !activeKioskLockBlocksEdit && activeSubmissionId && (
                             drawerOpen && overrideTarget === activeSubmissionId && (
                               <FormDialog title="Điều chỉnh điểm" eyebrow="Hậu kiểm bài thi"
                                 icon={Pencil} size="sm" nested busy={isSavingOverride}

@@ -217,7 +217,7 @@ describe('ExaminationOfficerRosterImportPage', () => {
 
     await waitFor(() => expect(commitTicketRosterImport).toHaveBeenCalledWith('shift-1', file))
     expect(await screen.findByRole('alert')).toHaveTextContent('Ghế hoặc bộ đề đã được sử dụng bởi một lượt import khác.')
-    expect(screen.getByRole('alert')).toHaveTextContent('BULK_IMPORT_STALE')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('BULK_IMPORT_STALE')
     expect(screen.getByText('stale-roster.csv')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Kiểm tra danh sách' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

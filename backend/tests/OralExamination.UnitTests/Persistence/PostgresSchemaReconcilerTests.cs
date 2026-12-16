@@ -291,5 +291,10 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().Contain("col2 != \"course_id\"");
         reconcilerSource.Should().Contain("col3 != \"practice_mode\"");
         reconcilerSource.Should().Contain("col4 != \"started_at\"");
+
+        reconcilerSource.Should().Contain("\"ck_appeal_requests_scope\"");
+        reconcilerSource.Should().Contain("\"target_question_id\"");
+        reconcilerSource.Should().Contain("\"target_item_id\"");
+        reconcilerSource.Should().Contain("grading_finalized_at");
     }
 }

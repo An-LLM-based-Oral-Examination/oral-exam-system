@@ -34,7 +34,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         if (request.ExamDate == default)
         {
-            return Result<BatchCreateOfficialExamSessionsResponse>.Failure("BAD_REQUEST: Ngày thi (examDate) không hợp lệ.");
+            return Result<BatchCreateOfficialExamSessionsResponse>.Failure("BAD_REQUEST: Ngày thi không hợp lệ.");
         }
 
         var normalizedInputMode = string.IsNullOrWhiteSpace(request.ExamInputMode)
@@ -44,7 +44,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         if (!ExamInputMode.All.Contains(normalizedInputMode, StringComparer.Ordinal))
         {
             return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
-                "BAD_REQUEST: Chế độ nhập bài thi (examInputMode) chỉ chấp nhận VoiceOnly hoặc VoiceWithTranscriptEdit.");
+                "BAD_REQUEST: Chế độ nhập bài thi không hợp lệ (chỉ chấp nhận chế độ chỉ thu âm hoặc cho phép chỉnh sửa bản ghi).");
         }
 
         if (request.TranscriptBufferSeconds < OfficialExamRules.MinTranscriptBufferSeconds
@@ -63,7 +63,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         if (request.Courses.Any(item => item is null || item.CourseId == Guid.Empty))
         {
             return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
-                "BAD_REQUEST: Danh sách môn học chứa mã môn (courseId) không hợp lệ.");
+                "BAD_REQUEST: Danh sách môn học chứa mã môn không hợp lệ.");
         }
 
         var defaultAttemptType = string.IsNullOrWhiteSpace(request.ExamAttemptType)
@@ -73,7 +73,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         if (!OfficialExamAttemptType.IsValid(defaultAttemptType))
         {
             return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
-                "BAD_REQUEST: Loại đợt thi (examAttemptType) chỉ chấp nhận FE hoặc RE.");
+                "BAD_REQUEST: Loại đợt thi chỉ chấp nhận Thi lần 1 (FE) hoặc Thi lại (RE).");
         }
 
         if (request.Courses.Any(item => item.Title is not null && item.Title.Trim().Length > 255))
@@ -92,7 +92,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
             if (!OfficialExamAttemptType.IsValid(resolvedAttemptType))
             {
                 return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
-                    "BAD_REQUEST: Loại đợt thi (examAttemptType) chỉ chấp nhận FE hoặc RE.");
+                    "BAD_REQUEST: Loại đợt thi chỉ chấp nhận Thi lần 1 (FE) hoặc Thi lại (RE).");
             }
 
             normalizedItems.Add((item.CourseId, resolvedAttemptType, item.Title));
@@ -129,7 +129,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         var semester = await context.Semesters
             .AsNoTracking()
             .Where(item => item.Id == request.SemesterId)
-            .Select(item => new { item.Id, item.Code, item.IsActive })
+            .Select(item => new { item.Id, item.Code, item.IsActive, item.StartDate, item.EndDate })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (semester is null)
@@ -141,6 +141,14 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         {
             return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
                 "UNPROCESSABLE: Học kỳ được chọn không còn hoạt động.");
+        }
+
+        if (semester.StartDate != default
+            && semester.EndDate != default
+            && (request.ExamDate < semester.StartDate || request.ExamDate > semester.EndDate))
+        {
+            return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
+                $"UNPROCESSABLE: Ngày thi ({request.ExamDate:dd/MM/yyyy}) phải nằm trong khoảng thời gian học kỳ {semester.Code} ({semester.StartDate:dd/MM/yyyy} – {semester.EndDate:dd/MM/yyyy}).");
         }
 
         var requestedCourseIds = courseItems.Select(item => item.CourseId).Distinct().ToList();

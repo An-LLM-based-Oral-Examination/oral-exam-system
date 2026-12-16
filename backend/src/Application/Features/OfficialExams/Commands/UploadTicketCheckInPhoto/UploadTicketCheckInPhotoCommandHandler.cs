@@ -188,6 +188,12 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
                     ticket.CheckInPhotoObjectKey = objectKey;
                     ticket.CheckInPhotoSha256 = sha256;
                     ticket.CheckInPhotoCapturedAt = capturedAtUtc;
+                    if (string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Pending, StringComparison.Ordinal))
+                    {
+                        ticket.DirectCheckInVerificationStatus = DirectCheckInVerificationStatus.None;
+                        ticket.DirectCheckInVerificationRequestedAt = null;
+                        ticket.DirectCheckInVerificationReason = null;
+                    }
 
                     context.AuditLogs.Add(new AuditLog
                     {
@@ -253,11 +259,24 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
             return "FORBIDDEN: TICKET_ACCESS_DENIED — Bạn không có quyền tải ảnh điểm danh cho vé thi của thí sinh khác.";
         }
 
-        if (ticket.Shift is not null
-            && (string.Equals(ticket.Shift.Status, "completed", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(ticket.Shift.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+        if (ticket.Shift is not null)
         {
-            return "CONFLICT: SHIFT_CLOSED — Ca thi đã kết thúc hoặc bị hủy, không thể tải ảnh xác thực điểm danh.";
+            if (string.Equals(ticket.Shift.Status, "completed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ticket.Shift.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                return "CONFLICT: SHIFT_CLOSED — Ca thi đã kết thúc hoặc bị hủy, không thể tải ảnh xác thực điểm danh.";
+            }
+
+            if (!ticket.Shift.IsExamPublished)
+            {
+                return "CONFLICT: SHIFT_NOT_PUBLISHED — Ca thi chưa mở phát đề, không thể tải ảnh xác thực điểm danh.";
+            }
+
+            var nowUtc = _clock.GetUtcNow().UtcDateTime;
+            if (ticket.Shift.EndTime != default && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
+            {
+                return "CONFLICT: SHIFT_CLOSED — Ca thi đã quá giờ kết thúc, không thể tải ảnh xác thực điểm danh.";
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(ticket.DeviceId) || !string.IsNullOrWhiteSpace(deviceId))

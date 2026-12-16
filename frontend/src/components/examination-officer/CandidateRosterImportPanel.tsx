@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import {
   CheckCircle2,
   ClipboardCheck,
-  Download,
   FileSpreadsheet,
   LoaderCircle,
   Search,
@@ -53,6 +52,21 @@ interface CandidateRosterImportPanelProps {
   refreshTrigger?: number
 }
 
+function isConflictStatusError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if ('status' in error && error.status === 409) return true
+  if (
+    'response' in error &&
+    typeof error.response === 'object' &&
+    error.response !== null &&
+    'status' in error.response &&
+    error.response.status === 409
+  ) {
+    return true
+  }
+  return false
+}
+
 function triggerDownload(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
@@ -72,6 +86,7 @@ export function CandidateRosterImportPanel({
   const manualSearchInputRef = useRef<HTMLInputElement>(null)
   const loadEpochRef = useRef(0)
   const lookupEpochRef = useRef(0)
+  const previewEpochRef = useRef(0)
   const previewPendingRef = useRef(false)
   const commitPendingRef = useRef(false)
   const removePendingRef = useRef(false)
@@ -93,6 +108,7 @@ export function CandidateRosterImportPanel({
   const [removingCandidate, setRemovingCandidate] = useState<SessionCandidateItem | null>(null)
   const [removingBusy, setRemovingBusy] = useState(false)
   const [error, setError] = useState('')
+  const [isReplaceConflictError, setIsReplaceConflictError] = useState(false)
   const [notice, setNotice] = useState('')
   const [manualQuery, setManualQuery] = useState('')
   const [debouncedManualQuery, setDebouncedManualQuery] = useState('')
@@ -267,23 +283,62 @@ export function CandidateRosterImportPanel({
     }
   }
 
+  const runPreview = useCallback(
+    async (file: File, targetMode: CandidateImportMode) => {
+      if (commitPendingRef.current || committing) return
+      const epoch = ++previewEpochRef.current
+      previewPendingRef.current = true
+      setPreviewing(true)
+      setError('')
+      setIsReplaceConflictError(false)
+      setNotice('')
+      try {
+        const result = await officialExamService.previewCandidateImport(sessionId, file, targetMode)
+        if (epoch !== previewEpochRef.current) return
+        setPreview(result)
+        setPreviewPage(1)
+      } catch (previewError) {
+        if (epoch !== previewEpochRef.current) return
+        setPreview(null)
+        setPreviewPage(1)
+        const message = userMessage(previewError, 'Không thể kiểm tra tệp danh sách thí sinh.')
+        setError(message)
+        setIsReplaceConflictError(targetMode === 'REPLACE' && isConflictStatusError(previewError))
+      } finally {
+        if (epoch === previewEpochRef.current) {
+          previewPendingRef.current = false
+          setPreviewing(false)
+        }
+      }
+    },
+    [committing, sessionId],
+  )
+
   const selectFile = (file: File | undefined) => {
-    if (!file || previewPendingRef.current || commitPendingRef.current || previewing || committing) {
+    if (!file || commitPendingRef.current || committing) {
       return
     }
     const dotIndex = file.name.lastIndexOf('.')
     const ext = dotIndex >= 0 ? file.name.slice(dotIndex).toLowerCase() : ''
     if (!ACCEPTED_EXTENSIONS.includes(ext)) {
+      previewEpochRef.current += 1
+      previewPendingRef.current = false
+      setPreviewing(false)
       setSelectedFile(null)
       setPreview(null)
       setPreviewPage(1)
-      setError('Chỉ hỗ trợ file danh sách thí sinh định dạng .xlsx hoặc .csv.')
+      setIsReplaceConflictError(false)
+      setError('Chỉ hỗ trợ tệp danh sách thí sinh định dạng .xlsx hoặc .csv.')
       return
     }
     if (file.size > MAX_CANDIDATE_FILE_BYTES) {
+      previewEpochRef.current += 1
+      previewPendingRef.current = false
+      setPreviewing(false)
       setSelectedFile(null)
       setPreview(null)
       setPreviewPage(1)
+      setIsReplaceConflictError(false)
       setError('Dung lượng file danh sách thí sinh không được vượt quá 2 MB.')
       return
     }
@@ -291,7 +346,21 @@ export function CandidateRosterImportPanel({
     setPreview(null)
     setPreviewPage(1)
     setError('')
+    setIsReplaceConflictError(false)
     setNotice('')
+    void runPreview(file, mode)
+  }
+
+  const handleModeChange = (nextMode: CandidateImportMode) => {
+    if (committing || commitPendingRef.current) return
+    setMode(nextMode)
+    setPreview(null)
+    setPreviewPage(1)
+    setError('')
+    setIsReplaceConflictError(false)
+    if (selectedFile) {
+      void runPreview(selectedFile, nextMode)
+    }
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -309,6 +378,7 @@ export function CandidateRosterImportPanel({
       toast.success(`Đã tải tệp mẫu danh sách thí sinh (${format.toUpperCase()}).`)
     } catch (downloadError) {
       const message = userMessage(downloadError, 'Không thể tải file mẫu danh sách thí sinh.')
+      setIsReplaceConflictError(false)
       setError(message)
     } finally {
       setDownloadingFormat(null)
@@ -325,22 +395,7 @@ export function CandidateRosterImportPanel({
     ) {
       return
     }
-    previewPendingRef.current = true
-    setPreviewing(true)
-    setError('')
-    setNotice('')
-    try {
-      const result = await officialExamService.previewCandidateImport(sessionId, selectedFile, mode)
-      setPreview(result)
-      setPreviewPage(1)
-    } catch (previewError) {
-      setPreview(null)
-      setPreviewPage(1)
-      setError(userMessage(previewError, 'Không thể kiểm tra file danh sách thí sinh.'))
-    } finally {
-      previewPendingRef.current = false
-      setPreviewing(false)
-    }
+    await runPreview(selectedFile, mode)
   }
 
   const netNewCandidatesCount = preview
@@ -351,7 +406,9 @@ export function CandidateRosterImportPanel({
   const hasNoNewAppendCandidates = Boolean(
     preview && preview.mode === 'APPEND' && preview.validCount > 0 && netNewCandidatesCount === 0,
   )
-  const canCommitPreview = Boolean(preview?.canCommit && !hasNoNewAppendCandidates)
+  const canCommitPreview = Boolean(
+    preview?.canCommit && preview.mode === mode && !hasNoNewAppendCandidates,
+  )
 
   const handleCommit = async () => {
     if (
@@ -373,8 +430,20 @@ export function CandidateRosterImportPanel({
       setPreview(null)
       setPreviewPage(1)
       if (fileInputRef.current) fileInputRef.current.value = ''
-      const successMsg = `Đã lưu ${result.importedCount} thí sinh vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
+      const revokedSuffix =
+        (result.revokedTicketCount ?? 0) > 0
+          ? ` (đã thu hồi ${result.revokedTicketCount} ghế chưa sử dụng của thí sinh không còn trong danh sách mới)`
+          : ''
+      const successMsg =
+        result.mode === 'APPEND'
+          ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng).`
+          : `Đã cập nhật danh sách gồm ${result.importedCount} thí sinh cho đợt ${formatAttemptTypeLabel(result.examAttemptType)} (tổng ${result.totalCandidateCount} SV · đề xuất ${result.recommendedTotalRooms} phòng)${revokedSuffix}.`
       setNotice(successMsg)
+      toast.success(
+        result.mode === 'APPEND'
+          ? `Đã thêm ${result.importedCount} thí sinh mới vào đợt thi.`
+          : `Đã thay thế danh sách thí sinh (${result.totalCandidateCount} SV).`,
+      )
       if (pageNumber !== 1) {
         setPageNumber(1)
       } else {
@@ -385,6 +454,7 @@ export function CandidateRosterImportPanel({
       setShowCommitConfirm(false)
       const message = userMessage(commitError, 'Không thể lưu danh sách thí sinh dự thi.')
       setError(message)
+      setIsReplaceConflictError(mode === 'REPLACE' && isConflictStatusError(commitError))
     } finally {
       commitPendingRef.current = false
       setCommitting(false)
@@ -410,6 +480,7 @@ export function CandidateRosterImportPanel({
         removeError,
         'Không thể gỡ thí sinh (có thể thí sinh đã được cấp vé thi).',
       )
+      setIsReplaceConflictError(false)
       setError(message)
     } finally {
       removePendingRef.current = false
@@ -503,7 +574,7 @@ export function CandidateRosterImportPanel({
             <button
               type="button"
               className={eoUi.btnOutline}
-              disabled={downloadingFormat !== null}
+              disabled={downloadingFormat !== null || committing}
               onClick={() => void handleDownloadTemplate('xlsx')}
             >
               {downloadingFormat === 'xlsx' ? (
@@ -511,20 +582,7 @@ export function CandidateRosterImportPanel({
               ) : (
                 <FileSpreadsheet className="size-4" />
               )}
-              Tải mẫu Excel
-            </button>
-            <button
-              type="button"
-              className={eoUi.btnOutline}
-              disabled={downloadingFormat !== null}
-              onClick={() => void handleDownloadTemplate('csv')}
-            >
-              {downloadingFormat === 'csv' ? (
-                <LoaderCircle className="size-4 animate-spin" />
-              ) : (
-                <Download className="size-4" />
-              )}
-              Tải mẫu CSV
+              Tải mẫu Excel (.xlsx)
             </button>
           </div>
         </div>
@@ -533,9 +591,22 @@ export function CandidateRosterImportPanel({
           {error ? (
             <div
               role="alert"
-              className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
             >
-              {error}
+              <span>{error}</span>
+              {entryMode === 'file' &&
+              mode === 'REPLACE' &&
+              selectedFile &&
+              isReplaceConflictError ? (
+                <button
+                  type="button"
+                  disabled={previewing || committing}
+                  onClick={() => handleModeChange('APPEND')}
+                  className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}
+                >
+                  Chuyển sang &ldquo;Thêm vào danh sách hiện có&rdquo;
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -558,14 +629,14 @@ export function CandidateRosterImportPanel({
                       <h4 className="text-sm font-semibold text-[#0F2854]">
                         Tìm và chọn sinh viên trực tiếp
                       </h4>
-                      <p className="mt-0.5 text-xs text-[#64748B]">
+                      <p className="mt-0.5 text-xs text-[#314D70]">
                         Ưu tiên sinh viên đang học môn này trong học kỳ. Tích chọn để thêm nhanh vào đợt thi.
                       </p>
                     </div>
                     <label className="relative block">
                       <span className="sr-only">Tìm sinh viên theo MSSV, họ tên hoặc email</span>
                       <Search
-                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#64748B]"
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]"
                         aria-hidden="true"
                       />
                       <input
@@ -589,12 +660,12 @@ export function CandidateRosterImportPanel({
 
                     <div className={cn(eoUi.innerCard, 'max-h-64 divide-y divide-[#DCEBF7] overflow-y-auto')}>
                       {lookupLoading ? (
-                        <div className="flex items-center justify-center gap-2 p-6 text-xs font-medium text-[#64748B]">
+                        <div className="flex items-center justify-center gap-2 p-6 text-xs font-medium text-[#314D70]">
                           <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
                           Đang tìm kiếm sinh viên…
                         </div>
                       ) : lookupResults.length === 0 ? (
-                        <p className="p-5 text-center text-xs text-[#64748B]">
+                        <p className="p-5 text-center text-xs text-[#314D70]">
                           Không tìm thấy sinh viên đang hoạt động phù hợp từ khóa.
                         </p>
                       ) : (
@@ -630,7 +701,7 @@ export function CandidateRosterImportPanel({
                                     </span>
                                   </span>
                                   {student.email ? (
-                                    <span className="block truncate text-[11px] text-[#64748B]">
+                                    <span className="block truncate text-[11px] text-[#314D70]">
                                       {student.email}
                                     </span>
                                   ) : null}
@@ -697,7 +768,7 @@ export function CandidateRosterImportPanel({
                     <h4 className="text-sm font-semibold text-[#0F2854]">
                       Nhập nhanh danh sách MSSV
                     </h4>
-                    <p className="mt-0.5 text-xs text-[#64748B]">
+                    <p className="mt-0.5 text-xs text-[#314D70]">
                       Nhập hoặc dán một hoặc nhiều MSSV cách nhau bằng dấu phẩy, khoảng trắng hoặc xuống dòng (tối đa {MAX_MANUAL_BATCH_SIZE} MSSV/lần).
                     </p>
                   </div>
@@ -778,12 +849,9 @@ export function CandidateRosterImportPanel({
                 type="radio"
                 name={`candidate-import-mode-${sessionId}`}
                 value="REPLACE"
+                disabled={committing}
                 checked={mode === 'REPLACE'}
-                onChange={() => {
-                  setMode('REPLACE')
-                  setPreview(null)
-                  setPreviewPage(1)
-                }}
+                onChange={() => handleModeChange('REPLACE')}
               />
               Thay thế danh sách cũ
             </label>
@@ -792,12 +860,9 @@ export function CandidateRosterImportPanel({
                 type="radio"
                 name={`candidate-import-mode-${sessionId}`}
                 value="APPEND"
+                disabled={committing}
                 checked={mode === 'APPEND'}
-                onChange={() => {
-                  setMode('APPEND')
-                  setPreview(null)
-                  setPreviewPage(1)
-                }}
+                onChange={() => handleModeChange('APPEND')}
               />
               Thêm vào danh sách hiện có
             </label>
@@ -826,7 +891,7 @@ export function CandidateRosterImportPanel({
             >
               <UploadCloud className="size-7" aria-hidden="true" />
               <strong className="text-sm font-semibold">Kéo thả hoặc chọn tệp danh sách thí sinh</strong>
-              <span className="text-xs text-[#64748B]">
+              <span className="text-xs text-[#314D70]">
                 Chỉ cần cột MSSV · hỗ trợ tệp Excel hoặc CSV tối đa 2 MB
               </span>
             </label>
@@ -836,22 +901,23 @@ export function CandidateRosterImportPanel({
             <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-3 px-4 py-3')}>
               <div>
                 <strong className="block text-sm font-semibold text-[#0F2854]">{selectedFile.name}</strong>
-                <span className="text-xs text-[#64748B]">
+                <span className="text-xs text-[#314D70]">
                   {Math.ceil(selectedFile.size / 1024)} KB · {modeLabel}
                 </span>
               </div>
               <button
                 type="button"
+                aria-label="Kiểm tra tệp"
                 disabled={previewing || committing}
                 onClick={() => void handlePreview()}
-                className={eoUi.btnPrimary}
+                className={eoUi.btnOutline}
               >
                 {previewing ? (
                   <LoaderCircle className="size-4 animate-spin" />
                 ) : (
                   <ClipboardCheck className="size-4" />
                 )}
-                Kiểm tra tệp
+                {previewing ? 'Đang kiểm tra tệp…' : preview ? 'Kiểm tra lại' : 'Kiểm tra tệp'}
               </button>
             </div>
           ) : null}
@@ -867,7 +933,7 @@ export function CandidateRosterImportPanel({
                   ['Đề xuất phòng', `${preview.recommendedTotalRooms} phòng`],
                 ].map(([label, value]) => (
                   <div key={String(label)} className="px-3.5 py-3">
-                    <span className="block text-xs font-medium text-[#64748B]">{label}</span>
+                    <span className="block text-xs font-medium text-[#314D70]">{label}</span>
                     <strong className="mt-1 block font-mono text-lg font-semibold text-[#0F2854] tabular-nums">
                       {value}
                     </strong>
@@ -892,6 +958,19 @@ export function CandidateRosterImportPanel({
                       nguồn.
                     </p>
                   ) : null}
+                </div>
+              ) : null}
+
+              {preview.mode === 'REPLACE' && (preview.willRevokeTicketCount ?? 0) > 0 ? (
+                <div
+                  role="status"
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+                >
+                  Thay thế danh sách sẽ giữ nguyên vị trí ghế của{' '}
+                  <strong>{preview.preservedTicketCount ?? 0} thí sinh</strong> vẫn có mặt trong tệp mới
+                  và tự động thu hồi{' '}
+                  <strong>{preview.willRevokeTicketCount} ghế chưa sử dụng</strong> của thí sinh không còn
+                  trong tệp mới.
                 </div>
               ) : null}
 
@@ -921,7 +1000,7 @@ export function CandidateRosterImportPanel({
                         key={`${row.sourceRow}-${row.studentCode}`}
                         className={row.isValid ? eoUi.tableRow : 'bg-rose-50/70'}
                       >
-                        <td className="px-3 py-2 font-mono text-[#64748B]">{row.sourceRow}</td>
+                        <td className="px-3 py-2 font-mono text-[#314D70]">{row.sourceRow}</td>
                         <td className="px-3 py-2 font-mono font-semibold text-[#0F2854]">
                           {row.studentCode || '—'}
                         </td>
@@ -970,13 +1049,28 @@ export function CandidateRosterImportPanel({
                 <button
                   type="button"
                   disabled={!canCommitPreview || committing}
-                  onClick={() => setShowCommitConfirm(true)}
+                  onClick={() => {
+                    const needsDestructiveConfirm =
+                      mode === 'REPLACE' &&
+                      (preview.existingCandidateCount > 0 || (preview.willRevokeTicketCount ?? 0) > 0)
+                    if (needsDestructiveConfirm) {
+                      setShowCommitConfirm(true)
+                    } else {
+                      void handleCommit()
+                    }
+                  }}
                   className={eoUi.btnPrimary}
                 >
-                  <CheckCircle2 className="size-4" />{' '}
-                  {mode === 'APPEND'
-                    ? `Xác nhận lưu ${netNewCandidatesCount} thí sinh mới`
-                    : `Xác nhận lưu ${preview.validCount} thí sinh`}
+                  {committing ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="size-4" />
+                  )}{' '}
+                  {committing
+                    ? 'Đang lưu danh sách…'
+                    : mode === 'APPEND'
+                      ? `Xác nhận lưu ${netNewCandidatesCount} thí sinh mới`
+                      : `Xác nhận lưu ${preview.validCount} thí sinh`}
                 </button>
               </div>
             </div>
@@ -1009,7 +1103,7 @@ export function CandidateRosterImportPanel({
           <label className="relative block w-full sm:w-64">
             <span className="sr-only">Tìm kiếm thí sinh theo MSSV hoặc họ tên</span>
             <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#64748B]"
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]"
               aria-hidden="true"
             />
             <input
@@ -1026,7 +1120,7 @@ export function CandidateRosterImportPanel({
         </div>
 
         {loadingList ? (
-          <div className="flex items-center justify-center gap-2 p-8 text-xs font-medium text-[#64748B]">
+          <div className="flex items-center justify-center gap-2 p-8 text-xs font-medium text-[#314D70]">
             <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" />
             Đang tải danh sách thí sinh…
           </div>
@@ -1064,7 +1158,7 @@ export function CandidateRosterImportPanel({
                       <td className="px-5 py-3">
                         <strong className="block font-medium text-[#0F2854]">{candidate.fullName}</strong>
                         {candidate.email ? (
-                          <span className="text-xs text-[#64748B]">{candidate.email}</span>
+                          <span className="text-xs text-[#314D70]">{candidate.email}</span>
                         ) : null}
                       </td>
                       <td className="px-5 py-3">
@@ -1124,7 +1218,11 @@ export function CandidateRosterImportPanel({
               ? `Lưu ${netNewCandidatesCount} thí sinh mới (${modeLabel.toLowerCase()})?`
               : `Lưu ${preview.validCount} thí sinh (${modeLabel.toLowerCase()})?`
           }
-          message={`Sau khi lưu, đợt ${formatAttemptTypeLabel(preview.examAttemptType)} sẽ có dự kiến ${preview.projectedTotalCandidates} thí sinh (đề xuất ${preview.recommendedTotalRooms} phòng chuẩn ${preview.maxStudentsPerRoom} SV/phòng).`}
+          message={
+            mode === 'REPLACE' && (preview.willRevokeTicketCount ?? 0) > 0
+              ? `Sau khi thay thế, đợt ${formatAttemptTypeLabel(preview.examAttemptType)} sẽ có ${preview.projectedTotalCandidates} thí sinh (giữ nguyên ghế của ${preview.preservedTicketCount ?? 0} thí sinh còn trong tệp và thu hồi ${preview.willRevokeTicketCount} ghế chưa sử dụng của thí sinh bị loại).`
+              : `Sau khi lưu, đợt ${formatAttemptTypeLabel(preview.examAttemptType)} sẽ có dự kiến ${preview.projectedTotalCandidates} thí sinh (đề xuất ${preview.recommendedTotalRooms} phòng chuẩn ${preview.maxStudentsPerRoom} SV/phòng).`
+          }
           confirmLabel="Xác nhận lưu danh sách"
           cancelLabel="Kiểm tra lại"
           pending={committing}

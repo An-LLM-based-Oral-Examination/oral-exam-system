@@ -49,7 +49,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
         }
 
         var shift = submission.Shift;
-        if (!InClassShiftAcademicContext.IsOperational(shift.Class))
+        if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, cancellationToken))
         {
             return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.ClassNotFound);
         }
@@ -343,7 +343,7 @@ public sealed class GetNextInClassFollowUpQueryHandler(
                         return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.SubmissionNotFound);
                     }
 
-                    if (!InClassShiftAcademicContext.IsOperational(latestSubmission.Shift.Class))
+                    if (!await InClassShiftAcademicContext.IsOperationalAsync(context, latestSubmission.Shift.Class, ct))
                     {
                         return Result<InClassNextFollowUpResponse>.Failure(InClassShiftErrors.ClassNotFound);
                     }

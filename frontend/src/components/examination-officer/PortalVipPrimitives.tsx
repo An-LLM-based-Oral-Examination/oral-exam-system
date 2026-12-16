@@ -26,29 +26,29 @@ export function ExamCardsSkeleton({
         <div
           key={index}
           aria-hidden="true"
-          className="overflow-hidden rounded-xl border-[1.5px] border-[#7EAAD6] bg-white shadow-[0_2px_8px_rgba(15,40,84,0.06)]"
+          className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white shadow-[0_2px_8px_rgba(15,40,84,0.06)]"
         >
           <div className="space-y-3 px-4 pt-3.5 pb-3">
             <div className="flex items-start gap-3">
-              <div className="eo-shimmer size-9 shrink-0 rounded-xl" />
+              <div className="size-9 shrink-0 animate-pulse rounded-xl bg-[#DCEBF7]" />
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex items-center gap-2">
-                  <div className="eo-shimmer h-5 w-20 rounded-full" />
-                  <div className="eo-shimmer h-4 w-24 rounded-md" />
+                  <div className="h-5 w-20 animate-pulse rounded-full bg-[#DCEBF7]" />
+                  <div className="h-4 w-24 animate-pulse rounded-md bg-[#DCEBF7]" />
                 </div>
-                <div className="eo-shimmer h-5 w-3/4 rounded-lg" />
+                <div className="h-5 w-3/4 animate-pulse rounded-lg bg-[#DCEBF7]" />
               </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <div className="eo-shimmer h-5 w-20 rounded-full" />
-              <div className="eo-shimmer h-5 w-28 rounded-full" />
-              <div className="eo-shimmer h-5 w-16 rounded-full" />
+              <div className="h-5 w-20 animate-pulse rounded-full bg-[#DCEBF7]" />
+              <div className="h-5 w-28 animate-pulse rounded-full bg-[#DCEBF7]" />
+              <div className="h-5 w-16 animate-pulse rounded-full bg-[#DCEBF7]" />
             </div>
-            <div className="eo-shimmer h-2 w-full rounded-full" />
+            <div className="h-2 w-full animate-pulse rounded-full bg-[#DCEBF7]" />
           </div>
-          <div className="flex items-center justify-between gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
-            <div className="eo-shimmer h-4 w-36 rounded-md" />
-            <div className="eo-shimmer h-8 w-20 rounded-lg" />
+          <div className="flex items-center justify-between gap-3 border-t border-[#CBD8E6] bg-[#F4F8FC] px-4 py-2.5">
+            <div className="h-4 w-36 animate-pulse rounded-md bg-[#DCEBF7]" />
+            <div className="h-8 w-20 animate-pulse rounded-lg bg-[#DCEBF7]" />
           </div>
         </div>
       ))}
@@ -65,22 +65,22 @@ export function UrgentListSkeleton({
     <div
       role="status"
       aria-live="polite"
-      className="grid gap-3.5 bg-[#DFECF9]/75 p-4 sm:p-5 lg:grid-cols-2"
+      className="grid gap-3.5 bg-[#F4F8FC] p-4 sm:p-5 lg:grid-cols-2"
     >
       <span className="sr-only">{label}</span>
       {[0, 1].map((col) => (
         <div key={col} aria-hidden="true" className="space-y-2.5">
-          <div className="eo-shimmer h-4 w-40 rounded-md" />
+          <div className="h-4 w-40 animate-pulse rounded-md bg-[#DCEBF7]" />
           {[0, 1].map((row) => (
             <div
               key={row}
-              className="flex items-center justify-between gap-3 rounded-xl border-[1.5px] border-[#7EAAD6] bg-white px-3.5 py-3"
+              className="flex items-center justify-between gap-3 rounded-xl border border-[#9EB7D2] bg-white px-3.5 py-3"
             >
               <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="eo-shimmer h-4 w-2/3 rounded-md" />
-                <div className="eo-shimmer h-3.5 w-1/2 rounded-md" />
+                <div className="h-4 w-2/3 animate-pulse rounded-md bg-[#DCEBF7]" />
+                <div className="h-3.5 w-1/2 animate-pulse rounded-md bg-[#DCEBF7]" />
               </div>
-              <div className="eo-shimmer h-8 w-24 shrink-0 rounded-lg" />
+              <div className="h-8 w-24 shrink-0 animate-pulse rounded-lg bg-[#DCEBF7]" />
             </div>
           ))}
         </div>
@@ -97,7 +97,7 @@ export function TableRowsSkeleton({
   label?: string
 }) {
   return (
-    <div role="status" aria-live="polite" className="divide-y divide-[#B5D0EA] bg-white">
+    <div role="status" aria-live="polite" className="divide-y divide-[#CBD8E6] bg-white">
       <span className="sr-only">{label}</span>
       {Array.from({ length: rows }).map((_, index) => (
         <div
@@ -106,12 +106,12 @@ export function TableRowsSkeleton({
           className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5"
         >
           <div className="min-w-0 flex-1 space-y-2">
-            <div className="eo-shimmer h-4 w-48 rounded-md" />
-            <div className="eo-shimmer h-3.5 w-72 max-w-full rounded-md" />
+            <div className="h-4 w-48 animate-pulse rounded-md bg-[#DCEBF7]" />
+            <div className="h-3.5 w-72 max-w-full animate-pulse rounded-md bg-[#DCEBF7]" />
           </div>
           <div className="flex items-center gap-2">
-            <div className="eo-shimmer h-6 w-20 rounded-full" />
-            <div className="eo-shimmer h-8 w-24 rounded-lg" />
+            <div className="h-6 w-20 animate-pulse rounded-full bg-[#DCEBF7]" />
+            <div className="h-8 w-24 animate-pulse rounded-lg bg-[#DCEBF7]" />
           </div>
         </div>
       ))}
@@ -148,15 +148,15 @@ export function SessionFiveStepProgress({
 
   return (
     <div
-      className="space-y-1.5 rounded-xl border border-[#C6DCF1] bg-[#F3F8FE] px-3 py-2"
+      className="space-y-1.5 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-2"
       title={`Tiến độ 5 bước tổ chức thi: ${completedCount}/5 bước hoàn tất`}
     >
       <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="font-semibold text-[#3A5A80]">Tiến độ tổ chức</span>
+        <span className="font-semibold text-[#1E3A5F]">Tiến độ tổ chức</span>
         <span
           className={cn(
             'font-bold tabular-nums',
-            completedCount === 5 ? 'text-[#0A5E44]' : 'text-[#1C4D8D]',
+            completedCount === 5 ? 'text-[#14765e]' : 'text-[#1C4D8D]',
           )}
         >
           {completedCount}/5 bước
@@ -172,20 +172,20 @@ export function SessionFiveStepProgress({
                 className={cn(
                   'h-1.5 rounded-full transition-colors duration-200',
                   isDone
-                    ? 'bg-emerald-500'
+                    ? 'bg-[#14765e]'
                     : isNext
-                      ? 'bg-[#2463C9]'
-                      : 'bg-[#CBDDF0]',
+                      ? 'bg-[#1C4D8D]'
+                      : 'bg-[#CBD8E6]',
                 )}
               />
               <span
                 className={cn(
                   'block truncate text-center text-[10px] font-semibold',
                   isDone
-                    ? 'text-[#0A5E44]'
+                    ? 'text-[#14765e]'
                     : isNext
                       ? 'text-[#1C4D8D]'
-                      : 'text-[#607D9E]',
+                      : 'text-[#314D70]',
                 )}
               >
                 {stepLabel}
@@ -209,10 +209,8 @@ const ROLE_AVATAR_STYLES: Record<string, string> = {
     'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_4px_10px_-3px_rgba(37,99,235,0.42)]',
   instructor:
     'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_4px_10px_-3px_rgba(37,99,235,0.42)]',
-  examination_officer:
-    'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] text-white shadow-[0_4px_10px_-3px_rgba(14,116,144,0.42)]',
-  examinationofficer:
-    'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] text-white shadow-[0_4px_10px_-3px_rgba(14,116,144,0.42)]',
+  examination_officer: 'bg-[#1C4D8D] text-white',
+  examinationofficer: 'bg-[#1C4D8D] text-white',
   proctor:
     'bg-[linear-gradient(135deg,#B45309_0%,#F59E0B_100%)] text-white shadow-[0_4px_10px_-3px_rgba(180,83,9,0.4)]',
   student:

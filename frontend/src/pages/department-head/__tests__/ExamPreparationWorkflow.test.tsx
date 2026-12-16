@@ -6,8 +6,14 @@ import { ExamPreparationDetailPage } from '../ExamPreparationDetailPage'
 import {
   ExamBlueprintDialog,
   ExamAssignmentDialog,
+  ExamAssignmentEditDialog,
 } from '@/components/official-exams/ExamPreparationDialogs'
-import type { ExamBlueprint, ExamPaper, ExamPreparation } from '@/types/examPreparation.types'
+import type {
+  ExamAuthoringAssignment,
+  ExamBlueprint,
+  ExamPaper,
+  ExamPreparation,
+} from '@/types/examPreparation.types'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { officialExamService } from '@/services/officialExam.service'
 import { classService } from '@/services/class.service'
@@ -1838,5 +1844,41 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(within(editDialog).getByText('Đã gán 2/3 vị trí theo Khung đề')).toBeTruthy()
     fireEvent.click(within(editDialog).getByRole('button', { name: /Tự động chọn nhanh/i }))
     expect(within(editDialog).getByText('Đã gán 2/3 vị trí theo Khung đề')).toBeTruthy()
+  })
+
+  it('EditAssignmentDialog enforces maxSets <= 30 with Vietnamese error message', async () => {
+    const prep = preparation
+    const assignment: ExamAuthoringAssignment = {
+      id: 'assign-max-30',
+      lecturerId: 'lec-1',
+      lecturerName: 'GV A',
+      structureId: prep.examStructureId!,
+      setCount: 2,
+      deadline: '2099-12-30T12:00:00Z',
+      notes: '',
+      assignedAt: '2026-10-01T08:00:00Z',
+      blueprint,
+      draft: 0,
+      pending: 0,
+      needsRevision: 0,
+      approved: 0,
+      rejected: 0,
+      handedOver: 0,
+    }
+    render(
+      <ExamAssignmentEditDialog
+        preparation={prep}
+        assignment={assignment}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    const input = screen.getByRole('spinbutton', { name: /Số bộ đề được giao/i })
+    fireEvent.change(input, { target: { value: '31' } })
+    fireEvent.submit(input.closest('form')!)
+
+    expect(await screen.findByText('Nhập số bộ đề là số nguyên từ 1 đến 30.')).toBeInTheDocument()
+    expect(service.updateAssignment).not.toHaveBeenCalled()
   })
 })

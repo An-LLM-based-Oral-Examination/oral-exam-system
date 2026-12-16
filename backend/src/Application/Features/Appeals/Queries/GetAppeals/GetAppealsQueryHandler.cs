@@ -32,9 +32,11 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
         var query = _context.AppealRequests
             .AsNoTracking()
             .Include(a => a.Session)
+                .ThenInclude(s => s!.Course)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+                        .ThenInclude(sess => sess!.Course)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
@@ -85,8 +87,16 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
         {
             var semId = request.SemesterId.Value;
             query = query.Where(a =>
-                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null && a.Ticket.Shift.Session.SemesterId == semId)
-                || (a.Session != null && a.Session.SemesterId == semId));
+                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null &&
+                    (a.Ticket.Shift.Session.SemesterId == semId
+                     || (a.Ticket.Shift.Session.SemesterId == Guid.Empty
+                         && a.Ticket.Shift.Session.Course != null
+                         && a.Ticket.Shift.Session.Course.SemesterId == semId)))
+                || (a.Session != null &&
+                    (a.Session.SemesterId == semId
+                     || (a.Session.SemesterId == Guid.Empty
+                         && a.Session.Course != null
+                         && a.Session.Course.SemesterId == semId))));
         }
 
         if (request.StudentId.HasValue)

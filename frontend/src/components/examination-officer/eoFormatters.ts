@@ -284,8 +284,10 @@ export function formatShiftAuditActionLabel(action?: string | null): string {
     case 'EMERGENCY_EXIT_CHALLENGE':
     case 'ISSUE_EMERGENCY_EXIT_CHALLENGE':
     case 'EMERGENCY_EXIT_CHALLENGE_ISSUED':
+    case 'KIOSK_EMERGENCY_EXIT_CHALLENGE_ISSUED':
       return 'Cấp mã thoát khẩn cấp'
     case 'EMERGENCY_EXIT_CHALLENGE_CONSUMED':
+    case 'KIOSK_EMERGENCY_EXIT_CHALLENGE_CONSUMED':
       return 'Đã dùng mã thoát khẩn cấp'
     case 'OVERRIDE_EXAM_SCORE':
     case 'OVERRIDE_SCORE':

@@ -392,7 +392,7 @@ public class AdversarialMilestone5ChallengerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse($"Vé thi ở trạng thái '{unreleasedStatus}' tuyệt đối không được phép nộp phúc khảo.");
-        result.Error.Should().Contain("PUBLISHED hoặc LOCKED");
+        result.Error.Should().StartWith("CONFLICT:").And.Contain("đã được công bố chính thức");
 
         var appealsCount = await context.AppealRequests.CountAsync();
         appealsCount.Should().Be(0, "Không được tạo bất kỳ bản ghi AppealRequest nào khi guard clause kích hoạt.");
@@ -499,7 +499,7 @@ public class AdversarialMilestone5ChallengerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse($"Trạng thái rác '{garbageStatus}' phải bị từ chối.");
-        result.Error.Should().Contain("PUBLISHED hoặc LOCKED");
+        result.Error.Should().StartWith("CONFLICT:").And.Contain("đã được công bố chính thức");
     }
 
     [Fact(DisplayName = "ADV-M5-14: Handler PHẢI chặn khi sinh viên không sở hữu vé thi kể cả khi vé thi đã PUBLISHED")]

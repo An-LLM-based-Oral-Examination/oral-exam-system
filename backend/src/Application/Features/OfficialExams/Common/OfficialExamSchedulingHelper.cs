@@ -47,6 +47,50 @@ internal static class OfficialExamSchedulingHelper
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
     };
 
+    private static readonly TimeSpan VietnamUtcOffset = TimeSpan.FromHours(7);
+
+    public static string FormatVietnamTimeRange(DateTime startTime, DateTime endTime)
+    {
+        var startVn = NormalizeUtc(startTime) + VietnamUtcOffset;
+        var endVn = NormalizeUtc(endTime) + VietnamUtcOffset;
+        return startVn.Date == endVn.Date
+            ? $"{startVn:HH:mm}–{endVn:HH:mm} ngày {startVn:dd/MM/yyyy}"
+            : $"{startVn:HH:mm dd/MM/yyyy} – {endVn:HH:mm dd/MM/yyyy}";
+    }
+
+    public static async Task<string?> ValidateShiftWithinSemesterAsync(
+        IApplicationDbContext context,
+        Guid semesterId,
+        DateTime startTimeUtc,
+        DateTime endTimeUtc,
+        CancellationToken cancellationToken)
+    {
+        if (semesterId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var semester = await context.Semesters
+            .AsNoTracking()
+            .Where(s => s.Id == semesterId)
+            .Select(s => new { s.Code, s.StartDate, s.EndDate })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (semester is null || semester.StartDate == default || semester.EndDate == default)
+        {
+            return null;
+        }
+
+        var startDateVn = DateOnly.FromDateTime(NormalizeUtc(startTimeUtc) + VietnamUtcOffset);
+        var endDateVn = DateOnly.FromDateTime(NormalizeUtc(endTimeUtc) + VietnamUtcOffset);
+        if (startDateVn < semester.StartDate || endDateVn > semester.EndDate)
+        {
+            return $"UNPROCESSABLE: Thời gian ca thi ({FormatVietnamTimeRange(startTimeUtc, endTimeUtc)}) phải nằm trong khoảng thời gian học kỳ {semester.Code} ({semester.StartDate:dd/MM/yyyy} – {semester.EndDate:dd/MM/yyyy}).";
+        }
+
+        return null;
+    }
+
     public static async Task<string?> FindShiftScheduleConflictAsync(
         IApplicationDbContext context,
         string roomLab,
@@ -70,6 +114,8 @@ internal static class OfficialExamSchedulingHelper
                 existing.Id,
                 existing.ShiftName,
                 existing.RoomLab,
+                existing.StartTime,
+                existing.EndTime,
                 existing.ProctorUserId,
                 existing.ExaminerUserId
             })
@@ -77,21 +123,26 @@ internal static class OfficialExamSchedulingHelper
 
         foreach (var existing in overlappingShifts)
         {
+            var window = FormatVietnamTimeRange(existing.StartTime, existing.EndTime);
             if (string.Equals(existing.RoomLab?.Trim(), normalizedRoom, StringComparison.OrdinalIgnoreCase))
             {
-                return $"CONFLICT: Phòng thi '{normalizedRoom}' đã được sử dụng bởi ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+                return $"CONFLICT: Phòng thi '{normalizedRoom}' đã có ca '{existing.ShiftName}' ({window}). Vui lòng chọn phòng khác hoặc đổi khung giờ.";
             }
 
             if (proctorUserId.HasValue &&
                 (existing.ProctorUserId == proctorUserId.Value || existing.ExaminerUserId == proctorUserId.Value))
             {
-                return $"CONFLICT: Giám thị đã được phân công tại ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+                var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
+                var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
+                return $"CONFLICT: {label} đang coi/chấm ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám thị khác hoặc đổi khung giờ.";
             }
 
             if (examinerUserId.HasValue &&
                 (existing.ExaminerUserId == examinerUserId.Value || existing.ProctorUserId == examinerUserId.Value))
             {
-                return $"CONFLICT: Giảng viên chấm thi đã được phân công tại ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+                var examinerName = await ResolveUserFullNameAsync(context, examinerUserId.Value, cancellationToken);
+                var label = string.IsNullOrWhiteSpace(examinerName) ? "Giám khảo được chọn" : $"Giám khảo '{examinerName}'";
+                return $"CONFLICT: {label} đang chấm/coi ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám khảo khác hoặc đổi khung giờ.";
             }
         }
 
@@ -118,6 +169,9 @@ internal static class OfficialExamSchedulingHelper
             {
                 existing.Id,
                 existing.ShiftName,
+                existing.RoomLab,
+                existing.StartTime,
+                existing.EndTime,
                 existing.ProctorUserId,
                 existing.ExaminerUserId
             })
@@ -125,21 +179,36 @@ internal static class OfficialExamSchedulingHelper
 
         foreach (var existing in overlappingShifts)
         {
+            var window = FormatVietnamTimeRange(existing.StartTime, existing.EndTime);
             if (proctorUserId.HasValue &&
                 (existing.ProctorUserId == proctorUserId.Value || existing.ExaminerUserId == proctorUserId.Value))
             {
-                return $"CONFLICT: Giám thị đã được phân công tại ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+                var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
+                var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
+                return $"CONFLICT: {label} đang coi/chấm ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám thị khác.";
             }
 
             if (examinerUserId.HasValue &&
                 (existing.ExaminerUserId == examinerUserId.Value || existing.ProctorUserId == examinerUserId.Value))
             {
-                return $"CONFLICT: Giảng viên chấm thi đã được phân công tại ca thi '{existing.ShiftName}' trong khung giờ trùng lặp.";
+                var examinerName = await ResolveUserFullNameAsync(context, examinerUserId.Value, cancellationToken);
+                var label = string.IsNullOrWhiteSpace(examinerName) ? "Giám khảo được chọn" : $"Giám khảo '{examinerName}'";
+                return $"CONFLICT: {label} đang chấm/coi ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám khảo khác.";
             }
         }
 
         return null;
     }
+
+    private static Task<string?> ResolveUserFullNameAsync(
+        IApplicationDbContext context,
+        Guid userId,
+        CancellationToken cancellationToken) =>
+        context.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => u.FullName)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public static async Task<List<Course>> GetEligibleCoursesForSemesterAsync(
         IApplicationDbContext context,

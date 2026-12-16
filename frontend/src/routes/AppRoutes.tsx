@@ -70,6 +70,7 @@ import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import { UnauthorizedPage } from '@/pages/auth/UnauthorizedPage'
 import { NotFoundPage } from '@/pages/auth/NotFoundPage'
 import { PortalSuspenseOutlet } from '@/routes/PortalSuspenseOutlet'
+import { DepartmentHeadMotionOutlet } from '@/routes/DepartmentHeadMotionOutlet'
 
 export const appRoutes = createRoutesFromElements(
   <Route errorElement={<RouterErrorElement />}>
@@ -338,7 +339,7 @@ export const appRoutes = createRoutesFromElements(
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Trưởng Bộ môn">
                 <Suspense fallback={<PortalPageFallback />}>
-                  <Outlet />
+                  <DepartmentHeadMotionOutlet />
                 </Suspense>
               </RoleRouteErrorBoundary>
             }

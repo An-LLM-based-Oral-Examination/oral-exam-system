@@ -292,4 +292,76 @@ describe('InClassShiftResultsPage M5-2 ABSENT handling', () => {
     createObjectUrl.mockRestore()
     revokeObjectUrl.mockRestore()
   })
+
+  it('surfaces DLQ guidance when closed shift still has ungraded submissions', async () => {
+    vi.mocked(inClassShiftService.getShift).mockResolvedValue({
+      id: 'shift-dlq-1',
+      classId: 'cls-1',
+      className: 'PRN231 - SE1801',
+      courseCode: 'PRN231',
+      title: 'Ca có bài lỗi hàng đợi chấm',
+      description: '',
+      status: 'CLOSED',
+      isLocked: false,
+      startTime: '2026-11-20T08:00:00Z',
+      endTime: '2026-11-20T09:00:00Z',
+      durationMinutes: 60,
+      examDurationMinutes: 20,
+      questionCount: 1,
+      hasFollowUp: false,
+      maxFollowUpQuestions: 0,
+      isAutoPublishGrades: false,
+      questionPoolMode: 'ALL_COURSE_BANK',
+      selectedDifficulties: ['easy'],
+      selectedCloIds: [],
+      passwordRotationSeconds: 300,
+      gracePeriodSeconds: 45,
+      joinedCount: 1,
+      submittedCount: 1,
+      createdAt: '2026-11-20T07:50:00Z',
+    })
+    vi.mocked(inClassShiftService.listSubmissions).mockResolvedValue([
+      {
+        id: 'stu-dlq',
+        shiftId: 'shift-dlq-1',
+        studentId: 'stu-dlq',
+        studentCode: 'SE180088',
+        studentName: 'Phạm Chờ Hàng Đợi',
+        status: 'GRADING',
+        aiScore: null,
+        finalScore: null,
+        overridden: false,
+        answers: [
+          {
+            answerId: 'ans-dlq-1',
+            questionId: 'q-1',
+            orderIndex: 1,
+            title: 'Câu 1',
+            content: 'Nội dung 1',
+            status: 'GRADING',
+            transcript: 'Câu trả lời đã lưu.',
+            aiScore: null,
+          },
+        ],
+        joinedAt: '2026-11-20T08:05:00Z',
+        submittedAt: '2026-11-20T08:15:00Z',
+      },
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/classes/cls-1/shifts/shift-dlq-1/results']}>
+        <Routes>
+          <Route
+            path="/lecturer/classes/:classId/shifts/:shiftId/results"
+            element={<InClassShiftResultsPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Phạm Chờ Hàng Đợi')).toBeInTheDocument()
+    expect(
+      screen.getByText(/liên hệ Quản trị viên kiểm tra hàng đợi chấm lại/i),
+    ).toBeInTheDocument()
+  })
 })

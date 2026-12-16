@@ -30,7 +30,6 @@ import { AdminCourseClosModal } from '@/pages/admin/AdminCourseClosModal'
 import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import {
   adminService,
   type AcademicProgramItem,
@@ -643,7 +642,7 @@ export function AdminCoursesPage() {
         icon={BookOpen}
         title="Môn học, Chương trình ĐT & CLO"
         count={courses.length}
-        description="Quản lý chương trình đào tạo, danh mục môn học, hạn ngạch thi thử mỗi ngày, Trưởng bộ môn và chuẩn đầu ra."
+        description="Chương trình đào tạo, môn học, hạn ngạch thi thử, Trưởng bộ môn và CLO."
         actions={
           <>
             <RefreshButton onClick={() => void loadData()} busy={loading} />
@@ -711,18 +710,17 @@ export function AdminCoursesPage() {
               />
             )
           ) : (
-            <div className="eo-stagger grid gap-3 md:grid-cols-2">
+            <div className="grid gap-3 lg:grid-cols-2">
               {programs.map((program) => (
                 <article
                   key={program.id}
-                  {...eoSpotlightHandlers}
                   onClick={(event) => {
                     if (shouldIgnoreRowClick(event)) return
                     handleOpenEditProgram(program)
                   }}
                   className={cn(
                     adminUi.subCardInteractive,
-                    'group flex cursor-pointer flex-col justify-between gap-3 sm:flex-row sm:items-center',
+                    'group flex cursor-pointer flex-col justify-between gap-3',
                   )}
                 >
                   <div className="min-w-0">
@@ -754,7 +752,7 @@ export function AdminCoursesPage() {
 
                   <div
                     data-row-click-ignore="true"
-                    className="flex shrink-0 flex-wrap items-center gap-2"
+                    className="flex flex-wrap items-center justify-end gap-2 border-t border-[#DCEAF7] pt-3"
                   >
                     <button
                       type="button"
@@ -898,11 +896,10 @@ export function AdminCoursesPage() {
         ) : (
           <div
             key={`${programFilter}-${semesterFilter}-${statusFilter}`}
-            className="eo-panel-swap"
           >
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className={adminUi.table}>
+            <div className="hidden overflow-x-auto lg:block">
+              <table className={cn(adminUi.table, 'min-w-[920px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
                     <th className="px-3 py-3 whitespace-nowrap">Mã môn</th>
@@ -1026,7 +1023,7 @@ export function AdminCoursesPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
+            <div className={cn(adminUi.cardWell, 'space-y-3 lg:hidden')}>
               {filteredCourses.map((c) => {
                 const program = c.academicProgramId
                   ? programMap.get(c.academicProgramId)

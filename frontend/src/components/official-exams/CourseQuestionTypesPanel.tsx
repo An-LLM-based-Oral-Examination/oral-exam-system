@@ -480,23 +480,23 @@ export function CourseQuestionTypesPanel({
               <col className="w-[196px]" />
             </colgroup>
             <thead>
-              <tr className="border-b border-[#CBD8E6] text-xs font-bold uppercase tracking-wide text-[#1E3A5F]">
-                <th className="py-2.5 pr-2 whitespace-nowrap">STT</th>
+              <tr className="border-b-[1.5px] border-[#78A5D4] bg-[#E3F0FC] text-xs font-bold uppercase tracking-wide text-[#153661]">
+                <th className="py-2.5 pr-2 pl-2 whitespace-nowrap">STT</th>
                 <th className="py-2.5 pr-2">Mã &amp; Tên loại câu hỏi</th>
                 <th className="py-2.5 pr-2 whitespace-nowrap">Kiểu bài</th>
                 <th className="py-2.5 pr-2">Mô tả</th>
                 <th className="py-2.5 pr-2 whitespace-nowrap">Đang dùng</th>
                 <th className="py-2.5 pr-2 whitespace-nowrap">Trạng thái</th>
-                <th className="py-2.5 text-right whitespace-nowrap">Thao tác</th>
+                <th className="py-2.5 pr-2 text-right whitespace-nowrap">Thao tác</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2ECF5]">
+            <tbody className="divide-y divide-[#B5D0EA]">
               {visibleItems.map((item) => {
                 const cannotDelete = isDeleteBlockedByFlag(item)
                 const archMeta = getArchetypeMeta(item.archetypeCode)
                 return (
-                <tr key={item.id} className={cn(!item.isActive && 'bg-[#F8FAFC] opacity-75')}>
-                  <td className="py-2.5 pr-2 whitespace-nowrap text-xs font-bold text-[#0F2854] tabular-nums">
+                <tr key={item.id} className={cn('transition-colors hover:bg-[#EEF6FE]', !item.isActive && 'bg-[#F4F8FC]')}>
+                  <td className="py-2.5 pr-2 pl-2 whitespace-nowrap text-xs font-bold text-[#0F2854] tabular-nums">
                     #{item.displayOrder}
                   </td>
                   <td className="py-2.5 pr-2 break-words">

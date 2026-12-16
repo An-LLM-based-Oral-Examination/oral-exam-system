@@ -246,6 +246,7 @@ interface CreateSingleShiftDialogProps {
     deadline: string
     notes: string | null
   }) => Promise<void>
+  onOpenExistingSession?: (sessionId: string) => void
   onClose: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onSemesterChange: (semesterId: string) => void
@@ -276,6 +277,7 @@ function CreateShiftWizardContent({
   lockedCourseId,
   lockedCourseLabel,
   existingShifts = [],
+  existingAttemptActiveShiftCount = 0,
   existingPreparation = null,
   proctorOptions,
   examinerOptions,
@@ -295,6 +297,7 @@ function CreateShiftWizardContent({
   onChangeManualCodesInput,
   onClearManualCandidates,
   onRequestPreparation,
+  onOpenExistingSession,
   onClose,
   onSubmit,
   onSemesterChange,
@@ -914,6 +917,7 @@ function CreateShiftWizardContent({
     (Boolean(candidateFile) && (!candidatePreview?.canCommit || candidatePreview.validCount <= 0))
 
   const applyShiftPlan = (plan: ShiftPlanItem, options: { goToStep2?: boolean } = {}) => {
+    if (isExistingAttemptLockedOutside) return
     if (isCandidateFileBlocking) {
       setStepError(
         candidateImportBusy
@@ -965,6 +969,7 @@ function CreateShiftWizardContent({
     rec: ShiftRoomRecommendation,
     options: { goToStep2?: boolean } = {},
   ) => {
+    if (isExistingAttemptLockedOutside) return
     if (isCandidateFileBlocking) {
       setStepError(
         candidateImportBusy
@@ -1198,6 +1203,21 @@ function CreateShiftWizardContent({
   const matchingScheduledSession = sameAttemptSessions.find(
     (session) => (session.status ?? '').trim().toLowerCase() === 'scheduled',
   )
+  const existingAttemptRoomCount = Math.max(
+    existingAttemptActiveShiftCount,
+    matchingAttemptSession?.activeShiftCount ?? 0,
+  )
+  const existingAttemptCandidateCount = matchingAttemptSession?.candidateCount ?? 0
+  const isExistingAttemptLockedOutside = Boolean(
+    matchingAttemptSession &&
+      (existingAttemptRoomCount > 0 ||
+        existingAttemptCandidateCount > 0 ||
+        isMatchingAttemptNonScheduled),
+  )
+  const alternateAttemptType: 'FE' | 'RE' = shiftForm.examAttemptType === 'RE' ? 'FE' : 'RE'
+  const alternateAttemptAlreadyExists = selectedCourseSessions.some(
+    (session) => (session.examAttemptType ?? 'FE') === alternateAttemptType,
+  )
   const firstPlannedDate = shifts[0]?.startTime ? shifts[0].startTime.slice(0, 10) : ''
   const existingSessionDate = matchingScheduledSession?.examDate?.slice(0, 10) ?? ''
   const willMergeIntoExistingDateSession = Boolean(
@@ -1211,6 +1231,12 @@ function CreateShiftWizardContent({
     setStepError('')
     if (!selectedSemester || !selectedCourse) {
       setStepError('Vui lòng chọn học kỳ và môn thi trước khi tiếp tục.')
+      return
+    }
+    if (isExistingAttemptLockedOutside && matchingAttemptSession) {
+      setStepError(
+        `Môn ${selectedCourse.courseCode} đã mở đợt ${attemptLabel} trong học kỳ này. Vui lòng vào chi tiết đợt ${attemptLabel} để thêm ca thi mới hoặc chuyển sang ${formatAttemptTypeLabel(alternateAttemptType)}.`,
+      )
       return
     }
     if (candidateFile) {
@@ -1416,6 +1442,12 @@ function CreateShiftWizardContent({
 
   const readinessBanner = (() => {
     if (step === 1) {
+      if (isExistingAttemptLockedOutside && selectedCourse) {
+        return {
+          tone: 'amber' as const,
+          text: `Môn ${selectedCourse.courseCode} đã có đợt ${attemptLabel}. Vui lòng mở chi tiết đợt ${attemptLabel} để thêm ca thi mới hoặc chọn sang ${formatAttemptTypeLabel(alternateAttemptType)}.`,
+        }
+      }
       if (step1Missing.length > 0) {
         return {
           tone: 'amber' as const,
@@ -1501,6 +1533,7 @@ function CreateShiftWizardContent({
             {step === 1 ? (
               <>
                 <button
+                  key="wizard-step-1-cancel"
                   type="button"
                   className={eoUi.btnOutline}
                   onClick={onClose}
@@ -1508,25 +1541,39 @@ function CreateShiftWizardContent({
                 >
                   Hủy
                 </button>
-                <button
-                  type="button"
-                  onClick={goFromStep1ToStep2}
-                  disabled={
-                    busy ||
-                    candidateImportBusy ||
-                    !selectedSemester ||
-                    !selectedCourse ||
-                    Boolean(candidateFile && !candidatePreview?.canCommit) ||
-                    isManualBatchTooLarge
-                  }
-                  className={eoUi.btnPrimary}
-                >
-                  Tiếp tục: Cấu hình ca &amp; phòng <ArrowRight className="size-4" />
-                </button>
+                {isExistingAttemptLockedOutside && matchingAttemptSession && onOpenExistingSession ? (
+                  <button
+                    key="wizard-step-1-open-existing"
+                    type="button"
+                    onClick={() => onOpenExistingSession(matchingAttemptSession.id)}
+                    className={eoUi.btnPrimary}
+                  >
+                    Vào chi tiết {attemptLabel} để thêm ca <ArrowRight className="size-4" />
+                  </button>
+                ) : (
+                  <button
+                    key="wizard-step-1-next"
+                    type="button"
+                    onClick={goFromStep1ToStep2}
+                    disabled={
+                      busy ||
+                      candidateImportBusy ||
+                      !selectedSemester ||
+                      !selectedCourse ||
+                      isExistingAttemptLockedOutside ||
+                      Boolean(candidateFile && !candidatePreview?.canCommit) ||
+                      isManualBatchTooLarge
+                    }
+                    className={eoUi.btnPrimary}
+                  >
+                    Tiếp tục: Cấu hình ca &amp; phòng <ArrowRight className="size-4" />
+                  </button>
+                )}
               </>
             ) : step === 2 ? (
               <>
                 <button
+                  key="wizard-step-2-back"
                   type="button"
                   className={eoUi.btnOutline}
                   onClick={() => {
@@ -1538,8 +1585,12 @@ function CreateShiftWizardContent({
                   <ArrowLeft className="size-4" /> Quay lại
                 </button>
                 <button
+                  key="wizard-step-2-next"
                   type="button"
-                  onClick={goFromStep2ToStep3}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    goFromStep2ToStep3()
+                  }}
                   disabled={busy || anyShiftHasConflict}
                   className={eoUi.btnPrimary}
                 >
@@ -1549,6 +1600,7 @@ function CreateShiftWizardContent({
             ) : (
               <>
                 <button
+                  key="wizard-step-3-back"
                   type="button"
                   className={eoUi.btnOutline}
                   onClick={() => {
@@ -1560,6 +1612,7 @@ function CreateShiftWizardContent({
                   <ArrowLeft className="size-4" /> Quay lại chỉnh sửa
                 </button>
                 <button
+                  key="wizard-step-3-submit"
                   type="submit"
                   form="create-official-shift-form"
                   disabled={
@@ -1783,6 +1836,54 @@ function CreateShiftWizardContent({
 
             {selectedCourse ? (
               <div className="space-y-3">
+                {isExistingAttemptLockedOutside && matchingAttemptSession ? (
+                  <div
+                    role="status"
+                    className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                      <div className="space-y-1">
+                        <p className="text-sm font-bold text-[#0F2854]">
+                          Môn {selectedCourse.courseCode} đã có đợt {attemptLabel} đang mở
+                        </p>
+                        <p className="leading-relaxed text-amber-900">
+                          Đợt <strong>{matchingAttemptSession.title || attemptLabel}</strong> hiện đã có{' '}
+                          <strong>{existingAttemptRoomCount} phòng thi</strong>
+                          {existingAttemptCandidateCount > 0
+                            ? ` và ${existingAttemptCandidateCount} thí sinh`
+                            : ''}
+                          . Để thêm ca mới, cập nhật phòng hoặc bổ sung thí sinh mà không bị trùng ca,
+                          vui lòng thao tác trực tiếp bên trong chi tiết đợt <strong>{attemptLabel}</strong>.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pl-6">
+                      {onOpenExistingSession ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenExistingSession(matchingAttemptSession.id)}
+                          className={cn(eoUi.btnPrimary, 'h-8 px-3 text-xs')}
+                        >
+                          Vào chi tiết {attemptLabel} để thêm ca <ArrowRight className="size-3.5" />
+                        </button>
+                      ) : null}
+                      {!alternateAttemptAlreadyExists ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStepError('')
+                            onChangeField('examAttemptType', alternateAttemptType)
+                          }}
+                          className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+                        >
+                          Mở đợt {formatAttemptTypeLabel(alternateAttemptType)}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className={cn(eoUi.insetBox, 'p-4 text-xs')}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1796,7 +1897,7 @@ function CreateShiftWizardContent({
                         </span>
                       ) : null}
                     </div>
-                    {recommendation.recommendedShifts > 0 ? (
+                    {recommendation.recommendedShifts > 0 && !isExistingAttemptLockedOutside ? (
                       <button
                         type="button"
                         disabled={busy || isCandidateFileBlocking || isManualBatchTooLarge}
@@ -1896,7 +1997,7 @@ function CreateShiftWizardContent({
                     </div>
                   </div>
 
-                  {recommendation.shifts.length > 0 ? (
+                  {recommendation.shifts.length > 0 && !isExistingAttemptLockedOutside ? (
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {recommendation.shifts.map((shiftPlan) => (
                         <span
@@ -1921,7 +2022,7 @@ function CreateShiftWizardContent({
                   ) : null}
                 </div>
 
-                {onSelectCandidateFile || canManualCandidates ? (
+                {(onSelectCandidateFile || canManualCandidates) && !isExistingAttemptLockedOutside ? (
                   <div className={cn(eoUi.innerCard, 'space-y-3 px-4 py-3.5 text-xs text-[#0F2854]')}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
@@ -2987,10 +3088,15 @@ function CreateShiftWizardContent({
 
 interface CreatedShiftSuccessDialogProps {
   notice: CreatedShiftNotice | null
+  onOpenSession?: (sessionId: string) => void
   onClose: () => void
 }
 
-export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSuccessDialogProps) {
+export function CreatedShiftSuccessDialog({
+  notice,
+  onOpenSession,
+  onClose,
+}: CreatedShiftSuccessDialogProps) {
   if (!notice) return null
   return (
     <FormDialog
@@ -3005,6 +3111,19 @@ export function CreatedShiftSuccessDialog({ notice, onClose }: CreatedShiftSucce
       onClose={onClose}
       footer={
         <DialogFooter variant="calm" className="justify-end bg-white">
+          {notice.sessionId && onOpenSession ? (
+            <button
+              type="button"
+              className={eoUi.btnOutline}
+              onClick={() => {
+                const targetId = notice.sessionId!
+                onClose()
+                onOpenSession(targetId)
+              }}
+            >
+              Mở chi tiết đợt thi <ArrowRight className="size-4" />
+            </button>
+          ) : null}
           <button type="button" className={eoUi.btnPrimary} onClick={onClose}>
             Đã hiểu
           </button>

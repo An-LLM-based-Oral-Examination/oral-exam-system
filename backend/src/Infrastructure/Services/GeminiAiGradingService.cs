@@ -4,8 +4,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Domain.Enums;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -22,7 +24,7 @@ using Polly.CircuitBreaker;
 
 namespace OralExamination.Infrastructure.Services;
 
-public partial class GeminiAiGradingService : IAiGradingService
+public partial class GeminiAiGradingService : IAiGradingService, IAudioNativeGradingService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -323,7 +325,21 @@ public partial class GeminiAiGradingService : IAiGradingService
             activeQuestion);
     }
 
-    public async Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken = default)
+    public Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken = default) =>
+        GradeAnswerCoreAsync(request, studentAudioBase64: null, studentAudioMimeType: null, cancellationToken);
+
+    public Task<AiGradingResult> GradeAudioNativeAsync(
+        AiGradingRequest request,
+        string audioBase64,
+        string audioMimeType,
+        CancellationToken cancellationToken = default) =>
+        GradeAnswerCoreAsync(request, audioBase64, audioMimeType, cancellationToken);
+
+    private async Task<AiGradingResult> GradeAnswerCoreAsync(
+        AiGradingRequest request,
+        string? studentAudioBase64,
+        string? studentAudioMimeType,
+        CancellationToken cancellationToken)
     {
         var isEnglishCourse = IsEnglishCourse(request);
         var activeQuestionText = request.IsFollowUp && !string.IsNullOrWhiteSpace(request.FollowUpPrompt)
@@ -334,9 +350,7 @@ public partial class GeminiAiGradingService : IAiGradingService
             ? "Tiếng Anh (English - BẮT BUỘC 100% viết câu hỏi FollowUpPrompt bằng Tiếng Anh, TUYỆT ĐỐI CẤM viết bằng Tiếng Việt)"
             : "Tiếng Việt";
         var criteriaJson = JsonSerializer.Serialize(request.Criteria);
-        var sanitizedTranscript = (request.Transcript ?? string.Empty)
-            .Replace("</student_transcript>", "")
-            .Replace("<student_transcript>", "");
+        var sanitizedTranscript = CouncilPromptBuilder.StripUntrustedPromptDelimiters(request.Transcript);
         var transcriptForAi = RedactStudentIdentifiers(sanitizedTranscript);
 
         if (string.IsNullOrWhiteSpace(sanitizedTranscript))
@@ -354,7 +368,8 @@ public partial class GeminiAiGradingService : IAiGradingService
             return BuildZeroScoreRefusalResult(request, refusalReason);
         }
 
-        if (TranscriptHelper.LooksLikeQuestionEcho(
+        if (!CouncilPromptBuilder.ShouldSkipQuestionEchoGuard(request)
+            && TranscriptHelper.LooksLikeQuestionEcho(
                 sanitizedTranscript,
                 request.IsFollowUp && !string.IsNullOrWhiteSpace(request.FollowUpPrompt)
                     ? request.FollowUpPrompt
@@ -379,7 +394,7 @@ public partial class GeminiAiGradingService : IAiGradingService
             : string.Empty;
 
         var originalAnswerBlock = request.IsFollowUp && !string.IsNullOrWhiteSpace(request.OriginalAnswerTranscript)
-            ? $"\n- Ngữ cảnh câu trả lời trước đó của sinh viên ở câu hỏi chính (CHỈ ĐỂ THAM KHẢO NGỮ CẢNH, TUYỆT ĐỐI KHÔNG LẤY ĐIỂM CỦA CÂU TRẢ LỜI TRƯỚC CỘNG SANG LƯỢT NÀY): \"{RedactStudentIdentifiers(request.OriginalAnswerTranscript.Replace("</student_transcript>", "").Replace("<student_transcript>", "").Trim())}\""
+            ? $"\n- Ngữ cảnh câu trả lời trước đó của sinh viên ở câu hỏi chính (CHỈ ĐỂ THAM KHẢO NGỮ CẢNH, TUYỆT ĐỐI KHÔNG LẤY ĐIỂM CỦA CÂU TRẢ LỜI TRƯỚC CỘNG SANG LƯỢT NÀY): \"{RedactStudentIdentifiers(CouncilPromptBuilder.StripUntrustedPromptDelimiters(request.OriginalAnswerTranscript).Trim())}\""
             : string.Empty;
 
         var isFollowUpTurn = request.IsFollowUp && !string.IsNullOrWhiteSpace(request.FollowUpPrompt);
@@ -398,8 +413,14 @@ public partial class GeminiAiGradingService : IAiGradingService
                 ? $"{previousFollowUpsBlock}\n- Câu hỏi phụ đi kèm (Follow-up Question): {request.FollowUpPrompt}"
                 : previousFollowUpsBlock);
 
-        var prompt = isEnglishCourse
-            ? $@"
+        var inlineAudio = TryResolveStudentAudioInlineData(request, studentAudioBase64, studentAudioMimeType);
+        var crossBlockContextBlock = CouncilPromptBuilder.BuildCrossBlockPromptBlock(request);
+
+        string BuildPrompt(bool hasAttachedStudentAudio)
+        {
+            var audioNativeContextBlock = CouncilPromptBuilder.BuildAudioNativePromptBlock(request, hasAttachedStudentAudio);
+            return isEnglishCourse
+                ? $@"
 Bạn là Giảng viên / Giám khảo chấm thi Vấn đáp Tiếng Anh (English Oral Exam) ĐH FPT chuyên nghiệp và khách quan.
 Nhiệm vụ: Đánh giá bài thi nói Tiếng Anh của sinh viên cho môn học ({request.CourseCode ?? "English Speaking"}) dựa trên Câu hỏi đang hỏi, Đáp án mẫu và Barem Speaking ĐH FPT (5 tiêu chí: Ideas & Content Development (2.0), Pronunciation (2.0), Grammar & Accuracy (2.0), Vocabulary & Lexical Resource (2.0), Fluency & Cohesion (2.0)).
 
@@ -415,7 +436,7 @@ LƯU Ý QUAN TRỌNG VỀ BỐI CẢNH MÔN HỌC (LOẠI BỎ HOÀN TOÀN THIÊ
   5. Fluency & Cohesion (0.0 - 2.0đ): Đánh giá độ mạch lạc, trôi chảy, độ dài câu trả lời tương xứng với yêu cầu đề bài và việc sử dụng hiệu quả các từ nối (firstly, in addition, however, for example, therefore).
 - QUY TẮC CHỐNG TRẢ LỜI LẠC ĐỀ / TỪ CHỐI TRẢ LỜI (ZERO SCORE FOR OFF-TOPIC OR REFUSAL): Nếu sinh viên nói 'không biết', 'I don't know', 'pass', 'skip', bỏ cuộc, HOẶC trả lời lạc đề không giải quyết nội dung câu hỏi đang hỏi (ví dụ: chỉ tự giới thiệu bản thân 'Hello everyone, my name is..., I'm a software student' khi đề bài hỏi về chủ đề khác), BẮT BUỘC chấm Score = 0.0, toàn bộ các tiêu chí trong Details có Score = 0.0, đặt IsSuspicious = true và FollowUpPrompt = null.
 Dưới đây là thông tin đề bài và ngữ cảnh:
-{primaryQuestionLine}{imageContextBlock}{followUpContextBlock}
+{primaryQuestionLine}{imageContextBlock}{audioNativeContextBlock}{crossBlockContextBlock}{followUpContextBlock}
 {sampleAnswerLine}
 - Barem Rubric (gồm Id, tên tiêu chí Name, mô tả Description, điểm tối đa MaxScore và trọng số Weight): {criteriaJson}
 
@@ -455,7 +476,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
   ""Feedback"": ""Nhận xét chi tiết bằng Tiếng Việt về câu trả lời trong student_transcript..."",
   ""FollowUpPrompt"": null
 }}"
-            : $@"
+                : $@"
 Bạn là một Giảng viên chuyên ngành Kỹ thuật Phần mềm (SE) ĐH FPT nghiêm khắc, khách quan và chính xác.
 Nhiệm vụ: Chấm điểm câu trả lời vấn đáp của sinh viên cho môn học ({request.CourseCode ?? "Chuyên ngành"}) dựa trên Câu hỏi đang hỏi, Đáp án mẫu và Barem Rubric được cung cấp.
 
@@ -463,7 +484,7 @@ TỔNG ĐIỂM TỐI ĐA LUÔN LÀ 10.0 ĐIỂM.
 QUY TẮC NGHIÊM NGẶT (CHỐNG CHẤM KHỐNG CHO CÂU TRẢ LỜI SAI / LẠC ĐỀ / KHÔNG BIẾT):
 - Nếu sinh viên trả lời 'không biết', 'I don't know', 'làm giùm', bỏ cuộc, HOẶC trả lời sai / lạc đề không giải quyết đúng câu hỏi đang hỏi (ví dụ: chỉ chào hỏi, tự giới thiệu bản thân hoặc nói nội dung không ăn nhập với câu hỏi), BẮT BUỘC chấm Score = 0.0, toàn bộ các tiêu chí trong Details có Score = 0.0, đặt IsSuspicious = true và FollowUpPrompt = null.
 Dưới đây là thông tin đề bài và ngữ cảnh:
-{primaryQuestionLine}{imageContextBlock}{followUpContextBlock}
+{primaryQuestionLine}{imageContextBlock}{audioNativeContextBlock}{crossBlockContextBlock}{followUpContextBlock}
 {sampleAnswerLine}
 - Barem Rubric (gồm Id, tên tiêu chí Name, mô tả Description, điểm tối đa MaxScore và trọng số Weight): {criteriaJson}
 
@@ -503,6 +524,9 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
   ""Feedback"": ""Nhận xét chi tiết bằng Tiếng Việt về câu trả lời trong student_transcript..."",
   ""FollowUpPrompt"": null
 }}";
+        }
+
+        var prompt = BuildPrompt(hasAttachedStudentAudio: inlineAudio.HasValue);
 
         var hasUsableGeminiKey = _candidateApiKeys.Count > 0;
 
@@ -510,7 +534,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         {
             if (!request.StrictSingleModel)
             {
-                var cfResult = await TryGradeWithCloudflareLlamaAsync(prompt, request, cancellationToken);
+                var cfResult = await TryGradeWithCloudflareLlamaAsync(BuildPrompt(hasAttachedStudentAudio: false), request, cancellationToken);
                 if (cfResult != null)
                 {
                     return EvaluateAndFinalizePass(cfResult, request, sanitizedTranscript).Result;
@@ -532,23 +556,37 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         }
 
         var inlineImage = await TryResolveQuestionImageInlineDataAsync(request, cancellationToken);
-        object[] messageParts = inlineImage.HasValue
-            ? new object[]
-            {
-                new { text = prompt },
-                new { inline_data = new { mime_type = inlineImage.Value.MimeType, data = inlineImage.Value.Base64Data } }
-            }
-            : new object[]
-            {
-                new { text = prompt }
-            };
+        object[] messageParts = BuildGeminiMessageParts(prompt, inlineImage, inlineAudio);
 
         var candidateUrls = BuildCandidateUrls(request.StrictSingleModel);
         var (response, lastError, lastTransientStatusCode) = await InvokeGeminiCandidatesAsync(
             messageParts,
             temperature: 0.0,
             candidateUrls,
-            cancellationToken);
+            cancellationToken,
+            hasInlineAudio: inlineAudio.HasValue);
+
+        var usedAudioNativeFallback = false;
+        if (inlineAudio.HasValue
+            && (response == null || !response.IsSuccessStatusCode)
+            && IsMultimodalAudioRejection(lastTransientStatusCode, lastError))
+        {
+            response?.Dispose();
+            _logger.LogWarning(
+                "Gemini rejected AUDIO_NATIVE_RUBRIC multimodal audio payload ({StatusCode}: {Error}); retrying cleanly with text-only transcript fallback.",
+                lastTransientStatusCode,
+                lastError);
+
+            usedAudioNativeFallback = true;
+            prompt = BuildPrompt(hasAttachedStudentAudio: false);
+            messageParts = BuildGeminiMessageParts(prompt, inlineImage, inlineAudio: null);
+            (response, lastError, lastTransientStatusCode) = await InvokeGeminiCandidatesAsync(
+                messageParts,
+                temperature: 0.0,
+                candidateUrls,
+                cancellationToken,
+                hasInlineAudio: false);
+        }
 
         using var ownedResponse = response;
         if (response == null || !response.IsSuccessStatusCode)
@@ -556,7 +594,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             if (!request.StrictSingleModel)
             {
                 _logger.LogWarning("Gemini API candidate URLs exhausted. Attempting fallback to Cloudflare Llama. LastError: {LastError}", lastError);
-                var cfFallback = await TryGradeWithCloudflareLlamaAsync(prompt, request, cancellationToken);
+                var cfFallback = await TryGradeWithCloudflareLlamaAsync(BuildPrompt(hasAttachedStudentAudio: false), request, cancellationToken);
                 if (cfFallback != null)
                 {
                     return EvaluateAndFinalizePass(cfFallback, request, sanitizedTranscript).Result;
@@ -585,7 +623,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             var (parsed, parseError) = TryExtractAndParseGeminiResponse(jsonResponse);
             if (parsed == null)
             {
-                return await HandleInvalidGeminiPayloadAsync(prompt, request, sanitizedTranscript, parseError ?? "Deserialization trả về null.", cancellationToken);
+                return await HandleInvalidGeminiPayloadAsync(BuildPrompt(hasAttachedStudentAudio: false), request, sanitizedTranscript, parseError ?? "Deserialization trả về null.", cancellationToken);
             }
 
             pass1 = EvaluateAndFinalizePass(parsed, request, sanitizedTranscript);
@@ -600,7 +638,12 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         }
         catch (Exception ex)
         {
-            return await HandleInvalidGeminiPayloadAsync(prompt, request, sanitizedTranscript, $"Lỗi khi phân tích JSON từ AI: {ex.Message}", cancellationToken);
+            return await HandleInvalidGeminiPayloadAsync(BuildPrompt(hasAttachedStudentAudio: false), request, sanitizedTranscript, $"Lỗi khi phân tích JSON từ AI: {ex.Message}", cancellationToken);
+        }
+
+        if (usedAudioNativeFallback)
+        {
+            pass1.Result.CotTrace = AppendCotMarker(pass1.Result.CotTrace, AudioNativeFallbackMarker);
         }
 
         if (AiGradingReliabilityEvaluator.ShouldRunDualPass(
@@ -761,6 +804,120 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
     private static bool IsThinkingConfigBadRequest(string errorBody) =>
         errorBody.Contains("thinking", StringComparison.OrdinalIgnoreCase);
 
+    private const string AudioNativeFallbackMarker = "[AUDIO_NATIVE_FALLBACK_TO_STT]";
+
+    private static (string MimeType, string Base64Data)? TryResolveStudentAudioInlineData(
+        AiGradingRequest request,
+        string? studentAudioBase64,
+        string? studentAudioMimeType)
+    {
+        if (!string.Equals(request.GradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(studentAudioBase64)
+            || string.IsNullOrWhiteSpace(studentAudioMimeType))
+        {
+            return null;
+        }
+
+        var rawBase64 = studentAudioBase64.Trim();
+        var base64MarkerIndex = rawBase64.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase);
+        if (rawBase64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && base64MarkerIndex >= 0)
+        {
+            rawBase64 = rawBase64[(base64MarkerIndex + ";base64,".Length)..].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(rawBase64)
+            ? null
+            : (studentAudioMimeType.Trim(), rawBase64);
+    }
+
+    private static object[] BuildGeminiMessageParts(
+        string prompt,
+        (string MimeType, string Base64Data)? inlineImage,
+        (string MimeType, string Base64Data)? inlineAudio)
+    {
+        var parts = new List<object>(3)
+        {
+            new { text = prompt }
+        };
+
+        if (inlineImage.HasValue)
+        {
+            parts.Add(new
+            {
+                inline_data = new
+                {
+                    mime_type = inlineImage.Value.MimeType,
+                    data = inlineImage.Value.Base64Data
+                }
+            });
+        }
+
+        if (inlineAudio.HasValue)
+        {
+            parts.Add(new
+            {
+                inline_data = new
+                {
+                    mime_type = inlineAudio.Value.MimeType,
+                    data = inlineAudio.Value.Base64Data
+                }
+            });
+        }
+
+        return [.. parts];
+    }
+
+    private static bool IsMultimodalAudioRejection(HttpStatusCode? statusCode, string? errorMessage)
+    {
+        if (statusCode is HttpStatusCode.RequestEntityTooLarge
+            or HttpStatusCode.UnsupportedMediaType
+            or HttpStatusCode.UnprocessableEntity)
+        {
+            return true;
+        }
+
+        if (statusCode == HttpStatusCode.BadRequest)
+        {
+            if (string.IsNullOrWhiteSpace(errorMessage))
+            {
+                return true;
+            }
+
+            if (IsKeyBadRequest(errorMessage) || IsThinkingConfigBadRequest(errorMessage))
+            {
+                return false;
+            }
+
+            return errorMessage.Contains("inline_data", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("inlineData", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("audio", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("mime", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("modality", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("multimodal", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("INVALID_ARGUMENT", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("unsupported", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("BadRequest", StringComparison.OrdinalIgnoreCase)
+                || errorMessage.Contains("HTTP 400", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static string AppendCotMarker(string? cotTrace, string marker)
+    {
+        if (string.IsNullOrWhiteSpace(cotTrace))
+        {
+            return marker;
+        }
+
+        if (cotTrace.Contains(marker, StringComparison.OrdinalIgnoreCase))
+        {
+            return cotTrace;
+        }
+
+        return $"{cotTrace}\n{marker}";
+    }
+
     private static bool IsModelSpecificBadRequest(string errorBody) =>
         errorBody.Contains("model", StringComparison.OrdinalIgnoreCase)
         || errorBody.Contains("not supported", StringComparison.OrdinalIgnoreCase)
@@ -774,6 +931,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         || errorBody.Contains("structured output", StringComparison.OrdinalIgnoreCase)
         || errorBody.Contains("inline_data", StringComparison.OrdinalIgnoreCase)
         || errorBody.Contains("inlineData", StringComparison.OrdinalIgnoreCase)
+        || errorBody.Contains("audio", StringComparison.OrdinalIgnoreCase)
         || errorBody.Contains("multimodal", StringComparison.OrdinalIgnoreCase)
         || errorBody.Contains("modality", StringComparison.OrdinalIgnoreCase)
         || errorBody.Contains("thinking", StringComparison.OrdinalIgnoreCase);
@@ -862,7 +1020,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         object[] messageParts,
         double temperature,
         List<string> candidateUrls,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool hasInlineAudio = false)
     {
         HttpResponseMessage? response = null;
         string lastError = "Tất cả Gemini API Key đều không hợp lệ hoặc đã bị vô hiệu hóa.";
@@ -984,12 +1143,29 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                                 continue;
                             }
 
+                            if (hasInlineAudio && IsMultimodalAudioRejection(HttpStatusCode.BadRequest, lastError))
+                            {
+                                return (null, lastError, HttpStatusCode.BadRequest);
+                            }
+
                             if (IsModelSpecificBadRequest(errorBody))
                             {
                                 break;
                             }
 
                             return (null, lastError, HttpStatusCode.BadRequest);
+                        }
+
+                        if (statusCode is HttpStatusCode.RequestEntityTooLarge
+                            or HttpStatusCode.UnsupportedMediaType
+                            or HttpStatusCode.UnprocessableEntity)
+                        {
+                            var unsupportedBody = await attemptResponse.Content.ReadAsStringAsync(timeoutCts.Token);
+                            var redactedUnsupported = ProviderKeyHealthTracker.RedactApiKeys(unsupportedBody);
+                            var unsupportedSnippet = redactedUnsupported.Length > 500 ? redactedUnsupported[..500] : redactedUnsupported;
+                            lastError = $"Gemini API HTTP Error {statusCode}: {unsupportedSnippet}";
+                            attemptResponse.Dispose();
+                            return (null, lastError, statusCode);
                         }
 
                         attemptResponse.Dispose();
@@ -1056,15 +1232,33 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         IReadOnlyList<string> modelCandidates,
         int attemptTimeoutSeconds,
         int totalTimeoutSeconds,
+        CancellationToken cancellationToken = default) =>
+        GradeCouncilRound1Async(
+            request,
+            modelCandidates,
+            attemptTimeoutSeconds,
+            totalTimeoutSeconds,
+            studentAudioBase64: null,
+            studentAudioMimeType: null,
+            cancellationToken);
+
+    public Task<CouncilJudgeEvaluation> GradeCouncilRound1Async(
+        AiGradingRequest request,
+        IReadOnlyList<string> modelCandidates,
+        int attemptTimeoutSeconds,
+        int totalTimeoutSeconds,
+        string? studentAudioBase64,
+        string? studentAudioMimeType,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         var sanitizedTranscript = CouncilPromptBuilder.SanitizeTranscriptForXml(request.Transcript);
         var isEnglishCourse = CouncilPromptBuilder.IsEnglishCourse(request);
-        var prompt = CouncilPromptBuilder.BuildRound1Prompt(request, sanitizedTranscript, isEnglishCourse);
-        return ExecuteCouncilGradingAsync(
+        return ExecuteCouncilGradingWithAudioFallbackAsync(
             request,
-            prompt,
+            studentAudioBase64,
+            studentAudioMimeType,
+            hasAttachedAudio => CouncilPromptBuilder.BuildRound1Prompt(request, sanitizedTranscript, isEnglishCourse, hasAttachedAudio),
             sanitizedTranscript,
             modelCandidates,
             attemptTimeoutSeconds,
@@ -1078,16 +1272,36 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         IReadOnlyList<string> modelCandidates,
         int attemptTimeoutSeconds,
         int totalTimeoutSeconds,
+        CancellationToken cancellationToken = default) =>
+        GradeCouncilRound2Async(
+            request,
+            round2Context,
+            modelCandidates,
+            attemptTimeoutSeconds,
+            totalTimeoutSeconds,
+            studentAudioBase64: null,
+            studentAudioMimeType: null,
+            cancellationToken);
+
+    public Task<CouncilJudgeEvaluation> GradeCouncilRound2Async(
+        AiGradingRequest request,
+        CrossFamilyRound2Context round2Context,
+        IReadOnlyList<string> modelCandidates,
+        int attemptTimeoutSeconds,
+        int totalTimeoutSeconds,
+        string? studentAudioBase64,
+        string? studentAudioMimeType,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(round2Context);
         var sanitizedTranscript = CouncilPromptBuilder.SanitizeTranscriptForXml(request.Transcript);
         var isEnglishCourse = CouncilPromptBuilder.IsEnglishCourse(request);
-        var prompt = CouncilPromptBuilder.BuildRound2Prompt(request, round2Context, sanitizedTranscript, isEnglishCourse);
-        return ExecuteCouncilGradingAsync(
+        return ExecuteCouncilGradingWithAudioFallbackAsync(
             request,
-            prompt,
+            studentAudioBase64,
+            studentAudioMimeType,
+            hasAttachedAudio => CouncilPromptBuilder.BuildRound2Prompt(request, round2Context, sanitizedTranscript, isEnglishCourse, hasAttachedAudio),
             sanitizedTranscript,
             modelCandidates,
             attemptTimeoutSeconds,
@@ -1161,10 +1375,20 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         var (textResult, _) = TryExtractGeminiTextFromResponse(jsonResponse);
                         if (!string.IsNullOrWhiteSpace(textResult))
                         {
-                            var feedback = CouncilPromptBuilder.ParseSynthesizerFeedbackJson(textResult);
-                            if (!string.IsNullOrWhiteSpace(feedback))
+                            try
                             {
-                                return feedback;
+                                var feedback = CouncilPromptBuilder.ParseSynthesizerFeedbackJson(textResult);
+                                if (!string.IsNullOrWhiteSpace(feedback))
+                                {
+                                    return feedback;
+                                }
+                            }
+                            catch (JsonException jsonEx)
+                            {
+                                _logger.LogWarning(
+                                    jsonEx,
+                                    "Gemini feedback synthesis returned malformed JSON on model {Model}.",
+                                    targetModel);
                             }
                         }
 
@@ -1245,9 +1469,68 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         return null;
     }
 
+    private async Task<CouncilJudgeEvaluation> ExecuteCouncilGradingWithAudioFallbackAsync(
+        AiGradingRequest request,
+        string? studentAudioBase64,
+        string? studentAudioMimeType,
+        Func<bool, string> promptFactory,
+        string sanitizedTranscript,
+        IReadOnlyList<string> modelCandidates,
+        int attemptTimeoutSeconds,
+        int totalTimeoutSeconds,
+        CancellationToken cancellationToken)
+    {
+        var inlineAudio = TryResolveStudentAudioInlineData(request, studentAudioBase64, studentAudioMimeType);
+        if (!inlineAudio.HasValue)
+        {
+            return await ExecuteCouncilGradingAsync(
+                request,
+                promptFactory(false),
+                inlineAudio: null,
+                sanitizedTranscript,
+                modelCandidates,
+                attemptTimeoutSeconds,
+                totalTimeoutSeconds,
+                cancellationToken);
+        }
+
+        try
+        {
+            return await ExecuteCouncilGradingAsync(
+                request,
+                promptFactory(true),
+                inlineAudio,
+                sanitizedTranscript,
+                modelCandidates,
+                attemptTimeoutSeconds,
+                totalTimeoutSeconds,
+                cancellationToken);
+        }
+        catch (HttpRequestException ex) when (IsMultimodalAudioRejection(ex.StatusCode, ex.Message))
+        {
+            _logger.LogWarning(
+                "Gemini Council rejected AUDIO_NATIVE_RUBRIC multimodal audio payload ({StatusCode}: {Error}); retrying cleanly with text-only transcript fallback.",
+                ex.StatusCode,
+                ex.Message);
+
+            var fallbackEval = await ExecuteCouncilGradingAsync(
+                request,
+                promptFactory(false),
+                inlineAudio: null,
+                sanitizedTranscript,
+                modelCandidates,
+                attemptTimeoutSeconds,
+                totalTimeoutSeconds,
+                cancellationToken);
+            fallbackEval.Result.CotTrace = AppendCotMarker(fallbackEval.Result.CotTrace, AudioNativeFallbackMarker);
+            return fallbackEval;
+        }
+    }
+
     private async Task<CouncilJudgeEvaluation> ExecuteCouncilGradingAsync(
         AiGradingRequest request,
         string prompt,
+        (string MimeType, string Base64Data)? inlineAudio,
         string sanitizedTranscript,
         IReadOnlyList<string> modelCandidates,
         int attemptTimeoutSeconds,
@@ -1279,23 +1562,20 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         var clampedTotalSeconds = Math.Clamp(totalTimeoutSeconds, 10, 300);
 
         var inlineImage = await TryResolveQuestionImageInlineDataAsync(request, cancellationToken);
-        object[] messageParts = inlineImage.HasValue
-            ?
-            [
-                new { text = prompt },
-                new { inline_data = new { mime_type = inlineImage.Value.MimeType, data = inlineImage.Value.Base64Data } }
-            ]
-            : [new { text = prompt }];
+        object[] messageParts = BuildGeminiMessageParts(prompt, inlineImage, inlineAudio);
 
         using var totalBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         totalBudgetCts.CancelAfter(TimeSpan.FromSeconds(clampedTotalSeconds));
+        var totalBudgetStopwatch = Stopwatch.StartNew();
 
         string lastError = "Tất cả Gemini API Key và model trong Council đều thất bại.";
         HttpStatusCode? lastTransientStatusCode = null;
         HttpStatusCode? lastObservedStatusCode = null;
 
-        foreach (var model in effectiveModels)
+        for (var modelIndex = 0; modelIndex < effectiveModels.Length; modelIndex++)
         {
+            var model = effectiveModels[modelIndex];
+            var remainingModels = effectiveModels.Length - modelIndex;
             if (totalBudgetCts.IsCancellationRequested)
             {
                 break;
@@ -1304,6 +1584,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             var targetUrl = BuildModelGenerateContentUrl(model);
             var keysForModel = GetOrderedCouncilKeysForModel(model);
             var moveToNextModel = false;
+            var serverFailureCount = 0;
+            const int maxServerErrorsPerModel = 2;
 
             foreach (var activeApiKey in keysForModel)
             {
@@ -1322,6 +1604,12 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         break;
                     }
 
+                    var elapsedSeconds = (int)Math.Floor(totalBudgetStopwatch.Elapsed.TotalSeconds);
+                    var remainingSeconds = Math.Max(5, clampedTotalSeconds - elapsedSeconds);
+                    var effectiveAttemptSeconds = remainingModels > 1
+                        ? Math.Min(clampedAttemptSeconds, Math.Min(remainingSeconds, Math.Max(5, remainingSeconds / remainingModels)))
+                        : Math.Min(clampedAttemptSeconds, remainingSeconds);
+
                     try
                     {
                         var payloadJson = BuildGeminiPayloadJson(
@@ -1337,9 +1625,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             targetUrl,
                             activeApiKey,
                             payloadJson,
-                            clampedAttemptSeconds,
+                            effectiveAttemptSeconds,
                             clampedTotalSeconds,
-                            totalBudgetCts.Token);
+                            totalBudgetCts.Token,
+                            enforcePerAttemptBudget: remainingModels > 1);
 
                         if (attemptResponse.IsSuccessStatusCode)
                         {
@@ -1371,6 +1660,18 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, model, CouncilCooldownDuration);
                             lastTransientStatusCode = statusCode;
                             _logger.LogWarning("Gemini Council HTTP {StatusCode} on {Model}; placing key on 45s cooldown and rotating.", (int)statusCode, model);
+                            if (remainingModels > 1 && (statusCode == HttpStatusCode.RequestTimeout || (int)statusCode >= 500))
+                            {
+                                serverFailureCount++;
+                                if (statusCode == HttpStatusCode.RequestTimeout || serverFailureCount >= maxServerErrorsPerModel)
+                                {
+                                    _logger.LogWarning(
+                                        "Gemini Council fast-failing overloaded/timed-out model {Model} after {Count} attempt(s); moving to next fallback model.",
+                                        model,
+                                        serverFailureCount);
+                                    moveToNextModel = true;
+                                }
+                            }
                             break;
                         }
 
@@ -1420,6 +1721,11 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                                 continue;
                             }
 
+                            if (inlineAudio.HasValue && IsMultimodalAudioRejection(HttpStatusCode.BadRequest, lastError))
+                            {
+                                throw new HttpRequestException(lastError, null, HttpStatusCode.BadRequest);
+                            }
+
                             if (IsModelSpecificBadRequest(errorBody))
                             {
                                 _logger.LogWarning(
@@ -1430,6 +1736,17 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             }
 
                             throw new HttpRequestException(lastError, null, HttpStatusCode.BadRequest);
+                        }
+
+                        if (statusCode is HttpStatusCode.RequestEntityTooLarge
+                            or HttpStatusCode.UnsupportedMediaType
+                            or HttpStatusCode.UnprocessableEntity)
+                        {
+                            var unsupportedBody = await attemptResponse.Content.ReadAsStringAsync(totalBudgetCts.Token);
+                            var redactedUnsupported = ProviderKeyHealthTracker.RedactApiKeys(unsupportedBody);
+                            var unsupportedSnippet = redactedUnsupported.Length > 500 ? redactedUnsupported[..500] : redactedUnsupported;
+                            lastError = $"Gemini Council HTTP {(int)statusCode} ({model}): {unsupportedSnippet}";
+                            throw new HttpRequestException(lastError, null, statusCode);
                         }
 
                         break;
@@ -1448,10 +1765,18 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                     catch (OperationCanceledException)
                     {
                         _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, model, CouncilCooldownDuration);
-                        lastError = $"Gemini Council attempt timed out after {clampedAttemptSeconds}s on {model}.";
+                        lastError = $"Gemini Council attempt timed out after {effectiveAttemptSeconds}s on {model}.";
                         lastTransientStatusCode = HttpStatusCode.RequestTimeout;
                         lastObservedStatusCode = HttpStatusCode.RequestTimeout;
-                        _logger.LogWarning("Gemini Council timed out after {TimeoutSeconds}s on {Model}; rotating key.", clampedAttemptSeconds, model);
+                        if (remainingModels > 1)
+                        {
+                            _logger.LogWarning("Gemini Council timed out after {TimeoutSeconds}s on {Model}; fast-failing to next fallback model.", effectiveAttemptSeconds, model);
+                            moveToNextModel = true;
+                        }
+                        else
+                        {
+                            _logger.LogWarning("Gemini Council timed out after {TimeoutSeconds}s on {Model}; rotating key.", effectiveAttemptSeconds, model);
+                        }
                         break;
                     }
                     catch (HttpRequestException ex) when (ex.InnerException is BrokenCircuitException)
@@ -1462,7 +1787,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             ex,
                             HttpStatusCode.ServiceUnavailable);
                     }
-                    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+                    catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.BadRequest
+                        or HttpStatusCode.RequestEntityTooLarge
+                        or HttpStatusCode.UnsupportedMediaType
+                        or HttpStatusCode.UnprocessableEntity)
                     {
                         throw;
                     }
@@ -1485,6 +1813,24 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                         {
                             _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, model, CouncilCooldownDuration);
                             lastTransientStatusCode ??= ex.StatusCode ?? HttpStatusCode.ServiceUnavailable;
+                            if (remainingModels > 1)
+                            {
+                                var isTimeout = ex.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout
+                                    || ex.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase);
+                                var isServerError = ex.StatusCode.HasValue && (int)ex.StatusCode.Value >= 500;
+                                if (isTimeout || isServerError)
+                                {
+                                    serverFailureCount++;
+                                    if (isTimeout || serverFailureCount >= maxServerErrorsPerModel)
+                                    {
+                                        _logger.LogWarning(
+                                            "Gemini Council fast-failing overloaded/timed-out model {Model} after {Count} attempt(s); moving to next fallback model.",
+                                            model,
+                                            serverFailureCount);
+                                        moveToNextModel = true;
+                                    }
+                                }
+                            }
                             break;
                         }
 
@@ -1528,10 +1874,11 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         string payloadJson,
         int attemptTimeoutSeconds,
         int totalTimeoutSeconds,
-        CancellationToken budgetToken)
+        CancellationToken budgetToken,
+        bool enforcePerAttemptBudget = false)
     {
         using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(budgetToken);
-        var perCallTimeout = _hasResilienceHandler
+        var perCallTimeout = !enforcePerAttemptBudget && _hasResilienceHandler
             ? TimeSpan.FromSeconds(Math.Max(totalTimeoutSeconds + 2, (int)_geminiDefensiveTimeout.TotalSeconds))
             : TimeSpan.FromSeconds(attemptTimeoutSeconds);
 
@@ -1561,52 +1908,73 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
 
     private static (string? TextResult, string? ErrorReason) TryExtractGeminiTextFromResponse(string jsonResponse)
     {
-        using var document = JsonDocument.Parse(jsonResponse);
-        if (!document.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
+        if (string.IsNullOrWhiteSpace(jsonResponse))
         {
-            return (null, "Gemini trả về danh sách candidates rỗng.");
+            return (null, "Gemini trả về phản hồi rỗng.");
         }
 
-        var firstCandidate = candidates[0];
-        string? finishReason = null;
-        if (firstCandidate.TryGetProperty("finishReason", out var finishReasonProp)
-            && finishReasonProp.ValueKind == JsonValueKind.String)
+        JsonDocument document;
+        try
         {
-            finishReason = finishReasonProp.GetString();
+            document = JsonDocument.Parse(jsonResponse);
+        }
+        catch (JsonException ex)
+        {
+            return (null, $"Gemini trả về JSON phản hồi không hợp lệ: {ex.Message}");
         }
 
-        if (!firstCandidate.TryGetProperty("content", out var contentElement) ||
-            !contentElement.TryGetProperty("parts", out var partsElement) || partsElement.GetArrayLength() == 0)
+        using (document)
         {
-            return (null, "Gemini chặn nội dung do bộ lọc an toàn (Safety Filter).");
-        }
-
-        string? textResult = null;
-        foreach (var part in partsElement.EnumerateArray())
-        {
-            if (part.TryGetProperty("thought", out var thoughtProp)
-                && thoughtProp.ValueKind == JsonValueKind.True)
+            if (!document.RootElement.TryGetProperty("candidates", out var candidates)
+                || candidates.ValueKind != JsonValueKind.Array
+                || candidates.GetArrayLength() == 0)
             {
-                continue;
+                return (null, "Gemini trả về danh sách candidates rỗng.");
             }
 
-            if (part.TryGetProperty("text", out var textProp)
-                && textProp.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(textProp.GetString()))
+            var firstCandidate = candidates[0];
+            string? finishReason = null;
+            if (firstCandidate.TryGetProperty("finishReason", out var finishReasonProp)
+                && finishReasonProp.ValueKind == JsonValueKind.String)
             {
-                textResult = textProp.GetString();
-                break;
+                finishReason = finishReasonProp.GetString();
             }
-        }
 
-        if (string.IsNullOrWhiteSpace(textResult))
-        {
-            return string.Equals(finishReason, "MAX_TOKENS", StringComparison.OrdinalIgnoreCase)
-                ? (null, "Gemini dừng sớm do đạt giới hạn MAX_TOKENS trước khi xuất JSON chấm điểm (không có phần text ngoài thought).")
-                : (null, "Gemini không trả về phần nội dung text hợp lệ ngoài các phần thought.");
-        }
+            if (!firstCandidate.TryGetProperty("content", out var contentElement) ||
+                !contentElement.TryGetProperty("parts", out var partsElement) ||
+                partsElement.ValueKind != JsonValueKind.Array ||
+                partsElement.GetArrayLength() == 0)
+            {
+                return (null, "Gemini chặn nội dung do bộ lọc an toàn (Safety Filter).");
+            }
 
-        return (textResult, finishReason);
+            string? textResult = null;
+            foreach (var part in partsElement.EnumerateArray())
+            {
+                if (part.TryGetProperty("thought", out var thoughtProp)
+                    && thoughtProp.ValueKind == JsonValueKind.True)
+                {
+                    continue;
+                }
+
+                if (part.TryGetProperty("text", out var textProp)
+                    && textProp.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(textProp.GetString()))
+                {
+                    textResult = textProp.GetString();
+                    break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(textResult))
+            {
+                return string.Equals(finishReason, "MAX_TOKENS", StringComparison.OrdinalIgnoreCase)
+                    ? (null, "Gemini dừng sớm do đạt giới hạn MAX_TOKENS trước khi xuất JSON chấm điểm (không có phần text ngoài thought).")
+                    : (null, "Gemini không trả về phần nội dung text hợp lệ ngoài các phần thought.");
+            }
+
+            return (textResult, finishReason);
+        }
     }
 
     private static (AiGradingResult? Parsed, string? ErrorReason) TryExtractAndParseGeminiResponse(string jsonResponse)
@@ -1627,6 +1995,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         catch (JsonException ex) when (string.Equals(reasonOrFinishReason, "MAX_TOKENS", StringComparison.OrdinalIgnoreCase))
         {
             return (null, $"Gemini cắt ngắn JSON đầu ra do đạt giới hạn MAX_TOKENS: {ex.Message}");
+        }
+        catch (JsonException ex)
+        {
+            return (null, $"Gemini trả về JSON chấm điểm không hợp lệ: {ex.Message}");
         }
     }
 
@@ -2299,10 +2671,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             return true;
         }
 
-        var transcript = (overrideTranscript ?? request.Transcript ?? string.Empty)
-            .Replace("</student_transcript>", "")
-            .Replace("<student_transcript>", "")
-            .Trim();
+        var transcript = CouncilPromptBuilder.StripUntrustedPromptDelimiters(overrideTranscript ?? request.Transcript).Trim();
 
         if (string.IsNullOrWhiteSpace(transcript))
         {
@@ -2316,7 +2685,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             normalizedSpacing.Contains(phrase, StringComparison.OrdinalIgnoreCase));
 
         var transcriptKeywords = ExtractKeywords(transcript);
-        var referenceKeywords = ExtractKeywords($"{request.QuestionContent} {request.FollowUpPrompt} {request.QuestionImageDescription} {request.SampleAnswer}");
+        var crossBlockRef = string.Equals(request.GradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase)
+            ? request.CrossBlockSourceText
+            : null;
+        var referenceKeywords = ExtractKeywords($"{request.QuestionContent} {request.FollowUpPrompt} {request.QuestionImageDescription} {request.SampleAnswer} {crossBlockRef}");
 
         var matchedTechnicalCount = referenceKeywords.Count > 0
             ? transcriptKeywords.Count(kw => referenceKeywords.Contains(kw))
@@ -2367,10 +2739,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
 
     private static AiGradingResult? TryBuildZeroScoreRefusalOrOffTopicResult(AiGradingRequest request, string reason)
     {
-        var sanitizedTranscript = (request?.Transcript ?? string.Empty)
-            .Replace("</student_transcript>", "")
-            .Replace("<student_transcript>", "")
-            .Trim();
+        var sanitizedTranscript = CouncilPromptBuilder.StripUntrustedPromptDelimiters(request?.Transcript).Trim();
 
         var isEnglishCourse = IsEnglishCourse(request);
 
@@ -2398,7 +2767,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         var activeQuestionPrompt = request.IsFollowUp && !string.IsNullOrWhiteSpace(request.FollowUpPrompt)
             ? request.FollowUpPrompt
             : request.QuestionContent;
-        if (TranscriptHelper.LooksLikeQuestionEcho(sanitizedTranscript, activeQuestionPrompt))
+        if (!CouncilPromptBuilder.ShouldSkipQuestionEchoGuard(request)
+            && TranscriptHelper.LooksLikeQuestionEcho(sanitizedTranscript, activeQuestionPrompt))
         {
             return BuildZeroScoreRefusalResult(
                 request,

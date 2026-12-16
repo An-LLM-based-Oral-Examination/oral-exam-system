@@ -190,7 +190,7 @@ export default function DepartmentCourseClosPage({
             <h2 className={ds.sectionTitle}>Danh sách CLO</h2>
             {!loading && !loadError && <span className={ds.sectionBadge}>{clos.length} CLO</span>}
           </div>
-          <p className={ds.sectionHint}>Chuẩn đầu ra của môn học</p>
+          {!managedCourse && <p className={ds.sectionHint}>Chuẩn đầu ra của môn học</p>}
         </div>
         {(managedCourse || courses.length > 0) && <div className="flex min-w-0 flex-wrap items-center gap-2">
       {!managedCourse && (

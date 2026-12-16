@@ -15,7 +15,6 @@ import { SearchField } from '@/components/common/SearchField'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { formatEoTimeRange, formatRoomLabLabel } from '@/components/examination-officer/eoFormatters'
 import { eoUi } from '@/components/examination-officer/eoUi'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
 
@@ -348,7 +347,7 @@ export function ExaminationOfficerGradeSelectorPage() {
             <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
           </div>
           <p className={eoUi.pageSubtitle}>
-            Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản. Ưu tiên ca chờ công bố lên đầu danh sách.
+            Kiểm tra hậu kiểm, khóa điểm chính thức và xuất biên bản.
           </p>
         </div>
         <button
@@ -458,7 +457,7 @@ export function ExaminationOfficerGradeSelectorPage() {
 
         <div
           key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
-          className={cn(eoUi.cardGridWell, 'eo-stagger grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
+          className={cn(eoUi.cardGridWell, 'grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
         >
           {loading && shifts.length === 0 ? (
             <div className="col-span-full">
@@ -475,7 +474,6 @@ export function ExaminationOfficerGradeSelectorPage() {
             return (
               <article
                 key={shift.id}
-                {...eoSpotlightHandlers}
                 onClick={(event) => {
                   if (shouldIgnoreRowClick(event)) return
                   navigate(`/examination-officer/grades/${shift.id}`)
@@ -521,7 +519,7 @@ export function ExaminationOfficerGradeSelectorPage() {
                     <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
                       <div
                         className={cn(
-                          'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                          'h-full rounded-full transition-[width] duration-300',
                           shift.isGradesPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
                         )}
                         style={{ width: `${fillRatio}%` }}

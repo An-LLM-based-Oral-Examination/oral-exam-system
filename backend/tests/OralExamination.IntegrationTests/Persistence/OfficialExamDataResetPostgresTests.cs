@@ -253,11 +253,15 @@ public sealed class OfficialExamDataResetPostgresTests(PostgresFixture fixture)
         (await database.ScalarAsync<long>($"SELECT count(*) FROM ai_evaluation_details WHERE id = '{mf01DetailId}'")).Should().Be(1);
         (await database.ScalarAsync<long>("SELECT count(*) FROM ai_evaluations WHERE exam_submission_id IS NOT NULL")).Should().Be(0);
 
-        // Ngân hàng câu hỏi & Đề mẫu còn nguyên; non-sample set, bản sao mồ côi & câu inline PENDING_CURATION + rubric mồ côi bị xóa
+        // Ngân hàng câu hỏi, Đề mẫu & Bộ đề OFFICIAL trong Ngân hàng còn nguyên (đã tách assignment_id); bộ đề nháp/chưa duyệt, bản sao mồ côi & câu inline PENDING_CURATION + rubric mồ côi bị xóa
         (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_questions WHERE id = '{bankQuestionId}'")).Should().Be(1);
         (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_sets WHERE id = '{sampleSetId}'")).Should().Be(1);
         (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_questions WHERE id = '{sampleCopyQuestionId}'")).Should().Be(1);
-        (await database.ScalarAsync<long>("SELECT count(*) FROM exam_sets WHERE is_sample_set = FALSE")).Should().Be(0);
+        (await database.ScalarAsync<long>("SELECT count(*) FROM exam_sets WHERE is_sample_set = FALSE AND status = 'OFFICIAL'")).Should().Be(1);
+        (await database.ScalarAsync<long>("SELECT count(*) FROM exam_sets WHERE is_sample_set = FALSE AND status = 'OFFICIAL' AND assignment_id IS NOT NULL")).Should().Be(0);
+        (await database.ScalarAsync<long>("SELECT count(*) FROM exam_sets WHERE is_sample_set = FALSE AND status <> 'OFFICIAL'")).Should().Be(0);
+        (await database.ScalarAsync<long>("SELECT count(*) FROM official_exam_session_sets")).Should().Be(0);
+        (await database.ScalarAsync<long>("SELECT count(*) FROM official_exam_sessions")).Should().Be(0);
         (await database.ScalarAsync<long>($"SELECT count(*) FROM exam_questions WHERE id IN ('{detachedCopyId}', '{inlineManualId}')")).Should().Be(0);
         (await database.ScalarAsync<long>($"SELECT count(*) FROM rubrics WHERE id = '{inlineRubricId}'")).Should().Be(0);
 

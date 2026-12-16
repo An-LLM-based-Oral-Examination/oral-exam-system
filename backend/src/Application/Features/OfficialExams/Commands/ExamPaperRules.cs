@@ -49,7 +49,10 @@ public static class ExamPaperRules
             .AsNoTracking()
             .AsSplitQuery()
             .Include(s => s.Sections.OrderBy(sec => sec.OrderIndex))
-            .Include(s => s.Slots.OrderBy(sl => sl.GlobalOrderIndex)).ThenInclude(sl => sl.QuestionType)
+                .ThenInclude(sec => sec.Slots.OrderBy(sl => sl.SlotOrderInSection))
+                    .ThenInclude(sl => sl.QuestionType)
+            .Include(s => s.Slots.OrderBy(sl => sl.GlobalOrderIndex))
+                .ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == set.StructureId && s.CourseId == set.CourseId, ct);
         if (structure is null || structure.StructureKind != ExamStructureKind.Official)
             return "VALIDATION: Không tìm thấy Khung đề thi thật (OFFICIAL) khớp với môn học.";
@@ -297,7 +300,8 @@ public static class ExamPaperRules
     {
         var structure = await db.ExamStructures
             .AsNoTracking()
-            .Include(s => s.Slots).ThenInclude(sl => sl.QuestionType)
+            .Include(s => s.Slots)
+                .ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == set.StructureId, ct);
         var structureSlots = (structure?.Slots ?? [])
             .OrderBy(s => s.GlobalOrderIndex)

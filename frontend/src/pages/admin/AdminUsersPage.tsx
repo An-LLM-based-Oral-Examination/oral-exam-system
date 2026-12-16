@@ -564,7 +564,7 @@ export function AdminUsersPage() {
         icon={UsersRound}
         title="Quản lý người dùng"
         count={totalCount}
-        description="Tạo tài khoản, cập nhật hồ sơ, phân quyền vai trò, khóa/mở và cấp lại mật khẩu tạm thời."
+        description="Quản lý tài khoản, vai trò, trạng thái hoạt động và mật khẩu tạm."
         actions={
           <>
             <RefreshButton onClick={() => void loadUsers()} busy={loading} />
@@ -693,10 +693,10 @@ export function AdminUsersPage() {
             />
           </div>
         ) : (
-          <div key={`${roleFilter}-${statusFilter}-${page}`} className="eo-panel-swap">
+          <div key={`${roleFilter}-${statusFilter}-${page}`}>
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className={adminUi.table}>
+            <div className="hidden overflow-x-auto lg:block">
+              <table className={cn(adminUi.table, 'min-w-[940px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
                     <th className="px-3 py-3">Người dùng</th>
@@ -784,7 +784,7 @@ export function AdminUsersPage() {
                         <td className="px-3 py-3">
                           <div
                             data-row-click-ignore="true"
-                            className="grid grid-cols-2 justify-end gap-1 xl:flex xl:flex-nowrap"
+                            className="flex flex-wrap items-center justify-end gap-1.5 2xl:flex-nowrap"
                           >
                             <button
                               type="button"
@@ -854,7 +854,7 @@ export function AdminUsersPage() {
             </div>
 
             {/* Mobile Card List (zero horizontal overflow at 375px, >= 44px touch targets) */}
-            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
+            <div className={cn(adminUi.cardWell, 'space-y-3 lg:hidden')}>
               {users.map((item) => {
                 const isSelf = item.id === currentUser?.id
                 return (

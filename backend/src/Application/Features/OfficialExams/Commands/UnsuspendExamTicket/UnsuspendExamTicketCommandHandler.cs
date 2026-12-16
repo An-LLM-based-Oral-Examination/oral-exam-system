@@ -77,6 +77,7 @@ public sealed class UnsuspendExamTicketCommandHandler(
             .AsSplitQuery()
             .Include(t => t.Student)
             .Include(t => t.Shift)
+            .Include(t => t.SessionSet)
             .Include(t => t.LecturerAudit)
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.GradingJob)
@@ -104,13 +105,21 @@ public sealed class UnsuspendExamTicketCommandHandler(
                 "CONFLICT: Vé thi này hiện không ở trạng thái bị đình chỉ.");
         }
 
+        if (ticket.Shift is null
+            || string.Equals(ticket.Shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<UnsuspendExamTicketResponseDto>.Failure(
+                "CONFLICT: Ca thi đã bị hủy, không thể gỡ đình chỉ vé thi.");
+        }
+
         var now = _clock.GetUtcNow().UtcDateTime;
 
         if (request.ReopenForExam)
         {
             if (ticket.Shift is null
                 || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
-                || !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, now))
+                || !ExamShiftWindow.Contains(ticket.Shift, now)
+                || (ticket.Shift.EndTime != default && now >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime)))
             {
                 return Result<UnsuspendExamTicketResponseDto>.Failure(
                     "CONFLICT: Ca thi đã hết khung giờ làm bài, không thể mở lại phòng thi. Hãy chọn chế độ khôi phục để chấm lại.");
@@ -172,19 +181,49 @@ public sealed class UnsuspendExamTicketCommandHandler(
         }
         else
         {
-            if (nonDraftSubmissions.Count == 0)
+            var draftSubmissions = ticket.Submissions
+                .Where(s => string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            foreach (var draft in draftSubmissions)
+            {
+                if (draft.SuspiciousReason?.StartsWith("[SUSPENDED", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    draft.IsSuspicious = false;
+                    draft.SuspiciousReason = null;
+                }
+            }
+
+            var hadEnteredExam = ticket.ExamStartedAt.HasValue
+                || ticket.SectionStates.Count > 0
+                || ticket.SlotStates.Count > 0
+                || ticket.Submissions.Count > 0;
+
+            if (!hadEnteredExam)
             {
                 ticket.Status = ExamTicketStatus.Scheduled;
                 ticket.SubmittedAt = null;
             }
-            else if (nonDraftSubmissions.All(s => OfficialExamTicketScoreHelper.IsValidScore(s.AiScore)))
-            {
-                ticket.Status = ExamTicketStatus.AiGraded;
-            }
             else
             {
-                ticket.Status = ExamTicketStatus.Submitted;
                 requeuedGradingJobs = RequeueUnscoredGradingJobs(context, nonDraftSubmissions, now);
+
+                var localJobsBeforeFinalize = context.GradingJobs.Local.Count;
+                ticket.Status = ExamTicketStatus.InProgress;
+                await TicketSectionClockHelper.FinalizeOnShiftCloseAsync(
+                    context,
+                    ticket,
+                    ticket.SessionSet?.ExamSetId,
+                    now,
+                    cancellationToken);
+
+                requeuedGradingJobs += Math.Max(0, context.GradingJobs.Local.Count - localJobsBeforeFinalize);
+
+                if (requeuedGradingJobs > 0)
+                {
+                    ticket.Status = ExamTicketStatus.Submitted;
+                    ticket.SubmittedAt ??= now;
+                }
             }
         }
 
@@ -286,17 +325,23 @@ public sealed class UnsuspendExamTicketCommandHandler(
                 && s.DeadlineUtc.HasValue
                 && TicketSectionClockHelper.AsUtc(s.DeadlineUtc.Value) > now);
 
-            var examStillHasTime = !ticket.ExamDeadlineUtc.HasValue
-                || TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) > now;
-            var hasUnstartedSubsequentSection = lockedSections.Any(s =>
-                !s.StartedAt.HasValue && !s.DeadlineUtc.HasValue);
-
-            if (!hasResumableStartedSection && !(hasUnstartedSubsequentSection && examStillHasTime))
+            if (!hasResumableStartedSection && !HasFutureActiveSectionAfterFastForward(ticket, lockedSections, now))
             {
                 return "CONFLICT: Thời gian làm bài của thí sinh đã hết, hãy chọn chế độ khôi phục để chấm lại.";
             }
 
             return null;
+        }
+
+        if (ticket.SectionStates.Count > 0)
+        {
+            var hasOpenOrUnstartedSection = ticket.SectionStates.Any(s =>
+                string.Equals(s.Status, TicketSectionStatus.NotStarted, StringComparison.Ordinal)
+                || string.Equals(s.Status, TicketSectionStatus.InProgress, StringComparison.Ordinal));
+            if (!hasOpenOrUnstartedSection)
+            {
+                return "CONFLICT: Toàn bộ các Phần thi đã hoàn thành trước khi đình chỉ, không thể mở lại phòng thi. Hãy chọn chế độ khôi phục để chấm lại.";
+            }
         }
 
         if (ticket.ExamDeadlineUtc.HasValue && TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) <= now)
@@ -305,6 +350,80 @@ public sealed class UnsuspendExamTicketCommandHandler(
         }
 
         return null;
+    }
+
+    private static bool HasFutureActiveSectionAfterFastForward(
+        StudentExamTicket ticket,
+        IReadOnlyList<TicketSectionState> lockedSections,
+        DateTime now)
+    {
+        var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
+            ?? DateTime.MaxValue;
+        if (effectiveExamDeadline <= now)
+        {
+            return false;
+        }
+
+        var (afterOrderIndex, cursorUtc) = ResolveFastForwardOrigin(ticket, lockedSections, now);
+        var unstartedNext = lockedSections
+            .Where(s => s.SectionOrderIndex > afterOrderIndex
+                && !s.StartedAt.HasValue
+                && !s.DeadlineUtc.HasValue)
+            .OrderBy(s => s.SectionOrderIndex)
+            .ToList();
+
+        var cursor = TicketSectionClockHelper.AsUtc(cursorUtc);
+        foreach (var next in unstartedNext)
+        {
+            if (cursor >= effectiveExamDeadline)
+            {
+                return false;
+            }
+
+            var nextDeadline = TicketSectionClockHelper.MinUtc(
+                cursor.AddSeconds(next.AllocatedSeconds),
+                effectiveExamDeadline);
+            if (nextDeadline > now)
+            {
+                return true;
+            }
+
+            cursor = nextDeadline;
+        }
+
+        return false;
+    }
+
+    private static (int AfterOrderIndex, DateTime CursorUtc) ResolveFastForwardOrigin(
+        StudentExamTicket ticket,
+        IReadOnlyList<TicketSectionState> lockedSections,
+        DateTime now)
+    {
+        var lastExpiredLocked = lockedSections
+            .Where(s => s.StartedAt.HasValue
+                && s.DeadlineUtc.HasValue
+                && TicketSectionClockHelper.AsUtc(s.DeadlineUtc.Value) <= now)
+            .OrderByDescending(s => s.SectionOrderIndex)
+            .FirstOrDefault();
+
+        if (lastExpiredLocked is not null)
+        {
+            return (lastExpiredLocked.SectionOrderIndex, TicketSectionClockHelper.AsUtc(lastExpiredLocked.DeadlineUtc!.Value));
+        }
+
+        var lastEarlierFinished = ticket.SectionStates
+            .Where(s => !lockedSections.Contains(s)
+                && (s.Status is TicketSectionStatus.Completed or TicketSectionStatus.TimedOut))
+            .OrderByDescending(s => s.SectionOrderIndex)
+            .FirstOrDefault();
+
+        if (lastEarlierFinished is not null)
+        {
+            var finishUtc = lastEarlierFinished.CompletedAt ?? lastEarlierFinished.DeadlineUtc ?? now;
+            return (lastEarlierFinished.SectionOrderIndex, TicketSectionClockHelper.AsUtc(finishUtc));
+        }
+
+        return (0, now);
     }
 
     private static void ReopenLockedClocks(StudentExamTicket ticket, DateTime now)
@@ -353,15 +472,29 @@ public sealed class UnsuspendExamTicketCommandHandler(
         }
         else if (sectionToResume is null)
         {
+            var (afterOrderIndex, cursorUtc) = ResolveFastForwardOrigin(ticket, lockedSections, now);
+
             foreach (var expired in lockedSections.Where(s =>
                 s.StartedAt.HasValue
                 && s.DeadlineUtc.HasValue
                 && TicketSectionClockHelper.AsUtc(s.DeadlineUtc.Value) <= now))
             {
+                var expiredDeadlineUtc = TicketSectionClockHelper.AsUtc(expired.DeadlineUtc!.Value);
                 expired.Status = TicketSectionStatus.TimedOut;
-                expired.CompletedAt = TicketSectionClockHelper.AsUtc(expired.DeadlineUtc!.Value);
+                expired.CompletedAt = expiredDeadlineUtc;
                 expired.CompletionReason = SectionCompletionReason.SectionTimeout;
                 expired.UnusedSecondsCarriedOut = 0;
+
+                foreach (var expiredSlot in ticket.SlotStates.Where(slot =>
+                    slot.SectionStateId == expired.Id
+                    && string.Equals(slot.Status, TicketSlotStatus.Completed, StringComparison.Ordinal)
+                    && string.Equals(slot.CompletionReason, SlotCompletionReason.TicketLocked, StringComparison.Ordinal)))
+                {
+                    expiredSlot.Status = TicketSlotStatus.TimedOut;
+                    expiredSlot.CompletedAt = expiredDeadlineUtc;
+                    expiredSlot.CompletionReason = SlotCompletionReason.SectionTimeout;
+                    expiredSlot.UnusedSecondsCarriedOut = 0;
+                }
             }
 
             foreach (var unstarted in lockedSections.Where(s => !s.StartedAt.HasValue && !s.DeadlineUtc.HasValue))
@@ -372,6 +505,34 @@ public sealed class UnsuspendExamTicketCommandHandler(
                 unstarted.UnusedSecondsCarriedOut = 0;
                 reopenedSectionIds.Add(unstarted.Id);
             }
+
+            foreach (var slot in ticket.SlotStates.Where(s =>
+                reopenedSectionIds.Contains(s.SectionStateId)
+                && string.Equals(s.Status, TicketSlotStatus.Completed, StringComparison.Ordinal)
+                && string.Equals(s.CompletionReason, SlotCompletionReason.TicketLocked, StringComparison.Ordinal)
+                && !s.StartedAt.HasValue
+                && !s.DeadlineUtc.HasValue))
+            {
+                slot.Status = TicketSlotStatus.NotStarted;
+                slot.CompletedAt = null;
+                slot.CompletionReason = null;
+                slot.UnusedSecondsCarriedOut = 0;
+            }
+
+            if (!hasActiveSection && reopenedSectionIds.Count > 0)
+            {
+                var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
+                    ?? DateTime.MaxValue;
+                TicketSectionClockHelper.FastForwardFollowingSections(
+                    ticket.SectionStates,
+                    afterOrderIndex,
+                    cursorUtc,
+                    effectiveExamDeadline,
+                    now,
+                    ticket.SlotStates);
+            }
+
+            return;
         }
 
         if (reopenedSectionIds.Count == 0 || ticket.SlotStates.Count == 0)

@@ -68,10 +68,10 @@ public class SatelliteModulesTests
             SessionId = Guid.NewGuid(),
             ShiftName = "Ca 1",
             RoomLab = "Lab 1",
-            StartTime = DateTime.UtcNow.AddHours(-1),
-            EndTime = DateTime.UtcNow.AddHours(1),
+            StartTime = DateTime.UtcNow.AddHours(-2),
+            EndTime = DateTime.UtcNow.AddMinutes(-10),
             ExaminerUserId = lecturer.Id,
-            Status = "in_progress"
+            Status = "completed"
         };
         var ticket = new StudentExamTicket
         {
@@ -92,6 +92,10 @@ public class SatelliteModulesTests
             GradingStatus = "graded"
         };
 
+        var rubricId = Guid.NewGuid();
+        var criterionId = Guid.NewGuid();
+        context.Rubrics.Add(new Rubric { Id = rubricId, CourseId = Guid.NewGuid(), Name = "Rubric Satellite", TotalMaxScore = 10.0m });
+        context.RubricCriteria.Add(new RubricCriterion { Id = criterionId, RubricId = rubricId, CriterionName = "Nguyên lý SOLID", MaxScore = 10.0m, OrderIndex = 1 });
         context.Users.AddRange(lecturer, student);
         context.RealExamSessionShifts.Add(shift);
         context.StudentExamTickets.Add(ticket);
@@ -107,7 +111,7 @@ public class SatelliteModulesTests
                 "Sinh viên trình bày đúng bản chất Dependency Injection nhưng Whisper nhận diện thiếu thuật ngữ.",
                 new List<OverrideCriterionScoreDto>
                 {
-                    new(Guid.NewGuid(), 4.25m, "Nắm vững nguyên lý SOLID", 3.0m)
+                    new(criterionId, 8.25m, "Nắm vững nguyên lý SOLID", 6.5m)
                 }),
             CancellationToken.None);
 
@@ -602,7 +606,7 @@ public class SatelliteModulesTests
             EndTime = DateTime.UtcNow.AddMinutes(45),
             ProctorUserId = proctor.Id,
             IsExamPublished = true,
-            Status = "scheduled"
+            Status = "in_progress"
         };
         var candidate = new OfficialExamCandidate
         {
@@ -775,10 +779,10 @@ public class SatelliteModulesTests
             SessionId = Guid.NewGuid(),
             ShiftName = "Ca Multi",
             RoomLab = "Lab 3",
-            StartTime = DateTime.UtcNow.AddHours(-1),
-            EndTime = DateTime.UtcNow.AddHours(1),
+            StartTime = DateTime.UtcNow.AddHours(-2),
+            EndTime = DateTime.UtcNow.AddMinutes(-10),
             ExaminerUserId = lecturer.Id,
-            Status = "in_progress"
+            Status = "completed"
         };
         var ticket = new StudentExamTicket
         {

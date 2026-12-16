@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -77,13 +78,12 @@ public class AppealsController : ControllerBase
                 return prefixedResult;
             }
 
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/appeal-failed",
-                Title = "Unprocessable Entity",
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Detail = result.Error
-            });
+            return CreateAppealProblemDetails(
+                result.Error,
+                StatusCodes.Status422UnprocessableEntity,
+                "Unprocessable Entity",
+                "https://oralexam.fpt.edu.vn/errors/appeal-failed",
+                useUnprocessableResult: true);
         }
 
         return CreatedAtAction(nameof(GetAppealById), new { id = result.Value.Id }, result.Value);
@@ -119,13 +119,12 @@ public class AppealsController : ControllerBase
                 return prefixedResult;
             }
 
-            return BadRequest(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/query-failed",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = result.Error
-            });
+            return CreateAppealProblemDetails(
+                result.Error,
+                StatusCodes.Status400BadRequest,
+                "Bad Request",
+                "https://oralexam.fpt.edu.vn/errors/query-failed",
+                useBadRequestResult: true);
         }
 
         return Ok(result.Value);
@@ -156,13 +155,12 @@ public class AppealsController : ControllerBase
                 return prefixedResult;
             }
 
-            return NotFound(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/not-found",
-                Title = "Not Found",
-                Status = StatusCodes.Status404NotFound,
-                Detail = result.Error
-            });
+            return CreateAppealProblemDetails(
+                result.Error,
+                StatusCodes.Status404NotFound,
+                "Not Found",
+                "https://oralexam.fpt.edu.vn/errors/not-found",
+                useNotFoundResult: true);
         }
 
         return Ok(result.Value);
@@ -253,13 +251,12 @@ public class AppealsController : ControllerBase
                 return prefixedResult;
             }
 
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/allocation-proposal-failed",
-                Title = "Unprocessable Entity",
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Detail = result.Error
-            });
+            return CreateAppealProblemDetails(
+                result.Error,
+                StatusCodes.Status422UnprocessableEntity,
+                "Unprocessable Entity",
+                "https://oralexam.fpt.edu.vn/errors/allocation-proposal-failed",
+                useUnprocessableResult: true);
         }
 
         return Ok(result.Value);
@@ -290,13 +287,12 @@ public class AppealsController : ControllerBase
                 return prefixedResult;
             }
 
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Type = "https://oralexam.fpt.edu.vn/errors/batch-assign-failed",
-                Title = "Unprocessable Entity",
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Detail = result.Error
-            });
+            return CreateAppealProblemDetails(
+                result.Error,
+                StatusCodes.Status422UnprocessableEntity,
+                "Unprocessable Entity",
+                "https://oralexam.fpt.edu.vn/errors/batch-assign-failed",
+                useUnprocessableResult: true);
         }
 
         return Ok(result.Value);
@@ -331,13 +327,12 @@ public class AppealsController : ControllerBase
                 return prefixedResult;
             }
 
-            return NotFound(new ProblemDetails
-            {
-                Status = StatusCodes.Status404NotFound,
-                Title = "Không tìm thấy.",
-                Detail = result.Error,
-                Type = "https://oralexam.fpt.edu.vn/errors/appeal-evidence-404"
-            });
+            return CreateAppealProblemDetails(
+                result.Error,
+                StatusCodes.Status404NotFound,
+                "Không tìm thấy.",
+                "https://oralexam.fpt.edu.vn/errors/appeal-evidence-404",
+                useNotFoundResult: true);
         }
 
         return Ok(result.Value);
@@ -366,6 +361,93 @@ public class AppealsController : ControllerBase
         return AppealMutationResult(result, "regrade");
     }
 
+    private static readonly (string Prefix, int StatusCode, string DefaultErrorCode)[] KnownStatusPrefixes =
+    [
+        ("FORBIDDEN:", StatusCodes.Status403Forbidden, "FORBIDDEN"),
+        ("LOCKED:", StatusCodes.Status403Forbidden, "LOCKED"),
+        ("NOT_FOUND:", StatusCodes.Status404NotFound, "NOT_FOUND"),
+        ("UNPROCESSABLE:", StatusCodes.Status422UnprocessableEntity, "UNPROCESSABLE_ENTITY"),
+        ("CONFLICT:", StatusCodes.Status409Conflict, "CONFLICT"),
+        ("VALIDATION:", StatusCodes.Status400BadRequest, "VALIDATION_FAILED"),
+        ("BAD_REQUEST:", StatusCodes.Status400BadRequest, "BAD_REQUEST")
+    ];
+
+    private IActionResult CreateAppealProblemDetails(
+        string? rawError,
+        int statusCode,
+        string title,
+        string fallbackTypeUri,
+        string? fallbackErrorCode = null,
+        bool useNotFoundResult = false,
+        bool useConflictResult = false,
+        bool useUnprocessableResult = false,
+        bool useBadRequestResult = false)
+    {
+        var trimmed = (rawError ?? string.Empty).Trim();
+        var afterStatusPrefix = trimmed;
+        string? matchedFallbackCode = fallbackErrorCode;
+
+        foreach (var (prefix, _, defaultCode) in KnownStatusPrefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = trimmed[prefix.Length..].Trim();
+                afterStatusPrefix = string.IsNullOrWhiteSpace(rest) ? trimmed : rest;
+                matchedFallbackCode ??= defaultCode;
+                break;
+            }
+        }
+
+        var (machineCode, currentDraftVersion, parsedDetail) =
+            OfficialExamProblemHelper.ParseMachineCodeAndMetadata(afterStatusPrefix);
+        var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(parsedDetail);
+        if (string.IsNullOrWhiteSpace(cleanDetail))
+        {
+            cleanDetail = ApiErrorMessageSanitizer.CleanDetail(trimmed);
+        }
+
+        var effectiveErrorCode = machineCode ?? matchedFallbackCode ?? statusCode switch
+        {
+            StatusCodes.Status403Forbidden => "FORBIDDEN",
+            StatusCodes.Status404NotFound => "NOT_FOUND",
+            StatusCodes.Status422UnprocessableEntity => "UNPROCESSABLE_ENTITY",
+            StatusCodes.Status409Conflict => "CONFLICT",
+            _ => "BAD_REQUEST"
+        };
+
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            Detail = cleanDetail,
+            Type = OfficialExamProblemHelper.BuildErrorTypeUri(machineCode, fallbackTypeUri)
+        };
+
+        OfficialExamProblemHelper.ApplyExtensions(problem, effectiveErrorCode, currentDraftVersion);
+
+        if (useNotFoundResult)
+        {
+            return NotFound(problem);
+        }
+
+        if (useConflictResult)
+        {
+            return Conflict(problem);
+        }
+
+        if (useUnprocessableResult)
+        {
+            return UnprocessableEntity(problem);
+        }
+
+        if (useBadRequestResult)
+        {
+            return BadRequest(problem);
+        }
+
+        return StatusCode(statusCode, problem);
+    }
+
     private IActionResult? TryMapPrefixedProblem(string? error, string operation)
     {
         if (string.IsNullOrWhiteSpace(error))
@@ -373,48 +455,63 @@ public class AppealsController : ControllerBase
             return null;
         }
 
-        if (error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
+        var trimmed = error.TrimStart();
+        if (trimmed.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase))
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-            {
-                Status = StatusCodes.Status403Forbidden,
-                Title = "Không được phép.",
-                Detail = error,
-                Type = $"https://oralexam.fpt.edu.vn/errors/{operation}-403"
-            });
+            var isLocked = trimmed.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase);
+            return CreateAppealProblemDetails(
+                error,
+                StatusCodes.Status403Forbidden,
+                "Không được phép.",
+                $"https://oralexam.fpt.edu.vn/errors/{operation}-403",
+                fallbackErrorCode: isLocked ? "LOCKED" : "FORBIDDEN");
         }
 
-        if (error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
         {
-            return NotFound(new ProblemDetails
-            {
-                Status = StatusCodes.Status404NotFound,
-                Title = "Không tìm thấy.",
-                Detail = error,
-                Type = $"https://oralexam.fpt.edu.vn/errors/{operation}-404"
-            });
+            return CreateAppealProblemDetails(
+                error,
+                StatusCodes.Status404NotFound,
+                "Không tìm thấy.",
+                $"https://oralexam.fpt.edu.vn/errors/{operation}-404",
+                fallbackErrorCode: "NOT_FOUND",
+                useNotFoundResult: true);
         }
 
-        if (error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase))
         {
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Title = "Không thể xử lý yêu cầu.",
-                Detail = error,
-                Type = $"https://oralexam.fpt.edu.vn/errors/{operation}-422"
-            });
+            return CreateAppealProblemDetails(
+                error,
+                StatusCodes.Status422UnprocessableEntity,
+                "Không thể xử lý yêu cầu.",
+                $"https://oralexam.fpt.edu.vn/errors/{operation}-422",
+                fallbackErrorCode: "UNPROCESSABLE_ENTITY",
+                useUnprocessableResult: true);
         }
 
-        if (error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
         {
-            return Conflict(new ProblemDetails
-            {
-                Status = StatusCodes.Status409Conflict,
-                Title = "Xung đột trạng thái tài nguyên.",
-                Detail = error,
-                Type = $"https://oralexam.fpt.edu.vn/errors/{operation}-409"
-            });
+            return CreateAppealProblemDetails(
+                error,
+                StatusCodes.Status409Conflict,
+                "Xung đột trạng thái tài nguyên.",
+                $"https://oralexam.fpt.edu.vn/errors/{operation}-409",
+                fallbackErrorCode: "CONFLICT",
+                useConflictResult: true);
+        }
+
+        if (trimmed.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("BAD_REQUEST:", StringComparison.OrdinalIgnoreCase))
+        {
+            var isValidation = trimmed.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase);
+            return CreateAppealProblemDetails(
+                error,
+                StatusCodes.Status400BadRequest,
+                "Dữ liệu đầu vào không hợp lệ.",
+                $"https://oralexam.fpt.edu.vn/errors/{operation}-400",
+                fallbackErrorCode: isValidation ? "VALIDATION_FAILED" : "BAD_REQUEST",
+                useBadRequestResult: true);
         }
 
         return null;
@@ -427,32 +524,39 @@ public class AppealsController : ControllerBase
             return Ok(result.Value);
         }
 
-        var statusCode = result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
+        var rawError = result.Error ?? string.Empty;
+        var trimmed = rawError.TrimStart();
+        var statusCode = trimmed.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("LOCKED:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status403Forbidden
-            : result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase)
+            : trimmed.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status404NotFound
-            : result.Error.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
+            : trimmed.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status422UnprocessableEntity
-            : result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
+            : trimmed.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status409Conflict
-            : result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase)
+            : trimmed.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase)
+              || trimmed.StartsWith("BAD_REQUEST:", StringComparison.OrdinalIgnoreCase)
+            ? StatusCodes.Status400BadRequest
+            : trimmed.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status404NotFound
-            : result.Error.Contains("không phải người được phân công", StringComparison.OrdinalIgnoreCase)
+            : trimmed.Contains("không phải người được phân công", StringComparison.OrdinalIgnoreCase)
                 ? StatusCodes.Status403Forbidden
                 : StatusCodes.Status409Conflict;
 
-        return StatusCode(statusCode, new ProblemDetails
+        var title = statusCode switch
         {
-            Status = statusCode,
-            Title = statusCode switch
-            {
-                StatusCodes.Status404NotFound => "Không tìm thấy.",
-                StatusCodes.Status403Forbidden => "Không được phép.",
-                StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu.",
-                _ => "Xung đột trạng thái tài nguyên."
-            },
-            Detail = result.Error,
-            Type = $"https://oralexam.fpt.edu.vn/errors/appeal-{operation}-{statusCode}"
-        });
+            StatusCodes.Status404NotFound => "Không tìm thấy.",
+            StatusCodes.Status403Forbidden => "Không được phép.",
+            StatusCodes.Status422UnprocessableEntity => "Không thể xử lý yêu cầu.",
+            StatusCodes.Status400BadRequest => "Dữ liệu đầu vào không hợp lệ.",
+            _ => "Xung đột trạng thái tài nguyên."
+        };
+
+        return CreateAppealProblemDetails(
+            rawError,
+            statusCode,
+            title,
+            $"https://oralexam.fpt.edu.vn/errors/appeal-{operation}-{statusCode}");
     }
 }

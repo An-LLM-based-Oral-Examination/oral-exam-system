@@ -2,22 +2,31 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Courses;
 
 internal static class CourseCloDependencies
 {
     // Inventory: PracticeQuestion.CloId, ExamQuestion.CloId, ExamStructureSlot.CloId, InClassExamShift.SelectedCloIdsJson.
-    public static Task<bool> HasSlotReferenceAsync(IApplicationDbContext context, CourseClo clo,
-        CancellationToken cancellationToken, bool codesOnly = false)
+    public static Task<bool> HasSlotReferenceAsync(
+        IApplicationDbContext context,
+        CourseClo clo,
+        CancellationToken cancellationToken,
+        bool activeOfficialOnly = true)
     {
-        if (codesOnly)
+        var query = context.ExamStructureSlots.AsNoTracking()
+            .Where(s => s.CloId == clo.Id);
+
+        if (activeOfficialOnly)
         {
-            return Task.FromResult(false);
+            query = query.Where(s =>
+                s.Structure != null
+                && s.Structure.IsActive
+                && s.Structure.StructureKind == ExamStructureKind.Official);
         }
 
-        return context.ExamStructureSlots.AsNoTracking()
-            .AnyAsync(s => s.CloId == clo.Id, cancellationToken);
+        return query.AnyAsync(cancellationToken);
     }
 
     public static async Task<bool> HasInClassShiftReferenceAsync(
@@ -31,14 +40,16 @@ internal static class CourseCloDependencies
             .Select(c => c.Id)
             .ToListAsync(cancellationToken);
 
-        // Lọc trên DB theo cột quan hệ chuẩn (tránh gọi strpos/LIKE trên cột jsonb của PostgreSQL 16)
-        // rồi xác minh chính xác từng Guid bằng JSON parse để loại trừ khớp chuỗi con giả.
-        var query = context.InClassExamShifts.AsNoTracking();
-        query = classIds.Count > 0
-            ? query.Where(s => classIds.Contains(s.ClassId) || s.QuestionPoolMode == "SELECTED_CLOS")
-            : query.Where(s => s.QuestionPoolMode == "SELECTED_CLOS");
+        if (classIds.Count == 0)
+        {
+            return false;
+        }
 
-        var selectedCloJsonRows = await query
+        // Lọc trên DB theo lớp thuộc môn học hiện tại (tránh gọi strpos/LIKE trên cột jsonb của PostgreSQL 16
+        // và không quét nhầm ca thi của môn học khác), rồi xác minh chính xác từng Guid bằng JSON parse.
+        var selectedCloJsonRows = await context.InClassExamShifts
+            .AsNoTracking()
+            .Where(s => classIds.Contains(s.ClassId))
             .Select(s => s.SelectedCloIdsJson)
             .ToListAsync(cancellationToken);
 
@@ -67,21 +78,6 @@ internal static class CourseCloDependencies
             }
         }
 
-        return false;
-    }
-
-    private static bool References(JsonElement node, CourseClo clo, bool codesOnly)
-    {
-        if (node.ValueKind == JsonValueKind.Array)
-            return node.EnumerateArray().Any(child => References(child, clo, codesOnly));
-        if (node.ValueKind != JsonValueKind.Object) return false;
-        foreach (var property in node.EnumerateObject())
-        {
-            var key = property.Name.Replace("_", "").ToLowerInvariant();
-            if ((key is "clocode" or "clocodes") && Matches(property.Value, clo.CloCode, null)) return true;
-            if (!codesOnly && (key is "cloid" or "cloids") && Matches(property.Value, null, clo.Id)) return true;
-            if (References(property.Value, clo, codesOnly)) return true;
-        }
         return false;
     }
 

@@ -13,6 +13,13 @@ export interface WritingAutoSaveStatus {
   syncError: string | null
 }
 
+export interface TextWritingItemRuntimeState {
+  value: string
+  isSavedFinal: boolean
+  isSubmittingAnswer: boolean
+  saveStatus: WritingAutoSaveStatus
+}
+
 export interface TextWritingCardProps {
   question: WorkstationExamQuestion
   displayNumber: number
@@ -31,6 +38,10 @@ export interface TextWritingCardProps {
   onChangeText: (nextText: string) => void
   onSyncDraftNow: () => void
   onSubmitWritingAnswer: () => void
+  getItemState?: (questionItemId: string) => TextWritingItemRuntimeState
+  onChangeItemText?: (questionItemId: string, nextText: string) => void
+  onSyncItemDraftNow?: (questionItemId: string) => void
+  onSubmitItemWritingAnswer?: (questionItemId: string, itemOrderIndex: number) => void
 }
 
 function formatShortTime(iso: string | null): string {
@@ -69,8 +80,14 @@ export function TextWritingCard({
   onChangeText,
   onSyncDraftNow,
   onSubmitWritingAnswer,
+  getItemState,
+  onChangeItemText,
+  onSyncItemDraftNow,
+  onSubmitItemWritingAnswer,
 }: TextWritingCardProps) {
   const authoringConfig = parseAuthoringConfig(question.authoringConfigJson)
+  const sortedItems = [...(question.items ?? [])].sort((a, b) => a.orderIndex - b.orderIndex)
+  const hasSubItems = Boolean(sortedItems.length > 0 && getItemState && onChangeItemText)
   const minWords =
     typeof authoringConfig.minWords === 'number' && authoringConfig.minWords > 0
       ? authoringConfig.minWords
@@ -131,7 +148,8 @@ export function TextWritingCard({
               )}
             </div>
 
-            {isExamSessionActive &&
+            {!hasSubItems &&
+              isExamSessionActive &&
               !isSubmitted &&
               !isSavedFinal &&
               (!isTurnLocked || isInGraceWindow) && (
@@ -196,80 +214,233 @@ export function TextWritingCard({
             )}
           </div>
 
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  aria-live="polite"
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold tabular-nums',
-                    isOverMax
-                      ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
-                      : isUnderMin
-                        ? 'border-[#efd092] bg-[#fff8eb] text-[#855209]'
-                        : isWithinBounds
-                          ? 'border-[#b7e4cf] bg-[#eaf8f1] text-[#14765e]'
-                          : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
-                  )}
-                >
-                  {wordCount} từ
-                </span>
-                {wordRangeLabel && (
-                  <span className="font-semibold text-[#1E3A5F]">{wordRangeLabel}</span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                {saveStatus.localSavedAt && (
-                  <span className="text-[#1E3A5F]">
-                    Lưu cục bộ: {formatShortTime(saveStatus.localSavedAt)}
-                  </span>
-                )}
-                {saveStatus.isSyncing ? (
-                  <span className="inline-flex items-center gap-1 text-[#1C4D8D]">
-                    <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" />
-                    Đang đồng bộ máy chủ...
-                  </span>
-                ) : saveStatus.syncError ? (
-                  <span className="inline-flex items-center gap-1 text-[#b33d52]">
-                    <CloudOff className="size-3" aria-hidden="true" />
-                    Chưa đồng bộ máy chủ (đã giữ bản cục bộ)
-                  </span>
-                ) : saveStatus.serverVersion > 0 && !saveStatus.isDirtyForServer ? (
-                  <span className="inline-flex items-center gap-1 text-[#14765e]">
-                    <CheckCircle2 className="size-3" aria-hidden="true" />
-                    Đã đồng bộ máy chủ (v{saveStatus.serverVersion}
-                    {saveStatus.serverSavedAt ? ` · ${formatShortTime(saveStatus.serverSavedAt)}` : ''}
-                    )
-                  </span>
-                ) : !isSavedFinal && saveStatus.isDirtyForServer && value.trim() ? (
-                  <span className="text-[#855209]">
-                    Tự động đồng bộ máy chủ sau mỗi 45 giây khi có thay đổi
-                  </span>
-                ) : null}
-              </div>
+          {hasSubItems ? (
+            <div className="space-y-3">
+              {sortedItems.map((item) => {
+                const itemState = getItemState!(item.id)
+                const itemWordCount = countWords(itemState.value)
+                const itemUnderMin = minWords !== null && itemWordCount > 0 && itemWordCount < minWords
+                const itemOverMax = maxWords !== null && itemWordCount > maxWords
+                const itemWithinBounds =
+                  (minWords === null || itemWordCount >= minWords) &&
+                  (maxWords === null || itemWordCount <= maxWords) &&
+                  itemWordCount > 0
+                const itemDisabled =
+                  !isExamSessionActive ||
+                  isSubmitted ||
+                  itemState.isSavedFinal ||
+                  (isTurnLocked && !isInGraceWindow)
+                return (
+                  <div key={item.id} className="space-y-2 rounded-xl border border-[#bcd6ef] bg-white p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-[#14765e] px-1.5 text-xs font-bold text-white">
+                          Ý {item.orderIndex}
+                        </span>
+                        {itemState.isSavedFinal && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#9fd9c0] bg-[#e3f7ee] px-2.5 py-0.5 text-[11px] font-bold text-[#0f6852]">
+                            <Lock className="size-3" aria-hidden="true" />
+                            Đã chốt ý {item.orderIndex}
+                          </span>
+                        )}
+                      </div>
+                      {isExamSessionActive &&
+                        !isSubmitted &&
+                        !itemState.isSavedFinal &&
+                        (!isTurnLocked || isInGraceWindow) && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {onSyncItemDraftNow && (
+                              <button
+                                type="button"
+                                disabled={
+                                  busy ||
+                                  completingScope ||
+                                  itemState.isSubmittingAnswer ||
+                                  itemState.saveStatus.isSyncing ||
+                                  !itemState.value.trim()
+                                }
+                                onClick={() => onSyncItemDraftNow(item.id)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#7290B0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] disabled:opacity-50"
+                              >
+                                {itemState.saveStatus.isSyncing ? (
+                                  <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                                ) : (
+                                  <Cloud className="size-3.5" aria-hidden="true" />
+                                )}
+                                Lưu nháp máy chủ
+                              </button>
+                            )}
+                            {onSubmitItemWritingAnswer && (
+                              <button
+                                type="button"
+                                disabled={
+                                  busy ||
+                                  completingScope ||
+                                  itemState.isSubmittingAnswer ||
+                                  !itemState.value.trim()
+                                }
+                                onClick={() => onSubmitItemWritingAnswer(item.id, item.orderIndex)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#16836a] px-3 py-1.5 text-xs font-bold text-white transition enabled:hover:bg-[#106c55] disabled:opacity-50"
+                              >
+                                {itemState.isSubmittingAnswer ? (
+                                  <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+                                ) : (
+                                  <Send className="size-3.5" aria-hidden="true" />
+                                )}
+                                Chốt ý {item.orderIndex}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                    </div>
+                    {item.promptText && (
+                      <p className="select-none text-sm font-semibold leading-relaxed whitespace-pre-line text-[#0F2854]">
+                        {item.promptText}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          aria-live="polite"
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold tabular-nums',
+                            itemOverMax
+                              ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
+                              : itemUnderMin
+                                ? 'border-[#efd092] bg-[#fff8eb] text-[#855209]'
+                                : itemWithinBounds
+                                  ? 'border-[#b7e4cf] bg-[#eaf8f1] text-[#14765e]'
+                                  : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
+                          )}
+                        >
+                          {itemWordCount} từ
+                        </span>
+                        {wordRangeLabel && (
+                          <span className="font-semibold text-[#1E3A5F]">{wordRangeLabel}</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                        {itemState.saveStatus.localSavedAt && (
+                          <span className="text-[#1E3A5F]">
+                            Lưu cục bộ: {formatShortTime(itemState.saveStatus.localSavedAt)}
+                          </span>
+                        )}
+                        {itemState.saveStatus.isSyncing ? (
+                          <span className="inline-flex items-center gap-1 text-[#1C4D8D]">
+                            <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" />
+                            Đang đồng bộ máy chủ...
+                          </span>
+                        ) : itemState.saveStatus.syncError ? (
+                          <span className="inline-flex items-center gap-1 text-[#b33d52]">
+                            <CloudOff className="size-3" aria-hidden="true" />
+                            Chưa đồng bộ máy chủ (đã giữ bản cục bộ)
+                          </span>
+                        ) : itemState.saveStatus.serverVersion > 0 && !itemState.saveStatus.isDirtyForServer ? (
+                          <span className="inline-flex items-center gap-1 text-[#14765e]">
+                            <CheckCircle2 className="size-3" aria-hidden="true" />
+                            Đã đồng bộ máy chủ (v{itemState.saveStatus.serverVersion})
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <textarea
+                      aria-label={`Bài viết luận câu ${displayNumber} ý ${item.orderIndex}`}
+                      value={itemState.value}
+                      readOnly={itemDisabled}
+                      disabled={itemDisabled}
+                      spellCheck={false}
+                      onChange={(event) => {
+                        if (itemDisabled) return
+                        onChangeItemText!(item.id, event.target.value)
+                      }}
+                      placeholder={`Nhập nội dung trả lời cho Ý ${item.orderIndex}...`}
+                      className="min-h-36 w-full resize-y rounded-xl border border-[#4988C4] bg-white p-3 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D] disabled:bg-[#f0f3f7]"
+                    />
+                    {itemState.saveStatus.syncError && (
+                      <p role="alert" className="text-xs font-semibold text-[#b33d52]">
+                        {itemState.saveStatus.syncError}
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
             </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    aria-live="polite"
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold tabular-nums',
+                      isOverMax
+                        ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
+                        : isUnderMin
+                          ? 'border-[#efd092] bg-[#fff8eb] text-[#855209]'
+                          : isWithinBounds
+                            ? 'border-[#b7e4cf] bg-[#eaf8f1] text-[#14765e]'
+                            : 'border-[#CBD8E6] bg-white text-[#1E3A5F]',
+                    )}
+                  >
+                    {wordCount} từ
+                  </span>
+                  {wordRangeLabel && (
+                    <span className="font-semibold text-[#1E3A5F]">{wordRangeLabel}</span>
+                  )}
+                </div>
 
-            <textarea
-              aria-label={`Bài viết luận câu ${displayNumber}`}
-              value={value}
-              readOnly={isEditorDisabled}
-              disabled={isEditorDisabled}
-              spellCheck={false}
-              onChange={(event) => {
-                if (isEditorDisabled) return
-                onChangeText(event.target.value)
-              }}
-              placeholder="Nhập bài viết của bạn tại đây. Hệ thống tự động lưu cục bộ mỗi 3 giây và đồng bộ lên máy chủ mỗi 45 giây khi nội dung thay đổi..."
-              className="min-h-56 w-full resize-y rounded-xl border border-[#4988C4] bg-white p-3.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D] disabled:bg-[#f0f3f7]"
-            />
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                  {saveStatus.localSavedAt && (
+                    <span className="text-[#1E3A5F]">
+                      Lưu cục bộ: {formatShortTime(saveStatus.localSavedAt)}
+                    </span>
+                  )}
+                  {saveStatus.isSyncing ? (
+                    <span className="inline-flex items-center gap-1 text-[#1C4D8D]">
+                      <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" />
+                      Đang đồng bộ máy chủ...
+                    </span>
+                  ) : saveStatus.syncError ? (
+                    <span className="inline-flex items-center gap-1 text-[#b33d52]">
+                      <CloudOff className="size-3" aria-hidden="true" />
+                      Chưa đồng bộ máy chủ (đã giữ bản cục bộ)
+                    </span>
+                  ) : saveStatus.serverVersion > 0 && !saveStatus.isDirtyForServer ? (
+                    <span className="inline-flex items-center gap-1 text-[#14765e]">
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                      Đã đồng bộ máy chủ (v{saveStatus.serverVersion}
+                      {saveStatus.serverSavedAt ? ` · ${formatShortTime(saveStatus.serverSavedAt)}` : ''}
+                      )
+                    </span>
+                  ) : !isSavedFinal && saveStatus.isDirtyForServer && value.trim() ? (
+                    <span className="text-[#855209]">
+                      Tự động đồng bộ máy chủ sau mỗi 45 giây khi có thay đổi
+                    </span>
+                  ) : null}
+                </div>
+              </div>
 
-            {saveStatus.syncError && (
-              <p role="alert" className="text-xs font-semibold text-[#b33d52]">
-                {saveStatus.syncError}
-              </p>
-            )}
-          </div>
+              <textarea
+                aria-label={`Bài viết luận câu ${displayNumber}`}
+                value={value}
+                readOnly={isEditorDisabled}
+                disabled={isEditorDisabled}
+                spellCheck={false}
+                onChange={(event) => {
+                  if (isEditorDisabled) return
+                  onChangeText(event.target.value)
+                }}
+                placeholder="Nhập bài viết của bạn tại đây. Hệ thống tự động lưu cục bộ mỗi 3 giây và đồng bộ lên máy chủ mỗi 45 giây khi nội dung thay đổi..."
+                className="min-h-56 w-full resize-y rounded-xl border border-[#4988C4] bg-white p-3.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] outline-none focus:border-[#1C4D8D] disabled:bg-[#f0f3f7]"
+              />
+
+              {saveStatus.syncError && (
+                <p role="alert" className="text-xs font-semibold text-[#b33d52]">
+                  {saveStatus.syncError}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </article>

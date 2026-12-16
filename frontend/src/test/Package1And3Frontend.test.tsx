@@ -278,7 +278,7 @@ afterEach(() => {
 })
 
 describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
-  it('hides QuestionAudioStimulusField for SE (PRN231) STIMULUS_MULTI_ORAL and shows it for ENT303 (ORAL_STANDARD optional, STIMULUS_MULTI_ORAL, AUDIO_PROMPT_ORAL required), clearing audio when switching back to SE', async () => {
+  it('shows optional QuestionAudioStimulusField for STIMULUS_MULTI_ORAL/ORAL_STANDARD across SE & ENT, hides parent audio for AUDIO_PROMPT_ORAL, and resets uploaded audio when switching course', async () => {
     render(
       <MemoryRouter>
         <CreatePracticeQuestionForm initialUsageScope="exam" />
@@ -290,11 +290,12 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
       expect(screen.getByRole('option', { name: /CASE_MULTI_ORAL/i })).toBeInTheDocument(),
     )
 
-    // SE course (PRN231) with STIMULUS_MULTI_ORAL must hide audio upload completely
+    // SE course (PRN231) with STIMULUS_MULTI_ORAL now allows optional parent stimulus audio
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
       target: { value: QT_SE_CASE.id },
     })
-    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
+    expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
 
     // Switch to ENT303
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn môn học' }), {
@@ -311,14 +312,10 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
     expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
     expect(screen.getByText('Tùy chọn')).toBeInTheDocument()
 
-    // ENT AUDIO_PROMPT_ORAL -> shown & marked required (*)
+    // ENT STIMULUS_MULTI_ORAL -> shown & optional, supports uploading stimulus audio
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
-      target: { value: QT_ENT_AUDIO_QA.id },
+      target: { value: QT_ENT_STIMULUS.id },
     })
-    const audioLabel = screen.getByText(/^Tệp âm thanh/i)
-    expect(audioLabel.textContent).toContain('*')
-
-    // Upload audio on ENT, then switch back to SE -> audio field disappears and state cleared
     const audioFile = new File(['mp3'], 'listening.mp3', { type: 'audio/mpeg' })
     fireEvent.change(screen.getByLabelText('Chọn tệp âm thanh bài nghe'), {
       target: { files: [audioFile] },
@@ -326,13 +323,20 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
     await waitFor(() => expect(questionService.uploadQuestionAudio).toHaveBeenCalledTimes(1))
     expect(screen.getByText('ent-clip.mp3')).toBeInTheDocument()
 
+    // ENT AUDIO_PROMPT_ORAL uses per-item promptTtsAudioKey, so parent stimulus audio field is hidden
+    fireEvent.change(screen.getByRole('combobox', { name: 'Chọn Loại câu hỏi thi thật' }), {
+      target: { value: QT_ENT_AUDIO_QA.id },
+    })
+    expect(screen.queryByLabelText('Chọn tệp âm thanh bài nghe')).not.toBeInTheDocument()
+
+    // Switch back to SE -> optional STIMULUS_MULTI_ORAL field reappears cleanly without stale ENT clip
     fireEvent.change(screen.getByRole('combobox', { name: 'Chọn môn học' }), {
       target: { value: SE_COURSE_ID },
     })
     await waitFor(() =>
       expect(screen.getByRole('option', { name: /CASE_MULTI_ORAL/i })).toBeInTheDocument(),
     )
-    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
     expect(screen.queryByText('ent-clip.mp3')).not.toBeInTheDocument()
   })
 
@@ -385,7 +389,7 @@ describe('Package 1 + Package 3 — CreatePracticeQuestionForm', () => {
 })
 
 describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
-  it('hides audio field for SE STIMULUS_MULTI_ORAL without audio and omits audioObjectKey on save', async () => {
+  it('shows optional audio field for SE STIMULUS_MULTI_ORAL without audio and omits audioObjectKey on save when unchanged', async () => {
     render(
       <EditQuestionDraftDialog
         open
@@ -396,15 +400,16 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
     )
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Lưu bản nháp' })).toBeEnabled())
-    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Tùy chọn').length).toBeGreaterThanOrEqual(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
     await waitFor(() => expect(questionService.updateDraft).toHaveBeenCalledTimes(1))
     const payload = vi.mocked(questionService.updateDraft).mock.calls[0][1]
-    expect(payload).not.toHaveProperty('audioObjectKey')
+    expect(payload).toEqual(expect.objectContaining({ audioObjectKey: null, clearAudio: false }))
   })
 
-  it('shows legacy audio for SE when audioObjectKey exists and sends clearAudio=true after removal', async () => {
+  it('keeps optional audio upload field for SE after removing existing audio and sends clearAudio=true', async () => {
     render(
       <EditQuestionDraftDialog
         open
@@ -423,8 +428,9 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Xóa tệp âm thanh bài nghe' }))
 
-    // After removing legacy audio on SE, the audio field disappears completely
-    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
+    // Archetype STIMULUS_MULTI_ORAL keeps the optional audio field ready for replacement upload
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Chọn tệp âm thanh bài nghe')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
     await waitFor(() =>
@@ -462,7 +468,7 @@ describe('Package 1 — EditQuestionDraftDialog ENT vs SE Audio', () => {
 })
 
 describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDialog', () => {
-  it('hides audio field for SE STIMULUS_MULTI_ORAL without maxAudioPlays and shows it for ENT, plus triggers TTS preview', async () => {
+  it('shows optional audio field for STIMULUS_MULTI_ORAL across SE and ENT without maxAudioPlays, hides parent audio for AUDIO_PROMPT_ORAL, and triggers TTS preview', async () => {
     const speakSpy = vi.spyOn(speechService, 'speak').mockResolvedValue(undefined)
     const stimulusSlot: QuestionSlot = {
       difficulty: 'medium',
@@ -494,7 +500,7 @@ describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDial
       />,
     )
 
-    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
     expect(screen.getByText(/Mẹo đọc TTS:/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Nghe thử TTS' }))
@@ -532,9 +538,26 @@ describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDial
         },
       ),
     )
+
+    // AUDIO_PROMPT_ORAL uses per-item audio, so parent stimulus audio field is hidden
+    rerender(
+      <PaperQuestionFields
+        courseId={ENT_COURSE_ID}
+        courseCode="ENT503"
+        slot={{ ...stimulusSlot, archetypeCode: 'AUDIO_PROMPT_ORAL', questionTypeCode: 'AUDIO_QA' }}
+        index={0}
+        clos={ENT_CLOS}
+        errors={{}}
+        busy={false}
+        onChange={vi.fn()}
+        onStep={vi.fn()}
+        onUploading={vi.fn()}
+      />,
+    )
+    expect(screen.queryByLabelText('Chọn tệp âm thanh bài nghe')).not.toBeInTheDocument()
   })
 
-  it('ExamPaperAuthoringDialog passes courseCode to PaperQuestionFields and hides audio for SE STIMULUS_MULTI_ORAL without maxAudioPlays', () => {
+  it('ExamPaperAuthoringDialog passes courseCode to PaperQuestionFields and allows optional stimulus audio for STIMULUS_MULTI_ORAL without maxAudioPlays', () => {
     const bp: OfficialBlueprintDto = {
       id: 'bp-se-1',
       courseId: SE_COURSE_ID,
@@ -627,6 +650,7 @@ describe('Package 1 + Package 3 — PaperQuestionFields & ExamPaperAuthoringDial
       />,
     )
 
-    expect(screen.queryByText(/^Tệp âm thanh/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Tệp âm thanh/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Tùy chọn').length).toBeGreaterThanOrEqual(1)
   })
 })

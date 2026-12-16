@@ -102,6 +102,32 @@ public sealed class LockExamTicketCommandHandler
                             "Điểm bài thi đã được khóa một chiều trước đó."));
                 }
 
+                var shift = await _context.RealExamSessionShifts
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, ct);
+                if (shift is not null)
+                {
+                    if (string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Result<LockExamTicketResponseDto>.Failure(
+                            "CONFLICT: Ca thi đã bị hủy, không thể khóa điểm bài thi.");
+                    }
+
+                    if (string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Result<LockExamTicketResponseDto>.Failure(
+                            "CONFLICT: Ca thi chưa diễn ra, không thể khóa điểm bài thi.");
+                    }
+
+                    if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && shift.EndTime != default
+                        && now < NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod))
+                    {
+                        return Result<LockExamTicketResponseDto>.Failure(
+                            "CONFLICT: Ca thi chưa kết thúc (bao gồm thời gian ân hạn nộp bài), không thể khóa điểm bài thi.");
+                    }
+                }
+
                 // Chặn rửa vé vi phạm Kiosk (Status == LOCKED, IsLocked == false) sang khóa điểm tay (IsLocked == true),
                 // tránh vô hiệu hóa SuspendExamTicket của Khảo thí và lách chốt chặn UT-DEF-001 tại PublishGrades.
                 if (ticket.Status == ExamTicketStatus.Locked)
@@ -131,8 +157,12 @@ public sealed class LockExamTicketCommandHandler
                 }
 
                 var hasValidScore = ticket.LecturerAudit != null
-                    ? (ticket.LecturerAudit.AuditedScore is >= 0m and <= 10m
-                        && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason))
+                    ? (!OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket)
+                        && nonDraftSubmissions.Count > 0
+                        && OfficialExamTicketScoreHelper.HasUnresolvedFailedSubmission(nonDraftSubmissions)
+                        ? false
+                        : (ticket.LecturerAudit.AuditedScore is >= 0m and <= 10m
+                            && !string.IsNullOrWhiteSpace(ticket.LecturerAudit.OverrideReason)))
                     : (nonDraftSubmissions.Count > 0
                         && nonDraftSubmissions.All(s =>
                             s.GradingStatus is "ai_graded" or "audited"
@@ -194,4 +224,12 @@ public sealed class LockExamTicketCommandHandler
             },
             cancellationToken);
     }
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
 }

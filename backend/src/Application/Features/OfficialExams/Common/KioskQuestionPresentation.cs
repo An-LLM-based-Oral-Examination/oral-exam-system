@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OralExamination.Domain.Enums;
@@ -11,6 +12,8 @@ public static class KioskQuestionPresentation
     internal sealed record Presentation(
         int Version, Group[]? Groups, string? TextFormat, string? StudentRole, string? ExaminerRole, string[]? Cues);
     internal sealed record Config(Presentation? Presentation);
+    internal sealed record WritingConfig(int? MinWords, int? MaxWords);
+
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -19,12 +22,22 @@ public static class KioskQuestionPresentation
 
     public static string? ForTicket(string? json, string? typeCode, string? archetype, int itemCount)
     {
-        if (typeCode is "AUDIO_QA" or "READ_ALOUD_CLOZE" || archetype == QuestionArchetype.OralClozeReadAloud)
+        var normalizedType = typeCode?.Trim().ToUpperInvariant();
+        var normalizedArchetype = archetype?.Trim().ToUpperInvariant();
+
+        if (normalizedType is "AUDIO_QA" or "READ_ALOUD_CLOZE"
+            || normalizedArchetype is QuestionArchetype.AudioPromptOral or QuestionArchetype.OralClozeReadAloud)
             return null;
 
-        var roleplay = typeCode == "AI_ROLEPLAY" || archetype == QuestionArchetype.AiRoleplay;
-        if (!roleplay && typeCode is not ("READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI"))
-            return json; // Other types retain their existing contract, including Writing constraints.
+        var writing = normalizedType == "ENGLISH_WRITING" || normalizedArchetype == QuestionArchetype.TextWriting;
+        if (writing)
+            return SanitizeWritingConfig(json);
+
+        var roleplay = normalizedType == "AI_ROLEPLAY" || normalizedArchetype == QuestionArchetype.AiRoleplay;
+        var multiOral = normalizedType is "READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI"
+            || normalizedArchetype == QuestionArchetype.StimulusMultiOral;
+        if (!roleplay && !multiOral)
+            return null;
 
         var data = Read(json);
         if (data is null) return null;
@@ -38,9 +51,90 @@ public static class KioskQuestionPresentation
         if (groups is null || groups.Any(g => g is null || string.IsNullOrWhiteSpace(g.Label) || g.Count < 1)
             || groups.Sum(g => (long)g.Count) != itemCount)
             groups = null;
-        var format = typeCode == "READING_MULTI_ORAL" && data.TextFormat == "dialogue" ? "dialogue" : null;
+        var supportsDialogueFormat = normalizedType == "READING_MULTI_ORAL"
+            || (normalizedArchetype == QuestionArchetype.StimulusMultiOral
+                && normalizedType is not ("LISTENING_SPEAKING" or "CUE_CARD_MULTI"));
+        var format = supportsDialogueFormat && data.TextFormat == "dialogue" ? "dialogue" : null;
         if (groups is null && format is null) return null;
         return JsonSerializer.Serialize(new Config(new Presentation(1, groups, format, null, null, null)), Options);
+    }
+
+    private static string? SanitizeWritingConfig(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            int? minWords = TryReadWordLimit(doc.RootElement, "minWords", "min_words");
+            int? maxWords = TryReadWordLimit(doc.RootElement, "maxWords", "max_words");
+
+            if (TryGetPropertyIgnoreCase(doc.RootElement, "wordLimits", out var wordLimitsEl)
+                || TryGetPropertyIgnoreCase(doc.RootElement, "wordLimit", out wordLimitsEl))
+            {
+                if (wordLimitsEl.ValueKind == JsonValueKind.Object)
+                {
+                    minWords ??= TryReadWordLimit(wordLimitsEl, "minWords", "min_words", "min");
+                    maxWords ??= TryReadWordLimit(wordLimitsEl, "maxWords", "max_words", "max");
+                }
+                else
+                {
+                    maxWords ??= TryReadPositiveInt(wordLimitsEl);
+                }
+            }
+
+            if (minWords is null && maxWords is null) return null;
+            return JsonSerializer.Serialize(new WritingConfig(minWords, maxWords), Options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static int? TryReadWordLimit(JsonElement obj, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (TryGetPropertyIgnoreCase(obj, key, out var value))
+            {
+                var parsed = TryReadPositiveInt(value);
+                if (parsed.HasValue) return parsed;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string targetName, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, targetName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static int? TryReadPositiveInt(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var num) && num > 0)
+            return num;
+
+        if (element.ValueKind == JsonValueKind.String
+            && int.TryParse(element.GetString()?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            && parsed > 0)
+        {
+            return parsed;
+        }
+
+        return null;
     }
 
     public static string RoleplayContext(string? json)

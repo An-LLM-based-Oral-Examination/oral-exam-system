@@ -527,7 +527,7 @@ export function ExamAuthoringPage() {
     setProactivePage(1)
   }
   const isDraft = (item: ExamSetBankItemDto) =>
-    item.createdBy === user?.id && ['DRAFT', 'NEEDS_REVISION'].includes(item.status)
+    item.createdBy === user?.id && item.status === 'DRAFT'
   const expectedQuestions = (item: ExamSetBankItemDto) => {
     if (item.expectedQuestionCount !== undefined) return item.expectedQuestionCount
     const blueprint = courseBlueprints[item.courseId]
@@ -962,6 +962,11 @@ export function ExamAuthoringPage() {
                             <strong className="wrap-anywhere text-base leading-tight text-[#0F2854]">{item.setCode}</strong>
                             <ExamStatusBadge status={displayPaperStatus(item)} />
                           </div>
+                          {item.createdBy === user?.id && item.status === 'NEEDS_REVISION' && (
+                            <p className="text-xs font-medium text-amber-800">
+                              Bộ đề cần chỉnh sửa: hãy mở Chỉnh sửa và lưu nháp trước khi gửi duyệt lại.
+                            </p>
+                          )}
                           <ul className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
                             <li>
                               <span className={ds.infoChip}>{courses?.find((course) => course.id === item.courseId)?.code ?? 'Môn học'}</span>

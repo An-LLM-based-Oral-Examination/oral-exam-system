@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -32,19 +33,31 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             return Result.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
         }
 
-        var shiftId = await context.StudentExamTickets
+        var ticketMeta = await context.StudentExamTickets
             .AsNoTracking()
             .Where(t => t.Id == request.TicketId)
-            .Select(t => (Guid?)t.ShiftId)
+            .Select(t => new { t.ShiftId, SessionId = (Guid?)t.Shift.SessionId })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (!shiftId.HasValue)
+        if (ticketMeta is null)
         {
             return Result.Failure($"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
         }
 
+        if (ticketMeta.SessionId.HasValue && ticketMeta.SessionId.Value != Guid.Empty)
+        {
+            return await context.ExecuteOfficialSessionAllocationAsync(
+                ticketMeta.SessionId.Value,
+                sessionCt => context.ExecuteShiftMutationAsync(
+                    ticketMeta.ShiftId,
+                    isOfficial: true,
+                    ct => HandleLockedAsync(request, ct),
+                    sessionCt),
+                cancellationToken);
+        }
+
         return await context.ExecuteShiftMutationAsync(
-            shiftId.Value,
+            ticketMeta.ShiftId,
             isOfficial: true,
             ct => HandleLockedAsync(request, ct),
             cancellationToken);
@@ -56,6 +69,7 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
     {
         var ticket = await context.StudentExamTickets
             .Include(t => t.Shift)
+                .ThenInclude(s => s.Session)
             .Include(t => t.LecturerAudit)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
@@ -71,27 +85,19 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             return Result.Failure("LOCKED: Vé thi đã bị khóa hoặc đã công bố điểm, không thể xóa.");
         }
 
+        if (ticket.Shift.Session is not null
+            && (string.Equals(ticket.Shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ticket.Shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result.Failure("CONFLICT: Đợt thi đã kết thúc hoặc đã hủy, không thể gỡ thí sinh khỏi phòng.");
+        }
+
         if (ticket.Shift.IsExamPublished
             || ticket.Shift.PublishedAt.HasValue
             || !string.Equals(ticket.Shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
-            || ticket.Shift.StartTime <= DateTime.UtcNow)
+            || OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime) <= DateTime.UtcNow)
         {
-            return Result.Failure("CONFLICT: Ca thi đã công bố đề, đã bắt đầu hoặc không ở trạng thái scheduled, không thể xóa vé.");
-        }
-
-        if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
-            || !string.IsNullOrWhiteSpace(ticket.DeviceId)
-            || ticket.DeviceLockedAt.HasValue
-            || !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash)
-            || ticket.DeviceUnlockCount > 0
-            || ticket.SubmittedAt.HasValue
-            || ticket.AudioObjectKey != null
-            || ticket.AudioR2Url != null
-            || ticket.AudioHashSha256 != null
-            || ticket.AudioVerifiedAt.HasValue
-            || ticket.LecturerAudit != null)
-        {
-            return Result.Failure("CONFLICT: Vé thi đã được điểm danh, gắn thiết bị, nộp bài hoặc hậu kiểm, không thể xóa.");
+            return Result.Failure("CONFLICT: Ca thi đã mở đề, đã quá giờ kết thúc hoặc không còn ở trạng thái Đã lên lịch nên không thể gỡ thí sinh khỏi phòng.");
         }
 
         if (await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken))
@@ -104,14 +110,11 @@ public sealed class DeleteExamTicketCommandHandler(IApplicationDbContext context
             return Result.Failure("CONFLICT: Vé thi đã có nhật ký giám sát an ninh, không thể xóa.");
         }
 
-        if (await context.AppealRequests.AsNoTracking().AnyAsync(a => a.TicketId == ticket.Id, cancellationToken))
+        var singleTicketQuery = context.StudentExamTickets.Where(t => t.Id == ticket.Id);
+        if (await ShiftMutationGuard.HasProtectedTicketActivityAsync(context, singleTicketQuery, cancellationToken))
         {
-            return Result.Failure("CONFLICT: Vé thi đã có đơn phúc khảo liên quan, không thể xóa.");
-        }
-
-        if (await ShiftMutationGuard.HasInProgressAttendanceHistoryAsync(context, ticket.Id, cancellationToken))
-        {
-            return Result.Failure("CONFLICT: Vé thi đã từng được điểm danh vào thi, không thể xóa.");
+            return Result.Failure(
+                "CONFLICT: Vé thi đã được điểm danh, gắn thiết bị, có ảnh xác minh, yêu cầu thoát khẩn cấp, đơn phúc khảo, nộp bài hoặc hậu kiểm, không thể xóa.");
         }
 
         var oldValues = JsonSerializer.Serialize(new

@@ -1,4 +1,5 @@
 import apiClient from './api.client'
+import type { ExamQuestionItemDto } from '@/types/rubric.types'
 
 export type ReviewDecision = 'APPROVED' | 'NEEDS_REVISION' | 'REJECTED'
 export interface ReviewSnapshot {
@@ -14,6 +15,8 @@ export interface ReviewSnapshot {
   cloCode: string | null
   imageUrl: string | null
   imageDescription: string | null
+  audioObjectKey?: string | null
+  items?: ExamQuestionItemDto[] | null
   criteria: Array<{
     id?: string | null
     name: string

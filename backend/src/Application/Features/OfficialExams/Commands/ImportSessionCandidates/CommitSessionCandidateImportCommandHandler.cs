@@ -31,6 +31,17 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
             return Result<CandidateRosterImportCommitResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
+        var useAllocationLock = CandidateRosterImportMode.TryNormalize(request.Mode, out var requestedMode)
+            && requestedMode == CandidateRosterImportMode.Replace;
+
+        if (useAllocationLock)
+        {
+            return await context.ExecuteOfficialSessionAllocationAsync(
+                request.SessionId,
+                ct => CommitLockedAsync(request, ct),
+                cancellationToken);
+        }
+
         return await context.ExecuteOfficialSessionCandidatesAsync(
             request.SessionId,
             ct => CommitLockedAsync(request, ct),
@@ -57,15 +68,28 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
         if (!eval.Preview.CanCommit)
         {
             return Result<CandidateRosterImportCommitResponse>.Failure(
-                $"UNPROCESSABLE: Danh sách thí sinh có {eval.Preview.InvalidCount} dòng không hợp lệ. Vui lòng sửa toàn bộ lỗi trước khi xác nhận nhập.");
+                $"UNPROCESSABLE: Danh sách thí sinh có {eval.Preview.InvalidCount} dòng không hợp lệ. Vui lòng sửa toàn bộ lỗi trước khi xác nhận lưu.");
         }
 
         var nowUtc = DateTime.UtcNow;
         IReadOnlyList<Guid> toInsert;
         int importedCount;
+        var revokedTicketCount = 0;
 
         if (eval.Mode == CandidateRosterImportMode.Replace)
         {
+            if (eval.RevocableTicketIds.Count > 0)
+            {
+                var ticketsToRevoke = await context.StudentExamTickets
+                    .Where(t => eval.RevocableTicketIds.Contains(t.Id))
+                    .ToListAsync(cancellationToken);
+                if (ticketsToRevoke.Count > 0)
+                {
+                    context.StudentExamTickets.RemoveRange(ticketsToRevoke);
+                    revokedTicketCount = ticketsToRevoke.Count;
+                }
+            }
+
             var existingCandidates = await context.OfficialExamCandidates
                 .Where(c => c.SessionId == eval.SessionId)
                 .ToListAsync(cancellationToken);
@@ -130,7 +154,9 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
                 mode = eval.Mode,
                 importedCount,
                 totalCandidateCount,
-                duplicateCount = eval.Preview.DuplicateCount
+                duplicateCount = eval.Preview.DuplicateCount,
+                revokedTicketCount,
+                preservedTicketCount = eval.Preview.PreservedTicketCount
             }),
             CreatedAt = nowUtc
         });
@@ -144,6 +170,7 @@ public sealed class CommitSessionCandidateImportCommandHandler(IApplicationDbCon
             importedCount,
             totalCandidateCount,
             recommendedTotalRooms,
-            nowUtc));
+            nowUtc,
+            revokedTicketCount));
     }
 }

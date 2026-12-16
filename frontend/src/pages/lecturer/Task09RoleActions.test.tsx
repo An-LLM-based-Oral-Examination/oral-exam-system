@@ -306,6 +306,18 @@ describe('Task 09 DLQ flows', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Đánh dấu đã xử lý' })[0])
     const dialog = await screen.findByRole('dialog')
+    fireEvent.change(screen.getByLabelText(/Ghi chú xử lý sự cố/i), {
+      target: { value: 'abc' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đã xử lý' }))
+    expect(
+      await screen.findByText('Ghi chú xử lý sự cố là bắt buộc và phải có tối thiểu 5 ký tự.'),
+    ).toBeInTheDocument()
+    expect(mocks.resolve).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/Ghi chú xử lý sự cố/i), {
+      target: { value: 'Đã kiểm tra và chấm tay xong' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đã xử lý' }))
 
     await waitFor(() => {
@@ -362,9 +374,15 @@ describe('Task 09 DLQ flows', () => {
       await waitFor(() => expect(mocks.replay).toHaveBeenCalledWith(`abandoned-${flowType}`))
 
       fireEvent.click(resolveButtons[0])
+      fireEvent.change(screen.getByLabelText(/Ghi chú xử lý sự cố/i), {
+        target: { value: 'Đã xác minh và đóng tác vụ' },
+      })
       fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đã xử lý' }))
       await waitFor(() =>
-        expect(mocks.resolve).toHaveBeenCalledWith(`abandoned-${flowType}`, undefined),
+        expect(mocks.resolve).toHaveBeenCalledWith(
+          `abandoned-${flowType}`,
+          'Đã xác minh và đóng tác vụ',
+        ),
       )
     },
   )

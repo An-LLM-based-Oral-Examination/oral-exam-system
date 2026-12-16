@@ -20,9 +20,14 @@ public static class AppealWindowPolicy
         || (ticket.Status.Equals(ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase)
             && ticket.GradesPublishedAt.HasValue);
 
+    public static bool IsAbsentOrSuspended(StudentExamTicket ticket) =>
+        OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket);
+
     public static string? Restriction(StudentExamTicket ticket, DateTime nowUtc, int hours)
     {
         if (!IsPublished(ticket)) return "Chỉ được phúc khảo sau khi điểm thi được công bố.";
+        if (OfficialExamTicketScoreHelper.IsSuspended(ticket))
+            return "Bài thi đã bị đình chỉ do vi phạm quy chế nên không đủ điều kiện gửi đơn phúc khảo.";
         if (ticket.StudentAcknowledgementStatus.Equals("ACKNOWLEDGED", StringComparison.OrdinalIgnoreCase))
             return "Bạn đã xác nhận đồng ý điểm nên không thể gửi phúc khảo.";
         if (!ticket.GradesPublishedAt.HasValue) return "Chưa xác định thời điểm công bố điểm. Vui lòng liên hệ Khảo thí.";

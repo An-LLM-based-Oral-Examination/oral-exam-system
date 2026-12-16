@@ -20,7 +20,7 @@ public sealed class GetMyInClassShiftsQueryHandler(
         GetMyInClassShiftsQuery request,
         CancellationToken cancellationToken)
     {
-        var enrolledClasses = await context.ClassEnrollments
+        var enrolledClassIds = await context.ClassEnrollments
             .AsNoTracking()
             .Where(e =>
                 e.StudentId == request.StudentUserId &&
@@ -28,39 +28,48 @@ public sealed class GetMyInClassShiftsQueryHandler(
                 e.Class.IsActive &&
                 e.Class.Course.IsActive &&
                 (e.Class.CourseOffering == null || e.Class.CourseOffering.IsEnabled))
-            .Include(e => e.Class)
-                .ThenInclude(c => c.Course)
-            .Include(e => e.Class)
-                .ThenInclude(c => c.CourseOffering)
-            .Select(e => new
-            {
-                e.ClassId,
-                ClassCode = e.Class != null ? e.Class.Code : string.Empty,
-                ClassName = e.Class != null ? e.Class.Name : string.Empty,
-                CourseCode = e.Class != null && e.Class.Course != null ? e.Class.Course.Code : string.Empty,
-                CourseName = e.Class != null && e.Class.Course != null ? e.Class.Course.Name : string.Empty
-            })
+            .Select(e => e.ClassId)
+            .Distinct()
             .ToListAsync(cancellationToken);
 
-        if (enrolledClasses.Count == 0)
+        var droppedClassIds = await context.ClassEnrollments
+            .AsNoTracking()
+            .Where(e =>
+                e.StudentId == request.StudentUserId &&
+                e.Status == "dropped")
+            .Select(e => e.ClassId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var droppedFinalizedShiftIds = droppedClassIds.Count == 0
+            ? new List<Guid>()
+            : await context.InClassShiftParticipants
+                .AsNoTracking()
+                .Where(p =>
+                    p.StudentId == request.StudentUserId &&
+                    droppedClassIds.Contains(p.Shift.ClassId) &&
+                    (p.Shift.IsLocked || p.Shift.Status == "FINALIZED"))
+                .Select(p => p.ShiftId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+        if (enrolledClassIds.Count == 0 && droppedFinalizedShiftIds.Count == 0)
         {
             return Result<IReadOnlyList<InClassExamShiftResponse>>.Success(Array.Empty<InClassExamShiftResponse>());
         }
 
-        var classMap = enrolledClasses
-            .GroupBy(c => c.ClassId)
-            .ToDictionary(g => g.Key, g => g.First());
-
-        var classIds = classMap.Keys.ToList();
-
         var rawShifts = await context.InClassExamShifts
             .AsNoTracking()
-            .Where(s => classIds.Contains(s.ClassId))
+            .Where(s => enrolledClassIds.Contains(s.ClassId) || droppedFinalizedShiftIds.Contains(s.Id))
             .OrderByDescending(s => s.StartTime)
             .Select(s => new
             {
                 s.Id,
                 s.ClassId,
+                ClassCode = s.Class != null ? s.Class.Code : string.Empty,
+                ClassName = s.Class != null ? s.Class.Name : string.Empty,
+                CourseCode = s.Class != null && s.Class.Course != null ? s.Class.Course.Code : string.Empty,
+                CourseName = s.Class != null && s.Class.Course != null ? s.Class.Course.Name : string.Empty,
                 s.LecturerId,
                 LecturerFullName = s.Lecturer != null ? s.Lecturer.FullName : null,
                 s.ShiftName,
@@ -125,7 +134,6 @@ public sealed class GetMyInClassShiftsQueryHandler(
         var shifts = rawShifts
             .Select(s =>
             {
-                var classInfo = classMap.TryGetValue(s.ClassId, out var found) ? found : null;
                 var effectiveStatus = !s.IsLocked && InClassShiftLifecycle.IsClosable(s.Status) && s.EndTime <= utcNow
                     ? "CLOSED"
                     : s.Status;
@@ -184,8 +192,8 @@ public sealed class GetMyInClassShiftsQueryHandler(
                 return new InClassExamShiftResponse(
                     s.Id,
                     s.ClassId,
-                    classInfo?.ClassCode ?? string.Empty,
-                    classInfo?.ClassName ?? string.Empty,
+                    s.ClassCode,
+                    s.ClassName,
                     s.LecturerId,
                     s.LecturerFullName,
                     s.ShiftName,
@@ -212,8 +220,8 @@ public sealed class GetMyInClassShiftsQueryHandler(
                     InClassShiftPoolConfig.ParseStoredDifficulties(s.SelectedDifficultiesJson),
                     shiftCloIds,
                     shiftCloCodes,
-                    classInfo?.CourseCode,
-                    classInfo?.CourseName,
+                    s.CourseCode,
+                    s.CourseName,
                     myFinalScore
                 );
             })

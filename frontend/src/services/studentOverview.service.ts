@@ -45,6 +45,9 @@ export interface OfficialExamTicketOverview {
   shiftStatus?: string
   submittedAt?: string | null
   isGradesPublished?: boolean
+  isAbsent?: boolean
+  isSuspended?: boolean
+  suspensionReason?: string | null
   hasNoAnswers?: boolean
   status: string
 }
@@ -193,6 +196,15 @@ export const studentOverviewService = {
           typeof (item.isGradesPublished ?? item.IsGradesPublished) === 'boolean'
             ? Boolean(item.isGradesPublished ?? item.IsGradesPublished)
             : undefined,
+        isAbsent:
+          typeof (item.isAbsent ?? item.IsAbsent) === 'boolean'
+            ? Boolean(item.isAbsent ?? item.IsAbsent)
+            : undefined,
+        isSuspended:
+          typeof (item.isSuspended ?? item.IsSuspended) === 'boolean'
+            ? Boolean(item.isSuspended ?? item.IsSuspended)
+            : undefined,
+        suspensionReason: readString(item, 'suspensionReason', 'SuspensionReason') || null,
         hasNoAnswers:
           typeof (item.hasNoAnswers ?? item.HasNoAnswers) === 'boolean'
             ? Boolean(item.hasNoAnswers ?? item.HasNoAnswers)

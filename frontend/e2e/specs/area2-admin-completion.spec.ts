@@ -128,7 +128,7 @@ test.describe('Area 2 — Admin Portal Completion (R1–R5 & Academic Programs)'
     // 2. DLQ page shows PRACTICE + IN_CLASS_EXAM and filters out OFFICIAL_EXAM
     await page.goto('/admin/dlq', { waitUntil: 'domcontentloaded' })
     await expect(
-      page.getByText('Phạm vi quản lý: Luyện tập, Thi thử và Kiểm tra trên lớp'),
+      page.getByText('Chấm lại hoặc đóng các bài nộp lỗi ở Luyện tập, Thi thử và Kiểm tra trên lớp.'),
     ).toBeVisible()
 
     if (!isLiveApiMode()) {

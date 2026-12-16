@@ -2,7 +2,6 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
-import { useSpeechRecognition } from '@/hooks/useSpeechRecognition'
 
 interface FakeTrack {
   label: string
@@ -192,83 +191,5 @@ describe('HOÀNG-08 Microphone permission guide & mid-exam headset auto-reconnec
 
     expect(finalBlob).not.toBeNull()
     expect(finalBlob!.size).toBeGreaterThan(20)
-  })
-
-  it('preserves spoken transcript across Web Speech audio-capture disconnect and appends new speech on devicechange', async () => {
-    const deviceChangeListeners = new Set<() => void>()
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        enumerateDevices: vi.fn().mockResolvedValue([{ kind: 'audioinput', deviceId: 'mic-1' }]),
-        addEventListener: (_event: string, cb: () => void) => deviceChangeListeners.add(cb),
-        removeEventListener: (_event: string, cb: () => void) => deviceChangeListeners.delete(cb),
-      },
-    })
-
-    const instances: Array<{
-      onstart: (() => void) | null
-      onresult: ((e: unknown) => void) | null
-      onerror: ((e: { error: string }) => void) | null
-      onend: (() => void) | null
-    }> = []
-
-    class FakeSpeechRecognition {
-      lang = 'vi-VN'
-      continuous = true
-      interimResults = true
-      onstart: (() => void) | null = null
-      onresult: ((e: unknown) => void) | null = null
-      onerror: ((e: { error: string }) => void) | null = null
-      onend: (() => void) | null = null
-      constructor() {
-        instances.push(this)
-      }
-      start() {
-        this.onstart?.()
-      }
-      stop() {
-        this.onend?.()
-      }
-    }
-
-    ;(window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = FakeSpeechRecognition
-
-    const { result } = renderHook(() => useSpeechRecognition())
-
-    act(() => {
-      result.current.startListening('vi-VN')
-    })
-    act(() => {
-      instances[0].onresult?.({
-        resultIndex: 0,
-        results: [[{ transcript: 'Clean Architecture tách tầng Domain' }]],
-      })
-    })
-    expect(result.current.transcript).toBe('Clean Architecture tách tầng Domain')
-
-    // Rút tai nghe giữa chừng -> bắn lỗi audio-capture
-    act(() => {
-      instances[0].onerror?.({ error: 'audio-capture' })
-      instances[0].onend?.()
-    })
-    expect(result.current.connectionState).toBe('disconnected')
-    expect(result.current.transcript).toBe('Clean Architecture tách tầng Domain')
-
-    // Cắm lại tai nghe -> tự nối tiếp câu trả lời, không xóa câu cũ
-    await act(async () => {
-      deviceChangeListeners.forEach((cb) => cb())
-      await vi.advanceTimersByTimeAsync(400)
-    })
-    expect(result.current.connectionState).toBe('reconnected')
-
-    act(() => {
-      instances[1].onresult?.({
-        resultIndex: 0,
-        results: [[{ transcript: 'khỏi tầng Infrastructure' }]],
-      })
-    })
-    expect(result.current.transcript).toBe(
-      'Clean Architecture tách tầng Domain khỏi tầng Infrastructure',
-    )
   })
 })

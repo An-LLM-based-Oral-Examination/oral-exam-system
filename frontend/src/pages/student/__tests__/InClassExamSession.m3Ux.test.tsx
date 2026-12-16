@@ -19,17 +19,6 @@ import {
 } from '@/utils/inClassExamSessionStorage'
 import type { InClassShift, StudentExamQuestion } from '@/types/inClassShift.types'
 
-const mockSpeechState = vi.hoisted(() => ({
-  isSupported: false,
-  isListening: false,
-  transcript: '',
-  error: null as string | null,
-  startListening: vi.fn(),
-  stopListening: vi.fn(),
-  resetTranscript: vi.fn(),
-  listeners: new Set<() => void>(),
-}))
-
 const mockRecorderState = vi.hoisted(() => ({
   error: null as string | null,
   startRecording: vi.fn<() => Promise<void>>(),
@@ -49,31 +38,6 @@ vi.mock('@/services/inClassShift.service', () => ({
     finishStudentExam: vi.fn(),
   },
 }))
-
-vi.mock('@/hooks/useSpeechRecognition', async () => {
-  const React = await import('react')
-  return {
-    useSpeechRecognition: () => {
-      const [, setRevision] = React.useState(0)
-      React.useEffect(() => {
-        const notify = () => setRevision((v) => v + 1)
-        mockSpeechState.listeners.add(notify)
-        return () => {
-          mockSpeechState.listeners.delete(notify)
-        }
-      }, [])
-      return {
-        isSupported: mockSpeechState.isSupported,
-        isListening: mockSpeechState.isListening,
-        transcript: mockSpeechState.transcript,
-        error: mockSpeechState.error,
-        startListening: mockSpeechState.startListening,
-        stopListening: mockSpeechState.stopListening,
-        resetTranscript: mockSpeechState.resetTranscript,
-      }
-    },
-  }
-})
 
 vi.mock('@/hooks/useAudioRecorder', async () => {
   const React = await import('react')
@@ -221,10 +185,6 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
   beforeEach(() => {
     sessionStorage.clear()
     localStorage.clear()
-    mockSpeechState.isSupported = false
-    mockSpeechState.isListening = false
-    mockSpeechState.transcript = ''
-    mockSpeechState.error = null
     mockRecorderState.error = null
     mockRecorderState.startRecording.mockResolvedValue(undefined)
     mockRecorderState.stopRecording.mockResolvedValue(

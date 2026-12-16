@@ -564,9 +564,9 @@ export function ExamPreparationDetailPage() {
               </div>
 
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
+                <div className="rounded-xl border border-[#7FA7D1] bg-white px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.06)]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A5F]">
                       Tiến độ
                     </span>
                     <span className="text-xs font-bold text-[#1C4D8D] tabular-nums">
@@ -583,8 +583,8 @@ export function ExamPreparationDetailPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                <div className="rounded-xl border border-[#7FA7D1] bg-white px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.06)]">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A5F]">
                     Yêu cầu bộ đề
                   </span>
                   <p className="mt-1 text-sm font-bold text-[#0F2854]">
@@ -604,8 +604,8 @@ export function ExamPreparationDetailPage() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                <div className="rounded-xl border border-[#7FA7D1] bg-white px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.06)]">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A5F]">
                     Khung đề
                   </span>
                   {v3Blueprint ? (
@@ -636,8 +636,8 @@ export function ExamPreparationDetailPage() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-[#CBD8E6] bg-white/90 px-3.5 py-2.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#49698C]">
+                <div className="rounded-xl border border-[#7FA7D1] bg-white px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.06)]">
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#1E3A5F]">
                     Thời hạn
                   </span>
                   <p className="mt-1 flex items-center gap-1.5 text-xs font-bold text-[#0F2854]">

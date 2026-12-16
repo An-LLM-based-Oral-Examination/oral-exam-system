@@ -655,7 +655,7 @@ public class AcademicFoundationPostgreSqlIntegrationTests : IAsyncLifetime
         // Phải trả về lỗi CONFLICT (được controller map sang HTTP 409 Conflict)
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("CONFLICT:");
-        result.Error.Should().Contain("Không thể chuyển học kỳ của môn học vì đã có lớp học hoặc phân công giảng viên",
+        result.Error.Should().Contain("Không thể chuyển học kỳ của môn học vì đã có lớp học, phân công giảng viên hoặc kỳ thi thật trong học kỳ hiện tại.",
             "T4A-F002: Phải bảo vệ tính toàn vẹn và từ chối chuyển học kỳ khi có lớp phụ thuộc");
 
         // 5. Kiểm tra trong PostgreSQL: Dữ liệu không bị thay đổi (Rollback sạch)
@@ -767,7 +767,7 @@ public class AcademicFoundationPostgreSqlIntegrationTests : IAsyncLifetime
         // Phải trả về lỗi CONFLICT (HTTP 409 Conflict)
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().StartWith("CONFLICT:");
-        result.Error.Should().Contain("Không thể chuyển học kỳ của môn học vì đã có lớp học hoặc phân công giảng viên",
+        result.Error.Should().Contain("Không thể chuyển học kỳ của môn học vì đã có lớp học, phân công giảng viên hoặc kỳ thi thật trong học kỳ hiện tại.",
             "T4A-F002-R1.1: Phải phát hiện phân công giảng viên phụ thuộc qua offering cũ dù SemesterId NULL");
 
         // 6. Kiểm tra trong PostgreSQL: Rollback toàn vẹn

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   CheckCircle2,
   ClipboardCheck,
-  Download,
   FileSpreadsheet,
   FileUp,
   LoaderCircle,
@@ -24,7 +23,7 @@ import { SectionHeader } from '@/design/ui'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
-import { extractProblemErrorCode, userMessage } from '@/lib/userMessage'
+import { userMessage } from '@/lib/userMessage'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 import { toast } from '@/components/common/toastStore'
 import { getTicketStatusMeta } from '@/components/examination-officer/eoFormatters'
@@ -65,10 +64,6 @@ function conflictMessage(error: unknown) {
     error,
     'Dữ liệu ca thi đã thay đổi. Hãy kiểm tra lại tệp trước khi xác nhận phát vé.',
   )
-  const code = extractProblemErrorCode(error)
-  if (code) {
-    return `${message} (${code}) · Vui lòng kiểm tra lại tệp danh sách.`
-  }
   return `${message} · Vui lòng kiểm tra lại tệp danh sách.`
 }
 
@@ -386,19 +381,6 @@ export function BulkTicketImportPanel({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void downloadTemplate('csv')}
-                disabled={downloadingFormat !== null || isCommitting}
-                className={ds.outlineButton}
-              >
-                {downloadingFormat === 'csv' ? (
-                  <LoaderCircle className="size-4 animate-spin" />
-                ) : (
-                  <Download className="size-4" />
-                )}{' '}
-                Tải mẫu CSV
-              </button>
-              <button
-                type="button"
                 onClick={() => void downloadTemplate('xlsx')}
                 disabled={downloadingFormat !== null || isCommitting}
                 className={ds.outlineButton}
@@ -408,7 +390,7 @@ export function BulkTicketImportPanel({
                 ) : (
                   <FileSpreadsheet className="size-4" />
                 )}{' '}
-                Tải mẫu Excel
+                Tải mẫu Excel (.xlsx)
               </button>
             </div>
           }

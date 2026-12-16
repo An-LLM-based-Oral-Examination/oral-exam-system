@@ -65,9 +65,16 @@ function AudioStatusNotice({
         <VolumeX className="size-4" aria-hidden="true" /> {message}
       </span>
       {onRetry && (
-        <button type="button" disabled={busy} onClick={onRetry}
-          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:opacity-50">
-          <RefreshCw aria-hidden="true" className={cn('size-3.5', busy && 'animate-spin motion-reduce:animate-none')} />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onRetry}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
+        >
+          <RefreshCw
+            aria-hidden="true"
+            className={cn('size-3.5', busy && 'animate-spin motion-reduce:animate-none')}
+          />
           {busy ? 'Đang tải…' : 'Tải lại'}
         </button>
       )}
@@ -353,7 +360,16 @@ export function WaveformPlayer({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mountedRef = useRef(true)
   const autoRefreshAttemptedKeyRef = useRef<string | null>(null)
+  const streamFallbackAttemptedKeyRef = useRef<string | null>(null)
+  const streamDecodedKeyRef = useRef<string | null>(null)
+  const streamBytesRef = useRef<{ sourceKey: string; bytes: ArrayBuffer } | null>(null)
+  const sourceKeyRef = useRef<string>('')
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null)
+  const streamFallbackInFlightRef = useRef<{
+    runId: symbol
+    sourceKey: string
+    promise: Promise<ArrayBuffer | null>
+  } | null>(null)
   const pendingResumeTimeRef = useRef<number | null>(null)
   const lastHandledSeekNonceRef = useRef<number | null>(null)
   const anomalyCursorRef = useRef(-1)
@@ -374,19 +390,32 @@ export function WaveformPlayer({
     url: string
     hashSha256?: string | null
   } | null>(null)
+  const [streamBlob, setStreamBlob] = useState<{
+    sourceKey: string
+    url: string
+  } | null>(null)
   const [refreshingUrl, setRefreshingUrl] = useState(false)
   const [refreshError, setRefreshError] = useState('')
   const [playbackErrorKey, setPlaybackErrorKey] = useState<string | null>(null)
 
   const fileName = getAudioFileName(seatNumber, studentCode)
   const sourceKey = `${ticketId ?? ''}|${submissionId ?? ''}|${audioUrl ?? ''}`
+  useEffect(() => {
+    sourceKeyRef.current = sourceKey
+  }, [sourceKey])
   const [audioUnreachableKey, setAudioUnreachableKey] = useState<string | null>(() => {
     const safeInitial = resolveSafeAudioUrl(audioUrl)
     return safeInitial && isRecentlyFailedAudioUrl(safeInitial) ? sourceKey : null
   })
   const [retryNonce, setRetryNonce] = useState(0)
-  const rawActiveAudioUrl = refreshed?.sourceKey === sourceKey ? refreshed.url : (audioUrl ?? null)
+  const rawActiveAudioUrl =
+    streamBlob?.sourceKey === sourceKey
+      ? streamBlob.url
+      : refreshed?.sourceKey === sourceKey
+        ? refreshed.url
+        : (audioUrl ?? null)
   const activeAudioUrl = resolveSafeAudioUrl(rawActiveAudioUrl)
+  const isUsingStreamBlob = streamBlob?.sourceKey === sourceKey && Boolean(streamBlob.url)
   const effectiveHash =
     refreshed?.sourceKey === sourceKey && refreshed.hashSha256
       ? refreshed.hashSha256
@@ -447,6 +476,22 @@ export function WaveformPlayer({
     onRefreshAudioUrl ||
       (ticketId && typeof officialExamService.getAudioPlaybackUrl === 'function'),
   )
+  const canStreamFallback = Boolean(
+    ticketId &&
+      typeof officialExamService.getAudioStreamBlob === 'function' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function',
+  )
+
+  useEffect(() => {
+    const objectUrl = streamBlob?.url
+    if (!objectUrl || !objectUrl.startsWith('blob:')) return
+    return () => {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [streamBlob?.url])
 
   const seekTo = useCallback(
     (rawTargetSec: number, autoPlay = false) => {
@@ -636,6 +681,11 @@ export function WaveformPlayer({
             return null
           }
 
+          if (options?.manual) {
+            streamFallbackAttemptedKeyRef.current = null
+            streamDecodedKeyRef.current = null
+            setStreamBlob(null)
+          }
           clearFailedAudioUrl(safeNextUrl)
           pendingResumeTimeRef.current =
             savedTime > 0 ? savedTime : pendingResumeTimeRef.current
@@ -665,15 +715,110 @@ export function WaveformPlayer({
     [activeAudioUrl, canRefresh, onRefreshAudioUrl, sourceKey, submissionId, ticketId],
   )
 
+  const loadViaAuthenticatedStream = useCallback(
+    async (signal?: AbortSignal): Promise<ArrayBuffer | null> => {
+      if (!canStreamFallback || !ticketId) return null
+      const capturedSourceKey = sourceKey
+      if (
+        streamFallbackInFlightRef.current &&
+        streamFallbackInFlightRef.current.sourceKey === capturedSourceKey
+      ) {
+        return streamFallbackInFlightRef.current.promise
+      }
+
+      const runId = Symbol('stream-fallback')
+      const task = (async (): Promise<ArrayBuffer | null> => {
+        try {
+          const blob = await officialExamService.getAudioStreamBlob(ticketId, submissionId, signal)
+          if (!mountedRef.current || signal?.aborted || sourceKeyRef.current !== capturedSourceKey) {
+            return null
+          }
+          const bytes = typeof blob.arrayBuffer === 'function' ? await blob.arrayBuffer() : null
+          if (!mountedRef.current || signal?.aborted || sourceKeyRef.current !== capturedSourceKey) {
+            return null
+          }
+          const blobUrl = URL.createObjectURL(blob)
+          streamBytesRef.current = bytes ? { sourceKey: capturedSourceKey, bytes } : null
+          setStreamBlob({ sourceKey: capturedSourceKey, url: blobUrl })
+          setPlaybackErrorKey(null)
+          setAudioUnreachableKey(null)
+          setRefreshError('')
+          return bytes
+        } catch {
+          return null
+        } finally {
+          if (streamFallbackInFlightRef.current?.runId === runId) {
+            streamFallbackInFlightRef.current = null
+          }
+        }
+      })()
+
+      streamFallbackInFlightRef.current = { runId, sourceKey: capturedSourceKey, promise: task }
+      return task
+    },
+    [canStreamFallback, sourceKey, submissionId, ticketId],
+  )
+
   useEffect(() => {
     if (!activeAudioUrl) return
+    if (isUsingStreamBlob && streamDecodedKeyRef.current === sourceKey) return
 
     let cancelled = false
     const controller = new AbortController()
     let audioContext: AudioContext | null = null
 
+    const decodeBytesToWaveform = async (bytes: ArrayBuffer) => {
+      if (cancelled || controller.signal.aborted) return
+      const AudioContextConstructor =
+        window.AudioContext ??
+        (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!AudioContextConstructor) throw new Error('AudioContext is unavailable')
+
+      audioContext = new AudioContextConstructor()
+      const decoded = await audioContext.decodeAudioData(bytes)
+      if (cancelled || controller.signal.aborted) return
+
+      const finiteDecodedDuration =
+        Number.isFinite(decoded.duration) && decoded.duration > 0 ? decoded.duration : 0
+      setDecodedDuration(finiteDecodedDuration)
+      setWaveform(extractAmplitudes(decoded, compact))
+      setWaveformState('ready')
+    }
+
+    const tryAuthenticatedStreamFallback = async (): Promise<boolean> => {
+      if (!canStreamFallback || isUsingStreamBlob || streamFallbackAttemptedKeyRef.current === sourceKey) {
+        return false
+      }
+      streamFallbackAttemptedKeyRef.current = sourceKey
+      const streamBytes = await loadViaAuthenticatedStream(controller.signal)
+      return Boolean(streamBytes)
+    }
+
     const loadWaveform = async () => {
+      if (isUsingStreamBlob) {
+        const cachedBytes =
+          streamBytesRef.current?.sourceKey === sourceKey ? streamBytesRef.current.bytes : null
+        streamBytesRef.current = null
+        streamDecodedKeyRef.current = sourceKey
+        if (cachedBytes) {
+          setWaveformState('loading')
+          try {
+            await decodeBytesToWaveform(cachedBytes)
+          } catch {
+            if (!cancelled && mountedRef.current) {
+              setWaveform(null)
+              setWaveformState('unavailable')
+            }
+          }
+        } else if (!cancelled && mountedRef.current) {
+          setWaveform(null)
+          setWaveformState('unavailable')
+        }
+        return
+      }
+
       if (isRecentlyFailedAudioUrl(activeAudioUrl)) {
+        if (await tryAuthenticatedStreamFallback()) return
         if (!cancelled && mountedRef.current) {
           setWaveform(null)
           setDecodedDuration(0)
@@ -689,12 +834,19 @@ export function WaveformPlayer({
       let responseOk = false
       try {
         // Native playback can still work while CORS prevents Web Audio from reading the bytes.
-        // Retry only the failed download via the authenticated API, never a decode error.
+        // Retry only the failed R2 download via the authenticated API, never a decode error.
         const signal = controller.signal
-        const useProxy = ticketId && isR2Download(activeAudioUrl)
+        const useProxy = Boolean(
+          ticketId &&
+            isR2Download(activeAudioUrl) &&
+            typeof officialExamService.getAudioStream === 'function',
+        )
         let bytes: ArrayBuffer | undefined
         try {
-          const response = await fetch(activeAudioUrl, { credentials: 'omit', signal })
+          const response = await fetch(activeAudioUrl, {
+            credentials: 'omit',
+            signal,
+          })
           fetchCompleted = true
           if (response.ok) {
             responseOk = true
@@ -705,7 +857,7 @@ export function WaveformPlayer({
           if (!useProxy) throw error
         }
         if (cancelled || signal.aborted) return
-        if (!bytes && useProxy) {
+        if (!bytes && useProxy && ticketId) {
           bytes = await officialExamService.getAudioStream(ticketId, submissionId, signal)
           if (cancelled || signal.aborted) return
           responseOk = true
@@ -720,44 +872,29 @@ export function WaveformPlayer({
               return
             }
           }
+          if (await tryAuthenticatedStreamFallback()) {
+            markAudioUrlFailed(activeAudioUrl)
+            return
+          }
           markAudioUrlFailed(activeAudioUrl)
           if (!cancelled && mountedRef.current) {
             setAudioUnreachableKey(sourceKey)
           }
           throw new Error('Audio request failed')
         }
-        responseOk = true
         clearFailedAudioUrl(activeAudioUrl)
         if (!cancelled && mountedRef.current) {
           setAudioUnreachableKey(null)
         }
 
-        const AudioContextConstructor =
-          window.AudioContext ??
-          (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-        if (!AudioContextConstructor) throw new Error('AudioContext is unavailable')
-
-        audioContext = new AudioContextConstructor()
-        const decoded = await audioContext.decodeAudioData(bytes)
-        if (cancelled || controller.signal.aborted) return
-
-        const finiteDecodedDuration =
-          Number.isFinite(decoded.duration) && decoded.duration > 0 ? decoded.duration : 0
-        setDecodedDuration(finiteDecodedDuration)
-        setWaveform(extractAmplitudes(decoded, compact))
-        setWaveformState('ready')
+        await decodeBytesToWaveform(bytes)
       } catch (loadError) {
         if (cancelled || controller.signal.aborted) return
-        // Native playback may still work when the waveform fetch is blocked by CORS.
-        if (compact) {
-          setWaveform(null)
-          setWaveformState('unavailable')
-          return
-        }
-        // R2 presigned 403 without CORS headers surfaces as TypeError on fetch -> retry refresh once
+        // R2 presigned 403 without CORS headers surfaces as TypeError on fetch -> retry refresh once, then stream proxy
         if (
           !fetchCompleted &&
           loadError instanceof TypeError &&
+          !compact &&
           canRefresh &&
           autoRefreshAttemptedKeyRef.current !== sourceKey
         ) {
@@ -767,6 +904,16 @@ export function WaveformPlayer({
             markAudioUrlFailed(activeAudioUrl)
             return
           }
+        }
+        if (!compact && !responseOk && (await tryAuthenticatedStreamFallback())) {
+          markAudioUrlFailed(activeAudioUrl)
+          return
+        }
+        // Native playback may still work when the waveform fetch is blocked by CORS.
+        if (compact) {
+          setWaveform(null)
+          setWaveformState('unavailable')
+          return
         }
         if (!responseOk) {
           markAudioUrlFailed(activeAudioUrl)
@@ -789,7 +936,19 @@ export function WaveformPlayer({
       controller.abort()
       void audioContext?.close().catch(() => undefined)
     }
-  }, [activeAudioUrl, canRefresh, compact, refreshAudioUrl, retryNonce, sourceKey, submissionId, ticketId])
+  }, [
+    activeAudioUrl,
+    canRefresh,
+    canStreamFallback,
+    compact,
+    isUsingStreamBlob,
+    loadViaAuthenticatedStream,
+    refreshAudioUrl,
+    retryNonce,
+    sourceKey,
+    submissionId,
+    ticketId,
+  ])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -849,7 +1008,9 @@ export function WaveformPlayer({
     const finiteAudioDuration =
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
     if (finiteAudioDuration > 0) setDuration(finiteAudioDuration)
-    const denom = Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
+    const denom = compact
+      ? finiteAudioDuration || decodedDuration
+      : Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
     setCurrentTimeSec(audio.currentTime)
     setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
   }
@@ -863,9 +1024,22 @@ export function WaveformPlayer({
     if (canRefresh && autoRefreshAttemptedKeyRef.current !== sourceKey) {
       autoRefreshAttemptedKeyRef.current = sourceKey
       void refreshAudioUrl({ preservePlaybackTime: true }).then((renewedUrl) => {
-        if (mountedRef.current && (!renewedUrl || (compact && renewedUrl === activeAudioUrl))) {
-          setPlaybackErrorKey(sourceKey)
+        if (renewedUrl && !(compact && renewedUrl === activeAudioUrl)) return
+        if (canStreamFallback && !isUsingStreamBlob && streamFallbackAttemptedKeyRef.current !== sourceKey) {
+          streamFallbackAttemptedKeyRef.current = sourceKey
+          void loadViaAuthenticatedStream().then((streamBytes) => {
+            if (!streamBytes && mountedRef.current) setPlaybackErrorKey(sourceKey)
+          })
+          return
         }
+        if (mountedRef.current) setPlaybackErrorKey(sourceKey)
+      })
+      return
+    }
+    if (canStreamFallback && !isUsingStreamBlob && streamFallbackAttemptedKeyRef.current !== sourceKey) {
+      streamFallbackAttemptedKeyRef.current = sourceKey
+      void loadViaAuthenticatedStream().then((streamBytes) => {
+        if (!streamBytes && mountedRef.current) setPlaybackErrorKey(sourceKey)
       })
       return
     }
@@ -885,7 +1059,7 @@ export function WaveformPlayer({
     clearFailedAudioUrl(activeAudioUrl)
     setAudioUnreachableKey(null)
     setPlaybackErrorKey(null)
-    setRetryNonce(n => n + 1)
+    setRetryNonce((n) => n + 1)
   }
 
   const handleSelectMarker = (marker: EvidenceTimelineMarker, index: number, autoPlay = true) => {
@@ -1009,7 +1183,8 @@ export function WaveformPlayer({
                     Mốc bất thường tiếp theo ({anomalyIndices.length})
                   </button>
                 ) : null}
-                {!compact && canRefresh &&
+                {!compact &&
+                canRefresh &&
                 (waveformState === 'unavailable' ||
                   isAudioUnreachable ||
                   hasPlaybackError ||

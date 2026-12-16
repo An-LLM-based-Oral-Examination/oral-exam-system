@@ -34,6 +34,7 @@ using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShift
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftPoolStats;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftsByClass;
 using OralExamination.Application.Features.InClassShifts.Queries.GetMyInClassShifts;
+using OralExamination.Application.Features.InClassShifts.Queries.GetStudentInClassSubmission;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Authentication;
@@ -690,5 +691,108 @@ public sealed class InClassShiftRc3PoolAndHttpTests
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
         };
         return handler.WriteToken(handler.CreateToken(descriptor));
+    }
+
+    [Fact(DisplayName = "MF-05 PRIV-01: GetInClassShiftById & GetStudentInClassSubmission ẩn điểm trước FINALIZED và mở khi IsLocked hoặc FINALIZED")]
+    public async Task StudentScoreVisibility_EnforcesFinalizedOrLockedInvariant()
+    {
+        using var db = CreateInMemoryContext();
+        var lecturer = new User { Id = Guid.NewGuid(), Email = "gv-priv@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv-priv@fpt.edu.vn", FullName = "SV", StudentCode = "SE190101", Role = UserRole.Student, IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", IsActive = true };
+        var classEntity = new Class { Id = Guid.NewGuid(), Code = "SE1901", Name = "SWD392-SE1901", CourseId = course.Id, LecturerId = lecturer.Id, IsActive = true };
+        var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", OrderIndex = 1, IsActive = true };
+        var question = BuildApprovedQuestion(course.Id, clo.Id, "medium", "Clean Architecture");
+        var shift = new InClassExamShift
+        {
+            Id = Guid.NewGuid(),
+            ClassId = classEntity.Id,
+            LecturerId = lecturer.Id,
+            ShiftName = "Shift Closed",
+            StartTime = DateTime.UtcNow.AddMinutes(-30),
+            EndTime = DateTime.UtcNow.AddMinutes(-5),
+            Status = "CLOSED",
+            IsLocked = false,
+            TotpSecretKey = TotpPasswordHelper.GenerateSecretKey(),
+            QuestionPoolMode = "ALL_COURSE_BANK",
+            TotalQuestionsPerStudent = 1,
+            ExamDurationMinutes = 20
+        };
+        var participant = new InClassShiftParticipant
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            Status = "SUBMITTED",
+            JoinedAt = DateTime.UtcNow.AddMinutes(-25),
+            AssignedQuestionId = question.Id,
+            AssignedQuestionIdsJson = JsonSerializer.Serialize(new[] { question.Id }),
+            TotalAiScore = 8.5m,
+            TotalFinalScore = 9.0m
+        };
+        var submission = new InClassExamSubmission
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            QuestionId = question.Id,
+            Transcript = "Clean Architecture tách biệt tầng nghiệp vụ.",
+            AiScore = 8.5m,
+            AiFeedback = "Tốt",
+            FinalScore = 9.0m,
+            LecturerNotes = "Nhận xét nội bộ",
+            Status = "AUDITED",
+            SubmittedAt = DateTime.UtcNow.AddMinutes(-10),
+            GradedAt = DateTime.UtcNow.AddMinutes(-8),
+            AiConfidenceScore = 0.92m
+        };
+
+        db.Users.AddRange(lecturer, student);
+        db.Courses.Add(course);
+        db.Classes.Add(classEntity);
+        db.ClassEnrollments.Add(new ClassEnrollment { Id = Guid.NewGuid(), ClassId = classEntity.Id, StudentId = student.Id, Status = "enrolled" });
+        db.CourseClos.Add(clo);
+        db.PracticeQuestions.Add(question);
+        db.InClassExamShifts.Add(shift);
+        db.InClassShiftParticipants.Add(participant);
+        db.InClassExamSubmissions.Add(submission);
+        await db.SaveChangesAsync();
+
+        var detailHandler = new GetInClassShiftByIdQueryHandler(db);
+        var submissionHandler = new GetStudentInClassSubmissionQueryHandler(db);
+
+        var closedDetail = await detailHandler.Handle(new GetInClassShiftByIdQuery(student.Id, shift.Id), CancellationToken.None);
+        closedDetail.IsSuccess.Should().BeTrue();
+        closedDetail.Value.Participants.Should().ContainSingle();
+        closedDetail.Value.Participants[0].TotalAiScore.Should().BeNull();
+        closedDetail.Value.Participants[0].TotalFinalScore.Should().BeNull();
+        closedDetail.Value.Submissions.Should().ContainSingle();
+        closedDetail.Value.Submissions[0].AiScore.Should().BeNull();
+        closedDetail.Value.Submissions[0].FinalScore.Should().BeNull();
+        closedDetail.Value.Submissions[0].AiFeedback.Should().BeNull();
+        closedDetail.Value.Submissions[0].LecturerNotes.Should().BeNull();
+
+        var closedSub = await submissionHandler.Handle(new GetStudentInClassSubmissionQuery(student.Id, shift.Id, question.Id), CancellationToken.None);
+        closedSub.IsSuccess.Should().BeTrue();
+        closedSub.Value.AiScore.Should().BeNull();
+        closedSub.Value.FinalScore.Should().BeNull();
+        closedSub.Value.LecturerNotes.Should().BeNull();
+
+        shift.IsLocked = true;
+        shift.Status = "finalized";
+        await db.SaveChangesAsync();
+
+        var finalizedDetail = await detailHandler.Handle(new GetInClassShiftByIdQuery(student.Id, shift.Id), CancellationToken.None);
+        finalizedDetail.IsSuccess.Should().BeTrue();
+        finalizedDetail.Value.Participants[0].TotalAiScore.Should().Be(8.5m);
+        finalizedDetail.Value.Participants[0].TotalFinalScore.Should().Be(9.0m);
+        finalizedDetail.Value.Submissions[0].FinalScore.Should().Be(9.0m);
+        finalizedDetail.Value.Submissions[0].LecturerNotes.Should().Be("Nhận xét nội bộ");
+
+        var finalizedSub = await submissionHandler.Handle(new GetStudentInClassSubmissionQuery(student.Id, shift.Id, question.Id), CancellationToken.None);
+        finalizedSub.IsSuccess.Should().BeTrue();
+        finalizedSub.Value.AiScore.Should().Be(8.5m);
+        finalizedSub.Value.FinalScore.Should().Be(9.0m);
+        finalizedSub.Value.LecturerNotes.Should().Be("Nhận xét nội bộ");
     }
 }

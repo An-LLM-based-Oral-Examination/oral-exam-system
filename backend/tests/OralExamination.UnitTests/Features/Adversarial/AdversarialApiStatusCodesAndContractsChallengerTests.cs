@@ -87,7 +87,8 @@ public sealed class AdversarialApiStatusCodesAndContractsChallengerTests
         var problemDetails = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
         problemDetails.Status.Should().Be(StatusCodes.Status410Gone);
         problemDetails.Title.Should().Be("Session Timed Out");
-        problemDetails.Detail.Should().Be(timeoutError);
+        problemDetails.Detail.Should().Be("Phiên luyện tập đã kết thúc tự động do không có tương tác trong hơn 5 phút.");
+        problemDetails.Detail.Should().NotContain("SESSION_TIMEOUT_410:");
     }
 
     [Fact(DisplayName = "1.2. PracticeController.SubmitAnswer trả về HTTP 410 Gone khi phiên quá 5 phút không tương tác")]
@@ -119,7 +120,8 @@ public sealed class AdversarialApiStatusCodesAndContractsChallengerTests
         var problemDetails = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
         problemDetails.Status.Should().Be(StatusCodes.Status410Gone);
         problemDetails.Title.Should().Be("Session Timed Out");
-        problemDetails.Detail.Should().Be(timeoutError);
+        problemDetails.Detail.Should().Be("Phiên luyện tập đã kết thúc tự động do không có tương tác trong hơn 5 phút.");
+        problemDetails.Detail.Should().NotContain("SESSION_TIMEOUT_410:");
     }
 
     [Fact(DisplayName = "1.3. PracticeController.SubmitBatch trả về HTTP 410 Gone khi phiên quá 5 phút không tương tác")]
@@ -152,7 +154,8 @@ public sealed class AdversarialApiStatusCodesAndContractsChallengerTests
         var problemDetails = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
         problemDetails.Status.Should().Be(StatusCodes.Status410Gone);
         problemDetails.Title.Should().Be("Session Timed Out");
-        problemDetails.Detail.Should().Be(timeoutError);
+        problemDetails.Detail.Should().Be("Phiên luyện tập đã kết thúc tự động do không có tương tác trong hơn 5 phút. Điểm các câu đã nộp trước đó được bảo toàn.");
+        problemDetails.Detail.Should().NotContain("SESSION_TIMEOUT_410:");
     }
 
     #endregion
@@ -458,7 +461,7 @@ public sealed class AdversarialApiStatusCodesAndContractsChallengerTests
         var problemDetails = objectResult.Value.Should().BeOfType<ProblemDetails>().Subject;
         problemDetails.Status.Should().Be(StatusCodes.Status403Forbidden);
         problemDetails.Title.Should().Be("Forbidden");
-        problemDetails.Detail.Should().Contain(forbiddenError);
+        problemDetails.Detail.Should().Be("Chỉ có Quản trị viên (Admin) mới có quyền replay tác vụ Luyện tập hoặc Thi thử.");
     }
 
     #endregion

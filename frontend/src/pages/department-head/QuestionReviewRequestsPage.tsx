@@ -78,14 +78,14 @@ function DecisionChip({ value }: { value: keyof typeof decisionLabels }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-full border border-transparent px-2.5 py-1 text-xs font-bold whitespace-nowrap normal-case',
+        'inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-bold whitespace-nowrap normal-case',
         value === 'APPROVED'
-          ? 'bg-[#eaf9f4] text-[#17745b]'
+          ? 'border-[#52BD95] bg-[#eaf9f4] text-[#0E5E46]'
           : value === 'REJECTED'
-            ? 'bg-[#fff0f1] text-[#b8344b]'
+            ? 'border-[#E68A9C] bg-[#fff0f1] text-[#A61C34]'
             : value === 'NEEDS_REVISION'
-              ? 'bg-[#fff4e8] text-[#9a530d]'
-              : 'border-[#ead5a7] bg-[#fff8e9] text-[#8d6118]',
+              ? 'border-[#E3A93E] bg-[#fff4e8] text-[#8B4B03]'
+              : 'border-[#E3A93E] bg-[#fff8e9] text-[#8B4B03]',
       )}
     >
       {decisionLabels[value]}
@@ -340,11 +340,11 @@ export default function QuestionReviewRequestsPage() {
                   <span className={ds.sectionBadge}>{data.totalCount} yêu cầu</span>
                 )}
               </div>
-              <p className={ds.sectionHint}>
-                {requestId && summary
-                  ? 'Các câu hỏi trong yêu cầu duyệt'
-                  : 'Thẩm định câu hỏi do giảng viên gửi theo từng yêu cầu'}
-              </p>
+              {!requestId && (
+                <p className={ds.sectionHint}>
+                  Thẩm định câu hỏi do giảng viên gửi theo từng yêu cầu
+                </p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {!requestId && (
@@ -815,8 +815,13 @@ export default function QuestionReviewRequestsPage() {
         >
           <div className="space-y-4 px-4 pt-4 pb-6 sm:px-5 sm:pt-5">
             <QuestionDetailContent
+              questionId={viewing.questionId}
+              audioObjectKey={viewing.question.audioObjectKey}
               question={{
                 ...viewing.question,
+                id: viewing.questionId,
+                audioObjectKey: viewing.question.audioObjectKey,
+                items: viewing.question.items,
                 imageAlt: viewing.question.imageDescription,
                 rubric: {
                   name: viewing.question.rubricName?.trim() || 'Tiêu chí chấm điểm',

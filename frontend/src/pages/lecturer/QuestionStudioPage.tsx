@@ -1829,7 +1829,13 @@ export function QuestionStudioPage() {
                 </section>
               )}
 
-              <QuestionDetailContent question={selectedQuestion} imageInPopup sampleAnswerBeforeRubric />
+              <QuestionDetailContent
+                questionId={selectedQuestion.id}
+                audioObjectKey={selectedQuestion.audioObjectKey}
+                question={selectedQuestion}
+                imageInPopup
+                sampleAnswerBeforeRubric
+              />
 
               {canReviewQuestions &&
                 selectedQuestion.approvalStatus === 'SUBMITTED_FOR_REVIEW' && (

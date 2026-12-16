@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.Admin.Commands.CreateAdminNotification;
 using OralExamination.Application.Features.Admin.Commands.CreateUser;
 using OralExamination.Application.Features.Admin.Commands.DeleteAdminNotification;
@@ -401,7 +403,8 @@ public class AdminController(ISender sender) : ControllerBase
             _ => StatusCodes.Status400BadRequest
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
@@ -414,9 +417,11 @@ public class AdminController(ISender sender) : ControllerBase
                 StatusCodes.Status422UnprocessableEntity => "Dữ liệu không thể xử lý.",
                 _ => "Dữ liệu cấu hình không hợp lệ."
             },
-            Detail = error,
+            Detail = cleanDetail,
             Type = $"https://oralexam.fpt.edu.vn/errors/admin-{statusCode}"
-        });
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(statusCode);
+        return StatusCode(statusCode, problem);
     }
 }
 

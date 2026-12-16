@@ -490,7 +490,10 @@ export function ExaminationOfficerCourseAppealsPage() {
       <div className={eoUi.page}>
       <header className={eoUi.pageHeader}>
         <div className="min-w-0">
-          <Link to="/examination-officer/appeals" className="mb-1 inline-flex items-center gap-1 text-xs font-semibold text-[#315E8D] hover:underline">
+          <Link
+            to="/examination-officer/appeals"
+            className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-white/30 bg-white/12 px-2.5 py-0.5 text-xs font-semibold text-[#EAF4FF] transition-colors hover:bg-white/22 hover:text-white"
+          >
             <ArrowLeft className="size-3.5" aria-hidden="true" /> Danh sách môn
           </Link>
           <h2 className={eoUi.pageTitle}>{pageTitle}</h2>
@@ -549,7 +552,7 @@ export function ExaminationOfficerCourseAppealsPage() {
             </div>
           ) : null}
 
-          <section aria-label="Tải giảng viên trong môn" className="rounded-xl border border-[#A9C4E0] bg-white p-4">
+          <section aria-label="Tải giảng viên trong môn" className={cn(eoUi.card, 'p-4')}>
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#0F2854]">
               <Users className="size-4 text-[#1C4D8D]" aria-hidden="true" />
               Tải giảng viên · {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)} · tối đa 12 SV/GV
@@ -557,26 +560,26 @@ export function ExaminationOfficerCourseAppealsPage() {
             {lecturerChips.length > 0 ? (
               <div className="flex flex-wrap gap-2">
               {lecturerChips.map((lecturer) => {
-                  const tone = lecturer.courseStudentCount >= 12 ? 'border-rose-300 bg-rose-50 text-rose-800' : lecturer.courseStudentCount >= 10 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-[#91B5D8] bg-[#EEF6FD] text-[#244B76]'
+                  const tone = lecturer.courseStudentCount >= 12 ? 'border-rose-300 bg-rose-50 text-rose-800' : lecturer.courseStudentCount >= 10 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-[#7EAAD6] bg-[#EEF6FD] text-[#153A6B]'
                   const globalActiveCount = (lecturer.existingActiveCount
                     ?? MAX_ACTIVE_APPEALS_PER_LECTURER - remainingGlobalQuota(lecturer)) + lecturer.globalDraftCount
                   return (
                     <span key={lecturer.lecturerId} className={cn('inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums', tone)}>
                       <UserRound className="size-3.5" aria-hidden="true" />
                       {lecturer.lecturerName} · {lecturer.courseStudentCount}/12 SV
-                      {globalActiveCount >= 18 ? <span className="font-normal text-current/75">· toàn hệ thống {globalActiveCount}/24</span> : null}
+                      {globalActiveCount >= 18 ? <span className="font-normal">· toàn hệ thống {globalActiveCount}/24</span> : null}
                     </span>
                   )
                 })}
               </div>
             ) : (
-              <p className="text-sm text-[#526D8F]">Chưa có giảng viên trong danh sách môn học.</p>
+              <p className="text-sm text-[#314D70]">Chưa có giảng viên trong danh sách môn học.</p>
             )}
           </section>
 
-          <section aria-label="Tìm và lọc đơn phúc khảo" className="flex flex-col gap-3 rounded-xl border border-[#A9C4E0] bg-white p-3.5 lg:flex-row lg:items-center lg:justify-between sm:p-4">
+          <section aria-label="Tìm và lọc đơn phúc khảo" className={cn(eoUi.card, 'flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between sm:p-4')}>
             <label className="relative min-w-0 flex-1 lg:max-w-sm">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#526D8F]" aria-hidden="true" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
               <span className="sr-only">Tìm tên sinh viên hoặc mã sinh viên</span>
               <input className={cn(eoUi.inputField, 'pl-9')} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm tên sinh viên..." />
             </label>
@@ -590,7 +593,7 @@ export function ExaminationOfficerCourseAppealsPage() {
                   : []),
                 ['DONE', 'Hoàn tất', data.appeals.filter((appeal) => ['APPROVED', 'REJECTED', 'CANCELLED'].includes(normalizeAppealStatus(appeal.status))).length],
               ] as const).map(([value, label, count]) => (
-                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]', filter === value ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]' : 'border-[#B8CCE1] bg-white text-[#48627F] hover:bg-[#F3F8FD]')}>
+                <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]', filter === value ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]' : 'border-[#7EAAD6] bg-white text-[#2B476B] hover:border-[#1C4D8D] hover:bg-[#F3F8FD]')}>
                   {label} <span className="ml-1 tabular-nums">{count}</span>
                 </button>
               ))}
@@ -601,10 +604,10 @@ export function ExaminationOfficerCourseAppealsPage() {
           {visibleAppeals.length === 0 && draftCount === 0 ? (
             <EmptyState icon={Users} title={data.appeals.length === 0 ? 'Chưa có đơn trong học kỳ này' : 'Không tìm thấy đơn phù hợp'} description={data.appeals.length === 0 ? 'Đơn của sinh viên sẽ xuất hiện tại đây khi được gửi.' : 'Thử đổi từ khóa hoặc bộ lọc trạng thái.'} compact />
           ) : (
-            <section aria-label="Danh sách sinh viên phúc khảo" className="overflow-hidden rounded-xl border border-[#A9C4E0] bg-white">
+            <section aria-label="Danh sách sinh viên phúc khảo" className={eoUi.card}>
               <div role="table" aria-label="Sinh viên và giảng viên chấm lại">
-                <div role="rowgroup" className="hidden bg-[#F2F7FC] sm:block">
-                  <div role="row" className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] border-b border-[#D6E4F2] px-5 py-3 text-xs font-bold uppercase tracking-wide text-[#526D8F]">
+                <div role="rowgroup" className="hidden bg-[#E3F0FC] sm:block">
+                  <div role="row" className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] border-b-[1.5px] border-[#78A5D4] px-5 py-3 text-xs font-semibold uppercase tracking-wide text-[#153661]">
                     <div role="columnheader">Sinh viên</div>
                     <div role="columnheader">Giảng viên chấm lại</div>
                   </div>
@@ -636,9 +639,9 @@ export function ExaminationOfficerCourseAppealsPage() {
                     <div role="cell" className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="truncate text-sm font-bold text-[#0F2854]">{appeal.studentName}</p>
-                        {appealNumber ? <span className="rounded-full bg-[#EAF2FA] px-2 py-0.5 text-[10px] font-semibold text-[#48627F]">Đơn #{appealNumber.number}</span> : null}
+                        {appealNumber ? <span className="rounded-full border border-[#9BBCE0] bg-[#E2EEF9] px-2 py-0.5 text-[11px] font-semibold text-[#153A6B]">Đơn #{appealNumber.number}</span> : null}
                       </div>
-                      <p className="mt-0.5 font-mono text-xs text-[#526D8F]">{appeal.studentCode || 'Chưa có MSSV'}</p>
+                      <p className="mt-0.5 font-mono text-xs font-medium text-[#314D70]">{appeal.studentCode || 'Chưa có MSSV'}</p>
                     </div>
                     <div role="cell" className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
                       {isPending ? (

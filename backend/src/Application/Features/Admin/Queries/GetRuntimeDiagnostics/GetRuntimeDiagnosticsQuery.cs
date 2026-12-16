@@ -59,22 +59,21 @@ public sealed class GetRuntimeDiagnosticsQueryHandler(
         var snapshot = metricsTracker.GetSnapshot();
         var abuse = abuseMetricsReader.Snapshot(loginGuard.Lockouts);
 
-        var pendingFlowCounts = await dbContext.DeadLetterQueues
+        var pendingTaskCounts = await dbContext.DeadLetterQueues
             .AsNoTracking()
-            .Where(d => d.Status == "pending")
-            .GroupBy(d =>
-                d.TaskType == "PracticeGrading" ? "PRACTICE" :
-                d.TaskType == "MockExamGrading" ? "MOCK_EXAM" :
-                d.TaskType == "OfficialExamGrading" ? "OFFICIAL_EXAM" :
-                d.TaskType == "InClassGrading" ? "IN_CLASS_EXAM" :
-                d.FlowType)
-            .Select(g => new { Flow = g.Key, Count = g.Count() })
+            .Where(d => d.Status == "pending" &&
+                (d.TaskType == "PracticeGrading" ||
+                 d.TaskType == "MockExamGrading" ||
+                 d.TaskType == "OfficialExamGrading" ||
+                 d.TaskType == "InClassGrading"))
+            .GroupBy(d => d.TaskType)
+            .Select(g => new { TaskType = g.Key, Count = g.Count() })
             .ToListAsync(cancellationToken);
 
-        var practice = pendingFlowCounts.Where(x => x.Flow == "PRACTICE").Sum(x => x.Count);
-        var mockExam = pendingFlowCounts.Where(x => x.Flow == "MOCK_EXAM").Sum(x => x.Count);
-        var inClassExam = pendingFlowCounts.Where(x => x.Flow == "IN_CLASS_EXAM").Sum(x => x.Count);
-        var officialExam = pendingFlowCounts.Where(x => x.Flow == "OFFICIAL_EXAM").Sum(x => x.Count);
+        var practice = pendingTaskCounts.Where(x => x.TaskType == "PracticeGrading").Sum(x => x.Count);
+        var mockExam = pendingTaskCounts.Where(x => x.TaskType == "MockExamGrading").Sum(x => x.Count);
+        var inClassExam = pendingTaskCounts.Where(x => x.TaskType == "InClassGrading").Sum(x => x.Count);
+        var officialExam = pendingTaskCounts.Where(x => x.TaskType == "OfficialExamGrading").Sum(x => x.Count);
         var totalPending = practice + mockExam + inClassExam + officialExam;
 
         var boundedChannels = new BoundedChannelsStats(

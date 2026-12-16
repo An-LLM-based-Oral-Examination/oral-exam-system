@@ -705,7 +705,8 @@ public class LecturerClassStudentEnrollmentTests
         problemDetails!.Status.Should().Be(StatusCodes.Status403Forbidden);
         problemDetails.Title.Should().Be("Forbidden");
         problemDetails.Type.Should().Be("https://tools.ietf.org/html/rfc7807");
-        problemDetails.Detail.Should().Contain("FORBIDDEN:");
+        problemDetails.Detail.Should().Be("Giảng viên chỉ được phép quản lý danh sách sinh viên của lớp học phần do chính mình phụ trách.");
+        problemDetails.Detail.Should().NotContain("FORBIDDEN:");
     }
 
     [Fact(DisplayName = "21. Controller RemoveStudent endpoints trả về HTTP 403 Forbidden RFC 7807 khi phát hiện BOLA attack")]

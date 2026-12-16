@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.AssignDepartmentHead;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.AssignLecturersToCourse;
 using OralExamination.Application.Features.AcademicHierarchy.DTOs;
@@ -49,13 +51,16 @@ public class CoursesController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            return BadRequest(new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var problem = new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            };
+            problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status400BadRequest);
+            return BadRequest(problem);
         }
 
         return Ok(result.Value);
@@ -75,13 +80,16 @@ public class CoursesController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            return BadRequest(new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var problem = new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            };
+            problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status400BadRequest);
+            return BadRequest(problem);
         }
 
         return Ok(result.Value);
@@ -218,37 +226,44 @@ public class CoursesController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error != null && result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                var forbiddenProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                };
+                forbiddenProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status403Forbidden);
+                return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
             }
 
             if (result.Error != null &&
                 (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
                  result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase)))
             {
-                return NotFound(new ProblemDetails
+                var notFoundProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Not Found",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                };
+                notFoundProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status404NotFound);
+                return NotFound(notFoundProblem);
             }
 
-            return UnprocessableEntity(new
+            var unprocessableProblem = new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/config-failed",
-                title = "Unprocessable Entity",
-                status = 422,
-                detail = result.Error
-            });
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Title = "Unprocessable Entity",
+                Detail = cleanDetail,
+                Type = "https://oralexam.fpt.edu.vn/errors/config-failed"
+            };
+            unprocessableProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status422UnprocessableEntity);
+            return UnprocessableEntity(unprocessableProblem);
         }
 
         return Ok(result.Value);
@@ -266,13 +281,16 @@ public class CoursesController : ControllerBase
 
         if (!result.IsSuccess)
         {
-            return NotFound(new
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var notFoundProblem = new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/course-not-found",
-                title = "Not Found",
-                status = 404,
-                detail = result.Error
-            });
+                Status = StatusCodes.Status404NotFound,
+                Title = "Not Found",
+                Detail = cleanDetail,
+                Type = "https://oralexam.fpt.edu.vn/errors/course-not-found"
+            };
+            notFoundProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status404NotFound);
+            return NotFound(notFoundProblem);
         }
 
         return Ok(result.Value);
@@ -333,11 +351,20 @@ public class CoursesController : ControllerBase
         var status = error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ? 403
             : error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ? 404
             : error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ? 409 : 422;
-        return StatusCode(status, new ProblemDetails
+        var (_, parsedCode) = OralExamination.API.Configuration.Mf03ProblemHelper.ParseError(error);
+        var problem = new ProblemDetails
         {
-            Status = status, Title = status switch { 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", _ => "Unprocessable Entity" },
-            Detail = error, Type = "https://tools.ietf.org/html/rfc7807",
-        });
+            Status = status,
+            Title = status switch { 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", _ => "Unprocessable Entity" },
+            Detail = ApiErrorMessageSanitizer.CleanDetail(error),
+            Type = "https://tools.ietf.org/html/rfc7807",
+        };
+        if (!string.IsNullOrWhiteSpace(parsedCode))
+        {
+            problem.Extensions["errorCode"] = parsedCode;
+        }
+
+        return StatusCode(status, problem);
     }
 
     /// <summary>
@@ -446,18 +473,29 @@ public class CoursesController : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                var forbiddenProblem = new ProblemDetails
                 {
-                    Status = StatusCodes.Status403Forbidden, Title = "Forbidden", Detail = result.Error
-                });
-            return NotFound(new ProblemDetails
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Forbidden",
+                    Detail = cleanDetail,
+                    Type = "https://tools.ietf.org/html/rfc7807"
+                };
+                forbiddenProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status403Forbidden);
+                return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
+            }
+
+            var notFoundProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Not Found",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            };
+            notFoundProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status404NotFound);
+            return NotFound(notFoundProblem);
         }
 
         return Ok(result.Value);
@@ -475,7 +513,8 @@ public class CoursesController : ControllerBase
             _ => StatusCodes.Status422UnprocessableEntity
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
@@ -485,9 +524,11 @@ public class CoursesController : ControllerBase
                 StatusCodes.Status409Conflict => "Conflict",
                 _ => "Unprocessable Entity"
             },
-            Detail = error,
+            Detail = cleanDetail,
             Type = "https://tools.ietf.org/html/rfc7807"
-        });
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(statusCode);
+        return StatusCode(statusCode, problem);
     }
 
     private Guid GetCurrentUserId()

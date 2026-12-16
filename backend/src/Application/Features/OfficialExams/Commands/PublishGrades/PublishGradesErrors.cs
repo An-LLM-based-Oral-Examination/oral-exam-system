@@ -2,7 +2,7 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.PublishGra
 
 public static class PublishGradesErrors
 {
-    public const string ActorNotFound = "Giảng viên không tồn tại trong hệ thống.";
+    public const string ActorNotFound = "Cán bộ Khảo thí không tồn tại trong hệ thống.";
     public const string Forbidden = "Người dùng không có quyền công bố điểm ca thi.";
     public const string ShiftNotFound = "Ca thi không tồn tại trong hệ thống.";
     public const string ShiftNotEnded = "Không thể công bố điểm khi ca thi chưa kết thúc.";

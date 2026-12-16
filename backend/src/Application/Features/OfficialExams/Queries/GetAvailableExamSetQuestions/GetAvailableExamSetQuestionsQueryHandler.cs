@@ -239,7 +239,8 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             var maxSubItems = targetSlot.MaxSubItems;
             questionQuery = questionQuery.Where(q => q.Items.Count() >= minSubItems && q.Items.Count() <= maxSubItems);
 
-            if (string.Equals(targetSlot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(targetSlot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(targetSlot.QuestionType?.ArchetypeCode, QuestionArchetype.AudioPromptOral, StringComparison.OrdinalIgnoreCase))
             {
                 questionQuery = questionQuery.Where(q => q.Items.Any()
                     && q.Items.All(i => i.PromptTtsAudioKey != null && i.PromptTtsAudioKey.Trim() != "")

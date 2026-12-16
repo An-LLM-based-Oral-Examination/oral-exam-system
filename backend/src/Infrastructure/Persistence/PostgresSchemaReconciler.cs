@@ -637,7 +637,8 @@ $reconcile_post$;
                 "ck_submissions_grading_status",
                 "ck_exam_question_submissions_draft_version",
                 "ck_exam_question_submissions_follow_up_consistency",
-                "ck_exam_sets_status"
+                "ck_exam_sets_status",
+                "ck_appeal_requests_scope"
             };
             var checkNamesSql = string.Join(", ", requiredChecks.Select(c => $"'{c}'"));
             cmd.CommandText = $"""
@@ -848,6 +849,89 @@ $reconcile_post$;
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'student_exam_tickets'!");
                 }
+            }
+
+            // 6. Kiểm tra 2 cột jsonb presentation rules (Migration #15) trên bảng exam_structure_slots
+            var requiredSlotPresentationColumns = new[]
+            {
+                "item_groups_json",
+                "roleplay_rules_json"
+            };
+            var slotPresentationColsSql = string.Join(", ", requiredSlotPresentationColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'exam_structure_slots'
+                  AND column_name IN ({slotPresentationColsSql});
+                """;
+            var foundSlotPresentationColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundSlotPresentationColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredSlotPresentationColumns)
+            {
+                if (!foundSlotPresentationColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'exam_structure_slots'!");
+                }
+            }
+
+            // 7. Kiểm tra cột 3NF của Migration #15 (appeal_requests) và Migration #17 (real_exam_session_shifts.grading_finalized_at)
+            var requiredAppealScopeColumns = new[]
+            {
+                "target_question_id",
+                "target_item_id"
+            };
+            var appealScopeColsSql = string.Join(", ", requiredAppealScopeColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'appeal_requests'
+                  AND column_name IN ({appealScopeColsSql});
+                """;
+            var foundAppealScopeColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundAppealScopeColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredAppealScopeColumns)
+            {
+                if (!foundAppealScopeColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'appeal_requests'!");
+                }
+            }
+
+            cmd.CommandText = """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'real_exam_session_shifts'
+                  AND column_name = 'grading_finalized_at';
+                """;
+            var hasShiftGradingFinalizedAt = false;
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                hasShiftGradingFinalizedAt = await reader.ReadAsync(cancellationToken);
+            }
+
+            if (!hasShiftGradingFinalizedAt)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc 'grading_finalized_at' trên bảng 'real_exam_session_shifts'!");
             }
         }
         finally

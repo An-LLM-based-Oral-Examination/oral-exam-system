@@ -101,15 +101,119 @@ public sealed class CompleteTicketSlotCommandHandler(
         var allSlotStates = ticket.SlotStates.ToList();
 
         var targetSlotState = allSlotStates.FirstOrDefault(s => s.SlotId == request.SlotId);
+        TicketSectionState? parentSectionState;
         if (targetSlotState is null)
         {
-            return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotFound);
-        }
+            if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
+            }
 
-        var parentSectionState = orderedSections.FirstOrDefault(s => s.Id == targetSlotState.SectionStateId);
-        if (parentSectionState is null)
+            if (ticket.Shift is null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.ShiftNotFound);
+            }
+
+            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+            if (preShiftWindowError is not null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(preShiftWindowError);
+            }
+
+            if (ticket.SessionSet is null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotFound);
+            }
+
+            var blueprintSlot = await context.ExamStructureSlots
+                .AsNoTracking()
+                .Include(sl => sl.Section)
+                .FirstOrDefaultAsync(
+                    sl => sl.Id == request.SlotId && sl.StructureId == ticket.SessionSet.StructureId,
+                    cancellationToken);
+            if (blueprintSlot is null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotFound);
+            }
+
+            parentSectionState = orderedSections.FirstOrDefault(s => s.SectionId == blueprintSlot.SectionId);
+            if (parentSectionState is null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SectionNotFound);
+            }
+
+            if (string.Equals(parentSectionState.Status, TicketSectionStatus.NotStarted, StringComparison.Ordinal))
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotStarted);
+            }
+
+            var preSectionError = TicketSectionClockHelper.ValidateSectionAcceptsAnswer(
+                parentSectionState,
+                nowUtc,
+                OfficialExamRules.SectionSubmissionGraceSeconds);
+            if (preSectionError is not null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(preSectionError);
+            }
+
+            if (blueprintSlot.Section is { HasStrictSlotTimers: true })
+            {
+                var blueprintSections = await context.ExamStructureSections
+                    .AsNoTracking()
+                    .Include(sec => sec.Slots)
+                    .Where(sec => sec.StructureId == ticket.SessionSet.StructureId)
+                    .OrderBy(sec => sec.OrderIndex)
+                    .ToListAsync(cancellationToken);
+
+                if (orderedSections.Count > 0
+                    && blueprintSections.Count > 0
+                    && TicketSlotClockHelper.EnsureSlotStatesForSections(
+                        ticket.Id,
+                        orderedSections,
+                        blueprintSections,
+                        allSlotStates,
+                        nowUtc,
+                        added => context.TicketSlotStates.Add(added)))
+                {
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+
+                targetSlotState = allSlotStates.FirstOrDefault(s => s.SlotId == request.SlotId);
+                if (targetSlotState is null)
+                {
+                    return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotFound);
+                }
+            }
+            else
+            {
+                targetSlotState = new TicketSlotState
+                {
+                    Id = Guid.NewGuid(),
+                    TicketId = ticket.Id,
+                    SectionStateId = parentSectionState.Id,
+                    SlotId = blueprintSlot.Id,
+                    SlotOrderInSection = blueprintSlot.SlotOrderInSection,
+                    Status = TicketSlotStatus.InProgress,
+                    AllocatedSeconds = null,
+                    CarryOverSeconds = 0,
+                    StartedAt = parentSectionState.StartedAt ?? nowUtc,
+                    DeadlineUtc = null,
+                    UnusedSecondsCarriedOut = 0,
+                    AudioPlayCount = 0,
+                    MaxAudioPlays = blueprintSlot.MaxAudioPlays,
+                    LastAudioPlayedAt = null
+                };
+                context.TicketSlotStates.Add(targetSlotState);
+                allSlotStates.Add(targetSlotState);
+            }
+        }
+        else
         {
-            return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SectionNotFound);
+            parentSectionState = orderedSections.FirstOrDefault(s => s.Id == targetSlotState.SectionStateId);
+            if (parentSectionState is null)
+            {
+                return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SectionNotFound);
+            }
         }
 
         // Idempotent replay 100%: nếu Slot đã COMPLETED hoặc TIMED_OUT trước đó -> trả 200 OK nguyên trạng.

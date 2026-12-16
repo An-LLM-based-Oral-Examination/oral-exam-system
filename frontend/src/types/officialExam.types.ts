@@ -30,6 +30,39 @@ export interface EvidenceTimelineMarker {
   eventType?: string | null
 }
 
+export type DualModelGradingStatusCode =
+  | 'COUNCIL_R1_AGREEMENT'
+  | 'COUNCIL_ESCALATED'
+  | 'COUNCIL_R2_CONVERGED'
+  | 'COUNCIL_R2_DIVERGED'
+  | 'ROUND2_PARTIAL_FAILURE'
+  | 'DUAL_MODEL_DEGRADED'
+  | 'DUAL_MODEL_DEGRADED_GEMINI_DOWN'
+
+export interface DualModelGradingSummary {
+  statusCode: DualModelGradingStatusCode | string
+  judgeAModel: string | null
+  judgeBModel: string | null
+  judgeARound1Score: number | null
+  judgeBRound1Score: number | null
+  round1Delta: number | null
+  hasRound2: boolean
+  judgeARound2Score: number | null
+  judgeBRound2Score: number | null
+  round2Delta: number | null
+  judgeAShift: number | null
+  judgeBShift: number | null
+  judgeAFinalScore: number | null
+  judgeBFinalScore: number | null
+  judgeAWeight: number | null
+  judgeBWeight: number | null
+  finalScore: number | null
+  confidenceScore: number | null
+  isDegradedSingleModel: boolean
+  judgeAReasoning: string | null
+  judgeBReasoning: string | null
+}
+
 export interface AuditCriterionEvidenceItem {
   criterionId: string
   criterionName: string
@@ -58,6 +91,7 @@ export interface AuditMainSubmissionItem {
   suspiciousReason: string | null
   finalScore: number | null
   cotTrace: string | null
+  dualModelGrading?: DualModelGradingSummary | null
   sectionId: string | null
   sectionOrderIndex: number | null
   sectionTitle: string | null
@@ -92,6 +126,7 @@ export interface AuditFollowUpEvidenceItem {
   aiScore: number | null
   finalScore: number | null
   cotTrace: string | null
+  dualModelGrading?: DualModelGradingSummary | null
   timelineMarkers?: EvidenceTimelineMarker[]
 }
 
@@ -111,6 +146,7 @@ export interface AuditEvidenceItem {
   isSuspicious: boolean
   suspiciousReason: string | null
   cotTrace: string | null
+  dualModelGrading?: DualModelGradingSummary | null
   finalScore: number | null
   isLocked: boolean
   submissionId?: string | null
@@ -222,7 +258,7 @@ export interface OfficialExamSession {
   courseName?: string | null
   semesterId?: string | null
   examAttemptType?: ExamAttemptType
-  examStructureId?: string
+  examStructureId?: string | null
   title: string
   examDate: string
   hasFollowUp: boolean
@@ -314,6 +350,10 @@ export interface UpdateOfficialExamSessionRequest {
   examDate: string
   examInputMode?: OfficialExamInputMode | null
   transcriptBufferSeconds?: number
+}
+
+export interface DeleteOfficialExamSessionOptions {
+  clearUnallocatedCandidates?: boolean
 }
 
 export interface DeleteExamShiftOptions {
@@ -545,6 +585,10 @@ export interface StudentWorkstationTicket {
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
   requireCheckInPhoto?: boolean
+  checkInPhotoPolicy?: CheckInPhotoPolicy
+  directCheckInVerificationStatus?: DirectCheckInVerificationStatus
+  directCheckInVerificationRequestedAtUtc?: string | null
+  directCheckInVerificationConfirmedAtUtc?: string | null
 }
 
 export interface TicketCheckInPhotoResponse {
@@ -566,17 +610,33 @@ export interface CheckInPhotoUrlResponse {
   sha256: string
 }
 
+export type DirectCheckInVerificationStatus = 'NONE' | 'PENDING' | 'CONFIRMED'
+
+export interface DirectCheckInVerificationResponse {
+  ticketId: string
+  shiftId: string
+  status: DirectCheckInVerificationStatus
+  reason: string
+  requestedAtUtc: string
+  confirmedByUserId: string | null
+  confirmedAtUtc: string | null
+  note: string | null
+}
+
 export interface AudioUploadAuthorization {
   objectKey: string
   fileName: string
   uploadUrl: string
   expiresAt: string
   requiredHeaders: Record<string, string>
+  recordingLeaseToken?: string | null
+  recordingLeaseExpiresAtUtc?: string | null
 }
 
 export interface SealOfficialExamAudioRequest {
   objectKey?: string | null
   sha256?: string | null
+  recordingLeaseToken?: string | null
 }
 
 export interface AudioSealResponse {
@@ -598,6 +658,7 @@ export interface OfficialExamAnswerSubmissionRequest {
 
 export interface SubmitOfficialExamRequest {
   answers: OfficialExamAnswerSubmissionRequest[]
+  recordingLeaseToken?: string | null
 }
 
 export interface SubmitOfficialExamResponse {
@@ -718,6 +779,10 @@ export interface StudentOfficialExamGrade {
   courseCode: string
   status: string
   isLocked: boolean
+  isAbsent?: boolean
+  isSuspended?: boolean
+  hasNoAnswers?: boolean
+  suspensionReason?: string | null
   totalScore: number | null
   publishedAt: string | null
   publishedBy: string | null
@@ -819,6 +884,8 @@ export interface CandidateImportPreviewResponse {
   recommendedTotalRooms: number
   issues: CandidateImportIssue[]
   rows: CandidateImportPreviewRow[]
+  willRevokeTicketCount?: number
+  preservedTicketCount?: number
 }
 
 export interface CandidateImportCommitResponse {
@@ -829,6 +896,7 @@ export interface CandidateImportCommitResponse {
   totalCandidateCount: number
   recommendedTotalRooms: number
   importedAt: string
+  revokedTicketCount?: number
 }
 
 export interface SessionCandidateItem {

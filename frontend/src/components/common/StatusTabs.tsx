@@ -80,7 +80,7 @@ function PillStatusTabs<T extends string>({
             className={cn(
               'relative z-10 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-[color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
               active
-                ? 'eo-nav-pill-active bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] font-semibold text-white shadow-[0_2px_8px_-2px_rgba(28,77,141,0.34)] group-data-[gliding-ready=true]/glide:bg-transparent group-data-[gliding-ready=true]/glide:bg-none group-data-[gliding-ready=true]/glide:shadow-none'
+                ? 'bg-[linear-gradient(180deg,#235BA3_0%,#1C4D8D_100%)] font-semibold text-white shadow-[0_2px_8px_-2px_rgba(28,77,141,0.34)] group-data-[gliding-ready=true]/glide:bg-transparent group-data-[gliding-ready=true]/glide:bg-none group-data-[gliding-ready=true]/glide:shadow-none'
                 : 'text-[#28476E] hover:bg-white/90 hover:text-[#0F2854] group-data-[gliding-ready=true]/glide:hover:bg-transparent',
             )}
           >

@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.SyncCourseOfferingLecturers;
 using OralExamination.Application.Features.AcademicHierarchy.DTOs;
 using OralExamination.Application.Features.AcademicHierarchy.Queries.GetCourseOfferingLecturers;
@@ -100,7 +102,8 @@ public sealed class CourseOfferingsController(ISender sender) : ControllerBase
             _ => StatusCodes.Status422UnprocessableEntity
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
@@ -110,8 +113,10 @@ public sealed class CourseOfferingsController(ISender sender) : ControllerBase
                 StatusCodes.Status409Conflict => "Conflict",
                 _ => "Unprocessable Entity"
             },
-            Detail = error,
+            Detail = cleanDetail,
             Type = $"https://oralexam.fpt.edu.vn/errors/course-offering-{statusCode}"
-        });
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(statusCode);
+        return StatusCode(statusCode, problem);
     }
 }

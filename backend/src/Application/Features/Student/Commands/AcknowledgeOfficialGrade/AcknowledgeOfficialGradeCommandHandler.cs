@@ -43,7 +43,7 @@ public sealed class AcknowledgeOfficialGradeCommandHandler(IApplicationDbContext
 
         if (!isPublishedOrLocked)
         {
-            return Result<AcknowledgeOfficialGradeResponseDto>.Failure("Chỉ có thể xác nhận điểm sau khi giảng viên đã công bố điểm ca thi.");
+            return Result<AcknowledgeOfficialGradeResponseDto>.Failure("Chỉ có thể xác nhận điểm sau khi Phòng Khảo thí đã công bố điểm ca thi.");
         }
 
         var nowUtc = DateTime.UtcNow;

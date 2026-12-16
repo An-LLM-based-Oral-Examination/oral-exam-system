@@ -148,8 +148,8 @@ public sealed class ReviewQuestionDecisionCommandHandler
                     {
                         return Result<QuestionReviewDecisionResponseDto>.Failure(pqError);
                     }
-                    if (practiceOnlyQuestion.SubmittedBy == reviewer.Id)
-                        return Result<QuestionReviewDecisionResponseDto>.Failure("FORBIDDEN: Không được tự phê duyệt câu hỏi của mình.");
+                    // Trưởng Bộ Môn phụ trách môn học được phép tự phê duyệt câu hỏi luyện tập (practice) do chính mình biên soạn
+                    // (vì mỗi môn chỉ có 1 TBM duy nhất); câu hỏi thi thật (ExamQuestion) vẫn cấm tuyệt đối tự duyệt.
 
                     NormalizeRubricWeights(practiceOnlyQuestion.Rubric!);
                     practiceOnlyQuestion.ApprovalStatus = ApprovalStatus.Approved;

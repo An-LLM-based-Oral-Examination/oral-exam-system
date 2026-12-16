@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamStructure;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamStructure;
 using OralExamination.Application.Features.OfficialExams.DTOs;
@@ -170,7 +172,7 @@ public class ExamStructuresController(ISender sender) : ControllerBase
             _ => StatusCodes.Status400BadRequest
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        return StatusCode(statusCode, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
@@ -180,8 +182,8 @@ public class ExamStructuresController(ISender sender) : ControllerBase
                 StatusCodes.Status409Conflict => "Xung đột trạng thái cấu trúc đề thi.",
                 _ => "Dữ liệu cấu trúc đề thi không hợp lệ."
             },
-            Detail = error,
+            Detail = ApiErrorMessageSanitizer.CleanDetail(error),
             Type = $"https://oralexam.fpt.edu.vn/errors/exam-structure-{statusCode}"
-        });
+        }, error));
     }
 }

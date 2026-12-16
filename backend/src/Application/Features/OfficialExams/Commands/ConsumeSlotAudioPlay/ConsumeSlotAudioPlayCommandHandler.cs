@@ -28,6 +28,8 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
     TimeProvider? clock = null)
     : IRequestHandler<ConsumeSlotAudioPlayCommand, Result<ConsumeSlotAudioPlayResponse>>
 {
+    private const string AudioPlayAuditAction = "KIOSK_SLOT_AUDIO_PLAY_CONSUMED";
+    private const string AudioPlayAuditEntityName = "ticket_slot_states";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<ConsumeSlotAudioPlayResponse>> Handle(
@@ -137,16 +139,14 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
         }
 
         var slot = examSetQuestion.StructureSlot;
-        if (slot.QuestionType?.Code == "LISTENING_SPEAKING" && slot.PrepSeconds is > 0
-            && ticket.SlotStates.FirstOrDefault(s => s.SlotId == slot.Id)?.StartedAt is DateTime start
-            && nowUtc < start.AddSeconds(slot.PrepSeconds.Value))
-        {
-            return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.Preparing);
-        }
 
+        var resolvedArchetype = slot.QuestionType?.ArchetypeCode;
+        var resolvedTypeCode = slot.QuestionType?.Code;
+        var isAudioPromptOral = string.Equals(resolvedArchetype, QuestionArchetype.AudioPromptOral, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(resolvedTypeCode, "AUDIO_QA", StringComparison.OrdinalIgnoreCase);
         var hasQuestionAudio = !string.IsNullOrWhiteSpace(examSetQuestion.ExamQuestion?.AudioObjectKey);
         var hasItemTtsAudio = examSetQuestion.ExamQuestion?.Items?.Any(i => !string.IsNullOrWhiteSpace(i.PromptTtsAudioKey)) == true;
-        if (!hasQuestionAudio && !hasItemTtsAudio)
+        if (!hasQuestionAudio && !hasItemTtsAudio && !isAudioPromptOral)
         {
             return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.SlotAudioNotConfigured);
         }
@@ -166,6 +166,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             return Result<ConsumeSlotAudioPlayResponse>.Failure(sectionError);
         }
 
+        var sectionState = ticket.SectionStates.FirstOrDefault(s => s.SectionId == slot.SectionId);
         var slotState = ticket.SlotStates.FirstOrDefault(s => s.SlotId == request.SlotId);
         if (slotState is null && slot.Section?.HasStrictSlotTimers == true)
         {
@@ -216,7 +217,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 && string.Equals(slotState.Status, TicketSlotStatus.NotStarted, StringComparison.Ordinal))
             {
                 slotState.Status = TicketSlotStatus.InProgress;
-                slotState.StartedAt = nowUtc;
+                slotState.StartedAt = sectionState?.StartedAt ?? nowUtc;
                 await context.SaveChangesAsync(cancellationToken);
             }
         }
@@ -228,7 +229,6 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.SlotLocked);
             }
 
-            var sectionState = ticket.SectionStates.FirstOrDefault(s => s.SectionId == slot.SectionId);
             if (sectionState is null)
             {
                 return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.SectionLocked);
@@ -244,7 +244,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 Status = TicketSlotStatus.InProgress,
                 AllocatedSeconds = null,
                 CarryOverSeconds = 0,
-                StartedAt = nowUtc,
+                StartedAt = sectionState.StartedAt ?? nowUtc,
                 DeadlineUtc = null,
                 UnusedSecondsCarriedOut = 0,
                 AudioPlayCount = 0,
@@ -255,18 +255,26 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        // The ticket row lock covers both this lookup and the receipt insert. Revalidate
-        // device, deadlines and ownership above even when the client is retrying.
+        if (slot.PrepSeconds is > 0)
+        {
+            var prepAnchor = slotState.StartedAt ?? sectionState?.StartedAt;
+            if (prepAnchor is DateTime start && nowUtc < start.AddSeconds(slot.PrepSeconds.Value))
+            {
+                return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.Preparing);
+            }
+        }
+
+        // Khóa ExecuteTicketDecisionAsync bao trùm cả bước kiểm tra biên nhận idempotency và ghi AuditLog.
+        // Vẫn tái kiểm tra thiết bị, quyền sở hữu và đồng hồ phía trên ngay cả khi client retry.
         AuditLog? receipt = null;
         if (request.ClientAttemptId is Guid attemptId && attemptId != Guid.Empty)
         {
             var key = Encoding.UTF8.GetBytes($"slot-audio:{ticket.Id:N}:{request.SlotId:N}:{attemptId:N}");
             var receiptId = new Guid(SHA256.HashData(key).AsSpan(0, 16));
-            const string action = "SLOT_AUDIO_PLAY_CONSUMED";
             if (await context.AuditLogs.AsNoTracking().AnyAsync(
-                a => a.Id == receiptId && a.Action == action && a.EntityId == slotState.Id, cancellationToken))
+                a => a.Id == receiptId && a.Action == AudioPlayAuditAction && a.EntityId == slotState.Id,
+                cancellationToken))
             {
-                // A delayed retry must not roll the client back to an earlier quota.
                 var current = await context.TicketSlotStates.AsNoTracking()
                     .SingleAsync(s => s.Id == slotState.Id, cancellationToken);
                 return Success(current);
@@ -275,12 +283,18 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             receipt = new AuditLog
             {
                 Id = receiptId,
-                Action = action,
+                Action = AudioPlayAuditAction,
                 UserId = request.ActorUserId,
-                EntityName = nameof(TicketSlotState),
+                EntityName = AudioPlayAuditEntityName,
                 EntityId = slotState.Id,
                 CreatedAt = nowUtc,
-                NewValues = JsonSerializer.Serialize(new { request.TicketId, request.SlotId, request.ClientAttemptId })
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    ticketId = request.TicketId,
+                    slotId = request.SlotId,
+                    slotStateId = slotState.Id,
+                    clientAttemptId = attemptId.ToString("D")
+                })
             };
         }
 

@@ -1,6 +1,6 @@
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Eye, FileText, UserRound } from 'lucide-react'
+import { ChevronDown, Eye, FileText, SlidersHorizontal, UserRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { RoleAvatar } from '@/components/examination-officer/PortalVipPrimitives'
 import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
@@ -103,6 +103,12 @@ export function AdminAuditLogsPage() {
   // Custom exact inputs synced with URL filters
   const [customEntity, setCustomEntity] = useState(entityFilter)
   const [customAction, setCustomAction] = useState(actionFilter)
+  const [showAdvancedCodes, setShowAdvancedCodes] = useState(() =>
+    Boolean(
+      (entityFilter && !AUDIT_ENTITY_PRESETS.some((item) => item.value === entityFilter)) ||
+        (actionFilter && !AUDIT_ACTION_PRESETS.some((item) => item.value === actionFilter)),
+    ),
+  )
 
   useEffect(() => {
     return scheduleUi(() => {
@@ -254,7 +260,7 @@ export function AdminAuditLogsPage() {
         icon={FileText}
         title="Nhật ký kiểm toán hệ thống"
         count={totalCount}
-        description="Tra cứu lịch sử thay đổi dữ liệu theo đối tượng, hành động hoặc người thực hiện và xem chi tiết Trước / Sau."
+        description="Tra cứu lịch sử thay đổi dữ liệu và đối chiếu Trước / Sau."
         actions={
           <RefreshButton
             onClick={() => {
@@ -276,40 +282,79 @@ export function AdminAuditLogsPage() {
 
       <section className={adminUi.card}>
         {/* Filter Bar */}
-        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] p-4 sm:p-5">
-          <div className="grid gap-3 md:grid-cols-3">
-            <FilterDropMenu
-              label="Thực thể"
-              value={entityFilter}
-              options={entityMenuOptions}
-              onChange={(nextEntity) => {
-                setCustomEntity(nextEntity)
-                setParams({ entity: nextEntity })
-              }}
-              wrapOptions
-              buttonClassName={adminUi.filterButton}
-            />
+        <div className="space-y-3 border-b-[1.5px] border-[#649ACE] bg-[#EDF6FC] p-4 sm:p-5">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+            <div className="grid flex-1 gap-2.5 sm:grid-cols-3">
+              <FilterDropMenu
+                label="Thực thể"
+                value={entityFilter}
+                options={entityMenuOptions}
+                onChange={(nextEntity) => {
+                  setCustomEntity(nextEntity)
+                  setParams({ entity: nextEntity })
+                }}
+                wrapOptions
+                buttonClassName={adminUi.filterButton}
+              />
 
-            <FilterDropMenu
-              label="Hành động"
-              value={actionFilter}
-              options={actionMenuOptions}
-              onChange={(nextAction) => {
-                setCustomAction(nextAction)
-                setParams({ action: nextAction })
-              }}
-              wrapOptions
-              buttonClassName={adminUi.filterButton}
-            />
+              <FilterDropMenu
+                label="Hành động"
+                value={actionFilter}
+                options={actionMenuOptions}
+                onChange={(nextAction) => {
+                  setCustomAction(nextAction)
+                  setParams({ action: nextAction })
+                }}
+                wrapOptions
+                buttonClassName={adminUi.filterButton}
+              />
 
-            <FilterDropMenu
-              label="Người thực hiện"
-              value={userIdFilter}
-              options={actorOptions}
-              onChange={(nextUserId) => setParams({ userId: nextUserId })}
-              wrapOptions
-              buttonClassName={adminUi.filterButton}
-            />
+              <FilterDropMenu
+                label="Người thực hiện"
+                value={userIdFilter}
+                options={actorOptions}
+                onChange={(nextUserId) => setParams({ userId: nextUserId })}
+                wrapOptions
+                buttonClassName={adminUi.filterButton}
+              />
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={showAdvancedCodes}
+                aria-controls="audit-advanced-code-filters"
+                onClick={() => setShowAdvancedCodes((prev) => !prev)}
+                className={cn(
+                  adminUi.btnSubtle,
+                  'shrink-0',
+                  showAdvancedCodes && 'border-[#1C4D8D] bg-[#E4F3FC] text-[#0F2854]',
+                )}
+              >
+                <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                <span>Lọc mã</span>
+                <ChevronDown
+                  className={cn(
+                    'size-3.5 transition-transform duration-200 motion-reduce:transition-none',
+                    showAdvancedCodes && 'rotate-180',
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomEntity('')
+                    setCustomAction('')
+                    resetParams(['entity', 'action', 'userId', 'page'])
+                  }}
+                  className={cn(adminUi.btnSubtle, 'shrink-0')}
+                >
+                  Xóa bộ lọc
+                </button>
+              ) : null}
+            </div>
           </div>
 
           {actorsError ? (
@@ -329,57 +374,42 @@ export function AdminAuditLogsPage() {
             </div>
           ) : null}
 
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              setParams({
-                entity: customEntity.trim(),
-                action: customAction.trim().toUpperCase(),
-              })
-            }}
-            className="flex flex-col gap-2 sm:flex-row sm:items-center"
-          >
-            <input
-              aria-label="Nhập chính xác mã thực thể"
-              type="text"
-              value={customEntity}
-              onChange={(event) => setCustomEntity(event.target.value)}
-              placeholder="Nhập mã bảng tùy chỉnh (vd: users)"
-              className={cn(
-                ds.field,
-                adminUi.input,
-                'flex-1 font-mono placeholder:font-sans',
-              )}
-            />
-            <input
-              aria-label="Nhập chính xác mã hành động"
-              type="text"
-              value={customAction}
-              onChange={(event) => setCustomAction(event.target.value)}
-              placeholder="Nhập mã hành động tùy chỉnh (vd: USER_CREATED)"
-              className={cn(
-                ds.field,
-                adminUi.input,
-                'flex-1 font-mono uppercase placeholder:font-sans placeholder:normal-case',
-              )}
-            />
-            <button type="submit" className={cn(adminUi.btnPrimary, 'shrink-0')}>
-              Áp dụng mã
-            </button>
-            {hasActiveFilters ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomEntity('')
-                  setCustomAction('')
-                  resetParams(['entity', 'action', 'userId', 'page'])
-                }}
-                className={cn(adminUi.btnSubtle, 'shrink-0')}
-              >
-                Xóa bộ lọc
+          {showAdvancedCodes ? (
+            <form
+              id="audit-advanced-code-filters"
+              onSubmit={(event) => {
+                event.preventDefault()
+                setParams({
+                  entity: customEntity.trim(),
+                  action: customAction.trim().toUpperCase(),
+                })
+              }}
+              className="flex flex-col gap-2 border-t border-[#A8CBE8] pt-3 sm:flex-row sm:items-center"
+            >
+              <input
+                aria-label="Nhập chính xác mã thực thể"
+                type="text"
+                value={customEntity}
+                onChange={(event) => setCustomEntity(event.target.value)}
+                placeholder="Mã thực thể (vd: users)"
+                className={cn(adminUi.input, 'flex-1 font-mono placeholder:font-sans')}
+              />
+              <input
+                aria-label="Nhập chính xác mã hành động"
+                type="text"
+                value={customAction}
+                onChange={(event) => setCustomAction(event.target.value)}
+                placeholder="Mã hành động (vd: USER_CREATED)"
+                className={cn(
+                  adminUi.input,
+                  'flex-1 font-mono uppercase placeholder:font-sans placeholder:normal-case',
+                )}
+              />
+              <button type="submit" className={cn(adminUi.btnPrimary, 'shrink-0')}>
+                Áp dụng
               </button>
-            ) : null}
-          </form>
+            </form>
+          ) : null}
         </div>
 
         {loading ? (
@@ -418,11 +448,10 @@ export function AdminAuditLogsPage() {
         ) : (
           <div
             key={`${entityFilter}-${actionFilter}-${userIdFilter}-${page}`}
-            className="eo-panel-swap"
           >
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className={adminUi.table}>
+            <div className="hidden overflow-x-auto lg:block">
+              <table className={cn(adminUi.table, 'min-w-[840px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
                     <th className="px-3 py-3 whitespace-nowrap">Thời điểm</th>
@@ -507,7 +536,7 @@ export function AdminAuditLogsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
+            <div className={cn(adminUi.cardWell, 'space-y-3 lg:hidden')}>
               {logs.map((log) => (
                 <article
                   key={log.id}

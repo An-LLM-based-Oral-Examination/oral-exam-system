@@ -105,7 +105,10 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
             .Where(cl =>
                 cl.CourseId == course.Id
                 && cl.IsActive
-                && (!semesterId.HasValue || cl.SemesterId == null || cl.SemesterId == semesterId.Value))
+                && (!semesterId.HasValue || cl.SemesterId == null || cl.SemesterId == semesterId.Value)
+                && (cl.CourseOffering == null
+                    || (cl.CourseOffering.IsEnabled
+                        && (!semesterId.HasValue || cl.CourseOffering.SemesterId == semesterId.Value))))
             .Select(cl => cl.LecturerUserId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -116,7 +119,10 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 cls.CourseId == course.Id
                 && cls.IsActive
                 && cls.LecturerId.HasValue
-                && (!semesterId.HasValue || cls.SemesterId == semesterId.Value))
+                && (!semesterId.HasValue || cls.SemesterId == semesterId.Value)
+                && (cls.CourseOffering == null
+                    || (cls.CourseOffering.IsEnabled
+                        && (!semesterId.HasValue || cls.CourseOffering.SemesterId == semesterId.Value))))
             .Select(cls => cls.LecturerId!.Value)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -142,7 +148,10 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                     .Where(cl =>
                         cl.IsActive
                         && programCourseIds.Contains(cl.CourseId)
-                        && (!semesterId.HasValue || cl.SemesterId == null || cl.SemesterId == semesterId.Value))
+                        && (!semesterId.HasValue || cl.SemesterId == null || cl.SemesterId == semesterId.Value)
+                        && (cl.CourseOffering == null
+                            || (cl.CourseOffering.IsEnabled
+                                && (!semesterId.HasValue || cl.CourseOffering.SemesterId == semesterId.Value))))
                     .Select(cl => cl.LecturerUserId)
                     .Distinct()
                     .ToListAsync(cancellationToken);
@@ -153,7 +162,10 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                         cls.IsActive
                         && cls.LecturerId.HasValue
                         && programCourseIds.Contains(cls.CourseId)
-                        && (!semesterId.HasValue || cls.SemesterId == semesterId.Value))
+                        && (!semesterId.HasValue || cls.SemesterId == semesterId.Value)
+                        && (cls.CourseOffering == null
+                            || (cls.CourseOffering.IsEnabled
+                                && (!semesterId.HasValue || cls.CourseOffering.SemesterId == semesterId.Value))))
                     .Select(cls => cls.LecturerId!.Value)
                     .Distinct()
                     .ToListAsync(cancellationToken);

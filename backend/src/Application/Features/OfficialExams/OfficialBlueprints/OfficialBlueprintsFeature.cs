@@ -791,7 +791,8 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 }
 
                 var ruleError = SlotPresentationRules.Validate(activeTypesById[slot.QuestionTypeId].Code,
-                    slot.MinSubItems, slot.MaxSubItems, slot.ItemGroups, slot.RoleplayRules);
+                    slot.MinSubItems, slot.MaxSubItems, slot.ItemGroups, slot.RoleplayRules,
+                    activeTypesById[slot.QuestionTypeId].ArchetypeCode);
                 if (ruleError != null)
                     return Result<SaveOfficialBlueprintResponse>.Failure(
                         $"UNPROCESSABLE: INVALID_SLOT_PRESENTATION: Vị trí #{currentGlobalOrder}. {ruleError}");
@@ -805,10 +806,19 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                         $"UNPROCESSABLE: INVALID_SUB_ITEMS_CORRIDOR: Hành lang số câu hỏi con [{slot.MinSubItems}..{slot.MaxSubItems}] tại vị trí #{currentGlobalOrder} không hợp lệ cho kiểu bài '{archetypeCode}'.");
                 }
 
-                if (slot.MaxAudioPlays.HasValue && (slot.MaxAudioPlays.Value < 1 || slot.MaxAudioPlays.Value > 5))
+                if (slot.MaxAudioPlays.HasValue)
                 {
-                    return Result<SaveOfficialBlueprintResponse>.Failure(
-                        $"UNPROCESSABLE: INVALID_MAX_AUDIO_PLAYS: Số lượt nghe Audio tối đa (maxAudioPlays) tại vị trí #{currentGlobalOrder} phải nằm trong khoảng 1 đến 5.");
+                    if (archetypeCode is QuestionArchetype.TextWriting or QuestionArchetype.OralReproduction)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(
+                            $"UNPROCESSABLE: INVALID_MAX_AUDIO_PLAYS: Kiểu bài '{archetypeCode}' tại vị trí #{currentGlobalOrder} không hỗ trợ cấu hình giới hạn lượt nghe Audio (maxAudioPlays).");
+                    }
+
+                    if (slot.MaxAudioPlays.Value < 1 || slot.MaxAudioPlays.Value > 5)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(
+                            $"UNPROCESSABLE: INVALID_MAX_AUDIO_PLAYS: Số lượt nghe Audio tối đa (maxAudioPlays) tại vị trí #{currentGlobalOrder} phải nằm trong khoảng 1 đến 5.");
+                    }
                 }
 
                 int? resolvedContextGlobalOrder = null;
@@ -1132,6 +1142,41 @@ public sealed class ActivateOfficialBlueprintVersionCommandHandler(IApplicationD
         {
             var currentDto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct);
             return Result<OfficialBlueprintDto>.Success(currentDto);
+        }
+
+        var targetSlotRefs = await db.ExamStructureSlots.AsNoTracking()
+            .Where(s => s.StructureId == target.Id)
+            .Select(s => new
+            {
+                s.GlobalOrderIndex,
+                s.QuestionTypeId,
+                QuestionTypeName = s.QuestionType != null ? s.QuestionType.Name : null,
+                QuestionTypeIsActive = s.QuestionType != null && s.QuestionType.IsActive,
+                s.CloId,
+                CloCode = s.Clo != null ? s.Clo.CloCode : null,
+                CloIsActive = s.Clo == null || s.Clo.IsActive
+            })
+            .OrderBy(s => s.GlobalOrderIndex)
+            .ToListAsync(ct);
+
+        var inactiveQuestionTypeSlot = targetSlotRefs.FirstOrDefault(s => !s.QuestionTypeIsActive);
+        if (inactiveQuestionTypeSlot is not null)
+        {
+            var typeLabel = string.IsNullOrWhiteSpace(inactiveQuestionTypeSlot.QuestionTypeName)
+                ? inactiveQuestionTypeSlot.QuestionTypeId.ToString()
+                : inactiveQuestionTypeSlot.QuestionTypeName;
+            return Result<OfficialBlueprintDto>.Failure(
+                $"CONFLICT: BLUEPRINT_INACTIVE_QUESTION_TYPE: Không thể kích hoạt lại phiên bản Khung đề v{target.Version} vì vị trí #{inactiveQuestionTypeSlot.GlobalOrderIndex} đang tham chiếu loại câu hỏi '{typeLabel}' đã bị tắt. Hãy bật lại loại câu hỏi hoặc tạo phiên bản Khung đề mới.");
+        }
+
+        var inactiveCloSlot = targetSlotRefs.FirstOrDefault(s => s.CloId.HasValue && !s.CloIsActive);
+        if (inactiveCloSlot is not null)
+        {
+            var cloLabel = string.IsNullOrWhiteSpace(inactiveCloSlot.CloCode)
+                ? inactiveCloSlot.CloId!.Value.ToString()
+                : inactiveCloSlot.CloCode;
+            return Result<OfficialBlueprintDto>.Failure(
+                $"CONFLICT: BLUEPRINT_INACTIVE_CLO: Không thể kích hoạt lại phiên bản Khung đề v{target.Version} vì vị trí #{inactiveCloSlot.GlobalOrderIndex} đang tham chiếu CLO '{cloLabel}' đã bị tắt. Hãy bật lại CLO hoặc tạo phiên bản Khung đề mới.");
         }
 
         var previousIds = await db.SwitchActiveOfficialBlueprintVersionAsync(course.Id, target.Id, ct);

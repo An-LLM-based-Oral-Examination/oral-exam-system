@@ -54,13 +54,25 @@ public sealed class RecordProctorViolationCommandHandler(
             return Result<ExamAntiCheatLogDto>.Failure("VALIDATION: Chi tiết vi phạm (Details) tối đa 2000 ký tự.");
         }
 
-        var shiftExists = await context.RealExamSessionShifts
+        var shiftSnapshot = await context.RealExamSessionShifts
             .AsNoTracking()
-            .AnyAsync(s => s.Id == request.ShiftId, cancellationToken);
+            .Where(s => s.Id == request.ShiftId)
+            .Select(s => new { s.Id, s.Status, s.IsExamPublished })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!shiftExists)
+        if (shiftSnapshot is null)
         {
             return Result<ExamAntiCheatLogDto>.Failure("NOT_FOUND: Không tìm thấy ca thi trong hệ thống.");
+        }
+
+        if (string.Equals(shiftSnapshot.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ExamAntiCheatLogDto>.Failure("CONFLICT: Ca thi đã bị hủy, không thể ghi nhận vi phạm.");
+        }
+
+        if (!shiftSnapshot.IsExamPublished)
+        {
+            return Result<ExamAntiCheatLogDto>.Failure("CONFLICT: Ca thi chưa được xuất bản đề thi, không thể ghi nhận vi phạm.");
         }
 
         Guid? resolvedTicketId = null;
@@ -98,12 +110,48 @@ public sealed class RecordProctorViolationCommandHandler(
             {
                 var ticket = await context.StudentExamTickets
                     .Include(t => t.Student)
+                    .Include(t => t.Shift)
                     .FirstOrDefaultAsync(t => t.Id == resolvedTicketId.Value && t.ShiftId == request.ShiftId, ct);
 
                 if (ticket is null)
                 {
                     return (Result<ExamAntiCheatLogDto>.Failure(
                         "NOT_FOUND: Không tìm thấy vé thi của thí sinh trong ca thi này."), false);
+                }
+
+                if (ticket.Shift is not null)
+                {
+                    if (string.Equals(ticket.Shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (Result<ExamAntiCheatLogDto>.Failure(
+                            "CONFLICT: Ca thi đã bị hủy, không thể ghi nhận vi phạm."), false);
+                    }
+
+                    if (!ticket.Shift.IsExamPublished)
+                    {
+                        return (Result<ExamAntiCheatLogDto>.Failure(
+                            "CONFLICT: Ca thi chưa được xuất bản đề thi, không thể ghi nhận vi phạm."), false);
+                    }
+                }
+
+                if (ticket.IsLocked
+                    || ticket.GradesPublishedAt.HasValue
+                    || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (Result<ExamAntiCheatLogDto>.Failure(
+                        "LOCKED: Vé thi đã được công bố điểm hoặc khóa một chiều, không thể ghi nhận thêm vi phạm."), false);
+                }
+
+                if (string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (Result<ExamAntiCheatLogDto>.Failure(
+                        "CONFLICT: Vé thi đã bị khóa, không thể ghi nhận thêm vi phạm."), false);
+                }
+
+                if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (Result<ExamAntiCheatLogDto>.Failure(
+                        "CONFLICT: Thí sinh chưa điểm danh vào phòng thi (SCHEDULED), không thể ghi nhận vi phạm."), false);
                 }
 
                 // Idempotency theo (ticket_id, client_event_id) khớp unique index uq_exam_anti_cheat_logs_ticket_client_event

@@ -110,6 +110,14 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                     ticket.Status = ExamTicketStatus.InProgress;
                 }
 
+                var openChallenges = await context.KioskEmergencyExitChallenges
+                    .Where(c => c.TicketId == ticket.Id && c.ConsumedAt == null && c.RevokedAt == null)
+                    .ToListAsync(ct);
+                foreach (var challenge in openChallenges)
+                {
+                    challenge.RevokedAt = nowUtc;
+                }
+
                 var studentCode = ticket.Student?.StudentCode ?? string.Empty;
 
                 context.AuditLogs.Add(new AuditLog

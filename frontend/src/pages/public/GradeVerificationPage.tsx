@@ -21,7 +21,7 @@ import {
 } from '@/services/gradeVerification.service'
 import { ds } from '@/design/system'
 import { toast } from '@/components/common/toastStore'
-import { NETWORK_ERROR_TOAST } from '@/lib/userMessage'
+import { NETWORK_ERROR_TOAST, userMessage } from '@/lib/userMessage'
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
@@ -88,7 +88,12 @@ export function GradeVerificationPage() {
       if (epoch !== verifyEpochRef.current || controller.signal.aborted) return
       setResult(null)
       if (verifyError instanceof GradeVerificationError) {
-        setError(verifyError.message)
+        setError(
+          userMessage(
+            verifyError.message,
+            'Chứng thư bảng điểm không hợp lệ hoặc không tồn tại trên hệ thống.',
+          ),
+        )
       } else {
         toast.error(NETWORK_ERROR_TOAST)
       }

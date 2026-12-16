@@ -46,7 +46,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
         if (targetStatus is not (ExamShiftWindow.Scheduled or ExamShiftWindow.InProgress or ExamShiftWindow.Completed or ExamShiftWindow.Cancelled))
         {
-            return Result<ExamShiftResponse>.Failure($"BAD_REQUEST: Trạng thái ca thi '{request.Status}' không hợp lệ. Chỉ chấp nhận: scheduled, in_progress, completed, cancelled.");
+            return Result<ExamShiftResponse>.Failure("BAD_REQUEST: Trạng thái ca thi yêu cầu không hợp lệ.");
         }
 
         return await context.ExecuteShiftMutationAsync(request.ShiftId, true, async ct =>
@@ -79,26 +79,42 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
 
             if (oldStatus == ExamShiftWindow.Completed && targetStatus != ExamShiftWindow.Completed)
             {
-                return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã hoàn thành (completed), không thể chuyển đổi trạng thái.");
+                return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã kết thúc, không thể thay đổi trạng thái.");
             }
 
             if (oldStatus == ExamShiftWindow.Cancelled)
             {
-                return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã bị hủy (cancelled), không thể chuyển đổi trạng thái.");
+                return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã bị hủy, không thể thay đổi trạng thái.");
             }
 
             if (targetStatus == ExamShiftWindow.InProgress)
             {
                 if (oldStatus != ExamShiftWindow.Scheduled)
                 {
-                    return Result<ExamShiftResponse>.Failure($"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' sang '{ExamShiftWindow.InProgress}'.");
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Chỉ có thể bắt đầu ca thi đang ở trạng thái Đã lên lịch.");
+                }
+
+                if (shift.SessionId != Guid.Empty)
+                {
+                    var sessionStatus = await context.OfficialExamSessions
+                        .AsNoTracking()
+                        .Where(s => s.Id == shift.SessionId)
+                        .Select(s => s.Status)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (string.Equals(sessionStatus, "concluded", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Result<ExamShiftResponse>.Failure(
+                            "CONFLICT: Kỳ thi đã kết thúc hoặc đã hủy, không thể bắt đầu ca thi.");
+                    }
                 }
 
                 var openAtUtc = DateTime.UtcNow;
                 if (shift.EndTime != default && openAtUtc >= TicketSectionClockHelper.AsUtc(shift.EndTime))
                 {
                     return Result<ExamShiftResponse>.Failure(
-                        "CONFLICT: Ca thi đã quá thời điểm kết thúc (EndTime), không thể mở sang trạng thái đang diễn ra (in_progress).");
+                        "CONFLICT: Ca thi đã quá giờ kết thúc dự kiến nên không thể bắt đầu. Vui lòng cập nhật lại khung giờ ca thi ở Bước 2.");
                 }
 
                 var ticketCount = await context.StudentExamTickets
@@ -131,6 +147,41 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 {
                     return Result<ExamShiftResponse>.Failure(
                         $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({maxBlueprintDuration.Value} phút).");
+                }
+
+                if (shift.StartTime != default
+                    && openAtUtc < TicketSectionClockHelper.AsUtc(shift.StartTime).AddMinutes(-30))
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "CONFLICT: Chỉ có thể bắt đầu ca thi trước giờ dự kiến tối đa 30 phút.");
+                }
+
+                if (!shift.ProctorUserId.HasValue || !shift.ExaminerUserId.HasValue)
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "CONFLICT: Ca thi phải được phân công đầy đủ Giám thị và Giám khảo trước khi bắt đầu.");
+                }
+
+                var proctorActive = await context.Users
+                    .AsNoTracking()
+                    .AnyAsync(
+                        u => u.Id == shift.ProctorUserId.Value && u.IsActive && u.Role == UserRole.Proctor,
+                        ct);
+                if (!proctorActive)
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "CONFLICT: Giám thị được phân công cho ca thi không hợp lệ hoặc đã ngừng hoạt động. Vui lòng phân công lại trước khi bắt đầu.");
+                }
+
+                var examinerActive = await context.Users
+                    .AsNoTracking()
+                    .AnyAsync(
+                        u => u.Id == shift.ExaminerUserId.Value && u.IsActive && u.Role == UserRole.Lecturer,
+                        ct);
+                if (!examinerActive)
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "CONFLICT: Giám khảo được phân công cho ca thi không hợp lệ hoặc đã ngừng hoạt động. Vui lòng phân công lại trước khi bắt đầu.");
                 }
 
                 shift.IsExamPublished = true;
@@ -275,7 +326,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 if (oldStatus is not (ExamShiftWindow.InProgress or ExamShiftWindow.Completed))
                 {
                     return Result<ExamShiftResponse>.Failure(
-                        $"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' sang '{ExamShiftWindow.Completed}'. Ca thi phải được mở (in_progress) trước khi kết thúc.");
+                        "CONFLICT: Ca thi phải đang diễn ra trước khi kết thúc.");
                 }
 
                 var closedAtUtc = DateTime.UtcNow;
@@ -291,20 +342,12 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             else if (targetStatus == ExamShiftWindow.Cancelled)
             {
                 var shiftTicketsQuery = context.StudentExamTickets.Where(t => t.ShiftId == shift.Id);
-                var hasActiveOrSubmittedTickets = await shiftTicketsQuery
+                var hasProtectedActivity = await ShiftMutationGuard.HasProtectedTicketActivityAsync(
+                    context, shiftTicketsQuery, ct);
+
+                var hasSubmissions = await context.ExamQuestionSubmissions
                     .AsNoTracking()
-                    .AnyAsync(t => t.Submissions.Any()
-                        || t.IsLocked
-                        || t.DeviceId != null
-                        || t.DeviceUnlockCount > 0
-                        || t.SubmittedAt.HasValue
-                        || t.GradesPublishedAt.HasValue
-                        || t.AudioObjectKey != null
-                        || t.AudioR2Url != null
-                        || t.AudioHashSha256 != null
-                        || t.AudioVerifiedAt.HasValue
-                        || t.LecturerAudit != null
-                        || t.Status != ExamTicketStatus.Scheduled, ct);
+                    .AnyAsync(sub => shiftTicketsQuery.Any(t => t.Id == sub.TicketId), ct);
 
                 var hasAntiCheatLogs = await context.ExamAntiCheatLogs
                     .AsNoTracking()
@@ -314,22 +357,9 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                     .AsNoTracking()
                     .AnyAsync(a => shiftTicketsQuery.Any(t => t.Id == a.TicketId), ct);
 
-                var inProgressStatus = "status=" + ExamTicketStatus.InProgress;
-                var attendanceHistory = await context.AuditLogs
-                    .AsNoTracking()
-                    .Where(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED"
-                        && log.EntityName == "student_exam_tickets"
-                        && shiftTicketsQuery.Any(t => t.Id == log.EntityId))
-                    .Select(log => new { log.OldValues, log.NewValues })
-                    .ToListAsync(ct);
-                var hasInProgressAttendance = attendanceHistory.Any(log =>
-                    string.Equals(log.OldValues, inProgressStatus, StringComparison.Ordinal)
-                    || string.Equals(log.NewValues, inProgressStatus, StringComparison.Ordinal)
-                    || (log.NewValues?.StartsWith(inProgressStatus + ";", StringComparison.Ordinal) ?? false));
-
-                if (hasActiveOrSubmittedTickets || hasAntiCheatLogs || hasAppeals || hasInProgressAttendance)
+                if (hasProtectedActivity || hasSubmissions || hasAntiCheatLogs || hasAppeals)
                 {
-                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh đang thi, đã nộp bài, có nhật ký giám sát, đơn phúc khảo hoặc vé đã khóa, không thể hủy.");
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Ca thi đã có thí sinh điểm danh/đang thi, có ảnh xác minh, bài nộp, nhật ký giám sát, đơn phúc khảo hoặc vé đã khóa, không thể hủy.");
                 }
 
                 var scheduledTickets = await shiftTicketsQuery.ToListAsync(ct);
@@ -339,6 +369,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                 }
 
                 shift.Status = ExamShiftWindow.Cancelled;
+                shift.IsExamPublished = false;
+                shift.PublishedAt = null;
                 context.AuditLogs.Add(new AuditLog
                 {
                     UserId = request.ActorUserId,
@@ -363,7 +395,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             }
             else if (targetStatus == ExamShiftWindow.Scheduled)
             {
-                return Result<ExamShiftResponse>.Failure($"CONFLICT: Không thể chuyển ca thi từ trạng thái '{oldStatus}' về '{ExamShiftWindow.Scheduled}'.");
+                return Result<ExamShiftResponse>.Failure("CONFLICT: Không thể chuyển ngược ca thi về trạng thái Đã lên lịch.");
             }
 
             context.AuditLogs.Add(new AuditLog

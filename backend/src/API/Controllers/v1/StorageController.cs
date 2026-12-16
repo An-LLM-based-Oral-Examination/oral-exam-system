@@ -237,7 +237,8 @@ public class StorageController : ControllerBase
                 return BadRequest(ApiProblems.CreateForController(
                     HttpContext,
                     StatusCodes.Status400BadRequest,
-                    result.Error));
+                    result.Error,
+                    errorCode: Mf03ProblemHelper.ExtractSpecificErrorCode(result.Error)));
             }
 
             return Ok(result.Value);

@@ -181,7 +181,7 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var submitSample = await new SubmitExamSetForReviewCommandHandler(db).Handle(
             new SubmitExamSetForReviewCommand(headSample.Value.Id, head.Id, UserRole.DepartmentHead), CancellationToken.None);
         submitSample.IsSuccess.Should().BeFalse();
-        submitSample.Error.Should().Be(OfficialExamErrors.ExamSetStatusInvalid);
+        submitSample.Error.Should().StartWith("UNPROCESSABLE:").And.Contain("Bộ đề mẫu");
 
         var storedSample = await db.ExamSets.FirstAsync(es => es.Id == headSample.Value.Id);
         storedSample.Status = ExamSetStatus.Official;
@@ -465,10 +465,10 @@ public class Pr4Mf03SampleSetsOverlapAndCurationTests
         var validReturn = await returnHandler.Handle(new ReturnExamSetForRevisionCommand(
             setCOk.Value.Id, "Trùng 7 câu với bộ đề SWE-SET-A đã duyệt, vui lòng thay câu mới.", head.Id, UserRole.DepartmentHead), CancellationToken.None);
         validReturn.IsSuccess.Should().BeTrue(because: validReturn.Error);
-        validReturn.Value.Status.Should().Be(ExamSetStatus.Rejected);
+        validReturn.Value.Status.Should().Be(ExamSetStatus.NeedsRevision);
 
         var reloadedSetC = await db.ExamSets.AsNoTracking().SingleAsync(es => es.Id == setCOk.Value.Id);
-        reloadedSetC.Status.Should().Be(ExamSetStatus.Rejected);
+        reloadedSetC.Status.Should().Be(ExamSetStatus.NeedsRevision);
         reloadedSetC.ReviewNotes.Should().Contain("SWE-SET-A");
         db.AuditLogs.Any(a => a.Action == "RETURN_EXAM_SET_FOR_REVISION" && a.EntityId == setCOk.Value.Id).Should().BeTrue();
     }

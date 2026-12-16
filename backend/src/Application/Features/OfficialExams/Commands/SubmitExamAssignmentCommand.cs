@@ -39,8 +39,8 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .Include(a => a.Session)
             .FirstOrDefaultAsync(a => a.Id == c.AssignmentId, ct);
         if (assignment is null || assignment.LecturerId != c.ActorId) return Fail(OfficialExamErrors.Forbidden);
-        if (c.ChangeAssignment && (assignment.Deadline <= DateTime.UtcNow ||
-            (assignment.SessionId.HasValue && assignment.Session?.Status != "scheduled")))
+        if (assignment.Deadline <= DateTime.UtcNow ||
+            (assignment.SessionId.HasValue && assignment.Session?.Status != "scheduled"))
             return Fail("VALIDATION: Yêu cầu đã đóng hoặc quá hạn.");
         var ids = c.ExamSetIds;
         if (ids is null || ids.Count == 0 || ids.Distinct().Count() != ids.Count)
@@ -51,8 +51,13 @@ public sealed class SubmitExamAssignmentCommandHandler(IApplicationDbContext db)
             .ToListAsync(ct);
         if (papers.Count != ids.Count || papers.Any(p => p.CreatedBy != c.ActorId || !p.IsActive || p.IsSampleSet ||
             p.CourseId != assignment.CourseId || p.StructureId != assignment.StructureId ||
-            (!c.ChangeAssignment && p.AssignmentId != assignment.Id) ||
-            (p.Status != ExamSetStatus.Draft && !(c.ChangeAssignment && p.Status == ExamSetStatus.NeedsRevision))))
+            (!c.ChangeAssignment && p.AssignmentId != assignment.Id)))
+            return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
+
+        if (papers.Any(p => p.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision))
+            return Fail("UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+
+        if (papers.Any(p => p.Status != ExamSetStatus.Draft))
             return Fail("VALIDATION: Chỉ gửi bộ đề hợp lệ của bạn và khớp khung đề của yêu cầu.");
 
         if (c.ChangeAssignment && await db.OfficialExamSessionSets.AnyAsync(s => ids.Contains(s.ExamSetId), ct))

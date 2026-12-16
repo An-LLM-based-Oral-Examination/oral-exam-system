@@ -264,7 +264,7 @@ describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
     expect(screen.getByText('Chưa có bản ghi âm.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }))
     await waitFor(() => expect(container.querySelector('audio')).toHaveAttribute('src', '/demo-audit-901.mp3'))
-    expect(globalThis.fetch).toHaveBeenCalledWith('/demo-audit-901.mp3', expect.any(Object))
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/demo-audit-901.mp3', expect.any(Object)))
   })
 
   it('uses the compact waveform instead of native controls and supports playback and seeking', async () => {
@@ -768,5 +768,74 @@ describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
     fireEvent.keyDown(optionBtn, { key: 'ArrowLeft' })
 
     expect(audio.currentTime).toBe(0)
+  })
+
+  it('falls back to authenticated /audio-stream blob when R2 presigned fetch hits CORS TypeError or 403 and revokes object URL on unmount', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    globalThis.fetch = fetchMock
+
+    vi.mocked(officialExamService.getAudioPlaybackUrl).mockResolvedValue({
+      ticketId: 'ticket-stream-1',
+      submissionId: 'sub-stream-1',
+      downloadUrl: 'https://r2.example.com/still-cors-blocked.webm',
+      audioHashSha256: 'sha-stream',
+      expiresAt: '2099-01-01T00:15:00Z',
+    })
+
+    const mockBlob = new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' })
+    const getAudioStreamBlobMock = vi.fn().mockResolvedValue(mockBlob)
+    const serviceObj = officialExamService as Record<string, unknown>
+    const previousStreamFn = serviceObj.getAudioStreamBlob
+    serviceObj.getAudioStreamBlob = getAudioStreamBlobMock
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:http://127.0.0.1:5173/mock-audio-stream-1')
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+
+    try {
+      const { container, unmount } = render(
+        <WaveformPlayer
+          audioUrl="https://r2.example.com/initial-cors-blocked.webm"
+          hashSha256="sha-stream"
+          studentCode="SE180001"
+          seatNumber={1}
+          ticketId="ticket-stream-1"
+          submissionId="sub-stream-1"
+        />,
+      )
+
+      await waitFor(() =>
+        expect(getAudioStreamBlobMock).toHaveBeenCalledWith(
+          'ticket-stream-1',
+          'sub-stream-1',
+          expect.any(AbortSignal),
+        ),
+      )
+
+      await waitFor(() =>
+        expect(container.querySelector('audio')).toHaveAttribute(
+          'src',
+          'blob:http://127.0.0.1:5173/mock-audio-stream-1',
+        ),
+      )
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      unmount()
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith(
+        'blob:http://127.0.0.1:5173/mock-audio-stream-1',
+      )
+    } finally {
+      if (previousStreamFn === undefined) {
+        Reflect.deleteProperty(serviceObj, 'getAudioStreamBlob')
+      } else {
+        serviceObj.getAudioStreamBlob = previousStreamFn
+      }
+      createObjectUrlSpy.mockRestore()
+      revokeObjectUrlSpy.mockRestore()
+    }
   })
 })

@@ -71,7 +71,9 @@ public sealed class GetStudentInClassSubmissionQueryHandler(
             .Select(q => new { q.Title, q.Content })
             .FirstOrDefaultAsync(cancellationToken);
 
-        bool canViewScores = submission.Shift?.Status == "FINALIZED";
+        bool canViewScores = submission.Shift is not null
+            && (submission.Shift.IsLocked
+                || string.Equals(submission.Shift.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase));
         bool canViewLecturerNotes = canViewScores;
 
         var response = new InClassExamSubmissionResponse(

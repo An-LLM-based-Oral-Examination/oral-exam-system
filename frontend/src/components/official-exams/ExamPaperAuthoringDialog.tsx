@@ -25,7 +25,6 @@ import { toast } from '@/components/common/toastStore'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { DIFFICULTY_LABELS, preparationError } from '@/lib/examPreparation'
-import { isLanguageCourse } from '@/lib/courseLanguage'
 import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { roundScore, roundWeight } from '@/lib/questionValidation'
 import {
@@ -69,16 +68,16 @@ const AI_INELIGIBLE_ARCHETYPES = new Set([
   'ORAL_REPRODUCTION',
   'ORAL_CLOZE_READ_ALOUD',
   'AI_ROLEPLAY',
+  'AUDIO_PROMPT_ORAL',
 ])
 
 function isAudioRequiredForSlot(
-  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode'|'questionTypeCode'>,
+  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode' | 'questionTypeCode'>,
   question?: Pick<PaperQuestionDraft, 'archetypeCode'>,
 ): boolean {
-  if(slot.questionTypeCode==='AUDIO_QA')return false
-  if (slotRequiresAudio(slot)) return true
   const archetype = normalizeQuestionArchetype(slot.archetypeCode ?? question?.archetypeCode)
-  return archetype === 'AUDIO_PROMPT_ORAL'
+  if (slot.questionTypeCode === 'AUDIO_QA' || archetype === 'AUDIO_PROMPT_ORAL') return false
+  return slotRequiresAudio(slot)
 }
 
 function validateSlotQuestion(
@@ -405,11 +404,12 @@ export function ExamPaperAuthoringDialog({
             slots[i].archetypeCode ?? q.archetypeCode,
           )
           const slotAllowsAudio =
-            isAudioRequiredForSlot(slots[i], q) ||
-            (isLanguageCourse(preparation.courseCode) &&
-              (resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
-                resolvedArchetype === 'ORAL_STANDARD')) ||
-            Boolean(q.audioObjectKey?.trim() || q.hasAudio)
+            resolvedArchetype !== 'AUDIO_PROMPT_ORAL' &&
+            slots[i].questionTypeCode !== 'AUDIO_QA' &&
+            (isAudioRequiredForSlot(slots[i], q) ||
+              resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+              resolvedArchetype === 'ORAL_STANDARD' ||
+              Boolean(q.audioObjectKey?.trim() || q.hasAudio))
           const safeAudioObjectKey = slotAllowsAudio ? q.audioObjectKey?.trim() || null : null
           const safeAuthoringConfigJson = paperConfig(q.authoringConfigJson,slots[i].itemGroups)
           const created = await service.createQuestion({

@@ -312,7 +312,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     getShifts.mockResolvedValueOnce([
       {
         id: 'existing-shift-1',
-        sessionId: 'session-1',
+        sessionId: 'session-other',
         shiftName: 'Ca mẫu',
         roomLab: 'Lab 201',
         startTime: '2026-11-19T08:00:00.000Z',
@@ -1622,5 +1622,77 @@ describe('ExaminationOfficerExamManagementPage', () => {
     const reopened = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
     await waitFor(() => expect(reopened.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
     expect(reopened.queryByText(/Đang tải danh sách môn/i)).not.toBeInTheDocument()
+  })
+
+  it('pauses on Step 3 review without auto-submitting when clicking Tiếp tục: Xem lại in Step 2', async () => {
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    await selectCourse()
+    goToStep2()
+    await waitFor(() => expect(screen.getByLabelText(/Giám thị/)).toBeEnabled())
+
+    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
+    fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Phòng 101' } })
+    fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
+    fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:00' } })
+    fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
+    fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+
+    // Bấm Tiếp tục: Xem lại ở Bước 2 -> phải dừng lại ở Bước 3, KHÔNG tự gọi createShift
+    const reviewButton = within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i })
+    fireEvent.click(reviewButton)
+
+    expect(await within(dialog).findByText(/Xác nhận thông tin trước khi tạo/i)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument()
+    expect(createShift).not.toHaveBeenCalled()
+    expect(batchOpenShifts).not.toHaveBeenCalled()
+  })
+
+  it('blocks creating duplicate FE shifts from the outer modal and directs officer into the existing FE session', async () => {
+    getShifts.mockResolvedValue([
+      {
+        id: 'existing-fe-shift',
+        sessionId: 'session-1',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 101',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:00:00.000Z',
+        proctorUserId: 'proctor-1',
+        examinerUserId: 'examiner-1',
+        proctorName: 'Nguyễn Giám thị',
+        examinerName: 'Nguyễn Giám khảo',
+        status: 'scheduled',
+        maxSeats: 24,
+        assignedTicketsCount: 3,
+      },
+    ])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await openCreateDialog()
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    expect(
+      await dialog.findByText(/Môn PRN231 đã có đợt Thi lần 1 đang mở/i),
+    ).toBeInTheDocument()
+    expect(
+      dialog.getAllByRole('button', { name: /Vào chi tiết Thi lần 1 để thêm ca/i }).length,
+    ).toBeGreaterThanOrEqual(1)
+    expect(dialog.queryByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeNull()
+
+    // Bấm chuyển nhanh sang Thi lại (RE) -> mở khóa lại Bước 1 -> Bước 2
+    fireEvent.click(dialog.getByRole('button', { name: /Mở đợt Thi lại/i }))
+    expect(
+      await dialog.findByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }),
+    ).toBeEnabled()
   })
 })

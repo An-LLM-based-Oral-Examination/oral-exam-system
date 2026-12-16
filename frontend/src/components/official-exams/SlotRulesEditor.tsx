@@ -4,6 +4,7 @@ import { rulesError } from '@/lib/paperPresentation'
 
 type Props = {
   code?: string | null
+  archetypeCode?: string | null
   groups: ItemGroupRule[]
   roles?: RoleplayRules | null
   onGroups: (value: ItemGroupRule[]) => void
@@ -13,9 +14,15 @@ type Props = {
 const field = 'mt-1 w-full rounded-lg border border-[#4988C4] bg-white px-2 py-2 text-sm'
 const panel =
   'col-span-full space-y-3 rounded-xl border border-[#bed6ee] bg-[#f4faff] p-3 text-xs font-semibold text-[#0F2854]'
-export function SlotRulesEditor({ code, groups, roles, onGroups, onRoles }: Props) {
+export function SlotRulesEditor({ code, archetypeCode, groups, roles, onGroups, onRoles }: Props) {
   const error = rulesError(groups, roles)
-  if (code === 'AI_ROLEPLAY')
+  const normalizedArchetype = archetypeCode?.trim().toUpperCase() ?? ''
+  const isRoleplay = normalizedArchetype === 'AI_ROLEPLAY' || code === 'AI_ROLEPLAY'
+  const isMultiItemGroup =
+    normalizedArchetype === 'STIMULUS_MULTI_ORAL' ||
+    (!normalizedArchetype &&
+      ['LISTENING_SPEAKING', 'READING_MULTI_ORAL', 'CUE_CARD_MULTI'].includes(code ?? ''))
+  if (isRoleplay)
     return (
       <div className={panel}>
         <label className="flex items-center gap-2">
@@ -50,7 +57,7 @@ export function SlotRulesEditor({ code, groups, roles, onGroups, onRoles }: Prop
         )}
       </div>
     )
-  if (!['LISTENING_SPEAKING', 'READING_MULTI_ORAL', 'CUE_CARD_MULTI'].includes(code ?? ''))
+  if (!isMultiItemGroup)
     return null
   const total = groups.reduce((n, g) => n + g.count, 0)
   return (

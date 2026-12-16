@@ -32,7 +32,7 @@ public sealed class ResumeInClassShiftCommandHandler(
             return Result<JoinInClassShiftResponse>.Failure(InClassShiftErrors.ShiftNotFound);
         }
 
-        if (!InClassShiftAcademicContext.IsOperational(shift.Class))
+        if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, cancellationToken))
         {
             return Result<JoinInClassShiftResponse>.Failure(InClassShiftErrors.ClassNotFound);
         }

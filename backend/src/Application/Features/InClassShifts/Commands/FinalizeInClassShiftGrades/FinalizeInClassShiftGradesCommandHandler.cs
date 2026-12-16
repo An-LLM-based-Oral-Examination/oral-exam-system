@@ -13,13 +13,15 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.InClassShifts.Commands.FinalizeInClassShiftGrades;
 
 public sealed class FinalizeInClassShiftGradesCommandHandler(
-    IApplicationDbContext context)
+    IApplicationDbContext context,
+    IGradingQueueChannel? gradingQueue = null)
     : IRequestHandler<FinalizeInClassShiftGradesCommand, Result<FinalizeInClassGradesResponse>>
 {
-    public Task<Result<FinalizeInClassGradesResponse>> Handle(
+    public async Task<Result<FinalizeInClassGradesResponse>> Handle(
         FinalizeInClassShiftGradesCommand request,
-        CancellationToken cancellationToken) =>
-        context.ExecuteShiftMutationAsync(
+        CancellationToken cancellationToken)
+    {
+        var outcome = await context.ExecuteShiftMutationAsync(
             request.ShiftId,
             isOfficial: false,
             async ct =>
@@ -30,7 +32,9 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
 
                 if (actor is null || !actor.IsActive || actor.Role != UserRole.Lecturer)
                 {
-                    return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized);
+                    return new FinalizeOutcome(
+                        Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized),
+                        ShouldAutoSubmit: false);
                 }
 
                 var shift = await context.InClassExamShifts
@@ -42,26 +46,40 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
 
                 if (shift is null)
                 {
-                    return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftNotFound);
+                    return new FinalizeOutcome(
+                        Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftNotFound),
+                        ShouldAutoSubmit: false);
                 }
 
                 bool isAssigned = shift.Class.LecturerId == actor.Id;
 
                 if (!isAssigned)
                 {
-                    return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized);
+                    return new FinalizeOutcome(
+                        Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized),
+                        ShouldAutoSubmit: false);
                 }
 
                 if (shift.IsLocked || shift.Status == "FINALIZED")
                 {
-                    return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftLocked);
+                    return new FinalizeOutcome(
+                        Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftLocked),
+                        ShouldAutoSubmit: false);
                 }
 
-                InClassShiftLifecycle.TryCloseIfDue(shift, DateTime.UtcNow);
+                var nowUtc = DateTime.UtcNow;
+                var transitionedToClosed = InClassShiftLifecycle.TryCloseIfDue(shift, nowUtc);
+                if (transitionedToClosed)
+                {
+                    // Lưu trạng thái CLOSED ngay trước khi kiểm tra bài chờ chấm để ca hết giờ không bị bật ngược về IN_PROGRESS.
+                    await context.SaveChangesAsync(ct);
+                }
 
                 if (shift.Status != "CLOSED")
                 {
-                    return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftMustBeClosedBeforeFinalizing);
+                    return new FinalizeOutcome(
+                        Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.ShiftMustBeClosedBeforeFinalizing),
+                        ShouldAutoSubmit: false);
                 }
 
                 var hasPendingSubmission = shift.Submissions.Any(submission => !submission.FinalScore.HasValue);
@@ -92,10 +110,11 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
 
                 if (hasPendingSubmission || hasIncompleteParticipant)
                 {
-                    return Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.PendingGradingBeforeFinalizing);
+                    return new FinalizeOutcome(
+                        Result<FinalizeInClassGradesResponse>.Failure(InClassShiftErrors.PendingGradingBeforeFinalizing),
+                        ShouldAutoSubmit: transitionedToClosed);
                 }
 
-                var nowUtc = DateTime.UtcNow;
                 foreach (var participant in shift.Participants)
                 {
                     if (string.Equals(participant.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
@@ -136,7 +155,26 @@ public sealed class FinalizeInClassShiftGradesCommandHandler(
                     shift.FinalizedAt
                 );
 
-                return Result<FinalizeInClassGradesResponse>.Success(response);
+                return new FinalizeOutcome(
+                    Result<FinalizeInClassGradesResponse>.Success(response),
+                    ShouldAutoSubmit: false);
             },
             cancellationToken);
+
+        if (outcome.ShouldAutoSubmit)
+        {
+            await InClassShiftAutoSubmit.SubmitMissingAsync(
+                context,
+                gradingQueue,
+                cancellationToken,
+                request.ShiftId,
+                respectClosedGrace: false);
+        }
+
+        return outcome.Result;
+    }
+
+    private sealed record FinalizeOutcome(
+        Result<FinalizeInClassGradesResponse> Result,
+        bool ShouldAutoSubmit);
 }

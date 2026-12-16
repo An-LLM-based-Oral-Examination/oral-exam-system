@@ -44,6 +44,8 @@ public sealed class OfficialExamAudioStreamTests
         await db.SaveChangesAsync();
 
         var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        storage.Setup(s => s.GetObjectMetadataAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorageObjectMetadata(key, 1, "audio/webm", null, null, null));
         storage.Setup(s => s.OpenReadStreamAsync(key, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new MemoryStream(new byte[] { 42 }));
         var handler = new GetOfficialExamAudioStreamQueryHandler(db, storage.Object);
@@ -51,7 +53,7 @@ public sealed class OfficialExamAudioStreamTests
         {
             var result = await handler.Handle(new(actor.Id, ticket.Id, target.Id), default);
             result.IsSuccess.Should().BeTrue(result.Error);
-            await using var stream = result.Value;
+            await using var stream = result.Value!.Stream;
             stream.ReadByte().Should().Be(42);
         }
         foreach (var (actor, sub) in new (User, Guid?)[]
@@ -63,6 +65,7 @@ public sealed class OfficialExamAudioStreamTests
             var denied = await handler.Handle(new(actor.Id, ticket.Id, sub), default);
             denied.IsSuccess.Should().BeFalse();
         }
+        storage.Verify(s => s.GetObjectMetadataAsync(key, It.IsAny<CancellationToken>()), Times.Exactly(2));
         storage.Verify(s => s.OpenReadStreamAsync(key, It.IsAny<CancellationToken>()), Times.Exactly(2));
         storage.VerifyNoOtherCalls();
     }

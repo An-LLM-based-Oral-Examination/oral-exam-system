@@ -128,6 +128,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
+        var hasStartedExam = ticket.ExamStartedAt.HasValue;
 
         var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
         var examSetId = ticket.SessionSet?.ExamSetId;
@@ -216,24 +217,71 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         : null)
                     ?? questionTypesById.GetValueOrDefault(esq.ExamQuestion.QuestionTypeId);
                 var typeCode = resolvedQuestionType?.Code?.Trim().ToUpperInvariant();
-                var audioOnly = typeCode == "AUDIO_QA";
                 var resolvedTypeName = resolvedQuestionType?.Name ?? sc.QuestionTypeName;
                 var resolvedArchetypeCode = resolvedQuestionType?.ArchetypeCode ?? sc.ArchetypeCode;
+                var audioOnly = string.Equals(typeCode, "AUDIO_QA", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(resolvedArchetypeCode, QuestionArchetype.AudioPromptOral, StringComparison.OrdinalIgnoreCase);
 
                 mediaBundle.QuestionAudioUrls.TryGetValue(esq.ExamQuestionId, out var signedAudio);
                 draftByQuestionId.TryGetValue(esq.ExamQuestionId, out var savedDraft);
 
                 // Tuyệt đối KHÔNG lộ ExpectedAnswer / ScoringNotes sang Kiosk thí sinh!
+                // Ở Lobby (chưa bấm Bắt đầu — !hasStartedExam), chỉ giữ metadata slot (để questions.length > 0 tương thích Desktop Kiosk v2.0)
+                // và ẩn toàn bộ nội dung đề thi để chống rò rỉ đề trước khi chạy đồng hồ.
+                if (!hasStartedExam)
+                {
+                    questionDtos.Add(new WorkstationExamQuestionDto(
+                        esq.ExamQuestionId,
+                        esq.OrderIndex,
+                        "Nội dung đang chờ bắt đầu",
+                        string.Empty,
+                        esq.ExamQuestion.BloomLevel,
+                        esq.ExamQuestion.Difficulty,
+                        null,
+                        null,
+                        sc.StructureSlotId,
+                        sc.SectionId,
+                        sc.SectionOrderIndex,
+                        sc.SlotOrderInSection,
+                        resolvedTypeName,
+                        sc.MaxPoints,
+                        sc.InputMode,
+                        sc.TranscriptBufferSeconds,
+                        sc.HasFollowUp,
+                        sc.MaxFollowUpQuestions,
+                        ArchetypeCode: resolvedArchetypeCode,
+                        GradingMode: sc.GradingMode,
+                        DurationSeconds: sc.DurationSeconds,
+                        PrepSeconds: sc.PrepSeconds,
+                        MinSubItems: sc.MinSubItems,
+                        MaxSubItems: sc.MaxSubItems,
+                        ContextSourceSlotId: sc.ContextSourceSlotId,
+                        MaxAudioPlays: sc.MaxAudioPlays,
+                        AllowNotepad: sc.AllowNotepad,
+                        KeepStimulusVisible: sc.KeepStimulusVisible,
+                        AudioObjectKey: esq.ExamQuestion.AudioObjectKey,
+                        AudioPresignedUrl: null,
+                        AudioPresignedExpiresAt: null,
+                        AuthoringConfigJson: null,
+                        QuestionTypeCode: typeCode,
+                        Items: [],
+                        SavedWritingDraft: null,
+                        EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code)));
+                    continue;
+                }
+
                 var kioskItems = (esq.ExamQuestion.Items ?? [])
                     .OrderBy(i => i.OrderIndex)
                     .Select(i =>
                     {
                         mediaBundle.ItemTtsAudioUrls.TryGetValue(i.Id, out var signedTts);
                         draftByItemId.TryGetValue(i.Id, out var itemDraft);
+                        var itemHasSignedAudio = !string.IsNullOrWhiteSpace(i.PromptTtsAudioKey)
+                            && signedTts is not null;
                         return new KioskQuestionItemDto(
                             Id: i.Id,
                             OrderIndex: i.OrderIndex,
-                            PromptText: audioOnly ? string.Empty : i.PromptText,
+                            PromptText: (audioOnly && itemHasSignedAudio) ? string.Empty : i.PromptText,
                             InternalWeight: i.InternalWeight,
                             PromptTtsAudioKey: i.PromptTtsAudioKey,
                             PromptTtsPresignedUrl: signedTts?.DownloadUrl,

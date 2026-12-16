@@ -1,4 +1,3 @@
-import '@/styles/eoPortal.css'
 import { useState } from 'react'
 import { BackLink } from '@/components/common/BackLink'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
@@ -66,14 +65,14 @@ function ProfileField({
     <div
       className={
         enhanced
-          ? 'flex min-w-0 items-start gap-3 rounded-xl border-[1.5px] border-[#6C99C9] bg-white px-3.5 py-3 shadow-[0_2px_6px_rgba(15,40,84,0.07)]'
+          ? 'flex min-w-0 items-start gap-3 rounded-xl border border-[#9EB7D2] bg-white px-3.5 py-3'
           : 'flex min-w-0 items-start gap-3 rounded-xl border border-[#9EB7D2] bg-[#F8FBFD] px-3.5 py-3'
       }
     >
       <span
         className={
           enhanced
-            ? 'mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_4px_10px_-2px_rgba(37,99,235,0.38)]'
+            ? 'mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[#1C4D8D] text-white'
             : 'mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-[#1C4D8D]'
         }
       >

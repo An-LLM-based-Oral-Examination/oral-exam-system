@@ -42,18 +42,20 @@ public class Task09OfficialAuthorizationTests
             Title = "Task09 session", CreatedBy = Guid.NewGuid(),
             ExamDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1))
         };
+        var seededProctor = Actor(UserRole.Proctor);
+        var seededExaminer = Actor(UserRole.Lecturer);
         var shift = new RealExamSessionShift
         {
             SessionId = session.Id, ShiftName = "Task09", RoomLab = "Lab", Status = "scheduled",
             StartTime = DateTime.UtcNow.AddHours(-2), EndTime = DateTime.UtcNow.AddHours(-1),
-            ExaminerUserId = Guid.NewGuid(), ProctorUserId = Guid.NewGuid()
+            ExaminerUserId = seededExaminer.Id, ProctorUserId = seededProctor.Id
         };
         if (course.SemesterId == Guid.Empty)
         {
             course.SemesterId = Guid.NewGuid();
             session.SemesterId = course.SemesterId;
         }
-        context.Users.Add(actor);
+        context.Users.AddRange(actor, seededProctor, seededExaminer);
         context.AcademicPrograms.Add(program);
         context.Courses.Add(course);
         context.OfficialExamSessions.Add(session);
@@ -176,6 +178,8 @@ public class Task09OfficialAuthorizationTests
             SeatNumber = 1,
             Status = ExamTicketStatus.Scheduled
         });
+        shift.StartTime = DateTime.UtcNow.AddHours(1);
+        shift.EndTime = DateTime.UtcNow.AddHours(2);
         await context.SaveChangesAsync();
 
         var examinerId = shift.ExaminerUserId;
@@ -469,6 +473,8 @@ public class Task09OfficialAuthorizationTests
             HandedOverBy = actor.Id,
             HandedOverAt = DateTime.UtcNow
         });
+        shift.StartTime = DateTime.UtcNow.AddHours(1);
+        shift.EndTime = DateTime.UtcNow.AddHours(2);
         await context.SaveChangesAsync();
         var result = await new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator())
             .Handle(new(actor.Id, shift.Id, student.Id, 1, "192.168.1.101"), default);

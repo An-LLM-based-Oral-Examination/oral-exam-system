@@ -732,4 +732,76 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     fireEvent.click(reassignBtn)
     expect(await screen.findByRole('dialog', { name: /Đổi Giám thị \/ Giám khảo/i })).toBeInTheDocument()
   })
+
+  it('ExaminationOfficerExamDetailPage exposes + Thêm SV directly on Step 2 shift cards so officer can add students right after creating a shift', async () => {
+    const futureStart = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    const futureEnd = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'ENT001',
+        title: 'ENT001 · FE',
+        examDate: futureStart.slice(0, 10),
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        candidateCount: 13,
+        allocatedCandidateCount: 3,
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-ca-2',
+        sessionId: 'session-1',
+        shiftName: 'Ca 2',
+        roomLab: 'Phòng 102',
+        startTime: futureStart,
+        endTime: futureEnd,
+        proctorUserId: 'p1',
+        proctorName: 'Giam Thi 2',
+        examinerUserId: 'e1',
+        examinerName: 'Nguyen Phuong Thao',
+        status: 'scheduled',
+        isExamPublished: false,
+        isGradesPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 0,
+      },
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-ca-2',
+      shiftName: 'Ca 2',
+      roomLab: 'Phòng 102',
+      shiftStatus: 'scheduled',
+      startTime: futureStart,
+      endTime: futureEnd,
+      totalSeats: 24,
+      assignedTicketsCount: 0,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [],
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const addStudentBtn = await screen.findByRole('button', { name: /\+ Thêm SV \(0\)/i })
+    expect(addStudentBtn).toBeEnabled()
+    fireEvent.click(addStudentBtn)
+    expect(await screen.findByRole('dialog', { name: /Thí sinh trong phòng/i })).toBeInTheDocument()
+  })
 })

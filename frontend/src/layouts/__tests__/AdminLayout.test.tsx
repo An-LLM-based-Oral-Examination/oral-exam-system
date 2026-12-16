@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminLayout } from '../AdminLayout'
@@ -228,5 +228,46 @@ describe('AdminLayout', () => {
 
     expect(screen.queryByRole('link', { name: 'Người dùng' })).toBeNull()
     expect(screen.queryByText('Giám sát & Tài khoản')).toBeNull()
+  })
+
+  it('guards against duplicate logout clicks and settles cleanly when Admin logout rejects', async () => {
+    mockResponsiveViewport(1280)
+    let rejectLogout!: (reason: Error) => void
+    const logoutMock = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectLogout = reject
+        }),
+    )
+    vi.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'admin-logout-1',
+        email: 'admin.logout@fpt.edu.vn',
+        fullName: 'Quản trị viên',
+        role: 'Admin',
+      },
+      hasRole: () => true,
+      logout: logoutMock,
+    } as never)
+
+    render(
+      <MemoryRouter initialEntries={['/admin/dashboard']}>
+        <AdminLayout>
+          <div>Dashboard</div>
+        </AdminLayout>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }))
+    const confirmButtons = screen.getAllByRole('button', { name: 'Đăng xuất' })
+    const confirmButton = confirmButtons[confirmButtons.length - 1]
+    fireEvent.click(confirmButton)
+    fireEvent.click(confirmButton)
+    expect(logoutMock).toHaveBeenCalledTimes(1)
+
+    rejectLogout(new Error('Network failure'))
+    await waitFor(() => {
+      expect(screen.queryByText('Đăng xuất khỏi hệ thống?')).not.toBeInTheDocument()
+    })
   })
 })

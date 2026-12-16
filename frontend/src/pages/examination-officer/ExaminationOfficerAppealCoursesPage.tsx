@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { eoUi } from '@/components/examination-officer/eoUi'
-import { eoSpotlightHandlers, stripVietnameseDiacritics } from '@/components/examination-officer/eoMotion'
+import { stripVietnameseDiacritics } from '@/components/examination-officer/eoMotion'
 import { appealsService } from '@/services/appeals.service'
 import { classService } from '@/services/class.service'
 import { officialExamService } from '@/services/officialExam.service'
@@ -55,7 +55,6 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
     <Link
       to={`/examination-officer/appeals/courses/${encodeURIComponent(group.courseId)}?semesterId=${encodeURIComponent(group.semesterId)}`}
       className={cn(eoUi.subCardInteractive, 'group flex min-h-48 flex-col justify-between p-4 sm:p-5')}
-      {...eoSpotlightHandlers}
     >
       <div>
         <div className="flex items-start justify-between gap-3">
@@ -67,7 +66,7 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
         <h3 className="mt-3 line-clamp-2 text-base leading-snug font-bold text-[#0F2854]">
           {group.courseName}
         </h3>
-        <p className="mt-2 text-xs text-[#526D8F]">
+        <p className="mt-2 text-xs font-medium text-[#314D70]">
           {counts.activeCount === 0 ? `${counts.cancelledCount} đơn đã hủy` : `Đã phân công ${counts.assigned} / ${counts.activeCount} đơn`}
         </p>
         {counts.activeCount > 0 ? <div
@@ -204,9 +203,9 @@ export function ExaminationOfficerAppealCoursesPage() {
         </div>
       ) : null}
 
-      <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-xl border border-[#A9C4E0] bg-white p-3.5 sm:flex-row sm:items-center sm:p-4">
+      <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-[#6392C4] bg-white p-3.5 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:flex-row sm:items-center sm:p-4">
         <label className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#526D8F]" aria-hidden="true" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
           <span className="sr-only">Tìm mã môn hoặc tên môn</span>
           <input
             className={cn(eoUi.inputField, 'pl-9')}
@@ -240,7 +239,7 @@ export function ExaminationOfficerAppealCoursesPage() {
                 'min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                 statusFilter === value
                   ? 'border-[#1C4D8D] bg-[#E4F2FC] text-[#0F2854]'
-                  : 'border-[#B8CCE1] bg-white text-[#48627F] hover:bg-[#F3F8FD]',
+                  : 'border-[#7EAAD6] bg-white text-[#2B476B] hover:border-[#1C4D8D] hover:bg-[#F3F8FD]',
               )}
             >
               {label}

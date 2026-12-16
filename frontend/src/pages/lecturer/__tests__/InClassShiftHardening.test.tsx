@@ -29,18 +29,6 @@ vi.mock('@/services/signalr.service', () => ({
   }),
 }))
 
-vi.mock('@/hooks/useSpeechRecognition', () => ({
-  useSpeechRecognition: () => ({
-    isSupported: true,
-    isListening: false,
-    transcript: '',
-    error: null,
-    startListening: vi.fn(),
-    stopListening: vi.fn(),
-    resetTranscript: vi.fn(),
-  }),
-}))
-
 vi.mock('@/services/speech.service', () => ({
   getSpeechRecognitionLangForCourse: () => 'vi-VN',
   getTtsVoiceForCourse: () => 'vi-VN',

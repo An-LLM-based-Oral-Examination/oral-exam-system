@@ -1485,6 +1485,7 @@ export function ExamAssignmentDialog({
                               aria-label={`Số bộ đề của ${l.fullName}`}
                               type="number"
                               min={1}
+                              max={30}
                               step={1}
                               value={selection[l.lecturerId] ?? ''}
                               disabled={!checked || busy}
@@ -1501,14 +1502,14 @@ export function ExamAssignmentDialog({
                             type="button"
                             aria-label={`Tăng số đề của ${l.fullName}`}
                             disabled={
-                              !checked || busy || Number(selection[l.lecturerId]) >= 2147483647
+                              !checked || busy || Number(selection[l.lecturerId]) >= 30
                             }
                             onClick={() => {
                               setSelection((old) => ({
                                 ...old,
                                 [l.lecturerId]: String(
                                   Math.min(
-                                    2147483647,
+                                    30,
                                     Math.max(1, (Number(old[l.lecturerId]) || 0) + 1),
                                   ),
                                 ),

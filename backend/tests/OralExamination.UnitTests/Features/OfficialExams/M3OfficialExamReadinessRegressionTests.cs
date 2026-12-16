@@ -226,7 +226,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
             RoomLab = "Lab 101",
             StartTime = DateTime.UtcNow.AddMinutes(-10),
             EndTime = DateTime.UtcNow.AddHours(2),
-            Status = ExamShiftWindow.InProgress,
+            Status = ExamShiftWindow.Scheduled,
             MaxSeats = 24
         };
 
@@ -367,6 +367,8 @@ public sealed class M3OfficialExamReadinessRegressionTests
         db.ExamSets.Add(sharedSet);
         db.OfficialExamSessionSets.Add(sharedSessionSet);
         db.StudentExamTickets.Add(unSetTicket);
+        shiftFe.Status = ExamShiftWindow.InProgress;
+        shiftFe.IsExamPublished = true;
         await db.SaveChangesAsync();
 
         var checkInHandler = new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator());
@@ -740,8 +742,8 @@ public sealed class M3OfficialExamReadinessRegressionTests
                 officer.Id,
                 session.Id,
                 "Ca Chiều",
-                DateTime.UtcNow.AddDays(1),
-                DateTime.UtcNow.AddDays(1).AddHours(2),
+                DateTime.UtcNow.AddMinutes(10),
+                DateTime.UtcNow.AddHours(2),
                 [new BatchOpenExamShiftRoomDto { RoomLab = "Lab 305", MaxSeats = 30, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]),
                 CancellationToken.None);
 
@@ -969,6 +971,7 @@ public sealed class M3OfficialExamReadinessRegressionTests
             ShiftName = "Ca 1",
             RoomLab = "Lab 1",
             ProctorUserId = proctor.Id,
+            IsExamPublished = true,
             Status = ExamShiftWindow.InProgress
         };
         var ticket = new StudentExamTicket
