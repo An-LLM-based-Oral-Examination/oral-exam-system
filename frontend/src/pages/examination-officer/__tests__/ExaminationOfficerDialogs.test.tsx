@@ -856,7 +856,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(await screen.findByRole('button', { name: /Công bố điểm/i })).toBeDisabled()
   })
 
-  it('allows 1-click Bắt đầu ca and Kết thúc ca transitions directly from Step 5', async () => {
+  it('starts and ends a shift in Step 5 and shows progress until grading is finalized', async () => {
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'session-1',
@@ -988,10 +988,11 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
     expect((await screen.findAllByText('Đã kết thúc')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Kết thúc ca' })).not.toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: /Công bố điểm/i })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Xem tiến độ' })).toHaveAttribute(
       'href',
       '/examination-officer/grades/shift-quick-1',
     )
+    expect(screen.queryByRole('link', { name: /Công bố điểm/i })).not.toBeInTheDocument()
   })
 
   it('BatchShiftCreatorModal auto-fills available staff on mount, keeps autoFillStaff pure under React.StrictMode, avoids cross-shift busy staff, and accepts 1..40 seats', async () => {

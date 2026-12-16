@@ -2198,7 +2198,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                                   )}
                                 >
                                   <FileBarChart2 className="size-4 shrink-0" />
-                                  {isGradesPublished ? 'Xem bảng điểm' : 'Công bố điểm'}
+                                  {isGradesPublished ? 'Xem bảng điểm' : shift.gradingFinalizedAt ? 'Công bố điểm' : 'Xem tiến độ'}
                                 </Link>
                               ) : (
                                 <button

@@ -285,6 +285,14 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("submission_id");
 
+                    b.Property<Guid?>("TargetItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_item_id");
+
+                    b.Property<Guid?>("TargetQuestionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_question_id");
+
                     b.Property<Guid>("TicketId")
                         .HasColumnType("uuid")
                         .HasColumnName("ticket_id");
@@ -318,6 +326,8 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.ToTable("appeal_requests", null, t =>
                         {
+                            t.HasCheckConstraint("ck_appeal_requests_scope", "(target_item_id IS NULL OR target_question_id IS NOT NULL) AND (target_question_id IS NULL OR submission_id IS NULL)");
+
                             t.HasCheckConstraint("ck_appeal_requests_scores", "(original_score IS NULL OR (original_score >= 0 AND original_score <= 10.00)) AND (proposed_score IS NULL OR (proposed_score >= 0 AND proposed_score <= 10.00))");
 
                             t.HasCheckConstraint("ck_appeal_requests_status", "status IN ('SUBMITTED_TO_EXAM_OFFICE', 'ASSIGNED_TO_LECTURER', 'REGRADED_BY_LECTURER', 'APPROVED', 'REJECTED', 'CANCELLED')");
@@ -4063,6 +4073,10 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<string>("ExtensionSettingsJson")
                         .HasColumnType("jsonb")
                         .HasColumnName("extension_settings_json");
+
+                    b.Property<DateTime?>("GradingFinalizedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("grading_finalized_at");
 
                     b.Property<bool>("IsExamPublished")
                         .ValueGeneratedOnAdd()

@@ -27,7 +27,7 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             return Result<AppealResponseDto>.Failure(AppealAuthorization.Forbidden);
         }
 
-        var appeal = await _context.AppealRequests
+        var query = _context.AppealRequests
             .AsNoTracking()
             .Include(a => a.Session)
             .Include(a => a.Ticket)
@@ -38,7 +38,15 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             .Include(a => a.Student)
             .Include(a => a.AssignedToUser)
             .Include(a => a.ReviewedByUser)
-            .FirstOrDefaultAsync(a => a.Id == request.Id, cancellationToken);
+            .AsQueryable();
+
+        if (actor.Role == UserRole.Lecturer)
+        {
+            query = query.AsSplitQuery()
+                .Include(a => a.Ticket).ThenInclude(t => t.Submissions).ThenInclude(s => s.GradingJob);
+        }
+
+        var appeal = await query.FirstOrDefaultAsync(a => a.Id == request.Id, cancellationToken);
 
         if (appeal == null)
         {
@@ -66,6 +74,7 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             appeal,
             coursesById: coursesById,
             semestersById: semestersById,
-            includeInitialExaminerIds: actor.Role == UserRole.ExaminationOfficer));
+            includeInitialExaminerIds: actor.Role == UserRole.ExaminationOfficer,
+            includePaperStatus: actor.Role == UserRole.Lecturer));
     }
 }

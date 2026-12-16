@@ -45,7 +45,7 @@ function shiftMatchesSemester(
 }
 
 function isShiftUnpublishedCompleted(shift: ExamShift): boolean {
-  return !shift.isGradesPublished && shift.status.trim().toLowerCase() === 'completed'
+  return !shift.isGradesPublished && Boolean(shift.gradingFinalizedAt) && shift.status.trim().toLowerCase() === 'completed'
 }
 
 function getGradePriorityRank(shift: ExamShift): number {
@@ -63,6 +63,7 @@ function getPublicationBadge(shift: ExamShift): { label: string; className: stri
   }
   const status = shift.status.trim().toLowerCase()
   if (status === 'completed') {
+    if (!shift.gradingFinalizedAt) return { label: 'Chờ hoàn tất hậu kiểm', className: eoUi.pillBrand }
     return {
       label: 'Sẵn sàng công bố',
       className: eoUi.pillWarning,
@@ -260,7 +261,7 @@ export function ExaminationOfficerGradeSelectorPage() {
         published += 1
       } else {
         const status = shift.status.trim().toLowerCase()
-        if (status === 'completed') unpublished += 1
+        if (isShiftUnpublishedCompleted(shift)) unpublished += 1
         else if (status === 'in_progress') inProgress += 1
       }
     }
@@ -537,7 +538,7 @@ export function ExaminationOfficerGradeSelectorPage() {
                     )}
                   >
                     <span>
-                      {shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : 'Mở công bố điểm'}
+                      {shift.isGradesPublished ? 'Xem bảng điểm & xuất file' : isReady ? 'Mở công bố điểm' : 'Xem tiến độ'}
                     </span>
                     <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
                   </Link>

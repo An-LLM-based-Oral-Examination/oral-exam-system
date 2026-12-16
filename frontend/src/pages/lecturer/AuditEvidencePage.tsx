@@ -16,7 +16,7 @@ import {
 } from './auditStatus'
 import { submissionNeedsAttention } from './reviewSections'
 import { questionParts, formatConfidence, formatSubmissionTabLabel } from './reviewAnswerUtils'
-import { reviewWeights } from './reviewWeights'
+import { findReviewSubmission, reviewWeights } from './reviewWeights'
 import { ViewSubmissionButton } from './ViewSubmissionButton'
 import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { RefreshButton } from '@/components/common/RefreshButton'
@@ -47,7 +47,7 @@ import {
   UsersRound,
   UserX,
 } from 'lucide-react'
-import { ReviewAnswer, ReviewTabs, QuestionScores, ReviewPoints, CONFIDENCE_THRESHOLD } from './ReviewAnswer'
+import { ReviewAnswer, ReviewTabs, ReviewPoints, CONFIDENCE_THRESHOLD } from './ReviewAnswer'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { StatusToast } from '@/components/common/toast'
@@ -132,6 +132,19 @@ function getSubDisplayedScore(sub: AuditMainSubmissionItem) {
 }
 
 
+function auditReasonChip(reason: string) {
+  switch (reason) {
+    case 'Chấm dự phòng':
+    case 'Bản ghi có tiếng ồn':
+    case 'Bỏ trống câu hỏi':
+    case 'Trả lời lạc đề':
+    case 'Từ chối trả lời':
+      return ds.warningChip
+    default:
+      return ds.dangerChip
+  }
+}
+
 const warningLabels: [RegExp, string][] = [
   [/SYSTEM_FALLBACK|chấm.*dự phòng/i, 'Chấm dự phòng'],
   [/AI confidence|độ tin cậy AI thấp/i, 'Độ tin cậy thấp'],
@@ -193,14 +206,14 @@ function ReviewStatusBadge({ candidate, published }: { candidate: AuditEvidenceI
   if (published || candidate.status.toUpperCase() === 'PUBLISHED') {
     return <span className={ds.successChip}>Đã công bố điểm</span>
   }
-  if (candidate.isManuallyReviewed || candidate.auditedByName || candidate.status.toUpperCase() === 'AUDITED') {
+  if (candidate.isManuallyReviewed) {
     return <span className={ds.successChip}>Đã hậu kiểm</span>
   }
   if (candidate.isLocked) return <span className={ds.infoChip}>Chờ công bố điểm</span>
   if (isKioskAutoLocked(candidate) || needsLecturerAttention(candidate)) {
     return <span className={ds.dangerChip}>Cần hậu kiểm</span>
   }
-  if (isPendingEvaluation(candidate)) return <span className={ds.mutedChip}>Chờ AI chấm</span>
+  if (isPendingEvaluation(candidate)) return <span className={ds.pendingChip}>Chờ AI chấm</span>
   return <span className={ds.infoChip}>AI đã chấm</span>
 }
 
@@ -271,6 +284,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
+  const [shiftRefreshKey, setShiftRefreshKey] = useState(0)
+  const refreshShift = () => {
+    setShiftRefreshKey(key => key + 1)
+    setReloadKey(key => key + 1)
+  }
   const lastLoadedShiftIdRef = useRef('')
   const availableShiftsRef = useRef<ExamShift[]>([])
 
@@ -313,7 +331,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       active = false
       window.clearTimeout(timer)
     }
-  }, [normalizedRole, user?.id])
+  }, [normalizedRole, user?.id, shiftRefreshKey])
 
   useEffect(() => {
     if (routeShiftId || isLoadingShifts || sortedShifts.length === 0) return
@@ -449,6 +467,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const lockedCount = evidence.filter((candidate) => candidate.isLocked).length
   const unlockedCount = evidence.length - lockedCount
   const alreadyPublished = isPublishedShift(activeShift, evidence)
+  const gradingFinalized = Boolean(activeShift?.gradingFinalizedAt)
 
   const finalizeStats = useMemo(() => {
     let aiKeptCount = 0
@@ -465,6 +484,10 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         continue
       }
       if (isAbsentOverrideReason(candidate.overrideReason)) {
+        markedAbsentCount += 1
+        continue
+      }
+      if (shiftEnded && statusUpper === 'SCHEDULED') {
         markedAbsentCount += 1
         continue
       }
@@ -491,18 +514,16 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       pendingAiCount,
       kioskAutoLockedCount,
     }
-  }, [evidence])
+  }, [evidence, shiftEnded])
 
   const finalizeBlockedReason = useMemo(() => {
     if (alreadyPublished) return 'Ca thi đã được Phòng Khảo thí công bố điểm.'
     if (activeShift && !shiftEnded) return 'Ca thi chưa kết thúc nên chưa thể chốt điểm toàn ca.'
-    if (unlockedCount === 0) return 'Toàn bộ thí sinh trong ca đã được chốt điểm.'
-    if (unmarkedScheduledCount > 0) {
-      return `Còn ${unmarkedScheduledCount} thí sinh vắng thi chưa chốt 0đ — bấm "Chốt vắng thi (0đ)" trước khi chốt toàn ca.`
-    }
+    if (gradingFinalized) return 'Ca thi đã hoàn tất hậu kiểm.'
     if (finalizeStats.kioskAutoLockedCount > 0) {
       return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
     }
+    if (!embedded && unmarkedScheduledCount > 0) return 'Hãy chốt vắng thi trước khi hoàn tất hậu kiểm.'
     if (embedded && pendingAuditCount > 0) {
       return `Còn ${pendingAuditCount} bài cần hậu kiểm trước khi hoàn tất hậu kiểm.`
     }
@@ -518,8 +539,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     finalizeStats.kioskAutoLockedCount,
     finalizeStats.pendingAiCount,
     shiftEnded,
-    unlockedCount,
     unmarkedScheduledCount,
+    gradingFinalized,
   ])
 
   const showFinalizeControl = Boolean(
@@ -532,7 +553,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   )
 
   const canMarkAbsent = Boolean(
-    canAudit &&
+    canAudit && !embedded &&
       routeShiftId &&
       !alreadyPublished &&
       unmarkedScheduledCount > 0 &&
@@ -549,7 +570,10 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     }
     for (const candidate of evidence) {
       const group = reviewGroup(candidate, shiftEnded, alreadyPublished)
-      if (!group) continue
+      if (!group) {
+        if (isAbsentCandidate(candidate, shiftEnded)) groups.all.push(candidate)
+        continue
+      }
       if (group !== 'finalized') groups[group].push(candidate)
       groups.all.push(candidate)
     }
@@ -561,6 +585,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     const source = embedded && filter !== 'suspended' && filter !== 'absent' ? reviewGroups[filter] : evidence
     const candidates = query ? source.filter((candidate) =>
       `${candidate.studentCode} ${candidate.fullName ?? ''}`.toLocaleLowerCase('vi-VN').includes(query)) : source
+    if (filter === 'absent') return candidates.filter((candidate) => isAbsentCandidate(candidate, shiftEnded))
     if (embedded) return candidates
     if (filter === 'attention') {
       return candidates.filter((candidate) => isAttentionGroupCandidate(candidate, shiftEnded))
@@ -570,9 +595,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     }
     if (filter === 'suspended') {
       return candidates.filter(isSuspendedCandidate)
-    }
-    if (filter === 'absent') {
-      return candidates.filter((candidate) => isAbsentCandidate(candidate, shiftEnded))
     }
     return candidates
   }, [candidateSearch, embedded, evidence, filter, reviewGroups, shiftEnded])
@@ -591,8 +613,10 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const activeCandidate =
     evidence.find((candidate) => getEvidenceItemKey(candidate) === visibleSelectedTicketId) ?? null
 
-  const candidateIndex = filteredEvidence.findIndex((candidate) => getEvidenceItemKey(candidate) === visibleSelectedTicketId)
+  const reviewableEvidence = filteredEvidence.filter((candidate) => !isAbsentCandidate(candidate, shiftEnded))
+  const candidateIndex = reviewableEvidence.findIndex((candidate) => getEvidenceItemKey(candidate) === visibleSelectedTicketId)
   const openCandidate = (candidate: (typeof evidence)[number]) => {
+    if (isAbsentCandidate(candidate, shiftEnded)) return
     const key = getEvidenceItemKey(candidate)
     const index = filteredEvidence.findIndex((item) => getEvidenceItemKey(item) === key)
     if (embedded && index >= 0) setCandidatePage(Math.floor(index / SECTION_LIST_PAGE_SIZE) + 1)
@@ -601,19 +625,19 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     setDrawerOpen(true)
   }
 
-  const mainSubmissions = useMemo(() => reviewWeights(activeCandidate?.mainSubmissions ?? [])
+  const mainSubmissions = useMemo(() => reviewWeights([...(activeCandidate?.mainSubmissions ?? []), ...(activeCandidate?.missingQuestions ?? [])])
     .sort((a, b) => a.orderIndex - b.orderIndex ||
       (a.questionItemOrderIndex ?? 0) - (b.questionItemOrderIndex ?? 0)), [activeCandidate])
   const activeSub: AuditMainSubmissionItem | null =
     mainSubmissions.length > 0
-      ? (mainSubmissions.find((sub) => sub.submissionId === selectedSubmissionId) ??
+      ? (findReviewSubmission(mainSubmissions, selectedSubmissionId) ??
         (embedded && mainSubmissions.find(submissionNeedsAttention) || mainSubmissions[0]))
       : null
 
   const groupedQuestion = embedded && questionParts(activeSub, mainSubmissions).length > 0
   const scrollKey = groupedQuestion ? activeSub?.examQuestionId : activeSub?.submissionId
   const activeSubmissionId = activeSub
-    ? activeSub.submissionId
+    ? activeSub.answerStatus === 'MISSING' ? null : activeSub.submissionId
     : (activeCandidate?.submissionId ?? null)
   const activeAiScore = activeSub ? activeSub.aiScore : (activeCandidate?.aiScore ?? null)
   const activeFinalScore = activeSub ? activeSub.finalScore : (activeCandidate?.finalScore ?? null)
@@ -728,6 +752,17 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         auditedScore: newScore,
         overrideReason: reason,
       })
+      if (embedded && activeSubmissionId) {
+        // Keep the drawer usable while the server recalculates the weighted totals.
+        const finalScore = Math.round(newScore * 100) / 100
+        const weightedFinalScore = activeMaxPoints == null ? null : Math.round(finalScore * activeMaxPoints * 10) / 100
+        setEvidence(current => current.map(candidate => candidate.ticketId !== activeCandidate.ticketId ? candidate : {
+          ...candidate,
+          mainSubmissions: candidate.mainSubmissions?.map(sub => sub.submissionId === activeSubmissionId
+            ? { ...sub, finalScore, weightedFinalScore }
+            : sub),
+        }))
+      }
       setOverrideTarget(null)
       setNotice('Đã lưu điểm hậu kiểm và lý do giải trình.')
       setReloadKey((key) => key + 1)
@@ -750,7 +785,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       setConfirmLockOpen(false)
       setNotice('Đã xác nhận hậu kiểm bài thi.')
       if (embedded && filter === 'attention') {
-        const remaining = filteredEvidence.filter((item) => item.ticketId !== activeCandidate.ticketId)
+        const remaining = reviewableEvidence.filter((item) => item.ticketId !== activeCandidate.ticketId)
         const nextIndex = Math.min(candidateIndex, remaining.length - 1)
         if (nextIndex >= 0) {
           openCandidate(remaining[nextIndex])
@@ -784,11 +819,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     setError('')
     setNotice('')
     try {
-      await officialExamService.finalizeShiftGrading(routeShiftId)
+      const result = await officialExamService.finalizeShiftGrading(routeShiftId)
+      setAvailableShifts(current => current.map(shift => shift.id === routeShiftId
+        ? { ...shift, gradingFinalizedAt: result.finalizedAt }
+        : shift))
       setConfirmFinalizeOpen(false)
-      setNotice(
-        'Đã hoàn tất hậu kiểm toàn ca. Phòng Khảo thí có thể công bố điểm.',
-      )
+      setNotice('Đã hoàn tất hậu kiểm toàn ca. Phòng Khảo thí có thể công bố điểm.')
       setReloadKey((key) => key + 1)
     } catch (finalizeError) {
       setConfirmFinalizeOpen(false)
@@ -832,13 +868,23 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     evidence.length === 0 ? 0 : Math.round((completedScoreCount / evidence.length) * 100)
 
   const reviewed = reviewGroups.reviewed.length
-  const totalPapers = reviewGroups.all.length
+  const totalPapers = reviewGroups.all.filter(candidate => !isAbsentCandidate(candidate, shiftEnded)).length
   const reviewPercent = totalPapers ? Math.round(reviewed / totalPapers * 100) : 0
   const shiftBadge = activeShift ? getShiftStatusBadgeMeta(
     activeShift, evidence.length > 0 && unlockedCount === 0,
   ) : null
   const shiftWindow = activeShift ? formatAuditShiftWindow(activeShift) : ''
-  const overrideForm = activeCandidate && (
+  const reviewNote = canAudit && activeCandidate && (activeCandidate.overrideReason || activeCandidate.auditedByName) && (
+    <p className={embedded
+      ? 'mt-2 max-h-15 overflow-y-auto text-xs leading-5 wrap-anywhere text-[#1E3A5F]'
+      : 'rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F]'}>
+      <strong className="text-[#0F2854]">
+        Ghi chú gần nhất của cả bài{activeCandidate.auditedByName && ` (${activeCandidate.auditedByName})`}
+      </strong>
+      {' · '}{activeCandidate.overrideReason || 'Đã xác nhận điểm hậu kiểm.'}
+    </p>
+  )
+  const overrideForm = activeCandidate && activeSub?.answerStatus !== 'MISSING' && (
     <ScoreOverrideForm
       key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
       dialogFormId={embedded ? "audit-score-adjustment" : undefined}
@@ -893,8 +939,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
             {!isLoading && evidence.length > 0 && (
               <li className="inline-flex items-center gap-1.5">
                 <UsersRound className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-                {reviewGroups.all.length} bài làm
-                {absentCount > 0 && ` · ${absentCount} vắng thi`}
+                {totalPapers} bài làm
+                {absentCount > 0 && ` · ${absentCount} không có bài`}
                 {suspendedCount > 0 && ` · ${suspendedCount} đình chỉ`}
               </li>
             )}
@@ -908,11 +954,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           onClick={() => setConfirmMarkAbsentOpen(true)}>
           <UserX className="size-4" aria-hidden="true" /> Chốt vắng thi ({unmarkedScheduledCount})
         </button>}
-        {showFinalizeControl && unlockedCount > 0 && <button type="button" className={ds.primaryButton}
+        {showFinalizeControl && !gradingFinalized && <button type="button" className={ds.primaryButton}
           disabled={Boolean(finalizeBlockedReason) || isFinalizingShift} onClick={() => setConfirmFinalizeOpen(true)}>
           <CheckCheck className="size-4" aria-hidden="true" /> {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất hậu kiểm'}
         </button>}
-        <RefreshButton label="Tải lại bằng chứng" busy={isLoading} onClick={() => setReloadKey((key) => key + 1)} />
+        <RefreshButton label="Tải lại bằng chứng" busy={isLoading} onClick={refreshShift} />
       </div>
     </div>
   )
@@ -1052,7 +1098,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
             </div>
           }
         />
-      ) : isLoading ? (
+      ) : isLoading && !(embedded && drawerOpen && evidence.length > 0) ? (
         <section className={ds.section}>{shiftHeader}<SectionListLoading label="Đang tải bài làm…" /></section>
       ) : evidence.length === 0 && error ? (
         <section className={ds.section}>{shiftHeader}<SectionListError /></section>
@@ -1133,7 +1179,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       <div className="h-full rounded-full bg-[#4988C4]" style={{ width: `${reviewPercent}%` }} />
                     </div>
                   </div>
-                  {showFinalizeControl && unlockedCount > 0 && finalizeBlockedReason && (
+                  {showFinalizeControl && !gradingFinalized && finalizeBlockedReason && (
                     <p className="text-xs font-medium text-[#795014]">{finalizeBlockedReason}</p>
                   )}
                 </div>
@@ -1181,7 +1227,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           Chốt vắng thi (0đ) cho {unmarkedScheduledCount} thí sinh
                         </button>
                       ) : null}
-                      {unlockedCount > 0 ? (
+                      {!gradingFinalized ? (
                         <button
                           type="button"
                           disabled={Boolean(finalizeBlockedReason) || isFinalizingShift}
@@ -1202,7 +1248,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                 ) : null}
               </div>
               <div className="flex shrink-0 gap-2">
-                <RefreshButton label="Tải lại bằng chứng" onClick={() => setReloadKey((key) => key + 1)} />
+                <RefreshButton label="Tải lại bằng chứng" onClick={refreshShift} />
               </div>
             </div>}
 
@@ -1221,6 +1267,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           { value: 'ai-graded', label: 'Không bắt buộc', count: reviewGroups['ai-graded'].length },
                           { value: 'waiting', label: 'Chờ AI chấm', count: reviewGroups.waiting.length },
                           { value: 'reviewed', label: 'Đã hậu kiểm', count: reviewGroups.reviewed.length },
+                          { value: 'absent', label: 'Không có bài', count: absentCount },
                           { value: 'all', label: 'Tất cả', count: reviewGroups.all.length },
                         ]} />
                   </div>
@@ -1315,8 +1362,28 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       const reasons = embedded || attention
                         ? auditReasons(candidate, lowestConfidence != null && lowestConfidence < CONFIDENCE_THRESHOLD)
                         : []
-                      const subCount = candidate.mainSubmissions?.length ?? 0
+                      const subCount = new Set([...(candidate.mainSubmissions ?? []), ...(candidate.missingQuestions ?? [])]
+                        .map(sub => sub.examQuestionId || sub.orderIndex)).size
                       if (embedded) {
+                        if (absent) return (
+                          <article key={itemKey} className={cn(ds.dividedListRow, 'flex min-w-0 items-center gap-3')}>
+                            {candidate.seatNumber > 0 && (
+                              <span className={cn(ds.listRowIcon, 'font-mono text-sm font-bold')}>
+                                <span className="sr-only">Ghế </span>{String(candidate.seatNumber).padStart(2, '0')}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <h3 className="text-base leading-snug font-bold wrap-anywhere text-[#0F2854]">
+                                {[candidate.studentCode, candidate.fullName || 'Chưa có họ tên'].filter(Boolean).join(' - ')}
+                              </h3>
+                              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                <span className={ds.warningChip}>Không có bài</span>
+                                <span className={ds.mutedChip}>{isAbsentOverrideReason(candidate.overrideReason)
+                                  ? 'Đã ghi nhận vắng thi' : 'Chưa vào phòng khi ca kết thúc'}</span>
+                              </div>
+                            </div>
+                          </article>
+                        )
                         const viewing = active && drawerOpen
                         const showFinalScore = hasReviewResult(candidate, alreadyPublished)
                         const finalScore = candidate.ticketTotalFinalScore ?? candidate.finalScore
@@ -1324,8 +1391,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         const followUpCount = candidate.followUpItems?.length ?? 0
                         return (
                           <article key={itemKey} onClick={() => openCandidate(candidate)}
-                            className={cn(ds.dividedListRow, 'grid cursor-pointer items-center gap-3 transition-colors lg:grid-cols-[minmax(0,1.5fr)_minmax(0,2fr)] lg:gap-6',
-                              viewing ? ds.listRowViewing : 'hover:bg-[#F4FBFD]')}>
+                            className={cn(ds.dividedListRow, 'grid items-center gap-3 transition-colors lg:grid-cols-[minmax(0,1.5fr)_minmax(0,2fr)] lg:gap-6',
+                              viewing ? ds.listRowViewing : 'cursor-pointer hover:bg-[#F4FBFD]')}>
                             <div className="flex min-w-0 items-center gap-3">
                               {candidate.seatNumber > 0 && (
                                 <span className={cn(ds.listRowIcon, 'font-mono text-sm font-bold')}>
@@ -1337,11 +1404,13 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                 <h3 className="text-base leading-snug font-bold wrap-anywhere text-[#0F2854]">
                                   {[candidate.studentCode, candidate.fullName || 'Chưa có họ tên'].filter(Boolean).join(' - ')}
                                 </h3>
-                                {(reasons.length > 0 || filter === 'all' || filter === 'ai-graded' || alreadyPublished) && (
+                                {(candidate.hasNoAnswers || reasons.length > 0 || filter === 'all' || filter === 'ai-graded' || alreadyPublished) && (
                                   <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                    {reasons.map((reason) => <span key={reason} className={ds.dangerChip}>{reason}</span>)}
-                                    {filter === 'ai-graded' ? (
-                                      <span className={lowestConfidence == null ? ds.mutedChip : ds.infoChip}>
+                                    {reasons.map((reason) => <span key={reason} className={auditReasonChip(reason)}>{reason}</span>)}
+                                    {candidate.hasNoAnswers ? (
+                                      <span className={ds.warningChip}>Không làm câu nào · 0.00đ</span>
+                                    ) : filter === 'ai-graded' ? (
+                                      <span className={lowestConfidence == null ? ds.mutedChip : lowestConfidence < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
                                         Độ tin cậy thấp nhất · {formatConfidence(lowestConfidence)}
                                       </span>
                                     ) : group !== 'attention' && (
@@ -1360,7 +1429,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                               <div>
                                 <span className="block text-xs font-medium text-[#526D8F]">Số câu</span>
                                 <span className="mt-0.5 block text-sm font-semibold text-[#1E3A5F]">
-                                  {subCount || 1} chính{followUpCount > 0 && ` · ${followUpCount} phụ`}
+                                  {subCount || (candidate.submissionId ? 1 : 0)} chính{followUpCount > 0 && ` · ${followUpCount} phụ`}
                                 </span>
                               </div>
                               <div>
@@ -1384,7 +1453,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         )
                       }
                       return (
-                        <button key={itemKey} type="button" onClick={() => openCandidate(candidate)}
+                        <button key={itemKey} type="button" disabled={absent} onClick={() => openCandidate(candidate)}
                           className={cn(
                             'w-full rounded-xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#1C4D8D]',
                             active
@@ -1429,7 +1498,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                   </span>
                                 ) : absent ? (
                                   <span className="rounded-full border border-[#CBD8E6] bg-[#EFF4F9] px-2 py-0.5 text-[11px] font-bold text-[#1E3A5F]">
-                                    Vắng thi · 0.00đ
+                                    Không có bài · 0.00đ
                                   </span>
                                 ) : candidate.hasNoAnswers ? (
                                   <span className="rounded-full border border-[#f3ddb0] bg-[#fff6e5] px-2 py-0.5 text-[11px] font-bold text-[#8d6118]">
@@ -1447,7 +1516,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                   </span>
                                 )}
                                 {reasons.map((reason) => (
-                                  <span key={reason} className={ds.dangerChip}>{reason}</span>
+                                  <span key={reason} className={auditReasonChip(reason)}>{reason}</span>
                                 ))}
                                 {pending && (
                                   <span className="rounded-full border border-[#f3ddb0] bg-[#fff6e5] px-2 py-1 text-xs font-bold text-[#8d6118]">
@@ -1455,6 +1524,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                   </span>
                                 )}
                               </div>
+                              {absent && <span className={cn(ds.mutedChip, 'mt-1')}>
+                                {isAbsentOverrideReason(candidate.overrideReason) ? 'Đã ghi nhận vắng thi' : 'Chưa vào phòng thi khi ca kết thúc'}
+                              </span>}
                             </div>
                             <div className="text-right">
                               <span className="font-mono text-base font-black text-[#1C4D8D]">
@@ -1476,14 +1548,14 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                   page={currentCandidatePage} pageCount={candidatePageCount} onPageChange={setCandidatePage} />}
               </aside>
 
-              <ExamReviewDetailSurface embedded={embedded} open={drawerOpen && Boolean(activeCandidate)}
+              <ExamReviewDetailSurface embedded={embedded} open={drawerOpen && Boolean(activeCandidate && !isAbsentCandidate(activeCandidate, shiftEnded))}
                 bodyClassName="bg-white p-0"
                 label={studentLabel} onClose={() => setDrawerOpen(false)}
                 header={activeCandidate && <>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <p className={overlay.eyebrow}>Hậu kiểm · {candidateIndex + 1}/{filteredEvidence.length} · Ghế {activeCandidate.seatNumber}</p>
+                        <p className={overlay.eyebrow}>Hậu kiểm · {candidateIndex + 1}/{reviewableEvidence.length} · Ghế {activeCandidate.seatNumber}</p>
                         <ReviewStatusBadge candidate={activeCandidate} published={alreadyPublished} />
                       </div>
                       <h2 className={cn(overlay.title, 'wrap-anywhere')}>{studentLabel}</h2>
@@ -1500,8 +1572,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           <Camera className="size-4" />
                         </button>
                       )}
-                      <ReviewNavigation index={candidateIndex} total={filteredEvidence.length}
-                        onSelect={(index) => openCandidate(filteredEvidence[index])} />
+                      <ReviewNavigation index={candidateIndex} total={reviewableEvidence.length}
+                        onSelect={(index) => openCandidate(reviewableEvidence[index])} />
                       <button type="button" aria-label="Đóng" className={cn(overlay.close, 'size-9 sm:size-9')}
                         onClick={() => setDrawerOpen(false)}><X className="size-4" /></button>
                     </div>
@@ -1521,15 +1593,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       </p>
                     </div>
                   </div>
+                  {reviewNote}
                 </>}
                 footer={embedded && canAudit && activeCandidate && !activeCandidate.isLocked && !alreadyPublished && (
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#9EB7D2] bg-white px-4 py-3">
                     {lockBlockedReason && <p className="min-w-0 flex-1 text-xs text-[#1E3A5F]">{lockBlockedReason}</p>}
-                    {!groupedQuestion && !activeIsKioskAutoLocked && activeSubmissionId && (
-                      <button type="button" className={ds.outlineButton} onClick={() => setOverrideTarget(activeSubmissionId)}>
-                        <Pencil className="size-4" /> Chỉnh điểm câu này
-                      </button>
-                    )}
                     {canLockActiveTicket && (
                       <button type="button" className={ds.primaryButton} disabled={isLocking} onClick={() => setConfirmLockOpen(true)}>
                         <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang xác nhận…' : 'Xác nhận'}
@@ -1543,7 +1611,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                 )}
                 {activeCandidate ? (
                   <div className={embedded ? 'space-y-4 p-4 sm:px-5' : 'space-y-3 p-4'}>
-                    <div className={embedded ? 'space-y-2 empty:hidden' : cn('rounded-2xl border border-[#9EB7D2] bg-white p-3.5', ds.panelShadow)}>
+                    <div className={embedded ? 'space-y-2 empty:hidden [&>*]:mt-0' : cn('rounded-2xl border border-[#9EB7D2] bg-white p-3.5', ds.panelShadow)}>
                       {!embedded && (
                       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                         <div className="flex items-center gap-3">
@@ -1638,8 +1706,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                             <div>
                               <p className="font-bold">Không làm câu nào · 0.00đ</p>
                               <p className="mt-0.5 font-medium">
-                                Thí sinh đã vào phòng thi nhưng không ghi nhận câu trả lời nào trong
-                                suốt ca thi (khác với Vắng thi).
+                                Hệ thống chưa ghi nhận câu trả lời nào trong bài đã nộp.
                               </p>
                             </div>
                           </div>
@@ -1654,12 +1721,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                             <UserX className="mt-0.5 size-4 shrink-0 text-[#1E3A5F]" />
                             <div>
                               <p className="font-bold text-[#0F2854]">
-                                Sinh viên vắng thi (0.00đ) — không cần chấm
+                                Không có bài · 0.00đ
                               </p>
                               <p className="mt-0.5 font-medium">
                                 {isAbsentOverrideReason(activeCandidate.overrideReason)
                                   ? formatAbsentReason(activeCandidate.overrideReason)
-                                  : 'Vé thi chưa vào phòng sau khi ca thi kết thúc. Hãy bấm Chốt vắng thi (0đ) trước khi hoàn tất hậu kiểm.'}
+                                  : 'Thí sinh chưa vào phòng khi ca kết thúc. Hệ thống sẽ ghi nhận 0 điểm khi hoàn tất hậu kiểm.'}
                               </p>
                             </div>
                           </div>
@@ -1668,9 +1735,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
 
                       {embedded ? !groupedQuestion && (
                         <>
-                          <QuestionScores activeMaxPoints={activeMaxPoints} activeWeightedAi={activeWeightedAi}
-                            activeWeightedFinal={activeWeightedFinal} activeAiScore={activeAiScore} activeFinalScore={activeFinalScore}
-                            showFinal={hasReviewResult(activeCandidate, alreadyPublished)} />
                           {mainSubmissions.length <= 1 && activeConfidence != null && activeConfidence >= CONFIDENCE_THRESHOLD && (
                             <p className="text-xs font-semibold text-[#526D8F]">Độ tin cậy AI · {formatConfidence(activeConfidence)}</p>
                           )}
@@ -1857,7 +1921,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
 
                       </>}
                       {(unassignedWarning || (!groupedQuestion && (activeSubNeedsAttention || warningDetails.size > 0 || (!embedded && ticketNeedsAttention)))) && (
-                        <div className="mt-2 flex items-start gap-2 rounded-lg border border-[#F0A7AE] bg-[#FFEEF0] px-3 py-2 text-xs font-medium leading-4 text-[#8C2836]">
+                        <div className="flex items-start gap-2 rounded-lg border border-[#F0A7AE] bg-[#FFEEF0] px-3 py-2 text-xs font-medium leading-4 text-[#8C2836]">
                           <ShieldAlert className="size-4 shrink-0 text-[#BB3044]" />
                           <ul className="min-w-0 space-y-1 wrap-anywhere [&:has(li+li)]:list-disc [&:has(li+li)]:pl-4">
                             {!groupedQuestion && lowConfidence && (
@@ -1869,7 +1933,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           </ul>
                         </div>
                       )}
-                      {!groupedQuestion && (embedded ? activeDisplayedScore == null && !activeSubNeedsAttention : isPendingEvaluation(activeCandidate) && !ticketNeedsAttention) && (
+                      {!groupedQuestion && activeSub?.answerStatus !== 'MISSING' && activeSub?.answerStatus !== 'UNRECORDED' && activeSub?.answerStatus !== 'PROCESSING' && !activeCandidate.hasNoAnswers && (embedded ? activeDisplayedScore == null && !activeSubNeedsAttention : isPendingEvaluation(activeCandidate) && !ticketNeedsAttention) && (
                         <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#ead9ae] bg-[#fff9ec] p-3 text-xs leading-relaxed text-[#805a20]">
                           <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                           Bài nộp chưa có đủ điểm hoặc thông tin phân loại độ tin cậy. Vui lòng chờ
@@ -1878,7 +1942,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       )}
                     </div>
 
-                    <ReviewAnswer onPartChange={setSelectedSubmissionId} key={activeCandidate.ticketId + ':' + scrollKey} activeCandidate={activeCandidate}
+                    <ReviewAnswer onReloadEvidence={() => setReloadKey(key => key + 1)}
+                      onPartChange={setSelectedSubmissionId} key={activeCandidate.ticketId + ':' + scrollKey} activeCandidate={activeCandidate}
                       activeSub={activeSub} activeMaxPoints={activeMaxPoints} mainSubmissions={mainSubmissions} embedded={embedded}
                       showFinal={hasReviewResult(activeCandidate, alreadyPublished)}
                       onEditPart={canAudit && !activeCandidate.isLocked && !alreadyPublished && !activeIsKioskAutoLocked &&
@@ -1886,18 +1951,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         ? id => { setSelectedSubmissionId(id); setOverrideTarget(id) } : undefined}
                       enableKeyboardShortcuts={!overrideTarget && !confirmLockOpen && !confirmFinalizeOpen && !confirmMarkAbsentOpen && !photoTarget} />
 
-                    {canAudit && (activeCandidate.overrideReason || activeCandidate.auditedByName) && (
-                      <div className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F]">
-                        <span className="font-bold text-[#0F2854]">
-                          Hậu kiểm gần nhất
-                          {activeCandidate.auditedByName
-                            ? ` (${activeCandidate.auditedByName})`
-                            : ''}
-                          :
-                        </span>{' '}
-                        {activeCandidate.overrideReason || 'Đã xác nhận điểm hậu kiểm.'}
-                      </div>
-                    )}
+                    {!embedded && reviewNote}
 
                     {canAudit &&
                       (isSuspendedCandidate(activeCandidate) ? (
@@ -1994,7 +2048,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           icon={BadgeCheck}
           eyebrow="HẬU KIỂM BÀI THI"
           title="Xác nhận hậu kiểm bài thi?"
-          message={`Điểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được khóa sau khi xác nhận. Bạn sẽ không thể chỉnh sửa trực tiếp điểm của bài này.`}
+          message={`Điểm của ${[activeCandidate.studentCode, activeCandidate.fullName].filter(Boolean).join(' - ')} sẽ được khóa sau khi xác nhận. Bạn sẽ không thể sửa điểm bài này. Để chuyển kết quả cho Khảo thí, hãy chọn “Hoàn tất hậu kiểm” ở cấp ca.`}
           confirmLabel="Xác nhận"
           cancelLabel="Kiểm tra lại"
           pending={isLocking}
@@ -2013,7 +2067,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           eyebrow="HẬU KIỂM TOÀN CA"
           title="Hoàn tất hậu kiểm toàn ca?"
           message={embedded
-            ? `Đã hậu kiểm ${reviewed}/${totalPapers} bài. Hệ thống sẽ giữ điểm hiện tại và khóa các bài còn mở để Phòng Khảo thí công bố điểm.`
+            ? `Đã hậu kiểm ${reviewed}/${totalPapers} bài. ${unmarkedScheduledCount > 0 ? `${unmarkedScheduledCount} thí sinh chưa vào phòng sẽ được ghi nhận không có bài (0 điểm). ` : ''}Hệ thống sẽ khóa các bài còn mở và cho phép Phòng Khảo thí công bố điểm.`
             : `Tổng ${evidence.length} thí sinh gồm: ${finalizeStats.aiKeptCount} bài giữ điểm AI, ${finalizeStats.manualAuditedCount} bài đã hậu kiểm/chỉnh tay, ${finalizeStats.markedAbsentCount} bài Vắng thi (0đ), ${finalizeStats.suspendedTicketCount} bài Đình chỉ (0đ). Sau khi chốt điểm toàn ca, các bài chưa khóa sẽ được khóa điểm để Phòng Khảo thí công bố điểm chính thức.`}
           confirmLabel="Hoàn tất hậu kiểm"
           cancelLabel="Kiểm tra lại"

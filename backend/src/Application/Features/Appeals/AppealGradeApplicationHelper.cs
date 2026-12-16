@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 
@@ -15,7 +16,7 @@ namespace OralExamination.Application.Features.Appeals;
 /// </summary>
 internal static class AppealGradeApplicationHelper
 {
-    internal static async Task ApplyApprovedAppealGradeAndRehashAsync(
+    internal static async Task<Result> ApplyApprovedAppealGradeAndRehashAsync(
         IApplicationDbContext context,
         AppealRequest appeal,
         decimal approvedScore,
@@ -76,41 +77,65 @@ internal static class AppealGradeApplicationHelper
                 .ThenInclude(q => q.Items)
             .ToListAsync(cancellationToken);
 
+        var scoped = appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue;
+        var auditedScore = approvedScore;
+        if (scoped)
+        {
+            // Missing answers have no submission row. Include earlier decisions and this
+            // pending change only for aggregation, without creating student submissions.
+            var decisions = await MissingAnswerScores.Approved(context)
+                .Where(a => a.TicketId == appeal.TicketId && a.Id != appeal.Id)
+                .ToListAsync(cancellationToken);
+            if (appeal.TargetQuestionId.HasValue)
+            {
+                var assigned = ticketSetQuestions.FirstOrDefault(q => q.ExamQuestionId == appeal.TargetQuestionId);
+                if (assigned is null || (appeal.TargetItemId.HasValue
+                    ? !assigned.ExamQuestion.Items.Any(i => i.Id == appeal.TargetItemId)
+                    : assigned.ExamQuestion.Items.Count > 0))
+                {
+                    return Result.Failure("CONFLICT: Không xác định được câu hoặc ý đã giao.");
+                }
+
+                decisions.Add(appeal);
+            }
+
+            var total = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                ticketSubmissions.Concat(MissingAnswerScores.Project(decisions)),
+                ticketSetQuestions,
+                treatEmptyAsZero: true);
+            if (!total.HasValue)
+            {
+                return Result.Failure("CONFLICT: Không tính được tổng điểm sau phúc khảo.");
+            }
+
+            auditedScore = total.Value;
+        }
+
         var audit = await context.LecturerAudits
             .FirstOrDefaultAsync(a => a.TicketId == appeal.TicketId, cancellationToken);
         if (audit != null)
         {
-            if (!string.IsNullOrWhiteSpace(normalizedNotes))
+            if (!string.IsNullOrWhiteSpace(normalizedNotes)
+                && audit.OverrideReason?.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase) != true)
             {
                 audit.OverrideReason = normalizedNotes;
             }
 
-            if (appeal.SubmissionId.HasValue && appeal.SubmissionId.Value != Guid.Empty)
-            {
-                audit.AuditedScore = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
-                        ticketSubmissions,
-                        ticketSetQuestions,
-                        treatEmptyAsZero: true)
-                    ?? approvedScore;
-            }
-            else
-            {
-                audit.AuditedScore = approvedScore;
-            }
+            audit.AuditedScore = auditedScore;
         }
-        else if (!appeal.SubmissionId.HasValue)
+        else if (!appeal.SubmissionId.HasValue || ticketSetQuestions.Count > 0)
         {
             audit = new LecturerAudit
             {
                 Id = Guid.NewGuid(),
                 TicketId = appeal.TicketId,
                 LecturerId = appeal.AssignedTo ?? fallbackLecturerId,
-                OriginalAiScore = appeal.OriginalScore
+                OriginalAiScore = (scoped ? null : appeal.OriginalScore)
                     ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(ticketSubmissions, ticketSetQuestions)
                     ?? 0m,
-                AuditedScore = approvedScore,
+                AuditedScore = auditedScore,
                 OverrideReason = string.IsNullOrWhiteSpace(normalizedNotes)
-                    ? "Điều chỉnh điểm toàn vé theo kết quả chấm lại phúc khảo."
+                    ? "Điều chỉnh điểm theo kết quả chấm lại phúc khảo."
                     : normalizedNotes,
                 IsLocked = true,
                 AuditedAt = DateTime.UtcNow
@@ -169,5 +194,7 @@ internal static class AppealGradeApplicationHelper
             shift.CertificateThumbprint = pdfSigner?.GetActiveCertificateThumbprint() ?? shift.CertificateThumbprint;
             shift.CertificateSignedAt = DateTime.UtcNow;
         }
+
+        return Result.Success();
     }
 }

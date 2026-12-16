@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.Appeals.DTOs;
 using OralExamination.Application.Features.Notifications;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -99,7 +100,8 @@ internal static class AppealWorkflowEffects
         Semester? semesterOverride = null,
         IReadOnlyDictionary<Guid, Course>? coursesById = null,
         IReadOnlyDictionary<Guid, Semester>? semestersById = null,
-        bool includeInitialExaminerIds = false)
+        bool includeInitialExaminerIds = false,
+        bool includePaperStatus = false)
     {
         var session = sessionOverride ?? appeal.Ticket?.Shift?.Session ?? appeal.Session;
         var resolvedCourseId = courseOverride?.Id
@@ -133,6 +135,11 @@ internal static class AppealWorkflowEffects
             SemesterId = resolvedSemesterId,
             SemesterCode = semester?.Code,
             SubmissionId = appeal.SubmissionId,
+            TargetQuestionId = appeal.TargetQuestionId,
+            TargetItemId = appeal.TargetItemId,
+            PaperStatus = !includePaperStatus || appeal.Ticket is null ? null
+                : OfficialExamTicketScoreHelper.IsAbsent(appeal.Ticket) ? "ABSENT"
+                : OfficialExamTicketScoreHelper.HasNoAnswers(appeal.Ticket) ? "NO_ANSWERS" : null,
             Reason = appeal.Reason,
             Status = appeal.Status,
             AssignedTo = appeal.AssignedTo,

@@ -23,7 +23,7 @@ internal static class OfficialExamTicketScoreHelper
         && ticket.LecturerAudit is null
         && !ticket.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase));
 
-    private static bool HasSubstantiveSubmissionContent(ExamQuestionSubmission submission) =>
+    internal static bool HasSubstantiveSubmissionContent(ExamQuestionSubmission submission) =>
         !string.IsNullOrWhiteSpace(submission.TranscriptWhisper)
         || !string.IsNullOrWhiteSpace(submission.InitialVoiceTranscript)
         || !string.IsNullOrWhiteSpace(submission.WrittenAnswerText)
@@ -76,7 +76,8 @@ internal static class OfficialExamTicketScoreHelper
             .Where(submission => !string.Equals(submission.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (nonDraftSubmissions.Any(HasSubstantiveSubmissionContent))
+        // A scored answer can outlive its recording/transcript. Never label a positive result as a blank paper.
+        if (nonDraftSubmissions.Any(s => HasSubstantiveSubmissionContent(s) || (s.FinalScore ?? s.AiScore) > 0m))
         {
             return false;
         }

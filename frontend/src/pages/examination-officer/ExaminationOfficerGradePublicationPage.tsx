@@ -180,7 +180,7 @@ export function ExaminationOfficerGradePublicationPage() {
   }, [shiftId, load])
 
   const executePublish = async () => {
-    if (actionPendingRef.current || busy || !shiftId) return
+    if (actionPendingRef.current || !canPublish || !shiftId) return
     actionPendingRef.current = true
     setBusy(true)
     setError('')
@@ -321,6 +321,7 @@ export function ExaminationOfficerGradePublicationPage() {
     return evidence.some((item) => item.status.toUpperCase() === 'PUBLISHED')
   }, [evidence, overview, published, shift])
 
+  const gradingFinalized = isAlreadyPublished || Boolean(overview?.gradingFinalizedAt ?? shift?.gradingFinalizedAt)
   const effectiveShiftStatus = (overview?.status ?? shift?.status ?? '').trim().toLowerCase()
   const effectiveEndTime = overview?.endTime ?? shift?.endTime ?? null
   const isShiftEnded = useMemo(() => {
@@ -388,8 +389,12 @@ export function ExaminationOfficerGradePublicationPage() {
         `Cần Giám khảo chốt điểm toàn bộ ${evidence.length}/${evidence.length} bài (hiện đã chốt ${lockedCount}/${evidence.length}) trước khi công bố điểm.`,
       )
     }
+    if (evidence.length > 0 && !gradingFinalized && unlockedCount === 0) {
+      reasons.push('Giảng viên cần chọn “Hoàn tất hậu kiểm” cho ca này trước khi công bố điểm.')
+    }
     return reasons
   }, [
+    gradingFinalized,
     evidence.length,
     kioskAutoLockedPendingCount,
     lockedCount,
@@ -404,6 +409,7 @@ export function ExaminationOfficerGradePublicationPage() {
     !busy &&
     !loading &&
     !isAlreadyPublished &&
+    gradingFinalized &&
     evidence.length > 0 &&
     ungradedCount === 0 &&
     unlockedCount === 0 &&
@@ -445,9 +451,9 @@ export function ExaminationOfficerGradePublicationPage() {
       },
       {
         key: 'examiner-lock',
-        title: '3. Giám khảo chốt khóa điểm',
+        title: '3. Hoàn tất hậu kiểm toàn ca',
         ready:
-          evidence.length > 0 && unlockedCount === 0 && unresolvedSuspiciousCount === 0,
+          gradingFinalized && evidence.length > 0 && unlockedCount === 0 && unresolvedSuspiciousCount === 0,
         detail:
           evidence.length === 0
             ? 'Chưa có bài chấm'
@@ -455,11 +461,14 @@ export function ExaminationOfficerGradePublicationPage() {
               ? `Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa hậu kiểm`
               : unlockedCount > 0
                 ? `Đã chốt ${lockedCount}/${evidence.length} thí sinh`
-                : `Đã chốt khóa đủ ${lockedCount}/${evidence.length} thí sinh`,
+                : gradingFinalized
+                  ? 'Giảng viên đã hoàn tất hậu kiểm toàn ca'
+                  : 'Chờ giảng viên hoàn tất hậu kiểm toàn ca',
       },
     ],
     [
       effectiveShiftStatus,
+      gradingFinalized,
       evidence.length,
       kioskAutoLockedPendingCount,
       lockedCount,

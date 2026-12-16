@@ -1,3 +1,4 @@
+import { answerScore } from './reviewWeights'
 import { formatSectionHeading } from '@/lib/formatSectionHeading'
 import type { AuditMainSubmissionItem } from '@/types/officialExam.types'
 
@@ -31,7 +32,7 @@ export function reviewSections(items: AuditMainSubmissionItem[], targetId?: stri
       let graded = true
       for (const q of questions) {
         const max = q.effectiveMaxPoints ?? q.maxPoints
-        const score = q.weightedFinalScore ?? q.weightedAiScore
+        const { points: score } = answerScore(q, max, true)
         if (max == null || score == null) graded = false
         maximum += max ?? 0
         earned += score ?? 0

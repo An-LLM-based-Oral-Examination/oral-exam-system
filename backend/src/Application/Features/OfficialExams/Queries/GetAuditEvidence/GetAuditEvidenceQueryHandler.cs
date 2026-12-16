@@ -128,11 +128,14 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
                 .Select(log => log.EntityId!.Value)
                 .ToListAsync(cancellationToken)).ToHashSet();
 
+        var approvedMissing = (await MissingAnswerScores.Approved(_context)
+            .Where(a => a.Ticket.ShiftId == request.ShiftId).ToListAsync(cancellationToken))
+            .ToLookup(a => a.TicketId);
         var items = new List<AuditEvidenceItemDto>(tickets.Count);
         foreach (var ticket in tickets)
         {
-            var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken);
-            item.IsManuallyReviewed = ticket.LecturerAudit != null || reviewedIds.Contains(ticket.Id);
+            var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken, approvedMissing[ticket.Id]);
+            item.IsManuallyReviewed = reviewedIds.Contains(ticket.Id);
             items.Add(item);
         }
 

@@ -10,6 +10,8 @@ public partial class AppealRequest
     public Guid StudentId { get; set; }
     public Guid SessionId { get; set; }
     public Guid? SubmissionId { get; set; }
+    public Guid? TargetQuestionId { get; set; }
+    public Guid? TargetItemId { get; set; }
     public string Reason { get; set; } = null!;
     public string Status { get; set; } = "SUBMITTED_TO_EXAM_OFFICE";
     public Guid? AssignedTo { get; set; }

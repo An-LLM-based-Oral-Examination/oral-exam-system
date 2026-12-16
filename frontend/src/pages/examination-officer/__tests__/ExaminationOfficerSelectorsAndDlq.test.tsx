@@ -131,6 +131,7 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
       }),
       makeShift({
         id: 's-ready',
+        gradingFinalizedAt: '2026-11-20T10:00:00Z',
         shiftName: 'Ca Chờ Công Bố',
         status: 'completed',
         isGradesPublished: false,

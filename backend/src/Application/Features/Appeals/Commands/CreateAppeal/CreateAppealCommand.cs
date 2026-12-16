@@ -12,5 +12,7 @@ public sealed record CreateAppealCommand(
     Guid StudentId,
     Guid TicketId,
     Guid? SubmissionId,
-    string Reason
+    string Reason,
+    Guid? TargetQuestionId = null,
+    Guid? TargetItemId = null
 ) : IRequest<Result<AppealResponseDto>>;

@@ -362,7 +362,7 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(125, "121 existing constraints + 4 check-in verification and follow-up attempt constraints");
+        allCheckConstraints.Count.Should().Be(126, "the model includes the appeal target scope constraint");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
@@ -725,6 +725,9 @@ public class DomainEntitiesAndDbContextTests
         var appealScoresCheck = appealType.GetCheckConstraints().FirstOrDefault(c => c.Name == "ck_appeal_requests_scores");
         appealScoresCheck.Should().NotBeNull("AppealRequest phải có ck_appeal_requests_scores");
         appealScoresCheck!.Sql.Should().Be("(original_score IS NULL OR (original_score >= 0 AND original_score <= 10.00)) AND (proposed_score IS NULL OR (proposed_score >= 0 AND proposed_score <= 10.00))");
+
+        appealType.GetCheckConstraints().Single(c => c.Name == "ck_appeal_requests_scope").Sql
+            .Should().Be("(target_item_id IS NULL OR target_question_id IS NOT NULL) AND (target_question_id IS NULL OR submission_id IS NULL)");
 
         // 3. ai_evaluations cot_trace
         var aiEvalType = model.FindEntityType(typeof(AiEvaluation))!;

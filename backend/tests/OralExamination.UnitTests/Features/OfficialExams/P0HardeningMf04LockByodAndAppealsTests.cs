@@ -25,6 +25,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
+using OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading;
 using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
@@ -469,7 +470,15 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             await directSeed.SaveChangesAsync();
         }
 
-        // 3. PublishGrades on a shift where 100% of tickets have IsLocked=true & Status=LOCKED MUST succeed (no deadlock!)
+        // A shift with no unlocked tickets must still accept an explicit handoff.
+        await using (var handoffContext = CreateDbContext(dbName, withLockInterceptor: true))
+        {
+            var result = await new FinalizeShiftGradingCommandHandler(handoffContext)
+                .Handle(new FinalizeShiftGradingCommand(examinerId, shiftId), default);
+            result.IsSuccess.Should().BeTrue(result.Error);
+            result.Value.FinalizedCount.Should().Be(0);
+        }
+
         await using var publishContext = CreateDbContext(dbName, withLockInterceptor: true);
         var publishHandler = new PublishGradesCommandHandler(publishContext);
         var publish = await publishHandler.Handle(new PublishGradesCommand(shiftId, officerId), CancellationToken.None);

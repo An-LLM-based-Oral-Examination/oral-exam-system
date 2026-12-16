@@ -516,7 +516,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             .Entries<AppealRequest>()
             .Any(a => IsAuthorizedApprovedAppealTransition(a)
                 && a.Entity.TicketId == ticketId
-                && (a.Entity.SubmissionId.HasValue || a.Entity.ProposedScore!.Value == auditedScore));
+                && (a.Entity.SubmissionId.HasValue || a.Entity.TargetQuestionId.HasValue || a.Entity.ProposedScore!.Value == auditedScore));
 
     private static bool IsAuthorizedApprovedAppealTransition(EntityEntry<AppealRequest> appealEntry) =>
         IsLegacyOfficerApprovedAppealTransition(appealEntry)
@@ -526,6 +526,8 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         appealEntry.State == EntityState.Modified
         && !appealEntry.Property(nameof(AppealRequest.TicketId)).IsModified
         && !appealEntry.Property(nameof(AppealRequest.SubmissionId)).IsModified
+        && !appealEntry.Property(nameof(AppealRequest.TargetQuestionId)).IsModified
+        && !appealEntry.Property(nameof(AppealRequest.TargetItemId)).IsModified
         && !appealEntry.Property(nameof(AppealRequest.ProposedScore)).IsModified
         && appealEntry.Property(nameof(AppealRequest.Status)).OriginalValue is string origStatus
         && string.Equals(origStatus, AppealStatus.RegradedByLecturer, StringComparison.OrdinalIgnoreCase)
@@ -537,6 +539,8 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         appealEntry.State == EntityState.Modified
         && !appealEntry.Property(nameof(AppealRequest.TicketId)).IsModified
         && !appealEntry.Property(nameof(AppealRequest.SubmissionId)).IsModified
+        && !appealEntry.Property(nameof(AppealRequest.TargetQuestionId)).IsModified
+        && !appealEntry.Property(nameof(AppealRequest.TargetItemId)).IsModified
         && !appealEntry.Property(nameof(AppealRequest.AssignedTo)).IsModified
         && appealEntry.Entity.AssignedTo.HasValue
         && appealEntry.Entity.AssignedTo.Value != Guid.Empty
@@ -562,6 +566,8 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                     appealEntry.Entity.Id,
                     appealEntry.Entity.TicketId,
                     appealEntry.Entity.SubmissionId,
+                    appealEntry.Entity.TargetQuestionId,
+                    appealEntry.Entity.TargetItemId,
                     appealEntry.Entity.ProposedScore!.Value,
                     isDirectLecturerApproval,
                     appealEntry.Entity.AssignedTo));
@@ -1000,12 +1006,12 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 : context.Set<AppealRequest>()
                     .AsNoTracking()
                     .Where(appeal => appealIds.Contains(appeal.Id))
-                    .Select(appeal => new { appeal.Id, appeal.TicketId, appeal.SubmissionId, appeal.Status, appeal.ProposedScore, appeal.AssignedTo })
+                    .Select(appeal => new { appeal.Id, appeal.TicketId, appeal.SubmissionId, appeal.TargetQuestionId, appeal.TargetItemId, appeal.Status, appeal.ProposedScore, appeal.AssignedTo })
                     .ToList()
                     .Select(appeal => new PersistedAppealSnapshot(
                         appeal.Id,
                         appeal.TicketId,
-                        appeal.SubmissionId,
+                        appeal.SubmissionId, appeal.TargetQuestionId, appeal.TargetItemId,
                         appeal.Status,
                         appeal.ProposedScore,
                         appeal.AssignedTo))
@@ -1386,13 +1392,13 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 var persistedAppealsRaw = await context.Set<AppealRequest>()
                     .AsNoTracking()
                     .Where(appeal => appealIds.Contains(appeal.Id))
-                    .Select(appeal => new { appeal.Id, appeal.TicketId, appeal.SubmissionId, appeal.Status, appeal.ProposedScore, appeal.AssignedTo })
+                    .Select(appeal => new { appeal.Id, appeal.TicketId, appeal.SubmissionId, appeal.TargetQuestionId, appeal.TargetItemId, appeal.Status, appeal.ProposedScore, appeal.AssignedTo })
                     .ToListAsync(cancellationToken);
                 persistedAppeals = persistedAppealsRaw
                     .Select(appeal => new PersistedAppealSnapshot(
                         appeal.Id,
                         appeal.TicketId,
-                        appeal.SubmissionId,
+                        appeal.SubmissionId, appeal.TargetQuestionId, appeal.TargetItemId,
                         appeal.Status,
                         appeal.ProposedScore,
                         appeal.AssignedTo))
@@ -1762,7 +1768,10 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 continue;
             }
 
-            if (dbAppeal.TicketId != check.TicketId || dbAppeal.SubmissionId != check.SubmissionId)
+            if (dbAppeal.TicketId != check.TicketId
+                || dbAppeal.SubmissionId != check.SubmissionId
+                || dbAppeal.TargetQuestionId != check.TargetQuestionId
+                || dbAppeal.TargetItemId != check.TargetItemId)
             {
                 continue;
             }
@@ -1779,6 +1788,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                         dbAppeal.Id,
                         dbAppeal.TicketId,
                         dbAppeal.SubmissionId,
+                        dbAppeal.TargetQuestionId,
                         check.ProposedScore));
                     verifiedTicketIds.Add(dbAppeal.TicketId);
                 }
@@ -1791,6 +1801,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                     dbAppeal.Id,
                     dbAppeal.TicketId,
                     dbAppeal.SubmissionId,
+                    dbAppeal.TargetQuestionId,
                     dbAppeal.ProposedScore.Value));
                 verifiedTicketIds.Add(dbAppeal.TicketId);
             }
@@ -1806,7 +1817,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         auditedScore is >= 0m and <= 10m
         && verifiedAppeals.Any(appeal =>
             appeal.TicketId == ticketId
-            && (appeal.SubmissionId.HasValue || appeal.ApprovedScore == auditedScore));
+            && (appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue || appeal.ApprovedScore == auditedScore));
 
     private static void EvaluateWhitelistedAddedAuditsAndDetails(
         AggregateLockPlan plan,
@@ -1924,7 +1935,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                             continue;
                         }
 
-                        var isWholeTicketUpdate = !appeal.SubmissionId.HasValue
+                        var isWholeTicketUpdate = !appeal.SubmissionId.HasValue && !appeal.TargetQuestionId.HasValue
                             && !item.HasGradingStatusChange
                             && appeal.ApprovedScore == item.FinalScore;
                         var isDirectTargetUpdate = appeal.SubmissionId == dbSub.Id
@@ -2041,7 +2052,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         return context.ChangeTracker.Entries<AppealRequest>().Any(appealEntry =>
             IsAuthorizedApprovedAppealTransition(appealEntry)
             && appealEntry.Entity.TicketId == submissionEntry.Entity.TicketId
-            && ((!appealEntry.Entity.SubmissionId.HasValue
+            && ((!appealEntry.Entity.SubmissionId.HasValue && !appealEntry.Entity.TargetQuestionId.HasValue
                     && !localHasGradingStatusChange
                     && appealEntry.Entity.ProposedScore == finalScoreValue)
                 || (appealEntry.Entity.SubmissionId == submissionEntry.Entity.Id
@@ -2065,6 +2076,8 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         Guid AppealId,
         Guid TicketId,
         Guid? SubmissionId,
+        Guid? TargetQuestionId,
+        Guid? TargetItemId,
         decimal ProposedScore,
         bool IsDirectLecturerApproval,
         Guid? AssignedTo);
@@ -2082,6 +2095,8 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         Guid Id,
         Guid TicketId,
         Guid? SubmissionId,
+        Guid? TargetQuestionId,
+        Guid? TargetItemId,
         string Status,
         decimal? ProposedScore,
         Guid? AssignedTo);
@@ -2089,6 +2104,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         Guid Id,
         Guid TicketId,
         Guid? SubmissionId,
+        Guid? TargetQuestionId,
         decimal ApprovedScore);
     private sealed record PersistedAuditSnapshot(Guid Id, Guid TicketId, bool IsLocked);
     private sealed record PersistedSubmissionSnapshot(

@@ -16,7 +16,8 @@ internal static class AuditEvidenceItemBuilder
         StudentExamTicket ticket,
         IReadOnlyDictionary<Guid, ExamQuestion> questionMap,
         IStorageService? storageService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IEnumerable<AppealRequest>? approvedMissing = null)
     {
         var orderedSubmissions = ticket.Submissions
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
@@ -399,6 +400,7 @@ internal static class AuditEvidenceItemBuilder
             var mainEval = main.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
             questionMap.TryGetValue(main.ExamQuestionId, out var mainQuestion);
             setQuestionByQuestionId.TryGetValue(main.ExamQuestionId, out var esq);
+            mainQuestion ??= esq?.ExamQuestion;
             var slot = esq?.StructureSlot;
             var resolvedItem = ResolveQuestionItem(main, mainQuestion);
             var resolvedArchetypeCode = slot?.QuestionType?.ArchetypeCode ?? mainQuestion?.QuestionType?.ArchetypeCode;
@@ -487,6 +489,11 @@ internal static class AuditEvidenceItemBuilder
             mainSubmissionItems.Add(new AuditMainSubmissionEvidenceItemDto
             {
                 SubmissionId = main.Id,
+                AnswerStatus = main.GradingJob?.Status is "pending" or "processing"
+                    || (main.GradingStatus is "pending" or "transcribing" or "processing" && !rawMainFinal.HasValue)
+                    ? "PROCESSING"
+                    : OfficialExamTicketScoreHelper.HasSubstantiveSubmissionContent(main) || allowMasterFallback
+                        ? "RECORDED" : "UNRECORDED",
                 ExamQuestionId = main.ExamQuestionId,
                 OrderIndex = esq?.OrderIndex ?? (idx + 1),
                 QuestionTitle = mainQuestion?.Title,
@@ -525,6 +532,48 @@ internal static class AuditEvidenceItemBuilder
                 CriterionDetails = BuildCriterionDetails(main, mainEval),
                 TimelineMarkers = mainTimelineMarkers
             });
+        }
+
+        // Keep assigned questions separate from real submissions, so missing rows cannot be edited as evidence.
+        var missing = new List<AuditMainSubmissionEvidenceItemDto>();
+        var submitted = mainSubmissions.Select(s => (s.ExamQuestionId, s.QuestionItemId)).ToHashSet();
+        var hasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket);
+        if (ticket.SubmittedAt.HasValue || ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded
+            or ExamTicketStatus.Audited or ExamTicketStatus.Published || ticket.IsLocked)
+        {
+            foreach (var esq in setQuestionByQuestionId.Values)
+            {
+                var id = esq.ExamQuestionId;
+                questionMap.TryGetValue(id, out var question);
+                question ??= esq.ExamQuestion;
+                var slot = esq.StructureSlot;
+                var points = equalPoints ?? slot?.MaxPoints;
+                var items = question?.Items.OrderBy(i => i.OrderIndex).ToList() ?? [];
+                var weight = items.Sum(i => i.InternalWeight > 0 ? i.InternalWeight : 1m);
+                foreach (var part in items.Cast<ExamQuestionItem?>().DefaultIfEmpty())
+                {
+                    if (submitted.Contains((id, part?.Id))) continue;
+                    var maximum = part == null ? points : points * (part.InternalWeight > 0 ? part.InternalWeight : 1m) / weight;
+                    var decision = approvedMissing?.FirstOrDefault(a => a.TargetQuestionId == id && a.TargetItemId == part?.Id);
+                    var final = decision?.ProposedScore;
+                    missing.Add(new AuditMainSubmissionEvidenceItemDto
+                    {
+                        AnswerStatus = "MISSING",
+                        ExamQuestionId = id, OrderIndex = esq.OrderIndex,
+                        SectionId = slot?.SectionId, SectionTitle = slot?.Section?.Title, SectionOrderIndex = slot?.Section?.OrderIndex,
+                        QuestionTitle = question?.Title, QuestionContent = question?.Content,
+                        QuestionImageUrl = question?.ImageUrl, QuestionImageDescription = question?.ImageDescription,
+                        QuestionTypeName = slot?.QuestionType?.Name ?? question?.QuestionType?.Name,
+                        ArchetypeCode = slot?.QuestionType?.ArchetypeCode ?? question?.QuestionType?.ArchetypeCode,
+                        GradingMode = slot?.GradingMode,
+                        QuestionItemId = part?.Id, QuestionItemOrderIndex = part?.OrderIndex,
+                        QuestionItemPrompt = part?.PromptText, QuestionItemWeight = part?.InternalWeight,
+                        QuestionItemScoringNotes = part?.ScoringNotes,
+                        MaxPoints = points, EffectiveMaxPoints = maximum.HasValue ? Math.Round(maximum.Value, 2, MidpointRounding.AwayFromZero) : null,
+                        FinalScore = final, WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(final, maximum)
+                    });
+                }
+            }
         }
 
         var followUpItems = new List<AuditFollowUpEvidenceItemDto>(followUpSubmissions.Count);
@@ -691,7 +740,9 @@ internal static class AuditEvidenceItemBuilder
             TicketTotalFinalScore = finalScore,
             HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
-            HasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket),
+            // A queued auto-submit can be empty until AI processing finishes.
+            HasNoAnswers = hasNoAnswers && !mainSubmissionItems.Any(s => s.AnswerStatus == "PROCESSING"),
+            MissingQuestions = missing.Count > 0 ? missing : null,
             AnsweredSubmissionCount = OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket),
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,

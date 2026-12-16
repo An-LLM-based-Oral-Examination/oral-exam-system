@@ -211,7 +211,7 @@ export function attendanceStatusMeta(seat: ProctorSeatItem) {
   if (status === 'IN_PROGRESS') {
     if (!seat.examStartedAt) {
       return {
-        label: 'Đang chờ bắt đầu',
+        label: 'Chờ vào thi',
         chip: eoUi.pillSuccess,
       }
     }

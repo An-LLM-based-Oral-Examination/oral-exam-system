@@ -2,6 +2,8 @@
   {
     "AllowedOrigins": [
       "https://oralexam.io.vn",
+      "http://localhost",
+      "http://127.0.0.1",
       "http://localhost:3000",
       "http://127.0.0.1:3000",
       "http://localhost:5173",
@@ -15,11 +17,15 @@
     ],
     "AllowedHeaders": [
       "Content-Type",
+      "Range",
       "If-None-Match",
       "x-amz-checksum-sha256"
     ],
     "ExposeHeaders": [
       "ETag",
+      "Content-Length",
+      "Content-Range",
+      "Accept-Ranges",
       "x-amz-checksum-sha256"
     ],
     "MaxAgeSeconds": 3600

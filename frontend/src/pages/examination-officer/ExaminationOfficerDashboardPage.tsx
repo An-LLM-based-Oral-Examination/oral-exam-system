@@ -210,7 +210,7 @@ export function ExaminationOfficerDashboardPage() {
       shifts
         .filter(
           (shift) =>
-            (shift.status.toLowerCase() === 'completed' && !shift.isGradesPublished) ||
+            (shift.status.toLowerCase() === 'completed' && shift.gradingFinalizedAt && !shift.isGradesPublished) ||
             isExpiredInProgressShift(shift, referenceNowMs),
         )
         .sort((a, b) => {
@@ -736,7 +736,7 @@ export function ExaminationOfficerDashboardPage() {
                               'h-9 px-3 text-xs whitespace-nowrap',
                             )}
                           >
-                            {shift.isGradesPublished ? 'Xem bảng điểm' : 'Công bố điểm'}
+                            {shift.isGradesPublished ? 'Xem bảng điểm' : shift.gradingFinalizedAt ? 'Công bố điểm' : 'Xem tiến độ'}
                           </Link>
                         ) : null}
                       </div>

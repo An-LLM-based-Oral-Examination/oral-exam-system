@@ -106,7 +106,7 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
 
         if (request.Decision == AppealStatus.Approved && effectiveProposedScore.HasValue)
         {
-            await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
+            var applied = await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
                 _context,
                 appeal,
                 effectiveProposedScore.Value,
@@ -114,6 +114,10 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
                 normalizedNotes,
                 _pdfSigner,
                 cancellationToken);
+            if (!applied.IsSuccess)
+            {
+                return Result<AppealResponseDto>.Failure(applied.Error);
+            }
         }
 
         var decisionLabel = string.Equals(appeal.Status, AppealStatus.Approved, StringComparison.Ordinal)

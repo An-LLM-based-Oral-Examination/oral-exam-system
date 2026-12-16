@@ -99,6 +99,12 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             query = query.Where(a => a.AssignedTo == request.AssignedTo.Value);
         }
 
+        if (actor.Role == UserRole.Lecturer)
+        {
+            query = query.AsSplitQuery()
+                .Include(a => a.Ticket).ThenInclude(t => t.Submissions).ThenInclude(s => s.GradingJob);
+        }
+
         var appeals = await query
             .OrderByDescending(a => a.CreatedAt)
             .ToListAsync(cancellationToken);
@@ -113,7 +119,8 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             a,
             coursesById: coursesById,
             semestersById: semestersById,
-            includeInitialExaminerIds: includeInitialExaminerIds)).ToList();
+            includeInitialExaminerIds: includeInitialExaminerIds,
+            includePaperStatus: actor.Role == UserRole.Lecturer)).ToList();
 
         return Result<List<AppealResponseDto>>.Success(dtos);
     }

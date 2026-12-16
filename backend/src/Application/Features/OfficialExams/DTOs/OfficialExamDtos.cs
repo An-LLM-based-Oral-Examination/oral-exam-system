@@ -54,6 +54,7 @@ public sealed class AuditEvidenceItemDto
     public bool HasNoAnswers { get; set; }
     public int AnsweredSubmissionCount { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
+    public List<AuditMainSubmissionEvidenceItemDto>? MissingQuestions { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
@@ -84,7 +85,8 @@ public sealed class AuditCriterionEvidenceItemDto
 
 public sealed class AuditMainSubmissionEvidenceItemDto
 {
-    public Guid SubmissionId { get; set; }
+    public string? AnswerStatus { get; set; }
+    public Guid? SubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
     public int OrderIndex { get; set; }
     public string? QuestionTitle { get; set; }
@@ -472,7 +474,8 @@ public sealed record ExamShiftResponse(
     bool EnforceUniqueDevice = true,
     bool EnableKeyboardLockdown = true,
     int PolicyVersion = 1,
-    bool EnableFocusMonitoring = true);
+    bool EnableFocusMonitoring = true,
+    DateTime? GradingFinalizedAt = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {

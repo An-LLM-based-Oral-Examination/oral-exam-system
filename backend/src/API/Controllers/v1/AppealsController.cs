@@ -64,7 +64,9 @@ public class AppealsController : ControllerBase
             studentId,
             request.TicketId,
             request.SubmissionId,
-            request.Reason
+            request.Reason,
+            request.TargetQuestionId,
+            request.TargetItemId
         );
 
         var result = await _sender.Send(command, cancellationToken);

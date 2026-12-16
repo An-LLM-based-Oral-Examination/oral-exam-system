@@ -338,6 +338,7 @@ public class AdversarialMilestone4ChallengerTests
             context,
             fifthStudentHasScore: true);
 
+        shift.GradingFinalizedAt = DateTime.UtcNow;
         foreach (var t in tickets)
         {
             t.Status = ExamTicketStatus.Locked;
@@ -379,6 +380,7 @@ public class AdversarialMilestone4ChallengerTests
             context,
             fifthStudentHasScore: true);
 
+        shift.GradingFinalizedAt = DateTime.UtcNow;
         foreach (var t in tickets)
         {
             t.Status = ExamTicketStatus.Locked;
@@ -540,6 +542,7 @@ public class AdversarialMilestone4ChallengerTests
             context,
             fifthStudentHasOnlyAiScore: true);
 
+        shift.GradingFinalizedAt = DateTime.UtcNow;
         foreach (var t in tickets)
         {
             t.Status = ExamTicketStatus.Locked;

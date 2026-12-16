@@ -289,6 +289,8 @@ public sealed class GetShiftOverviewQueryHandler(
             || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase) && now >= shift.EndTime);
 
         var allTicketsHaveCompleteScore = tickets.Count > 0 && tickets.All(OfficialExamTicketScoreHelper.HasCompleteScore);
+        var allTicketsReadyToFinalize = tickets.Count > 0 && tickets.All(t =>
+            OfficialExamTicketScoreHelper.HasCompleteScore(t) || OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t));
 
         var summary = new ShiftOverviewSummaryDto(
             TotalTickets: tickets.Count,
@@ -304,8 +306,8 @@ public sealed class GetShiftOverviewQueryHandler(
             SuspendedCount: studentDtos.Count(s => s.IsSuspended),
             CanReassignStaff: !isCancelled && !isGradesPublished,
             CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking),
-            CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.Any(t => !t.IsLocked),
-            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
+            CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsReadyToFinalize && !shift.GradingFinalizedAt.HasValue,
+            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && shift.GradingFinalizedAt.HasValue && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
             NoAnswerCount: isProctor ? 0 : studentDtos.Count(s => s.HasNoAnswers));
 
         var auditLogDtos = recentAuditLogsRaw
@@ -364,7 +366,8 @@ public sealed class GetShiftOverviewQueryHandler(
             ExamOfficerName: examOfficerName,
             Summary: summary,
             Students: studentDtos,
-            RecentAuditLogs: auditLogDtos));
+            RecentAuditLogs: auditLogDtos,
+            GradingFinalizedAt: shift.GradingFinalizedAt));
     }
 
     private static string? FormatAuditLogDetail(string? newValues, string? oldValues)

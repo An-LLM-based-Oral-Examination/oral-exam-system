@@ -115,9 +115,8 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.IncompleteGrades);
                 }
 
-                // 5b. CHỐT CHẶN BẮT BUỘC: Giám khảo phải chốt điểm (IsLocked = true) toàn bộ ca thi trước khi Khảo thí công bố
-                var unfinalizedTickets = tickets.Where(t => !t.IsLocked).ToList();
-                if (unfinalizedTickets.Any())
+                // Locking the last ticket does not constitute a shift handoff.
+                if (!shift.GradingFinalizedAt.HasValue || tickets.Any(t => !t.IsLocked))
                 {
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.GradingNotFinalized);
                 }

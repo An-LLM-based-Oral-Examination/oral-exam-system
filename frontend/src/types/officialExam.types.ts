@@ -40,6 +40,7 @@ export interface AuditCriterionEvidenceItem {
 }
 
 export interface AuditMainSubmissionItem {
+  answerStatus?: string | null
   submissionId: string
   examQuestionId: string
   orderIndex: number
@@ -95,6 +96,7 @@ export interface AuditFollowUpEvidenceItem {
 }
 
 export interface AuditEvidenceItem {
+  missingQuestions?: AuditMainSubmissionItem[]
   ticketId: string
   studentCode: string
   fullName: string
@@ -333,6 +335,7 @@ export interface ExamShift {
   status: string
   isExamPublished?: boolean
   isGradesPublished?: boolean
+  gradingFinalizedAt?: string | null
   gradesPublishedAt?: string | null
   certificateHash?: string | null
   examAttemptType?: ExamAttemptType
@@ -699,6 +702,7 @@ export interface StudentOfficialExamQuestionScorecard {
 }
 
 export interface StudentInternalAppealInfo {
+  wholeTicketOnly?: boolean
   canAppeal: boolean
   instruction: string
   appealDeadlineDays: number
@@ -1136,6 +1140,7 @@ export interface ShiftOverview {
   isExamPublished: boolean
   publishedAt: string | null
   isGradesPublished: boolean
+  gradingFinalizedAt?: string | null
   gradesPublishedAt: string | null
   certificateHash: string | null
   proctorUserId: string | null

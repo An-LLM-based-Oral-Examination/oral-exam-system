@@ -97,7 +97,7 @@ public sealed class RegradeAppealCommandHandler(
         appeal.ResolvedAt = nowUtc;
         appeal.UpdatedAt = nowUtc;
 
-        await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
+        var applied = await AppealGradeApplicationHelper.ApplyApprovedAppealGradeAndRehashAsync(
             _context,
             appeal,
             normalizedScore,
@@ -105,6 +105,10 @@ public sealed class RegradeAppealCommandHandler(
             normalizedNotes,
             _pdfSigner,
             cancellationToken);
+        if (!applied.IsSuccess)
+        {
+            return Result<AppealResponseDto>.Failure(applied.Error);
+        }
 
         AppealWorkflowEffects.AddTransitionAudit(_context, lecturer.Id, appeal, previousStatus, appeal.Status, normalizedNotes);
 

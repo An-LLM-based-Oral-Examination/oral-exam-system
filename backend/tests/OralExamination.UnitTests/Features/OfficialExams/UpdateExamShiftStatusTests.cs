@@ -300,6 +300,7 @@ public class UpdateExamShiftStatusTests
 
         // Shift is marked completed by examination officer early
         shift.Status = ExamShiftWindow.Completed;
+        shift.GradingFinalizedAt = DateTime.UtcNow;
         shift.EndTime = DateTime.UtcNow.AddHours(2); // EndTime is still in the future!
 
         var student = new User

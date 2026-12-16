@@ -1,3 +1,4 @@
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -11,6 +12,9 @@ public sealed class AppealWindowOptions
 
 public static class AppealWindowPolicy
 {
+    public static bool WholeTicketOnly(StudentExamTicket ticket) =>
+        OfficialExamTicketScoreHelper.IsAbsent(ticket) || OfficialExamTicketScoreHelper.HasNoAnswers(ticket);
+
     public static bool IsPublished(StudentExamTicket ticket) =>
         ticket.Status.Equals(ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase)
         || (ticket.Status.Equals(ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase)

@@ -153,7 +153,21 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
     expect(screen.getByText(/Đã chấm lại chờ duyệt · Chờ cập nhật điểm/)).toBeInTheDocument()
   })
 
-  it('links MetricCards to sections and only exposes Công bố điểm for completed shifts', async () => {
+  it('links MetricCards to sections and only offers publication after grading is finalized', async () => {
+    const completedShift = {
+      id: 'shift-done',
+      sessionId: 'sess-1',
+      shiftName: 'Ca Đã Kết Thúc',
+      roomLab: 'Lab 102',
+      startTime: '2026-11-20T08:00:00Z',
+      endTime: '2026-11-20T09:00:00Z',
+      proctorUserId: 'p1',
+      examinerUserId: 'e1',
+      proctorName: 'GT 1',
+      examinerName: 'GK 1',
+      status: 'completed' as const,
+      isGradesPublished: false,
+    }
     vi.mocked(appealsService.list).mockResolvedValue([])
     vi.mocked(officialExamService.getShifts).mockResolvedValue([
       {
@@ -169,19 +183,12 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
         examinerName: 'GK 1',
         status: 'in_progress',
       },
+      { ...completedShift, gradingFinalizedAt: '2026-11-20T09:15:00Z' },
       {
-        id: 'shift-done',
-        sessionId: 'sess-1',
-        shiftName: 'Ca Đã Kết Thúc',
-        roomLab: 'Lab 102',
-        startTime: '2026-11-20T08:00:00Z',
-        endTime: '2026-11-20T09:00:00Z',
-        proctorUserId: 'p1',
-        examinerUserId: 'e1',
-        proctorName: 'GT 1',
-        examinerName: 'GK 1',
-        status: 'completed',
-        isGradesPublished: false,
+        ...completedShift,
+        id: 'shift-awaiting-audit',
+        shiftName: 'Ca Chờ Hậu Kiểm',
+        gradingFinalizedAt: null,
       },
     ])
 
@@ -193,7 +200,12 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
 
     expect(await within(screen.getByRole('table')).findByText('Ca Đang Chạy Quá Giờ')).toBeInTheDocument()
     const gradeShiftLinks = screen.getAllByRole('link', { name: 'Công bố điểm' })
-    // Only the completed shift exposes the per-shift "Công bố điểm" button (NOT in_progress shift)
+    expect(screen.getByRole('link', { name: 'Xem tiến độ' })).toHaveAttribute(
+      'href',
+      '/examination-officer/grades/shift-awaiting-audit',
+    )
+    const urgentSection = screen.getByRole('region', { name: 'Cần xử lý ngay' })
+    expect(within(urgentSection).queryByText('Ca Chờ Hậu Kiểm')).not.toBeInTheDocument()
     expect(gradeShiftLinks.map((el) => el.getAttribute('href'))).toEqual([
       '/examination-officer/grades/shift-done',
     ])
@@ -239,6 +251,7 @@ describe('ExaminationOfficerDashboardPage M4-2 appeal assignment status', () => 
         proctorName: 'GT 1',
         examinerName: 'GK 1',
         status: 'completed',
+        gradingFinalizedAt: '2026-11-20T09:45:00Z',
         isGradesPublished: false,
       },
       {

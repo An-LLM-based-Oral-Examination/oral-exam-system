@@ -51,6 +51,7 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
+            .Include(t => t.Submissions).ThenInclude(s => s.GradingJob)
             .Include(t => t.LecturerAudit)
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
 
@@ -93,10 +94,31 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
         if (restriction != null)
             return Result<AppealResponseDto>.Failure("CONFLICT: " + restriction);
 
+        var scoped = request.SubmissionId.HasValue || request.TargetQuestionId.HasValue;
+        if ((request.TargetItemId.HasValue && !request.TargetQuestionId.HasValue)
+            || (request.TargetQuestionId.HasValue && request.SubmissionId.HasValue))
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Phạm vi phúc khảo không hợp lệ.");
+
+        if (scoped && AppealWindowPolicy.WholeTicketOnly(ticket))
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Vé thi này chỉ được phúc khảo toàn bài.");
+
+        if (request.TargetQuestionId is Guid questionId)
+        {
+            var question = ticket.SessionSet?.ExamSet?.ExamSetQuestions
+                .FirstOrDefault(q => q.ExamQuestionId == questionId)?.ExamQuestion;
+            if (question is null || (request.TargetItemId is Guid itemId
+                    ? !question.Items.Any(i => i.Id == itemId)
+                    : question.Items.Count > 0))
+                return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Câu hoặc ý không thuộc đề đã giao.");
+            if (ticket.Submissions.Any(s => s.ExamQuestionId == questionId && s.QuestionItemId == request.TargetItemId
+                && !s.IsFollowUp && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
+                return Result<AppealResponseDto>.Failure("CONFLICT: Câu này đã có bản nộp. Vui lòng tải lại kết quả.");
+        }
+
         var existingTicketAppeals = await _context.AppealRequests
             .AsNoTracking()
             .Where(a => a.TicketId == request.TicketId)
-            .Select(a => new { a.SubmissionId, a.Status })
+            .Select(a => new { a.SubmissionId, a.TargetQuestionId, a.TargetItemId, a.Status })
             .ToListAsync(cancellationToken);
 
         // 1. Chặn mở đơn mới nếu đã có BẤT KỲ đơn nào đang chờ / đang xử lý trên cùng TicketId
@@ -113,7 +135,8 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
 
         // 2. Chặn nộp lặp lại cùng phạm vi (toàn vé hoặc cùng SubmissionId) sau khi đã có quyết định cuối (APPROVED / REJECTED).
         var hasResolvedSameScopeAppeal = existingTicketAppeals.Any(a =>
-            a.SubmissionId == request.SubmissionId &&
+            a.SubmissionId == request.SubmissionId && a.TargetQuestionId == request.TargetQuestionId &&
+            a.TargetItemId == request.TargetItemId &&
             (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected));
 
         if (hasResolvedSameScopeAppeal)
@@ -121,11 +144,11 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo cho phạm vi bài thi này đã có quyết định xử lý trước đó nên không thể nộp lại.");
         }
 
-        // 3. Chặn xung đột chéo giữa đơn toàn vé (SubmissionId == null) và đơn đích danh theo câu (SubmissionId != null) đã APPROVED
+        // 3. Chặn xung đột chéo giữa đơn toàn vé và đơn theo câu hoặc ý đã được duyệt.
         // để tránh duyệt đơn theo câu ghi đè phá hỏng điểm toàn vé đã phê duyệt (hoặc ngược lại).
         var hasConflictingApprovedScope = existingTicketAppeals.Any(a =>
             a.Status == AppealStatus.Approved &&
-            (request.SubmissionId.HasValue ? !a.SubmissionId.HasValue : a.SubmissionId.HasValue));
+            scoped != (a.SubmissionId.HasValue || a.TargetQuestionId.HasValue));
 
         if (hasConflictingApprovedScope)
         {
@@ -161,6 +184,11 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
                 originalScore = Math.Clamp(Math.Round(rawScore, 2, MidpointRounding.AwayFromZero), 0m, 10m);
             }
         }
+        else if (request.TargetQuestionId.HasValue)
+        {
+            // Published scorecards count missing answers as zero.
+            originalScore = 0m;
+        }
         else
         {
             originalScore = ticket.LecturerAudit?.AuditedScore
@@ -183,6 +211,8 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             StudentId = request.StudentId,
             SessionId = sessionId,
             SubmissionId = request.SubmissionId,
+            TargetQuestionId = request.TargetQuestionId,
+            TargetItemId = request.TargetItemId,
             Reason = request.Reason.Trim(),
             Status = AppealStatus.SubmittedToExamOffice,
             AssignedTo = null,

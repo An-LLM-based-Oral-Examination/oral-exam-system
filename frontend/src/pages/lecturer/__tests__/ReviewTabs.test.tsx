@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import type { AuditEvidenceItem, AuditMainSubmissionItem } from '@/types/officialExam.types'
+import { answerScore } from '../reviewWeights'
+import { reviewSections } from '../reviewSections'
 import { ReviewAnswer, ReviewTabs } from '../ReviewAnswer'
 
 function question(id: string, section: number, order: number, flagged = false) {
@@ -93,4 +95,43 @@ it('limits an item appeal to the requested answer and keeps the shared prompt', 
   expect(screen.getByText('Trả lời 2')).toBeInTheDocument()
   expect(screen.queryByRole('tab')).toBeNull()
   expect(screen.queryByText('Trả lời 1')).toBeNull()
+})
+
+it('displays the missing assigned question without playback or score actions for a synthetic key', () => {
+  const missing = { ...question('missing:q:', 1, 2), examQuestionId: 'q', answerStatus: 'MISSING',
+    questionContent: 'Câu chưa ghi nhận', audioR2Url: null, transcriptWhisper: null,
+    confidenceScore: null, weightedAiScore: null, aiScore: null, finalScore: null }
+  const reload = vi.fn()
+  render(<ReviewAnswer onReloadEvidence={reload} onPartChange={vi.fn()} activeSub={missing} onEditPart={vi.fn()}
+    activeCandidate={{ ticketId: 'ticket' } as AuditEvidenceItem}
+    mainSubmissions={[missing]} activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
+  expect(screen.getByText('Câu chưa ghi nhận')).toBeInTheDocument()
+  expect(screen.getByText(/^Điểm ·/)).toHaveTextContent('0.00 / 2.00 đ')
+  expect(screen.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
+  expect(screen.getByText('Chưa có bản ghi âm.')).toBeInTheDocument()
+  expect(screen.getByText('Chưa có nhận xét của AI.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Chỉnh điểm/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }))
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it('counts missing parts as zero alongside an adjusted part without finalizing the ticket', () => {
+  const parts = [1, 2, 3].map(n => ({
+    ...question('part-' + n, 1, 1), examQuestionId: 'shared', questionItemOrderIndex: n,
+    questionContent: 'Đề chung', questionItemPrompt: 'Ý ' + n, aiScore: 7.5,
+    finalScore: n === 1 ? 9 : 7.5, weightedFinalScore: n === 1 ? 1.8 : 1.5,
+  }))
+  const missing = { ...parts[1], answerStatus: 'MISSING', aiScore: null, finalScore: null,
+    weightedAiScore: null, weightedFinalScore: null }
+  const mixed = [parts[0], missing, parts[2]]
+  render(<ReviewAnswer onPartChange={vi.fn()} activeSub={missing} activeCandidate={{ ticketId: 't' } as AuditEvidenceItem}
+    mainSubmissions={mixed} activeMaxPoints={2} embedded enableKeyboardShortcuts={false} />)
+  expect(screen.getByText(/Tổng điểm câu/)).toHaveTextContent('3.30 / 6.00 đ')
+  expect(screen.getByText(/^Điểm ·/)).toHaveTextContent('0.00 / 2.00 đ')
+  expect(reviewSections(mixed)[0].scoreLabel).toBe('3.30 / 6.00 đ')
+  expect(answerScore(parts[0], 2)).toMatchObject({ label: 'Đã chỉnh', points: 1.8 })
+  expect(answerScore(parts[2], 2).final).toBe(false)
+  expect(answerScore({ ...missing, answerStatus: 'UNRECORDED' }, 2).points).toBe(0)
+  expect(answerScore({ ...missing, answerStatus: 'PROCESSING' }, 2).points).toBeNull()
+  expect(answerScore({ ...missing, finalScore: 4 }, 2, true).points).toBe(0.8)
 })

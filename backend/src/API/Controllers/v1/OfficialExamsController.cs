@@ -1375,6 +1375,29 @@ public class OfficialExamsController : ControllerBase
         return result.IsSuccess ? NoContent() : OfficialExamWorkflowProblem(result.Error);
     }
 
+    /// <summary>Đọc bản ghi âm từ R2 khi trình duyệt không thể tải dữ liệu để vẽ sóng âm.</summary>
+    [HttpGet("tickets/{ticketId:guid}/audio-stream")]
+    [Authorize(Roles = "lecturer,department_head,examination_officer")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(typeof(FileStreamResult), StatusCodes.Status200OK, "audio/webm")]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetTicketAudioStream(
+        [FromRoute] Guid ticketId,
+        [FromQuery] Guid? submissionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null) return Unauthorized();
+        var result = await _sender.Send(
+            new GetOfficialExamAudioStreamQuery(actorId.Value, ticketId, submissionId), cancellationToken);
+        if (!result.IsSuccess) return OfficialExamWorkflowProblem(result.Error);
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return File(result.Value, "audio/webm");
+    }
+
     /// <summary>
     /// Làm mới liên kết presigned GET (TTL 15 phút) phát lại audio R2 cho Evidence Panel / Phúc khảo (Wavesurfer.js).
     /// </summary>

@@ -90,6 +90,7 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
             .Include(t => t.LecturerAudit)
                 .ThenInclude(a => a!.Details)
                     .ThenInclude(d => d.Criterion)
+            .Include(t => t.Submissions).ThenInclude(s => s.GradingJob)
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.QuestionItem)
             .Include(t => t.Submissions)
@@ -121,7 +122,9 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
                 .ToDictionaryAsync(q => q.Id, cancellationToken)
             : new Dictionary<Guid, ExamQuestion>();
 
-        var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken);
+        var approvedMissing = await MissingAnswerScores.Approved(_context)
+            .Where(a => a.TicketId == ticket.Id).ToListAsync(cancellationToken);
+        var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken, approvedMissing);
         return Result<AuditEvidenceItemDto>.Success(item);
     }
 }
