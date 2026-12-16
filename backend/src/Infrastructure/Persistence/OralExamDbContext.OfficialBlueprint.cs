@@ -209,6 +209,8 @@ public partial class OralExamDbContext
             entity.Property(e => e.PrepSeconds).HasColumnName("prep_seconds");
             entity.Property(e => e.MinSubItems).HasColumnName("min_sub_items").HasDefaultValue(0).IsRequired();
             entity.Property(e => e.MaxSubItems).HasColumnName("max_sub_items").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.ItemGroupsJson).HasColumnName("item_groups_json").HasColumnType("jsonb");
+            entity.Property(e => e.RoleplayRulesJson).HasColumnName("roleplay_rules_json").HasColumnType("jsonb");
             entity.Property(e => e.ContextSourceSlotId).HasColumnName("context_source_slot_id");
             entity.Property(e => e.GradingMode)
                 .HasColumnName("grading_mode")

@@ -2189,6 +2189,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue("VoiceWithTranscriptEdit")
                         .HasColumnName("input_mode");
 
+                    b.Property<string>("ItemGroupsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("item_groups_json");
+
                     b.Property<bool>("KeepStimulusVisible")
                         .HasColumnType("boolean")
                         .HasDefaultValue(true)
@@ -2228,6 +2232,10 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<Guid>("QuestionTypeId")
                         .HasColumnType("uuid")
                         .HasColumnName("question_type_id");
+
+                    b.Property<string>("RoleplayRulesJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("roleplay_rules_json");
 
                     b.Property<Guid>("SectionId")
                         .HasColumnType("uuid")

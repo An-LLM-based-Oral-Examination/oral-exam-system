@@ -124,6 +124,8 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 .ThenInclude(q => q.Items)
             .Include(esq => esq.StructureSlot)
                 .ThenInclude(sl => sl!.Section)
+            .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
             .AsSplitQuery()
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.StructureSlotId == request.SlotId,
@@ -135,6 +137,13 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
         }
 
         var slot = examSetQuestion.StructureSlot;
+        if (slot.QuestionType?.Code == "LISTENING_SPEAKING" && slot.PrepSeconds is > 0
+            && ticket.SlotStates.FirstOrDefault(s => s.SlotId == slot.Id)?.StartedAt is DateTime start
+            && nowUtc < start.AddSeconds(slot.PrepSeconds.Value))
+        {
+            return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.Preparing);
+        }
+
         var hasQuestionAudio = !string.IsNullOrWhiteSpace(examSetQuestion.ExamQuestion?.AudioObjectKey);
         var hasItemTtsAudio = examSetQuestion.ExamQuestion?.Items?.Any(i => !string.IsNullOrWhiteSpace(i.PromptTtsAudioKey)) == true;
         if (!hasQuestionAudio && !hasItemTtsAudio)

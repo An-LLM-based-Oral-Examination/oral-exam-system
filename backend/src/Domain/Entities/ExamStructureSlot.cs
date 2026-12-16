@@ -40,6 +40,8 @@ public sealed class ExamStructureSlot
     public int? PrepSeconds { get; set; }
     public int MinSubItems { get; set; }
     public int MaxSubItems { get; set; }
+    public string? ItemGroupsJson { get; set; }
+    public string? RoleplayRulesJson { get; set; }
     public Guid? ContextSourceSlotId { get; set; }
     public string GradingMode { get; set; } = SlotGradingMode.TranscriptRubric;
     public int? MaxAudioPlays { get; set; }
