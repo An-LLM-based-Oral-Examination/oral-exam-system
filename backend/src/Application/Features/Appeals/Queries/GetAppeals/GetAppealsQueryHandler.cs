@@ -8,6 +8,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Appeals.DTOs;
 using OralExamination.Domain.Enums;
+using OralExamination.Application.Features.OfficialExams.Common;
 
 namespace OralExamination.Application.Features.Appeals.Queries.GetAppeals;
 
@@ -78,6 +79,13 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             query = query.Where(a => a.AssignedTo == request.AssignedTo.Value);
         }
 
+        if (actor.Role == UserRole.Lecturer)
+        {
+            query = query.AsSplitQuery()
+                .Include(a => a.Ticket).ThenInclude(t => t.LecturerAudit)
+                .Include(a => a.Ticket).ThenInclude(t => t.Submissions).ThenInclude(s => s.GradingJob);
+        }
+
         var appeals = await query
             .OrderByDescending(a => a.CreatedAt)
             .ToListAsync(cancellationToken);
@@ -92,6 +100,11 @@ public sealed class GetAppealsQueryHandler : IRequestHandler<GetAppealsQuery, Re
             SessionId = a.SessionId,
             SessionTitle = a.Ticket?.Shift?.Session?.Title ?? string.Empty,
             SubmissionId = a.SubmissionId,
+            TargetQuestionId = a.TargetQuestionId,
+            TargetItemId = a.TargetItemId,
+            PaperStatus = actor.Role != UserRole.Lecturer || a.Ticket == null ? null
+                : OfficialExamTicketScoreHelper.IsAbsent(a.Ticket) ? "ABSENT"
+                : OfficialExamTicketScoreHelper.HasNoAnswers(a.Ticket) ? "NO_ANSWERS" : null,
             Reason = a.Reason,
             Status = a.Status,
             AssignedTo = a.AssignedTo,

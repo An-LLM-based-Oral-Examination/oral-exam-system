@@ -37,6 +37,7 @@ const suspendTicket = vi.mocked(proctorService.suspendTicket)
 
 const baseShift: ExamShift = {
   id: 'shift-grade-1',
+  gradingFinalizedAt: '2026-11-20T10:00:00Z',
   sessionId: 'session-1',
   shiftName: 'Ca 1 - Sáng',
   roomLab: 'LAB-301',
@@ -114,6 +115,14 @@ describe('ExaminationOfficerGradePublicationPage', () => {
       updatedAt: '2026-11-20T12:05:00.000Z',
       message: 'Đã gỡ đình chỉ và khôi phục bài nộp để chấm lại.',
     })
+  })
+
+  it('blocks publication after the last individual confirmation until the examiner hands off the shift', async () => {
+    getShifts.mockResolvedValue([{ ...baseShift, gradingFinalizedAt: null }])
+    renderGradePage()
+    expect(await screen.findByText(/Giảng viên cần chọn “Hoàn tất hậu kiểm”/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
+    expect(publishGrades).not.toHaveBeenCalled()
   })
 
   it('publishes via ConfirmDialog (zero window.confirm) and preserves ĐÃ CÔNG BỐ across F5 remount', async () => {
@@ -213,7 +222,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeEnabled()
   })
 
-  it('allows publishing when all tickets are pre-locked (isLocked=true, status=AUDITED) and blocks in_progress before endTime', async () => {
+  it('allows publishing after explicit shift finalization and blocks in_progress before endTime', async () => {
     getAuditEvidence.mockResolvedValue([
       {
         ...auditedItem,

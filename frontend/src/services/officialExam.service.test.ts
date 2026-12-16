@@ -36,6 +36,15 @@ const shiftPayload = {
 describe('officialExamService MF-04 contract', () => {
   beforeEach(() => vi.restoreAllMocks())
 
+  it('requests binary evidence through the authenticated API without passing a URL', async () => {
+    const bytes = new ArrayBuffer(32)
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: bytes } as never)
+    const signal = new AbortController().signal
+    expect(await officialExamService.getAudioStream(ticketId, 'answer', signal)).toBe(bytes)
+    expect(get).toHaveBeenCalledWith(`/official-exams/tickets/${ticketId}/audio-stream`,
+      expect.objectContaining({ params: { submissionId: 'answer' }, responseType: 'arraybuffer', signal }))
+  })
+
   it('loads and creates official sessions/shifts without changing backend state machine', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: [sessionPayload] } as never)
     const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: shiftPayload } as never)

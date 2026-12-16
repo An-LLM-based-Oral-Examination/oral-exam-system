@@ -768,15 +768,10 @@ public sealed class OfficialExamShiftOperationsWorkflowTests
         officerFinalize.IsSuccess.Should().BeFalse();
         officerFinalize.Error.Should().StartWith("FORBIDDEN:");
 
-        // Step 2: Examiner cannot finalize while absent student is still SCHEDULED
-        var earlyFinalize = await finalizeHandler.Handle(new FinalizeShiftGradingCommand(fixture.Examiner.Id, fixture.Shift.Id), CancellationToken.None);
-        earlyFinalize.IsSuccess.Should().BeFalse();
-        earlyFinalize.Error.Should().Contain("Còn 1 thí sinh chưa có điểm hoàn chỉnh");
-
-        // Step 3: Overview shows CanMarkAbsent = true, CanFinalizeGrading = false, CanPublishGrades = false
+        // Overview before using the optional explicit absent-marking endpoint.
         var ov1 = await overviewHandler.Handle(new GetShiftOverviewQuery(fixture.Shift.Id, fixture.Officer.Id, UserRole.ExaminationOfficer), CancellationToken.None);
         ov1.Value.Summary.CanMarkAbsent.Should().BeTrue();
-        ov1.Value.Summary.CanFinalizeGrading.Should().BeFalse();
+        ov1.Value.Summary.CanFinalizeGrading.Should().BeTrue();
         ov1.Value.Summary.CanPublishGrades.Should().BeFalse();
 
         // Step 4: MarkAbsent marks ONLY tAbsent with 0.00m and [ABSENT] prefix

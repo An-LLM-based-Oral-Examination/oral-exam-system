@@ -34,7 +34,8 @@ public sealed record ShiftOverviewDto(
     string? ExamOfficerName,
     ShiftOverviewSummaryDto Summary,
     IReadOnlyList<ShiftOverviewStudentDto> Students,
-    IReadOnlyList<ShiftAuditLogItemDto> RecentAuditLogs);
+    IReadOnlyList<ShiftAuditLogItemDto> RecentAuditLogs,
+    DateTime? GradingFinalizedAt = null);
 
 public sealed record ShiftOverviewSummaryDto(
     int TotalTickets,

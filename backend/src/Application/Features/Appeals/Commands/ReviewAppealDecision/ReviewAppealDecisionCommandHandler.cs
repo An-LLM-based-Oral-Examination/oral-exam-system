@@ -171,36 +171,45 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
                     .ThenInclude(q => q.Items)
                 .ToListAsync(cancellationToken);
 
+            var scoped = appeal.SubmissionId.HasValue || appeal.TargetQuestionId.HasValue;
+            decimal? recalculated = null;
+            if (scoped)
+            {
+                var prior = await MissingAnswerScores.Approved(_context)
+                    .Where(a => a.TicketId == appeal.TicketId).ToListAsync(cancellationToken);
+                if (appeal.TargetQuestionId.HasValue)
+                {
+                    var assigned = ticketSetQuestions.FirstOrDefault(q => q.ExamQuestionId == appeal.TargetQuestionId);
+                    if (assigned is null || (appeal.TargetItemId.HasValue
+                        ? !assigned.ExamQuestion.Items.Any(i => i.Id == appeal.TargetItemId)
+                        : assigned.ExamQuestion.Items.Count > 0))
+                        return Result<AppealResponseDto>.Failure("CONFLICT: Không xác định được câu hoặc ý đã giao.");
+                    prior.Add(appeal);
+                }
+                recalculated = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                    ticketSubmissions.Concat(MissingAnswerScores.Project(prior)), ticketSetQuestions,
+                    treatEmptyAsZero: true);
+            }
+
             var audit = await _context.LecturerAudits
                 .FirstOrDefaultAsync(a => a.TicketId == appeal.TicketId, cancellationToken);
             if (audit != null)
             {
-                if (!string.IsNullOrWhiteSpace(normalizedNotes))
+                if (!string.IsNullOrWhiteSpace(normalizedNotes) && audit.OverrideReason?.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase) != true)
                 {
                     audit.OverrideReason = normalizedNotes;
                 }
-                if (appeal.SubmissionId.HasValue && appeal.SubmissionId.Value != Guid.Empty)
-                {
-                    audit.AuditedScore = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
-                            ticketSubmissions,
-                            ticketSetQuestions,
-                            treatEmptyAsZero: true)
-                        ?? effectiveProposedScore.Value;
-                }
-                else
-                {
-                    audit.AuditedScore = effectiveProposedScore.Value;
-                }
+                audit.AuditedScore = recalculated ?? effectiveProposedScore.Value;
             }
-            else if (!appeal.SubmissionId.HasValue)
+            else if (!appeal.SubmissionId.HasValue || ticketSetQuestions.Count > 0)
             {
-                var resolvedAuditedScore = effectiveProposedScore.Value;
+                var resolvedAuditedScore = recalculated ?? effectiveProposedScore.Value;
                 audit = new Domain.Entities.LecturerAudit
                 {
                     Id = Guid.NewGuid(),
                     TicketId = appeal.TicketId,
                     LecturerId = appeal.AssignedTo ?? reviewer.Id,
-                    OriginalAiScore = appeal.OriginalScore
+                    OriginalAiScore = (scoped ? null : appeal.OriginalScore)
                         ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(ticketSubmissions, ticketSetQuestions)
                         ?? 0m,
                     AuditedScore = resolvedAuditedScore,
@@ -289,6 +298,8 @@ public sealed class ReviewAppealDecisionCommandHandler : IRequestHandler<ReviewA
             SessionId = appeal.SessionId,
             SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
             SubmissionId = appeal.SubmissionId,
+            TargetQuestionId = appeal.TargetQuestionId,
+            TargetItemId = appeal.TargetItemId,
             Reason = appeal.Reason,
             Status = appeal.Status,
             AssignedTo = appeal.AssignedTo,

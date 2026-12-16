@@ -95,12 +95,15 @@ function getShiftStatusLabel(status: string): string {
   }
 }
 
-export function getShiftStatusBadgeMeta(shift: ExamShift, completed = false): { label: string; className: string } {
+export function getShiftStatusBadgeMeta(shift: ExamShift, allTicketsLocked = false): { label: string; className: string } {
   if (shift.isGradesPublished || shift.status.toLowerCase() === 'published') {
     return { label: 'Đã công bố điểm', className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' }
   }
-  if (completed || shift.status.toLowerCase() === 'finalized') {
+  if (shift.gradingFinalizedAt) {
     return { label: 'Đã hoàn tất hậu kiểm', className: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]' }
+  }
+  if (allTicketsLocked) {
+    return { label: 'Chờ hoàn tất', className: 'border-[#D6C6F8] bg-[#F2ECFF] text-[#6541A1]' }
   }
   const priority = getShiftAuditPriority(shift)
   if (priority === 0) {
@@ -157,7 +160,7 @@ export function isPendingEvaluation(candidate: AuditEvidenceItem) {
   }
   const isReviewed =
     candidate.isLocked ||
-    candidate.status === 'AUDITED' ||
+    candidate.isManuallyReviewed ||
     candidate.status === 'PUBLISHED'
   if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
     return (
@@ -175,13 +178,13 @@ export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenc
 
 export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, published: boolean): ReviewGroup | 'finalized' | null {
   if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) return null
-  if (!candidate.submissionId && !candidate.mainSubmissions?.length) return null
-  const status = candidate.status.toUpperCase()
-  if (candidate.isManuallyReviewed || status === 'AUDITED' || candidate.auditedByName) return 'reviewed'
+  if (!candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
+  if (candidate.isManuallyReviewed) return 'reviewed'
   const finalized = candidate.isLocked || published
   if (isKioskAutoLocked(candidate) || needsLecturerAttention(candidate)) {
     return finalized ? 'finalized' : 'attention'
   }
+  if (candidate.hasNoAnswers && hasCompleteScore(candidate)) return 'ai-graded'
   if (isPendingEvaluation(candidate)) return finalized ? 'finalized' : 'waiting'
   return 'ai-graded'
 }

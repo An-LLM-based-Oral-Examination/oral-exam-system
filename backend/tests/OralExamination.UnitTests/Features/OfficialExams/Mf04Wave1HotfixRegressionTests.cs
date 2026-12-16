@@ -132,14 +132,12 @@ public sealed class Mf04Wave1HotfixRegressionTests
         (await context.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET" && a.EntityId == untouchedTicket.Id))
             .Should().BeTrue();
 
-        var markAbsentRes = await new MarkAbsentTicketsCommandHandler(context)
-            .Handle(new MarkAbsentTicketsCommand(officer.Id, shift.Id), CancellationToken.None);
-        markAbsentRes.IsSuccess.Should().BeTrue(markAbsentRes.Error);
-        markAbsentRes.Value.MarkedCount.Should().Be(1);
-
         var finalizeRes = await new FinalizeShiftGradingCommandHandler(context)
             .Handle(new FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
+        var absentAudit = await context.LecturerAudits.AsNoTracking().SingleAsync(a => a.TicketId == untouchedTicket.Id);
+        absentAudit.AuditedScore.Should().Be(0m);
+        absentAudit.OverrideReason.Should().StartWith("[ABSENT]");
 
         var publishRes = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);

@@ -56,7 +56,7 @@ export function ScoreOverrideForm({
 
     const nextScoreError =
       !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > maximum
-        ? 'Điểm phải nằm trong khoảng từ 0 đến ' + maximum + '.'
+        ? 'Điểm phải từ 0 đến ' + maximum + '.'
         : ''
     const nextReasonError =
       reason.trim().length < 10 ? 'Bắt buộc nhập lý do giải trình khi điều chỉnh điểm (tối thiểu 10 ký tự).' : ''

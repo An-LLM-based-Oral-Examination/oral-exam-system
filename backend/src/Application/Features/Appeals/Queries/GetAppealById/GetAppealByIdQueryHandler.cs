@@ -66,6 +66,8 @@ public sealed class GetAppealByIdQueryHandler : IRequestHandler<GetAppealByIdQue
             SessionId = appeal.SessionId,
             SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
             SubmissionId = appeal.SubmissionId,
+            TargetQuestionId = appeal.TargetQuestionId,
+            TargetItemId = appeal.TargetItemId,
             Reason = appeal.Reason,
             Status = appeal.Status,
             AssignedTo = appeal.AssignedTo,

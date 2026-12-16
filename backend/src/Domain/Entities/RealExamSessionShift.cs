@@ -19,6 +19,7 @@ public partial class RealExamSessionShift
     public string CheckInPhotoPolicy { get; set; } = "DISABLED";
     public bool IsExamPublished { get; set; } = false;
     public DateTime? PublishedAt { get; set; }
+    public DateTime? GradingFinalizedAt { get; set; }
     public Guid? ExaminerUserId { get; set; }
     public string? CertificateHash { get; set; }
     public string? CertificateThumbprint { get; set; }

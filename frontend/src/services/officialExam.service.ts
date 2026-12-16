@@ -206,12 +206,11 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi chính không hợp lệ.')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
-    submissionId: requiredString(
-      record,
-      'submissionId',
-      'Bằng chứng câu hỏi chính thiếu mã bài nộp.',
-      'id',
-    ),
+    answerStatus: readNullableString(record, 'answerStatus'),
+    // Missing questions need a stable local navigation key, never a playback or score API id.
+    submissionId: readString(record, 'answerStatus') === 'MISSING'
+      ? `missing:${requiredString(record, 'examQuestionId', 'Thiếu mã câu hỏi.')}:${readString(record, 'questionItemId') ?? ''}`
+      : requiredString(record, 'submissionId', 'Bằng chứng câu hỏi chính thiếu mã bài nộp.', 'id'),
     examQuestionId: readString(record, 'examQuestionId', 'questionId') ?? '',
     orderIndex: readNumber(record, 'orderIndex') ?? 1,
     questionTitle: readNullableString(record, 'questionTitle', 'title'),
@@ -281,6 +280,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const rawFollowUps = field(record, 'followUpItems', 'followUps')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   const rawMainSubmissions = field(record, 'mainSubmissions')
+  const missing = field(record, 'missingQuestions')
   const audioR2Url = readNullableString(record, 'audioR2Url', 'audioUrl')
   const audioHashSha256 = readNullableString(record, 'audioHashSha256', 'audioHash')
   const transcriptWhisper = readNullableString(record, 'transcriptWhisper', 'transcript')
@@ -320,6 +320,8 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
           left.orderIndex - right.orderIndex ||
           (left.questionItemOrderIndex ?? 0) - (right.questionItemOrderIndex ?? 0),
       )
+  } else if (Array.isArray(missing) && missing.length > 0 && !submissionId) {
+    mainSubmissions = []
   } else if (
     submissionId ||
     questionId ||
@@ -414,6 +416,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
       'checkInPhotoCapturedAtUtc',
       'checkInPhotoCapturedAt',
     ),
+    missingQuestions: Array.isArray(missing) ? missing.map(normalizeAuditMainSubmission) : [],
     hasNoAnswers: readBoolean(record, 'hasNoAnswers') ?? false,
     answeredSubmissionCount: readNumber(record, 'answeredSubmissionCount') ?? 0,
     criterionDetails,
@@ -623,6 +626,7 @@ function normalizeShift(value: unknown): ExamShift {
     status: requiredString(record, 'status', 'Ca thi thật thiếu trạng thái.'),
     isExamPublished: readBoolean(record, 'isExamPublished') ?? undefined,
     isGradesPublished,
+    gradingFinalizedAt: readNullableString(record, 'gradingFinalizedAt'),
     gradesPublishedAt,
     certificateHash: readNullableString(record, 'certificateHash'),
     examAttemptType:
@@ -1187,6 +1191,7 @@ function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
     ),
     detailedScorecard: Array.isArray(scorecards) ? scorecards.map(normalizeScorecard) : [],
     internalAppeal: {
+      wholeTicketOnly: readBoolean(appeal, 'wholeTicketOnly') ?? false,
       canAppeal: readBoolean(appeal, 'canAppeal') ?? false,
       instruction: readString(appeal, 'instruction') ?? '',
       appealDeadlineDays: readNumber(appeal, 'appealDeadlineDays') ?? 0,
@@ -2204,6 +2209,20 @@ export const officialExamService = {
     }
   },
 
+  async getAudioStream(ticketId: string, submissionId?: string | null, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const response = await apiClient.get<ArrayBuffer>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio-stream`,
+      {
+        params: submissionId ? { submissionId } : undefined,
+        responseType: 'arraybuffer',
+        suppressNetworkToast: true,
+        timeout: 30000,
+        signal,
+      },
+    )
+    return response.data
+  },
+
   async getAudioPlaybackUrl(
     ticketId: string,
     submissionId?: string | null,
@@ -2379,6 +2398,7 @@ export const officialExamService = {
       isExamPublished: readBoolean(record, 'isExamPublished') ?? false,
       publishedAt: readNullableString(record, 'publishedAt'),
       isGradesPublished: readBoolean(record, 'isGradesPublished') ?? false,
+      gradingFinalizedAt: readNullableString(record, 'gradingFinalizedAt'),
       gradesPublishedAt: readNullableString(record, 'gradesPublishedAt'),
       certificateHash: readNullableString(record, 'certificateHash'),
       proctorUserId: readNullableString(record, 'proctorUserId'),

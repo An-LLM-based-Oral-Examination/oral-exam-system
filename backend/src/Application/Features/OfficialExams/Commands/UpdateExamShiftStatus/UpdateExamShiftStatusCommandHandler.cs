@@ -443,6 +443,7 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             shift.CertificateHash,
             attemptType,
             assignedTicketsCount,
-            remainingSeats);
+            remainingSeats,
+            GradingFinalizedAt: shift.GradingFinalizedAt);
     }
 }

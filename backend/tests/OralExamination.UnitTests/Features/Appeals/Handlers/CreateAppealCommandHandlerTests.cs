@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using OralExamination.Application.Features.Appeals.Commands.ReviewAppealDecision;
+using OralExamination.Application.Features.Appeals.Queries.GetAppealEvidence;
+using OralExamination.Application.Features.Student.Queries.GetOfficialExamGrade;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -656,5 +660,78 @@ public class CreateAppealCommandHandlerTests
 
         result.IsSuccess.Should().BeTrue(result.Error);
         result.Value.OriginalScore.Should().Be(8.00m, "OriginalScore của đơn theo câu phải phản ánh điểm hiệu dụng có cộng hưởng follow-up giống Student Portal");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AbsentOrEmptyPaper_AllowsOnlyWholeTicket(bool absent)
+    {
+        await using var context = CreateDbContext();
+        var (student, _, ticket, sub) = await SeedDataAsync(context);
+        sub.TranscriptWhisper = null;
+        sub.FinalScore = sub.AiScore = 0;
+        if (absent)
+            context.LecturerAudits.Add(new LecturerAudit { TicketId = ticket.Id, LecturerId = student.Id, OverrideReason = "[ABSENT] Vắng thi" });
+        await context.SaveChangesAsync();
+
+        var result = await new GetOfficialExamGradeQueryHandler(context).Handle(new(ticket.Id, student.Id), default);
+        result.Value!.InternalAppeal.WholeTicketOnly.Should().BeTrue();
+        var handler = new CreateAppealCommandHandler(context);
+        var command = new CreateAppealCommand(student.Id, ticket.Id, sub.Id, "Kiểm tra dữ liệu bài thi.");
+        (await handler.Handle(command, default)).Error.Should().Contain("toàn bài");
+        (await handler.Handle(command with { SubmissionId = null }, default)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task MissingItem_AppealUsesAssignedScopeAndWeightedScoreWithoutCreatingASubmission()
+    {
+        await using var context = CreateDbContext();
+        var (student, _, ticket, sub) = await SeedDataAsync(context);
+        var officer = await context.Users.SingleAsync(u => u.Role == UserRole.ExaminationOfficer);
+        var question = await context.ExamQuestions.SingleAsync();
+        var item = new ExamQuestionItem { ExamQuestionId = question.Id, OrderIndex = 1, PromptText = "Ý một", InternalWeight = 1m };
+        var missing = new ExamQuestionItem { ExamQuestionId = question.Id, OrderIndex = 2, PromptText = "Ý hai", InternalWeight = 3m };
+        context.AddRange(item, missing);
+        sub.QuestionItem = item;
+        var session = await context.OfficialExamSessions.SingleAsync();
+        var set = new ExamSet { SetCode = "APPEAL-TEST", CourseId = question.CourseId, StructureId = session.ExamStructureId!.Value };
+        set.ExamSetQuestions.Add(new ExamSetQuestion { ExamQuestion = question });
+        ticket.SessionSet = new OfficialExamSessionSet
+        {
+            ExamSet = set, SessionId = session.Id, SemesterId = session.SemesterId,
+            StructureId = set.StructureId, CourseId = question.CourseId, HandedOverBy = officer.Id
+        };
+        context.Add(ticket.SessionSet);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var handler = new CreateAppealCommandHandler(context);
+        var command = new CreateAppealCommand(student.Id, ticket.Id, null, "Kiểm tra câu trả lời bị thiếu.", question.Id, missing.Id);
+        (await handler.Handle(command with { TargetItemId = Guid.NewGuid() }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(command with { TargetQuestionId = Guid.NewGuid() }, default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(command with { TargetItemId = item.Id }, default)).IsSuccess.Should().BeFalse();
+        var created = await handler.Handle(command, default);
+        created.IsSuccess.Should().BeTrue(created.Error);
+        var appeal = await context.AppealRequests.SingleAsync();
+        appeal.TargetItemId.Should().Be(missing.Id);
+        appeal.SubmissionId.Should().BeNull();
+        var evidence = await new GetAppealEvidenceQueryHandler(context).Handle(new(appeal.Id, officer.Id), default);
+        var row = evidence.Value!.MissingQuestions!.Single();
+        row.QuestionItemPrompt.Should().Be("Ý hai");
+        row.EffectiveMaxPoints.Should().Be(7.5m);
+        row.SubmissionId.Should().BeNull();
+        row.FinalScore.Should().BeNull();
+
+        appeal.Status = AppealStatus.RegradedByLecturer;
+        appeal.ProposedScore = 8m;
+        await context.SaveChangesAsync();
+        var decision = await new ReviewAppealDecisionCommandHandler(context).Handle(
+            new(appeal.Id, officer.Id, AppealStatus.Approved, 8m, "Đã kiểm tra lại bằng chứng."), default);
+        decision.IsSuccess.Should().BeTrue(decision.Error);
+        var grade = await new GetOfficialExamGradeQueryHandler(context).Handle(new(ticket.Id, student.Id), default);
+        grade.Value!.TotalScore.Should().Be(7.63m); // 6.5 × 25% + 8 × 75%
+        grade.Value.DetailedScorecard.Single(q => q.QuestionItemId == missing.Id).Score.Should().Be(8m);
+        (await context.ExamQuestionSubmissions.CountAsync()).Should().Be(1);
     }
 }

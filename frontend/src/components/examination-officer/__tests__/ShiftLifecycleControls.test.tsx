@@ -574,7 +574,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
 
     // Check Vắng thi tab shows gray badge + 1-click mark absent
     fireEvent.click(screen.getByRole('button', { name: /^Vắng thi/i }))
-    expect(screen.getByText(/Sinh viên vắng thi \(0\.00đ\) — không cần chấm/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Không có bài · 0.00đ').length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getAllByRole('button', { name: /Chốt vắng thi \(0đ\) cho 1 thí sinh/i })[0])
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument()

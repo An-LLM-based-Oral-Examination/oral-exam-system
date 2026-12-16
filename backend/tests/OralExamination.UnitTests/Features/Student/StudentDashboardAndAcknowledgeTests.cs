@@ -35,6 +35,56 @@ public class StudentDashboardAndAcknowledgeTests
         return new OralExamDbContext(builder.Options);
     }
 
+    [Theory]
+    [InlineData(true, true, true, false)]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, false, false)]
+    public async Task Dashboard_Distinguishes_Absent_From_Blank_After_Publication(
+        bool published, bool absent, bool expectedAbsent, bool expectedBlank)
+    {
+        using var context = CreateDbContext();
+        var student = new User
+        {
+            Id = Guid.NewGuid(), Email = "student@example.test", FullName = "Student",
+            StudentCode = "SE100001", Role = UserRole.Student, IsActive = true
+        };
+        context.Users.Add(student);
+        var semesterId = Guid.NewGuid();
+        context.StudentExamTickets.Add(new StudentExamTicket
+        {
+            Id = Guid.NewGuid(), StudentId = student.Id, SeatNumber = 1,
+            Shift = new RealExamSessionShift
+            {
+                ShiftName = "Ca 1", RoomLab = "Lab 414",
+                StartTime = DateTime.UtcNow.AddHours(-2), EndTime = DateTime.UtcNow.AddHours(-1),
+                Session = new OfficialExamSession
+                {
+                    Title = "Thi cuối kỳ", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                    SemesterId = semesterId, ExamStructureId = Guid.NewGuid(),
+                    Course = new Course { Code = "SWR302", Name = "Software Requirements", SemesterId = semesterId }
+                }
+            },
+            Status = published ? ExamTicketStatus.Published : ExamTicketStatus.Audited,
+            IsLocked = published,
+            GradesPublishedAt = published ? DateTime.UtcNow : null,
+            SubmittedAt = absent ? null : DateTime.UtcNow,
+            LecturerAudit = new LecturerAudit
+            {
+                LecturerId = Guid.NewGuid(), AuditedScore = 0m,
+                OverrideReason = absent ? "[ABSENT] Vắng thi" : "Không trả lời câu nào"
+            }
+        });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var result = await new GetStudentDashboardQueryHandler(context)
+            .Handle(new GetStudentDashboardQuery(student.Id), CancellationToken.None);
+
+        var ticket = result.Value.OfficialExamTickets.Should().ContainSingle().Which;
+        ticket.IsAbsent.Should().Be(expectedAbsent);
+        ticket.HasNoAnswers.Should().Be(expectedBlank);
+    }
+
     [Fact(DisplayName = "BE-V03: GetStudentDashboardQueryHandler tổng hợp đầy đủ Practice, MockExam, Quota, Mastery và OfficialExam")]
     public async Task GetStudentDashboard_Should_Return_Complete_Aggregated_Stats()
     {

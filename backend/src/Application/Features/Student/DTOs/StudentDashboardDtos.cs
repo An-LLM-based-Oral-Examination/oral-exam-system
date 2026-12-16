@@ -69,6 +69,7 @@ public sealed class StudentOfficialExamSummaryDto
     public string Status { get; init; } = string.Empty;
     public string ShiftStatus { get; init; } = string.Empty;
     public DateTime? SubmittedAt { get; init; }
+    public bool IsAbsent { get; init; }
     public bool HasNoAnswers { get; init; }
     public decimal? FinalScore { get; init; }
     public bool IsLocked { get; init; }
@@ -131,7 +132,8 @@ public sealed record StudentInternalAppealInfoDto(
     int AppealDeadlineDays,
     string AppealEndpoint,
     DateTime? AppealDeadlineAtUtc = null,
-    bool CanAcknowledge = false);
+    bool CanAcknowledge = false,
+    bool WholeTicketOnly = false);
 
 public sealed class StudentOfficialExamGradeDto
 {

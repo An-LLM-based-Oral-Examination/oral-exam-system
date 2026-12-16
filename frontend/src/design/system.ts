@@ -73,6 +73,10 @@ export const ds = {
     'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#d45b66] bg-[#fff0f1] px-4 text-sm font-bold text-[#a32232] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#a32232] enabled:hover:bg-[#ffe1e5] enabled:hover:text-[#8a1927] enabled:hover:shadow-[0_8px_16px_rgba(163,34,50,0.14)] focus-visible:outline-2 focus-visible:outline-[#a32232] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
   successChip:
     'inline-flex items-center gap-1 rounded-full border border-[#b7e4cf] bg-[#e8f8f1] px-2.5 py-1 text-xs font-bold text-[#14765e]',
+  warningChip:
+    'inline-flex items-center gap-1 rounded-full border border-[#F1CE87] bg-[#FFF5DE] px-2.5 py-1 text-xs font-bold text-[#885008]',
+  pendingChip:
+    'inline-flex items-center gap-1 rounded-full border border-[#D6C6F8] bg-[#F2ECFF] px-2.5 py-1 text-xs font-bold text-[#6541A1]',
   dangerChip:
     'inline-flex items-center gap-1 rounded-full border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-1 text-xs font-bold text-[#b8344b]',
   infoChip:

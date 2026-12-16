@@ -1295,6 +1295,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
                 CancellationToken.None);
             wholeRes.IsSuccess.Should().BeTrue(wholeRes.Error);
             wholeRes.Value.AuditedScore.Should().Be(8.50m);
+            wholeRes.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+            wholeRes.Value.IsLocked.Should().BeFalse();
         }
 
         // 2. Sau đó Override đích danh câu Q1 (oralMain) xuống 5.00 -> follow-up con phải đồng bộ 5.00 (KHÔNG bị nuốt thành 8.50!)
@@ -1306,6 +1308,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
                 CancellationToken.None);
             q1Res.IsSuccess.Should().BeTrue(q1Res.Error);
             q1Res.Value.AuditedScore.Should().Be(6.75m);
+            q1Res.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+            q1Res.Value.IsLocked.Should().BeFalse();
 
             var savedOralFu = await db2.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == oralFuId);
             savedOralFu.FinalScore.Should().Be(5.00m);
@@ -1320,6 +1324,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
                 CancellationToken.None);
             item1Res.IsSuccess.Should().BeTrue(item1Res.Error);
             item1Res.Value.AuditedScore.Should().Be(5.63m);
+            item1Res.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+            item1Res.Value.IsLocked.Should().BeFalse();
 
             var savedItem1Fu = await db3.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == item1FuId);
             savedItem1Fu.FinalScore.Should().Be(4.00m);

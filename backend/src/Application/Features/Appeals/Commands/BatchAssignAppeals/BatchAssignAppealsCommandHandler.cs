@@ -154,6 +154,8 @@ public sealed class BatchAssignAppealsCommandHandler(
                 SessionId = appeal.SessionId,
                 SessionTitle = appeal.Ticket?.Shift?.Session?.Title ?? string.Empty,
                 SubmissionId = appeal.SubmissionId,
+                TargetQuestionId = appeal.TargetQuestionId,
+                TargetItemId = appeal.TargetItemId,
                 Reason = appeal.Reason,
                 Status = appeal.Status,
                 AssignedTo = lecturer.Id,

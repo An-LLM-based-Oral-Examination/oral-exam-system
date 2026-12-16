@@ -105,6 +105,23 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         "CONFLICT: Ca thi đã được công bố điểm trước đó.");
                 }
 
+                // Only scheduled tickets with no submission qualify as absent.
+                // Record them in the same mutation as finalization.
+                var absentTickets = tickets.Where(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking).ToList();
+                foreach (var ticket in absentTickets)
+                {
+                    ticket.Status = ExamTicketStatus.Audited;
+                    ticket.SubmittedAt = now;
+                    ticket.LecturerAudit = new LecturerAudit
+                    {
+                        Id = Guid.NewGuid(), TicketId = ticket.Id, LecturerId = actor.Id,
+                        OriginalAiScore = 0m, AuditedScore = 0m,
+                        OverrideReason = "[ABSENT] Thí sinh chưa vào phòng và không có bài nộp khi ca thi kết thúc.",
+                        IsLocked = false, AuditedAt = now
+                    };
+                    context.LecturerAudits.Add(ticket.LecturerAudit);
+                }
+
                 var incompleteCount = tickets.Count(t => !t.IsLocked && !OfficialExamTicketScoreHelper.HasCompleteScore(t));
                 if (incompleteCount > 0)
                 {
@@ -150,8 +167,10 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     finalizedCount++;
                 }
 
-                if (finalizedCount > 0)
+                // Record the explicit handoff even when every ticket was confirmed individually.
+                if (!shift.GradingFinalizedAt.HasValue)
                 {
+                    shift.GradingFinalizedAt = now;
                     context.AuditLogs.Add(new AuditLog
                     {
                         Id = Guid.NewGuid(),
@@ -163,6 +182,7 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         {
                             finalizedCount,
                             alreadyFinalizedCount,
+                            absentCount = absentTickets.Count,
                             totalTickets = tickets.Count
                         }),
                         CreatedAt = now
@@ -171,18 +191,14 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     await context.SaveChangesAsync(ct);
                 }
 
-                var message = finalizedCount > 0
-                    ? $"Đã chốt điểm thành công cho {finalizedCount} vé thi ({tickets.Count}/{tickets.Count} đã khóa niêm phong). Phòng Khảo thí hiện có thể công bố điểm."
-                    : $"Toàn bộ {tickets.Count}/{tickets.Count} vé thi trong ca đã được chốt điểm trước đó.";
-
                 return Result<FinalizeShiftGradingResponseDto>.Success(
                     new FinalizeShiftGradingResponseDto(
                         shift.Id,
                         finalizedCount,
                         alreadyFinalizedCount,
                         tickets.Count,
-                        now,
-                        message));
+                        shift.GradingFinalizedAt.Value,
+                        "Đã hoàn tất hậu kiểm toàn ca. Phòng Khảo thí có thể công bố điểm."));
             },
             cancellationToken);
     }

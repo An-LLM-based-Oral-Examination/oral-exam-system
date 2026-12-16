@@ -8,6 +8,7 @@ namespace OralExamination.Application.Features.Appeals.DTOs;
 /// </summary>
 public sealed class AppealResponseDto
 {
+    public string? PaperStatus { get; set; }
     public Guid Id { get; set; }
     public Guid TicketId { get; set; }
     public Guid StudentId { get; set; }
@@ -16,6 +17,8 @@ public sealed class AppealResponseDto
     public Guid SessionId { get; set; }
     public string SessionTitle { get; set; } = string.Empty;
     public Guid? SubmissionId { get; set; }
+    public Guid? TargetQuestionId { get; set; }
+    public Guid? TargetItemId { get; set; }
     public string Reason { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public Guid? AssignedTo { get; set; }
@@ -40,6 +43,8 @@ public sealed class CreateAppealRequestDto
     public Guid TicketId { get; set; }
     public Guid? StudentId { get; set; }
     public Guid? SubmissionId { get; set; }
+    public Guid? TargetQuestionId { get; set; }
+    public Guid? TargetItemId { get; set; }
     public string Reason { get; set; } = string.Empty;
 }
 

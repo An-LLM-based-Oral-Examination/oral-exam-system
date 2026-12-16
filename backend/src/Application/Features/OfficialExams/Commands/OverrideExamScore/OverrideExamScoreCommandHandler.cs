@@ -447,7 +447,13 @@ public sealed class OverrideExamScoreCommandHandler
             }
         }
 
-        ticket.Status = ExamTicketStatus.Audited;
+        // An expired kiosk violation lock can be resolved by an authorized adjustment.
+        // The ticket remains unlocked until the individual confirmation command.
+        if (ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked)
+        {
+            ticket.Status = ExamTicketStatus.Audited;
+        }
+        // Other adjustments preserve the ticket status until individual confirmation.
 
         _context.AuditLogs.Add(new AuditLog
         {

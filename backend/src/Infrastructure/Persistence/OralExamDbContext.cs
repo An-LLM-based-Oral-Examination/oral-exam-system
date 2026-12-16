@@ -1160,6 +1160,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.CheckInPhotoPolicy).HasColumnName("check_in_photo_policy").HasMaxLength(40).HasDefaultValue("REQUIRED_WITH_PROCTOR_FALLBACK").IsRequired();
             entity.Property(e => e.IsExamPublished).HasColumnName("is_exam_published").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.PublishedAt).HasColumnName("published_at");
+            entity.Property(e => e.GradingFinalizedAt).HasColumnName("grading_finalized_at");
             entity.Property(e => e.ExaminerUserId).HasColumnName("examiner_user_id");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.HasIndex(e => e.SessionId).HasDatabaseName("ix_real_exam_shifts_session");
@@ -1479,6 +1480,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("appeal_requests", t =>
             {
+                t.HasCheckConstraint("ck_appeal_requests_scope", "(target_item_id IS NULL OR target_question_id IS NOT NULL) AND (target_question_id IS NULL OR submission_id IS NULL)");
                 t.HasCheckConstraint("ck_appeal_requests_status", "status IN ('SUBMITTED_TO_EXAM_OFFICE', 'ASSIGNED_TO_LECTURER', 'REGRADED_BY_LECTURER', 'APPROVED', 'REJECTED', 'CANCELLED')");
                 t.HasCheckConstraint("ck_appeal_requests_scores", "(original_score IS NULL OR (original_score >= 0 AND original_score <= 10.00)) AND (proposed_score IS NULL OR (proposed_score >= 0 AND proposed_score <= 10.00))");
             });
@@ -1488,6 +1490,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
             entity.Property(e => e.SessionId).HasColumnName("session_id").IsRequired();
             entity.Property(e => e.SubmissionId).HasColumnName("submission_id");
+            entity.Property(e => e.TargetQuestionId).HasColumnName("target_question_id");
+            entity.Property(e => e.TargetItemId).HasColumnName("target_item_id");
             entity.Property(e => e.Reason).HasColumnName("reason").IsRequired();
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(40).HasDefaultValue("SUBMITTED_TO_EXAM_OFFICE").IsRequired();
             entity.Property(e => e.AssignedTo).HasColumnName("assigned_to");

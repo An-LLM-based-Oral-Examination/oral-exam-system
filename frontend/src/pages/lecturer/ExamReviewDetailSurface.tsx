@@ -6,7 +6,7 @@ import { SideDrawer } from '@/design/overlays'
 
 export function ExamReviewDetailSurface({ embedded, children, bodyClassName, ...drawer }: ComponentProps<typeof SideDrawer> & { embedded: boolean }) {
   if (!embedded) return <>{children}</>
-  return <SideDrawer {...drawer} size="2xl" nonModal bodyClassName={cn("bg-[#F4FBFD]", bodyClassName)}>{children}</SideDrawer>
+  return <SideDrawer {...drawer} size="2xl" nonModal bodyClassName={cn("review-scroll-area bg-[#F4FBFD]", bodyClassName)}>{children}</SideDrawer>
 }
 
 export function ReviewNavigation({ index, total, onSelect }: {

@@ -54,6 +54,7 @@ public sealed class AuditEvidenceItemDto
     public bool HasNoAnswers { get; set; }
     public int AnsweredSubmissionCount { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
+    public List<AuditMainSubmissionEvidenceItemDto>? MissingQuestions { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
@@ -84,7 +85,8 @@ public sealed class AuditCriterionEvidenceItemDto
 
 public sealed class AuditMainSubmissionEvidenceItemDto
 {
-    public Guid SubmissionId { get; set; }
+    public string? AnswerStatus { get; set; }
+    public Guid? SubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
     public int OrderIndex { get; set; }
     public string? QuestionTitle { get; set; }
@@ -459,7 +461,8 @@ public sealed record ExamShiftResponse(
     string ExamAttemptType = OralExamination.Domain.Enums.OfficialExamAttemptType.FinalExam,
     int AssignedTicketsCount = 0,
     int RemainingSeats = OfficialExamRules.DefaultShiftCapacity,
-    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback);
+    string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.RequiredWithProctorFallback,
+    DateTime? GradingFinalizedAt = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {

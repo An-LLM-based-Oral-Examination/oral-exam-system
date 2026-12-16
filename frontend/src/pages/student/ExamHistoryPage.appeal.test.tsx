@@ -21,6 +21,12 @@ const initial: Props = {
 }
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
 describe('official result appeal controls', () => {
+  it('only offers a whole-paper appeal when the server restricts an absent or blank ticket', () => {
+    render(<OfficialExamScorecardView {...initial} onChangeAppealScope={vi.fn()}
+      grade={{ ...initial.grade, internalAppeal: { ...initial.grade.internalAppeal, wholeTicketOnly: true } }} />)
+    expect(screen.getByText('Toàn bài')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Phạm vi phúc khảo' })).toBeNull()
+  })
   it('keeps unpublished official tickets out of the results view', () => {
     expect(isPublishedOfficialTicket('PUBLISHED')).toBe(true)
     // Fail-closed: LOCKED without isGradesPublished or gradesPublishedAt must NOT leak results

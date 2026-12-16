@@ -7,6 +7,7 @@ import { officialExamService } from '@/services/officialExam.service'
 vi.mock('@/services/officialExam.service', () => ({
   officialExamService: {
     getAudioPlaybackUrl: vi.fn(),
+    getAudioStream: vi.fn(),
   },
 }))
 
@@ -178,6 +179,92 @@ describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
   afterEach(() => {
     cleanup()
     globalThis.fetch = originalFetch
+  })
+
+  it.each([true, false])('proxies a blocked R2 waveform by ticket and exact answer (compact=%s)', async compact => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('CORS'))
+    const bytes = new ArrayBuffer(40)
+    vi.mocked(officialExamService.getAudioStream).mockResolvedValueOnce(bytes)
+    const decode = vi.fn().mockResolvedValue({ duration: 18, getChannelData: () => new Float32Array(960) })
+    vi.stubGlobal('AudioContext', class { decodeAudioData = decode; async close() {} })
+    try {
+      const { unmount } = render(<WaveformPlayer compact={compact} ticketId="ticket" submissionId="item"
+        studentCode="TEST" seatNumber={1} audioUrl="https://bucket.r2.cloudflarestorage.com/recording.webm" />)
+      await waitFor(() => expect(decode).toHaveBeenCalledWith(bytes))
+      expect(officialExamService.getAudioStream).toHaveBeenCalledExactlyOnceWith('ticket', 'item', expect.any(AbortSignal))
+      expect(officialExamService.getAudioPlaybackUrl).not.toHaveBeenCalled()
+      const signal = vi.mocked(officialExamService.getAudioStream).mock.calls[0][2]
+      unmount()
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not proxy a successful R2 download even if decoding is unavailable', async () => {
+    render(<WaveformPlayer compact ticketId="ticket" studentCode="TEST" seatNumber={1}
+      audioUrl="https://bucket.r2.cloudflarestorage.com/direct.webm" />)
+    await screen.findByRole('slider', { name: 'Tua bản ghi âm' })
+    expect(officialExamService.getAudioStream).not.toHaveBeenCalled()
+  })
+
+  it('keeps native playback if the audio proxy also fails', async () => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('CORS'))
+    vi.mocked(officialExamService.getAudioStream).mockRejectedValueOnce(new Error('Unavailable'))
+    render(<WaveformPlayer compact ticketId="ticket" studentCode="TEST" seatNumber={1}
+      audioUrl="https://bucket.r2.cloudflarestorage.com/unavailable.webm" />)
+    await screen.findByRole('slider', { name: 'Tua bản ghi âm' })
+    expect(screen.getByRole('button', { name: 'Phát bản ghi âm' })).toBeEnabled()
+    expect(officialExamService.getAudioStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps native audio playable and seekable if only waveform loading is blocked', async () => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'))
+    const { container } = render(
+      <WaveformPlayer compact enableKeyboardShortcuts studentCode="SE01" seatNumber={1}
+        audioUrl="https://media.example.com/recording.webm" ticketId="t" />,
+    )
+    const audio = container.querySelector('audio')!
+    Object.defineProperty(audio, 'duration', { value: 40 })
+    const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined)
+    const slider = await screen.findByRole('slider', { name: 'Tua bản ghi âm' })
+    fireEvent.loadedMetadata(audio)
+    fireEvent.click(screen.getByRole('button', { name: 'Phát bản ghi âm' }))
+    fireEvent.change(slider, { target: { value: '12' } })
+    expect(audio.currentTime).toBe(12)
+    expect(play).toHaveBeenCalledOnce()
+    expect(screen.queryByText(/Không tải được/)).toBeNull()
+    expect(officialExamService.getAudioPlaybackUrl).not.toHaveBeenCalled()
+  })
+
+  it('shows a single retry row only on actual playback failure and retries the same URL', async () => {
+    const url = 'https://example.com/retry.webm'
+    const refresh = vi.fn().mockResolvedValue(url)
+    const { container } = render(
+      <WaveformPlayer compact enableKeyboardShortcuts studentCode="SE02" seatNumber={2}
+        audioUrl={url} onRefreshAudioUrl={refresh} />,
+    )
+    fireEvent.error(container.querySelector('audio')!)
+    expect(await screen.findByText('Không tải được bản ghi âm.')).toBeInTheDocument()
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(screen.queryByText('Tốc độ')).toBeNull()
+    expect(screen.queryByText('Space')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Phát bản ghi âm' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }))
+    expect(await screen.findByRole('button', { name: 'Phát bản ghi âm' })).toBeInTheDocument()
+    expect(container.querySelector('audio')).toHaveAttribute('src', url)
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes a missing recording and loads the bundled demo from the Vite origin', async () => {
+    const refresh = vi.fn().mockResolvedValue('http://localhost/demo-audit-901.mp3')
+    const { container } = render(
+      <WaveformPlayer compact studentCode="SE03" seatNumber={3} audioUrl={null} onRefreshAudioUrl={refresh} />,
+    )
+    expect(screen.getByText('Chưa có bản ghi âm.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }))
+    await waitFor(() => expect(container.querySelector('audio')).toHaveAttribute('src', '/demo-audit-901.mp3'))
+    expect(globalThis.fetch).toHaveBeenCalledWith('/demo-audit-901.mp3', expect.any(Object))
   })
 
   it('uses the compact waveform instead of native controls and supports playback and seeking', async () => {

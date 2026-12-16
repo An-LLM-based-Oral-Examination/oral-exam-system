@@ -853,7 +853,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
   describe('8. Wave 2D hardening — GradePublication partial v4.1 submissions, ShiftMonitor guards/formatting & Proctor live selectedSeat', () => {
     it('blocks GradePublication when 1 of 3 v4.1 mainSubmissions is ungraded, shows progress & .toFixed(2), and enables once 3/3 graded', async () => {
-      mockGetShifts.mockResolvedValue([{ ...baseShift, id: 'shift-v4-grade' }])
+      mockGetShifts.mockResolvedValue([{ ...baseShift, id: 'shift-v4-grade', gradingFinalizedAt: '2026-11-20T10:00:00Z' }])
       const makeSub = (
         id: string,
         orderIndex: number,
