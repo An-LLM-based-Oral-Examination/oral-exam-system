@@ -119,7 +119,8 @@ internal static class ExamSetStructureValidator
     public static Result ValidateSlotCompatibility(
         ExamStructureSlot slot,
         int itemCount,
-        string? audioObjectKey)
+        string? audioObjectKey,
+        IReadOnlyList<string?> itemTtsKeys)
     {
         if (itemCount < slot.MinSubItems || itemCount > slot.MaxSubItems)
         {
@@ -127,10 +128,24 @@ internal static class ExamSetStructureValidator
                 $"UNPROCESSABLE:SUB_ITEMS_COUNT_OUT_OF_RANGE: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} có {itemCount} câu hỏi con, ngoài hành lang cho phép [{slot.MinSubItems}..{slot.MaxSubItems}] của Slot.");
         }
 
-        if (slot.MaxAudioPlays.HasValue && string.IsNullOrWhiteSpace(audioObjectKey))
+        if (string.Equals(slot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase))
+        {
+            if (itemCount == 0 || itemTtsKeys.Count != itemCount
+                || itemTtsKeys.Any(string.IsNullOrWhiteSpace)
+                || itemTtsKeys.Distinct(StringComparer.Ordinal).Count() != itemCount)
+            {
+                return Result.Failure(
+                    $"UNPROCESSABLE:QUESTION_ITEM_AUDIO_REQUIRED: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh riêng cho mỗi câu con.");
+            }
+
+            return Result.Success();
+        }
+
+        if ((slot.MaxAudioPlays.HasValue || string.Equals(slot.QuestionType?.Code, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase))
+            && string.IsNullOrWhiteSpace(audioObjectKey))
         {
             return Result.Failure(
-                $"UNPROCESSABLE:QUESTION_AUDIO_REQUIRED_FOR_SLOT: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh ngữ liệu (audioObjectKey) vì Slot giới hạn lượt nghe Audio (maxAudioPlays={slot.MaxAudioPlays.Value}).");
+                $"UNPROCESSABLE:QUESTION_AUDIO_REQUIRED_FOR_SLOT: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh ngữ liệu (audioObjectKey).");
         }
 
         return Result.Success();

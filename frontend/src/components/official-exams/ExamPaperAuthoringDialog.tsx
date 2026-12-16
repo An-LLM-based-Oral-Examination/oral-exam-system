@@ -1,3 +1,4 @@
+import {paperConfig} from '@/lib/paperPresentation'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { DialogScope } from '@/design/DialogContext'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -29,7 +30,7 @@ import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { roundScore, roundWeight } from '@/lib/questionValidation'
 import {
   bloomOptions,
-  createEmptySubItems,
+  initialSlotItems,
   difficulties,
   emptyQuestion,
   formatSectionHeading,
@@ -71,9 +72,10 @@ const AI_INELIGIBLE_ARCHETYPES = new Set([
 ])
 
 function isAudioRequiredForSlot(
-  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode'>,
+  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode'|'questionTypeCode'>,
   question?: Pick<PaperQuestionDraft, 'archetypeCode'>,
 ): boolean {
+  if(slot.questionTypeCode==='AUDIO_QA')return false
   if (slotRequiresAudio(slot)) return true
   const archetype = normalizeQuestionArchetype(slot.archetypeCode ?? question?.archetypeCode)
   return archetype === 'AUDIO_PROMPT_ORAL'
@@ -409,7 +411,7 @@ export function ExamPaperAuthoringDialog({
                 resolvedArchetype === 'ORAL_STANDARD')) ||
             Boolean(q.audioObjectKey?.trim() || q.hasAudio)
           const safeAudioObjectKey = slotAllowsAudio ? q.audioObjectKey?.trim() || null : null
-          const safeAuthoringConfigJson = q.authoringConfigJson?.trim() || null
+          const safeAuthoringConfigJson = paperConfig(q.authoringConfigJson,slots[i].itemGroups)
           const created = await service.createQuestion({
             courseId: preparation.courseId,
             title: q.title.trim(),
@@ -1078,7 +1080,7 @@ export function ExamPaperAuthoringDialog({
                                 archetypeCode: s.archetypeCode,
                                 items:
                                   (s.minSubItems ?? 0) > 0
-                                    ? createEmptySubItems(s.minSubItems ?? 0)
+                                    ? initialSlotItems(s)
                                     : [],
                                 bloomLevel: resolveSlotBloomLevel(s.bloomLevel),
                               },

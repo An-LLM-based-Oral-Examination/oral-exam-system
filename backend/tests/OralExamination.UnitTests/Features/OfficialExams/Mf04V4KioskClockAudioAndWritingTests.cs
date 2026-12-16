@@ -181,6 +181,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         bool ticketStarted = true,
         int shiftEndOffsetMinutes = 60,
         int? shiftEndOffsetSeconds = null,
+        bool audioOnly = false,
         Action<ExamStructureSlot, ExamQuestion, Course, OralExamDbContext>? configureBeforeSave = null)
     {
         var db = CreateDb();
@@ -201,9 +202,9 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
-            Code = "LISTEN_SPEAK",
+            Code = audioOnly ? "AUDIO_QA" : "LISTEN_SPEAK",
             Name = "Nghe nói đa câu con",
-            ArchetypeCode = QuestionArchetype.StimulusMultiOral,
+            ArchetypeCode = audioOnly ? QuestionArchetype.AudioPromptOral : QuestionArchetype.StimulusMultiOral,
             DisplayOrder = 1,
             IsActive = true,
             CreatedBy = head.Id
@@ -863,6 +864,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         currentTicket.Value.Sections[0].SlotIds.Should().Equal(fx.Slot1A.Id, fx.Slot1B.Id);
 
         var q1Dto = currentTicket.Value.Questions!.Single(q => q.QuestionId == fx.Q1StimulusMulti.Id);
+        q1Dto.QuestionTypeCode.Should().Be("LISTEN_SPEAK");
         q1Dto.ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
         q1Dto.MaxAudioPlays.Should().Be(2);
         q1Dto.AudioPresignedUrl.Should().Contain("00000000000000000000000000000001.mp3");
@@ -892,6 +894,29 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             .Handle(new RefreshTicketMediaUrlsCommand(fx.Student.Id, fx.Ticket.Id, deviceId, token), default);
         refreshRes.IsSuccess.Should().BeTrue(refreshRes.Error);
         refreshRes.Value.MediaPreCache.Should().HaveCount(3);
+
+    }
+
+    [Fact]
+    public async Task AudioOnlyTicket_HidesPromptAndRetainsSignedItemClips()
+    {
+        var fx = await SeedV4FixtureAsync(audioOnly: true);
+        await using var db = fx.Db;
+        var storage = new StubStorageService(new MutableTimeProvider(new DateTimeOffset(fx.StartUtc, TimeSpan.Zero)));
+        const string deviceId = "BYOD-V4-MEDIA-0004";
+        var checkIn = await new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator(), storage)
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, deviceId, "4.1.0"), default);
+        checkIn.IsSuccess.Should().BeTrue(checkIn.Error);
+        var token = checkIn.Value.ActiveSessionToken!;
+        var audioTicket = await new GetMyWorkstationTicketQueryHandler(fx.Db, new GetMyWorkstationTicketQueryValidator(), storage)
+            .Handle(new GetMyWorkstationTicketQuery(fx.Student.Id, "127.0.0.1", fx.StartUtc.AddSeconds(36), deviceId, token), default);
+        audioTicket.IsSuccess.Should().BeTrue(audioTicket.Error);
+        var audio = audioTicket.Value.Questions!.Single(q => q.QuestionId == fx.Q1StimulusMulti.Id);
+        audio.QuestionTypeCode.Should().Be("AUDIO_QA");
+        audio.Content.Should().BeEmpty();
+        audio.Title.Should().Be("Nghe và trả lời");
+        audio.AuthoringConfigJson.Should().BeNull();
+        audio.Items!.Should().HaveCount(2).And.OnlyContain(i => i.PromptText == "" && i.PromptTtsPresignedUrl != null);
     }
 
     [Fact(DisplayName = "V4K-05: Đếm lượt nghe Audio nguyên tử (MaxAudioPlays, AUDIO_PLAY_LIMIT_EXCEEDED, SLOT_AUDIO_NOT_CONFIGURED, SLOT_LOCKED, untimed slot)")]
@@ -909,16 +934,28 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var handler = new ConsumeSlotAudioPlayCommandHandler(fx.Db, clock);
 
         // Lượt 1 -> 1/2
-        var play1 = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token), default);
+        var request = new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token);
+        var play1 = await handler.Handle(request, default);
         play1.IsSuccess.Should().BeTrue(play1.Error);
         play1.Value.AudioPlayCount.Should().Be(1);
         play1.Value.RemainingAudioPlays.Should().Be(1);
+
+        fx.Db.ChangeTracker.Clear();
+        clock.Set(new DateTimeOffset(fx.StartUtc.AddSeconds(10), TimeSpan.Zero));
+        var retry = await handler.Handle(request, default);
+        retry.IsSuccess.Should().BeTrue(retry.Error);
+        retry.Value.Should().BeEquivalentTo(play1.Value);
+        (await handler.Handle(request with { DeviceId = "BYOD-OTHER-DEVICE-0001" }, default)).IsSuccess.Should().BeFalse();
 
         // Lượt 2 -> 2/2
         var play2 = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token), default);
         play2.IsSuccess.Should().BeTrue(play2.Error);
         play2.Value.AudioPlayCount.Should().Be(2);
         play2.Value.RemainingAudioPlays.Should().Be(0);
+
+        var delayed = await handler.Handle(request, default);
+        delayed.IsSuccess.Should().BeTrue(delayed.Error);
+        delayed.Value.Should().BeEquivalentTo(play2.Value);
 
         // Lượt 3 -> 409 AUDIO_PLAY_LIMIT_EXCEEDED
         var play3 = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, Guid.NewGuid(), deviceId, token), default);
@@ -932,7 +969,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
 
         // Quá grace 5s trên Slot 1A -> 409 SLOT_LOCKED
         clock.Set(new DateTimeOffset(fx.StartUtc.AddSeconds(66), TimeSpan.Zero));
-        var lockedPlay = await handler.Handle(new ConsumeSlotAudioPlayCommand(fx.Student.Id, fx.Ticket.Id, fx.Slot1A.Id, null, deviceId, token), default);
+        var lockedPlay = await handler.Handle(request, default);
         lockedPlay.IsSuccess.Should().BeFalse();
         lockedPlay.Error.Should().Contain("SLOT_LOCKED");
 

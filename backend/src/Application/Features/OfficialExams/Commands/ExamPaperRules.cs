@@ -49,7 +49,7 @@ public static class ExamPaperRules
             .AsNoTracking()
             .AsSplitQuery()
             .Include(s => s.Sections.OrderBy(sec => sec.OrderIndex))
-            .Include(s => s.Slots.OrderBy(sl => sl.GlobalOrderIndex))
+            .Include(s => s.Slots.OrderBy(sl => sl.GlobalOrderIndex)).ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == set.StructureId && s.CourseId == set.CourseId, ct);
         if (structure is null || structure.StructureKind != ExamStructureKind.Official)
             return "VALIDATION: Không tìm thấy Khung đề thi thật (OFFICIAL) khớp với môn học.";
@@ -86,13 +86,13 @@ public static class ExamPaperRules
         var coveredSlotIds = new HashSet<Guid>();
         var paperQuestionIds = items.Select(x => x.ExamQuestionId).Distinct().ToList();
         var dbItemsByQuestionId = paperQuestionIds.Count == 0
-            ? new Dictionary<Guid, List<string?>>()
+            ? new Dictionary<Guid, List<ExamQuestionItem>>()
             : (await db.ExamQuestionItems.AsNoTracking()
                 .Where(i => paperQuestionIds.Contains(i.ExamQuestionId))
-                .Select(i => new { i.ExamQuestionId, i.PromptTtsAudioKey })
+                .OrderBy(i => i.OrderIndex)
                 .ToListAsync(ct))
                 .GroupBy(i => i.ExamQuestionId)
-                .ToDictionary(g => g.Key, g => g.Select(x => x.PromptTtsAudioKey).ToList());
+                .ToDictionary(g => g.Key, g => g.ToList());
 
         foreach (var item in items)
         {
@@ -117,9 +117,8 @@ public static class ExamPaperRules
                 return $"UNPROCESSABLE:{cfgErrCode}: {cfgErrMsg}";
             }
 
-            var itemTtsKeys = dbItemsByQuestionId.TryGetValue(q.Id, out var persistedKeys)
-                ? persistedKeys
-                : (q.Items?.Select(i => i.PromptTtsAudioKey).ToList() ?? []);
+            var subItems = dbItemsByQuestionId.GetValueOrDefault(q.Id) ?? q.Items?.ToList() ?? [];
+            var itemTtsKeys = subItems.Select(i => i.PromptTtsAudioKey).ToList();
             foreach (var ttsKey in itemTtsKeys)
             {
                 var (_, ttsErrCode, ttsErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(ttsKey, set.CourseId);
@@ -171,8 +170,10 @@ public static class ExamPaperRules
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp mức độ Bloom ({slot.BloomLevel}) của Slot.";
                 }
 
+                var ruleError = SlotPresentationRules.CheckQuestion(slot, q.AuthoringConfigJson, subItems);
+                if (ruleError != null) return ruleError;
                 var actualItemCount = itemTtsKeys.Count;
-                var compat = ExamSetStructureValidator.ValidateSlotCompatibility(slot, actualItemCount, q.AudioObjectKey);
+                var compat = ExamSetStructureValidator.ValidateSlotCompatibility(slot, actualItemCount, q.AudioObjectKey, itemTtsKeys);
                 if (!compat.IsSuccess)
                 {
                     return compat.Error;
@@ -296,7 +297,7 @@ public static class ExamPaperRules
     {
         var structure = await db.ExamStructures
             .AsNoTracking()
-            .Include(s => s.Slots)
+            .Include(s => s.Slots).ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == set.StructureId, ct);
         var structureSlots = (structure?.Slots ?? [])
             .OrderBy(s => s.GlobalOrderIndex)
@@ -615,8 +616,10 @@ public static class ExamPaperRules
 
             if (slotId.HasValue && structureSlotById.TryGetValue(slotId.Value, out var targetSlot))
             {
+                var ruleError = SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items ?? []);
+                if (ruleError != null) return ruleError;
                 var itemCount = q.Items?.Count ?? 0;
-                var compat = ExamSetStructureValidator.ValidateSlotCompatibility(targetSlot, itemCount, q.AudioObjectKey);
+                var compat = ExamSetStructureValidator.ValidateSlotCompatibility(targetSlot, itemCount, q.AudioObjectKey, q.Items?.Select(i => i.PromptTtsAudioKey).ToList() ?? []);
                 if (!compat.IsSuccess)
                 {
                     return compat.Error;

@@ -1,0 +1,99 @@
+using System.Text.Json;
+using OralExamination.Domain.Entities;
+using System.Text.RegularExpressions;
+using OralExamination.Application.Features.QuestionBank;
+
+namespace OralExamination.Application.Features.OfficialExams.Common;
+
+public sealed record ItemGroupRule(string Code, string Label, int Count, decimal Weight);
+public sealed record RoleplayRules(int MinCues, int MaxCues);
+
+public static class SlotPresentationRules
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+
+    public static IReadOnlyList<ItemGroupRule>? ReadGroups(string? json) =>
+        json is null ? null : JsonSerializer.Deserialize<ItemGroupRule[]>(json, Options);
+
+    public static RoleplayRules? ReadRoleplay(string? json) =>
+        json is null ? null : JsonSerializer.Deserialize<RoleplayRules>(json, Options);
+
+    public static string? Serialize(object? value) =>
+        value is null ? null : JsonSerializer.Serialize(value, Options);
+
+    public static string? CheckQuestion(ExamStructureSlot slot, string? json, IEnumerable<ExamQuestionItem> items)
+    {
+        var groups = ReadGroups(slot.ItemGroupsJson);
+        var roles = ReadRoleplay(slot.RoleplayRulesJson);
+        if (groups is not { Count: > 0 } && roles is null) return null;
+        var card = KioskQuestionPresentation.Read(json);
+        var error = $"UNPROCESSABLE: SLOT_PRESENTATION_MISMATCH: Vị trí #{slot.GlobalOrderIndex}. ";
+        if (groups is { Count: > 0 })
+        {
+            var expected = groups.Select(g => new KioskQuestionPresentation.Group(g.Label, g.Count));
+            if (card?.Groups is null || !card.Groups.SequenceEqual(expected))
+                return error + "Nhóm câu hỏi và số câu phải khớp khung đề.";
+            var sorted = items.OrderBy(i => i.OrderIndex).ToList();
+            var index = 0;
+            foreach (var group in groups)
+            {
+                for (var n = 0; n < group.Count; n++, index++)
+                {
+                    if (index >= sorted.Count || sorted[index].OrderIndex != index + 1
+                        || sorted[index].InternalWeight != group.Weight)
+                        return error + $"Kiểm tra thứ tự và trọng số câu {index + 1} trong nhóm {group.Label}.";
+                }
+            }
+            if (index != sorted.Count) return error + "Thừa câu hỏi con.";
+        }
+        if (roles != null)
+        {
+            if (string.IsNullOrWhiteSpace(card?.StudentRole) || card.StudentRole.Length > 150
+                || string.IsNullOrWhiteSpace(card.ExaminerRole) || card.ExaminerRole.Length > 150)
+                return error + "Cần điền cả hai vai, tối đa 150 ký tự mỗi vai.";
+            var cues = card.Cues ?? [];
+            if (cues.Length < roles.MinCues || cues.Length > roles.MaxCues
+                || cues.Any(c => string.IsNullOrWhiteSpace(c) || c.Length > 300))
+                return error + $"Cần {roles.MinCues}–{roles.MaxCues} gợi ý có nội dung, tối đa 300 ký tự mỗi gợi ý.";
+        }
+        return null;
+    }
+
+    public static string? Validate(string? typeCode, int minSubItems, int maxSubItems,
+        IReadOnlyList<ItemGroupRule>? groups, RoleplayRules? roleplayRules)
+    {
+        var code = typeCode?.Trim().ToUpperInvariant();
+        if (roleplayRules is not null)
+        {
+            if (code != "AI_ROLEPLAY")
+                return "Chỉ bài đóng vai mới được cấu hình số gợi ý hội thoại.";
+            if (roleplayRules.MinCues < 0 || roleplayRules.MaxCues > 10 || roleplayRules.MinCues > roleplayRules.MaxCues)
+                return "Số gợi ý phải nằm trong khoảng 0 đến 10 và tối thiểu không được vượt tối đa.";
+        }
+
+        if (groups is not { Count: > 0 }) return null;
+        if (code is not ("READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI"))
+            return "Loại bài này không hỗ trợ nhóm câu hỏi con.";
+        if (minSubItems != maxSubItems || maxSubItems > QuestionAuthoringV4Validator.MaxSubItemsPerQuestion)
+            return "Bài chia nhóm phải có số câu con cố định, tối đa 20 câu.";
+
+        var codes = new HashSet<string>(StringComparer.Ordinal);
+        var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var remaining = maxSubItems;
+        foreach (var group in groups)
+        {
+            if (group is null || string.IsNullOrWhiteSpace(group.Code)
+                || !Regex.IsMatch(group.Code, @"\A[A-Z][A-Z0-9_]{0,39}\z") || !codes.Add(group.Code))
+                return "Mã nhóm phải duy nhất, bắt đầu bằng chữ in hoa và gồm tối đa 40 chữ in hoa, số hoặc dấu gạch dưới.";
+            if (string.IsNullOrWhiteSpace(group.Label) || group.Label.Length > 100
+                || group.Label != group.Label.Trim() || !labels.Add(group.Label))
+                return "Tên nhóm phải có nội dung, không trùng nhau và dài tối đa 100 ký tự.";
+            if (group.Count < 1 || group.Count > remaining)
+                return "Mỗi nhóm cần ít nhất một câu và tổng số câu phải khớp với vị trí trong khung.";
+            if (group.Weight is <= 0 or > 100 || decimal.Round(group.Weight, 2) != group.Weight)
+                return "Trọng số mỗi câu phải lớn hơn 0, tối đa 100 và có tối đa hai chữ số thập phân.";
+            remaining -= group.Count;
+        }
+        return remaining == 0 ? null : "Tổng số câu trong các nhóm phải khớp với vị trí trong khung.";
+    }
+}

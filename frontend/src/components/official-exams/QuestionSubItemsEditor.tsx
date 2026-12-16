@@ -1,3 +1,6 @@
+import {groupRows} from '@/lib/paperPresentation'
+import type {ItemGroupRule} from '@/types/mf04V3.types'
+import {QuestionAudioStimulusField} from './QuestionAudioStimulusField'
 import { ChevronDown, ListChecks, Lock, Plus, Trash2 } from 'lucide-react'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -17,6 +20,11 @@ export interface ExamQuestionItemDraft {
 }
 
 export interface QuestionSubItemsEditorProps {
+  groups?:ItemGroupRule[]|null
+  questionId?:string
+  itemAudio?:boolean
+  courseId?:string
+  onUploading?:(busy:boolean)=>void
   items: ExamQuestionItemDraft[]
   minItems?: number
   maxItems?: number
@@ -43,7 +51,7 @@ function reindexItems(items: ExamQuestionItemDraft[]): ExamQuestionItemDraft[] {
 
 export function QuestionSubItemsEditor({
   items,
-  minItems = 0,
+  groups,itemAudio,questionId,courseId,onUploading, minItems = 0,
   maxItems = 20,
   slotMaxPoints = null,
   readOnly = false,
@@ -51,6 +59,7 @@ export function QuestionSubItemsEditor({
   errors = {},
   onChange,
 }: QuestionSubItemsEditorProps) {
+  const rows=groupRows(groups)
   const effectiveMin = Math.max(0, minItems)
   const effectiveMax = Math.max(effectiveMin, Math.min(20, maxItems))
   const isInCorridor = items.length >= effectiveMin && items.length <= effectiveMax
@@ -187,7 +196,7 @@ export function QuestionSubItemsEditor({
                   <summary className={cn('flex min-h-7 cursor-pointer list-none flex-wrap items-center gap-2 [&::-webkit-details-marker]:hidden', !readOnly && 'mr-9')}>
                     <ChevronDown className="size-4 shrink-0 text-[#1C4D8D] group-open:rotate-180" aria-hidden="true" />
                     <span className="text-sm font-bold text-[#0F2854]">
-                      Câu con {idx + 1}
+                      {rows[idx] && rows[idx].label+' · '}Câu con {idx + 1}
                     </span>
                     {hasSlotMaxPoints && typeof scaled === 'number' && (
                       <span className="inline-flex items-center rounded-full border border-[#83ABD1] bg-[#DCECF8] px-2 py-0.5 text-xs font-bold text-[#174678] tabular-nums">
@@ -195,6 +204,9 @@ export function QuestionSubItemsEditor({
                       </span>
                     )}
                   </summary>
+                {itemAudio && <QuestionAudioStimulusField questionId={item.id ? questionId : undefined} itemId={item.id} courseId={courseId} audioObjectKey={item.promptTtsAudioKey??null} required readOnly={readOnly} disabled={disabled} onUploading={onUploading}
+                  onChange={({audioObjectKey})=>onChange(items.map((x,j)=>j===idx?{...x,promptTtsAudioKey:audioObjectKey}:x))}/>}
+
                 <div className="mt-1 space-y-1">
                 <div className="grid min-w-0 gap-x-2 gap-y-1.5 lg:grid-cols-2">
                 <label className="block min-w-0">
@@ -272,7 +284,7 @@ export function QuestionSubItemsEditor({
                       min="0.01"
                       step="0.5"
                       value={weightDisplay}
-                      readOnly={readOnly}
+                      readOnly={readOnly || !!rows[idx]}
                       disabled={disabled || readOnly}
                       aria-label={`Trọng số câu con #${idx + 1}`}
                       aria-invalid={Boolean(weightErr)}

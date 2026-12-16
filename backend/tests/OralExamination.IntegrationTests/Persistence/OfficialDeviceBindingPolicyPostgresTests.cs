@@ -85,14 +85,23 @@ public sealed class OfficialDeviceBindingPolicyPostgresTests(PostgresFixture fix
         }
     }
 
+    private static async Task<(StudentExamTicket Previous, StudentExamTicket Current)> SeedLegacyPairAsync(
+        OralExamDbContext context)
+    {
+        // The shared fixture writes the current slot model. Recreate the legacy index
+        // before assigning the second device binding, while both schemas accept the data.
+        var pair = await SeedPairAsync(context, ExamTicketStatus.Locked);
+        await context.GetService<IMigrator>().MigrateAsync(PreviousMigration);
+        return pair;
+    }
+
     [Fact]
     public async Task Upgrade_AddsLockedPredicateWithoutChangingHistoricalBindings_AndCanRollBack()
     {
-        await using var database = await fixture.CreateDatabaseAsync(migrate: false);
+        await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
-        await migrator.MigrateAsync(PreviousMigration);
-        var (previous, current) = await SeedPairAsync(context, ExamTicketStatus.Locked);
+        var (previous, current) = await SeedLegacyPairAsync(context);
         current.Status = ExamTicketStatus.Submitted;
         current.DeviceId = DeviceId;
         await context.SaveChangesAsync();
@@ -114,11 +123,10 @@ public sealed class OfficialDeviceBindingPolicyPostgresTests(PostgresFixture fix
     [Fact]
     public async Task Upgrade_ConflictingLegacyActiveBindings_FailsWithoutRewritingTicketsOrMigrationHistory()
     {
-        await using var database = await fixture.CreateDatabaseAsync(migrate: false);
+        await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
-        await migrator.MigrateAsync(PreviousMigration);
-        var (_, current) = await SeedPairAsync(context, ExamTicketStatus.Locked);
+        var (_, current) = await SeedLegacyPairAsync(context);
         current.DeviceId = DeviceId;
         await context.SaveChangesAsync(); // The old index allowed a scheduled ticket to share a locked device.
 

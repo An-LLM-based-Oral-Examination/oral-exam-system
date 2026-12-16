@@ -681,7 +681,8 @@ public sealed record WorkstationExamQuestionDto(
     string? AuthoringConfigJson = null,
     IReadOnlyList<KioskQuestionItemDto>? Items = null,
     KioskWritingDraftStateDto? SavedWritingDraft = null,
-    bool EnglishStt = false);
+    bool EnglishStt = false,
+    string? QuestionTypeCode = null);
 
 public sealed record ExamTicketResponse(
     Guid Id,

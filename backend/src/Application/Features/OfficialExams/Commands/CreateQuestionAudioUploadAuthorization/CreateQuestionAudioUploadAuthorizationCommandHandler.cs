@@ -100,13 +100,14 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                 .Where(q => q.Id == request.QuestionId)
                 .Select(q => (Guid?)q.QuestionTypeId)
                 .FirstOrDefaultAsync(cancellationToken);
-        var resolvedArchetypeCode = resolvedTypeId.HasValue && resolvedTypeId.Value != Guid.Empty
+        var resolvedType = resolvedTypeId.HasValue && resolvedTypeId.Value != Guid.Empty
             ? await context.CourseQuestionTypes
                 .AsNoTracking()
                 .Where(qt => qt.Id == resolvedTypeId.Value)
-                .Select(qt => qt.ArchetypeCode)
-                .FirstOrDefaultAsync(cancellationToken) ?? slotConfig.ArchetypeCode
-            : slotConfig.ArchetypeCode;
+                .Select(qt => new { qt.ArchetypeCode, qt.Code })
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+        var resolvedArchetypeCode = resolvedType?.ArchetypeCode ?? slotConfig.ArchetypeCode;
 
         if (string.Equals(slotConfig.GradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase)
             || string.Equals(resolvedArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase))
@@ -144,6 +145,15 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         if (slotError is not null)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(slotError);
+        }
+
+        if (resolvedType?.Code is "READ_ALOUD_CLOZE" or "READING_MULTI_ORAL" or "LISTENING_SPEAKING"
+                or "ORAL_REPRODUCTION" or "AI_ROLEPLAY" or "AUDIO_QA"
+            && slotConfig.PrepSeconds is > 0
+            && slotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId)?.StartedAt is DateTime start
+            && request.AtUtc < start.AddSeconds(slotConfig.PrepSeconds.Value))
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.Preparing);
         }
 
         var questionItems = await context.ExamQuestionItems

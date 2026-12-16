@@ -97,6 +97,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .AsNoTracking()
                 .Include(esq => esq.StructureSlot)
                     .ThenInclude(sl => sl!.Section)
+                .Include(esq => esq.StructureSlot)
+                    .ThenInclude(sl => sl!.QuestionType)
                 .FirstOrDefaultAsync(
                     esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestionId == submission.ExamQuestionId,
                     cancellationToken);
@@ -677,6 +679,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var effectiveQuestionContent = question?.Content ?? string.Empty;
+        if (examSetQuestion?.StructureSlot?.QuestionType?.ArchetypeCode == QuestionArchetype.AiRoleplay)
+        {
+            effectiveQuestionContent += KioskQuestionPresentation.RoleplayContext(question?.AuthoringConfigJson);
+            effectiveQuestionContent += "\nContinue in character as the other participant in this scenario. " +
+                "Ask one short, natural question responding to the student's last turn. Stay in the language of the scenario. " +
+                "Do not give feedback, reveal the sample answer or repeat previous questions.";
+        }
         var effectiveSampleAnswer = question?.SampleAnswer ?? string.Empty;
         if (questionItem is not null)
         {
