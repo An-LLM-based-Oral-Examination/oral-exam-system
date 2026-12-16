@@ -178,7 +178,8 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261211093653_AddShiftKioskPolicyColumns",
             PracticeLiveSummaryTextMigrationId,
             "20261213124131_AddShiftFocusMonitoring",
-            "20261213193738_PreserveLockedTicketDeviceBindings");
+            "20261213193738_PreserveLockedTicketDeviceBindings",
+            "20261216020608_AddSlotPresentationRules");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
@@ -201,6 +202,10 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
         upSql.Should().Contain("ADD enforce_unique_device");
         upSql.Should().Contain("ADD enable_keyboard_lockdown");
         upSql.Should().Contain("ADD enable_focus_monitoring");
+        upSql.Should().Contain("ADD item_groups_json jsonb");
+        upSql.Should().Contain("ADD roleplay_rules_json jsonb");
+        downSql.Should().Contain("DROP COLUMN item_groups_json");
+        downSql.Should().Contain("DROP COLUMN roleplay_rules_json");
         upSql.Should().Contain("status IN ('SCHEDULED', 'IN_PROGRESS', 'LOCKED')");
         upSql.Should().Contain("Practice:LiveEnabled");
         v4DeltaSql.Should().Contain("NULLS NOT DISTINCT");
