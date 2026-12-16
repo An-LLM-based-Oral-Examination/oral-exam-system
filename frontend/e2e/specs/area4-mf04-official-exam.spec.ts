@@ -337,6 +337,9 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     apiMocks,
   }) => {
     const student = makeUser('Student')
+    const submissionId = makeUuid('0f04', 31)
+    const questionContent = 'Giải thích nguyên lý Dependency Inversion và cho ví dụ.'
+    const overrideReason = 'Thí sinh giải thích đúng nguyên lý DIP và có ví dụ minh họa.'
     await authSession.seedSession('Instructor')
 
     await apiMocks.mockJson('GET', '/api/v1/official-exams/shifts*', 200, [
@@ -363,7 +366,10 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
           studentCode: 'SE180001',
           fullName: student.fullName,
           seatNumber: 1,
-          submissionId: ticketId,
+          submissionId,
+          questionId: makeUuid('0f04', 32),
+          questionContent,
+          maxPoints: 2.5,
           status: 'AI_GRADED',
           audioR2Url: null,
           audioHashSha256: 'a'.repeat(64),
@@ -384,8 +390,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       lecturerId: E2E_IDS.users.Instructor,
       originalAiScore: 6.5,
       auditedScore: 8.0,
-      overrideReason: 'Đã đối chiếu audio: thí sinh giải thích đầy đủ DIP và ví dụ DI.',
-      ticketStatus: 'AUDITED',
+      overrideReason,
+      ticketStatus: 'AI_GRADED',
       isLocked: false,
       auditedAt: '2026-11-20T10:00:00.000Z',
     })
@@ -394,25 +400,29 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await expect(page.getByText('SE180001').first()).toBeVisible()
     await expect(page.getByText('Độ tin cậy thấp', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Xem bài' }).click()
-    await page.getByRole('button', { name: 'Chỉnh điểm câu này' }).click()
+    await expect(page.getByText(questionContent, { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Chỉnh điểm', exact: true }).click()
     await expect(page.getByRole('button', { name: /Công bố điểm/ })).toHaveCount(0)
 
-    await page.getByLabel('Điểm sau hậu kiểm').fill('8')
-    await page
-      .getByLabel('Lý do điều chỉnh')
-      .fill('Đã đối chiếu audio: thí sinh giải thích đầy đủ DIP và ví dụ DI.')
-    await page.getByRole('button', { name: 'Lưu điểm', exact: true }).click()
+    const adjustment = page.getByRole('dialog', { name: 'Điều chỉnh điểm' })
+    const score = adjustment.getByLabel('Điểm sau hậu kiểm')
+    await expect(score).toHaveAttribute('max', '2.5')
+    await score.fill('2')
+    await adjustment.getByLabel('Lý do điều chỉnh').fill(overrideReason)
+    await adjustment.getByRole('button', { name: 'Lưu điểm', exact: true }).click()
 
-    await expect(page.getByRole('dialog', { name: 'Điều chỉnh điểm' })).toHaveCount(0)
+    await expect(adjustment).toHaveCount(0)
     const overrideRequests = apiMocks.getRequests(
       `/api/v1/official-exams/tickets/${ticketId}/override-score`,
     )
     expect(overrideRequests).toHaveLength(1)
     expect(overrideRequests[0]?.body).toMatchObject({
       ticketId,
+      submissionId,
       auditedScore: 8,
-      overrideReason: 'Đã đối chiếu audio: thí sinh giải thích đầy đủ DIP và ví dụ DI.',
+      overrideReason,
     })
+    expect(apiMocks.getRequests(`/api/v1/official-exams/tickets/${ticketId}/lock`)).toHaveLength(0)
   })
 
   test('Student @wave02 sees the official exam schedule and desktop instructions', async ({
