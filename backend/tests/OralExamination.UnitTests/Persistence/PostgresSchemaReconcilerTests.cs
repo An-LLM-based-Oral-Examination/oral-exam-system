@@ -192,7 +192,9 @@ public class PostgresSchemaReconcilerTests
             PracticeLiveSummaryTextMigrationId,
             "20261213124131_AddShiftFocusMonitoring",
             "20261213193738_PreserveLockedTicketDeviceBindings",
-            "20261216020608_AddSlotPresentationRules");
+            "20261215095929_AddMissingAnswerAppealScope",
+            "20261216020608_AddSlotPresentationRules",
+            "20261216025759_AddShiftGradingFinalizedAt");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

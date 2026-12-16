@@ -41,8 +41,8 @@ public class SatelliteModulesTests
         return new OralExamDbContext(options);
     }
 
-    [Fact(DisplayName = "BE-4.4b: OverrideExamScore tạo LecturerAudit, cập nhật FinalScore & trạng thái AUDITED khi chưa khóa")]
-    public async Task OverrideExamScore_WhenUnlocked_ShouldCreateLecturerAuditAndSetAuditedStatus()
+    [Fact(DisplayName = "BE-4.4b: OverrideExamScore lưu điểm và giữ nguyên trạng thái vé trước khi xác nhận hậu kiểm")]
+    public async Task OverrideExamScore_WhenUnlocked_ShouldSaveScoreWithoutConfirmingTicket()
     {
         await using var context = CreateDbContext();
         var lecturer = new User
@@ -114,7 +114,7 @@ public class SatelliteModulesTests
         result.IsSuccess.Should().BeTrue();
         result.Value.OriginalAiScore.Should().Be(6.50m);
         result.Value.AuditedScore.Should().Be(8.25m);
-        result.Value.TicketStatus.Should().Be(ExamTicketStatus.Audited);
+        result.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
 
         var updatedTicket = await context.StudentExamTickets
             .Include(t => t.LecturerAudit)
@@ -122,9 +122,11 @@ public class SatelliteModulesTests
             .Include(t => t.Submissions)
             .FirstAsync(t => t.Id == ticket.Id);
 
-        updatedTicket.Status.Should().Be(ExamTicketStatus.Audited);
+        updatedTicket.Status.Should().Be(ExamTicketStatus.AiGraded);
+        updatedTicket.IsLocked.Should().BeFalse();
         updatedTicket.LecturerAudit.Should().NotBeNull();
-        updatedTicket.LecturerAudit!.AuditedScore.Should().Be(8.25m);
+        updatedTicket.LecturerAudit!.IsLocked.Should().BeFalse();
+        updatedTicket.LecturerAudit.AuditedScore.Should().Be(8.25m);
         updatedTicket.LecturerAudit.Details.Should().ContainSingle();
         updatedTicket.Submissions.First().FinalScore.Should().Be(8.25m);
     }

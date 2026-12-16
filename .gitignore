@@ -11,6 +11,7 @@ obj/
 *.DotSettings.user
 *.nupkg
 TestResults/
+.tmp-build/
 [Dd]ebug/
 [Rr]elease/
 
