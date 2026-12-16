@@ -79,7 +79,14 @@ const NON_UNLOCKABLE_TICKET_STATUSES = new Set([
   'PUBLISHED',
 ])
 
-const NON_SUSPENDABLE_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
+const NON_SUSPENDABLE_TICKET_STATUSES = new Set([
+  'SCHEDULED',
+  'SUBMITTED',
+  'AI_GRADED',
+  'AUDITED',
+  'PUBLISHED',
+])
+const EO_MONITOR_POLL_INTERVAL_MS = 15_000
 const ACTIVE_SHIFT_EVIDENCE_SKIP_STATUSES = new Set(['scheduled', 'in_progress'])
 
 type SeatFilter = 'all' | 'in_progress' | 'flagged' | 'byod'
@@ -205,10 +212,8 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [inspectorMode, setInspectorMode] = useState<'seat' | 'alerts'>('seat')
   const [showOverviewPanel, setShowOverviewPanel] = useState(false)
   const [confirmShiftAction, setConfirmShiftAction] = useState<OfficialShiftStatusValue | null>(null)
+  const [earlyCloseRemainingMinutes, setEarlyCloseRemainingMinutes] = useState(0)
   const [statusBusy, setStatusBusy] = useState(false)
-  const [allowMultipleDisplays, setAllowMultipleDisplays] = useState(false)
-  const [enableKeyboardLockdown, setEnableKeyboardLockdown] = useState(true)
-  const [enableFocusMonitoring, setEnableFocusMonitoring] = useState(true)
   const [environmentPolicyDetails, setEnvironmentPolicyDetails] = useState<KioskEnvironmentPolicy | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -273,9 +278,6 @@ export function ExaminationOfficerShiftMonitorPage() {
     }
     if (environmentPolicyResult.status === 'fulfilled') {
       setEnvironmentPolicyDetails(environmentPolicyResult.value)
-      setAllowMultipleDisplays(environmentPolicyResult.value.allowMultipleDisplays)
-      setEnableKeyboardLockdown(environmentPolicyResult.value.enableKeyboardLockdown)
-      setEnableFocusMonitoring(environmentPolicyResult.value.enableFocusMonitoring ?? true)
     } else {
       setEnvironmentPolicyDetails(null)
     }
@@ -442,6 +444,18 @@ export function ExaminationOfficerShiftMonitorPage() {
   }, [mergedLogs, selectedSeat])
 
   const normalizedShiftStatus = (attendance?.shiftStatus ?? '').trim().toLowerCase()
+
+  useEffect(() => {
+    if (!shiftId || normalizedShiftStatus !== 'in_progress') return
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      const currentShiftId = activeShiftIdRef.current
+      if (currentShiftId) {
+        void refreshAttendanceQuietly(currentShiftId)
+      }
+    }, EO_MONITOR_POLL_INTERVAL_MS)
+    return () => window.clearInterval(intervalId)
+  }, [normalizedShiftStatus, refreshAttendanceQuietly, shiftId])
   const shiftStatusMeta = getShiftStatusMeta(attendance?.shiftStatus)
   const canSuspendTickets = typeof proctorService.suspendTicket === 'function'
   const canUnsuspendTickets = typeof officialExamService.unsuspendTicket === 'function'
@@ -543,14 +557,14 @@ export function ExaminationOfficerShiftMonitorPage() {
         <div className="flex min-w-0 items-center gap-3">
           <Link
             to="/examination-officer/monitor"
-            className={cn(eoUi.btnOutline, 'size-9 shrink-0 p-0')}
+            className={cn(eoUi.bannerBtnOutline, 'size-9 shrink-0 p-0')}
             aria-label="Danh sách ca"
           >
             <ArrowLeft className="size-4" />
           </Link>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-[15.5px] font-bold tracking-[-0.015em] text-[#0F2854] sm:text-base">
+              <h2 className={cn(eoUi.pageTitle, 'truncate')}>
                 {attendance?.shiftName || 'Giám sát phòng thi'}
               </h2>
               <span className={shiftStatusMeta.chipClass}>{shiftStatusMeta.label}</span>
@@ -577,7 +591,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     : 'Đồng bộ định kỳ'}
               </span>
             </div>
-            <p className="mt-0.5 truncate text-xs text-[#416084] tabular-nums">
+            <p className={cn(eoUi.pageSubtitle, 'truncate tabular-nums')}>
               {attendance
                 ? [
                     formatRoomLabLabel(attendance.roomLab),
@@ -628,7 +642,16 @@ export function ExaminationOfficerShiftMonitorPage() {
           {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
             <button
               type="button"
-              onClick={() => setConfirmShiftAction('completed')}
+              onClick={() => {
+                const rawEnd = attendance?.endTime ?? overview?.endTime
+                const endMs = rawEnd ? Date.parse(rawEnd) : Number.NaN
+                const remaining =
+                  Number.isFinite(endMs) && endMs > Date.now()
+                    ? Math.ceil((endMs - Date.now()) / 60_000)
+                    : 0
+                setEarlyCloseRemainingMinutes(remaining)
+                setConfirmShiftAction('completed')
+              }}
               disabled={statusBusy}
               className={cn(eoUi.bannerBtnPrimary, 'h-9 px-3 text-xs')}
             >
@@ -660,36 +683,75 @@ export function ExaminationOfficerShiftMonitorPage() {
         </div>
       ) : null}
 
-      <section className="rounded-2xl border border-[#9EB7D2] bg-white px-4 py-4 shadow-[0_6px_16px_rgba(15,40,84,0.06)]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="font-bold text-[#0F2854]">Cấu hình chung</p>
-            <p className="mt-1 text-sm text-[#526781]">
+      <section className={eoUi.card} aria-label="Cấu hình chung phòng thi">
+        <div
+          className={cn(
+            eoUi.cardHeader,
+            'flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between',
+          )}
+        >
+          <div className="min-w-0">
+            <h2 className={eoUi.cardTitle}>Cấu hình chung</h2>
+            <p className={eoUi.cardHint}>
               Chỉ xem tại đây. Thay đổi tại Bước 2 · Tạo Ca trong chi tiết kỳ thi.
             </p>
           </div>
-          {environmentPolicyDetails?.shiftId === shiftId ? <>
-          <div className="rounded-full border border-[#9EB7D2] bg-[#F4F8FC] px-3 py-1.5 font-semibold text-[#0F2854]">
-            {allowMultipleDisplays ? 'Cho phép nhiều màn hình' : 'Chỉ một màn hình'}
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-slate-500">Giám sát mất focus</p>
-            <p className="mt-1 text-sm font-bold text-slate-800">{enableFocusMonitoring ? 'Đang bật' : 'Đang tắt'}</p>
-            <p className="text-xs font-semibold text-slate-500">Khóa bàn phím và tổ hợp phím</p>
-            <p className="mt-1 text-sm font-bold text-slate-800">
-              {enableKeyboardLockdown ? 'Đang bật' : 'Đang tắt'}
+          {environmentPolicyDetails?.shiftId === shiftId ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={eoUi.pillBrand}>
+                {environmentPolicyDetails.allowMultipleDisplays ? 'Cho phép nhiều màn hình' : 'Chỉ một màn hình'}
+              </span>
+              <span className={eoUi.pillNeutral}>
+                Phiên bản cấu hình: {environmentPolicyDetails.policyVersion}
+              </span>
+            </div>
+          ) : null}
+        </div>
+        <div className="p-4 sm:px-5">
+          {environmentPolicyDetails?.shiftId === shiftId ? (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border-[1.5px] border-[#649ACE] bg-[#EAF5FC] px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.08)]">
+                <p className="text-xs font-semibold text-[#1E3E68]">Giám sát mất focus</p>
+                <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                  {(environmentPolicyDetails.enableFocusMonitoring ?? true) ? 'Đang bật' : 'Đang tắt'}
+                </p>
+              </div>
+              <div className="rounded-xl border-[1.5px] border-[#649ACE] bg-[#EAF5FC] px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.08)]">
+                <p className="text-xs font-semibold text-[#1E3E68]">Khóa bàn phím và tổ hợp phím</p>
+                <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                  {environmentPolicyDetails.enableKeyboardLockdown ? 'Đang bật' : 'Đang tắt'}
+                </p>
+              </div>
+              <div className="rounded-xl border-[1.5px] border-[#649ACE] bg-[#EAF5FC] px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.08)]">
+                <p className="text-xs font-semibold text-[#1E3E68]">Kiểm tra trùng thiết bị trong ca</p>
+                <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                  {environmentPolicyDetails.enforceUniqueDevice ? 'Đang bật' : 'Đang tắt'}
+                </p>
+              </div>
+              <div className="rounded-xl border-[1.5px] border-[#649ACE] bg-[#EAF5FC] px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.08)]">
+                <p className="text-xs font-semibold text-[#1E3E68]">Ảnh điểm danh</p>
+                <p className="mt-1 text-sm font-bold text-[#0F2854]">
+                  {environmentPolicyDetails.checkInPhotoPolicy === 'DISABLED'
+                    ? 'Không yêu cầu ảnh'
+                    : environmentPolicyDetails.checkInPhotoPolicy === 'REQUIRED_PHOTO_ONLY'
+                      ? 'Bắt buộc ảnh, không đối chiếu thay thế'
+                      : 'Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p
+              role="status"
+              className={cn(
+                'text-sm font-medium',
+                loading ? 'text-[#314D70]' : 'text-amber-800',
+              )}
+            >
+              {loading
+                ? 'Đang tải cấu hình chung…'
+                : 'Chưa tải được cấu hình chung. Vui lòng làm mới để kiểm tra.'}
             </p>
-            <p className="text-xs font-semibold text-slate-500">Kiểm tra trùng thiết bị trong ca</p>
-            <p className="mt-1 text-sm font-bold text-slate-800">{environmentPolicyDetails.enforceUniqueDevice ? 'Đang bật' : 'Đang tắt'}</p>
-            <p className="text-xs font-semibold text-slate-500">Ảnh điểm danh</p>
-            <p className="mt-1 text-sm font-bold text-slate-800">{
-              environmentPolicyDetails.checkInPhotoPolicy === 'DISABLED' ? 'Không yêu cầu ảnh' :
-              environmentPolicyDetails.checkInPhotoPolicy === 'REQUIRED_PHOTO_ONLY' ? 'Bắt buộc ảnh, không đối chiếu thay thế' :
-              'Bắt buộc ảnh, cho phép Giám thị đối chiếu khi camera lỗi'
-            }</p>
-            <p className="mt-1 text-xs text-slate-500">Phiên bản cấu hình: {environmentPolicyDetails.policyVersion}</p>
-          </div>
-          </> : <p role="status" className="text-sm text-amber-800">{loading ? 'Đang tải cấu hình chung…' : 'Chưa tải được cấu hình chung. Vui lòng làm mới để kiểm tra.'}</p>}
+          )}
         </div>
       </section>
 
@@ -754,16 +816,16 @@ export function ExaminationOfficerShiftMonitorPage() {
               [
                 'Điểm danh',
                 attendance?.checkedInCount ?? 0,
-                (attendance?.checkedInCount ?? 0) > 0 ? 'text-emerald-700' : 'text-[#0F2854]',
-                'bg-emerald-600',
+                (attendance?.checkedInCount ?? 0) > 0 ? 'text-teal-700' : 'text-[#0F2854]',
+                'bg-teal-600',
               ],
               [
                 'Đang thi',
                 attendance?.inProgressCount ?? 0,
-                (attendance?.inProgressCount ?? 0) > 0 ? 'text-[#1C4D8D]' : 'text-[#0F2854]',
-                'bg-[#1C4D8D]',
+                (attendance?.inProgressCount ?? 0) > 0 ? 'text-emerald-700' : 'text-[#0F2854]',
+                'bg-emerald-600',
               ],
-              ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#0F2854]', 'bg-sky-600'],
+              ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#1C4D8D]', 'bg-[#1C4D8D]'],
               [
                 'Đình chỉ',
                 attendance?.suspendedCount ?? 0,
@@ -805,7 +867,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                   aria-pressed={active}
                   onClick={() => setSeatFilter(filterKey)}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs whitespace-nowrap transition-all duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                    'inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs whitespace-nowrap transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
                     active
                       ? 'bg-[#1C4D8D] font-semibold text-white shadow-xs'
                       : 'font-medium text-[#314C70] hover:bg-white hover:text-[#0F2854]',
@@ -816,20 +878,6 @@ export function ExaminationOfficerShiftMonitorPage() {
               )
             })}
           </div>
-          <div className="hidden items-center gap-3 text-[11px] font-medium text-[#526D8F] 2xl:flex">
-            <span className="inline-flex items-center gap-1">
-              <span className="size-2 rounded-full bg-emerald-600" aria-hidden="true" />
-              Đang thi
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="size-2 rounded-full bg-[#1C4D8D]" aria-hidden="true" />
-              Đã nộp
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="size-2 rounded-full bg-rose-600" aria-hidden="true" />
-              Cảnh báo
-            </span>
-          </div>
         </div>
       </section>
 
@@ -838,7 +886,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           <div className={cn(eoUi.cardHeader, 'flex min-h-[52px] items-center justify-between gap-2 px-4 py-2.5')}>
             <div className="flex min-w-0 items-center gap-2">
               <h2 className="text-sm font-bold text-[#0F2854]">Sơ đồ ghế ({attendance?.totalSeats ?? 24} chỗ)</h2>
-              <span className="hidden text-xs text-[#526D8F] sm:inline">
+              <span className="hidden text-xs text-[#314D70] sm:inline">
                 · Chọn ghế để xem ảnh, mở khóa BYOD hoặc xử lý kỷ luật
               </span>
             </div>
@@ -883,7 +931,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     setInspectorMode('seat')
                   }}
                   className={cn(
-                    'flex min-w-0 flex-col justify-between gap-1 rounded-xl border-[1.5px] p-2.5 text-left transition-all duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                    'flex min-w-0 flex-col justify-between gap-1 rounded-xl border-[1.5px] p-2.5 text-left transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
                     isFlagged
                       ? 'border-rose-400 bg-rose-50/85 hover:border-rose-500'
                       : isAbsent
@@ -910,18 +958,18 @@ export function ExaminationOfficerShiftMonitorPage() {
                   <p className="truncate font-mono text-[11.5px] font-medium text-[#0F2854]">
                     {seat.studentCode || seat.studentId || 'Trống'}
                   </p>
-                  <p className="truncate text-[11px] text-[#526D8F]">{seat.fullName || '—'}</p>
-                  <div className="mt-1 flex w-full min-w-0 items-center justify-between gap-1.5 border-t border-[#8AB4DC] pt-1.5 text-[10.5px]">
+                  <p className="truncate text-[11px] font-medium text-[#2B476B]">{seat.fullName || '—'}</p>
+                  <div className="mt-1 flex w-full min-w-0 items-center justify-between gap-1.5 border-t border-[#8AB4DC] pt-1.5 text-[11px]">
                     <span
                       title={ticketStatusMeta.label}
                       className={cn(
                         'min-w-0 truncate',
-                        isFlagged ? 'font-semibold text-rose-700' : 'text-[#526D8F]',
+                        isFlagged ? 'font-semibold text-rose-700' : 'font-medium text-[#314D70]',
                       )}
                     >
                       {ticketStatusMeta.label}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-[#526D8F]">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-[#314D70]">
                       {seat.isOccupied ? (
                         <span
                           title={
@@ -935,8 +983,8 @@ export function ExaminationOfficerShiftMonitorPage() {
                               : 'Chưa có ảnh đối chiếu'
                           }
                           className={cn(
-                            'inline-flex items-center gap-0.5 text-[10px] font-medium',
-                            seat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#7290B0]',
+                            'inline-flex items-center gap-0.5 text-[11px] font-medium',
+                            seat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#314D70]',
                           )}
                         >
                           <Camera className="size-3 shrink-0" aria-hidden="true" />
@@ -952,7 +1000,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                         <Laptop
                           className={cn(
                             'size-3',
-                            seat.deviceId ? 'text-[#1C4D8D]' : 'text-[#CBD8E6]',
+                            seat.deviceId ? 'text-[#1C4D8D]' : 'text-[#8AB4DC]',
                           )}
                           aria-hidden="true"
                         />
@@ -966,7 +1014,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               )
             })}
             {loading && filteredSeats.length === 0 ? (
-              <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-medium text-[#526D8F]">
+              <div className="col-span-full flex items-center justify-center gap-2 py-8 text-sm font-medium text-[#314D70]">
                 <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
                 Đang tải sơ đồ ghế phòng thi…
               </div>
@@ -1055,7 +1103,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                       <p className="truncate text-xs font-semibold text-[#0F2854]">
                         {log.studentCode} · {formatAntiCheatEventLabel(log.eventType)}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-[#526D8F] tabular-nums">
+                      <p className="mt-0.5 text-xs text-[#314D70] tabular-nums">
                         Lần {log.violationCount} · {new Date(log.occurredAt).toLocaleTimeString('vi-VN')}
                       </p>
                     </div>
@@ -1102,7 +1150,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                   !NON_SUSPENDABLE_TICKET_STATUSES.has(statusUpper),
               )
               const canIssueEmergencyExit = Boolean(
-                isShiftActive &&
+                normalizedShiftStatus !== 'cancelled' &&
                   selectedSeat.ticketId &&
                   selectedSeat.deviceId &&
                   !seatHardLocked &&
@@ -1124,11 +1172,11 @@ export function ExaminationOfficerShiftMonitorPage() {
                 <div className="space-y-4 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/25 bg-[#F5F9FE] text-[#526D8F]">
+                      <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4]/25 bg-[#F5F9FE] text-[#314D70]">
                         <Camera
                           className={cn(
                             'size-5',
-                            selectedSeat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#7290B0]',
+                            selectedSeat.hasCheckInPhoto ? 'text-[#126E57]' : 'text-[#3A5A80]',
                           )}
                           aria-hidden="true"
                         />
@@ -1146,14 +1194,14 @@ export function ExaminationOfficerShiftMonitorPage() {
                             {selectedSeat.hasCheckInPhoto ? 'Đã xác thực ảnh' : 'Chưa chụp ảnh đối chiếu'}
                           </span>
                         </div>
-                        <p className="mt-0.5 truncate text-xs text-[#526D8F]">
+                        <p className="mt-0.5 truncate text-xs text-[#314D70]">
                           Mã đề:{' '}
                           <span className="font-mono font-medium text-[#0F2854]">
                             {selectedSeat.examCode || '—'}
                           </span>
                         </p>
                         <p
-                          className="mt-0.5 flex items-center gap-1 truncate font-mono text-[11px] text-[#526D8F]"
+                          className="mt-0.5 flex items-center gap-1 truncate font-mono text-[11px] text-[#314D70]"
                           title={selectedSeat.deviceId ?? undefined}
                         >
                           <Laptop className="size-3 shrink-0 text-[#1C4D8D]" />
@@ -1211,14 +1259,14 @@ export function ExaminationOfficerShiftMonitorPage() {
                               </span>{' '}
                               · {formatAntiCheatEventLabel(log.eventType)}
                             </span>
-                            <span className="shrink-0 text-[11px] font-medium text-[#526D8F]">
+                            <span className="shrink-0 text-[11px] font-medium text-[#314D70]">
                               {formatSeverityLabel(log.severity)}
                             </span>
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p className="mt-1.5 text-xs text-[#526D8F]">
+                      <p className="mt-1.5 text-xs text-[#314D70]">
                         Chưa ghi nhận cảnh báo vi phạm trên ghế này.
                       </p>
                     )}
@@ -1226,7 +1274,7 @@ export function ExaminationOfficerShiftMonitorPage() {
 
                   {canUnlock || canIssueEmergencyExit ? (
                     <div className="space-y-2">
-                      <p className="text-xs font-medium text-[#526D8F]">Hỗ trợ thiết bị BYOD</p>
+                      <p className="text-xs font-medium text-[#314D70]">Hỗ trợ thiết bị BYOD</p>
                       {canUnlock ? (
                         <button
                           type="button"
@@ -1379,7 +1427,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     >
                       {log.details || '—'}
                     </td>
-                    <td className="px-5 py-3 whitespace-nowrap text-xs text-[#526D8F] tabular-nums">
+                    <td className="px-5 py-3 whitespace-nowrap text-xs text-[#314D70] tabular-nums">
                       {new Date(log.occurredAt).toLocaleString('vi-VN')}
                     </td>
                   </tr>
@@ -1535,30 +1583,46 @@ export function ExaminationOfficerShiftMonitorPage() {
         />
       ) : null}
 
-      {confirmShiftAction ? (
-        <ConfirmDialog
-          variant="calm"
-          tone={confirmShiftAction === 'completed' ? 'warning' : 'info'}
-          eyebrow="ĐIỀU KHIỂN CA THI"
-          title={
-            confirmShiftAction === 'in_progress'
-              ? 'Bắt đầu ca thi phòng thi này?'
-              : 'Kết thúc ca thi hiện tại?'
-          }
-          message={
-            confirmShiftAction === 'in_progress'
-              ? 'Ca thi sẽ chuyển sang trạng thái Đang diễn ra và mở đề thi cho các thí sinh đã điểm danh.'
-              : 'Ca thi sẽ chuyển sang trạng thái Đã kết thúc để chuyển sang bước hậu kiểm và công bố điểm.'
-          }
-          confirmLabel={
-            confirmShiftAction === 'in_progress' ? 'Xác nhận bắt đầu' : 'Xác nhận kết thúc'
-          }
-          cancelLabel="Hủy"
-          pending={statusBusy}
-          onConfirm={() => void executeShiftStatusChange()}
-          onCancel={() => !statusBusy && setConfirmShiftAction(null)}
-        />
-      ) : null}
+      {confirmShiftAction ? (() => {
+        const activeInProgressCount = attendance?.inProgressCount ?? 0
+        const isEarlyClose =
+          confirmShiftAction === 'completed' &&
+          (earlyCloseRemainingMinutes > 0 || activeInProgressCount > 0)
+        return (
+          <ConfirmDialog
+            variant="calm"
+            tone={
+              confirmShiftAction === 'in_progress'
+                ? 'info'
+                : isEarlyClose
+                  ? 'danger'
+                  : 'warning'
+            }
+            eyebrow={isEarlyClose ? 'CẢNH BÁO KẾT THÚC CA SỚM' : 'ĐIỀU KHIỂN CA THI'}
+            title={
+              confirmShiftAction === 'in_progress'
+                ? 'Bắt đầu ca thi phòng thi này?'
+                : isEarlyClose
+                  ? 'Kết thúc ca thi khi vẫn còn thí sinh hoặc thời gian?'
+                  : 'Kết thúc ca thi hiện tại?'
+            }
+            message={
+              confirmShiftAction === 'in_progress'
+                ? 'Ca thi sẽ chuyển sang trạng thái Đang diễn ra và mở đề thi cho các thí sinh đã điểm danh.'
+                : isEarlyClose
+                  ? `${earlyCloseRemainingMinutes > 0 ? `Ca thi vẫn còn khoảng ${earlyCloseRemainingMinutes} phút mới hết giờ` : 'Ca thi đã đến giờ kết thúc'}${activeInProgressCount > 0 ? ` và đang có ${activeInProgressCount} thí sinh đang làm bài` : ''}. Thao tác này sẽ lập tức ép nộp bài toàn bộ thí sinh đang thi (các câu chưa trả lời sẽ tính 0 điểm), cắt ngang các phiên đang thu/tải âm thanh trong cửa sổ Recording Lease 120 giây hoặc 5 giây ân hạn, và không thể mở lại ca thi.`
+                  : 'Ca thi sẽ chuyển sang trạng thái Đã kết thúc để chuyển sang bước hậu kiểm và công bố điểm.'
+            }
+            confirmLabel={
+              confirmShiftAction === 'in_progress' ? 'Xác nhận bắt đầu' : 'Xác nhận kết thúc'
+            }
+            cancelLabel="Hủy"
+            pending={statusBusy}
+            onConfirm={() => void executeShiftStatusChange()}
+            onCancel={() => !statusBusy && setConfirmShiftAction(null)}
+          />
+        )
+      })() : null}
     </div>
     </DialogScope>
   )

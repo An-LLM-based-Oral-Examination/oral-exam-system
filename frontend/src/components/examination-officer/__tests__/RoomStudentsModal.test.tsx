@@ -83,7 +83,7 @@ const shiftPastScheduled: ExamShift = {
   id: 'shift-past-scheduled',
   roomLab: 'Lab Past Scheduled',
   startTime: '2020-01-01T08:00:00Z',
-  endTime: '2020-01-01T10:00:00Z',
+  endTime: '2099-11-20T10:00:00Z',
   status: 'scheduled',
   isExamPublished: false,
 }
@@ -451,5 +451,81 @@ describe('RoomStudentsModal', () => {
 
     expect(await screen.findByText(/PHÒNG 101 · 0\/24 GHẾ/i)).toBeInTheDocument()
     expect(screen.queryByText(/PHÒNG PHÒNG/i)).not.toBeInTheDocument()
+  })
+
+  it('locks add-student and edit/remove controls when shift is published or has already ended', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-ended',
+      shiftName: 'Ca đã qua giờ',
+      roomLab: 'Lab 301',
+      shiftStatus: 'scheduled',
+      startTime: '2020-01-01T08:00:00Z',
+      endTime: '2020-01-01T09:00:00Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 0,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [makeSeat({ ticketId: 't-ended', studentCode: 'SE181009' })],
+    })
+    vi.mocked(officialExamService.getSessionCandidates).mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      totalCount: 1,
+      allocatedCount: 0,
+      unallocatedCount: 1,
+      pageNumber: 1,
+      pageSize: 50,
+      items: [
+        {
+          studentId: 'stu-9',
+          studentCode: 'SE181099',
+          fullName: 'Sinh viên chưa xếp',
+          email: 'se181099@fpt.edu.vn',
+          importedAt: '2026-10-01T08:00:00Z',
+          isAllocated: false,
+          ticketId: null,
+          shiftId: null,
+          roomLab: null,
+          seatNumber: null,
+          ticketStatus: null,
+        },
+      ],
+    })
+
+    const { rerender } = render(
+      <RoomStudentsModal
+        open
+        sessionId="session-1"
+        shift={{
+          ...shiftRoom1,
+          id: 'shift-ended',
+          startTime: '2020-01-01T08:00:00Z',
+          endTime: '2020-01-01T09:00:00Z',
+          isExamPublished: false,
+        }}
+        shifts={[]}
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText('SE181009')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Thêm vào phòng/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Sửa$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Gỡ$/i })).not.toBeInTheDocument()
+
+    rerender(
+      <RoomStudentsModal
+        open
+        sessionId="session-1"
+        shift={{ ...shiftRoom1, id: 'shift-ended', isExamPublished: true }}
+        shifts={[]}
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /Thêm vào phòng/i })).not.toBeInTheDocument()
   })
 })

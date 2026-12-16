@@ -27,7 +27,6 @@ import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
-import { isLanguageCourse } from '@/lib/courseLanguage'
 import {
   DIFFICULTY_LABELS,
   formatSectionHeading,
@@ -2542,7 +2541,7 @@ export function OfficialBlueprintEditorPanel({
                               </div>
                             </div>
 
-                            <SlotRulesEditor code={qt?.code} groups={slot.itemGroups??[]} roles={slot.roleplayRules}
+                            <SlotRulesEditor code={qt?.code} archetypeCode={qt?.archetypeCode} groups={slot.itemGroups??[]} roles={slot.roleplayRules}
                               onGroups={v=>updateSlot(section.localId,slot.localId,'itemGroups',v)}
                               onRoles={v=>updateSlot(section.localId,slot.localId,'roleplayRules',v)} />
                             {(archMeta.minSubItemsFloor >= 1 ||
@@ -2925,17 +2924,11 @@ export function OfficialBlueprintEditorPanel({
                                       )}
                                     </div>
 
-                                    {((archMeta.supportsAudioStimulus &&
-                                      (archetype === 'AUDIO_PROMPT_ORAL' ||
-                                        isLanguageCourse(courseCode) ||
-                                        slot.useAudioStimulus)) ||
+                                    {(archMeta.supportsAudioStimulus ||
                                       archMeta.supportsNotepad ||
                                       archMeta.supportsKeepStimulusVisible) && (
                                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        {archMeta.supportsAudioStimulus &&
-                                          (archetype === 'AUDIO_PROMPT_ORAL' ||
-                                            isLanguageCourse(courseCode) ||
-                                            slot.useAudioStimulus) && (
+                                        {archMeta.supportsAudioStimulus && (
                                           <div className="flex flex-wrap items-center gap-2">
                                             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
                                               <input

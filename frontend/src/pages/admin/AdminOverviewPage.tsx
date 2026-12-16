@@ -31,7 +31,6 @@ import { AdminResetExamDataCard } from '@/pages/admin/AdminResetExamDataCard'
 import { AdminStatCard } from '@/pages/admin/components/AdminStatCard'
 import { AdminStateBanner } from '@/pages/admin/components/AdminStateBanner'
 import { adminUi } from '@/pages/admin/components/adminUi'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import { AnimatedNumber } from '@/components/examination-officer/PortalVipPrimitives'
 
 interface OverviewCounts {
@@ -47,29 +46,26 @@ const QUICK_NAV_ITEMS = [
     title: 'Người dùng',
     to: ROUTE_PATHS.admin.users,
     icon: UsersRound,
-    iconClass:
-      'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]',
+    iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
   },
   {
     title: 'Học kỳ',
     to: ROUTE_PATHS.admin.semesters,
     icon: CalendarDays,
-    iconClass:
-      'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] text-white shadow-[0_5px_12px_-3px_rgba(14,116,144,0.42)]',
+    iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
   },
   {
     title: 'Môn học & CLO',
     to: ROUTE_PATHS.admin.courses,
     icon: BookOpen,
-    iconClass:
-      'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] text-white shadow-[0_5px_12px_-3px_rgba(5,150,105,0.42)]',
+    iconClass: 'bg-[#e8f8f1] text-[#14765e]',
   },
   {
     title: 'Cấu hình luyện tập',
     to: ROUTE_PATHS.admin.configs,
     icon: SlidersHorizontal,
     iconClass:
-      'bg-[linear-gradient(135deg,#1E40AF_0%,#3B82F6_100%)] text-white shadow-[0_5px_12px_-3px_rgba(59,130,246,0.42)]',
+      'bg-[linear-gradient(135deg,#6D28D9_0%,#8B5CF6_100%)] text-white shadow-[0_5px_12px_-3px_rgba(109,40,217,0.4)]',
   },
   {
     title: 'Thông báo',
@@ -215,7 +211,7 @@ export function AdminOverviewPage() {
       <AdminPageHeader
         icon={LayoutDashboard}
         title="Tổng quan quản trị đào tạo"
-        description="Theo dõi tài khoản, học kỳ, danh mục môn học và các bài chấm cần xử lý lại."
+        description="Tài khoản, học kỳ, môn học và bài chấm cần xử lý lại."
         actions={
           <RefreshButton label="Làm mới tổng quan" onClick={() => void loadAllOverview()} busy={overviewLoading} />
         }
@@ -226,7 +222,7 @@ export function AdminOverviewPage() {
       ) : null}
 
       {/* KPI Strip */}
-      <section aria-label="Chỉ số tổng quan quản trị" className="eo-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="Chỉ số tổng quan quản trị" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <AdminStatCard
           label="Tài khoản hệ thống"
           value={
@@ -297,7 +293,7 @@ export function AdminOverviewPage() {
         >
           <div className={adminUi.sectionBar}>
             <div className="flex items-center gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#4988C4]/22 text-[#1C4D8D]">
                 <ClipboardCheck className="size-4" strokeWidth={2} aria-hidden="true" />
               </span>
               <h2 className={adminUi.sectionTitle}>
@@ -306,7 +302,7 @@ export function AdminOverviewPage() {
             </div>
           </div>
 
-          <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3')}>
+          <div className={cn(adminUi.cardWell, 'space-y-3')}>
             {/* 1. Active Semester */}
             <div className="flex flex-col gap-2.5 rounded-xl border-[1.5px] border-[#6897C8] bg-white p-3.5 shadow-[0_2px_8px_rgba(15,40,84,0.08)] sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
@@ -350,8 +346,7 @@ export function AdminOverviewPage() {
                   </div>
                 ) : (
                   <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
-                    Chưa có học kỳ nào đang hoạt động. Mở học kỳ để giảng viên tạo lớp và tổ chức
-                    thi.
+                    Chưa có học kỳ đang mở.
                   </p>
                 )}
               </div>
@@ -429,7 +424,7 @@ export function AdminOverviewPage() {
                   </p>
                 ) : (
                   <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
-                    Tất cả môn học đang mở đều đã được phân công Trưởng bộ môn phụ trách.
+                    Tất cả môn đang mở đã có Trưởng bộ môn phụ trách.
                   </p>
                 )}
               </div>
@@ -552,18 +547,17 @@ export function AdminOverviewPage() {
               Truy cập nhanh
             </h2>
           </div>
-          <div className={cn(adminUi.cardWell, 'eo-stagger grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2')}>
+          <div className={cn(adminUi.cardWell, 'grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2')}>
             {QUICK_NAV_ITEMS.map(({ title, to, icon: Icon, iconClass }) => (
               <Link
                 key={to}
                 to={to}
-                {...eoSpotlightHandlers}
-                className="eo-spotlight group flex min-h-12 items-center justify-between gap-2.5 rounded-xl border-[1.5px] border-[#7290B0] bg-white px-3 py-2.5 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(15,40,84,0.08)] transition-[border-color,background-color,box-shadow,transform,color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#F5FAFE] hover:text-[#1C4D8D] hover:ring-2 hover:ring-[#1C4D8D]/18 hover:shadow-[0_12px_22px_-8px_rgba(15,40,84,0.2)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none"
+                className="group flex min-h-12 items-center justify-between gap-2.5 rounded-xl border-[1.5px] border-[#7290B0] bg-white px-3 py-2.5 text-sm font-semibold text-[#0F2854] shadow-[0_2px_8px_rgba(15,40,84,0.08)] transition-[border-color,background-color,box-shadow,transform,color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[#F5FAFE] hover:text-[#1C4D8D] hover:ring-2 hover:ring-[#1C4D8D]/18 hover:shadow-[0_12px_22px_-8px_rgba(15,40,84,0.2)] active:translate-y-0 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={cn(
-                      'eo-icon-spring flex size-8 shrink-0 items-center justify-center rounded-lg',
+                      'flex size-8 shrink-0 items-center justify-center rounded-lg',
                       iconClass,
                     )}
                   >
@@ -572,7 +566,7 @@ export function AdminOverviewPage() {
                   <span className="leading-snug">{title}</span>
                 </span>
                 <ArrowRight
-                  className={cn('size-4 shrink-0 text-[#526D8F] group-hover:text-[#1C4D8D]', adminUi.arrowGlide)}
+                  className={cn('size-4 shrink-0 text-[#314D70] group-hover:text-[#1C4D8D]', adminUi.arrowGlide)}
                   strokeWidth={2}
                   aria-hidden="true"
                 />

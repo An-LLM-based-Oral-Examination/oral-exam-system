@@ -34,13 +34,13 @@ export function CommandPaletteTrigger({
         onClick={onClick}
         aria-label={`${label} (Ctrl+K)`}
         title={`${label} (Ctrl+K)`}
-        className="hidden h-10 min-w-[208px] shrink-0 items-center justify-between gap-3 rounded-xl border-[1.5px] border-[#6997C6] bg-white px-3 text-xs font-semibold text-[#3A5A80] shadow-[0_1px_2px_rgba(15,40,84,0.05)] transition-[border-color,background-color,color,box-shadow] duration-150 hover:border-[#1C4D8D] hover:bg-[#F3F8FE] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none lg:inline-flex"
+        className="hidden h-10 min-w-[208px] shrink-0 items-center justify-between gap-3 rounded-xl border border-[#9EB7D2] bg-white px-3 text-xs font-semibold text-[#1E3A5F] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none lg:inline-flex"
       >
         <span className="inline-flex items-center gap-2">
           <Search className="size-3.5 text-[#1C4D8D]" strokeWidth={2.1} aria-hidden="true" />
           <span>Tìm nhanh…</span>
         </span>
-        <kbd className="inline-flex items-center rounded-md border border-[#9ABCE0] bg-[#EDF5FD] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1C4D8D]">
+        <kbd className="inline-flex items-center rounded-md border border-[#9EB7D2] bg-[#EFF4F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1C4D8D]">
           Ctrl K
         </kbd>
       </button>
@@ -49,7 +49,7 @@ export function CommandPaletteTrigger({
         onClick={onClick}
         aria-label={`${label} (Ctrl+K)`}
         title={`${label} (Ctrl+K)`}
-        className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition-[border-color,background-color,color,transform] duration-150 hover:border-[#1C4D8D] hover:bg-[#EFF6FC] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none lg:hidden"
+        className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#9EB7D2] bg-white text-[#1C4D8D] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none lg:hidden"
       >
         <Search className="size-[17px]" strokeWidth={2} aria-hidden="true" />
       </button>
@@ -208,7 +208,7 @@ export function PortalCommandPalette({
             }}
             placeholder={`Tìm nhanh trong ${portalTitle} (gõ không dấu vẫn khớp)…`}
             aria-label={`Tìm nhanh trong ${portalTitle}`}
-            className="h-9 min-w-0 flex-1 bg-transparent text-sm font-medium text-[#0F2854] placeholder:font-normal placeholder:text-[#526D8F] outline-none"
+            className="h-9 min-w-0 flex-1 bg-transparent text-sm font-medium text-[#0F2854] placeholder:font-normal placeholder:text-[#3A5A80] outline-none"
           />
           {query ? (
             <button
@@ -219,7 +219,7 @@ export function PortalCommandPalette({
                 inputRef.current?.focus()
               }}
               aria-label="Xóa từ khóa tìm nhanh"
-              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[#526D8F] transition-colors hover:bg-[#DFEEFC] hover:text-[#0F2854]"
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-[#314D70] transition-colors hover:bg-[#DFEEFC] hover:text-[#0F2854]"
             >
               <X className="size-4" aria-hidden="true" />
             </button>
@@ -240,7 +240,7 @@ export function PortalCommandPalette({
               <p className="text-sm font-semibold text-[#0F2854]">
                 Không tìm thấy mục nào khớp &ldquo;{query.trim()}&rdquo;
               </p>
-              <p className="mt-1 text-xs text-[#526D8F]">
+              <p className="mt-1 text-xs text-[#314D70]">
                 Thử gõ tên phân hệ như tổng quan, người dùng, học kỳ, phúc khảo hoặc đổi mật khẩu.
               </p>
             </div>
@@ -265,7 +265,7 @@ export function PortalCommandPalette({
                           onMouseEnter={() => setActiveIndex(flatIndex)}
                           onClick={() => handleSelectItem(item)}
                           className={cn(
-                            'group flex w-full items-center justify-between gap-3 rounded-xl border-[1.5px] px-3 py-2.5 text-left transition-all duration-150',
+                            'group flex w-full items-center justify-between gap-3 rounded-xl border-[1.5px] px-3 py-2.5 text-left transition-[border-color,background-color,box-shadow] duration-150 motion-reduce:transition-none',
                             isActive
                               ? 'border-[#1C4D8D] bg-[#E5F2FD] shadow-[0_3px_10px_-3px_rgba(28,77,141,0.2)]'
                               : 'border-transparent bg-white hover:bg-[#F3F8FE]',
@@ -289,12 +289,12 @@ export function PortalCommandPalette({
                                   {item.label}
                                 </span>
                                 {isCurrentRoute ? (
-                                  <span className="rounded-full border border-[#6DA3DC] bg-[#D8ECFD] px-2 py-0.5 text-[10px] font-semibold text-[#113D75]">
+                                  <span className="rounded-full border border-[#6DA3DC] bg-[#D8ECFD] px-2 py-0.5 text-[11px] font-semibold text-[#113D75]">
                                     Đang mở
                                   </span>
                                 ) : null}
                                 {item.badgeText ? (
-                                  <span className="rounded-full border border-[#E3A93E] bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 tabular-nums">
+                                  <span className="rounded-full border border-[#E3A93E] bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 tabular-nums">
                                     {item.badgeText}
                                   </span>
                                 ) : null}

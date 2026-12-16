@@ -486,7 +486,11 @@ export function ExamPaperReviewDrawer({
               <QuestionDetailContent
                 imageInPopup
                 sampleAnswerBeforeRubric
+                questionId={question.questionId}
+                audioObjectKey={question.audioObjectKey}
                 question={{
+                  id: question.questionId,
+                  audioObjectKey: question.audioObjectKey,
                   content: question.content,
                   items: question.items,
                   imageUrl: question.imageUrl,

@@ -21,6 +21,13 @@ import { useAuth } from '@/hooks/useAuth'
 import { useKioskLockdown, type KioskViolationEvent } from '@/hooks/useKioskLockdown'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
+import {
+  ArchetypeBadge,
+  ArchetypePrepCountdown,
+  ArchetypePromptBlock,
+  RoleplayDialogueTracker,
+} from '@/components/kiosk/ArchetypeExamGuidance'
+import { isGuidedSpecialOralArchetype } from '@/lib/archetypeExamFormatting'
 import { CheckInPhotoPreCheckCard } from '@/components/kiosk/CheckInPhotoPreCheckCard'
 import { KioskClockStepperBar } from '@/components/kiosk/KioskClockStepperBar'
 import { TicketCheckInPhotoDialog } from '@/components/official-exams/TicketCheckInPhotoDialog'
@@ -154,7 +161,11 @@ function extractErrorCode(error: unknown): string {
         return 'SLOT_AUDIO_NOT_CONFIGURED'
       }
       if (/UNANSWERED_QUESTIONS_IN_SLOT/i.test(combinedText)) return 'UNANSWERED_QUESTIONS_IN_SLOT'
+      if (/UNANSWERED_QUESTIONS_IN_SECTION/i.test(combinedText)) {
+        return 'UNANSWERED_QUESTIONS_IN_SECTION'
+      }
       if (/SLOT_NOT_STARTED/i.test(combinedText)) return 'SLOT_NOT_STARTED'
+      if (/SLOT_PREPARING|slot-preparing/i.test(combinedText)) return 'SLOT_PREPARING'
       if (/SLOT_NOT_TIMED_OUT|slot-not-timed-out/i.test(combinedText)) return 'SLOT_NOT_TIMED_OUT'
       if (/SECTION_NOT_TIMED_OUT|section-not-timed-out/i.test(combinedText)) {
         return 'SECTION_NOT_TIMED_OUT'
@@ -268,6 +279,7 @@ function mf04ErrorMessage(error: unknown, context: 'api' | 'audio_upload' = 'api
     code === 'SLOT_AUDIO_NOT_CONFIGURED' ||
     code === 'SLOT_NOT_STARTED' ||
     code === 'SLOT_NOT_TIMED_OUT' ||
+    code === 'SLOT_PREPARING' ||
     code === 'UNANSWERED_QUESTIONS_IN_SLOT'
   ) {
     return mapMf04ErrorMessage(code)
@@ -378,26 +390,45 @@ function formatSubmissionStatusLabel(status?: string | null) {
   return status || 'Đang xử lý'
 }
 
-const SUBMITTED_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'])
+const SUBMITTED_TICKET_STATUSES = new Set(['SUBMITTED', 'AI_GRADED', 'PUBLISHED'])
 
-function isSubmittedTicketStatus(status?: string | null): boolean {
-  if (!status) return false
-  return SUBMITTED_TICKET_STATUSES.has(status.trim().toUpperCase())
+function isSubmittedTicketStatus(
+  status?: string | null,
+  isSuspended?: boolean | null,
+  isKioskLocked?: boolean | null,
+): boolean {
+  if (!status || isSuspended) return false
+  const normalized = status.trim().toUpperCase()
+  if (normalized === 'AUDITED') {
+    return !isKioskLocked
+  }
+  return SUBMITTED_TICKET_STATUSES.has(normalized)
 }
 
-function isTerminalTicketStatus(status?: string | null): boolean {
+function isTerminalTicketStatus(
+  status?: string | null,
+  isSuspended?: boolean | null,
+  isKioskLocked?: boolean | null,
+): boolean {
   if (!status) return false
   const normalized = status.trim().toUpperCase()
-  return normalized === 'LOCKED' || SUBMITTED_TICKET_STATUSES.has(normalized)
+  return (
+    normalized === 'LOCKED' ||
+    Boolean(isSuspended) ||
+    isSubmittedTicketStatus(normalized, isSuspended, isKioskLocked)
+  )
 }
 
 function isDisciplinaryLockedTicket(
   status?: string | null,
   isKioskLocked?: boolean | null,
+  isSuspended?: boolean | null,
 ): boolean {
+  if (isSuspended) return true
   const normalized = (status ?? '').trim().toUpperCase()
   if (normalized === 'LOCKED') return true
   if (SUBMITTED_TICKET_STATUSES.has(normalized)) return false
+  if (normalized === 'AUDITED') return Boolean(isKioskLocked || isSuspended)
   return Boolean(isKioskLocked)
 }
 
@@ -532,6 +563,7 @@ function isStimulusMultiOralQuestion(question: WorkstationExamQuestion | undefin
   if (!question || isTextWritingQuestion(question)) return false
   return Boolean(
     question.archetypeCode === 'STIMULUS_MULTI_ORAL' ||
+      question.archetypeCode === 'AUDIO_PROMPT_ORAL' ||
       (question.items && question.items.length > 0) ||
       question.audioObjectKey ||
       question.audioPresignedUrl ||
@@ -616,6 +648,48 @@ function computeRemainingFromDeadline(
     wallNowMs,
   )
   return signed === null ? null : Math.max(0, signed)
+}
+
+function computeServerAnchoredPrepState(params: {
+  prepSeconds?: number | null
+  slotStartedAt?: string | null
+  sectionStartedAt?: string | null
+  serverNowMs: number
+  isSubmitted?: boolean
+  isTurnLocked?: boolean
+}) {
+  const configuredPrepSeconds =
+    typeof params.prepSeconds === 'number' &&
+    Number.isFinite(params.prepSeconds) &&
+    params.prepSeconds > 0
+      ? Math.trunc(params.prepSeconds)
+      : 0
+  const prepAnchor = params.slotStartedAt ?? params.sectionStartedAt ?? null
+  const prepStartMs = Date.parse(prepAnchor ?? '')
+  const hasServerPrepClock = Number.isFinite(prepStartMs)
+  const remainingSeconds =
+    hasServerPrepClock &&
+    configuredPrepSeconds > 0 &&
+    !params.isSubmitted &&
+    !params.isTurnLocked
+      ? Math.max(
+          0,
+          configuredPrepSeconds -
+            Math.floor(Math.max(0, params.serverNowMs - prepStartMs) / 1000),
+        )
+      : 0
+  const isPrepActive =
+    hasServerPrepClock &&
+    configuredPrepSeconds > 0 &&
+    !params.isSubmitted &&
+    !params.isTurnLocked &&
+    remainingSeconds > 0
+  return {
+    configuredPrepSeconds,
+    hasServerPrepClock,
+    remainingSeconds,
+    isPrepActive,
+  }
 }
 
 function getBrowserAudioContextCtor(): typeof AudioContext | undefined {
@@ -724,6 +798,8 @@ function OfficialExamLivePage() {
   const completingSlotRef = useRef(false)
   const slotLockedErrorActiveRef = useRef(false)
   const consumingAudioSlotRef = useRef<string | null>(null)
+  const audioAttemptIdsBySlotRef = useRef<Map<string, string>>(new Map())
+  const recordingLeaseTokensRef = useRef<Map<string, string>>(new Map())
   const recordedTurnKeysRef = useRef<Record<string, boolean>>({})
   const skipNextMediaPreloadKeyRef = useRef<string | null>(null)
   const completeCurrentSectionRef = useRef<
@@ -834,9 +910,15 @@ function OfficialExamLivePage() {
   const ticketId = ticket?.id ?? null
 
   const isInProgress = ticket?.status?.trim().toUpperCase() === 'IN_PROGRESS'
-  const isSubmitted = isSubmittedTicketStatus(ticket?.status)
+  const isSubmitted = isSubmittedTicketStatus(
+    ticket?.status,
+    ticket?.isSuspended || isSuspended,
+    ticket?.isKioskLocked,
+  )
   const isDisciplinaryLockedServer = Boolean(
-    ticket && (isDisciplinaryLockedTicket(ticket.status, ticket.isKioskLocked) || isSuspended),
+    ticket &&
+      (isDisciplinaryLockedTicket(ticket.status, ticket.isKioskLocked, ticket.isSuspended) ||
+        isSuspended),
   )
   const isExamSessionActive = Boolean(audioRecorder.isRecording || examSessionStarted)
   const isTurnBusy = Boolean(transcribingTurnKey || submittingTurnKey || retryingFollowUpKey)
@@ -888,7 +970,12 @@ function OfficialExamLivePage() {
     () =>
       slotStates.length > 0 ||
       sections.some((sec) => Boolean(sec.hasStrictSlotTimers)) ||
-      questions.some((q) => isTextWritingQuestion(q) || isStimulusMultiOralQuestion(q)),
+      questions.some(
+        (q) =>
+          isTextWritingQuestion(q) ||
+          isStimulusMultiOralQuestion(q) ||
+          isGuidedSpecialOralArchetype(q.archetypeCode),
+      ),
     [questions, sections, slotStates.length],
   )
   const slotStateBySlotId = useMemo(() => {
@@ -952,15 +1039,20 @@ function OfficialExamLivePage() {
     if (sectionStates.length === 0) return false
     return sectionStates.every((st) => st.status === 'COMPLETED' || st.status === 'TIMED_OUT')
   }, [hasSections, sectionStates])
+  const activeSectionQuestions = useMemo(() => {
+    if (!hasSections) return questions
+    if (!activeSection) return []
+    const idSet = new Set(activeSection.questionIds)
+    return questions.filter(
+      (q) =>
+        (idSet.size > 0 && idSet.has(q.questionId)) || q.sectionId === activeSection.sectionId,
+    )
+  }, [activeSection, hasSections, questions])
   const visibleQuestions = useMemo(() => {
     if (!hasSections) return questions
     if (!activeSection) return []
     if (hasStrictSlotTimers && allSlotsInActiveSectionFinished) return []
-    const idSet = new Set(activeSection.questionIds)
-    const sectionQuestions = questions.filter(
-      (q) =>
-        (idSet.size > 0 && idSet.has(q.questionId)) || q.sectionId === activeSection.sectionId,
-    )
+    const sectionQuestions = activeSectionQuestions
     if (hasStrictSlotTimers && activeSlotState) {
       const slotFiltered = sectionQuestions.filter(
         (q) =>
@@ -973,6 +1065,7 @@ function OfficialExamLivePage() {
     return sectionQuestions
   }, [
     activeSection,
+    activeSectionQuestions,
     activeSlotState,
     allSlotsInActiveSectionFinished,
     hasSections,
@@ -1007,6 +1100,12 @@ function OfficialExamLivePage() {
   }, [activeSlotState, hasStrictSlotTimers, monotonicNowMs, nowTimestamp, serverClockAnchor])
   const activeSlotRemainingSeconds =
     rawActiveSlotRemainingSeconds === null ? null : Math.max(0, rawActiveSlotRemainingSeconds)
+  const parsedTicketServerNowMs = ticket?.serverNowUtc ? Date.parse(ticket.serverNowUtc) : Number.NaN
+  const currentServerNowMs = serverClockAnchor
+    ? serverClockAnchor.serverMs + Math.max(0, monotonicNowMs - serverClockAnchor.perfMs)
+    : Number.isFinite(parsedTicketServerNowMs)
+      ? parsedTicketServerNowMs
+      : nowTimestamp
   const totalExamRemainingSeconds = useMemo(() => {
     if (!ticket) return null
     return computeRemainingFromDeadline(
@@ -1045,15 +1144,23 @@ function OfficialExamLivePage() {
   )
   const isEffectiveTurnLocked = isActiveSectionLocked || isActiveSlotLocked
   const isInEffectiveGraceWindow = isInSlotGraceWindow || isInSectionGraceWindow
+  const isInEffectiveGraceWindowRef = useRef(isInEffectiveGraceWindow)
+  useLayoutEffect(() => {
+    isInEffectiveGraceWindowRef.current = isInEffectiveGraceWindow
+  }, [isInEffectiveGraceWindow])
   const hasDirtyUnfinalizedWritingInView = useMemo(
     () =>
       visibleQuestions.some((q) => {
         if (!isTextWritingQuestion(q)) return false
-        const mainKey = turnKey(q.questionId, 0)
-        if (recordedTurnKeys[mainKey]) return false
-        const text = (writingTextsByQuestion[q.questionId] ?? '').trim()
-        if (!text) return false
-        return Boolean(writingSaveStatusByQuestion[q.questionId]?.isDirtyForServer)
+        const itemIds = q.items && q.items.length > 0 ? q.items.map((item) => item.id) : [null]
+        return itemIds.some((itemId) => {
+          const tKey = turnKey(q.questionId, 0, itemId)
+          const sKey = turnStorageKey(q.questionId, 0, itemId)
+          if (recordedTurnKeys[tKey]) return false
+          const text = (writingTextsByQuestion[sKey] ?? '').trim()
+          if (!text) return false
+          return Boolean(writingSaveStatusByQuestion[sKey]?.isDirtyForServer)
+        })
       }),
     [recordedTurnKeys, visibleQuestions, writingSaveStatusByQuestion, writingTextsByQuestion],
   )
@@ -1078,35 +1185,94 @@ function OfficialExamLivePage() {
   )
   const needsGraceDelay =
     isRecordingQuestionTurn || hasDirtyUnfinalizedWritingInView || hasUnsavedLocalAudioInView
+  const countUnansweredMainForQuestions = useCallback(
+    (targetQuestions: WorkstationExamQuestion[]) =>
+      targetQuestions.reduce((total, q) => {
+        if (isTextWritingQuestion(q)) {
+          const itemIds = q.items && q.items.length > 0 ? q.items.map((item) => item.id) : [null]
+          const pending = itemIds.filter((itemId) => {
+            const tKey = turnKey(q.questionId, 0, itemId)
+            const sKey = turnStorageKey(q.questionId, 0, itemId)
+            return !recordedTurnKeys[tKey] && !(writingTextsByQuestion[sKey] ?? '').trim()
+          }).length
+          return total + pending
+        }
+        if (q.items && q.items.length > 0) {
+          const pendingSubItems = q.items.filter(
+            (item) => !recordedTurnKeys[turnKey(q.questionId, 0, item.id)],
+          ).length
+          return total + pendingSubItems
+        }
+        return total + (recordedTurnKeys[turnKey(q.questionId, 0)] ? 0 : 1)
+      }, 0),
+    [recordedTurnKeys, writingTextsByQuestion],
+  )
+  const countUnansweredFollowUpsForQuestions = useCallback(
+    (targetQuestions: WorkstationExamQuestion[]) =>
+      targetQuestions.reduce((total, q) => {
+        const pendingFollowUps = (followUpsByQuestion[q.questionId] ?? []).filter(
+          (fu) => !fu.recorded && !recordedTurnKeys[turnKey(q.questionId, fu.followUpIndex)],
+        )
+        return total + pendingFollowUps.length
+      }, 0),
+    [followUpsByQuestion, recordedTurnKeys],
+  )
+  const activeSectionOpenQuestions = useMemo(() => {
+    if (!hasSections || !activeSection) return []
+    if (!hasStrictSlotTimers) return activeSectionQuestions
+    if (allSlotsInActiveSectionFinished) return []
+    const finishedSlotIds = new Set(
+      activeSectionSlots
+        .filter((st) => st.status === 'COMPLETED' || st.status === 'TIMED_OUT')
+        .map((st) => st.slotId),
+    )
+    const finishedSlotOrders = new Set(
+      activeSectionSlots
+        .filter((st) => st.status === 'COMPLETED' || st.status === 'TIMED_OUT')
+        .map((st) => st.slotOrderInSection),
+    )
+    return activeSectionQuestions.filter((q) => {
+      if (q.structureSlotId && finishedSlotIds.has(q.structureSlotId)) return false
+      if (
+        q.structureSlotId == null &&
+        typeof q.slotOrderInSection === 'number' &&
+        finishedSlotOrders.has(q.slotOrderInSection)
+      ) {
+        return false
+      }
+      return true
+    })
+  }, [
+    activeSection,
+    activeSectionQuestions,
+    activeSectionSlots,
+    allSlotsInActiveSectionFinished,
+    hasSections,
+    hasStrictSlotTimers,
+  ])
   const unansweredMainCountInActiveSection = useMemo(() => {
     if (!hasSections || !activeSection) return 0
-    return visibleQuestions.reduce((total, q) => {
-      if (isTextWritingQuestion(q)) {
-        const hasDraftOrSaved =
-          Boolean(recordedTurnKeys[turnKey(q.questionId, 0)]) ||
-          Boolean((writingTextsByQuestion[q.questionId] ?? '').trim())
-        return total + (hasDraftOrSaved ? 0 : 1)
-      }
-      if (q.items && q.items.length > 0) {
-        const pendingSubItems = q.items.filter(
-          (item) => !recordedTurnKeys[turnKey(q.questionId, 0, item.id)],
-        ).length
-        return total + pendingSubItems
-      }
-      return total + (recordedTurnKeys[turnKey(q.questionId, 0)] ? 0 : 1)
-    }, 0)
-  }, [activeSection, hasSections, recordedTurnKeys, visibleQuestions, writingTextsByQuestion])
+    return countUnansweredMainForQuestions(activeSectionOpenQuestions)
+  }, [activeSection, activeSectionOpenQuestions, countUnansweredMainForQuestions, hasSections])
   const unansweredFollowUpCountInActiveSection = useMemo(() => {
     if (!hasSections || !activeSection) return 0
-    return visibleQuestions.reduce((total, q) => {
-      const pendingFollowUps = (followUpsByQuestion[q.questionId] ?? []).filter(
-        (fu) => !fu.recorded && !recordedTurnKeys[turnKey(q.questionId, fu.followUpIndex)],
-      )
-      return total + pendingFollowUps.length
-    }, 0)
-  }, [activeSection, followUpsByQuestion, hasSections, recordedTurnKeys, visibleQuestions])
+    return countUnansweredFollowUpsForQuestions(activeSectionOpenQuestions)
+  }, [activeSection, activeSectionOpenQuestions, countUnansweredFollowUpsForQuestions, hasSections])
   const unansweredCountInActiveSection =
     unansweredMainCountInActiveSection + unansweredFollowUpCountInActiveSection
+  const unansweredCountInActiveSlot = useMemo(() => {
+    if (!hasSections || !activeSection) return 0
+    return (
+      countUnansweredMainForQuestions(visibleQuestions) +
+      countUnansweredFollowUpsForQuestions(visibleQuestions)
+    )
+  }, [
+    activeSection,
+    countUnansweredFollowUpsForQuestions,
+    countUnansweredMainForQuestions,
+    hasSections,
+    visibleQuestions,
+  ])
   const isLastSection = Boolean(
     hasSections &&
       activeSection &&
@@ -1246,12 +1412,19 @@ function OfficialExamLivePage() {
   const isTicketLocked = isDisciplinaryLocked
   const hasCheckInPhoto = Boolean(ticket?.hasCheckInPhoto)
   const requireCheckInPhoto = Boolean(ticket?.requireCheckInPhoto)
+  const checkInPhotoPolicy =
+    ticket?.checkInPhotoPolicy ??
+    (requireCheckInPhoto ? 'REQUIRED_PHOTO_ONLY' : 'DISABLED')
+  const directCheckInVerificationStatus = ticket?.directCheckInVerificationStatus ?? 'NONE'
   const hasExamStarted = Boolean(ticket?.examStartedAt)
   const cameraUnavailableConfirmed = Boolean(ticketId && cameraFallbackTicketId === ticketId)
   const cameraApiAvailable = isCameraApiAvailable()
   const canProceedCheckInPhoto =
     hasCheckInPhoto ||
-    (!requireCheckInPhoto && (cameraUnavailableConfirmed || !cameraApiAvailable))
+    directCheckInVerificationStatus === 'CONFIRMED' ||
+    (checkInPhotoPolicy === 'DISABLED' &&
+      !requireCheckInPhoto &&
+      (cameraUnavailableConfirmed || !cameraApiAvailable))
   const requiresByodCheckIn = Boolean(
     ticket &&
       !isSubmitted &&
@@ -1405,6 +1578,20 @@ function OfficialExamLivePage() {
                 ? state.checkInPhotoCapturedAtUtc
                 : baseTicket.checkInPhotoCapturedAtUtc,
             requireCheckInPhoto: state.requireCheckInPhoto ?? baseTicket.requireCheckInPhoto,
+            checkInPhotoPolicy: state.checkInPhotoPolicy ?? baseTicket.checkInPhotoPolicy,
+            directCheckInVerificationStatus:
+              state.directCheckInVerificationStatus ?? baseTicket.directCheckInVerificationStatus,
+            directCheckInVerificationRequestedAtUtc:
+              state.directCheckInVerificationRequestedAtUtc !== undefined
+                ? state.directCheckInVerificationRequestedAtUtc
+                : baseTicket.directCheckInVerificationRequestedAtUtc,
+            directCheckInVerificationConfirmedAtUtc:
+              state.directCheckInVerificationConfirmedAtUtc !== undefined
+                ? state.directCheckInVerificationConfirmedAtUtc
+                : baseTicket.directCheckInVerificationConfirmedAtUtc,
+            examStartedAt:
+              state.examStartedAt !== undefined ? state.examStartedAt : baseTicket.examStartedAt,
+            isSuspended: state.isSuspended ?? baseTicket.isSuspended,
           }
         } catch {
           // Giữ dữ liệu đã có từ getCurrentTicket nếu endpoint state chưa sẵn sàng.
@@ -1413,8 +1600,16 @@ function OfficialExamLivePage() {
 
       syncServerClock(hydrated.serverNowUtc)
 
-      const submittedFromServer = isSubmittedTicketStatus(hydrated.status)
-      const lockedFromServer = isDisciplinaryLockedTicket(hydrated.status, hydrated.isKioskLocked)
+      const submittedFromServer = isSubmittedTicketStatus(
+        hydrated.status,
+        hydrated.isSuspended,
+        hydrated.isKioskLocked,
+      )
+      const lockedFromServer = isDisciplinaryLockedTicket(
+        hydrated.status,
+        hydrated.isKioskLocked,
+        hydrated.isSuspended,
+      )
       ticketLockedLocallyRef.current = lockedFromServer
       if (!lockedFromServer) {
         appliedViolationSeqRef.current = violationRequestSeqRef.current
@@ -1453,74 +1648,91 @@ function OfficialExamLivePage() {
           hydrated.id,
           currentUserId ?? undefined,
         ).catch(() => [])
-        const localByQId = new Map(localDrafts.map((item) => [item.questionId, item]))
+        const localByStorageKey = new Map(
+          localDrafts.map((item) => [
+            turnStorageKey(item.questionId, 0, item.questionItemId ?? null),
+            item,
+          ]),
+        )
         const nextWritingTexts: Record<string, string> = {}
         const nextWritingStatuses: Record<string, WritingAutoSaveStatus> = {}
         const nextFinalizedWritingKeys: Record<string, boolean> = {}
 
         for (const q of hydrated.questions) {
           if (!isTextWritingQuestion(q)) continue
-          const serverDraft = q.savedWritingDraft ?? null
-          const serverIsFinalized = isWritingDraftFinalized(serverDraft)
-          const localDraft = localByQId.get(q.questionId) ?? null
-          const serverVer = serverDraft?.draftVersion ?? 0
-          const localVer = localDraft?.draftVersion ?? 0
-          const serverText = serverDraft?.writtenAnswerText ?? ''
-          const serverHash = serverText ? computeWritingContentHash(serverText) : ''
+          const writingTargets =
+            q.items && q.items.length > 0
+              ? q.items.map((item) => ({
+                  itemId: item.id as string | null,
+                  serverDraft: item.savedWritingDraft ?? null,
+                }))
+              : [{ itemId: null as string | null, serverDraft: q.savedWritingDraft ?? null }]
 
-          if (serverIsFinalized) {
-            nextFinalizedWritingKeys[turnKey(q.questionId, 0)] = true
-          }
+          for (const target of writingTargets) {
+            const sKey = turnStorageKey(q.questionId, 0, target.itemId)
+            const tKey = turnKey(q.questionId, 0, target.itemId)
+            const serverDraft = target.serverDraft
+            const serverIsFinalized = isWritingDraftFinalized(serverDraft)
+            const localDraft = localByStorageKey.get(sKey) ?? null
+            const serverVer = serverDraft?.draftVersion ?? 0
+            const localVer = localDraft?.draftVersion ?? 0
+            const serverText = serverDraft?.writtenAnswerText ?? ''
+            const serverHash = serverText ? computeWritingContentHash(serverText) : ''
 
-          const localHasUnsyncedChanges = Boolean(
-            !serverIsFinalized &&
-              localDraft &&
-              (localVer > serverVer ||
-                (localVer === serverVer &&
-                  localDraft.contentHash !== serverHash &&
-                  (localDraft.syncedToServerVersion === undefined ||
-                    localDraft.syncedToServerVersion === null ||
-                    localDraft.syncedToServerVersion < localVer))),
-          )
-
-          if (localDraft && localHasUnsyncedChanges) {
-            nextWritingTexts[q.questionId] = localDraft.writtenAnswerText
-            writingTextsRef.current[q.questionId] = localDraft.writtenAnswerText
-            writingVersionRef.current[q.questionId] = Math.max(serverVer, localVer)
-            writingSyncedHashRef.current[q.questionId] = serverHash
-            nextWritingStatuses[q.questionId] = {
-              localSavedAt: localDraft.updatedAt,
-              serverSavedAt: serverDraft?.savedAt ?? null,
-              serverVersion: serverVer,
-              isDirtyForServer: localDraft.contentHash !== serverHash,
-              isSyncing: false,
-              syncError: null,
+            if (serverIsFinalized) {
+              nextFinalizedWritingKeys[tKey] = true
             }
-          } else if (serverDraft) {
-            nextWritingTexts[q.questionId] = serverText
-            writingTextsRef.current[q.questionId] = serverText
-            writingVersionRef.current[q.questionId] = serverVer
-            writingSyncedHashRef.current[q.questionId] = serverHash
-            nextWritingStatuses[q.questionId] = {
-              localSavedAt: localDraft?.updatedAt ?? serverDraft.savedAt,
-              serverSavedAt: serverDraft.savedAt,
-              serverVersion: serverVer,
-              isDirtyForServer: false,
-              isSyncing: false,
-              syncError: null,
-            }
-          } else if (localDraft) {
-            nextWritingTexts[q.questionId] = localDraft.writtenAnswerText
-            writingTextsRef.current[q.questionId] = localDraft.writtenAnswerText
-            writingVersionRef.current[q.questionId] = localVer
-            writingSyncedHashRef.current[q.questionId] = ''
-            nextWritingStatuses[q.questionId] = {
-              localSavedAt: localDraft.updatedAt,
-              serverSavedAt: null,
-              serverVersion: 0,
-              isDirtyForServer: Boolean(localDraft.writtenAnswerText.trim()),
-              isSyncing: false,
-              syncError: null,
+
+            const localHasUnsyncedChanges = Boolean(
+              !serverIsFinalized &&
+                localDraft &&
+                (localVer > serverVer ||
+                  (localVer === serverVer &&
+                    localDraft.contentHash !== serverHash &&
+                    (localDraft.syncedToServerVersion === undefined ||
+                      localDraft.syncedToServerVersion === null ||
+                      localDraft.syncedToServerVersion < localVer))),
+            )
+
+            if (localDraft && localHasUnsyncedChanges) {
+              nextWritingTexts[sKey] = localDraft.writtenAnswerText
+              writingTextsRef.current[sKey] = localDraft.writtenAnswerText
+              writingVersionRef.current[sKey] = Math.max(serverVer, localVer)
+              writingSyncedHashRef.current[sKey] = serverHash
+              nextWritingStatuses[sKey] = {
+                localSavedAt: localDraft.updatedAt,
+                serverSavedAt: serverDraft?.savedAt ?? null,
+                serverVersion: serverVer,
+                isDirtyForServer: localDraft.contentHash !== serverHash,
+                isSyncing: false,
+                syncError: null,
+              }
+            } else if (serverDraft) {
+              nextWritingTexts[sKey] = serverText
+              writingTextsRef.current[sKey] = serverText
+              writingVersionRef.current[sKey] = serverVer
+              writingSyncedHashRef.current[sKey] = serverHash
+              nextWritingStatuses[sKey] = {
+                localSavedAt: localDraft?.updatedAt ?? serverDraft.savedAt,
+                serverSavedAt: serverDraft.savedAt,
+                serverVersion: serverVer,
+                isDirtyForServer: false,
+                isSyncing: false,
+                syncError: null,
+              }
+            } else if (localDraft) {
+              nextWritingTexts[sKey] = localDraft.writtenAnswerText
+              writingTextsRef.current[sKey] = localDraft.writtenAnswerText
+              writingVersionRef.current[sKey] = localVer
+              writingSyncedHashRef.current[sKey] = ''
+              nextWritingStatuses[sKey] = {
+                localSavedAt: localDraft.updatedAt,
+                serverSavedAt: null,
+                serverVersion: 0,
+                isDirtyForServer: Boolean(localDraft.writtenAnswerText.trim()),
+                isSyncing: false,
+                syncError: null,
+              }
             }
           }
         }
@@ -1566,14 +1778,17 @@ function OfficialExamLivePage() {
                 item.transcriptWhisper ||
                 item.submissionId,
             )
+            const itemId = item.questionItemId ?? null
             const savedTranscript = item.transcriptWhisper?.trim() ?? ''
             if (item.followUpIndex === 0) {
               if (isSaved) {
-                nextRecordedKeys[turnKey(questionId, 0)] = true
-                nextMainSubmissionIds[questionId] = item.submissionId
-                recordedIndices.add(0)
+                nextRecordedKeys[turnKey(questionId, 0, itemId)] = true
+                if (!itemId) {
+                  nextMainSubmissionIds[questionId] = item.submissionId
+                  recordedIndices.add(0)
+                }
                 if (savedTranscript) {
-                  nextHydratedTranscripts[questionId] = savedTranscript
+                  nextHydratedTranscripts[turnStorageKey(questionId, 0, itemId)] = savedTranscript
                 }
               }
             } else if (item.followUpIndex > 0) {
@@ -1934,13 +2149,18 @@ function OfficialExamLivePage() {
         }
       }
       try {
-        const clientAttemptId = generateSafeUuidV4()
+        const existingAttemptId = audioAttemptIdsBySlotRef.current.get(slotId)
+        const clientAttemptId = existingAttemptId ?? generateSafeUuidV4()
+        if (clientAttemptId && !existingAttemptId) {
+          audioAttemptIdsBySlotRef.current.set(slotId, clientAttemptId)
+        }
         const res = await kioskExamService.consumeAudioPlay(
           activeTicket.id,
           slotId,
           clientAttemptId ? { clientAttemptId } : {},
           bridge.getKioskHeaders(activeTicket.id),
         )
+        audioAttemptIdsBySlotRef.current.delete(slotId)
         setTicket((prev) => {
           if (!prev || prev.id !== activeTicket.id) return prev
           const existing = prev.slotStates ?? []
@@ -1971,6 +2191,21 @@ function OfficialExamLivePage() {
         return true
       } catch (playError) {
         const code = extractErrorCode(playError)
+        const httpStatus = extractErrorHttpStatus(playError)
+        const isDeterministic4xx =
+          httpStatus !== null &&
+          httpStatus >= 400 &&
+          httpStatus < 500 &&
+          httpStatus !== 408 &&
+          httpStatus !== 429
+        if (
+          isDeterministic4xx ||
+          code === 'AUDIO_PLAY_LIMIT_EXCEEDED' ||
+          code === 'SLOT_LOCKED' ||
+          code === 'SECTION_LOCKED'
+        ) {
+          audioAttemptIdsBySlotRef.current.delete(slotId)
+        }
         if (code === 'AUDIO_PLAY_LIMIT_EXCEEDED') {
           setTicket((prev) => {
             if (!prev || prev.id !== activeTicket.id) return prev
@@ -2081,35 +2316,41 @@ function OfficialExamLivePage() {
     voiceBaselinesByQuestion,
   ])
 
-  const getWritingElapsedSeconds = useCallback((questionId: string) => {
-    const startedAt = writingStartedAtRef.current[questionId] ?? recordingStartedAtRef.current
+  const getWritingElapsedSeconds = useCallback((storageKey: string) => {
+    const startedAt = writingStartedAtRef.current[storageKey] ?? recordingStartedAtRef.current
     if (!startedAt) return 1
     return Math.max(1, Math.round((Date.now() - startedAt) / 1000))
   }, [])
 
   const persistWritingDraftLocally = useCallback(
-    async (questionId: string, text: string, syncedVersion?: number) => {
+    async (
+      questionId: string,
+      text: string,
+      syncedVersion?: number,
+      questionItemId: string | null = null,
+    ) => {
       const activeTicket = ticketRef.current
       if (!activeTicket) return
+      const sKey = turnStorageKey(questionId, 0, questionItemId)
       const contentHash = computeWritingContentHash(text)
-      const currentVersion = writingVersionRef.current[questionId] ?? 0
+      const currentVersion = writingVersionRef.current[sKey] ?? 0
       const saved = await saveWritingDraftLocal({
         userId: currentUserId,
         ticketId: activeTicket.id,
         questionId,
-        questionItemId: null,
+        questionItemId,
         writtenAnswerText: text,
         draftVersion: currentVersion,
         contentHash,
-        timeSpentSeconds: getWritingElapsedSeconds(questionId),
+        timeSpentSeconds: getWritingElapsedSeconds(sKey),
         ...(syncedVersion !== undefined ? { syncedToServerVersion: syncedVersion } : {}),
       })
       if (!mountedRef.current) return
       setWritingSaveStatusByQuestion((current) => {
-        const prev = current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS
+        const prev = current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS
         return {
           ...current,
-          [questionId]: {
+          [sKey]: {
             ...prev,
             localSavedAt: saved.updatedAt,
           },
@@ -2119,27 +2360,28 @@ function OfficialExamLivePage() {
     [currentUserId, getWritingElapsedSeconds],
   )
 
-  const waitForInFlightWritingSync = useCallback(async (questionId: string): Promise<void> => {
-    const inFlight = writingSyncPromisesRef.current.get(questionId)
+  const waitForInFlightWritingSync = useCallback(async (storageKey: string): Promise<void> => {
+    const inFlight = writingSyncPromisesRef.current.get(storageKey)
     if (!inFlight) return
     await inFlight.catch(() => false)
   }, [])
 
   const handleWritingTextChange = useCallback(
-    (questionId: string, nextText: string) => {
-      if (!writingStartedAtRef.current[questionId]) {
-        writingStartedAtRef.current[questionId] = Date.now()
+    (questionId: string, nextText: string, questionItemId: string | null = null) => {
+      const sKey = turnStorageKey(questionId, 0, questionItemId)
+      if (!writingStartedAtRef.current[sKey]) {
+        writingStartedAtRef.current[sKey] = Date.now()
       }
-      writingTextsRef.current[questionId] = nextText
-      setWritingTextsByQuestion((current) => ({ ...current, [questionId]: nextText }))
+      writingTextsRef.current[sKey] = nextText
+      setWritingTextsByQuestion((current) => ({ ...current, [sKey]: nextText }))
 
       const nextHash = nextText ? computeWritingContentHash(nextText) : ''
-      const isDirty = Boolean(nextText.trim()) && nextHash !== (writingSyncedHashRef.current[questionId] ?? '')
+      const isDirty = Boolean(nextText.trim()) && nextHash !== (writingSyncedHashRef.current[sKey] ?? '')
       setWritingSaveStatusByQuestion((current) => {
-        const prev = current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS
+        const prev = current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS
         return {
           ...current,
-          [questionId]: {
+          [sKey]: {
             ...prev,
             isDirtyForServer: isDirty,
             syncError: null,
@@ -2147,49 +2389,59 @@ function OfficialExamLivePage() {
         }
       })
 
-      const existingTimer = writingLocalTimersRef.current.get(questionId)
+      const existingTimer = writingLocalTimersRef.current.get(sKey)
       if (existingTimer !== undefined) {
         window.clearTimeout(existingTimer)
       }
       const nextTimer = window.setTimeout(() => {
-        writingLocalTimersRef.current.delete(questionId)
-        void persistWritingDraftLocally(questionId, writingTextsRef.current[questionId] ?? '')
+        writingLocalTimersRef.current.delete(sKey)
+        void persistWritingDraftLocally(
+          questionId,
+          writingTextsRef.current[sKey] ?? '',
+          undefined,
+          questionItemId,
+        )
       }, WRITING_LOCAL_DEBOUNCE_MS)
-      writingLocalTimersRef.current.set(questionId, nextTimer)
+      writingLocalTimersRef.current.set(sKey, nextTimer)
     },
     [persistWritingDraftLocally],
   )
 
   const syncWritingDraftToServer = useCallback(
-    async (questionId: string, options?: { force?: boolean }): Promise<boolean> => {
+    async (
+      questionId: string,
+      options?: { force?: boolean; questionItemId?: string | null },
+    ): Promise<boolean> => {
       const activeTicket = ticketRef.current
-      const mainKey = turnKey(questionId, 0)
+      const questionItemId = options?.questionItemId ?? null
+      const sKey = turnStorageKey(questionId, 0, questionItemId)
+      const mainKey = turnKey(questionId, 0, questionItemId)
       if (
         !activeTicket ||
         !isInProgress ||
         isSubmitted ||
         isDisciplinaryLocked ||
         recordedTurnKeysRef.current[mainKey] ||
-        writingSyncingKeysRef.current.has(questionId) ||
-        writingSyncPromisesRef.current.has(questionId) ||
+        writingSyncingKeysRef.current.has(sKey) ||
+        writingSyncPromisesRef.current.has(sKey) ||
         typeof kioskExamService.saveWritingDraft !== 'function'
       ) {
         return false
       }
-      const text = writingTextsRef.current[questionId] ?? ''
+      const text = writingTextsRef.current[sKey] ?? ''
       if (!text.trim()) return false
 
       const contentHash = computeWritingContentHash(text)
-      if (!options?.force && contentHash === (writingSyncedHashRef.current[questionId] ?? '')) {
+      if (!options?.force && contentHash === (writingSyncedHashRef.current[sKey] ?? '')) {
         return false
       }
 
-      const nextVersion = Math.max(1, (writingVersionRef.current[questionId] ?? 0) + 1)
-      writingSyncingKeysRef.current.add(questionId)
+      const nextVersion = Math.max(1, (writingVersionRef.current[sKey] ?? 0) + 1)
+      writingSyncingKeysRef.current.add(sKey)
       setWritingSaveStatusByQuestion((current) => ({
         ...current,
-        [questionId]: {
-          ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
+        [sKey]: {
+          ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
           isSyncing: true,
           syncError: null,
         },
@@ -2202,26 +2454,26 @@ function OfficialExamLivePage() {
             activeTicket.id,
             questionId,
             {
-              questionItemId: null,
+              questionItemId,
               writtenAnswerText: text,
               draftVersion: nextVersion,
-              timeSpentSeconds: getWritingElapsedSeconds(questionId),
+              timeSpentSeconds: getWritingElapsedSeconds(sKey),
               contentHash,
             },
             bridge.getKioskHeaders(activeTicket.id),
           )
           const resolvedVersion = Math.max(nextVersion, res.draftVersion)
-          writingVersionRef.current[questionId] = resolvedVersion
-          writingSyncedHashRef.current[questionId] = contentHash
-          await persistWritingDraftLocally(questionId, text, resolvedVersion)
+          writingVersionRef.current[sKey] = resolvedVersion
+          writingSyncedHashRef.current[sKey] = contentHash
+          await persistWritingDraftLocally(questionId, text, resolvedVersion, questionItemId)
           if (!mountedRef.current) return true
           setWritingSaveStatusByQuestion((current) => {
-            const prev = current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS
-            const latestText = writingTextsRef.current[questionId] ?? ''
+            const prev = current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS
+            const latestText = writingTextsRef.current[sKey] ?? ''
             const latestHash = latestText ? computeWritingContentHash(latestText) : ''
             return {
               ...current,
-              [questionId]: {
+              [sKey]: {
                 ...prev,
                 serverSavedAt: res.savedAt,
                 serverVersion: resolvedVersion,
@@ -2237,8 +2489,8 @@ function OfficialExamLivePage() {
           if (code === 'STALE_DRAFT_VERSION') {
             const serverVer = extractCurrentDraftVersion(syncError)
             if (serverVer !== null) {
-              writingVersionRef.current[questionId] = Math.max(
-                writingVersionRef.current[questionId] ?? 0,
+              writingVersionRef.current[sKey] = Math.max(
+                writingVersionRef.current[sKey] ?? 0,
                 serverVer,
               )
             }
@@ -2246,9 +2498,9 @@ function OfficialExamLivePage() {
             if (mountedRef.current) {
               setWritingSaveStatusByQuestion((current) => ({
                 ...current,
-                [questionId]: {
-                  ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
-                  serverVersion: serverVer ?? (current[questionId]?.serverVersion ?? 0),
+                [sKey]: {
+                  ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
+                  serverVersion: serverVer ?? (current[sKey]?.serverVersion ?? 0),
                   isSyncing: false,
                   syncError: message,
                 },
@@ -2266,8 +2518,8 @@ function OfficialExamLivePage() {
               setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
               setWritingSaveStatusByQuestion((current) => ({
                 ...current,
-                [questionId]: {
-                  ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
+                [sKey]: {
+                  ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
                   isDirtyForServer: false,
                   isSyncing: false,
                   syncError: message,
@@ -2279,15 +2531,15 @@ function OfficialExamLivePage() {
             return false
           }
           if (code === 'SLOT_LOCKED' || code === 'SECTION_LOCKED') {
-            writingSyncedHashRef.current[questionId] = contentHash
+            writingSyncedHashRef.current[sKey] = contentHash
             if (code === 'SLOT_LOCKED') slotLockedErrorActiveRef.current = true
             else sectionLockedErrorActiveRef.current = true
             const message = mf04ErrorMessage(syncError)
             if (mountedRef.current) {
               setWritingSaveStatusByQuestion((current) => ({
                 ...current,
-                [questionId]: {
-                  ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
+                [sKey]: {
+                  ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
                   isDirtyForServer: false,
                   isSyncing: false,
                   syncError: message,
@@ -2301,8 +2553,8 @@ function OfficialExamLivePage() {
           if (mountedRef.current) {
             setWritingSaveStatusByQuestion((current) => ({
               ...current,
-              [questionId]: {
-                ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
+              [sKey]: {
+                ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
                 isSyncing: false,
                 syncError: mf04ErrorMessage(syncError),
               },
@@ -2310,14 +2562,14 @@ function OfficialExamLivePage() {
           }
           return false
         } finally {
-          writingSyncingKeysRef.current.delete(questionId)
-          if (syncTask && writingSyncPromisesRef.current.get(questionId) === syncTask) {
-            writingSyncPromisesRef.current.delete(questionId)
+          writingSyncingKeysRef.current.delete(sKey)
+          if (syncTask && writingSyncPromisesRef.current.get(sKey) === syncTask) {
+            writingSyncPromisesRef.current.delete(sKey)
           }
         }
       })()
 
-      writingSyncPromisesRef.current.set(questionId, syncTask)
+      writingSyncPromisesRef.current.set(sKey, syncTask)
       return syncTask
     },
     [
@@ -2353,8 +2605,11 @@ function OfficialExamLivePage() {
     const timer = window.setInterval(() => {
       for (const q of visibleQuestionsRef.current) {
         if (!isTextWritingQuestion(q)) continue
-        if (recordedTurnKeysRef.current[turnKey(q.questionId, 0)]) continue
-        void syncWritingDraftToServer(q.questionId)
+        const itemIds = q.items && q.items.length > 0 ? q.items.map((item) => item.id) : [null]
+        for (const itemId of itemIds) {
+          if (recordedTurnKeysRef.current[turnKey(q.questionId, 0, itemId)]) continue
+          void syncWritingDraftToServer(q.questionId, { questionItemId: itemId })
+        }
       }
     }, WRITING_SERVER_SYNC_INTERVAL_MS)
     return () => window.clearInterval(timer)
@@ -2390,17 +2645,20 @@ function OfficialExamLivePage() {
       }
       const activeTicket = ticketRef.current
       if (activeTicket) {
-        for (const [qId, text] of Object.entries(writingTextsRef.current)) {
+        for (const [storageKey, text] of Object.entries(writingTextsRef.current)) {
           if (!text.trim()) continue
+          const parsed = storageKey.includes('::')
+            ? parseTurnKey(storageKey)
+            : { questionId: storageKey, questionItemId: null as string | null }
           void saveWritingDraftLocal({
             userId: currentUserId,
             ticketId: activeTicket.id,
-            questionId: qId,
-            questionItemId: null,
+            questionId: parsed.questionId,
+            questionItemId: parsed.questionItemId,
             writtenAnswerText: text,
-            draftVersion: writingVersionRef.current[qId] ?? 0,
+            draftVersion: writingVersionRef.current[storageKey] ?? 0,
             contentHash: computeWritingContentHash(text),
-            timeSpentSeconds: getWritingElapsedSeconds(qId),
+            timeSpentSeconds: getWritingElapsedSeconds(storageKey),
           })
         }
       }
@@ -2484,7 +2742,11 @@ function OfficialExamLivePage() {
         disposed ||
         !currentTicket ||
         ticketLockedLocallyRef.current ||
-        isTerminalTicketStatus(currentTicket.status)
+        isTerminalTicketStatus(
+          currentTicket.status,
+          currentTicket.isSuspended || isSuspended,
+          currentTicket.isKioskLocked,
+        )
       ) {
         return
       }
@@ -2504,7 +2766,11 @@ function OfficialExamLivePage() {
           if (
             !latestTicket ||
             latestTicket.id !== currentTicket.id ||
-            isTerminalTicketStatus(latestTicket.status)
+            isTerminalTicketStatus(
+              latestTicket.status,
+              latestTicket.isSuspended || isSuspended,
+              latestTicket.isKioskLocked,
+            )
           ) {
             return
           }
@@ -2521,8 +2787,8 @@ function OfficialExamLivePage() {
             syncServerClock(hb.serverNowUtc)
           }
 
-          const hbSubmitted = isSubmittedTicketStatus(hb.status)
-          const lockedNow = isDisciplinaryLockedTicket(hb.status, hb.isLocked)
+          const hbSubmitted = isSubmittedTicketStatus(hb.status, hb.isSuspended, hb.isLocked)
+          const lockedNow = isDisciplinaryLockedTicket(hb.status, hb.isLocked, hb.isSuspended)
           if (lockedNow) {
             cancelRecordersRef.current()
             setExamSessionStarted(false)
@@ -2580,18 +2846,20 @@ function OfficialExamLivePage() {
                 'Thiết bị dự thi cần được gắn lại phiên hoạt động. Vui lòng bấm "Khôi phục phiên / Gắn lại máy tính dự thi" hoặc liên hệ Giám thị.',
             )
           } else if (hb.shouldTerminateExam) {
-            cancelRecordersRef.current()
-            setExamSessionStarted(false)
-            setRecordingTurnKey(null)
-            stopMicTest()
-            setExamTerminatedByServer(true)
-            setConfirmEarlyNextOpen(false)
-            setConfirmEarlySlotNextOpen(false)
-            setConfirmSubmitOpen(false)
-            setError(
-              hb.notice ||
-                'Ca thi đã kết thúc hoặc thời gian làm bài đã hết. Phiên ghi âm đã dừng; vui lòng chốt nộp bài hoặc liên hệ Giám thị.',
-            )
+            if (!isInEffectiveGraceWindowRef.current) {
+              cancelRecordersRef.current()
+              setExamSessionStarted(false)
+              setRecordingTurnKey(null)
+              stopMicTest()
+              setExamTerminatedByServer(true)
+              setConfirmEarlyNextOpen(false)
+              setConfirmEarlySlotNextOpen(false)
+              setConfirmSubmitOpen(false)
+              setError(
+                hb.notice ||
+                  'Ca thi đã kết thúc hoặc thời gian làm bài đã hết. Phiên ghi âm đã dừng; vui lòng chốt nộp bài hoặc liên hệ Giám thị.',
+              )
+            }
           }
 
           setTicket((prev) => {
@@ -2694,6 +2962,7 @@ function OfficialExamLivePage() {
     isDisciplinaryLocked,
     isInProgress,
     isSubmitted,
+    isSuspended,
     requiresByodCheckIn,
     stopMicTest,
     syncServerClock,
@@ -2719,138 +2988,144 @@ function OfficialExamLivePage() {
       const effectiveDurationsMap = overrides?.durationsMap ?? turnDurationsByKey
       for (const q of targetQuestions) {
         if (isTextWritingQuestion(q)) {
-          const mainKey = turnKey(q.questionId, 0)
-          if (recordedTurnKeys[mainKey] || recordedTurnKeysRef.current[mainKey]) {
-            continue
-          }
-          while (writingSyncPromisesRef.current.has(q.questionId)) {
-            await waitForInFlightWritingSync(q.questionId)
-          }
-          if (
-            recordedTurnKeys[mainKey] ||
-            recordedTurnKeysRef.current[mainKey] ||
-            writingSyncingKeysRef.current.has(q.questionId)
-          ) {
-            continue
-          }
-          writingSyncingKeysRef.current.add(q.questionId)
-          try {
-            const rawText = writingTextsRef.current[q.questionId] ?? ''
-            const contentHash = rawText ? computeWritingContentHash(rawText) : ''
-            const needsFlush = Boolean(rawText.trim())
-            if (needsFlush) {
-              await persistWritingDraftLocally(q.questionId, rawText)
-              for (let attempt = 0; attempt < 2; attempt += 1) {
-                const nextVersion = Math.max(1, (writingVersionRef.current[q.questionId] ?? 0) + 1)
-                try {
-                  const saved = await kioskExamService.submitQuestionAnswer(
-                    targetTicket.id,
-                    q.questionId,
-                    {
-                      followUpIndex: 0,
-                      parentSubmissionId: null,
-                      questionItemId: null,
-                      audioObjectKey: null,
-                      audioHashSha256: null,
-                      writtenAnswerText: rawText,
-                      draftVersion: nextVersion,
-                      timeSpentSeconds: getWritingElapsedSeconds(q.questionId),
-                      isManuallyEdited: false,
-                    },
-                    headers,
-                  )
-                  savedCount += 1
-                  writingVersionRef.current[q.questionId] = nextVersion
-                  writingSyncedHashRef.current[q.questionId] = contentHash
-                  await persistWritingDraftLocally(q.questionId, rawText, nextVersion)
-                  recordedTurnKeysRef.current = { ...recordedTurnKeysRef.current, [mainKey]: true }
-                  setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
-                  setMainSubmissionIdsByQuestion((current) => ({
-                    ...current,
-                    [q.questionId]: saved.submissionId,
-                  }))
-                  setWritingSaveStatusByQuestion((current) => ({
-                    ...current,
-                    [q.questionId]: {
-                      ...(current[q.questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
-                      serverVersion: nextVersion,
-                      serverSavedAt: new Date().toISOString(),
-                      isDirtyForServer: false,
-                      isSyncing: false,
-                      syncError: null,
-                    },
-                  }))
-                  break
-                } catch (flushError) {
-                  const flushCode = extractErrorCode(flushError)
-                  if (flushCode === 'STALE_DRAFT_VERSION' && attempt === 0) {
-                    const serverVer = extractCurrentDraftVersion(flushError)
-                    writingVersionRef.current[q.questionId] = Math.max(
-                      writingVersionRef.current[q.questionId] ?? 0,
-                      nextVersion,
-                      serverVer ?? 0,
+          const itemIds = q.items && q.items.length > 0 ? q.items.map((item) => item.id) : [null]
+          for (const itemId of itemIds) {
+            const mainKey = turnKey(q.questionId, 0, itemId)
+            const sKey = turnStorageKey(q.questionId, 0, itemId)
+            if (recordedTurnKeys[mainKey] || recordedTurnKeysRef.current[mainKey]) {
+              continue
+            }
+            while (writingSyncPromisesRef.current.has(sKey)) {
+              await waitForInFlightWritingSync(sKey)
+            }
+            if (
+              recordedTurnKeys[mainKey] ||
+              recordedTurnKeysRef.current[mainKey] ||
+              writingSyncingKeysRef.current.has(sKey)
+            ) {
+              continue
+            }
+            writingSyncingKeysRef.current.add(sKey)
+            try {
+              const rawText = writingTextsRef.current[sKey] ?? ''
+              const contentHash = rawText ? computeWritingContentHash(rawText) : ''
+              const needsFlush = Boolean(rawText.trim())
+              if (needsFlush) {
+                await persistWritingDraftLocally(q.questionId, rawText, undefined, itemId)
+                for (let attempt = 0; attempt < 2; attempt += 1) {
+                  const nextVersion = Math.max(1, (writingVersionRef.current[sKey] ?? 0) + 1)
+                  try {
+                    const saved = await kioskExamService.submitQuestionAnswer(
+                      targetTicket.id,
+                      q.questionId,
+                      {
+                        followUpIndex: 0,
+                        parentSubmissionId: null,
+                        questionItemId: itemId,
+                        audioObjectKey: null,
+                        audioHashSha256: null,
+                        writtenAnswerText: rawText,
+                        draftVersion: nextVersion,
+                        timeSpentSeconds: getWritingElapsedSeconds(sKey),
+                        isManuallyEdited: false,
+                      },
+                      headers,
                     )
-                    continue
-                  }
-                  if (flushCode === 'SUBMISSION_ALREADY_EXISTS') {
-                    const hasUnsavedLocalDiff =
-                      Boolean(rawText.trim()) &&
-                      contentHash !== (writingSyncedHashRef.current[q.questionId] ?? '')
-                    recordedTurnKeysRef.current = {
-                      ...recordedTurnKeysRef.current,
-                      [mainKey]: true,
-                    }
-                    setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
-                    if (hasUnsavedLocalDiff) {
-                      const conflictMessage =
-                        'Bài viết câu này đã được chốt trên máy chủ trước đó nên các thay đổi mới chưa thể ghi đè. Hệ thống đang đồng bộ lại trạng thái đã chốt.'
-                      setWritingSaveStatusByQuestion((current) => ({
-                        ...current,
-                        [q.questionId]: {
-                          ...(current[q.questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
-                          isDirtyForServer: false,
-                          isSyncing: false,
-                          syncError: conflictMessage,
-                        },
-                      }))
-                      setError(conflictMessage)
-                      void refreshTicketRef.current?.({ preserveError: true })
-                    } else {
-                      setWritingSaveStatusByQuestion((current) => ({
-                        ...current,
-                        [q.questionId]: {
-                          ...(current[q.questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
-                          isDirtyForServer: false,
-                          isSyncing: false,
-                          syncError: null,
-                        },
-                      }))
-                      savedCount += 1
-                    }
-                    break
-                  }
-                  if (flushCode === 'AUDIO_ALREADY_SEALED') {
-                    recordedTurnKeysRef.current = {
-                      ...recordedTurnKeysRef.current,
-                      [mainKey]: true,
-                    }
-                    setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
                     savedCount += 1
+                    writingVersionRef.current[sKey] = nextVersion
+                    writingSyncedHashRef.current[sKey] = contentHash
+                    await persistWritingDraftLocally(q.questionId, rawText, nextVersion, itemId)
+                    recordedTurnKeysRef.current = { ...recordedTurnKeysRef.current, [mainKey]: true }
+                    setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
+                    if (!itemId) {
+                      setMainSubmissionIdsByQuestion((current) => ({
+                        ...current,
+                        [q.questionId]: saved.submissionId,
+                      }))
+                    }
+                    setWritingSaveStatusByQuestion((current) => ({
+                      ...current,
+                      [sKey]: {
+                        ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
+                        serverVersion: nextVersion,
+                        serverSavedAt: new Date().toISOString(),
+                        isDirtyForServer: false,
+                        isSyncing: false,
+                        syncError: null,
+                      },
+                    }))
                     break
+                  } catch (flushError) {
+                    const flushCode = extractErrorCode(flushError)
+                    if (flushCode === 'STALE_DRAFT_VERSION' && attempt === 0) {
+                      const serverVer = extractCurrentDraftVersion(flushError)
+                      writingVersionRef.current[sKey] = Math.max(
+                        writingVersionRef.current[sKey] ?? 0,
+                        nextVersion,
+                        serverVer ?? 0,
+                      )
+                      continue
+                    }
+                    if (flushCode === 'SUBMISSION_ALREADY_EXISTS') {
+                      const hasUnsavedLocalDiff =
+                        Boolean(rawText.trim()) &&
+                        contentHash !== (writingSyncedHashRef.current[sKey] ?? '')
+                      recordedTurnKeysRef.current = {
+                        ...recordedTurnKeysRef.current,
+                        [mainKey]: true,
+                      }
+                      setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
+                      if (hasUnsavedLocalDiff) {
+                        const conflictMessage =
+                          'Bài viết câu này đã được chốt trên máy chủ trước đó nên các thay đổi mới chưa thể ghi đè. Hệ thống đang đồng bộ lại trạng thái đã chốt.'
+                        setWritingSaveStatusByQuestion((current) => ({
+                          ...current,
+                          [sKey]: {
+                            ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
+                            isDirtyForServer: false,
+                            isSyncing: false,
+                            syncError: conflictMessage,
+                          },
+                        }))
+                        setError(conflictMessage)
+                        void refreshTicketRef.current?.({ preserveError: true })
+                      } else {
+                        setWritingSaveStatusByQuestion((current) => ({
+                          ...current,
+                          [sKey]: {
+                            ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
+                            isDirtyForServer: false,
+                            isSyncing: false,
+                            syncError: null,
+                          },
+                        }))
+                        savedCount += 1
+                      }
+                      break
+                    }
+                    if (flushCode === 'AUDIO_ALREADY_SEALED') {
+                      recordedTurnKeysRef.current = {
+                        ...recordedTurnKeysRef.current,
+                        [mainKey]: true,
+                      }
+                      setRecordedTurnKeys((current) => ({ ...current, [mainKey]: true }))
+                      savedCount += 1
+                      break
+                    }
+                    if (flushCode === 'TICKET_NOT_IN_PROGRESS') {
+                      return savedCount
+                    }
+                    if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
+                      writingSyncedHashRef.current[sKey] = contentHash
+                      break
+                    }
+                    throw flushError
                   }
-                  if (flushCode === 'TICKET_NOT_IN_PROGRESS') {
-                    return savedCount
-                  }
-                  if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
-                    writingSyncedHashRef.current[q.questionId] = contentHash
-                    break
-                  }
-                  throw flushError
                 }
               }
+            } finally {
+              writingSyncingKeysRef.current.delete(sKey)
             }
-          } finally {
-            writingSyncingKeysRef.current.delete(q.questionId)
           }
           continue
         }
@@ -2885,7 +3160,12 @@ function OfficialExamLivePage() {
                 },
                 headers,
               )
+              if (authorization.recordingLeaseToken) {
+                recordingLeaseTokensRef.current.set(itemKey, authorization.recordingLeaseToken)
+              }
               await kioskExamService.uploadAudio(authorization, itemAudio)
+              const leaseToken =
+                authorization.recordingLeaseToken ?? recordingLeaseTokensRef.current.get(itemKey)
               await kioskExamService.submitQuestionAnswer(
                 targetTicket.id,
                 q.questionId,
@@ -2895,6 +3175,7 @@ function OfficialExamLivePage() {
                   questionItemId: subItem.id,
                   audioObjectKey: authorization.objectKey,
                   audioHashSha256: hex,
+                  ...(leaseToken ? { recordingLeaseToken: leaseToken } : {}),
                   initialVoiceTranscript: baseline || null,
                   transcriptWhisper: finalTranscript,
                   timestampsWhisper: effectiveTimestampsMap[itemKey] ?? null,
@@ -2903,6 +3184,7 @@ function OfficialExamLivePage() {
                 },
                 headers,
               )
+              recordingLeaseTokensRef.current.delete(itemKey)
               savedCount += 1
               recordedTurnBlobsRef.current.delete(itemKey)
               setHasLocalAudioByKey((current) => ({ ...current, [itemKey]: false }))
@@ -2911,6 +3193,7 @@ function OfficialExamLivePage() {
             } catch (flushError) {
               const flushCode = extractErrorCode(flushError)
               if (flushCode === 'AUDIO_ALREADY_SEALED' || flushCode === 'SUBMISSION_ALREADY_EXISTS') {
+                recordingLeaseTokensRef.current.delete(itemKey)
                 recordedTurnBlobsRef.current.delete(itemKey)
                 setHasLocalAudioByKey((current) => ({ ...current, [itemKey]: false }))
                 setRecordedTurnKeys((current) => ({ ...current, [itemKey]: true }))
@@ -2921,9 +3204,6 @@ function OfficialExamLivePage() {
                 return savedCount
               }
               if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
-                recordedTurnBlobsRef.current.delete(itemKey)
-                setHasLocalAudioByKey((current) => ({ ...current, [itemKey]: false }))
-                setSttFailedTurnKeys((current) => ({ ...current, [itemKey]: false }))
                 continue
               }
               throw flushError
@@ -2956,7 +3236,12 @@ function OfficialExamLivePage() {
                 { followUpIndex: 0, expectedSha256Base64: base64 || null },
                 headers,
               )
+              if (authorization.recordingLeaseToken) {
+                recordingLeaseTokensRef.current.set(key, authorization.recordingLeaseToken)
+              }
               await kioskExamService.uploadAudio(authorization, turnAudio)
+              const leaseToken =
+                authorization.recordingLeaseToken ?? recordingLeaseTokensRef.current.get(key)
               const saved = await kioskExamService.submitQuestionAnswer(
                 targetTicket.id,
                 q.questionId,
@@ -2965,6 +3250,7 @@ function OfficialExamLivePage() {
                   parentSubmissionId: null,
                   audioObjectKey: authorization.objectKey,
                   audioHashSha256: hex,
+                  ...(leaseToken ? { recordingLeaseToken: leaseToken } : {}),
                   initialVoiceTranscript: baseline || null,
                   transcriptWhisper: finalTranscript,
                   timestampsWhisper: effectiveTimestampsMap[q.questionId] ?? null,
@@ -2973,6 +3259,7 @@ function OfficialExamLivePage() {
                 },
                 headers,
               )
+              recordingLeaseTokensRef.current.delete(key)
               savedCount += 1
               recordedTurnBlobsRef.current.delete(key)
               setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
@@ -2985,6 +3272,7 @@ function OfficialExamLivePage() {
             } catch (flushError) {
               const flushCode = extractErrorCode(flushError)
               if (flushCode === 'AUDIO_ALREADY_SEALED' || flushCode === 'SUBMISSION_ALREADY_EXISTS') {
+                recordingLeaseTokensRef.current.delete(key)
                 recordedTurnBlobsRef.current.delete(key)
                 setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
                 setRecordedTurnKeys((current) => ({ ...current, [key]: true }))
@@ -2995,9 +3283,6 @@ function OfficialExamLivePage() {
                 return savedCount
               }
               if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
-                recordedTurnBlobsRef.current.delete(key)
-                setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
-                setSttFailedTurnKeys((current) => ({ ...current, [key]: false }))
                 continue
               }
               throw flushError
@@ -3031,7 +3316,12 @@ function OfficialExamLivePage() {
               { followUpIndex: followUp.followUpIndex, expectedSha256Base64: base64 || null },
               headers,
             )
+            if (authorization.recordingLeaseToken) {
+              recordingLeaseTokensRef.current.set(fuKey, authorization.recordingLeaseToken)
+            }
             await kioskExamService.uploadAudio(authorization, fuAudio)
+            const leaseToken =
+              authorization.recordingLeaseToken ?? recordingLeaseTokensRef.current.get(fuKey)
             const saved = await kioskExamService.submitQuestionAnswer(
               targetTicket.id,
               q.questionId,
@@ -3041,6 +3331,7 @@ function OfficialExamLivePage() {
                   followUp.parentSubmissionId || mainSubmissionIdsByQuestion[q.questionId] || null,
                 audioObjectKey: authorization.objectKey,
                 audioHashSha256: hex,
+                ...(leaseToken ? { recordingLeaseToken: leaseToken } : {}),
                 initialVoiceTranscript: fuBaseline || null,
                 transcriptWhisper: fuTranscript,
                 timestampsWhisper: effectiveTimestampsMap[fuKey] ?? null,
@@ -3049,6 +3340,7 @@ function OfficialExamLivePage() {
               },
               headers,
             )
+            recordingLeaseTokensRef.current.delete(fuKey)
             savedCount += 1
             recordedTurnBlobsRef.current.delete(fuKey)
             setHasLocalAudioByKey((current) => ({ ...current, [fuKey]: false }))
@@ -3065,6 +3357,7 @@ function OfficialExamLivePage() {
           } catch (flushError) {
             const flushCode = extractErrorCode(flushError)
             if (flushCode === 'AUDIO_ALREADY_SEALED' || flushCode === 'SUBMISSION_ALREADY_EXISTS') {
+              recordingLeaseTokensRef.current.delete(fuKey)
               recordedTurnBlobsRef.current.delete(fuKey)
               setHasLocalAudioByKey((current) => ({ ...current, [fuKey]: false }))
               setRecordedTurnKeys((current) => ({ ...current, [fuKey]: true }))
@@ -3083,9 +3376,6 @@ function OfficialExamLivePage() {
               return savedCount
             }
             if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
-              recordedTurnBlobsRef.current.delete(fuKey)
-              setHasLocalAudioByKey((current) => ({ ...current, [fuKey]: false }))
-              setSttFailedTurnKeys((current) => ({ ...current, [fuKey]: false }))
               continue
             }
             throw flushError
@@ -3244,18 +3534,22 @@ function OfficialExamLivePage() {
           setNotice(
             `Hết thời gian Phần ${res.completedSection.sectionOrderIndex} — Phần đã được khóa và chuyển tự động sang Phần tiếp theo.`,
           )
-        } else if (res.unusedSecondsCarriedOver > 0) {
-          setNotice(
-            `Đã hoàn thành Phần ${res.completedSection.sectionOrderIndex} và cộng dồn +${formatRecordingDuration(res.unusedSecondsCarriedOver)} sang Phần tiếp theo.`,
-          )
         } else {
           setNotice(
-            `Đã hoàn thành Phần ${res.completedSection.sectionOrderIndex} và chuyển sang Phần tiếp theo.`,
+            `Đã hoàn thành Phần ${res.completedSection.sectionOrderIndex} (khóa cứng theo phần, không cộng dồn sang phần khác) và chuyển sang Phần tiếp theo.`,
           )
         }
       } catch (sectionError) {
-        setConfirmEarlyNextOpen(false)
         const sectionCode = extractErrorCode(sectionError)
+        if (
+          sectionCode === 'UNANSWERED_QUESTIONS_IN_SECTION' &&
+          reason === 'MANUAL_NEXT' &&
+          !confirmUnanswered
+        ) {
+          setConfirmEarlyNextOpen(true)
+          return
+        }
+        setConfirmEarlyNextOpen(false)
         if (sectionCode === 'SECTION_NOT_TIMED_OUT' || sectionCode === 'SLOT_NOT_TIMED_OUT') {
           timedOutSectionsRef.current.delete(activeSectionState.sectionId)
           setSectionSyncFailed(false)
@@ -3877,12 +4171,52 @@ function OfficialExamLivePage() {
     [bridge],
   )
 
+  const handleRequestDirectCheckInVerification = useCallback(
+    async (reason: string) => {
+      const current = ticketRef.current
+      if (!current || typeof kioskExamService.requestDirectCheckInVerification !== 'function') {
+        return
+      }
+      setError(null)
+      try {
+        const res = await kioskExamService.requestDirectCheckInVerification(
+          current.id,
+          reason,
+          bridge.getKioskHeaders(current.id),
+        )
+        if (!mountedRef.current) return
+        setTicket((prev) => {
+          if (!prev || prev.id !== current.id) return prev
+          const next: KioskWorkstationTicket = {
+            ...prev,
+            directCheckInVerificationStatus: res.status,
+            directCheckInVerificationRequestedAtUtc: res.requestedAtUtc,
+            directCheckInVerificationConfirmedAtUtc: res.confirmedAtUtc,
+          }
+          ticketRef.current = next
+          return next
+        })
+        setNotice(
+          res.status === 'CONFIRMED'
+            ? 'Giám thị đã xác nhận đối chiếu trực tiếp. Bạn có thể bắt đầu làm bài.'
+            : 'Đã gửi yêu cầu Giám thị xác minh trực tiếp. Vui lòng xuất trình thẻ SV/CCCD tại phòng thi.',
+        )
+      } catch (reqError) {
+        if (!mountedRef.current) return
+        setError(mf04ErrorMessage(reqError))
+      }
+    },
+    [bridge],
+  )
+
   const handleStartRecording = async () => {
     if (!ticket || !isInProgress || isSubmitted || busy || kiosk.isLocked) return
     if (!canProceedCheckInPhoto) {
       setError(
         requireCheckInPhoto
-          ? 'Kỳ thi này bắt buộc chụp ảnh xác thực khuôn mặt trước khi vào làm bài. Vui lòng cấp quyền camera hoặc báo Giám thị.'
+          ? checkInPhotoPolicy === 'REQUIRED_WITH_PROCTOR_FALLBACK'
+            ? 'Vui lòng chụp ảnh xác thực khuôn mặt hoặc gửi yêu cầu Giám thị đối chiếu trực tiếp trước khi vào làm bài.'
+            : 'Kỳ thi này bắt buộc chụp ảnh xác thực khuôn mặt trước khi vào làm bài. Vui lòng cấp quyền camera hoặc báo Giám thị.'
           : 'Vui lòng hoàn tất bước "Chụp ảnh xác thực khuôn mặt" (hoặc xác nhận thiếu camera để Giám thị kiểm tra trực tiếp) trước khi bắt đầu làm bài.',
       )
       return
@@ -3916,6 +4250,43 @@ function OfficialExamLivePage() {
     stopMicTest()
     setError(null)
     try {
+      const hasActiveStartedSection = (ticket.sectionStates ?? []).some(
+        (st) => st.status === 'IN_PROGRESS' && Boolean(st.startedAt),
+      )
+      if (
+        !ticket.examStartedAt &&
+        !hasActiveStartedSection &&
+        typeof kioskExamService.startExam === 'function'
+      ) {
+        const started = await kioskExamService.startExam(
+          ticket.id,
+          bridge.getKioskHeaders(ticket.id),
+        )
+        if (started.autoSubmittedOnTimeout) {
+          await refreshTicket({ preserveError: false })
+          return
+        }
+        setTicket((prev) =>
+          prev && prev.id === ticket.id
+            ? {
+                ...prev,
+                examStartedAt: started.examStartedAt,
+                examDeadlineUtc: started.examDeadlineUtc ?? prev.examDeadlineUtc,
+                activeSectionId:
+                  started.activeSectionId !== undefined
+                    ? started.activeSectionId
+                    : prev.activeSectionId,
+                activeSlotId:
+                  started.activeSlotId !== undefined ? started.activeSlotId : prev.activeSlotId,
+                activeSlotDeadlineUtc:
+                  started.activeSlotDeadlineUtc !== undefined
+                    ? started.activeSlotDeadlineUtc
+                    : prev.activeSlotDeadlineUtc,
+              }
+            : prev,
+        )
+        await refreshTicket({ preserveError: false })
+      }
       await bridge.enterFullscreen()
       if (hasSections || hasPerTurnFollowUp || hasV4Features || !hasAnyOralQuestion) {
         setExamSessionStarted(true)
@@ -3968,6 +4339,7 @@ function OfficialExamLivePage() {
     if (
       followUpIndex === 0 &&
       !questionItemId &&
+      targetQuestion?.archetypeCode !== 'ORAL_CLOZE_READ_ALOUD' &&
       looksLikeQuestionEcho(text, {
         title: targetQuestion?.title || '',
         content: targetQuestion?.content || '',
@@ -4154,6 +4526,25 @@ function OfficialExamLivePage() {
     if (isEffectiveTurnLocked || Boolean(transcribingTurnKey)) {
       return
     }
+    const targetQuestion = questions.find((q) => q.questionId === questionId)
+    const targetSlotState = targetQuestion?.structureSlotId
+      ? (slotStateBySlotId.get(targetQuestion.structureSlotId) ?? activeSlotState)
+      : activeSlotState
+    const targetSectionState = targetQuestion?.sectionId
+      ? (sectionStates.find((st) => st.sectionId === targetQuestion.sectionId) ??
+        activeSectionState)
+      : activeSectionState
+    const { isPrepActive: isTargetPrepActive } = computeServerAnchoredPrepState({
+      prepSeconds: targetQuestion?.prepSeconds,
+      slotStartedAt: targetSlotState?.startedAt ?? null,
+      sectionStartedAt: targetSectionState?.startedAt ?? null,
+      serverNowMs: currentServerNowMs,
+      isSubmitted,
+      isTurnLocked: isEffectiveTurnLocked,
+    })
+    if (followUpIndex === 0 && isTargetPrepActive) {
+      return
+    }
 
     if (questionRecorder.isRecording) {
       questionRecorder.cancelRecording()
@@ -4246,10 +4637,15 @@ function OfficialExamLivePage() {
         },
         headers,
       )
+      if (authorization.recordingLeaseToken) {
+        recordingLeaseTokensRef.current.set(key, authorization.recordingLeaseToken)
+      }
       isUploadingAudioToStorage = true
       await kioskExamService.uploadAudio(authorization, turnAudio)
       isUploadingAudioToStorage = false
 
+      const leaseToken =
+        authorization.recordingLeaseToken ?? recordingLeaseTokensRef.current.get(key)
       const saved = await kioskExamService.submitQuestionAnswer(
         ticket.id,
         questionId,
@@ -4259,6 +4655,7 @@ function OfficialExamLivePage() {
           ...(questionItemId ? { questionItemId } : {}),
           audioObjectKey: authorization.objectKey,
           audioHashSha256: hex,
+          ...(leaseToken ? { recordingLeaseToken: leaseToken } : {}),
           initialVoiceTranscript: baseline || null,
           transcriptWhisper: qConfig.isVoiceOnly ? baseline : currentText,
           timestampsWhisper: timestampsByQuestion[storageKey] ?? null,
@@ -4267,6 +4664,7 @@ function OfficialExamLivePage() {
         },
         headers,
       )
+      recordingLeaseTokensRef.current.delete(key)
 
       recordedTurnBlobsRef.current.delete(key)
       setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
@@ -4371,15 +4769,13 @@ function OfficialExamLivePage() {
             : current,
         )
       } else if (code === 'SLOT_LOCKED' || code === 'SECTION_LOCKED') {
-        recordedTurnBlobsRef.current.delete(key)
-        setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
-        setSttFailedTurnKeys((current) => ({ ...current, [key]: false }))
         if (code === 'SLOT_LOCKED') slotLockedErrorActiveRef.current = true
         else sectionLockedErrorActiveRef.current = true
         setError(mf04ErrorMessage(submitError, isUploadingAudioToStorage ? 'audio_upload' : 'api'))
         void refreshTicket({ preserveError: true })
         return
       } else if (code === 'AUDIO_ALREADY_SEALED' || code === 'SUBMISSION_ALREADY_EXISTS') {
+        recordingLeaseTokensRef.current.delete(key)
         recordedTurnBlobsRef.current.delete(key)
         setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
         setSttFailedTurnKeys((current) => ({ ...current, [key]: false }))
@@ -4401,8 +4797,18 @@ function OfficialExamLivePage() {
     }
   }
 
-  const handleSubmitWritingAnswer = async (questionId: string, questionNumber: number) => {
-    const key = turnKey(questionId, 0)
+  const handleSubmitWritingAnswer = async (
+    questionId: string,
+    questionNumber: number,
+    questionItemId: string | null = null,
+    itemOrderIndex?: number | null,
+  ) => {
+    const key = turnKey(questionId, 0, questionItemId)
+    const sKey = turnStorageKey(questionId, 0, questionItemId)
+    const label =
+      questionItemId && itemOrderIndex
+        ? `Câu ${questionNumber} · Ý ${itemOrderIndex}`
+        : `Câu ${questionNumber}`
     if (
       !ticket ||
       !isInProgress ||
@@ -4418,9 +4824,9 @@ function OfficialExamLivePage() {
     ) {
       return
     }
-    const initialText = writingTextsRef.current[questionId] ?? ''
+    const initialText = writingTextsRef.current[sKey] ?? ''
     if (!initialText.trim()) {
-      setError(`Vui lòng nhập nội dung bài viết cho Câu ${questionNumber} trước khi chốt.`)
+      setError(`Vui lòng nhập nội dung bài viết cho ${label} trước khi chốt.`)
       return
     }
 
@@ -4431,28 +4837,28 @@ function OfficialExamLivePage() {
     let submittedHash = computeWritingContentHash(initialText)
     let lockedWritingSync = false
     try {
-      while (writingSyncPromisesRef.current.has(questionId)) {
-        await waitForInFlightWritingSync(questionId)
+      while (writingSyncPromisesRef.current.has(sKey)) {
+        await waitForInFlightWritingSync(sKey)
       }
-      if (recordedTurnKeysRef.current[key] || writingSyncingKeysRef.current.has(questionId)) {
+      if (recordedTurnKeysRef.current[key] || writingSyncingKeysRef.current.has(sKey)) {
         return
       }
-      writingSyncingKeysRef.current.add(questionId)
+      writingSyncingKeysRef.current.add(sKey)
       lockedWritingSync = true
-      const text = writingTextsRef.current[questionId] ?? ''
+      const text = writingTextsRef.current[sKey] ?? ''
       if (!text.trim()) {
-        setError(`Vui lòng nhập nội dung bài viết cho Câu ${questionNumber} trước khi chốt.`)
+        setError(`Vui lòng nhập nội dung bài viết cho ${label} trước khi chốt.`)
         return
       }
       const contentHash = computeWritingContentHash(text)
       submittedHash = contentHash
-      await persistWritingDraftLocally(questionId, text)
+      await persistWritingDraftLocally(questionId, text, undefined, questionItemId)
 
       let savedVersion = 1
       let savedResult: Awaited<ReturnType<typeof kioskExamService.submitQuestionAnswer>> | null =
         null
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const nextVersion = Math.max(1, (writingVersionRef.current[questionId] ?? 0) + 1)
+        const nextVersion = Math.max(1, (writingVersionRef.current[sKey] ?? 0) + 1)
         try {
           savedResult = await kioskExamService.submitQuestionAnswer(
             ticket.id,
@@ -4460,12 +4866,12 @@ function OfficialExamLivePage() {
             {
               followUpIndex: 0,
               parentSubmissionId: null,
-              questionItemId: null,
+              questionItemId,
               audioObjectKey: null,
               audioHashSha256: null,
               writtenAnswerText: text,
               draftVersion: nextVersion,
-              timeSpentSeconds: getWritingElapsedSeconds(questionId),
+              timeSpentSeconds: getWritingElapsedSeconds(sKey),
               isManuallyEdited: false,
             },
             bridge.getKioskHeaders(ticket.id),
@@ -4476,8 +4882,8 @@ function OfficialExamLivePage() {
           const attemptCode = extractErrorCode(attemptError)
           if (attemptCode === 'STALE_DRAFT_VERSION' && attempt === 0) {
             const serverVer = extractCurrentDraftVersion(attemptError)
-            writingVersionRef.current[questionId] = Math.max(
-              writingVersionRef.current[questionId] ?? 0,
+            writingVersionRef.current[sKey] = Math.max(
+              writingVersionRef.current[sKey] ?? 0,
               nextVersion,
               serverVer ?? 0,
             )
@@ -4489,19 +4895,21 @@ function OfficialExamLivePage() {
       if (!savedResult) {
         return
       }
-      writingVersionRef.current[questionId] = savedVersion
-      writingSyncedHashRef.current[questionId] = contentHash
-      await persistWritingDraftLocally(questionId, text, savedVersion)
+      writingVersionRef.current[sKey] = savedVersion
+      writingSyncedHashRef.current[sKey] = contentHash
+      await persistWritingDraftLocally(questionId, text, savedVersion, questionItemId)
       recordedTurnKeysRef.current = { ...recordedTurnKeysRef.current, [key]: true }
       setRecordedTurnKeys((current) => ({ ...current, [key]: true }))
-      setMainSubmissionIdsByQuestion((current) => ({
-        ...current,
-        [questionId]: savedResult.submissionId,
-      }))
+      if (!questionItemId) {
+        setMainSubmissionIdsByQuestion((current) => ({
+          ...current,
+          [questionId]: savedResult!.submissionId,
+        }))
+      }
       setWritingSaveStatusByQuestion((current) => ({
         ...current,
-        [questionId]: {
-          ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
+        [sKey]: {
+          ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
           serverVersion: savedVersion,
           serverSavedAt: new Date().toISOString(),
           isDirtyForServer: false,
@@ -4509,21 +4917,21 @@ function OfficialExamLivePage() {
           syncError: null,
         },
       }))
-      setNotice(`Đã chốt an toàn bài viết luận cho Câu ${questionNumber}.`)
+      setNotice(`Đã chốt an toàn bài viết luận cho ${label}.`)
     } catch (submitError) {
       const code = extractErrorCode(submitError)
       if (code === 'SUBMISSION_ALREADY_EXISTS') {
         const hasUnsavedLocalDiff =
-          submittedHash !== (writingSyncedHashRef.current[questionId] ?? '')
+          submittedHash !== (writingSyncedHashRef.current[sKey] ?? '')
         recordedTurnKeysRef.current = { ...recordedTurnKeysRef.current, [key]: true }
         setRecordedTurnKeys((current) => ({ ...current, [key]: true }))
         const conflictMessage = hasUnsavedLocalDiff
-          ? `Bài viết Câu ${questionNumber} đã được chốt trước đó trên máy chủ nên các chỉnh sửa mới chưa thể ghi đè. Hệ thống đang đồng bộ lại bản đã chốt.`
-          : `Bài viết Câu ${questionNumber} đã được chốt an toàn trên máy chủ.`
+          ? `Bài viết ${label} đã được chốt trước đó trên máy chủ nên các chỉnh sửa mới chưa thể ghi đè. Hệ thống đang đồng bộ lại bản đã chốt.`
+          : `Bài viết ${label} đã được chốt an toàn trên máy chủ.`
         setWritingSaveStatusByQuestion((current) => ({
           ...current,
-          [questionId]: {
-            ...(current[questionId] ?? DEFAULT_WRITING_SAVE_STATUS),
+          [sKey]: {
+            ...(current[sKey] ?? DEFAULT_WRITING_SAVE_STATUS),
             isDirtyForServer: false,
             isSyncing: false,
             syncError: hasUnsavedLocalDiff ? conflictMessage : null,
@@ -4539,7 +4947,7 @@ function OfficialExamLivePage() {
         return
       }
       if (code === 'SLOT_LOCKED' || code === 'SECTION_LOCKED') {
-        writingSyncedHashRef.current[questionId] = submittedHash
+        writingSyncedHashRef.current[sKey] = submittedHash
         if (code === 'SLOT_LOCKED') slotLockedErrorActiveRef.current = true
         else sectionLockedErrorActiveRef.current = true
         setError(mf04ErrorMessage(submitError))
@@ -4549,8 +4957,8 @@ function OfficialExamLivePage() {
       if (code === 'STALE_DRAFT_VERSION') {
         const serverVer = extractCurrentDraftVersion(submitError)
         if (serverVer !== null) {
-          writingVersionRef.current[questionId] = Math.max(
-            writingVersionRef.current[questionId] ?? 0,
+          writingVersionRef.current[sKey] = Math.max(
+            writingVersionRef.current[sKey] ?? 0,
             serverVer,
           )
         }
@@ -4561,7 +4969,7 @@ function OfficialExamLivePage() {
       setError(mf04ErrorMessage(submitError))
     } finally {
       if (lockedWritingSync) {
-        writingSyncingKeysRef.current.delete(questionId)
+        writingSyncingKeysRef.current.delete(sKey)
       }
       setSubmittingTurnKey(null)
     }
@@ -4699,16 +5107,14 @@ function OfficialExamLivePage() {
           buildQuestionVocabularyHint(activeQId),
           tailAudio,
         )
-        const targetQuestion = questions.find((q) => q.questionId === activeQId) ?? {
-          title: '',
-          content: '',
-        }
+        const targetQuestion = questions.find((q) => q.questionId === activeQId)
         const isEcho =
           activeFuIndex === 0 &&
           !activeItemId &&
+          targetQuestion?.archetypeCode !== 'ORAL_CLOZE_READ_ALOUD' &&
           looksLikeQuestionEcho(text, {
-            title: targetQuestion.title || '',
-            content: targetQuestion.content || '',
+            title: targetQuestion?.title || '',
+            content: targetQuestion?.content || '',
           })
         const isValidVoice =
           !isLikelySilentOrInvalidTranscript(text, questionRecSeconds) && !isEcho
@@ -4782,14 +5188,21 @@ function OfficialExamLivePage() {
           base64 || null,
           headers,
         )
+        if (authorization.recordingLeaseToken) {
+          recordingLeaseTokensRef.current.set('__WHOLE_EXAM__', authorization.recordingLeaseToken)
+        }
         isUploadingAudioToStorage = true
         await kioskExamService.uploadAudio(authorization, audio)
         isUploadingAudioToStorage = false
+        const wholeLeaseToken =
+          authorization.recordingLeaseToken ??
+          recordingLeaseTokensRef.current.get('__WHOLE_EXAM__')
         await kioskExamService.sealAudio(
           ticket.id,
           {
             objectKey: authorization.objectKey,
             sha256: hex,
+            ...(wholeLeaseToken ? { recordingLeaseToken: wholeLeaseToken } : {}),
           },
           headers,
         )
@@ -4837,7 +5250,12 @@ function OfficialExamLivePage() {
           timeSpentSeconds: recordingSeconds,
           isManuallyEdited: Boolean(manuallyEditedMap[question.questionId]),
         }))
-        const submitted = await kioskExamService.submitExam(ticket.id, payload, headers)
+        const submitted = await kioskExamService.submitExam(ticket.id, payload, headers, {
+          ...(recordingLeaseTokensRef.current.get('__WHOLE_EXAM__')
+            ? { recordingLeaseToken: recordingLeaseTokensRef.current.get('__WHOLE_EXAM__') }
+            : {}),
+        })
+        recordingLeaseTokensRef.current.delete('__WHOLE_EXAM__')
         pendingSubmitRetryRef.current = false
         setSealed(true)
         setExamSessionStarted(false)
@@ -5301,7 +5719,11 @@ function OfficialExamLivePage() {
                   disabled={
                     busy ||
                     isDisciplinaryLocked ||
-                    (requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto)
+                    (requireCheckInPhoto &&
+                      checkInPhotoPolicy !== 'REQUIRED_WITH_PROCTOR_FALLBACK' &&
+                      !hasExamStarted &&
+                      !hasCheckInPhoto &&
+                      directCheckInVerificationStatus !== 'CONFIRMED')
                   }
                   title={
                     requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto
@@ -5492,6 +5914,8 @@ function OfficialExamLivePage() {
                       hasCheckInPhoto={hasCheckInPhoto}
                       capturedAtUtc={ticket.checkInPhotoCapturedAtUtc}
                       requireCheckInPhoto={requireCheckInPhoto}
+                      checkInPhotoPolicy={checkInPhotoPolicy}
+                      directCheckInVerificationStatus={directCheckInVerificationStatus}
                       autoStartCamera={Boolean(
                         (isInProgress && !requiresByodCheckIn) ||
                           (requireCheckInPhoto && !hasExamStarted && !hasCheckInPhoto),
@@ -5501,6 +5925,10 @@ function OfficialExamLivePage() {
                       headers={bridge.getKioskHeaders(ticket.id)}
                       onPhotoUploaded={handleCheckInPhotoUploaded}
                       onConfirmCameraUnavailable={handleConfirmCameraUnavailable}
+                      onRequestDirectCheckInVerification={handleRequestDirectCheckInVerification}
+                      onRefreshDirectVerification={async () => {
+                        await refreshTicket({ preserveError: false })
+                      }}
                       onOpenSavedPhoto={() => setCheckInPhotoDialogOpen(true)}
                     />
                   )}
@@ -5638,7 +6066,9 @@ function OfficialExamLivePage() {
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <p className="flex items-center gap-1.5 text-xs font-bold text-[#1C4D8D]">
                                     <MessageSquarePlus className="size-3.5" />
-                                    Câu hỏi phụ #{followUp.followUpIndex}
+                                    {question.archetypeCode === 'AI_ROLEPLAY'
+                                      ? `Lượt đối thoại AI #${followUp.followUpIndex} · Giám khảo AI`
+                                      : `Câu hỏi phụ #${followUp.followUpIndex}`}
                                     {followUp.recorded ? ' · Đã lưu bản ghi âm' : ''}
                                   </p>
                                   {isExamSessionActive &&
@@ -5830,6 +6260,34 @@ function OfficialExamLivePage() {
                           onSubmitWritingAnswer={() =>
                             void handleSubmitWritingAnswer(question.questionId, displayNumber)
                           }
+                          getItemState={(itemId) => {
+                            const sKey = turnStorageKey(question.questionId, 0, itemId)
+                            const tKey = turnKey(question.questionId, 0, itemId)
+                            return {
+                              value: writingTextsByQuestion[sKey] ?? '',
+                              isSavedFinal: Boolean(recordedTurnKeys[tKey]),
+                              isSubmittingAnswer: submittingTurnKey === tKey,
+                              saveStatus:
+                                writingSaveStatusByQuestion[sKey] ?? DEFAULT_WRITING_SAVE_STATUS,
+                            }
+                          }}
+                          onChangeItemText={(itemId, nextText) =>
+                            handleWritingTextChange(question.questionId, nextText, itemId)
+                          }
+                          onSyncItemDraftNow={(itemId) =>
+                            void syncWritingDraftToServer(question.questionId, {
+                              force: true,
+                              questionItemId: itemId,
+                            })
+                          }
+                          onSubmitItemWritingAnswer={(itemId, itemOrder) =>
+                            void handleSubmitWritingAnswer(
+                              question.questionId,
+                              displayNumber,
+                              itemId,
+                              itemOrder,
+                            )
+                          }
                         />
                       )
                     }
@@ -5838,6 +6296,10 @@ function OfficialExamLivePage() {
                       const questionSlotState = question.structureSlotId
                         ? (slotStateBySlotId.get(question.structureSlotId) ?? activeSlotState)
                         : activeSlotState
+                      const questionSectionState = question.sectionId
+                        ? (sectionStates.find((st) => st.sectionId === question.sectionId) ??
+                          activeSectionState)
+                        : activeSectionState
                       const cachedUrl = question.audioObjectKey
                         ? (cachedMediaUrlByKey[question.audioObjectKey] ?? null)
                         : null
@@ -5886,7 +6348,13 @@ function OfficialExamLivePage() {
                           difficultyLabel={formatDifficultyLabel(question.difficulty)}
                           imageUrl={getExamQuestionImageUrl(question.imageUrl)}
                           slotState={questionSlotState}
+                          slotStartedAt={questionSlotState?.startedAt ?? null}
+                          sectionStartedAt={questionSectionState?.startedAt ?? null}
+                          serverUtcNow={ticket?.serverNowUtc ?? null}
+                          serverNowMs={currentServerNowMs}
                           cachedAudioUrl={cachedUrl}
+                          itemAudioUrls={cachedMediaUrlByKey}
+                          archetype={question.archetypeCode}
                           isVoiceOnly={qVoiceOnly}
                           transcriptBufferSeconds={qBufferSeconds}
                           isExamSessionActive={isExamSessionActive}
@@ -5976,6 +6444,21 @@ function OfficialExamLivePage() {
                       bufferRemainingSeconds <= 0
                     const revisionError = revisionErrorsByQuestion[question.questionId]
                     const editPercent = revisionPercentByQuestion[question.questionId] ?? 0
+                    const questionSlotState = question.structureSlotId
+                      ? (slotStateBySlotId.get(question.structureSlotId) ?? activeSlotState)
+                      : activeSlotState
+                    const questionSectionState = question.sectionId
+                      ? (sectionStates.find((st) => st.sectionId === question.sectionId) ??
+                        activeSectionState)
+                      : activeSectionState
+                    const { isPrepActive: isArchetypePrepActive } = computeServerAnchoredPrepState({
+                      prepSeconds: question.prepSeconds,
+                      slotStartedAt: questionSlotState?.startedAt ?? null,
+                      sectionStartedAt: questionSectionState?.startedAt ?? null,
+                      serverNowMs: currentServerNowMs,
+                      isSubmitted,
+                      isTurnLocked: isEffectiveTurnLocked,
+                    })
 
                     return (
                       <article
@@ -5997,6 +6480,7 @@ function OfficialExamLivePage() {
                                 {question.questionTypeName && (
                                   <span className={ds.infoChip}>{question.questionTypeName}</span>
                                 )}
+                                <ArchetypeBadge archetype={question.archetypeCode} />
                                 {typeof question.maxPoints === 'number' && (
                                   <span className={ds.successChip}>
                                     {question.maxPoints.toFixed(2)} đ
@@ -6013,6 +6497,7 @@ function OfficialExamLivePage() {
                                         <button
                                           type="button"
                                           disabled={
+                                            isArchetypePrepActive ||
                                             busy ||
                                             completingSection ||
                                             completingSlot ||
@@ -6125,9 +6610,32 @@ function OfficialExamLivePage() {
                                 Phần (tránh bị tính 0đ).
                               </p>
                             )}
-                            <h3 className="mt-1 select-none text-sm font-bold leading-relaxed text-[#0F2854]">
-                              {renderTtsFormattedPrompt(question.content)}
-                            </h3>
+                            {typeof question.prepSeconds === 'number' &&
+                              question.prepSeconds > 0 && (
+                                <ArchetypePrepCountdown
+                                  key={`prep-${question.questionId}-${question.prepSeconds}`}
+                                  archetype={question.archetypeCode}
+                                  prepSeconds={question.prepSeconds}
+                                  slotStartedAt={questionSlotState?.startedAt ?? null}
+                                  sectionStartedAt={questionSectionState?.startedAt ?? null}
+                                  serverUtcNow={ticket?.serverNowUtc ?? null}
+                                  serverNowMs={currentServerNowMs}
+                                  isExamSessionActive={isExamSessionActive}
+                                  isSubmitted={isSubmitted}
+                                  isTurnLocked={isEffectiveTurnLocked}
+                                  formatDuration={formatRecordingDuration}
+                                />
+                              )}
+                            {isGuidedSpecialOralArchetype(question.archetypeCode) ? (
+                              <ArchetypePromptBlock
+                                archetype={question.archetypeCode}
+                                content={question.content}
+                              />
+                            ) : (
+                              <h3 className="mt-1 select-none text-sm font-bold leading-relaxed text-[#0F2854]">
+                                {renderTtsFormattedPrompt(question.content)}
+                              </h3>
+                            )}
                             {getExamQuestionImageUrl(question.imageUrl) && (
                               <img
                                 src={getExamQuestionImageUrl(question.imageUrl) ?? undefined}
@@ -6206,6 +6714,13 @@ function OfficialExamLivePage() {
                               </p>
                             )}
 
+                            {question.archetypeCode === 'AI_ROLEPLAY' && (
+                              <RoleplayDialogueTracker
+                                mainRecorded={isMainSaved}
+                                followUps={followUps}
+                                maxFollowUpQuestions={qConfig.maxFollowUpQuestions}
+                              />
+                            )}
                             {renderFollowUpsSection(false)}
                           </div>
                         </div>
@@ -6231,8 +6746,8 @@ function OfficialExamLivePage() {
                               ? 'Đang thu âm câu trả lời — vui lòng bấm "Dừng & Bóc băng" trước khi chuyển Vị trí.'
                               : isTurnBusy
                                 ? 'Đang xử lý bóc băng hoặc lưu lượt trả lời — vui lòng đợi hoàn tất trước khi chuyển Vị trí.'
-                                : unansweredCountInActiveSection > 0
-                                  ? `Còn ${unansweredCountInActiveSection} lượt câu hỏi chưa lưu trong Vị trí này (chuyển sớm sẽ tính 0đ cho câu trống).`
+                                : unansweredCountInActiveSlot > 0
+                                  ? `Còn ${unansweredCountInActiveSlot} lượt câu hỏi chưa lưu trong Vị trí này (chuyển sớm sẽ tính 0đ cho câu trống).`
                                   : activeSection.allowSlotCarryOver
                                     ? 'Đã hoàn thành Vị trí này. Bạn có thể chuyển sớm để cộng dồn giây dư sang Vị trí tiếp theo trong cùng Phần.'
                                     : 'Đã hoàn thành Vị trí này. Bạn có thể chuyển ngay sang Vị trí tiếp theo trong Phần.'}
@@ -6248,7 +6763,7 @@ function OfficialExamLivePage() {
                             isRecordingQuestionTurn
                           }
                           onClick={() => {
-                            if (unansweredCountInActiveSection > 0) {
+                            if (unansweredCountInActiveSlot > 0) {
                               setConfirmEarlySlotNextOpen(true)
                             } else {
                               void completeCurrentSlot('MANUAL_NEXT', false)
@@ -6483,7 +6998,7 @@ function OfficialExamLivePage() {
             tone="warning"
             eyebrow={`PHẦN ${activeSection.orderIndex} · VỊ TRÍ ${activeSlotState.slotOrderInSection}`}
             title="Cảnh báo chuyển Vị trí sớm khi còn câu chưa trả lời"
-            message={`Vị trí ${activeSlotState.slotOrderInSection} (Phần ${activeSection.orderIndex}) vẫn còn ${unansweredCountInActiveSection} lượt câu hỏi chưa lưu. Nếu xác nhận chuyển Vị trí ngay, các câu bỏ trống sẽ bị tính 0 điểm (= 0đ) và bạn KHÔNG thể quay lại Vị trí này.${
+            message={`Vị trí ${activeSlotState.slotOrderInSection} (Phần ${activeSection.orderIndex}) vẫn còn ${unansweredCountInActiveSlot} lượt câu hỏi chưa lưu. Nếu xác nhận chuyển Vị trí ngay, các câu bỏ trống sẽ bị tính 0 điểm (= 0đ) và bạn KHÔNG thể quay lại Vị trí này.${
               activeSection.allowSlotCarryOver &&
               activeSlotRemainingSeconds &&
               activeSlotRemainingSeconds > 0 &&

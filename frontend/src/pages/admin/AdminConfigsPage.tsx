@@ -280,7 +280,7 @@ export function AdminConfigsPage() {
         icon={SlidersHorizontal}
         title="Cấu hình luyện tập"
         count={configs.length}
-        description="Điều chỉnh số câu hỏi mỗi phiên, câu hỏi phụ, thời gian đệm và thời gian tự động đóng phiên luyện tập."
+        description="Quản lý tham số phiên luyện tập và Trợ giảng AI Live."
         actions={
           <>
             <RefreshButton onClick={() => void loadConfigs()} busy={loading} />
@@ -340,7 +340,7 @@ export function AdminConfigsPage() {
           <div className="relative min-w-0 flex-1 sm:max-w-md">
             <SearchField
               aria-label="Tìm tham số cấu hình theo khóa hoặc diễn giải"
-              placeholder="Tìm khóa tham số, diễn giải…"
+              placeholder="Tìm khóa tham số hoặc mô tả…"
               value={searchInput.draft}
               onChange={(event) => searchInput.change(event.target.value)}
               onKeyDown={searchInput.onKeyDown}
@@ -396,16 +396,16 @@ export function AdminConfigsPage() {
             </div>
           )
         ) : (
-          <>
+          <div key={urlQuery || 'all'}>
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto lg:block">
               <table className={cn(adminUi.table, 'min-w-[780px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
-                    <th className="px-5 py-3.5">Tham số cấu hình</th>
+                    <th className="px-5 py-3.5">Tham số</th>
                     <th className="px-4 py-3.5">Giá trị</th>
-                    <th className="px-4 py-3.5">Diễn giải</th>
-                    <th className="px-4 py-3.5">Cập nhật lúc</th>
+                    <th className="px-4 py-3.5">Mô tả</th>
+                    <th className="px-4 py-3.5">Cập nhật</th>
                     <th className="px-5 py-3.5 text-right">Thao tác</th>
                   </tr>
                 </thead>
@@ -420,12 +420,12 @@ export function AdminConfigsPage() {
                           <span className="text-sm font-bold text-[#0F2854]">
                             {rule?.label ?? c.key}
                           </span>
-                          <span className="mt-0.5 block font-mono text-[11px] font-medium text-[#475569]">
+                          <span className="mt-0.5 block font-mono text-xs font-medium text-[#2B476B]">
                             {c.key}
                           </span>
                           {rule ? (
                             <span className="mt-1 block text-xs font-medium text-[#1E3A5F] tabular-nums">
-                              {isBoolRule ? 'Giá trị: true / false' : `Miền: ${rule.min} – ${rule.max}`}
+                              {isBoolRule ? 'Công tắc bật / tắt' : `Miền: ${rule.min} – ${rule.max}`}
                             </span>
                           ) : null}
                         </td>
@@ -433,17 +433,16 @@ export function AdminConfigsPage() {
                           {isBoolRule ? (
                             <span
                               className={cn(
-                                'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-bold',
+                                'inline-flex items-center gap-1.5 rounded-lg border-[1.5px] px-3 py-1 text-xs font-bold',
                                 isBoolTrue
-                                  ? 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]'
-                                  : 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]',
+                                  ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                                  : 'border-rose-400 bg-rose-50 text-rose-800',
                               )}
                             >
-                              <span>{isBoolTrue ? 'Đang bật' : 'Đang tắt'}</span>
-                              <span className="font-mono opacity-80">({c.value.trim().toLowerCase()})</span>
+                              {isBoolTrue ? 'Đang bật' : 'Đang tắt'}
                             </span>
                           ) : (
-                            <span className="inline-flex rounded-lg border border-[#94b8da] bg-[#edf5fd] px-3 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
+                            <span className="inline-flex rounded-lg border-[1.5px] border-[#649ACE] bg-[#E5F4FC] px-3 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
                               {c.value}
                             </span>
                           )}
@@ -462,7 +461,7 @@ export function AdminConfigsPage() {
                             className={adminUi.btnRowPrimary}
                           >
                             <Pencil className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
-                            Chỉnh sửa
+                            Sửa
                           </button>
                         </td>
                       </tr>
@@ -473,7 +472,7 @@ export function AdminConfigsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
+            <div className={cn(adminUi.cardWell, 'space-y-3 lg:hidden')}>
               {filteredConfigs.map((c) => {
                 const rule = ALL_PRACTICE_CONFIG_RULES[c.key]
                 const isBoolRule = rule?.valueType === 'boolean'
@@ -485,28 +484,28 @@ export function AdminConfigsPage() {
                         <p className="text-sm font-bold text-[#0F2854]">
                           {rule?.label ?? c.key}
                         </p>
-                        <p className="mt-0.5 font-mono text-[11px] font-medium break-all text-[#475569]">
+                        <p className="mt-0.5 font-mono text-xs font-medium break-all text-[#2B476B]">
                           {c.key}
                         </p>
                         {rule ? (
                           <p className="mt-0.5 text-xs font-medium text-[#1E3A5F] tabular-nums">
-                            {isBoolRule ? 'Giá trị: true / false' : `Miền hợp lệ: ${rule.min} – ${rule.max}`}
+                            {isBoolRule ? 'Công tắc bật / tắt' : `Miền: ${rule.min} – ${rule.max}`}
                           </p>
                         ) : null}
                       </div>
                       {isBoolRule ? (
                         <span
                           className={cn(
-                            'shrink-0 rounded-lg border px-2.5 py-1 text-xs font-bold',
+                            'shrink-0 rounded-lg border-[1.5px] px-2.5 py-1 text-xs font-bold',
                             isBoolTrue
-                              ? 'border-[#b7e4cf] bg-[#e8f8f3] text-[#14765e]'
-                              : 'border-[#f0c5c9] bg-[#fff5f6] text-[#a43c47]',
+                              ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                              : 'border-rose-400 bg-rose-50 text-rose-800',
                           )}
                         >
                           {isBoolTrue ? 'Đang bật' : 'Đang tắt'}
                         </span>
                       ) : (
-                        <span className="shrink-0 rounded-lg border border-[#94b8da] bg-[#edf5fd] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
+                        <span className="shrink-0 rounded-lg border-[1.5px] border-[#649ACE] bg-[#E5F4FC] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D] tabular-nums">
                           {c.value}
                         </span>
                       )}
@@ -534,7 +533,7 @@ export function AdminConfigsPage() {
                 )
               })}
             </div>
-          </>
+          </div>
         )}
       </section>
 
@@ -616,7 +615,6 @@ export function AdminConfigsPage() {
                   placeholder={activeRule ? `${activeRule.min} - ${activeRule.max}` : undefined}
                   aria-invalid={Boolean(fieldErrors.value)}
                   className={cn(
-                    ds.field,
                     adminUi.input,
                     'mt-1.5 font-mono font-semibold tabular-nums',
                     fieldErrors.value && fieldInvalidClass,

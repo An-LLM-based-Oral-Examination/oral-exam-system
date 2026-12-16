@@ -99,13 +99,15 @@ export function PaperQuestionFields({
   const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
   const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
-  const itemAudio=slot.questionTypeCode==='AUDIO_QA'
-  const requiresAudio = hasSlotMaxAudioPlays || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+  const itemAudio =
+    slot.questionTypeCode === 'AUDIO_QA' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+  const requiresAudio = !itemAudio && hasSlotMaxAudioPlays
   const showAudioField =
-    requiresAudio ||
-    (isLanguageCourse(courseCode) &&
-      (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'ORAL_STANDARD')) ||
-    Boolean(q.audioObjectKey?.trim() || q.hasAudio)
+    !itemAudio &&
+    (requiresAudio ||
+      resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      resolvedArchetype === 'ORAL_STANDARD' ||
+      Boolean(q.audioObjectKey?.trim() || q.hasAudio))
   const slotMinItems =
     slot.minSubItems ??
     (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
@@ -586,13 +588,19 @@ export function PaperQuestionFields({
               <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
                onChange={json=>update({authoringConfigJson:json})}/>
               {showSubItemsEditor && (
-                <QuestionSubItemsEditor questionId={q.id} groups={slot.itemGroups} itemAudio={itemAudio} courseId={courseId} onUploading={onUploading}
+                <QuestionSubItemsEditor
                   items={q.items ?? []}
+                  groups={slot.itemGroups}
+                  itemAudio={itemAudio}
                   minItems={slotMinItems}
                   maxItems={slotMaxItems}
                   slotMaxPoints={slot.maxPoints ?? null}
                   readOnly={readOnly}
                   disabled={busy}
+                  supportsItemAudio={itemAudio || resolvedArchetype === 'STIMULUS_MULTI_ORAL'}
+                  courseId={courseId}
+                  questionId={q.id ?? null}
+                  onUploading={onUploading}
                   errors={errors}
                   onChange={(nextItems) => {
                     touch('items')

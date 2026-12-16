@@ -100,8 +100,57 @@ describe('officialExamService MF-04 contract', () => {
     } as never)
 
     await expect(officialExamService.getSessions()).resolves.toMatchObject([
-      { id: sessionId, examStructureId: '' },
+      { id: sessionId, examStructureId: null },
     ])
+  })
+
+  it('preserves willRevokeTicketCount, preservedTicketCount, and revokedTicketCount on candidate import preview & commit', async () => {
+    const file = new File(['MSSV\nSE170001\n'], 'candidates.csv', { type: 'text/csv' })
+    vi.spyOn(apiClient, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 1,
+          validCount: 1,
+          invalidCount: 0,
+          duplicateCount: 0,
+          canCommit: true,
+          existingCandidateCount: 5,
+          projectedTotalCandidates: 1,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          willRevokeTicketCount: 3,
+          preservedTicketCount: 1,
+          rows: [],
+          issues: [],
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          sessionId,
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          importedCount: 1,
+          totalCandidateCount: 1,
+          recommendedTotalRooms: 1,
+          importedAt: '2026-11-20T08:00:00.000Z',
+          revokedTicketCount: 3,
+        },
+      } as never)
+
+    await expect(
+      officialExamService.previewCandidateImport(sessionId, file, 'REPLACE'),
+    ).resolves.toMatchObject({
+      willRevokeTicketCount: 3,
+      preservedTicketCount: 1,
+    })
+    await expect(
+      officialExamService.commitCandidateImport(sessionId, file, 'REPLACE'),
+    ).resolves.toMatchObject({
+      revokedTicketCount: 3,
+    })
   })
 
   it('publishes a shift and grades through the one-way backend endpoints', async () => {

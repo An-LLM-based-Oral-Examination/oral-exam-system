@@ -289,9 +289,14 @@ export function isStepOneErrorKey(key: string): boolean {
 }
 
 export function slotRequiresAudio(
-  slot?: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode'> | null,
+  slot?: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode' | 'archetypeCode'> | null,
 ): boolean {
-  if (slot?.questionTypeCode === 'AUDIO_QA') return false
+  if (
+    slot?.questionTypeCode === 'AUDIO_QA' ||
+    (slot?.archetypeCode && normalizeQuestionArchetype(slot.archetypeCode) === 'AUDIO_PROMPT_ORAL')
+  ) {
+    return false
+  }
   if (slot?.questionTypeCode === 'LISTENING_SPEAKING') return true
   return typeof slot?.maxAudioPlays === 'number' && slot.maxAudioPlays > 0
 }
@@ -303,7 +308,7 @@ export function slotHasSubItemBounds(
 }
 
 export function slotMatchesAudio(
-  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode'>,
+  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode' | 'archetypeCode'>,
   hasAudio?: boolean,
 ): boolean {
   if (!slotRequiresAudio(slot)) return true
@@ -355,17 +360,21 @@ export function emptyQuestion(cloId = ''): PaperQuestionDraft {
 export function touched(q: PaperQuestionDraft) {
   return Boolean(
     q.id ||
-    q.title ||
-    q.content ||
-    q.sampleAnswer ||
-    q.imageUrl ||
-    q.audioObjectKey ||
-    q.authoringConfigJson ||
-    (q.items ?? []).some(
-      (item) => item.promptText.trim() || item.expectedAnswer.trim() || item.scoringNotes.trim(),
-    ) ||
-    q.rubric.name ||
-    q.rubric.criteria.some((c) => c.criterionName || c.description),
+      q.title ||
+      q.content ||
+      q.sampleAnswer ||
+      q.imageUrl ||
+      q.audioObjectKey ||
+      q.authoringConfigJson ||
+      (q.items ?? []).some(
+        (item) =>
+          item.promptText.trim() ||
+          item.expectedAnswer.trim() ||
+          item.scoringNotes.trim() ||
+          item.promptTtsAudioKey?.trim(),
+      ) ||
+      q.rubric.name ||
+      q.rubric.criteria.some((c) => c.criterionName || c.description),
   )
 }
 export function questionErrors(
@@ -454,7 +463,12 @@ export function questionErrors(
       }
     })
   }
-  if (slotRules?.questionTypeCode === 'AUDIO_QA' && q.origin !== 'bank') {
+  if (
+    (slotRules?.questionTypeCode === 'AUDIO_QA' ||
+      (slotRules?.archetypeCode &&
+        normalizeQuestionArchetype(slotRules.archetypeCode) === 'AUDIO_PROMPT_ORAL')) &&
+    q.origin !== 'bank'
+  ) {
     const clips = items.map((i) => i.promptTtsAudioKey?.trim())
     if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length)
       errors.items = 'Mỗi câu cần một tệp âm thanh riêng.'

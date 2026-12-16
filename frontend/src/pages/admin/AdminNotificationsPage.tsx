@@ -382,7 +382,7 @@ export function AdminNotificationsPage() {
         icon={Bell}
         title="Thông báo hệ thống"
         count={totalCount}
-        description="Gửi thông báo tới toàn bộ tài khoản, theo vai trò hoặc người nhận cụ thể và theo dõi trạng thái đọc."
+        description="Phát thông báo toàn hệ thống, theo vai trò hoặc từng tài khoản."
         meta={
           <span className={cn(adminUi.badgeWarning, 'tabular-nums')}>
             <MailCheck className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
@@ -504,11 +504,10 @@ export function AdminNotificationsPage() {
         ) : (
           <div
             key={`${typeFilter}-${roleFilter}-${readFilter}-${page}`}
-            className="eo-panel-swap"
           >
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className={adminUi.table}>
+            <div className="hidden overflow-x-auto lg:block">
+              <table className={cn(adminUi.table, 'min-w-[840px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
                     <th className="px-3 py-3">Tiêu đề &amp; Nội dung</th>
@@ -536,10 +535,13 @@ export function AdminNotificationsPage() {
                           {getNotificationTypeLabel(item.type)}
                         </span>
                       </td>
-                      <td className="max-w-[205px] px-2.5 py-3">
+                      <td className="max-w-[230px] px-2.5 py-3">
                         <p className="text-sm leading-snug font-semibold text-[#0F2854]">{item.userFullName}</p>
-                        <p className="mt-0.5 break-all text-xs text-[#1E3A5F]">
-                          {item.userEmail} · {getAdminRoleShortLabel(item.userRole)}
+                        <p className="mt-0.5 truncate text-xs text-[#1E3A5F]" title={item.userEmail}>
+                          {item.userEmail}
+                        </p>
+                        <p className="mt-0.5 text-[11px] font-semibold text-[#2B476B]">
+                          {getAdminRoleShortLabel(item.userRole)}
                         </p>
                       </td>
                       <td className="px-2.5 py-3 whitespace-nowrap">
@@ -570,7 +572,7 @@ export function AdminNotificationsPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
+            <div className={cn(adminUi.cardWell, 'space-y-3 lg:hidden')}>
               {notifications.map((item) => (
                 <article
                   key={item.id}
@@ -639,7 +641,7 @@ export function AdminNotificationsPage() {
         busy={isSending}
         variant="calm"
         icon={Send}
-        title="Phát thông báo hệ thống mới"
+        title="Phát thông báo mới"
         size="lg"
         footer={
           <SubmitDialogFooter
@@ -737,7 +739,7 @@ export function AdminNotificationsPage() {
             <div className="space-y-3 rounded-xl border-[1.5px] border-[#7EAAD6] bg-[#EDF5FD] p-4">
               <div>
                 <label htmlFor="notif-recipient-search" className={adminUi.label}>
-                  Tìm tài khoản người nhận (chỉ tài khoản đang hoạt động)
+                  Tìm tài khoản người nhận
                 </label>
                 <div className="mt-1.5 flex gap-2">
                   <input
@@ -746,7 +748,7 @@ export function AdminNotificationsPage() {
                     value={recipientSearch}
                     onChange={(event) => setRecipientSearch(event.target.value)}
                     placeholder="Nhập tên, email hoặc MSSV…"
-                    className={cn(ds.field, adminUi.input, 'flex-1')}
+                    className={cn(adminUi.input, 'flex-1')}
                   />
                   <button
                     type="button"
@@ -826,7 +828,6 @@ export function AdminNotificationsPage() {
               placeholder="VD: Thông báo bảo trì hệ thống"
               aria-invalid={Boolean(dispatchFieldErrors.title)}
               className={cn(
-                ds.field,
                 adminUi.input,
                 'mt-1.5',
                 dispatchFieldErrors.title && fieldInvalidClass,

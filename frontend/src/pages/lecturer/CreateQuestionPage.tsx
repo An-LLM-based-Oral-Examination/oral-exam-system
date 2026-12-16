@@ -370,12 +370,6 @@ export function CreatePracticeQuestionForm({
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
 
-  const selectedCourse = useMemo(
-    () => availableCourses.find((course) => course.id === courseId),
-    [availableCourses, courseId],
-  )
-  const selectedCourseCode = selectedCourse?.code ?? ''
-  const isLanguageExamCourse = isExamScope && isLanguageCourse(selectedCourseCode)
   const selectedQuestionType = useMemo(
     () => availableQuestionTypes.find((qt) => qt.id === selectedQuestionTypeId),
     [availableQuestionTypes, selectedQuestionTypeId],
@@ -385,12 +379,9 @@ export function CreatePracticeQuestionForm({
     : 'ORAL_STANDARD'
   const selectedArchetypeMeta = getArchetypeMeta(selectedArchetype)
   const supportsAudioStimulus =
-    isLanguageExamCourse &&
-    (selectedArchetype === 'STIMULUS_MULTI_ORAL' ||
-      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
-      selectedArchetype === 'ORAL_STANDARD')
-  const requiresAudioStimulus =
-    supportsAudioStimulus && selectedArchetype === 'AUDIO_PROMPT_ORAL'
+    isExamScope &&
+    (selectedArchetype === 'STIMULUS_MULTI_ORAL' || selectedArchetype === 'ORAL_STANDARD')
+  const requiresAudioStimulus = false
   const showAudioField = supportsAudioStimulus
   const requiresSubItems =
     isExamScope &&
@@ -422,7 +413,11 @@ export function CreatePracticeQuestionForm({
     try {
       await speechService.speak(text, {
         preferExpressive: true,
-        stylePrompt: isLanguageCourse(selectedCourseCode) ? 'ent_natural_stress' : 'examiner_clear',
+        stylePrompt: isLanguageCourse(
+          availableCourses.find((course) => course.id === courseId)?.code ?? '',
+        )
+          ? 'ent_natural_stress'
+          : 'examiner_clear',
       })
     } catch (ttsError) {
       if (!isSpeechPlaybackCancellation(ttsError)) {
@@ -813,6 +808,12 @@ export function CreatePracticeQuestionForm({
           nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ tối đa 2 chữ số thập phân.'
         }
       })
+      if (isExamScope && selectedArchetype === 'AUDIO_PROMPT_ORAL') {
+        const clips = subItems.map((i) => i.promptTtsAudioKey?.trim())
+        if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length) {
+          errors.items = 'Mỗi câu hỏi con cần một tệp âm thanh riêng biệt.'
+        }
+      }
     }
     if (showWritingConfig) {
       const configJson = buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
@@ -1654,10 +1655,8 @@ export function CreatePracticeQuestionForm({
                   const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
                   const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
                   const nextSupportsAudio =
-                    isLanguageExamCourse &&
-                    (nextArchetype === 'STIMULUS_MULTI_ORAL' ||
-                      nextArchetype === 'AUDIO_PROMPT_ORAL' ||
-                      nextArchetype === 'ORAL_STANDARD')
+                    isExamScope &&
+                    (nextArchetype === 'STIMULUS_MULTI_ORAL' || nextArchetype === 'ORAL_STANDARD')
                   const nextSupportsSubItems =
                     nextArchetype === 'STIMULUS_MULTI_ORAL' ||
                     nextArchetype === 'AUDIO_PROMPT_ORAL'
@@ -2005,6 +2004,13 @@ export function CreatePracticeQuestionForm({
                     minItems={requiresSubItems ? 1 : 0}
                     maxItems={20}
                     disabled={dialogBusy}
+                    supportsItemAudio={
+                      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
+                      selectedArchetype === 'STIMULUS_MULTI_ORAL'
+                    }
+                    courseId={courseId || undefined}
+                    questionId={savedQuestionId || null}
+                    onUploading={setIsUploadingAudio}
                     errors={{
                       ...(manualErrors.items ? { items: manualErrors.items } : {}),
                       ...subItemErrors,

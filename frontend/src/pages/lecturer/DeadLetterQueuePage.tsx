@@ -134,6 +134,7 @@ export function DeadLetterQueuePage() {
   const [notice, setNotice] = useState('')
   const [resolvingTask, setResolvingTask] = useState<DeadLetterQueueTask | null>(null)
   const [resolutionNotes, setResolutionNotes] = useState('')
+  const [resolveNotesError, setResolveNotesError] = useState('')
   const [resolveProblem, setResolveProblem] = useState<NormalizedProblem | null>(null)
   const requestIdRef = useRef(0)
   const actionPendingRef = useRef(false)
@@ -234,21 +235,27 @@ export function DeadLetterQueuePage() {
     if (busyId || actionPendingRef.current || !resolvingTask || !canActOnTask(resolvingTask)) {
       return
     }
+    const trimmedNotes = resolutionNotes.trim()
+    if (trimmedNotes.length < 5) {
+      setResolveNotesError('Ghi chú xử lý sự cố là bắt buộc và phải có tối thiểu 5 ký tự.')
+      return
+    }
     actionPendingRef.current = true
     setBusyId(resolvingTask.id)
+    setResolveNotesError('')
     setResolveProblem(null)
     setNotice('')
     try {
-      const notes = resolutionNotes.trim() || undefined
       const result = isAdmin
-        ? await deadLetterQueueService.resolveForAdmin(resolvingTask.id, notes)
+        ? await deadLetterQueueService.resolveForAdmin(resolvingTask.id, trimmedNotes)
         : isExaminationOfficer
-          ? await deadLetterQueueService.resolveForExaminationOfficer(resolvingTask.id, notes)
-          : await deadLetterQueueService.resolve(resolvingTask.id, notes)
+          ? await deadLetterQueueService.resolveForExaminationOfficer(resolvingTask.id, trimmedNotes)
+          : await deadLetterQueueService.resolve(resolvingTask.id, trimmedNotes)
       const msg = userMessage(result.message, 'Đã đánh dấu hoàn tất xử lý bài chấm.')
       setNotice(msg)
       setResolvingTask(null)
       setResolutionNotes('')
+      setResolveNotesError('')
       setResolveProblem(null)
       await load()
     } catch (requestError) {
@@ -278,7 +285,8 @@ export function DeadLetterQueuePage() {
           icon={ClipboardList}
           title="Bài chấm cần xử lý lại"
           count={tasks.length}
-          description="Theo dõi, chấm lại và xác nhận xử lý các bài nộp gặp sự cố chấm điểm ở luồng Luyện tập, Thi thử và Kiểm tra trên lớp."
+          description="Chấm lại hoặc đóng các bài nộp lỗi ở Luyện tập, Thi thử và Kiểm tra trên lớp."
+          actions={<RefreshButton onClick={() => void load()} busy={loading} />}
         />
       ) : (
         <PageBanner
@@ -319,18 +327,7 @@ export function DeadLetterQueuePage() {
         }
       >
         {isAdmin ? (
-          <div className={adminUi.sectionBar}>
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.42)]">
-                <AlertTriangle className="size-4" strokeWidth={2} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h2 className={adminUi.sectionTitle}>Danh sách bài chấm cần xử lý</h2>
-                <p className="mt-0.5 text-xs font-medium text-[#1E3A5F]">
-                  Phạm vi quản lý: Luyện tập, Thi thử và Kiểm tra trên lớp
-                </p>
-              </div>
-            </div>
+          <div className={cn(adminUi.toolbar, 'sm:justify-between')}>
             <div className="flex flex-wrap items-center gap-2">
               <FilterDropMenu
                 label="Luồng nghiệp vụ"
@@ -354,8 +351,10 @@ export function DeadLetterQueuePage() {
                 wrapOptions
                 buttonClassName={adminUi.filterButton}
               />
-              <RefreshButton onClick={() => void load()} busy={loading} />
             </div>
+            <span className="text-xs font-semibold text-[#1E3A5F] tabular-nums">
+              {loading ? 'Đang tải…' : `${tasks.length} bài`}
+            </span>
           </div>
         ) : (
           <SectionHeader
@@ -413,7 +412,7 @@ export function DeadLetterQueuePage() {
         ) : (
           <div
             key={isAdmin ? `${status}-${flowType}` : undefined}
-            className={cn('divide-y', isAdmin ? 'eo-panel-swap divide-[#B5D0EA]' : 'divide-[#CBD8E6]')}
+            className={cn('divide-y', isAdmin ? 'divide-[#B5D0EA]' : 'divide-[#CBD8E6]')}
           >
             {tasks.map((task) => {
               const normalizedStatus = task.status.trim().toLowerCase()
@@ -425,7 +424,15 @@ export function DeadLetterQueuePage() {
               return (
                 <article
                   key={task.id}
-                  className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
+                  className={cn(
+                    'grid gap-4 p-4 transition-colors duration-150 hover:bg-[#EDF5FD]/70 sm:p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center',
+                    isAdmin &&
+                      (normalizedStatus === 'abandoned'
+                        ? 'bg-rose-50/35'
+                        : normalizedStatus === 'pending'
+                          ? 'bg-amber-50/25'
+                          : ''),
+                  )}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -443,19 +450,22 @@ export function DeadLetterQueuePage() {
                       {task.flowType ? (
                         <span className={adminUi.badgeInfo}>{getFlowLabel(task.flowType)}</span>
                       ) : null}
-                      <span className="text-xs font-semibold text-[#0F2854]">
+                      <span className="text-xs font-bold text-[#0F2854]">
                         {getTaskTypeLabel(task.taskType)}
                       </span>
-                      <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
-                        Đã thử lại {task.retryCount} lần
+                      <span className="text-xs font-semibold text-[#2B476B] tabular-nums">
+                        Thử lại: {task.retryCount} lần
                       </span>
                     </div>
-                    <p className="mt-2 text-sm font-medium break-words text-[#0F2854]">
-                      {task.errorMessage}
+                    <p className="mt-2 text-sm font-semibold break-words text-[#0F2854]">
+                      {userMessage(
+                        task.errorMessage,
+                        'Quá trình chấm tự động gặp sự cố kỹ thuật. Vui lòng thử chấm lại hoặc xử lý thủ công.',
+                      )}
                     </p>
-                    <p className="mt-1 text-xs font-medium text-[#1E3A5F] tabular-nums">
-                      Ghi nhận lúc: {formatDate(task.createdAt)}
-                      {task.resolvedAt ? ` · Xử lý lúc: ${formatDate(task.resolvedAt)}` : ''}
+                    <p className="mt-1 text-xs font-medium text-[#2B476B] tabular-nums">
+                      Ghi nhận: {formatDate(task.createdAt)}
+                      {task.resolvedAt ? ` · Xử lý: ${formatDate(task.resolvedAt)}` : ''}
                     </p>
                   </div>
 
@@ -483,6 +493,7 @@ export function DeadLetterQueuePage() {
                       onClick={() => {
                         setResolvingTask(task)
                         setResolutionNotes('')
+                        setResolveNotesError('')
                         setResolveProblem(null)
                       }}
                       className={cn(adminUi.btnMobileSuccess, 'disabled:cursor-not-allowed')}
@@ -553,21 +564,35 @@ export function DeadLetterQueuePage() {
                 </strong>
               </p>
               <p className="mt-1.5 break-words [overflow-wrap:anywhere] text-[#0F2854]">
-                {resolvingTask.errorMessage}
+                {userMessage(
+                  resolvingTask.errorMessage,
+                  'Quá trình chấm tự động gặp sự cố kỹ thuật. Vui lòng thử chấm lại hoặc xử lý thủ công.',
+                )}
               </p>
             </div>
 
             <div>
               <label htmlFor="dlqResolutionNotes" className={adminUi.label}>
-                Ghi chú xử lý sự cố
+                Ghi chú xử lý sự cố <span className="text-[#b33d52]">*</span>
               </label>
               <textarea
                 id="dlqResolutionNotes"
                 value={resolutionNotes}
-                onChange={(event) => setResolutionNotes(event.target.value)}
-                placeholder="Nhập nguyên nhân hoặc hướng xử lý thủ công…"
+                aria-invalid={Boolean(resolveNotesError)}
+                onChange={(event) => {
+                  setResolutionNotes(event.target.value)
+                  if (resolveNotesError && event.target.value.trim().length >= 5) {
+                    setResolveNotesError('')
+                  }
+                }}
+                placeholder="Nhập nguyên nhân hoặc hướng xử lý thủ công (tối thiểu 5 ký tự)…"
                 className={cn(adminUi.textarea, 'min-h-24')}
               />
+              {resolveNotesError ? (
+                <p role="alert" className="mt-1.5 text-xs font-medium text-[#b33d52]">
+                  {resolveNotesError}
+                </p>
+              ) : null}
             </div>
           </form>
         ) : null}

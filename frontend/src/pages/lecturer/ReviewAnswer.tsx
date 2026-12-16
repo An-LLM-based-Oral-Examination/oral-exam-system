@@ -35,6 +35,11 @@ import {
   scrollElementIntoViewNearest,
 } from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { DualModelScoreCard } from '@/components/audit/DualModelScoreCard'
+import {
+  resolveDualModelGrading,
+  stripDualModelHeaderFromCotTrace,
+} from '@/lib/dualModelGrading'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useReviewNavigationRef } from './useReviewNavigationRef'
 export { CONFIDENCE_THRESHOLD }
@@ -377,6 +382,10 @@ function SubmissionAnswer({
     ? activeSub.transcriptWhisper
     : (activeCandidate?.transcriptWhisper ?? null)
   const activeCotTrace = activeSub ? activeSub.cotTrace : (activeCandidate?.cotTrace ?? null)
+  const activeDualModelGrading = activeSub
+    ? activeSub.dualModelGrading
+    : (activeCandidate?.dualModelGrading ?? null)
+  const resolvedDualModel = resolveDualModelGrading(activeDualModelGrading, activeCotTrace)
   const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
   const reviewSectionClass = embedded
     ? undefined
@@ -406,12 +415,15 @@ function SubmissionAnswer({
   const activeCriterionDetails = activeSub
     ? (activeSub.criterionDetails ?? [])
     : (activeCandidate?.criterionDetails ?? [])
+  const cleanCotForFeedback = resolvedDualModel
+    ? stripDualModelHeaderFromCotTrace(activeCotTrace)
+    : activeCotTrace
   const feedback = embedded
     ? conciseFeedback(
-        activeCotTrace,
+        cleanCotForFeedback,
         activeCriterionDetails.map((item) => cleanComment(item.comment)),
       )
-    : activeCotTrace
+    : cleanCotForFeedback
   const activeTimelineMarkers = activeSub
     ? (activeSub.timelineMarkers ?? [])
     : (activeCandidate?.timelineMarkers ?? [])
@@ -663,7 +675,7 @@ function SubmissionAnswer({
           </div>
         )}
 
-        {embedded && !feedback && activeCriterionDetails.length === 0 ? (
+        {embedded && !resolvedDualModel && !feedback && activeCriterionDetails.length === 0 ? (
           <p className="border-t border-[#9EB7D2] pt-4 text-sm font-medium text-[#526D8F]">
             {processing ? 'AI đang xử lý câu trả lời.' : 'Chưa có nhận xét của AI.'}
           </p>
@@ -677,6 +689,13 @@ function SubmissionAnswer({
                 {embedded ? 'Nhận xét của AI' : 'Phân tích AI theo tiêu chí'}
               </h3>
             </div>
+            {resolvedDualModel && (
+              <DualModelScoreCard
+                summary={resolvedDualModel}
+                maxPoints={activeMaxPoints}
+                className="mt-3"
+              />
+            )}
             {embedded && feedback && (
               <div className={cn('mt-2 space-y-1.5', feedbackTextClass)}>
                 {feedback.split('\n').map((line) => (
@@ -684,7 +703,7 @@ function SubmissionAnswer({
                 ))}
               </div>
             )}
-            {!embedded && (
+            {!embedded && (feedback || !resolvedDualModel) && (
               <p className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] p-3 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                 {feedback || 'Chưa có phân tích chấm điểm của AI để hiển thị.'}
               </p>
@@ -819,7 +838,11 @@ function SubmissionAnswer({
           <div className="mt-3 space-y-3">
             {activeFollowUps.map((fu) => {
               const fuScore = fu.finalScore ?? fu.aiScore
-              const followUpFeedback = embedded ? conciseFeedback(fu.cotTrace) : fu.cotTrace
+              const fuDualModel = resolveDualModelGrading(fu.dualModelGrading, fu.cotTrace)
+              const cleanFuCot = fuDualModel
+                ? stripDualModelHeaderFromCotTrace(fu.cotTrace)
+                : fu.cotTrace
+              const followUpFeedback = embedded ? conciseFeedback(cleanFuCot) : cleanFuCot
               return (
                 <article
                   key={fu.submissionId}
@@ -833,6 +856,7 @@ function SubmissionAnswer({
                       {fuScore == null ? 'Chưa chấm' : embedded ? 'Tính chung với câu chính' : `${fuScore.toFixed(1)} / 10`}
                     </span>
                   </div>
+                  {fuDualModel && <DualModelScoreCard summary={fuDualModel} compact />}
                   {fu.followUpPrompt && (
                     <p
                       className={

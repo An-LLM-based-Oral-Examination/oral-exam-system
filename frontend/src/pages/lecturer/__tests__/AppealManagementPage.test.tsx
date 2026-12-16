@@ -1522,4 +1522,35 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(confirmDialog).not.toHaveTextContent(/BƯỚC 5/i)
     expect(confirmDialog).toHaveTextContent(/ĐƠN TỒN CŨ/i)
   })
+
+  it('uses scoreMaximum ?? 10 fallback in validation instead of rendering 0 - null', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([
+      {
+        ...assignedAppeal,
+        id: 'appeal-max-fallback',
+        submissionId: 'sub-missing-max',
+      },
+    ])
+    mocks.getEvidence.mockResolvedValue(sampleEvidence)
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170002')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Điểm đề xuất/i), { target: { value: '11' } })
+    fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
+      target: { value: 'Kiểm tra giới hạn điểm tối đa theo quy chế chấm lại.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi biên bản/ }))
+
+    expect(await screen.findByText('Điểm phải nằm trong khoảng 0 – 10.')).toBeInTheDocument()
+    expect(screen.queryByText(/0 – null/i)).not.toBeInTheDocument()
+  })
 })

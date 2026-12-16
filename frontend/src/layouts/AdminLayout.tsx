@@ -1,6 +1,5 @@
-import '@/styles/eoPortal.css'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Activity,
   AlertTriangle,
@@ -147,6 +146,7 @@ function AdminNavbar({
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+  const logoutPendingRef = useRef(false)
   const hasNotifications = Boolean(user)
   const notifications = useStudentNotifications(
     hasNotifications && isNotificationOpen,
@@ -163,12 +163,17 @@ function AdminNavbar({
     .join('')
 
   const handleConfirmLogout = () => {
+    if (logoutPendingRef.current) return
+    logoutPendingRef.current = true
     setIsLoggingOut(true)
-    void logout().finally(() => {
-      setIsLoggingOut(false)
-      setIsLogoutConfirmOpen(false)
-      navigate('/login', { replace: true })
-    })
+    void logout()
+      .catch(() => undefined)
+      .finally(() => {
+        logoutPendingRef.current = false
+        setIsLoggingOut(false)
+        setIsLogoutConfirmOpen(false)
+        navigate('/login', { replace: true })
+      })
   }
 
   const handleNotificationSelect = async (notification: (typeof notifications.items)[number]) => {
@@ -232,7 +237,9 @@ function AdminNavbar({
               cancelLabel="Ở lại"
               pending={isLoggingOut}
               onConfirm={handleConfirmLogout}
-              onCancel={() => setIsLogoutConfirmOpen(false)}
+              onCancel={() => {
+                if (!isLoggingOut) setIsLogoutConfirmOpen(false)
+              }}
             />
           )}
         </>
@@ -242,17 +249,17 @@ function AdminNavbar({
         <button
           type="button"
           onClick={onOpenSidebar}
-          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-[#BDE8F5] text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#D7F1F8] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-[#E7F3FB] text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#D7F1F8] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
           aria-label="Mở menu Quản trị"
         >
           <Menu className="size-5" aria-hidden="true" />
         </button>
-        <div key={page.label} className="eo-header-title-enter flex min-w-0 flex-1 items-center gap-3">
-          <span className="hidden size-11 shrink-0 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2463C9_100%)] text-white shadow-[0_6px_14px_-3px_rgba(28,77,141,0.42)] sm:flex">
+        <div key={page.label} className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.22)] sm:flex">
             <PageIcon className="size-5" strokeWidth={1.9} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="hidden text-xs font-bold tracking-[0.1em] uppercase text-[#1C4D8D] sm:block">
+            <p className="hidden text-xs font-bold tracking-[0.08em] uppercase text-[#1C4D8D] sm:block">
               Cổng Quản trị
             </p>
             <h1 className="truncate text-sm font-bold tracking-[-0.02em] text-[#0F2854] sm:text-lg">
@@ -271,22 +278,24 @@ function AdminNavbar({
           <button
             type="button"
             onClick={() => setIsNotificationOpen(true)}
-            className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition-[border-color,background-color,color,transform] duration-150 hover:border-[#1C4D8D] hover:bg-[#EFF6FC] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none"
+            className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#9EB7D2] bg-white text-[#1C4D8D] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
             aria-label="Thông báo"
             aria-expanded={isNotificationOpen}
             aria-controls="admin-notification-drawer"
           >
             <Bell className="size-[17px]" strokeWidth={1.9} />
             {notifications.unreadCount > 0 ? (
-              <span className="absolute -top-1 -right-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-[#B8344B] px-1 text-[9px] leading-none font-semibold text-white tabular-nums ring-2 ring-white">
+              <span className="absolute -top-1 -right-1 flex min-h-4.5 min-w-4.5 items-center justify-center rounded-full bg-[#B8344B] px-1 text-[11px] leading-none font-bold text-white tabular-nums ring-2 ring-white">
                 {notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}
               </span>
             ) : null}
           </button>
         )}
-        <div
+        <Link
+          to="/profile"
+          aria-label="Mở hồ sơ tài khoản"
           title={`${user?.fullName ?? 'Quản trị viên'} (${user?.email || 'Quản trị viên'})`}
-          className="flex size-11 shrink-0 items-center justify-center gap-2.5 rounded-full border-[1.5px] border-[#6997C6] bg-white p-0.5 text-left sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
+          className="flex size-11 shrink-0 items-center justify-center gap-2.5 rounded-full border border-[#9EB7D2] bg-white p-0.5 text-left transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
         >
           <div className="hidden text-right sm:block">
             <p className="max-w-[168px] truncate text-xs font-bold text-[#0F2854]">
@@ -296,10 +305,10 @@ function AdminNavbar({
               {user?.email || 'Quản trị viên'}
             </p>
           </div>
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#1C4D8D] text-xs font-bold text-white">
             {initials || 'QT'}
           </div>
-        </div>
+        </Link>
         <button
           type="button"
           onClick={() => setIsLogoutConfirmOpen(true)}
@@ -327,8 +336,8 @@ function renderAdminNavBadge(
         className={cn(
           'ml-auto inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold tabular-nums',
           isActive
-            ? 'bg-white/20 text-white'
-            : 'border border-amber-400/80 bg-amber-50 text-amber-900',
+            ? 'bg-white/22 text-white'
+            : 'border border-amber-500/80 bg-amber-50 text-amber-800',
           collapsed && 'md:hidden',
         )}
       >
@@ -351,7 +360,7 @@ function renderAdminNavBadge(
         {collapsed ? (
           <span
             aria-hidden="true"
-            className="hidden size-2 rounded-full bg-[#C8233F] ring-2 ring-[#E8F6FB] md:absolute md:top-2 md:right-2 md:block"
+            className="hidden size-2 rounded-full bg-[#F43F5E] ring-2 ring-[#D7F1F8] md:absolute md:top-2 md:right-2 md:block"
           />
         ) : null}
       </>
@@ -436,7 +445,7 @@ function AdminSidebar({
         )}
       >
         <PortalSidebarBrand>
-          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#4988C4]/45 bg-white p-0.5 shadow-xs">
+          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#4988C4] bg-white p-0.5">
             <img
               src={universityTechLogo}
               alt="Logo Trường Đại học"
@@ -455,7 +464,7 @@ function AdminSidebar({
           <button
             type="button"
             onClick={onMobileClose}
-            className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-xl text-[#1E3A5F] transition-colors duration-150 hover:bg-white/60 hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
+            className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-xl text-[#1C4D8D] transition-colors duration-150 hover:bg-white/65 hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
             aria-label="Đóng menu"
           >
             <X className="size-5" aria-hidden="true" />
@@ -473,13 +482,13 @@ function AdminSidebar({
               ref={hoverPillRef}
               aria-hidden="true"
               style={{ opacity: 0, transformOrigin: '0 0' }}
-              className="pointer-events-none absolute top-0 left-0 z-0 rounded-xl bg-white/85 shadow-[0_2px_8px_rgba(15,40,84,0.08)] transition-opacity duration-150 ease-out will-change-transform motion-reduce:transition-none"
+              className="pointer-events-none absolute top-0 left-0 z-0 rounded-xl bg-white/75 ring-1 ring-[#4988C4]/35 transition-opacity duration-150 ease-out will-change-transform motion-reduce:transition-none"
             />
             <span
               ref={activePillRef}
               aria-hidden="true"
               style={{ opacity: 0, transformOrigin: '0 0' }}
-              className="eo-btn-sheen pointer-events-none absolute top-0 left-0 z-[1] rounded-xl bg-[linear-gradient(135deg,#184682_0%,#2463C9_100%)] shadow-[0_8px_18px_-4px_rgba(28,77,141,0.48)] transition-opacity duration-150 ease-out will-change-transform motion-reduce:transition-none"
+              className="pointer-events-none absolute top-0 left-0 z-[1] rounded-xl bg-[#1C4D8D] shadow-[0_8px_16px_rgba(28,77,141,0.22)] transition-opacity duration-150 ease-out will-change-transform motion-reduce:transition-none"
             />
             {isAdmin
               ? ADMIN_NAV_GROUPS.map((group, groupIndex) => (
@@ -488,14 +497,14 @@ function AdminSidebar({
                       <div
                         aria-hidden="true"
                         className={cn(
-                          'hidden border-t border-[#4988C4]/35',
+                          'hidden border-t border-[#4988C4]/40',
                           collapsed && 'md:my-2 md:block',
                         )}
                       />
                     ) : null}
                     <p
                       className={cn(
-                        'px-2.5 pb-1 text-[11px] font-bold tracking-[0.06em] uppercase text-[#1E3A5F]/75',
+                        'px-2.5 pb-1 text-[11px] font-bold tracking-[0.06em] uppercase text-[#1C4D8D]',
                         collapsed && 'md:hidden',
                       )}
                     >
@@ -511,10 +520,10 @@ function AdminSidebar({
                         title={collapsed ? label : undefined}
                         className={({ isActive }) =>
                           cn(
-                            'group relative z-10 flex min-h-11 items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[13.5px] font-semibold transition-[color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                            'group relative z-10 flex min-h-11 items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[13.5px] font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
                             isActive
-                              ? 'eo-btn-sheen eo-nav-pill-active bg-[linear-gradient(135deg,#184682_0%,#2463C9_100%)] text-white shadow-[0_8px_18px_-4px_rgba(28,77,141,0.48)] group-data-[gliding-ready=true]/glide:bg-transparent group-data-[gliding-ready=true]/glide:bg-none group-data-[gliding-ready=true]/glide:shadow-none'
-                              : 'text-[#0F2854]/85 hover:bg-white/85 hover:text-[#1C4D8D] group-data-[gliding-ready=true]/glide:hover:bg-transparent',
+                              ? 'bg-[#1C4D8D] text-white shadow-[0_8px_16px_rgba(28,77,141,0.22)] group-data-[gliding-ready=true]/glide:bg-transparent group-data-[gliding-ready=true]/glide:shadow-none'
+                              : 'text-[#133A6D] hover:bg-white/75 hover:text-[#0F2854] group-data-[gliding-ready=true]/glide:hover:bg-transparent',
                             collapsed && 'md:justify-center md:px-0',
                           )
                         }
@@ -523,10 +532,10 @@ function AdminSidebar({
                           <>
                             <Icon
                               className={cn(
-                                'size-4 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transform-none',
+                                'size-4 shrink-0 transition-colors duration-150',
                                 isActive
                                   ? 'text-white'
-                                  : 'text-[#1C4D8D]/80 group-hover:scale-110 group-hover:text-[#1C4D8D]',
+                                  : 'text-[#1C4D8D] group-hover:text-[#0F2854]',
                               )}
                               strokeWidth={isActive ? 2.1 : 1.85}
                               aria-hidden="true"
@@ -550,7 +559,7 @@ function AdminSidebar({
             type="button"
             onClick={onCollapse}
             className={cn(
-              'hidden min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#4988C4]/45 bg-white/75 text-xs font-semibold text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-white hover:text-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:flex',
+              'hidden min-h-10 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-[#4988C4] bg-white/80 text-xs font-semibold text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-white hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:flex',
               !collapsed && 'justify-between px-3',
             )}
             aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'}
@@ -676,11 +685,11 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
       {
         id: 'admin-configs',
         label: 'Cấu hình luyện tập',
-        description: 'Chỉnh tham số MF-01, câu hỏi phụ, thời gian chờ và hạn mức thi thử',
+        description: 'Chỉnh tham số luyện tập MF-01, câu hỏi phụ, thời gian chờ và Trợ giảng AI Live',
         group: 'Hệ thống & Sự cố',
         to: ROUTE_PATHS.admin.configs,
         icon: SlidersHorizontal,
-        keywords: ['cau hinh', 'luyen tap', 'configs', 'follow up', 'timeout', 'quota'],
+        keywords: ['cau hinh', 'luyen tap', 'configs', 'follow up', 'timeout', 'live', 'tro giang'],
       },
       {
         id: 'admin-notifications',
@@ -724,7 +733,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
   )
 
   return (
-    <div className="eo-canvas min-h-dvh text-[#0F2854]">
+    <div className="min-h-dvh bg-[#EFF4F9] text-[#0F2854]">
       <a
         href="#admin-main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-[#0F2854] focus:px-4 focus:py-2.5 focus:text-sm font-medium focus:text-white focus:shadow-lg"
@@ -762,7 +771,7 @@ export function AdminLayout({ children }: { children?: ReactNode }) {
           tabIndex={-1}
           className="px-4 py-5 focus:outline-none sm:px-6 xl:px-7"
         >
-          <div key={location.pathname} className="eo-view-enter mx-auto w-full max-w-[1380px]">
+          <div key={location.pathname} className="mx-auto w-full max-w-[1380px]">
             <DialogScope name={currentPageLabel}>{children ?? <Outlet />}</DialogScope>
           </div>
         </main>

@@ -1,0 +1,359 @@
+import { useState } from 'react'
+import { ChevronDown, ChevronUp, Scale } from 'lucide-react'
+import type { DualModelGradingSummary } from '@/types/officialExam.types'
+import {
+  getDualModelStatusMeta,
+  resolveDualModelGrading,
+} from '@/lib/dualModelGrading'
+import { cn } from '@/lib/utils'
+
+interface DualModelScoreCardProps {
+  summary?: DualModelGradingSummary | null
+  cotTrace?: string | null
+  maxPoints?: number | null
+  compact?: boolean
+  className?: string
+}
+
+function formatScore(value: number | null): string {
+  return value == null ? '—' : value.toFixed(2)
+}
+
+function formatWeightPercent(weight: number | null): string | null {
+  if (weight == null) return null
+  return `${Math.round(weight * 100)}%`
+}
+
+function formatSignedDelta(shift: number | null): string {
+  if (shift == null || Math.abs(shift) < 0.005) return '0.00'
+  return `${shift > 0 ? '+' : ''}${shift.toFixed(2)}`
+}
+
+function formatWeightedPoints(score: number | null, maxPoints?: number | null): string | null {
+  if (score == null || maxPoints == null || maxPoints <= 0) return null
+  const converted = (score * maxPoints) / 10
+  return `${converted.toFixed(2)} / ${maxPoints.toFixed(2)} đ`
+}
+
+export function DualModelScoreCard({
+  summary,
+  cotTrace,
+  maxPoints,
+  compact = false,
+  className,
+}: DualModelScoreCardProps) {
+  const [showReasonings, setShowReasonings] = useState(false)
+  const resolved = resolveDualModelGrading(summary, cotTrace)
+
+  if (!resolved) {
+    return null
+  }
+
+  const statusMeta = getDualModelStatusMeta(resolved.statusCode)
+  const activeDelta = resolved.hasRound2 ? resolved.round2Delta : resolved.round1Delta
+  const hasReasonings = Boolean(resolved.judgeAReasoning || resolved.judgeBReasoning)
+
+  if (compact) {
+    return (
+      <div
+        data-testid="dual-model-score-card-compact"
+        className={cn(
+          'rounded-xl border border-[#BFD4E8] bg-[#F5FAFF] px-3 py-2 text-xs text-[#1E3A5F]',
+          className,
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-bold text-[#0F2854]">
+              <Scale className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
+              Đối chiếu 2 mô hình
+            </span>
+            <span
+              className={cn(
+                'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold',
+                statusMeta.className,
+              )}
+            >
+              {statusMeta.label}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-bold tabular-nums">
+            <span className="rounded-md bg-white px-2 py-0.5 text-[#174785] ring-1 ring-[#C6DAEE]">
+              Gemini ({resolved.judgeAModel ?? 'N/A'}):{' '}
+              {resolved.judgeAFinalScore == null ? 'Không khả dụng' : `${formatScore(resolved.judgeAFinalScore)}/10`}
+            </span>
+            <span className="rounded-md bg-white px-2 py-0.5 text-[#0F684F] ring-1 ring-[#BEE3D6]">
+              OpenAI ({resolved.judgeBModel ?? 'N/A'}):{' '}
+              {resolved.judgeBFinalScore == null ? 'Không khả dụng' : `${formatScore(resolved.judgeBFinalScore)}/10`}
+            </span>
+            {activeDelta != null && (
+              <span className="rounded-md bg-[#EEF4FA] px-2 py-0.5 text-[#1E3A5F]">
+                Δ = {activeDelta.toFixed(2)}
+              </span>
+            )}
+          </div>
+        </div>
+        {hasReasonings && (
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => setShowReasonings((prev) => !prev)}
+              aria-expanded={showReasonings}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1C4D8D] hover:underline"
+            >
+              {showReasonings ? (
+                <>
+                  <ChevronUp className="size-3.5" aria-hidden="true" /> Ẩn lập luận 2 mô hình
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-3.5" aria-hidden="true" /> Xem lập luận 2 mô hình
+                </>
+              )}
+            </button>
+            {showReasonings && (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {resolved.judgeAReasoning && (
+                  <div className="rounded-lg border border-[#C6DAEE] bg-white p-2">
+                    <p className="text-[11px] font-bold text-[#174785]">
+                      Lập luận Gemini ({resolved.judgeAModel ?? 'Judge A'})
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#243044]">
+                      {resolved.judgeAReasoning}
+                    </p>
+                  </div>
+                )}
+                {resolved.judgeBReasoning && (
+                  <div className="rounded-lg border border-[#BEE3D6] bg-white p-2">
+                    <p className="text-[11px] font-bold text-[#0F684F]">
+                      Lập luận OpenAI ({resolved.judgeBModel ?? 'Judge B'})
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#243044]">
+                      {resolved.judgeBReasoning}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const judgeAWeighted = formatWeightedPoints(resolved.judgeAFinalScore, maxPoints)
+  const judgeBWeighted = formatWeightedPoints(resolved.judgeBFinalScore, maxPoints)
+  const finalWeighted = formatWeightedPoints(resolved.finalScore, maxPoints)
+  const judgeAWeightLabel = formatWeightPercent(resolved.judgeAWeight)
+  const judgeBWeightLabel = formatWeightPercent(resolved.judgeBWeight)
+
+  return (
+    <div
+      data-testid="dual-model-score-card"
+      className={cn(
+        'rounded-xl border border-[#BFD4E8] bg-[#F5FAFF] p-3.5 text-xs text-[#1E3A5F]',
+        className,
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 font-bold text-[#0F2854]">
+            <Scale className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+            Đối chiếu 2 mô hình chấm (Hội đồng AI)
+          </span>
+          <span
+            className={cn(
+              'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+              statusMeta.className,
+            )}
+          >
+            {statusMeta.label}
+          </span>
+        </div>
+
+        {activeDelta != null && (
+          <span
+            title={
+              resolved.hasRound2 && resolved.round1Delta != null
+                ? `Chênh lệch Vòng 1: ${resolved.round1Delta.toFixed(2)} đ → Vòng 2: ${activeDelta.toFixed(2)} đ`
+                : `Chênh lệch giữa 2 mô hình: ${activeDelta.toFixed(2)} đ`
+            }
+            className={cn(
+              'inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums',
+              activeDelta >= 1.5
+                ? 'border-[#f0a7ae] bg-[#fff0f2] text-[#9f2335]'
+                : activeDelta > 0.5
+                  ? 'border-[#e8c67e] bg-[#fff8e6] text-[#855209]'
+                  : 'border-[#a6dccd] bg-[#eaf9f4] text-[#0f684f]',
+            )}
+          >
+            Lệch Δ = {activeDelta.toFixed(2)} đ
+            {resolved.hasRound2 && resolved.round1Delta != null
+              ? ` (V1: ${resolved.round1Delta.toFixed(2)})`
+              : ''}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {/* Judge A — Gemini */}
+        <div className="rounded-xl border border-[#C6DAEE] bg-white p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold tracking-[0.04em] text-[#174785] uppercase">
+                Mô hình 1 · Gemini
+              </p>
+              <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-[#526D8F]">
+                {resolved.judgeAModel ?? 'Không khả dụng'}
+              </p>
+            </div>
+            {judgeAWeightLabel && (
+              <span className="shrink-0 rounded-full bg-[#EDF5FD] px-2 py-0.5 font-mono text-[11px] font-bold text-[#174785] tabular-nums">
+                Trọng số {judgeAWeightLabel}
+              </span>
+            )}
+          </div>
+
+          {resolved.judgeAFinalScore != null ? (
+            <div className="mt-2">
+              <p className="font-mono text-xl font-black text-[#0F2854] tabular-nums">
+                {formatScore(resolved.judgeAFinalScore)}
+                <span className="ml-1 text-xs font-semibold text-[#526D8F]">/ 10</span>
+              </p>
+              {judgeAWeighted && (
+                <p className="mt-0.5 text-[11px] font-semibold text-[#1C4D8D] tabular-nums">
+                  Quy đổi: {judgeAWeighted}
+                </p>
+              )}
+              {resolved.hasRound2 &&
+                resolved.judgeARound1Score != null &&
+                resolved.judgeARound2Score != null && (
+                  <p className="mt-1 font-mono text-[11px] text-[#526D8F] tabular-nums">
+                    Vòng 1: {formatScore(resolved.judgeARound1Score)} → Vòng 2:{' '}
+                    {formatScore(resolved.judgeARound2Score)}
+                    {resolved.judgeAShift != null
+                      ? ` (${formatSignedDelta(resolved.judgeAShift)})`
+                      : ''}
+                  </p>
+                )}
+            </div>
+          ) : (
+            <p className="mt-2 inline-flex rounded-full border border-[#CBD8E6] bg-[#F4F7FA] px-2.5 py-1 text-[11px] font-semibold text-[#526D8F]">
+              Không khả dụng ở lượt chấm này
+            </p>
+          )}
+        </div>
+
+        {/* Judge B — OpenAI */}
+        <div className="rounded-xl border border-[#BEE3D6] bg-white p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold tracking-[0.04em] text-[#0F684F] uppercase">
+                Mô hình 2 · OpenAI
+              </p>
+              <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-[#526D8F]">
+                {resolved.judgeBModel ?? 'Không khả dụng'}
+              </p>
+            </div>
+            {judgeBWeightLabel && (
+              <span className="shrink-0 rounded-full bg-[#EAF9F4] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0F684F] tabular-nums">
+                Trọng số {judgeBWeightLabel}
+              </span>
+            )}
+          </div>
+
+          {resolved.judgeBFinalScore != null ? (
+            <div className="mt-2">
+              <p className="font-mono text-xl font-black text-[#0F2854] tabular-nums">
+                {formatScore(resolved.judgeBFinalScore)}
+                <span className="ml-1 text-xs font-semibold text-[#526D8F]">/ 10</span>
+              </p>
+              {judgeBWeighted && (
+                <p className="mt-0.5 text-[11px] font-semibold text-[#0F684F] tabular-nums">
+                  Quy đổi: {judgeBWeighted}
+                </p>
+              )}
+              {resolved.hasRound2 &&
+                resolved.judgeBRound1Score != null &&
+                resolved.judgeBRound2Score != null && (
+                  <p className="mt-1 font-mono text-[11px] text-[#526D8F] tabular-nums">
+                    Vòng 1: {formatScore(resolved.judgeBRound1Score)} → Vòng 2:{' '}
+                    {formatScore(resolved.judgeBRound2Score)}
+                    {resolved.judgeBShift != null
+                      ? ` (${formatSignedDelta(resolved.judgeBShift)})`
+                      : ''}
+                  </p>
+                )}
+            </div>
+          ) : (
+            <p className="mt-2 inline-flex rounded-full border border-[#CBD8E6] bg-[#F4F7FA] px-2.5 py-1 text-[11px] font-semibold text-[#526D8F]">
+              Không khả dụng ở lượt chấm này
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#D6E4F0] pt-2.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#1E3A5F] tabular-nums">
+          {resolved.finalScore != null && (
+            <span>
+              Điểm tổng hợp AI:{' '}
+              <strong className="font-mono text-[#0F2854]">
+                {formatScore(resolved.finalScore)} / 10
+              </strong>
+              {finalWeighted ? ` (${finalWeighted})` : ''}
+            </span>
+          )}
+          {resolved.confidenceScore != null && (
+            <span>
+              Độ tin cậy:{' '}
+              <strong className="font-mono text-[#0F2854]">
+                {Math.round(resolved.confidenceScore * 100)}%
+              </strong>
+            </span>
+          )}
+        </div>
+
+        {hasReasonings && (
+          <button
+            type="button"
+            onClick={() => setShowReasonings((prev) => !prev)}
+            aria-expanded={showReasonings}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#9EB7D2] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:border-[#1C4D8D] hover:bg-[#EDF5FD]"
+          >
+            {showReasonings ? (
+              <>
+                <ChevronUp className="size-3.5" aria-hidden="true" /> Ẩn lập luận 2 mô hình
+              </>
+            ) : (
+              <>
+                <ChevronDown className="size-3.5" aria-hidden="true" /> Xem lập luận 2 mô hình
+              </>
+            )}
+          </button>
+        )}
+      </div>
+
+      {showReasonings && hasReasonings && (
+        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+          <div className="rounded-lg border border-[#C6DAEE] bg-white p-2.5">
+            <p className="text-[11px] font-bold text-[#174785]">
+              Lập luận Gemini{resolved.judgeAModel ? ` (${resolved.judgeAModel})` : ''}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#243044]">
+              {resolved.judgeAReasoning || 'Không có lập luận riêng từ Gemini.'}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[#BEE3D6] bg-white p-2.5">
+            <p className="text-[11px] font-bold text-[#0F684F]">
+              Lập luận OpenAI{resolved.judgeBModel ? ` (${resolved.judgeBModel})` : ''}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[#243044]">
+              {resolved.judgeBReasoning || 'Không có lập luận riêng từ OpenAI.'}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

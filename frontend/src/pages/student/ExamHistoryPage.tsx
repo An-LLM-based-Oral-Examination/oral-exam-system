@@ -61,6 +61,8 @@ interface LiveOfficialExamSummary {
   shiftStatus?: string
   submittedAt?: string | null
   isAbsent?: boolean
+  isSuspended?: boolean
+  suspensionReason?: string | null
   hasNoAnswers?: boolean
   finalScore: number | null
   isLocked: boolean
@@ -147,9 +149,23 @@ function buildScorecardRowKey(
 const officialWarningChip = cn(ds.infoChip, 'border-[#ead39a] bg-[#fff7e2] text-[#80540c]')
 const officialAppealRepliedChip = cn(ds.infoChip, 'border-[#d4c4f5] bg-[#f3edff] text-[#5d3ba6]')
 
-function ExamParticipationTag({ ticket }: { ticket: LiveOfficialExamSummary }) {
-  if (ticket.isAbsent) return <span className={ds.dangerChip}>Vắng thi</span>
-  if (ticket.hasNoAnswers) return <span className={officialWarningChip}>Không làm câu nào</span>
+type StudentOfficialExamGradeView = StudentOfficialExamGrade & {
+  isAbsent?: boolean
+  isSuspended?: boolean
+  hasNoAnswers?: boolean
+  suspensionReason?: string | null
+}
+
+function ExamParticipationTag({
+  ticket,
+  grade,
+}: {
+  ticket: LiveOfficialExamSummary
+  grade?: StudentOfficialExamGradeView
+}) {
+  if (ticket.isSuspended || grade?.isSuspended) return <span className={ds.dangerChip}>Đình chỉ thi</span>
+  if (ticket.isAbsent || grade?.isAbsent) return <span className={ds.dangerChip}>Vắng thi</span>
+  if (ticket.hasNoAnswers || grade?.hasNoAnswers) return <span className={officialWarningChip}>Không làm câu nào</span>
   return null
 }
 
@@ -293,7 +309,7 @@ export function OfficialExamScorecardView({
   busy,
 }: {
   ticket: LiveOfficialExamSummary
-  grade: StudentOfficialExamGrade
+  grade: StudentOfficialExamGradeView
   appeal?: Appeal | undefined
   appeals?: Appeal[]
   focusAppeal?: boolean
@@ -309,12 +325,6 @@ export function OfficialExamScorecardView({
   busy: boolean
 }) {
   const [appealOpen, setAppealOpen] = useState(focusAppeal)
-  const appealButton = (
-    <button type="button" className={ds.outlineButton} onClick={() => setAppealOpen(true)}>
-      <MessageSquareText className="size-4" aria-hidden="true" />
-      Phúc khảo
-    </button>
-  )
   const focusAppealSection = useCallback((node: HTMLElement | null) => {
     if (focusAppeal && node) node.scrollIntoView?.({ block: 'start' })
   }, [focusAppeal])
@@ -478,8 +488,102 @@ export function OfficialExamScorecardView({
   }
 
   const isAcknowledged = grade.studentAcknowledgementStatus === 'ACKNOWLEDGED'
-  const showCreateAppealForm = !isAcknowledged &&
-    (nonCancelledTicketAppeals.length === 0 || (canAppeal && nonCancelledTicketAppeals.every((a) => a.status.trim().toUpperCase() !== 'APPROVED')))
+  const isSuspended = Boolean(ticket.isSuspended || grade.isSuspended)
+  const isAbsent = Boolean(ticket.isAbsent || grade.isAbsent)
+  const hasNoAnswers = Boolean(ticket.hasNoAnswers || grade.hasNoAnswers)
+  const suspensionReason = grade.suspensionReason?.trim() || ticket.suspensionReason?.trim() || null
+
+  const hasWholeTicketAppeal = nonCancelledTicketAppeals.some(
+    (item) => !item.submissionId && !item.targetQuestionId,
+  )
+  const hasPriorScopedAppeal = nonCancelledTicketAppeals.length > 0 && !hasWholeTicketAppeal
+
+  const scopedAppealOptions = useMemo(
+    () =>
+      grade.detailedScorecard.map((q, idx) => {
+        const submissionId = readOptionalScorecardSubmissionId(q)
+        const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
+        const prefix = isSubItemScorecardRow(q)
+          ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}`
+          : `Câu ${parentNumber}`
+        const title = q.questionItemPrompt?.trim() || q.questionTitle
+        const resolved = resolvedScorecardWeights[idx]
+        const scoreText =
+          resolved && resolved.maxPoints != null && resolved.weightedScore != null
+            ? `${resolved.weightedScore.toFixed(2)}/${resolved.maxPoints.toFixed(2)} đ`
+            : `${q.score.toFixed(1)}/10`
+        const isAlreadyResolved = nonCancelledTicketAppeals.some((item) => {
+          const status = item.status.trim().toUpperCase()
+          if (status !== 'APPROVED' && status !== 'REJECTED') return false
+          if (submissionId && item.submissionId) {
+            return item.submissionId === submissionId
+          }
+          if (!submissionId && !item.submissionId && item.targetQuestionId) {
+            return (
+              item.targetQuestionId === q.questionId &&
+              (item.targetItemId ?? null) === (q.questionItemId ?? null)
+            )
+          }
+          return false
+        })
+        return {
+          value: submissionId ? `sub:${submissionId}` : `q:${idx}`,
+          label: title ? `${prefix}: ${title}` : prefix,
+          description: isAlreadyResolved ? `Điểm: ${scoreText} · Đã phúc khảo` : `Điểm: ${scoreText}`,
+          disabled: isAlreadyResolved,
+        }
+      }),
+    [grade.detailedScorecard, nonCancelledTicketAppeals, questionNumberById, resolvedScorecardWeights],
+  )
+
+  const remainingScopedOptions = scopedAppealOptions.filter((option) => !option.disabled)
+  const canAppealAnotherQuestion =
+    !isAcknowledged &&
+    canAppeal &&
+    !grade.internalAppeal.wholeTicketOnly &&
+    hasPriorScopedAppeal &&
+    remainingScopedOptions.length > 0
+
+  const appealDropdownOptions: Array<{
+    value: string
+    label: string
+    description?: string
+    disabled?: boolean
+  }> = hasPriorScopedAppeal
+    ? scopedAppealOptions
+    : [{ value: 'whole', label: 'Toàn bộ bài thi', disabled: false }, ...scopedAppealOptions]
+
+  const effectiveAppealScope = appealDropdownOptions.some(
+    (option) => !option.disabled && option.value === appealScope,
+  )
+    ? appealScope
+    : (appealDropdownOptions.find((option) => !option.disabled)?.value ?? appealScope)
+
+  const handleOpenAppealDialog = () => {
+    if (hasPriorScopedAppeal && remainingScopedOptions.length > 0 && onChangeAppealScope) {
+      const isCurrentScopeAvailable = remainingScopedOptions.some(
+        (option) => option.value === appealScope,
+      )
+      if (!isCurrentScopeAvailable) {
+        onChangeAppealScope(remainingScopedOptions[0].value)
+      }
+    }
+    setAppealOpen(true)
+  }
+
+  const appealButton = (
+    <button type="button" className={ds.outlineButton} onClick={handleOpenAppealDialog}>
+      <MessageSquareText className="size-4" aria-hidden="true" />
+      {hasPriorScopedAppeal ? 'Phúc khảo câu khác' : 'Phúc khảo'}
+    </button>
+  )
+
+  const canShowAppealAction =
+    !isAcknowledged && (nonCancelledTicketAppeals.length === 0 || canAppealAnotherQuestion)
+  const showCreateAppealForm =
+    !isAcknowledged &&
+    grade.internalAppeal.canAppeal &&
+    (nonCancelledTicketAppeals.length === 0 || canAppealAnotherQuestion)
 
   return (
     <div className="space-y-3">
@@ -490,7 +594,7 @@ export function OfficialExamScorecardView({
             {(grade.courseCode || ticket.courseCode) && (
               <span className={ds.infoChip}>{grade.courseCode || ticket.courseCode}</span>
             )}
-            <ExamParticipationTag ticket={ticket} />
+            <ExamParticipationTag ticket={ticket} grade={grade} />
           </div>
           <h3 className="break-words text-lg font-bold text-[#0F2854] sm:text-xl">
             {ticket.sessionTitle || ticket.courseName}
@@ -552,15 +656,32 @@ export function OfficialExamScorecardView({
         </section>
       )}
 
+      {isSuspended && (
+        <div
+          role="status"
+          className="mb-[12px] flex items-start gap-2.5 rounded-xl border border-[#f0c5c9] bg-[#fff5f6] px-3.5 py-3 text-sm text-[#a43c47]"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="font-bold">Đình chỉ thi · 0.00đ</p>
+            <p className="mt-0.5 leading-relaxed">
+              {suspensionReason || 'Bài thi đã bị đình chỉ do vi phạm quy chế thi.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div>
-        {ticket.isAbsent || grade.detailedScorecard.length === 0 ? (
+        {isAbsent || (isSuspended && grade.detailedScorecard.length === 0) || grade.detailedScorecard.length === 0 ? (
           <p role="status" className="flex items-center gap-2 rounded-xl border border-dashed border-[#9EB7D2] bg-white px-3.5 py-2.5 text-sm text-[#1E3A5F]">
             <FileCheck2 className="size-4 shrink-0 text-[#4988C4]" aria-hidden="true" />
-            {ticket.isAbsent
-              ? 'Bạn được ghi nhận vắng thi nên không có bài làm để hiển thị.'
-              : ticket.hasNoAnswers
-                ? 'Bài đã nộp không có câu trả lời nào được ghi nhận.'
-                : 'Chưa có chi tiết từng câu hỏi cho ca thi này.'}
+            {isSuspended
+              ? 'Bài thi đã bị đình chỉ nên không có chi tiết bài làm để hiển thị.'
+              : isAbsent
+                ? 'Bạn được ghi nhận vắng thi nên không có bài làm để hiển thị.'
+                : hasNoAnswers
+                  ? 'Bài đã nộp không có câu trả lời nào được ghi nhận.'
+                  : 'Chưa có chi tiết từng câu hỏi cho ca thi này.'}
           </p>
         ) : (
           <>
@@ -770,11 +891,11 @@ export function OfficialExamScorecardView({
         )}
       </div>
 
-      {!isAcknowledged && nonCancelledTicketAppeals.length === 0 && (footerActions
+      {canShowAppealAction && (footerActions
         ? createPortal(appealButton, footerActions)
         : footerActions === undefined && <div className="flex justify-end">{appealButton}</div>)}
       </div>
-      {appealOpen && nonCancelledTicketAppeals.length === 0 && (
+      {appealOpen && canShowAppealAction && (
       <FormDialog
         title={showCreateAppealForm ? 'Gửi đơn phúc khảo' : 'Phúc khảo'}
         icon={MessageSquareText}
@@ -798,7 +919,7 @@ export function OfficialExamScorecardView({
       <div
         ref={focusedAppealId ? undefined : focusAppealSection}
       >
-        {nonCancelledTicketAppeals.length === 0 && (
+        {(nonCancelledTicketAppeals.length === 0 || canAppealAnotherQuestion) && (
           <>
             <div className={cn(
               'flex items-start gap-2 rounded-xl border px-3 py-2 text-sm leading-relaxed',
@@ -809,10 +930,14 @@ export function OfficialExamScorecardView({
               {isAcknowledged && <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
               <div className="min-w-0">
                 {!isAcknowledged && (
-                  <p className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold sm:gap-2 sm:text-sm">
-                    <CalendarDays className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                    Hạn gửi phúc khảo: <strong className="tabular-nums text-[#0F2854]">{formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)}</strong>
-                  </p>
+                  grade.internalAppeal.canAppeal ? (
+                    <p className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold sm:gap-2 sm:text-sm">
+                      <CalendarDays className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                      Hạn gửi phúc khảo: <strong className="tabular-nums text-[#0F2854]">{formatDateTime(grade.internalAppeal.appealDeadlineAtUtc)}</strong>
+                    </p>
+                  ) : (
+                    grade.internalAppeal.instruction && <p>{grade.internalAppeal.instruction}</p>
+                  )
                 )}
                 {isAcknowledged && <p>{grade.internalAppeal.instruction}</p>}
               </div>
@@ -835,26 +960,11 @@ export function OfficialExamScorecardView({
                 <p className={cn(fieldLabelClass(false), 'mb-1.5')}>Phạm vi phúc khảo</p>
                 <FilterDropMenu
                   label="Phạm vi phúc khảo"
-                  value={appealScope}
+                  value={effectiveAppealScope}
                   disabled={!canAppeal || busy}
                   onChange={onChangeAppealScope}
                   wrapOptions
-                  options={[
-                    { value: 'whole', label: 'Toàn bộ bài thi' },
-                    ...grade.detailedScorecard.map((q, idx) => {
-                      const submissionId = readOptionalScorecardSubmissionId(q)
-                      const parentNumber = questionNumberById.get(q.questionId) ?? idx + 1
-                      const prefix = isSubItemScorecardRow(q)
-                        ? `Câu ${parentNumber} · Ý ${q.questionItemOrderIndex}`
-                        : `Câu ${parentNumber}`
-                      const title = q.questionItemPrompt?.trim() || q.questionTitle
-                      return {
-                        value: submissionId ? `sub:${submissionId}` : `q:${idx}`,
-                        label: title ? `${prefix}: ${title}` : prefix,
-                        description: `Điểm: ${formatRowScore(idx)}`,
-                      }
-                    }),
-                  ]}
+                  options={appealDropdownOptions}
                 />
               </div>
             )}
@@ -1110,7 +1220,12 @@ function OfficialExamLists({
                   {published && ticket.finalScore != null && (
                     <div className="lg:col-start-3">
                       <p className="text-sm font-semibold text-[#0F2854]">Điểm</p>
-                      <p className="text-base font-bold tabular-nums text-[#14765e]">
+                      <p
+                        className={cn(
+                          'text-base font-bold tabular-nums',
+                          ticket.isSuspended || ticket.isAbsent ? 'text-[#a43c47]' : 'text-[#14765e]',
+                        )}
+                      >
                         {ticket.finalScore.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} / 10
                       </p>
                     </div>
@@ -1161,7 +1276,7 @@ export function StudentOfficialExamsPage() {
   const [modalLoadFailed, setModalLoadFailed] = useState(false)
   const [resultFooterActions, setResultFooterActions] = useState<HTMLDivElement | null>(null)
   const [appealReasonError, setAppealReasonError] = useState('')
-  const [officialGrades, setOfficialGrades] = useState<Record<string, StudentOfficialExamGrade>>({})
+  const [officialGrades, setOfficialGrades] = useState<Record<string, StudentOfficialExamGradeView>>({})
   const [appealScope, setAppealScope] = useState<string>('whole')
   const [appealReason, setAppealReason] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
@@ -1209,6 +1324,11 @@ export function StudentOfficialExamsPage() {
               shiftStatus: typeof read('shiftStatus') === 'string' ? String(read('shiftStatus')) : undefined,
               submittedAt: typeof read('submittedAt') === 'string' ? String(read('submittedAt')) : null,
               isAbsent: read('isAbsent') === true,
+              isSuspended: read('isSuspended') === true,
+              suspensionReason:
+                typeof read('suspensionReason') === 'string'
+                  ? String(read('suspensionReason'))
+                  : null,
               hasNoAnswers:
                 typeof read('hasNoAnswers') === 'boolean' ? Boolean(read('hasNoAnswers')) : undefined,
               finalScore:
@@ -1545,6 +1665,10 @@ export function StudentOfficialExamsPage() {
                   endTime: officialGrades[activeModal.id].publishedAt ?? '',
                   seatNumber: 1,
                   status: officialGrades[activeModal.id].status,
+                  isAbsent: officialGrades[activeModal.id].isAbsent,
+                  isSuspended: officialGrades[activeModal.id].isSuspended,
+                  suspensionReason: officialGrades[activeModal.id].suspensionReason ?? null,
+                  hasNoAnswers: officialGrades[activeModal.id].hasNoAnswers,
                   finalScore: officialGrades[activeModal.id].totalScore,
                   isLocked: officialGrades[activeModal.id].isLocked,
                   studentAcknowledgementStatus:

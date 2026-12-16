@@ -56,14 +56,18 @@ import type {
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
+  DualModelGradingSummary,
   CandidateImportCommitResponse,
   CandidateImportIssue,
   CandidateImportMode,
   CandidateImportPreviewResponse,
   CandidateImportPreviewRow,
+  CheckInPhotoPolicy,
   CheckInPhotoUrlResponse,
   ConfigureOfficialExamFollowUpRequest,
   DeleteExamShiftOptions,
+  DeleteOfficialExamSessionOptions,
+  DirectCheckInVerificationStatus,
   DistributeShiftTicketsItem,
   DistributeShiftTicketsRequest,
   DistributeShiftTicketsResponse,
@@ -191,6 +195,36 @@ function normalizeEvidenceTimelineMarkers(raw: unknown): EvidenceTimelineMarker[
   return markers
 }
 
+function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const statusCode = readString(record, 'statusCode')
+  if (!statusCode) return null
+  return {
+    statusCode,
+    judgeAModel: readNullableString(record, 'judgeAModel'),
+    judgeBModel: readNullableString(record, 'judgeBModel'),
+    judgeARound1Score: readNullableNumber(record, 'judgeARound1Score'),
+    judgeBRound1Score: readNullableNumber(record, 'judgeBRound1Score'),
+    round1Delta: readNullableNumber(record, 'round1Delta'),
+    hasRound2: readBoolean(record, 'hasRound2') ?? false,
+    judgeARound2Score: readNullableNumber(record, 'judgeARound2Score'),
+    judgeBRound2Score: readNullableNumber(record, 'judgeBRound2Score'),
+    round2Delta: readNullableNumber(record, 'round2Delta'),
+    judgeAShift: readNullableNumber(record, 'judgeAShift'),
+    judgeBShift: readNullableNumber(record, 'judgeBShift'),
+    judgeAFinalScore: readNullableNumber(record, 'judgeAFinalScore'),
+    judgeBFinalScore: readNullableNumber(record, 'judgeBFinalScore'),
+    judgeAWeight: readNullableNumber(record, 'judgeAWeight'),
+    judgeBWeight: readNullableNumber(record, 'judgeBWeight'),
+    finalScore: readNullableNumber(record, 'finalScore'),
+    confidenceScore: readNullableNumber(record, 'confidenceScore'),
+    isDegradedSingleModel: readBoolean(record, 'isDegradedSingleModel') ?? false,
+    judgeAReasoning: readNullableString(record, 'judgeAReasoning'),
+    judgeBReasoning: readNullableString(record, 'judgeBReasoning'),
+  }
+}
+
 function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
   const record = requireRecord(value, 'Chi tiết tiêu chí hậu kiểm không hợp lệ.')
   return {
@@ -232,6 +266,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     suspiciousReason: readNullableString(record, 'suspiciousReason'),
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
     sectionTitle: readNullableString(record, 'sectionTitle'),
@@ -271,6 +306,7 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     aiScore: readNullableNumber(record, 'aiScore'),
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
     timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
@@ -291,6 +327,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const isSuspicious = readBoolean(record, 'isSuspicious') ?? false
   const suspiciousReason = readNullableString(record, 'suspiciousReason')
   const cotTrace = readNullableString(record, 'cotTrace', 'aiChainOfThought')
+  const dualModelGrading = normalizeDualModelGrading(field(record, 'dualModelGrading'))
   const finalScore = readNullableNumber(record, 'finalScore')
   const submissionId = readNullableString(record, 'submissionId')
   const questionId = readNullableString(record, 'questionId')
@@ -350,6 +387,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         suspiciousReason,
         finalScore,
         cotTrace,
+        dualModelGrading,
         sectionId,
         sectionOrderIndex,
         sectionTitle,
@@ -390,6 +428,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     isSuspicious,
     suspiciousReason,
     cotTrace,
+    dualModelGrading,
     finalScore,
     isLocked: readBoolean(record, 'isLocked') ?? false,
     submissionId,
@@ -583,7 +622,7 @@ function normalizeSession(value: unknown): OfficialExamSession {
     courseName: readNullableString(record, 'courseName'),
     semesterId: readNullableString(record, 'semesterId'),
     examAttemptType: normalizeAttemptType(field(record, 'examAttemptType')),
-    examStructureId: readNullableString(record, 'examStructureId') ?? '',
+    examStructureId: readNullableString(record, 'examStructureId'),
     title: requiredString(record, 'title', 'Kỳ thi thật thiếu tiêu đề.'),
     examDate: requiredString(record, 'examDate', 'Kỳ thi thật thiếu ngày thi.'),
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
@@ -820,6 +859,7 @@ function normalizeKioskQuestionItem(value: unknown, index: number): KioskQuestio
     promptTtsAudioKey: readNullableString(record, 'promptTtsAudioKey'),
     promptTtsPresignedUrl: readNullableString(record, 'promptTtsPresignedUrl'),
     promptTtsPresignedExpiresAt: readNullableString(record, 'promptTtsPresignedExpiresAt'),
+    savedWritingDraft: normalizeKioskWritingDraftState(field(record, 'savedWritingDraft')),
   }
 }
 
@@ -957,6 +997,21 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
       'checkInPhotoCapturedAt',
     ),
     requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? undefined,
+    checkInPhotoPolicy: readNullableString(record, 'checkInPhotoPolicy') as
+      | CheckInPhotoPolicy
+      | undefined,
+    directCheckInVerificationStatus: readNullableString(
+      record,
+      'directCheckInVerificationStatus',
+    ) as DirectCheckInVerificationStatus | undefined,
+    directCheckInVerificationRequestedAtUtc: readNullableString(
+      record,
+      'directCheckInVerificationRequestedAtUtc',
+    ),
+    directCheckInVerificationConfirmedAtUtc: readNullableString(
+      record,
+      'directCheckInVerificationConfirmedAtUtc',
+    ),
   }
 }
 
@@ -1010,12 +1065,16 @@ export function normalizeAuthorization(payload: unknown): AudioUploadAuthorizati
       if (typeof value === 'string') requiredHeaders[key] = value
     }
   }
+  const recordingLeaseToken = readNullableString(record, 'recordingLeaseToken')
+  const recordingLeaseExpiresAtUtc = readNullableString(record, 'recordingLeaseExpiresAtUtc')
   return {
     objectKey: requiredString(record, 'objectKey', 'Quyền tải audio thiếu object key.'),
     fileName: requiredString(record, 'fileName', 'Quyền tải audio thiếu tên file.'),
     uploadUrl: requiredString(record, 'uploadUrl', 'Quyền tải audio thiếu URL tải lên.'),
     expiresAt: requiredDateString(record, 'expiresAt', 'Quyền tải audio thiếu thời gian hết hạn.'),
     requiredHeaders,
+    ...(recordingLeaseToken !== null ? { recordingLeaseToken } : {}),
+    ...(recordingLeaseExpiresAtUtc !== null ? { recordingLeaseExpiresAtUtc } : {}),
   }
 }
 
@@ -1174,7 +1233,7 @@ function normalizeScorecard(value: unknown): StudentOfficialExamQuestionScorecar
   }
 }
 
-function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
+export function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
   const record = requireRecord(unwrapPayload(payload), 'Điểm thi thật không hợp lệ.')
   const scorecards = field(record, 'detailedScorecard')
   const appeal = isRecord(field(record, 'internalAppeal'))
@@ -1187,6 +1246,10 @@ function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
     courseCode: requiredString(record, 'courseCode', 'Điểm thi thật thiếu mã môn.'),
     status: requiredString(record, 'status', 'Điểm thi thật thiếu trạng thái.'),
     isLocked: requiredBoolean(record, 'isLocked', 'Điểm thi thật thiếu trạng thái khóa.'),
+    isAbsent: readBoolean(record, 'isAbsent') ?? false,
+    isSuspended: readBoolean(record, 'isSuspended') ?? false,
+    hasNoAnswers: readBoolean(record, 'hasNoAnswers') ?? false,
+    suspensionReason: readNullableString(record, 'suspensionReason'),
     totalScore: readNullableNumber(record, 'totalScore'),
     publishedAt: readNullableString(record, 'publishedAt'),
     publishedBy: readNullableString(record, 'publishedBy'),
@@ -1356,6 +1419,8 @@ function normalizeCandidateImportPreview(payload: unknown): CandidateImportPrevi
       Math.ceil(projectedTotalCandidates / Math.max(1, maxStudentsPerRoom)),
     issues: Array.isArray(rawIssues) ? rawIssues.map(normalizeCandidateImportIssue) : [],
     rows,
+    willRevokeTicketCount: readNumber(record, 'willRevokeTicketCount') ?? 0,
+    preservedTicketCount: readNumber(record, 'preservedTicketCount') ?? 0,
   }
 }
 
@@ -1371,6 +1436,7 @@ function normalizeCandidateImportCommit(payload: unknown): CandidateImportCommit
     recommendedTotalRooms:
       readNumber(record, 'recommendedTotalRooms') ?? Math.ceil(totalCandidateCount / 24),
     importedAt: readString(record, 'importedAt') ?? new Date().toISOString(),
+    revokedTicketCount: readNumber(record, 'revokedTicketCount') ?? 0,
   }
 }
 
@@ -1633,7 +1699,19 @@ export const officialExamService = {
     return normalizeSession(unwrapPayload(response.data))
   },
 
-  async deleteSession(sessionId: string): Promise<void> {
+  async deleteSession(
+    sessionId: string,
+    options?: DeleteOfficialExamSessionOptions,
+  ): Promise<void> {
+    const params: Record<string, boolean> = {}
+    if (options?.clearUnallocatedCandidates) params.clearUnallocatedCandidates = true
+    if (Object.keys(params).length > 0) {
+      await apiClient.delete<unknown>(
+        `/official-exams/sessions/${encodeURIComponent(sessionId)}`,
+        { params },
+      )
+      return
+    }
     await apiClient.delete<unknown>(`/official-exams/sessions/${encodeURIComponent(sessionId)}`)
   },
 
@@ -2270,6 +2348,32 @@ export const officialExamService = {
         'Phản hồi liên kết âm thanh thiếu thời điểm hết hạn.',
       ),
     }
+  },
+
+  async getAudioStreamBlob(
+    ticketId: string,
+    submissionId?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await apiClient.get<Blob>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio-stream`,
+      {
+        params: submissionId ? { submissionId } : undefined,
+        responseType: 'blob',
+        ...(signal ? { signal } : {}),
+      },
+    )
+    const blob = response.data
+    const mime = (blob?.type ?? '').toLowerCase()
+    if (
+      !(blob instanceof Blob) ||
+      blob.size <= 0 ||
+      mime.includes('text/html') ||
+      mime.includes('application/json')
+    ) {
+      throw new Error('Luồng âm thanh trả về không hợp lệ hoặc rỗng.')
+    }
+    return blob
   },
 
   async getShiftStaff(

@@ -3,7 +3,9 @@ import type {
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
+  CheckInPhotoPolicy,
   CheckInPhotoUrlResponse,
+  DirectCheckInVerificationStatus,
   ExamAntiCheatLog,
   ExamAttemptType,
   ExamTicket,
@@ -31,7 +33,9 @@ export type {
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
+  CheckInPhotoPolicy,
   CheckInPhotoUrlResponse,
+  DirectCheckInVerificationStatus,
   ExamAntiCheatLog,
   ExamAttemptType,
   ExamTicket,
@@ -62,6 +66,7 @@ export interface WorkstationFollowUpItem {
   submissionId: string
   parentSubmissionId: string | null
   examQuestionId: string
+  questionItemId?: string | null
   followUpIndex: number
   followUpPrompt: string | null
   generatedFollowUpPrompt?: string | null
@@ -111,6 +116,7 @@ export interface KioskWorkstationTicket extends StudentWorkstationTicket {
   examAttemptType: ExamAttemptType
   isExamPublished: boolean
   isKioskLocked: boolean
+  isSuspended?: boolean
   deviceId: string | null
   deviceLockedAt: string | null
   deviceUnlockCount: number
@@ -144,6 +150,8 @@ export interface KioskTicketState {
   status: ExamTicketStatus | string
   isExamPublished?: boolean
   isKioskLocked: boolean
+  isSuspended?: boolean
+  examStartedAt?: string | null
   violationCount: number
   maxViolations: number
   lockThreshold: number
@@ -167,6 +175,20 @@ export interface KioskTicketState {
   hasCheckInPhoto?: boolean
   checkInPhotoCapturedAtUtc?: string | null
   requireCheckInPhoto?: boolean
+  checkInPhotoPolicy?: import('./officialExam.types').CheckInPhotoPolicy
+  directCheckInVerificationStatus?: import('./officialExam.types').DirectCheckInVerificationStatus
+  directCheckInVerificationRequestedAtUtc?: string | null
+  directCheckInVerificationConfirmedAtUtc?: string | null
+}
+
+export interface StartOfficialExamResponse {
+  ticketId: string
+  examStartedAt: string
+  examDeadlineUtc?: string | null
+  activeSectionId?: string | null
+  activeSlotId?: string | null
+  activeSlotDeadlineUtc?: string | null
+  autoSubmittedOnTimeout?: boolean
 }
 
 export interface KioskCheckInRequest {
@@ -203,6 +225,7 @@ export interface KioskHeartbeatResponse {
   status: ExamTicketStatus | string
   shiftStatus?: string | null
   isLocked: boolean
+  isSuspended?: boolean
   deviceUnlockRequired: boolean
   shouldTerminateExam: boolean
   notice?: string | null
@@ -325,6 +348,7 @@ export interface SubmitOfficialQuestionAnswerRequest {
   questionItemId?: string | null
   audioObjectKey?: string | null
   audioHashSha256?: string | null
+  recordingLeaseToken?: string | null
   writtenAnswerText?: string | null
   draftVersion?: number | null
   initialVoiceTranscript?: string | null

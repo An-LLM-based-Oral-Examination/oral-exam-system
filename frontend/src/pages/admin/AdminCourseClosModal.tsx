@@ -572,7 +572,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                   </table>
                 </div>
 
-                <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 p-3.5 md:hidden')}>
+                <div className={cn(adminUi.cardWell, 'space-y-3 p-3.5 md:hidden')}>
                   {clos.map((clo) => (
                     <article
                       key={clo.id}

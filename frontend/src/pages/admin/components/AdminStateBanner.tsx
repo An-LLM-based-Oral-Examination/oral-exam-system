@@ -45,7 +45,7 @@ export function AdminStateBanner({
       <div
         role="alert"
         className={cn(
-          'eo-step-enter flex flex-col gap-3 rounded-2xl border-[1.5px] p-4 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:flex-row sm:items-center sm:justify-between',
+          'flex flex-col gap-3 rounded-2xl border-[1.5px] p-4 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:flex-row sm:items-center sm:justify-between',
           isRateLimited
             ? 'border-amber-400 bg-[#fff8eb] text-amber-900'
             : 'border-rose-300 bg-rose-50 text-rose-900',
@@ -105,7 +105,7 @@ export function AdminStateBanner({
     <div
       role="status"
       className={cn(
-        'eo-step-enter flex flex-col gap-3 rounded-2xl border-[1.5px] border-emerald-400 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-[0_4px_14px_-6px_rgba(5,150,105,0.16)] sm:flex-row sm:items-center sm:justify-between',
+        'flex flex-col gap-3 rounded-2xl border-[1.5px] border-emerald-400 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-[0_4px_14px_-6px_rgba(5,150,105,0.16)] sm:flex-row sm:items-center sm:justify-between',
         className,
       )}
     >

@@ -313,10 +313,9 @@ describe('official result appeal controls', () => {
       />,
     )
 
-    const textarea = screen.getByLabelText(/Lý do phúc khảo/i) as HTMLTextAreaElement
-    const scopeSelect = screen.getByLabelText(/Phạm vi phúc khảo/i) as HTMLSelectElement
-    expect(textarea.disabled).toBe(true)
-    expect(scopeSelect.disabled).toBe(true)
+    expect(screen.queryByLabelText(/Lý do phúc khảo/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Phạm vi phúc khảo/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Đã hết hạn gửi đơn phúc khảo.')).toBeInTheDocument()
 
     rerender(
       <OfficialExamScorecardView

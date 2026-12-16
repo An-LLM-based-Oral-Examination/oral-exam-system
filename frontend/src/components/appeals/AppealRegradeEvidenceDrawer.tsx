@@ -27,6 +27,11 @@ import {
   scrollElementIntoViewNearest,
 } from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { DualModelScoreCard } from '@/components/audit/DualModelScoreCard'
+import {
+  resolveDualModelGrading,
+  stripDualModelHeaderFromCotTrace,
+} from '@/lib/dualModelGrading'
 import { ds } from '@/design/system'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
 import {
@@ -37,12 +42,15 @@ import {
 } from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
+import { reviewWeights } from '@/pages/lecturer/reviewWeights'
 
 interface AppealRegradeEvidenceDrawerProps {
   appealId: string
   studentCode?: string
   studentName?: string
   targetSubmissionId?: string | null
+  targetQuestionId?: string | null
+  targetItemId?: string | null
   initialEvidence?: AuditEvidenceItem | null
   open: boolean
   onClose: () => void
@@ -83,6 +91,10 @@ function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 
   return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
 }
 
+function getEvidenceItemKey(sub: AuditMainSubmissionItem): string {
+  return sub.submissionId || `missing:${sub.examQuestionId}:${sub.questionItemId ?? ''}`
+}
+
 function isTextWritingSubmission(
   sub: AuditMainSubmissionItem | null,
   fallbackAudioUrl?: string | null,
@@ -100,6 +112,8 @@ export function AppealRegradeEvidenceDrawer({
   studentCode,
   studentName,
   targetSubmissionId = null,
+  targetQuestionId = null,
+  targetItemId = null,
   initialEvidence = null,
   open,
   onClose,
@@ -205,18 +219,33 @@ export function AppealRegradeEvidenceDrawer({
 
   if (!open) return null
 
-  const mainSubmissions = evidence?.mainSubmissions ?? []
+  const mainSubmissions = evidence
+    ? reviewWeights([...(evidence.mainSubmissions ?? []), ...(evidence.missingQuestions ?? [])]).sort(
+        (a, b) => a.orderIndex - b.orderIndex || (a.questionItemOrderIndex ?? 0) - (b.questionItemOrderIndex ?? 0),
+      )
+    : []
+  const scopedAppeal = Boolean(targetSubmissionId || targetQuestionId)
+  const appealedSub = targetQuestionId
+    ? (mainSubmissions.find(
+        (sub) =>
+          sub.examQuestionId === targetQuestionId &&
+          (sub.questionItemId ?? null) === (targetItemId ?? null),
+      ) ?? null)
+    : targetSubmissionId
+      ? (mainSubmissions.find((sub) => sub.submissionId === targetSubmissionId) ?? null)
+      : null
   const scopedSelectedSubmissionId =
     selectedSubState.appealId === appealId ? selectedSubState.submissionId : ''
-  const effectiveSubmissionId = scopedSelectedSubmissionId || targetSubmissionId || ''
+  const defaultTargetKey = appealedSub
+    ? getEvidenceItemKey(appealedSub)
+    : targetSubmissionId || ''
+  const effectiveSubmissionKey = scopedSelectedSubmissionId || defaultTargetKey
   const activeSub: AuditMainSubmissionItem | null =
     mainSubmissions.length > 0
-      ? (mainSubmissions.find((sub) => sub.submissionId === effectiveSubmissionId) ??
+      ? (mainSubmissions.find((sub) => getEvidenceItemKey(sub) === effectiveSubmissionKey) ??
+        appealedSub ??
         mainSubmissions[0])
       : null
-  const appealedSub = targetSubmissionId
-    ? (mainSubmissions.find((sub) => sub.submissionId === targetSubmissionId) ?? null)
-    : null
   const appealedOrderIndex = appealedSub
     ? appealedSub.orderIndex || mainSubmissions.indexOf(appealedSub) + 1
     : null
@@ -227,9 +256,22 @@ export function AppealRegradeEvidenceDrawer({
         : `Câu ${appealedOrderIndex}`
       : null
 
-  const activeSubmissionId = activeSub ? activeSub.submissionId : (evidence?.submissionId ?? null)
-  const activeAudioUrl = activeSub ? activeSub.audioR2Url : (evidence?.audioR2Url ?? null)
-  const activeAudioHash = activeSub ? activeSub.audioHashSha256 : (evidence?.audioHashSha256 ?? null)
+  const activeIsMissing = activeSub?.answerStatus === 'MISSING'
+  const activeSubmissionId = activeSub
+    ? activeIsMissing
+      ? null
+      : activeSub.submissionId
+    : (evidence?.submissionId ?? null)
+  const activeAudioUrl = activeSub
+    ? activeIsMissing
+      ? null
+      : activeSub.audioR2Url
+    : (evidence?.audioR2Url ?? null)
+  const activeAudioHash = activeSub
+    ? activeIsMissing
+      ? null
+      : activeSub.audioHashSha256
+    : (evidence?.audioHashSha256 ?? null)
   const activeQuestionTitle = activeSub ? activeSub.questionTitle : (evidence?.questionTitle ?? null)
   const activeQuestionContent = activeSub
     ? activeSub.questionContent
@@ -244,6 +286,13 @@ export function AppealRegradeEvidenceDrawer({
     ? activeSub.transcriptWhisper
     : (evidence?.transcriptWhisper ?? null)
   const activeCotTrace = activeSub ? activeSub.cotTrace : (evidence?.cotTrace ?? null)
+  const activeDualModel = resolveDualModelGrading(
+    activeSub ? activeSub.dualModelGrading : (evidence?.dualModelGrading ?? null),
+    activeCotTrace,
+  )
+  const activeCleanCotTrace = activeDualModel
+    ? stripDualModelHeaderFromCotTrace(activeCotTrace)
+    : activeCotTrace
   const activeSectionTitle = activeSub ? activeSub.sectionTitle : (evidence?.sectionTitle ?? null)
   const activeSectionOrderIndex = activeSub
     ? activeSub.sectionOrderIndex
@@ -359,12 +408,12 @@ export function AppealRegradeEvidenceDrawer({
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <span
                 className={
-                  targetSubmissionId
+                  scopedAppeal
                     ? cn(ds.infoChip, 'border-[#e6c47a] bg-[#fff8e6] text-[#8d6118]')
                     : ds.infoChip
                 }
               >
-                {targetSubmissionId
+                {scopedAppeal
                   ? appealedItemLabel != null
                     ? `Phúc khảo riêng ${appealedItemLabel} — thang 10`
                     : 'Phúc khảo riêng 1 câu — thang 10'
@@ -449,19 +498,19 @@ export function AppealRegradeEvidenceDrawer({
                     className="flex flex-wrap gap-2"
                   >
                     {mainSubmissions.map((sub, idx) => {
-                      const isSelected = activeSub?.submissionId === sub.submissionId
-                      const isAppealedTarget =
-                        Boolean(targetSubmissionId) && sub.submissionId === targetSubmissionId
+                      const subKey = getEvidenceItemKey(sub)
+                      const isSelected = activeSub ? getEvidenceItemKey(activeSub) === subKey : false
+                      const isAppealedTarget = Boolean(appealedSub) && getEvidenceItemKey(appealedSub!) === subKey
                       const subScore = sub.finalScore ?? sub.aiScore
                       const subMaxPts = resolveSubItemMaxPointsFromGroup(sub, mainSubmissions)
                       return (
                         <button
-                          key={sub.submissionId}
+                          key={subKey}
                           type="button"
                           role="tab"
                           aria-selected={isSelected}
                           onClick={() => {
-                            setSelectedSubState({ appealId, submissionId: sub.submissionId })
+                            setSelectedSubState({ appealId, submissionId: subKey })
                             setWaveformSeekState(null)
                             setTimelineSelection({ scopeKey: '', markerIndex: null })
                           }}
@@ -565,7 +614,7 @@ export function AppealRegradeEvidenceDrawer({
                       hashSha256={activeAudioHash}
                       studentCode={evidence.studentCode}
                       seatNumber={evidence.seatNumber}
-                      ticketId={evidence.ticketId}
+                      ticketId={activeIsMissing ? null : evidence.ticketId}
                       submissionId={activeSubmissionId}
                       timelineMarkers={activeTimelineMarkers}
                       selectedMarkerIndex={selectedMarkerIndex}
@@ -680,7 +729,11 @@ export function AppealRegradeEvidenceDrawer({
                     <div className="mt-2">
                       <HighlightedTranscript
                         transcript={activeTranscript}
-                        emptyMessage="Chưa có nội dung chuyển giọng nói."
+                        emptyMessage={
+                          activeIsMissing
+                            ? 'Thí sinh bỏ trống câu/ý này (chưa có câu trả lời hoặc bản ghi âm).'
+                            : 'Chưa có nội dung chuyển giọng nói.'
+                        }
                         highlightQuote={selectedTimelineMarker?.quote ?? null}
                         highlightLabel={selectedTimelineMarker?.label ?? null}
                         highlightTone={activeTranscriptHighlightTone}
@@ -700,9 +753,18 @@ export function AppealRegradeEvidenceDrawer({
                     <Sparkles className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
                     Phân tích chấm điểm của AI
                   </p>
-                  <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                    {activeCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
-                  </p>
+                  {activeDualModel && (
+                    <DualModelScoreCard
+                      summary={activeDualModel}
+                      maxPoints={activeMaxPoints}
+                      className="mt-2.5"
+                    />
+                  )}
+                  {(activeCleanCotTrace || !activeDualModel) && (
+                    <p className="mt-2 whitespace-pre-wrap leading-relaxed">
+                      {activeCleanCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
+                    </p>
+                  )}
                 </section>
               </div>
 
@@ -801,7 +863,15 @@ export function AppealRegradeEvidenceDrawer({
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {followUps.map((item) => (
+                    {followUps.map((item) => {
+                      const itemDualModel = resolveDualModelGrading(
+                        item.dualModelGrading,
+                        item.cotTrace,
+                      )
+                      const itemCleanCot = itemDualModel
+                        ? stripDualModelHeaderFromCotTrace(item.cotTrace)
+                        : item.cotTrace
+                      return (
                       <article
                         key={item.submissionId}
                         className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5 text-xs text-[#1E3A5F]"
@@ -815,6 +885,7 @@ export function AppealRegradeEvidenceDrawer({
                             {item.finalScore === null ? '—' : item.finalScore.toFixed(1)}
                           </span>
                         </div>
+                        {itemDualModel && <DualModelScoreCard summary={itemDualModel} compact />}
                         {item.followUpPrompt ? (
                           <p className="font-semibold text-[#1C4D8D]">
                             Câu hỏi phụ: {item.followUpPrompt}
@@ -824,10 +895,10 @@ export function AppealRegradeEvidenceDrawer({
                           <strong className="text-[#0F2854]">Nội dung chuyển giọng nói:</strong>{' '}
                           {item.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
                         </p>
-                        {item.cotTrace ? (
+                        {itemCleanCot ? (
                           <p className="whitespace-pre-wrap leading-relaxed">
                             <strong className="text-[#0F2854]">Phân tích chấm điểm của AI:</strong>{' '}
-                            {item.cotTrace}
+                            {itemCleanCot}
                           </p>
                         ) : null}
                         {item.audioR2Url ? (
@@ -843,7 +914,8 @@ export function AppealRegradeEvidenceDrawer({
                           />
                         ) : null}
                       </article>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </section>

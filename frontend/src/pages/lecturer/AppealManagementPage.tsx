@@ -58,10 +58,14 @@ import {
   scrollElementIntoViewNearest,
 } from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { DualModelScoreCard } from '@/components/audit/DualModelScoreCard'
+import {
+  resolveDualModelGrading,
+  stripDualModelHeaderFromCotTrace,
+} from '@/lib/dualModelGrading'
 import { AppealRegradeEvidenceDrawer } from '@/components/appeals/AppealRegradeEvidenceDrawer'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import { eoUi } from '@/components/examination-officer/eoUi'
 import { appealManagementRoles } from '@/lib/task09Permissions'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
@@ -500,12 +504,13 @@ function AppealManagementPageContent({
   const validateReviewFields = (scoreRequired: boolean) => {
     let nextScoreError = ''
     const scoreText = displayedScore.trim()
+    const maxAllowedScore = scoreMaximum ?? 10
     if (!scoreText) {
       if (scoreRequired) nextScoreError = 'Vui lòng nhập điểm.'
     } else {
       const value = Number(scoreText)
-      if (!Number.isFinite(value) || value < 0 || !scoreMaximum || value > scoreMaximum) {
-        nextScoreError = 'Điểm phải nằm trong khoảng 0 – ' + scoreMaximum + '.'
+      if (!Number.isFinite(value) || value < 0 || value > maxAllowedScore) {
+        nextScoreError = 'Điểm phải nằm trong khoảng 0 – ' + maxAllowedScore + '.'
       }
     }
     const nextNotesError = notes.trim().length < 10
@@ -1131,7 +1136,7 @@ function AppealManagementPageContent({
       const assignableCount = (result.items ?? []).filter((item) =>
         Boolean(item.proposedLecturerId),
       ).length
-      const summary = `Đã tính đề xuất phân bổ tự động: ${assignableCount}/${result.totalAppeals ?? 0} đơn đủ điều kiện (định mức ≤ ${MAX_APPEALS_PER_LECTURER} bài/GV).`
+      const summary = `Đã tính đề xuất phân bổ tự động: ${assignableCount}/${result.totalAppeals ?? 0} đơn đủ điều kiện (định mức ≤ 12 SV/môn/kỳ & ≤ ${MAX_APPEALS_PER_LECTURER} đơn đang xử lý).`
       setNotice(summary)
     } catch (actionError) {
       const message = getErrorMessage(actionError)
@@ -1211,7 +1216,7 @@ function AppealManagementPageContent({
           </h2>
           <p className={eoUi.pageSubtitle}>
             {canManageAppeals
-              ? 'Phân công giảng viên đúng môn (≤ 24 bài/GV, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
+              ? 'Phân công giảng viên đúng môn (≤ 12 SV/môn/kỳ & ≤ 24 đơn đang xử lý, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
               : 'Đối chiếu bản ghi âm, nhận xét AI và gửi biên bản chấm lại phúc khảo.'}
           </p>
         </div>
@@ -1280,7 +1285,7 @@ function AppealManagementPageContent({
           </div>
 
           {showProposalPanel && proposal && (
-            <div className={cn(eoUi.insetBox, 'eo-step-enter mt-4 space-y-3 p-4 text-xs text-[#1E3A5F]')}>
+            <div className={cn(eoUi.insetBox, 'mt-4 space-y-3 p-4 text-xs text-[#1E3A5F]')}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold text-[#0F2854]">
                   Tổng đơn chờ: {proposal.totalAppeals} · Giảng viên khả dụng:{' '}
@@ -1509,9 +1514,8 @@ function AppealManagementPageContent({
                     type="button"
                     aria-pressed={embedded ? routeAppealId === appeal.id : undefined}
                     onClick={() => openAppeal(appeal)}
-                    {...(embedded ? {} : eoSpotlightHandlers)}
                     className={cn(
-                      embedded ? cn(ds.dividedListRow, '@container w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : 'hover:bg-[#F4FBFD]') : 'eo-spotlight w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                      embedded ? cn(ds.dividedListRow, '@container w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : 'hover:bg-[#F4FBFD]') : 'w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
                       !embedded && isSelected
                         ? 'border-[#1C4D8D] bg-[#E3F1FD] ring-2 ring-[#2463C9]/22'
                         : !embedded && 'border-[#6897C8] bg-white shadow-[0_2px_6px_rgba(15,40,84,0.06)] hover:border-[#1C4D8D] hover:bg-[#F4F9FD]',
@@ -1820,7 +1824,7 @@ function AppealManagementPageContent({
                     </div>
                   ) : evidence ? (
                     (() => {
-                      const mainSubs: AuditMainSubmissionItem[] = embedded ? evidenceMainSubs : evidence.mainSubmissions ?? []
+                      const mainSubs: AuditMainSubmissionItem[] = evidenceMainSubs
                       const targetSubId = selectedSubmissionId || appealedMainSub?.submissionId || ''
                       if (embedded && scopedAppeal && !appealedMainSub) {
                         return <p role="alert">Không tải được thông tin câu hỏi của đơn phúc khảo. Vui lòng liên hệ Khảo thí.</p>
@@ -1849,6 +1853,13 @@ function AppealManagementPageContent({
                         ? activeSub.transcriptWhisper
                         : evidence.transcriptWhisper
                       const activeCotTrace = activeSub ? activeSub.cotTrace : evidence.cotTrace
+                      const activeDualModel = resolveDualModelGrading(
+                        activeSub ? activeSub.dualModelGrading : evidence.dualModelGrading,
+                        activeCotTrace,
+                      )
+                      const activeCleanCotTrace = activeDualModel
+                        ? stripDualModelHeaderFromCotTrace(activeCotTrace)
+                        : activeCotTrace
                       const activeAi = activeSub ? activeSub.aiScore : evidence.aiScore
                       const activeFinal = activeSub ? activeSub.finalScore : evidence.finalScore
                       const activeSectionTitle = activeSub
@@ -2175,13 +2186,21 @@ function AppealManagementPageContent({
                                 </div>
                               </div>
                             )}
-                            <div className="rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3">
+                            <div className="space-y-2 rounded-xl border-[1.5px] border-[#7AA5D2] bg-[#EDF5FD] p-3">
                               <p className="font-bold text-[#0F2854]">
                                 Điểm AI: {activeAi ?? '—'} · Điểm cuối: {activeFinal ?? '—'}
                               </p>
-                              <p className="mt-1 whitespace-pre-wrap leading-relaxed">
-                                {activeCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
-                              </p>
+                              {activeDualModel && (
+                                <DualModelScoreCard
+                                  summary={activeDualModel}
+                                  maxPoints={activeMaxPoints}
+                                />
+                              )}
+                              {(activeCleanCotTrace || !activeDualModel) && (
+                                <p className="mt-1 whitespace-pre-wrap leading-relaxed">
+                                  {activeCleanCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
+                                </p>
+                              )}
                             </div>
                           </div>
                           {activeFollowUps.length > 0 ? (
@@ -2191,7 +2210,15 @@ function AppealManagementPageContent({
                                 Câu hỏi phụ đi kèm ({activeFollowUps.length})
                               </p>
                               <div className="space-y-2">
-                                {activeFollowUps.map((fu) => (
+                                {activeFollowUps.map((fu) => {
+                                  const fuDualModel = resolveDualModelGrading(
+                                    fu.dualModelGrading,
+                                    fu.cotTrace,
+                                  )
+                                  const fuCleanCot = fuDualModel
+                                    ? stripDualModelHeaderFromCotTrace(fu.cotTrace)
+                                    : fu.cotTrace
+                                  return (
                                   <article
                                     key={fu.submissionId}
                                     className="space-y-1.5 rounded-lg border-[1.5px] border-[#6897C8] bg-white p-2.5 shadow-2xs"
@@ -2205,6 +2232,7 @@ function AppealManagementPageContent({
                                         {fu.finalScore === null ? '—' : fu.finalScore.toFixed(1)}
                                       </span>
                                     </div>
+                                    {fuDualModel && <DualModelScoreCard summary={fuDualModel} compact />}
                                     {fu.followUpPrompt ? (
                                       <p className="font-semibold text-[#1C4D8D]">
                                         Câu hỏi phụ: {fu.followUpPrompt}
@@ -2214,10 +2242,10 @@ function AppealManagementPageContent({
                                       <strong className="text-[#0F2854]">Trả lời:</strong>{' '}
                                       {fu.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
                                     </p>
-                                    {fu.cotTrace ? (
+                                    {fuCleanCot ? (
                                       <p className="whitespace-pre-wrap leading-relaxed">
                                         <strong className="text-[#0F2854]">Phân tích AI:</strong>{' '}
-                                        {fu.cotTrace}
+                                        {fuCleanCot}
                                       </p>
                                     ) : null}
                                     {fu.audioR2Url ? (
@@ -2234,7 +2262,8 @@ function AppealManagementPageContent({
                                       />
                                     ) : null}
                                   </article>
-                                ))}
+                                  )
+                                })}
                               </div>
                             </div>
                           ) : null}
@@ -2529,7 +2558,7 @@ function AppealManagementPageContent({
           tone="info"
           eyebrow="BƯỚC 3 · PHÂN CÔNG ĐỒNG LOẠT"
           title={`Phân công ${resolvedProposalAssignments.length} đơn phúc khảo cho giảng viên chấm lại?`}
-          message={`Các giảng viên được chọn đều tuân thủ định mức tối đa ${MAX_APPEALS_PER_LECTURER} bài/GV và loại trừ Giám khảo chấm ca ban đầu.`}
+          message={`Các giảng viên được chọn đều tuân thủ định mức kép (≤ 12 SV/môn/kỳ & ≤ ${MAX_APPEALS_PER_LECTURER} đơn đang xử lý) và loại trừ Giám khảo chấm ca ban đầu.`}
           confirmLabel="Xác nhận phân công hàng loạt"
           cancelLabel="Hủy"
           pending={busy}
@@ -2545,6 +2574,8 @@ function AppealManagementPageContent({
           studentCode={selected.studentCode}
           studentName={selected.studentName}
           targetSubmissionId={selected.submissionId ?? null}
+          targetQuestionId={selected.targetQuestionId ?? null}
+          targetItemId={selected.targetItemId ?? null}
           initialEvidence={evidence}
           open={evidenceDrawerOpen}
           onClose={() => setEvidenceDrawerOpen(false)}

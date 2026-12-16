@@ -276,7 +276,7 @@ export default function DepartmentCourseDetailPage() {
             </div>
             </div>
           </section>
-          <div id="course-tab-panel" role="tabpanel" aria-labelledby={`course-tab-${tab}`}>
+          <div key={tab} id="course-tab-panel" role="tabpanel" aria-labelledby={`course-tab-${tab}`}>
           {tab === 'lecturers' ? (
             <DepartmentLecturerAssignmentPage
               key={courseId}

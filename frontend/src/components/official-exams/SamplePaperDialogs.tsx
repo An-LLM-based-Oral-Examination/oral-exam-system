@@ -65,6 +65,9 @@ function normalizeToken(value?: string | null) {
 
 function toDetailContentQuestion(q: PaperQuestion) {
   return {
+    id: q.questionId,
+    audioObjectKey: q.audioObjectKey ?? null,
+    items: q.items ?? null,
     content: q.content,
     imageUrl: q.imageUrl,
     imageAlt: q.imageDescription,
@@ -1434,32 +1437,11 @@ export function SamplePaperViewerDialog({
                     </span>
                   )}
                 </div>
-                <QuestionDetailContent question={toDetailContentQuestion(currentQuestion)} />
-                {currentQuestion.items && currentQuestion.items.length > 0 && (
-                  <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
-                    <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#0F2854]">
-                      <ListChecks className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
-                      Câu hỏi con ({currentQuestion.items.length})
-                    </h4>
-                    <ol className="space-y-2">
-                      {currentQuestion.items.map((item) => (
-                        <li
-                          key={item.id || item.orderIndex}
-                          className="rounded-lg border border-[#E2ECF5] bg-white p-2.5 text-xs text-[#1E3A5F]"
-                        >
-                          <p className="font-bold text-[#0F2854]">
-                            {item.orderIndex}. {item.promptText}
-                          </p>
-                          {item.expectedAnswer && (
-                            <p className="mt-1 text-[#14765e]">
-                              <strong>Đáp án gợi ý:</strong> {item.expectedAnswer}
-                            </p>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
+                <QuestionDetailContent
+                  questionId={currentQuestion.questionId}
+                  audioObjectKey={currentQuestion.audioObjectKey}
+                  question={toDetailContentQuestion(currentQuestion)}
+                />
               </article>
             )}
           </div>

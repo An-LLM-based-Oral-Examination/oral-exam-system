@@ -4,6 +4,8 @@ import { CONFIDENCE_THRESHOLD, submissionNeedsAttention } from './reviewSections
 
 export type ReviewGroup = 'attention' | 'ai-graded' | 'waiting' | 'reviewed'
 
+export const SUBMISSION_GRACE_PERIOD_MS = 2 * 60 * 1000
+
 export function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'overrideReason'>) {
   return (
     candidate.status.toUpperCase() === 'LOCKED' &&
@@ -27,7 +29,7 @@ export function isShiftEndedForAudit(shift: ExamShift | null): boolean {
     return true
   }
   const endMs = Date.parse(shift.endTime)
-  return Number.isFinite(endMs) && endMs <= Date.now()
+  return Number.isFinite(endMs) && endMs + SUBMISSION_GRACE_PERIOD_MS <= Date.now()
 }
 
 export function isSuspendedCandidate(candidate: Pick<AuditEvidenceItem, 'overrideReason'>): boolean {
@@ -158,10 +160,13 @@ export function isPendingEvaluation(candidate: AuditEvidenceItem) {
   if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
     return false
   }
+  const normalizedStatus = candidate.status.trim().toUpperCase()
   const isReviewed =
     candidate.isLocked ||
     candidate.isManuallyReviewed ||
-    candidate.status === 'PUBLISHED'
+    normalizedStatus === 'PUBLISHED' ||
+    normalizedStatus === 'AUDITED' ||
+    Boolean(candidate.overrideReason?.trim())
   if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
     return (
       !hasCompleteScore(candidate) ||

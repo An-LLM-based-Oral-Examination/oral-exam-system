@@ -60,6 +60,7 @@ export interface KioskQuestionItemDto {
   promptTtsAudioKey: string | null
   promptTtsPresignedUrl: string | null
   promptTtsPresignedExpiresAt: string | null
+  savedWritingDraft?: KioskWritingDraftStateDto | null
 }
 
 export interface KioskWritingDraftStateDto {
