@@ -28,14 +28,38 @@ public sealed class GetMockExamHistoryQueryHandler(
         CancellationToken cancellationToken)
     {
         var nowUtc = DateTime.UtcNow;
-        var expiredIds = await _context.MockExamSessions
+        var inProgressCandidates = await _context.MockExamSessions
             .AsNoTracking()
+            .Include(s => s.Course)
             .Where(s => s.StudentId == request.StudentId &&
                         s.Status == "in_progress" &&
-                        s.PausedAt == null &&
-                        nowUtc > s.ExpiresAt.AddSeconds(10))
-            .Select(s => s.Id)
+                        ((s.PausedAt == null && nowUtc > s.ExpiresAt.AddSeconds(10)) ||
+                         s.PausedAt != null))
             .ToListAsync(cancellationToken);
+
+        var candidateDurations = inProgressCandidates.Any(s => s.PausedAt.HasValue)
+            ? await MockExamClockHelper.ResolveActiveStructureDurationsByCourseAsync(
+                _context,
+                inProgressCandidates.Where(s => s.PausedAt.HasValue).Select(s => s.CourseId).Distinct().ToList(),
+                cancellationToken)
+            : new Dictionary<Guid, int>();
+
+        var expiredIds = inProgressCandidates
+            .Where(s =>
+            {
+                if (!s.PausedAt.HasValue)
+                {
+                    return nowUtc > s.ExpiresAt.AddSeconds(10);
+                }
+
+                candidateDurations.TryGetValue(s.CourseId, out var structureDuration);
+                var baseDuration = MockExamClockHelper.ResolveBaseDurationMinutes(
+                    s,
+                    structureDuration > 0 ? structureDuration : null);
+                return MockExamClockHelper.IsSessionExpired(s, nowUtc, baseDuration, graceSeconds: 10);
+            })
+            .Select(s => s.Id)
+            .ToList();
 
         foreach (var expiredId in expiredIds)
         {
@@ -43,6 +67,7 @@ public sealed class GetMockExamHistoryQueryHandler(
             {
                 var tracked = await _context.MockExamSessions
                     .AsTracking()
+                    .Include(s => s.Course)
                     .Include(s => s.Answers)
                         .ThenInclude(a => a.AiEvaluations)
                             .ThenInclude(e => e.Details)
@@ -52,15 +77,35 @@ public sealed class GetMockExamHistoryQueryHandler(
 
                 var lockNowUtc = DateTime.UtcNow;
                 if (tracked is null
-                    || !string.Equals(tracked.Status, "in_progress", StringComparison.OrdinalIgnoreCase)
-                    || tracked.PausedAt.HasValue
-                    || tracked.ExpiresAt > lockNowUtc
-                    || lockNowUtc <= tracked.ExpiresAt.AddSeconds(10))
+                    || !string.Equals(tracked.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
                 }
 
-                tracked.SubmittedAt ??= tracked.ExpiresAt;
+                DateTime effectiveExpiresAt;
+                if (tracked.PausedAt is DateTime pausedAt)
+                {
+                    var baseDuration = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(_context, tracked, lockCt);
+                    if (!MockExamClockHelper.IsSessionExpired(tracked, lockNowUtc, baseDuration, graceSeconds: 10))
+                    {
+                        return false;
+                    }
+
+                    effectiveExpiresAt = MockExamClockHelper.ComputeClampedResumeExpiresAt(tracked, pausedAt, lockNowUtc, baseDuration);
+                    tracked.ExpiresAt = effectiveExpiresAt;
+                    tracked.PausedAt = null;
+                }
+                else
+                {
+                    if (tracked.ExpiresAt > lockNowUtc || lockNowUtc <= tracked.ExpiresAt.AddSeconds(10))
+                    {
+                        return false;
+                    }
+
+                    effectiveExpiresAt = tracked.ExpiresAt;
+                }
+
+                tracked.SubmittedAt ??= effectiveExpiresAt;
                 var mainAnswers = tracked.Answers.Where(a => !a.IsFollowUp).ToList();
                 var answeredMains = mainAnswers.Where(a => !string.IsNullOrWhiteSpace(a.AnswerText)).ToList();
                 var allAnswered = tracked.Answers.Where(a => !string.IsNullOrWhiteSpace(a.AnswerText)).ToList();

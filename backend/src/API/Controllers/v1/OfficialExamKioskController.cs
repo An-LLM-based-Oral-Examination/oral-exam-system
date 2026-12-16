@@ -49,8 +49,11 @@ public sealed class UploadTicketCheckInPhotoFormRequest
 [ApiController]
 [Route("api/v1/official-exams")]
 [Authorize(Roles = "student")]
-public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
+public sealed class OfficialExamKioskController(
+    ISender sender,
+    KioskSecurityOptions? kioskSecurityOptions = null) : ControllerBase
 {
+    private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     [HttpPost("tickets/{ticketId:guid}/heartbeat")]
     [ProducesResponseType(typeof(KioskHeartbeatResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -115,6 +118,11 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var result = await sender.Send(
             new CompleteTicketSectionCommand(
                 actorId.Value,
@@ -151,6 +159,11 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
         }
 
         var result = await sender.Send(
@@ -190,6 +203,11 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var result = await sender.Send(
             new ConsumeSlotAudioPlayCommand(
                 actorId.Value,
@@ -224,6 +242,11 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
         }
 
         if (request is null)
@@ -268,6 +291,11 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var result = await sender.Send(
             new RefreshTicketMediaUrlsCommand(
                 actorId.Value,
@@ -293,6 +321,11 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
     {
         var actorId = GetActorId();
         if (actorId is null) return Unauthorized();
+
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
 
         var result = await sender.Send(new ConsumeKioskEmergencyExitChallengeCommand(
             actorId.Value,
@@ -366,6 +399,22 @@ public sealed class OfficialExamKioskController(ISender sender) : ControllerBase
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);
+    }
+
+    private IActionResult? CheckMinimumKioskVersion()
+    {
+        if (!_kioskSecurityOptions.EnforceMinimumVersion)
+        {
+            return null;
+        }
+
+        var version = ResolveHeader(OfficialExamDeviceGuard.KioskVersionHeaderName);
+        if (!KioskVersionPolicy.IsSupported(version, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return KioskProblem(KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
+        return null;
     }
 
     private string? ResolveRemoteIpAddress()

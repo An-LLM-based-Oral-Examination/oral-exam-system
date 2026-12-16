@@ -46,17 +46,12 @@ public sealed class ReassignExamShiftStaffCommandHandler(
             return Result<ReassignExamShiftStaffResponseDto>.Failure("VALIDATION: Mã ca thi không được để trống.");
         }
 
-        if (request.ProctorUserId == Guid.Empty)
-        {
-            return Result<ReassignExamShiftStaffResponseDto>.Failure("VALIDATION: Vui lòng chọn Giám thị hợp lệ.");
-        }
-
         if (request.ExaminerUserId == Guid.Empty)
         {
             return Result<ReassignExamShiftStaffResponseDto>.Failure("VALIDATION: Vui lòng chọn Giám khảo hợp lệ.");
         }
 
-        if (request.ProctorUserId == request.ExaminerUserId)
+        if (request.ProctorUserId != Guid.Empty && request.ProctorUserId == request.ExaminerUserId)
         {
             return Result<ReassignExamShiftStaffResponseDto>.Failure(
                 "VALIDATION: Giám thị và Giám khảo phải là hai người khác nhau.");
@@ -104,17 +99,7 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                             "CONFLICT: Ca thi đã công bố điểm, không thể thay đổi nhân sự Giám thị/Giám khảo.");
                     }
 
-                    var proctor = await context.Users
-                        .AsNoTracking()
-                        .Where(u => u.Id == request.ProctorUserId && u.IsActive && u.Role == UserRole.Proctor)
-                        .Select(u => new { u.Id, u.FullName })
-                        .FirstOrDefaultAsync(ct);
-
-                    if (proctor is null)
-                    {
-                        return Result<ReassignExamShiftStaffResponseDto>.Failure(
-                            "UNPROCESSABLE: Giám thị phải là tài khoản Giám thị (proctor) đang hoạt động.");
-                    }
+                    var isCompleted = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase);
 
                     var examiner = await context.Users
                         .AsNoTracking()
@@ -125,12 +110,49 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                     if (examiner is null)
                     {
                         return Result<ReassignExamShiftStaffResponseDto>.Failure(
-                            "UNPROCESSABLE: Giám khảo phải là tài khoản Giảng viên (lecturer) đang hoạt động.");
+                            "UNPROCESSABLE: Giám khảo phải là tài khoản Giảng viên đang hoạt động.");
                     }
 
-                    // Chỉ kiểm tra trùng khung giờ khi ca chưa kết thúc; ca đã completed cho phép đổi Giám khảo hậu kiểm bất đồng bộ.
-                    if (!string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+                    Guid effectiveProctorId;
+                    string effectiveProctorName;
+
+                    if (isCompleted)
                     {
+                        if (request.ProctorUserId != Guid.Empty && shift.ProctorUserId != request.ProctorUserId)
+                        {
+                            return Result<ReassignExamShiftStaffResponseDto>.Failure(
+                                "CONFLICT: Ca thi đã kết thúc nên không thể thay đổi Giám thị lịch sử của phòng thi. Chỉ có thể phân công lại Giám khảo hậu kiểm.");
+                        }
+
+                        if (shift.ProctorUserId.HasValue && shift.ProctorUserId.Value == examiner.Id)
+                        {
+                            return Result<ReassignExamShiftStaffResponseDto>.Failure(
+                                "VALIDATION: Giám thị và Giám khảo phải là hai người khác nhau.");
+                        }
+
+                        effectiveProctorId = shift.ProctorUserId ?? Guid.Empty;
+                        effectiveProctorName = shift.ProctorUser?.FullName ?? string.Empty;
+                    }
+                    else
+                    {
+                        if (request.ProctorUserId == Guid.Empty)
+                        {
+                            return Result<ReassignExamShiftStaffResponseDto>.Failure(
+                                "VALIDATION: Vui lòng chọn Giám thị hợp lệ.");
+                        }
+
+                        var proctor = await context.Users
+                            .AsNoTracking()
+                            .Where(u => u.Id == request.ProctorUserId && u.IsActive && u.Role == UserRole.Proctor)
+                            .Select(u => new { u.Id, u.FullName })
+                            .FirstOrDefaultAsync(ct);
+
+                        if (proctor is null)
+                        {
+                            return Result<ReassignExamShiftStaffResponseDto>.Failure(
+                                "UNPROCESSABLE: Giám thị phải là tài khoản Giám thị đang hoạt động.");
+                        }
+
                         var staffConflict = await OfficialExamSchedulingHelper.FindStaffScheduleConflictAsync(
                             context,
                             OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime),
@@ -144,6 +166,9 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                         {
                             return Result<ReassignExamShiftStaffResponseDto>.Failure(staffConflict);
                         }
+
+                        effectiveProctorId = proctor.Id;
+                        effectiveProctorName = proctor.FullName;
                     }
 
                     var now = _clock.GetUtcNow().UtcDateTime;
@@ -152,7 +177,11 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                     var oldExaminerId = shift.ExaminerUserId;
                     var oldExaminerName = shift.ExaminerUser?.FullName;
 
-                    shift.ProctorUserId = proctor.Id;
+                    if (!isCompleted)
+                    {
+                        shift.ProctorUserId = effectiveProctorId;
+                    }
+
                     shift.ExaminerUserId = examiner.Id;
 
                     context.AuditLogs.Add(new AuditLog
@@ -171,8 +200,8 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                         }, AuditJsonOptions),
                         NewValues = JsonSerializer.Serialize(new
                         {
-                            proctorUserId = proctor.Id,
-                            proctorName = proctor.FullName,
+                            proctorUserId = shift.ProctorUserId,
+                            proctorName = isCompleted ? oldProctorName : effectiveProctorName,
                             examinerUserId = examiner.Id,
                             examinerName = examiner.FullName,
                             reason = trimmedReason
@@ -185,8 +214,8 @@ public sealed class ReassignExamShiftStaffCommandHandler(
                     return Result<ReassignExamShiftStaffResponseDto>.Success(
                         new ReassignExamShiftStaffResponseDto(
                             shift.Id,
-                            proctor.Id,
-                            proctor.FullName,
+                            effectiveProctorId,
+                            effectiveProctorName,
                             examiner.Id,
                             examiner.FullName,
                             now));

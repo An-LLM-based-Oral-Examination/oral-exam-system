@@ -840,7 +840,11 @@ public class ContractCompletenessTests
         ungradedRes.Error.Should().StartWith("UNPROCESSABLE:");
 
         // Override điểm dùng alias Comment (theo §5.8.2 API Contract)
+        var rubricId = Guid.NewGuid();
         var criterionId = Guid.NewGuid();
+        db.Rubrics.Add(new Rubric { Id = rubricId, CourseId = Guid.NewGuid(), Name = "Rubric Override", TotalMaxScore = 10.0m });
+        db.RubricCriteria.Add(new RubricCriterion { Id = criterionId, RubricId = rubricId, CriterionName = "Kiến thức cốt lõi", MaxScore = 10.0m, OrderIndex = 1 });
+        await db.SaveChangesAsync();
         var overrideHandler = new OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore.OverrideExamScoreCommandHandler(db);
         var overrideRes = await overrideHandler.Handle(
             new OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore.OverrideExamScoreCommand(

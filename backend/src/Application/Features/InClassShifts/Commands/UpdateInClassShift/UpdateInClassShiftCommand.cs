@@ -28,7 +28,7 @@ public sealed class UpdateInClassShiftCommandHandler(IApplicationDbContext conte
             var error = await InClassShiftMutationGuard.AuthorizeAsync(context, request.ActorUserId, shift, ct)
                 ?? await InClassShiftMutationGuard.CheckMutableAsync(context, shift, ct, deleting: false);
             if (error is not null) return Result.Failure(error);
-            if (!InClassShiftAcademicContext.IsOperational(shift.Class)) return Result.Failure(InClassShiftErrors.ClassNotFound);
+            if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, ct)) return Result.Failure(InClassShiftErrors.ClassNotFound);
             if (string.IsNullOrWhiteSpace(request.ShiftName) || request.ShiftName.Trim().Length > 255)
                 return Result.Failure("Tên ca thi phải có từ 1 đến 255 ký tự.");
             var start = ToUtc(request.StartTime);

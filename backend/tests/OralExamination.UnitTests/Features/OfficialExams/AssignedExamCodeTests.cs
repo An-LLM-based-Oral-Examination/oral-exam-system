@@ -204,8 +204,8 @@ public sealed class AssignedExamCodeTests
         audit.OldValues.Should().Contain(assigned.Value.ExamCode);
         audit.NewValues.Should().Contain(transferred.Value.ExamCode);
 
-        var afterStart = new UpdateExamTicketCommandHandler(context, new FixedTimeProvider(futureStart.AddMinutes(1)));
-        var denied = await afterStart.Handle(new UpdateExamTicketCommand(
+        var afterEnd = new UpdateExamTicketCommandHandler(context, new FixedTimeProvider(futureStart.AddHours(2).AddMinutes(1)));
+        var denied = await afterEnd.Handle(new UpdateExamTicketCommand(
             officer.Id, UserRole.ExaminationOfficer, assigned.Value.Id, firstShift.Id, 1), default);
         denied.IsSuccess.Should().BeFalse();
         (await context.StudentExamTickets.SingleAsync()).ExamCode.Should().Be(transferred.Value.ExamCode);

@@ -70,6 +70,8 @@ public sealed class StudentOfficialExamSummaryDto
     public string ShiftStatus { get; init; } = string.Empty;
     public DateTime? SubmittedAt { get; init; }
     public bool IsAbsent { get; init; }
+    public bool IsSuspended { get; init; }
+    public string? SuspensionReason { get; init; }
     public bool HasNoAnswers { get; init; }
     public decimal? FinalScore { get; init; }
     public bool IsLocked { get; init; }
@@ -143,6 +145,10 @@ public sealed class StudentOfficialExamGradeDto
     public string CourseCode { get; init; } = string.Empty;
     public string Status { get; init; } = string.Empty;
     public bool IsLocked { get; init; }
+    public bool IsAbsent { get; init; }
+    public bool IsSuspended { get; init; }
+    public bool HasNoAnswers { get; init; }
+    public string? SuspensionReason { get; init; }
     public decimal? TotalScore { get; init; }
     public DateTime? PublishedAt { get; init; }
     public string? PublishedBy { get; init; }

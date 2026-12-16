@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.InClassShifts.Commands.CloseDueInClassShifts;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.InClassShifts;
@@ -93,6 +95,17 @@ public static class InClassShiftLifecycle
         Guid? classId = null,
         Guid? shiftId = null)
     {
+        var closed = await CloseDueWithDetailsAsync(context, utcNow, cancellationToken, classId, shiftId);
+        return closed.Count;
+    }
+
+    public static async Task<IReadOnlyList<ClosedInClassShiftSummary>> CloseDueWithDetailsAsync(
+        IApplicationDbContext context,
+        DateTime utcNow,
+        CancellationToken cancellationToken,
+        Guid? classId = null,
+        Guid? shiftId = null)
+    {
         var query = context.InClassExamShifts.Where(shift =>
             (shift.Status == "SCHEDULED" || shift.Status == "IN_PROGRESS") &&
             !shift.IsLocked &&
@@ -109,17 +122,25 @@ public static class InClassShiftLifecycle
         }
 
         var due = await query.ToListAsync(cancellationToken);
+        if (due.Count == 0)
+        {
+            return Array.Empty<ClosedInClassShiftSummary>();
+        }
+
         foreach (var shift in due)
         {
             shift.Status = "CLOSED";
             shift.UpdatedAt = utcNow;
         }
 
-        if (due.Count > 0)
-        {
-            await context.SaveChangesAsync(cancellationToken);
-        }
+        await context.SaveChangesAsync(cancellationToken);
 
-        return due.Count;
+        return due
+            .Select(shift => new ClosedInClassShiftSummary(
+                shift.Id,
+                shift.ShiftName,
+                shift.Status,
+                shift.UpdatedAt ?? utcNow))
+            .ToList();
     }
 }

@@ -365,9 +365,13 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
 
         if (isExamQuestion && draft.StructureId.HasValue &&
             !await _context.ExamStructures.AsNoTracking().AnyAsync(
-                s => s.Id == draft.StructureId.Value && s.CourseId == courseId && s.IsActive, cancellationToken))
+                s => s.Id == draft.StructureId.Value
+                    && s.CourseId == courseId
+                    && s.IsActive
+                    && s.StructureKind == ExamStructureKind.Official,
+                cancellationToken))
         {
-            return ("Cấu trúc đề (ExamStructure) không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.", null);
+            return ("Cấu trúc đề (ExamStructure) gắn cho câu hỏi thi thật phải là Khung đề thi thật (OFFICIAL) đang hoạt động và thuộc môn học của câu hỏi.", null);
         }
 
         if (!draft.CloId.HasValue || draft.CloId.Value == Guid.Empty)

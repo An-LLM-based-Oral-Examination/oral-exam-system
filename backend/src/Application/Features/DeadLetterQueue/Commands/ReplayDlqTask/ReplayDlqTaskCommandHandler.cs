@@ -37,7 +37,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
         if (dlqItem == null)
         {
-            return Result<Unit>.Failure("Không tìm thấy tác vụ DLQ với Id đã cho.");
+            return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy tác vụ xử lý lại tương ứng.");
         }
 
         if (!await DlqAuthorization.CanAccessAsync(_context, actor, dlqItem, cancellationToken))
@@ -45,7 +45,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
         if (dlqItem.Status == "resolved")
         {
-            return Result<Unit>.Failure("Tác vụ DLQ đã được giải quyết (resolved) trước đó.");
+            return Result<Unit>.Failure("CONFLICT: Tác vụ xử lý lại đã được giải quyết trước đó.");
         }
 
         var canonicalFlow = DlqAuthorization.Flow(dlqItem);
@@ -57,18 +57,18 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
         {
             if (isPracticeOrMockTask && !string.Equals(request.ActorRole, "admin", StringComparison.OrdinalIgnoreCase))
             {
-                return Result<Unit>.Failure("FORBIDDEN: Chỉ có Quản trị viên (Admin) mới có quyền replay tác vụ Luyện tập hoặc Thi thử.");
+                return Result<Unit>.Failure("FORBIDDEN: Chỉ có Quản trị viên mới có quyền chạy lại tác vụ Luyện tập hoặc Thi thử.");
             }
 
             if (isOfficialTask && !string.Equals(request.ActorRole, "examination_officer", StringComparison.OrdinalIgnoreCase))
             {
-                return Result<Unit>.Failure("FORBIDDEN: Chỉ có Cán bộ Khảo thí (Examination Officer) mới có quyền replay tác vụ Thi thật.");
+                return Result<Unit>.Failure("FORBIDDEN: Chỉ có Cán bộ Khảo thí mới có quyền chạy lại tác vụ Thi thật.");
             }
 
             if (isInClassTask &&
                 !string.Equals(request.ActorRole, "admin", StringComparison.OrdinalIgnoreCase))
             {
-                return Result<Unit>.Failure("FORBIDDEN: Chỉ có Quản trị viên (Admin) mới có quyền replay tác vụ Ca thi trong lớp.");
+                return Result<Unit>.Failure("FORBIDDEN: Chỉ có Quản trị viên mới có quyền chạy lại tác vụ Ca thi trong lớp.");
             }
         }
 
@@ -87,14 +87,14 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
             {
                 officialTask = JsonSerializer.Deserialize<OfficialExamGradingTask>(dlqItem.PayloadJson, options);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return Result<Unit>.Failure($"Không thể giải mã dữ liệu tác vụ (PayloadJson): {ex.Message}");
+                return Result<Unit>.Failure("Không thể giải mã dữ liệu tác vụ do định dạng không hợp lệ.");
             }
 
             if (officialTask == null || (officialTask.JobId == Guid.Empty && officialTask.SubmissionId == Guid.Empty))
             {
-                return Result<Unit>.Failure("Dữ liệu tác vụ OfficialExamGrading sau khi giải mã không hợp lệ.");
+                return Result<Unit>.Failure("Dữ liệu tác vụ chấm thi chính thức sau khi giải mã không hợp lệ.");
             }
 
             var lookupJob = await _context.GradingJobs
@@ -103,7 +103,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
             if (lookupJob == null)
             {
-                return Result<Unit>.Failure("Không tìm thấy GradingJob tương ứng với tác vụ DLQ này.");
+                return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy công việc chấm điểm tương ứng với tác vụ xử lý lại này.");
             }
 
             var ticketId = await _context.ExamQuestionSubmissions
@@ -118,29 +118,32 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
                     .FirstOrDefaultAsync(q => q.Id == request.Id, ct);
                 if (trackedDlq == null)
                 {
-                    return Result<Unit>.Failure("Không tìm thấy tác vụ DLQ với Id đã cho.");
+                    return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy tác vụ xử lý lại tương ứng.");
                 }
 
                 if (trackedDlq.Status == "resolved")
                 {
-                    return Result<Unit>.Failure("Tác vụ DLQ đã được giải quyết (resolved) trước đó.");
+                    return Result<Unit>.Failure("CONFLICT: Tác vụ xử lý lại đã được giải quyết trước đó.");
                 }
 
                 var job = await _context.GradingJobs
                     .FirstOrDefaultAsync(j => j.Id == lookupJob.Id, ct);
                 if (job == null)
                 {
-                    return Result<Unit>.Failure("Không tìm thấy GradingJob tương ứng với tác vụ DLQ này.");
+                    return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy công việc chấm điểm tương ứng với tác vụ xử lý lại này.");
                 }
 
                 var submission = await _context.ExamQuestionSubmissions
                     .Include(s => s.Ticket)
+                        .ThenInclude(t => t!.LecturerAudit)
                     .FirstOrDefaultAsync(s => s.Id == job.SubmissionId, ct)
                     ?? await _context.ExamQuestionSubmissions
                         .FirstOrDefaultAsync(s => s.Id == job.SubmissionId, ct);
 
-                var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true ||
-                    string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase);
+                var isTicketLockedOrPublished = submission?.Ticket?.IsLocked == true
+                    || submission?.Ticket?.LecturerAudit?.IsLocked == true
+                    || submission?.Ticket?.GradesPublishedAt.HasValue == true
+                    || string.Equals(submission?.Ticket?.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase);
 
                 if (isTicketLockedOrPublished)
                 {
@@ -148,19 +151,19 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
                     trackedDlq.ResolvedAt = now;
                     trackedDlq.NextRetryAt = null;
                     trackedDlq.LastAttemptAt = now;
-                    trackedDlq.ResolutionNotes = "Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.";
+                    trackedDlq.ResolutionNotes = "Bỏ qua xử lý lại do vé thi đã khóa một chiều hoặc đã công bố điểm.";
                     if (wasAbandoned) trackedDlq.RetryCount = 0;
                     if (request.ActorUserId.HasValue) trackedDlq.ResolvedByUserId = request.ActorUserId.Value;
 
                     await _context.SaveChangesAsync(ct);
-                    return Result<Unit>.Failure("SKIPPED: Bỏ qua replay do vé thi đã khóa một chiều hoặc đã công bố điểm.");
+                    return Result<Unit>.Failure("Bỏ qua xử lý lại do vé thi đã khóa một chiều hoặc đã công bố điểm.");
                 }
 
                 if (string.Equals(job.Status, "processing", StringComparison.OrdinalIgnoreCase)
                     && (!job.LockedUntil.HasValue || job.LockedUntil.Value > now))
                 {
                     return Result<Unit>.Failure(
-                        "CONFLICT: Tác vụ chấm điểm đang được worker xử lý (lease còn hiệu lực), vui lòng chờ hoàn tất trước khi thử lại.");
+                        "CONFLICT: Tác vụ chấm điểm đang được hệ thống xử lý, vui lòng chờ hoàn tất trước khi thử lại.");
                 }
 
                 var isOfficialSubmissionAlreadyGraded = submission != null &&
@@ -241,7 +244,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
             if (sessionId == Guid.Empty)
             {
-                return Result<Unit>.Failure("Dữ liệu tác vụ MockExamGrading không chứa SessionId hợp lệ.");
+                return Result<Unit>.Failure("Dữ liệu tác vụ chấm thi thử không chứa mã phiên thi hợp lệ.");
             }
 
             var session = await _context.MockExamSessions
@@ -249,7 +252,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
             if (session == null)
             {
-                return Result<Unit>.Failure("Không tìm thấy MockExamSession tương ứng với tác vụ DLQ này.");
+                return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy phiên thi thử tương ứng với tác vụ xử lý lại này.");
             }
 
             if (!string.Equals(session.Status, "graded", StringComparison.OrdinalIgnoreCase) &&
@@ -281,7 +284,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
                             dlqItem.LastAttemptAt = now;
                             dlqItem.ErrorMessage = submitRes.Error;
                             await _context.SaveChangesAsync(cancellationToken);
-                            return Result<Unit>.Failure($"Replay chấm thi thử thất bại: {submitRes.Error}");
+                            return Result<Unit>.Failure($"Chạy lại chấm thi thử thất bại: {StripInternalPrefix(submitRes.Error)}");
                         }
                     }
                     catch (Exception ex)
@@ -289,7 +292,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
                         dlqItem.LastAttemptAt = now;
                         dlqItem.ErrorMessage = ex.Message;
                         await _context.SaveChangesAsync(cancellationToken);
-                        return Result<Unit>.Failure($"Replay chấm thi thử thất bại: {ex.Message}");
+                        return Result<Unit>.Failure("Chạy lại chấm thi thử thất bại do lỗi hệ thống tạm thời, vui lòng thử lại sau.");
                     }
                 }
             }
@@ -312,7 +315,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
             if (IsInFlight(dlqItem, now))
             {
-                return Result<Unit>.Failure("CONFLICT: Tác vụ DLQ này vừa được đưa lại vào hàng đợi chấm điểm, vui lòng chờ hệ thống xử lý trước khi thử lại.");
+                return Result<Unit>.Failure("CONFLICT: Tác vụ xử lý lại này vừa được đưa lại vào hàng đợi chấm điểm, vui lòng chờ hệ thống xử lý trước khi thử lại.");
             }
 
             GradingTask? inClassTask = null;
@@ -328,18 +331,18 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
                         submissionId = inClassTask.InClassSubmissionId.Value;
                     }
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     if (submissionId == Guid.Empty)
                     {
-                        return Result<Unit>.Failure($"Không thể giải mã dữ liệu tác vụ (PayloadJson): {ex.Message}");
+                        return Result<Unit>.Failure("Không thể giải mã dữ liệu tác vụ do định dạng không hợp lệ.");
                     }
                 }
             }
 
             if (submissionId == Guid.Empty)
             {
-                return Result<Unit>.Failure("Dữ liệu tác vụ InClassGrading không chứa InClassSubmissionId hoặc CorrelationId hợp lệ.");
+                return Result<Unit>.Failure("Dữ liệu tác vụ chấm ca thi trong lớp không chứa mã bài nộp hợp lệ.");
             }
 
             var submission = await _context.InClassExamSubmissions
@@ -347,7 +350,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
             if (submission == null)
             {
-                return Result<Unit>.Failure("Không tìm thấy InClassExamSubmission tương ứng với tác vụ DLQ này.");
+                return Result<Unit>.Failure("NOT_FOUND: Không tìm thấy bài nộp ca thi trong lớp tương ứng với tác vụ xử lý lại này.");
             }
 
             var shift = await _context.InClassExamShifts
@@ -412,7 +415,7 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
 
         if (IsInFlight(dlqItem, now))
         {
-            return Result<Unit>.Failure("CONFLICT: Tác vụ DLQ này vừa được đưa lại vào hàng đợi chấm điểm, vui lòng chờ hệ thống xử lý trước khi thử lại.");
+            return Result<Unit>.Failure("CONFLICT: Tác vụ xử lý lại này vừa được đưa lại vào hàng đợi chấm điểm, vui lòng chờ hệ thống xử lý trước khi thử lại.");
         }
 
         GradingTask? gradingTask;
@@ -420,14 +423,14 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
         {
             gradingTask = JsonSerializer.Deserialize<GradingTask>(dlqItem.PayloadJson, options);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return Result<Unit>.Failure($"Không thể giải mã dữ liệu tác vụ (PayloadJson): {ex.Message}");
+            return Result<Unit>.Failure("Không thể giải mã dữ liệu tác vụ do định dạng không hợp lệ.");
         }
 
         if (gradingTask == null)
         {
-            return Result<Unit>.Failure("Dữ liệu tác vụ sau khi giải mã là rỗng (null).");
+            return Result<Unit>.Failure("Dữ liệu tác vụ sau khi giải mã bị rỗng.");
         }
 
         if (gradingTask.AnswerId != Guid.Empty)
@@ -473,4 +476,19 @@ public class ReplayDlqTaskCommandHandler : IRequestHandler<ReplayDlqTaskCommand,
         dlqItem.NextRetryAt.Value > now &&
         dlqItem.LastAttemptAt.HasValue &&
         dlqItem.LastAttemptAt.Value >= now.AddMinutes(-2);
+
+    private static string StripInternalPrefix(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error)) return string.Empty;
+        string[] prefixes = ["FORBIDDEN:", "LOCKED:", "CONFLICT:", "NOT_FOUND:", "BAD_REQUEST:", "UNPROCESSABLE:", "VALIDATION:", "DEFERRED_GRADING:"];
+        var trimmed = error.Trim();
+        foreach (var prefix in prefixes)
+        {
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed[prefix.Length..].Trim();
+            }
+        }
+        return trimmed;
+    }
 }

@@ -1073,7 +1073,7 @@ public sealed class MilestoneM3RegressionTests
         var draftSetUpdate = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, CreatedBy = lec.Id, SetCode = "NR-DRAFT-UP", Status = ExamSetStatus.Draft, IsActive = true };
         draftSetUpdate.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = draftSetUpdate.Id, ExamQuestionId = inlineDraftUpdateQ.Id, SourceQuestionId = inlineDraftUpdateQ.Id, OrderIndex = 1 });
 
-        var needsRevSetSubmit = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, CreatedBy = lec.Id, SetCode = "NR-SUB-INLINE", Status = ExamSetStatus.NeedsRevision, IsActive = true };
+        var needsRevSetSubmit = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, CreatedBy = lec.Id, SetCode = "NR-SUB-INLINE", Status = ExamSetStatus.Draft, IsActive = true };
         needsRevSetSubmit.ExamSetQuestions.Add(new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = needsRevSetSubmit.Id, ExamQuestionId = inlineNeedsRevSubmitQ.Id, SourceQuestionId = inlineNeedsRevSubmitQ.Id, OrderIndex = 1 });
 
         var blockedBankSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, CreatedBy = lec.Id, SetCode = "NR-SUB-BANK", Status = ExamSetStatus.Draft, IsActive = true };

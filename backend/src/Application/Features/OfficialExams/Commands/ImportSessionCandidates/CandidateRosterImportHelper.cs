@@ -43,7 +43,8 @@ internal sealed record CandidateRosterEvaluation(
     string Mode,
     CandidateRosterImportPreviewResponse Preview,
     IReadOnlyList<Guid> ValidStudentIds,
-    IReadOnlyList<Guid> NetNewStudentIds);
+    IReadOnlyList<Guid> NetNewStudentIds,
+    IReadOnlyList<Guid> RevocableTicketIds);
 
 internal static class CandidateRosterImportEvaluator
 {
@@ -62,13 +63,13 @@ internal static class CandidateRosterImportEvaluator
         if (!CandidateRosterImportMode.TryNormalize(rawMode, out var mode))
         {
             return Result<CandidateRosterEvaluation>.Failure(
-                "BAD_REQUEST: Chế độ nhập danh sách (mode) chỉ chấp nhận REPLACE hoặc APPEND.");
+                "BAD_REQUEST: Chế độ cập nhật danh sách không hợp lệ. Vui lòng chọn \"Thay thế danh sách cũ\" hoặc \"Thêm vào danh sách hiện có\".");
         }
 
         if (rows is null || rows.Count == 0)
         {
             return Result<CandidateRosterEvaluation>.Failure(
-                "BAD_REQUEST: Danh sách thí sinh không có dòng dữ liệu nào.");
+                "BAD_REQUEST: Tệp danh sách thí sinh không có dòng dữ liệu nào. Vui lòng kiểm tra lại tệp tải lên.");
         }
 
         if (rows.Count > OfficialExamRules.MaxCandidateRosterRows)
@@ -99,7 +100,7 @@ internal static class CandidateRosterImportEvaluator
         if (normalizedSessionStatus is "concluded" or "cancelled" or "grading" or "auditing")
         {
             return Result<CandidateRosterEvaluation>.Failure(
-                "CONFLICT: Không thể nhập hoặc thay đổi danh sách thí sinh cho kỳ thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm.");
+                "CONFLICT: Đợt thi đã kết thúc, đã hủy hoặc đang trong giai đoạn chấm/hậu kiểm nên không thể cập nhật danh sách thí sinh.");
         }
 
         var resolvedSemesterId = session.SemesterId;
@@ -112,20 +113,54 @@ internal static class CandidateRosterImportEvaluator
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
-        var sessionShiftIds = await context.RealExamSessionShifts
+        var activeShifts = await context.RealExamSessionShifts
             .AsNoTracking()
             .Where(sh => sh.SessionId == session.Id && sh.Status.ToLower() != ExamShiftWindow.Cancelled)
-            .Select(sh => sh.Id)
+            .Select(sh => new
+            {
+                sh.Id,
+                sh.Status,
+                sh.IsExamPublished,
+                sh.PublishedAt
+            })
             .ToListAsync(cancellationToken);
 
-        var hasAllocatedTickets = sessionShiftIds.Count > 0 && await context.StudentExamTickets
-            .AsNoTracking()
-            .AnyAsync(t => sessionShiftIds.Contains(t.ShiftId), cancellationToken);
+        var sessionShiftIds = activeShifts.Select(sh => sh.Id).ToList();
+        var existingTickets = sessionShiftIds.Count == 0
+            ? []
+            : await context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => sessionShiftIds.Contains(t.ShiftId))
+                .Select(t => new
+                {
+                    t.Id,
+                    t.ShiftId,
+                    t.StudentId
+                })
+                .ToListAsync(cancellationToken);
 
-        if (mode == CandidateRosterImportMode.Replace && hasAllocatedTickets)
+        if (mode == CandidateRosterImportMode.Replace && existingTickets.Count > 0)
         {
-            return Result<CandidateRosterEvaluation>.Failure(
-                "CONFLICT: Kỳ thi đã có sinh viên được phân bổ vé thi nên không thể dùng chế độ REPLACE. Hãy dùng chế độ APPEND để bổ sung thí sinh mới.");
+            var hasPublishedOrStartedShift = activeShifts.Any(sh =>
+                sh.IsExamPublished
+                || sh.PublishedAt.HasValue
+                || !string.Equals(sh.Status, "scheduled", StringComparison.OrdinalIgnoreCase));
+
+            var sessionTicketsQuery = context.StudentExamTickets.Where(t => sessionShiftIds.Contains(t.ShiftId));
+            var hasEvidenceOrAttendanceHistory = hasPublishedOrStartedShift
+                || await ShiftMutationGuard.HasProtectedTicketActivityAsync(context, sessionTicketsQuery, cancellationToken)
+                || await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(
+                    sub => sessionTicketsQuery.Any(t => t.Id == sub.TicketId), cancellationToken)
+                || await context.ExamAntiCheatLogs.AsNoTracking().AnyAsync(
+                    log => sessionShiftIds.Contains(log.ShiftId) || sessionTicketsQuery.Any(t => t.Id == log.TicketId), cancellationToken)
+                || await context.AppealRequests.AsNoTracking().AnyAsync(
+                    appeal => sessionTicketsQuery.Any(t => t.Id == appeal.TicketId), cancellationToken);
+
+            if (hasEvidenceOrAttendanceHistory)
+            {
+                return Result<CandidateRosterEvaluation>.Failure(
+                    "CONFLICT: Đợt thi đã mở đề hoặc đã có thí sinh điểm danh/làm bài nên không thể thay thế toàn bộ danh sách. Vui lòng chọn \"Thêm vào danh sách hiện có\" để bổ sung thí sinh mới.");
+            }
         }
 
         var existingCandidateIds = (await context.OfficialExamCandidates
@@ -267,6 +302,28 @@ internal static class CandidateRosterImportEvaluator
         var canCommit = invalidCount == 0 && rows.Count > 0;
         var recommendedTotalRooms = OfficialExamSchedulingHelper.ComputeRecommendedRoomCount(projectedTotal);
 
+        var revocableTicketIds = new List<Guid>();
+        var preservedTicketCount = 0;
+        if (mode == CandidateRosterImportMode.Replace && existingTickets.Count > 0)
+        {
+            var validStudentSet = validStudentIds.ToHashSet();
+            foreach (var ticket in existingTickets)
+            {
+                if (validStudentSet.Contains(ticket.StudentId))
+                {
+                    preservedTicketCount++;
+                }
+                else
+                {
+                    revocableTicketIds.Add(ticket.Id);
+                }
+            }
+        }
+        else if (existingTickets.Count > 0)
+        {
+            preservedTicketCount = existingTickets.Count;
+        }
+
         var preview = new CandidateRosterImportPreviewResponse(
             session.Id,
             session.ExamAttemptType,
@@ -281,7 +338,9 @@ internal static class CandidateRosterImportEvaluator
             OfficialExamRules.DefaultShiftCapacity,
             recommendedTotalRooms,
             issues,
-            previewRows);
+            previewRows,
+            revocableTicketIds.Count,
+            preservedTicketCount);
 
         return Result<CandidateRosterEvaluation>.Success(new CandidateRosterEvaluation(
             session.Id,
@@ -289,6 +348,7 @@ internal static class CandidateRosterImportEvaluator
             mode,
             preview,
             validStudentIds,
-            netNewStudentIds));
+            netNewStudentIds,
+            revocableTicketIds));
     }
 }

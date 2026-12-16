@@ -21,7 +21,10 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public class OfficialExamCheckInTests
 {
-    private static readonly DateTime InsideShift = new(2026, 10, 20, 8, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime ShiftDayUtc = DateTime.UtcNow.Date.AddDays(1);
+    private static readonly DateTime ShiftStartUtc = ShiftDayUtc.AddHours(7);
+    private static readonly DateTime ShiftEndUtc = ShiftDayUtc.AddHours(9);
+    private static readonly DateTime InsideShift = ShiftDayUtc.AddHours(8);
     [Fact]
     public async Task CreateSession_ExaminationOfficer_StoresSafeDefaultsAndInputMode()
     {
@@ -116,8 +119,8 @@ public class OfficialExamCheckInTests
             session.Id,
             "Ca sáng",
             "Lab 7.1",
-            new DateTime(2026, 10, 20, 7, 0, 0, DateTimeKind.Utc),
-            new DateTime(2026, 10, 20, 9, 0, 0, DateTimeKind.Utc),
+            ShiftStartUtc,
+            ShiftEndUtc,
             lecturerProctor.Id,
             examiner.Id), CancellationToken.None);
         rejectedLecturerProctor.IsSuccess.Should().BeFalse();
@@ -128,8 +131,8 @@ public class OfficialExamCheckInTests
             session.Id,
             "Ca sáng",
             "Lab 7.1",
-            new DateTime(2026, 10, 20, 7, 0, 0, DateTimeKind.Utc),
-            new DateTime(2026, 10, 20, 9, 0, 0, DateTimeKind.Utc),
+            ShiftStartUtc,
+            ShiftEndUtc,
             proctor.Id,
             examiner.Id), CancellationToken.None);
 
@@ -155,8 +158,8 @@ public class OfficialExamCheckInTests
                 session.Id,
                 "Ca demo",
                 "Lab demo",
-                new DateTime(2026, 10, 21, 7, 0, 0, DateTimeKind.Utc),
-                new DateTime(2026, 10, 21, 9, 0, 0, DateTimeKind.Utc),
+                ShiftStartUtc.AddDays(1),
+                ShiftEndUtc.AddDays(1),
                 proctor.Id,
                 examiner.Id,
                 OfficialExamRules.DefaultShiftCapacity,
@@ -460,7 +463,7 @@ public class OfficialExamCheckInTests
                 student.Id,
                 ticket.Id,
                 "192.168.1.101",
-                new DateTime(2026, 10, 20, 6, 59, 0, DateTimeKind.Utc)), CancellationToken.None);
+                ShiftStartUtc.AddMinutes(-1)), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
@@ -479,7 +482,7 @@ public class OfficialExamCheckInTests
                 student.Id,
                 ticket.Id,
                 "192.168.1.101",
-                new DateTime(2026, 10, 20, 9, 0, 0, DateTimeKind.Utc)), CancellationToken.None);
+                ShiftEndUtc), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
@@ -533,7 +536,7 @@ public class OfficialExamCheckInTests
             .Handle(new GetMyWorkstationTicketQuery(
                 student.Id,
                 "192.168.1.101",
-                new DateTime(2026, 10, 15, 10, 0, 0, DateTimeKind.Utc)), CancellationToken.None);
+                ShiftStartUtc.AddDays(-5)), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
@@ -642,8 +645,8 @@ public class OfficialExamCheckInTests
             SessionId = sessionId,
             ShiftName = "Ca sáng",
             RoomLab = "Lab 7.1",
-            StartTime = new DateTime(2026, 10, 20, 7, 0, 0, DateTimeKind.Utc),
-            EndTime = new DateTime(2026, 10, 20, 9, 0, 0, DateTimeKind.Utc),
+            StartTime = ShiftStartUtc,
+            EndTime = ShiftEndUtc,
             ProctorUserId = proctorId,
             CheckInPhotoPolicy = CheckInPhotoPolicy.Disabled,
             Status = "scheduled"

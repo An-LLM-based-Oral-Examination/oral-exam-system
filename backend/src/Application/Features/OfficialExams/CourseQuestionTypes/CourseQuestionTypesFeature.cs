@@ -405,6 +405,22 @@ public sealed class UpdateCourseQuestionTypeCommandHandler(IApplicationDbContext
             return Result<CourseQuestionTypeDto>.Failure("CONFLICT: QUESTION_TYPE_NAME_EXISTS: Tên loại câu hỏi đã tồn tại trong môn học này.");
         }
 
+        if (!request.IsActive)
+        {
+            var inUseByActiveOfficialBlueprint = await db.ExamStructureSlots.AsNoTracking()
+                .AnyAsync(s =>
+                    s.QuestionTypeId == entity.Id
+                    && s.Structure != null
+                    && s.Structure.IsActive
+                    && s.Structure.StructureKind == ExamStructureKind.Official,
+                    ct);
+            if (inUseByActiveOfficialBlueprint)
+            {
+                return Result<CourseQuestionTypeDto>.Failure(
+                    "CONFLICT: QUESTION_TYPE_IN_ACTIVE_BLUEPRINT: Không thể tắt hoạt động loại câu hỏi đang được sử dụng trong Khung đề thi thật đang hoạt động.");
+            }
+        }
+
         var now = DateTime.UtcNow;
         var oldValues = $"code={entity.Code};name={entity.Name};archetypeCode={entity.ArchetypeCode};isActive={entity.IsActive};displayOrder={entity.DisplayOrder}";
         entity.Code = trimmedCode;

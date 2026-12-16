@@ -65,11 +65,47 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             return Result<AppealResponseDto>.Failure("FORBIDDEN: Sinh viên không sở hữu vé thi này.");
         }
 
-        // Bắt buộc vé thi phải ở trạng thái PUBLISHED hoặc LOCKED mới cho phép nộp đơn phúc khảo
-        if (!string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
+        // Bắt buộc kiểm tra trạng thái công bố điểm & điều kiện phúc khảo (bao gồm [ABSENT]/[SUSPENDED],
+        // xác nhận điểm và hạn 72 giờ) TRƯỚC khi kiểm tra SubmissionId để không làm lộ dữ liệu trước khi công bố.
+        if (!AppealWindowPolicy.IsPublished(ticket))
         {
-            return Result<AppealResponseDto>.Failure("Chỉ được phép nộp đơn phúc khảo sau khi điểm thi đã được công bố chính thức (PUBLISHED hoặc LOCKED).");
+            return Result<AppealResponseDto>.Failure("CONFLICT: Chỉ được phép nộp đơn phúc khảo sau khi điểm thi đã được công bố chính thức.");
+        }
+
+        var restriction = AppealWindowPolicy.Restriction(ticket, _clock.GetUtcNow().UtcDateTime, _window.Hours);
+        if (restriction != null)
+        {
+            return Result<AppealResponseDto>.Failure("CONFLICT: " + restriction);
+        }
+
+        var scoped = request.SubmissionId.HasValue || request.TargetQuestionId.HasValue;
+        if ((request.TargetItemId.HasValue && !request.TargetQuestionId.HasValue)
+            || (request.TargetQuestionId.HasValue && request.SubmissionId.HasValue))
+        {
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Phạm vi phúc khảo không hợp lệ.");
+        }
+
+        if (scoped && AppealWindowPolicy.WholeTicketOnly(ticket))
+        {
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Vé thi này chỉ được phúc khảo toàn bài.");
+        }
+
+        if (request.TargetQuestionId is Guid questionId)
+        {
+            var question = ticket.SessionSet?.ExamSet?.ExamSetQuestions
+                .FirstOrDefault(q => q.ExamQuestionId == questionId)?.ExamQuestion;
+            if (question is null || (request.TargetItemId is Guid itemId
+                    ? !question.Items.Any(i => i.Id == itemId)
+                    : question.Items.Count > 0))
+            {
+                return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Câu hoặc ý không thuộc đề đã giao.");
+            }
+
+            if (ticket.Submissions.Any(s => s.ExamQuestionId == questionId && s.QuestionItemId == request.TargetItemId
+                && !s.IsFollowUp && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
+            {
+                return Result<AppealResponseDto>.Failure("CONFLICT: Câu này đã có bản nộp. Vui lòng tải lại kết quả.");
+            }
         }
 
         ExamQuestionSubmission? targetSubmission = null;
@@ -90,31 +126,6 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             }
         }
 
-        var restriction = AppealWindowPolicy.Restriction(ticket, _clock.GetUtcNow().UtcDateTime, _window.Hours);
-        if (restriction != null)
-            return Result<AppealResponseDto>.Failure("CONFLICT: " + restriction);
-
-        var scoped = request.SubmissionId.HasValue || request.TargetQuestionId.HasValue;
-        if ((request.TargetItemId.HasValue && !request.TargetQuestionId.HasValue)
-            || (request.TargetQuestionId.HasValue && request.SubmissionId.HasValue))
-            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Phạm vi phúc khảo không hợp lệ.");
-
-        if (scoped && AppealWindowPolicy.WholeTicketOnly(ticket))
-            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Vé thi này chỉ được phúc khảo toàn bài.");
-
-        if (request.TargetQuestionId is Guid questionId)
-        {
-            var question = ticket.SessionSet?.ExamSet?.ExamSetQuestions
-                .FirstOrDefault(q => q.ExamQuestionId == questionId)?.ExamQuestion;
-            if (question is null || (request.TargetItemId is Guid itemId
-                    ? !question.Items.Any(i => i.Id == itemId)
-                    : question.Items.Count > 0))
-                return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Câu hoặc ý không thuộc đề đã giao.");
-            if (ticket.Submissions.Any(s => s.ExamQuestionId == questionId && s.QuestionItemId == request.TargetItemId
-                && !s.IsFollowUp && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
-                return Result<AppealResponseDto>.Failure("CONFLICT: Câu này đã có bản nộp. Vui lòng tải lại kết quả.");
-        }
-
         var existingTicketAppeals = await _context.AppealRequests
             .AsNoTracking()
             .Where(a => a.TicketId == request.TicketId)
@@ -133,9 +144,10 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
             return Result<AppealResponseDto>.Failure("CONFLICT: Đơn phúc khảo cho bài thi này đã tồn tại và đang chờ xử lý.");
         }
 
-        // 2. Chặn nộp lặp lại cùng phạm vi (toàn vé hoặc cùng SubmissionId) sau khi đã có quyết định cuối (APPROVED / REJECTED).
+        // 2. Chặn nộp lặp lại cùng phạm vi (toàn vé hoặc cùng SubmissionId/TargetQuestionId) sau khi đã có quyết định cuối (APPROVED / REJECTED).
         var hasResolvedSameScopeAppeal = existingTicketAppeals.Any(a =>
-            a.SubmissionId == request.SubmissionId && a.TargetQuestionId == request.TargetQuestionId &&
+            a.SubmissionId == request.SubmissionId &&
+            a.TargetQuestionId == request.TargetQuestionId &&
             a.TargetItemId == request.TargetItemId &&
             (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected));
 
@@ -270,10 +282,11 @@ public sealed class CreateAppealCommandHandler : IRequestHandler<CreateAppealCom
         await _context.SaveChangesAsync(cancellationToken);
 
         Semester? semester = null;
-        if (ticket.Shift?.Session is not null && ticket.Shift.Session.SemesterId != Guid.Empty)
+        var resolvedSemesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(ticket.Shift?.Session, course);
+        if (resolvedSemesterId.HasValue)
         {
             semester = await _context.Semesters.AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == ticket.Shift.Session.SemesterId, cancellationToken);
+                .FirstOrDefaultAsync(s => s.Id == resolvedSemesterId.Value, cancellationToken);
         }
 
         var dto = AppealWorkflowEffects.ToAppealResponseDto(

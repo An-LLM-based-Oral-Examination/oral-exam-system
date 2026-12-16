@@ -168,6 +168,7 @@ public class ProctorHardeningTests
             ShiftName = "Ca 2 - Lab 301",
             ProctorUserId = proctorId,
             RoomLab = "Lab 301",
+            IsExamPublished = true,
             Status = "in_progress"
         };
 
@@ -333,6 +334,7 @@ public class ProctorHardeningTests
 
         // 2. Ca in_progress nhưng vé đã IN_PROGRESS -> chặn đổi SeatNumber sang ghế khác, vẫn cho phép giữ nguyên SeatNumber cũ
         shift.Status = ExamShiftWindow.InProgress;
+        shift.EndTime = DateTime.UtcNow.AddHours(1);
         ticket.Status = ExamTicketStatus.InProgress;
         await context.SaveChangesAsync();
 

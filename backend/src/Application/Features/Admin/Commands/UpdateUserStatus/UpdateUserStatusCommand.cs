@@ -76,6 +76,18 @@ public sealed class UpdateUserStatusCommandHandler
             });
         }
 
+        if (!request.IsActive)
+        {
+            var dependencyError = await UserOperationalDependencyGuard.CheckAsync(
+                _context,
+                user,
+                cancellationToken);
+            if (dependencyError is not null)
+            {
+                return Result<AdminUserItemDto>.Failure(dependencyError);
+            }
+        }
+
         var now = DateTime.UtcNow;
 
         user.IsActive = request.IsActive;
@@ -122,5 +134,135 @@ public sealed class UpdateUserStatusCommandHandler
             CreatedAt = user.CreatedAt,
             UpdatedAt = user.UpdatedAt
         });
+    }
+}
+
+internal static class UserOperationalDependencyGuard
+{
+    public static async Task<string?> CheckAsync(
+        IApplicationDbContext context,
+        User user,
+        CancellationToken cancellationToken)
+    {
+        var currentRole = (user.Role ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (currentRole == UserRole.DepartmentHead)
+        {
+            var hasActiveCourse = await context.Courses
+                .AsNoTracking()
+                .AnyAsync(c => c.DepartmentHeadUserId == user.Id && c.IsActive, cancellationToken);
+            if (hasActiveCourse)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Trưởng bộ môn đang phụ trách môn học đang hoạt động. Vui lòng bàn giao môn học trước.";
+            }
+
+            var hasActiveProgram = await context.AcademicPrograms
+                .AsNoTracking()
+                .AnyAsync(p => p.DepartmentHeadUserId == user.Id && p.IsActive, cancellationToken);
+            if (hasActiveProgram)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Trưởng bộ môn đang phụ trách chương trình đào tạo đang hoạt động. Vui lòng bàn giao ngành đào tạo trước.";
+            }
+
+            return null;
+        }
+
+        if (currentRole == UserRole.Proctor)
+        {
+            var hasActiveProctorShift = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    s => s.ProctorUserId == user.Id &&
+                         (s.Status.ToLower() == "scheduled" || s.Status.ToLower() == "in_progress"),
+                    cancellationToken);
+            if (hasActiveProctorShift)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giám thị đang được phân công coi ca thi thật (scheduled/in_progress). Vui lòng điều chuyển giám thị trước.";
+            }
+
+            return null;
+        }
+
+        if (currentRole == UserRole.Lecturer)
+        {
+            var hasActiveExaminerShift = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    s => s.ExaminerUserId == user.Id &&
+                         (s.Status.ToLower() == "scheduled" || s.Status.ToLower() == "in_progress"),
+                    cancellationToken);
+            if (hasActiveExaminerShift)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám khảo ca thi thật (scheduled/in_progress).";
+            }
+
+            var hasOpenAppeal = await context.AppealRequests
+                .AsNoTracking()
+                .AnyAsync(
+                    a => a.AssignedTo == user.Id && a.Status == AppealStatus.AssignedToLecturer,
+                    cancellationToken);
+            if (hasOpenAppeal)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công chấm lại đơn phúc khảo (ASSIGNED_TO_LECTURER).";
+            }
+
+            var hasActiveAuthoringAssignment = await context.ExamAuthoringAssignments
+                .AsNoTracking()
+                .AnyAsync(
+                    a => a.LecturerId == user.Id &&
+                         a.Session != null &&
+                         a.Session.Status.ToLower() != "concluded" &&
+                         a.Session.Status.ToLower() != "cancelled",
+                    cancellationToken);
+            if (hasActiveAuthoringAssignment)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang có phân công soạn bộ đề cho kỳ thi thật chưa kết thúc.";
+            }
+
+            var hasUnfinalizedInClassShift = await context.InClassExamShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    s => !s.IsLocked &&
+                         (s.Status.ToUpper() == "IN_PROGRESS" || s.Status.ToUpper() == "CLOSED") &&
+                         (s.Class != null && s.Class.LecturerId.HasValue
+                             ? s.Class.LecturerId == user.Id
+                             : s.LecturerId == user.Id),
+                    cancellationToken);
+            if (hasUnfinalizedInClassShift)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang phụ trách ca kiểm tra trên lớp đang mở hoặc đã đóng chưa chốt sổ (MF-05).";
+            }
+
+            return null;
+        }
+
+        if (currentRole == UserRole.Student)
+        {
+            var hasInProgressOfficialTicket = await context.StudentExamTickets
+                .AsNoTracking()
+                .AnyAsync(
+                    t => t.StudentId == user.Id && t.Status == ExamTicketStatus.InProgress,
+                    cancellationToken);
+            if (hasInProgressOfficialTicket)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Sinh viên đang làm bài thi chính thức (IN_PROGRESS).";
+            }
+
+            var hasInProgressInClassExam = await context.InClassShiftParticipants
+                .AsNoTracking()
+                .AnyAsync(
+                    p => p.StudentId == user.Id &&
+                         (p.Status.ToUpper() == "IN_PROGRESS" ||
+                          (p.Status.ToUpper() == "JOINED" &&
+                           p.Shift.Status.ToUpper() == "IN_PROGRESS" &&
+                           !p.Shift.IsLocked)),
+                    cancellationToken);
+            if (hasInProgressInClassExam)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Sinh viên đang tham gia hoặc làm bài kiểm tra trên lớp (MF-05).";
+            }
+        }
+
+        return null;
     }
 }

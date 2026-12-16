@@ -81,7 +81,8 @@ public sealed class GetOfficialExamEnrollmentEstimateQueryHandler(IApplicationDb
                 shift.Id,
                 shift.MaxSeats,
                 shift.Status,
-                shift.IsExamPublished
+                shift.IsExamPublished,
+                shift.EndTime
             })
             .ToListAsync(cancellationToken);
 
@@ -110,10 +111,13 @@ public sealed class GetOfficialExamEnrollmentEstimateQueryHandler(IApplicationDb
         var currentShiftRoomCount = shifts.Count;
         var currentTotalCapacity = shifts.Sum(shift => Math.Min(OfficialExamRules.MaxSeat, shift.MaxSeats));
 
+        var nowUtc = DateTime.UtcNow;
         var currentAvailableSeats = 0;
         foreach (var shift in shifts)
         {
-            if (!string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase) || shift.IsExamPublished)
+            if (!string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+                || shift.IsExamPublished
+                || (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= nowUtc))
             {
                 continue;
             }

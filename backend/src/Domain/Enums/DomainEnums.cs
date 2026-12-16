@@ -34,16 +34,6 @@ public static class QuestionDifficulty
     public static readonly string[] All = { Easy, Medium, Hard, Progressive };
 }
 
-public static class PracticeDifficulty
-{
-    public const string Easy = "easy";
-    public const string Medium = "medium";
-    public const string Hard = "hard";
-    public const string Progressive = "progressive";
-
-    public static readonly string[] All = { Easy, Medium, Hard, Progressive };
-}
-
 public static class QuestionSource
 {
     public const string Manual = "manual";

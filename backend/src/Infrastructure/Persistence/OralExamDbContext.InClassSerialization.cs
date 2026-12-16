@@ -22,7 +22,7 @@ public partial class OralExamDbContext
             s.has_follow_up,
             s.max_follow_up_questions,
             s.updated_at,
-            COALESCE(c.id IS NOT NULL AND c.is_active AND co.id IS NOT NULL AND co.is_active AND (off.id IS NULL OR off.is_enabled), FALSE),
+            COALESCE(c.id IS NOT NULL AND c.is_active AND co.id IS NOT NULL AND co.is_active AND (sem.id IS NULL OR sem.is_active) AND (off.id IS NULL OR off.is_enabled), FALSE),
             COALESCE(c.id IS NOT NULL AND EXISTS (
                 SELECT 1
                 FROM practice_questions q
@@ -35,6 +35,7 @@ public partial class OralExamDbContext
         FROM in_class_exam_shifts s
         LEFT JOIN classes c ON c.id = s.class_id
         LEFT JOIN courses co ON co.id = c.course_id
+        LEFT JOIN semesters sem ON sem.id = c.semester_id
         LEFT JOIN course_offerings off ON off.id = c.course_offering_id
         WHERE s.id = @shift_id
         LIMIT 1;
@@ -217,6 +218,7 @@ public partial class OralExamDbContext
                     && s.Class.IsActive
                     && s.Class.Course != null
                     && s.Class.Course.IsActive
+                    && !Semesters.Any(sem => sem.Id == s.Class.SemesterId && !sem.IsActive)
                     && (s.Class.CourseOffering == null || s.Class.CourseOffering.IsEnabled),
                 Participant = InClassShiftParticipants
                     .FirstOrDefault(p => p.ShiftId == s.Id && p.StudentId == studentId),

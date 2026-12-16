@@ -68,7 +68,7 @@ public sealed class EnterInClassShiftCommandHandler(
             return Failure(InClassShiftErrors.ShiftNotFound);
         }
 
-        if (!InClassShiftAcademicContext.IsOperational(shift.Class))
+        if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, cancellationToken))
         {
             return Failure(InClassShiftErrors.ClassNotFound);
         }

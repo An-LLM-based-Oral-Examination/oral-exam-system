@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -67,25 +68,48 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
 
         if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
         {
-            return Result.Failure("CONFLICT: Chỉ có thể xóa kỳ thi đang ở trạng thái scheduled.");
+            return Result.Failure("CONFLICT: Chỉ có thể xóa đợt thi đang ở trạng thái Đã lên lịch.");
         }
 
-        if (await context.RealExamSessionShifts.AsNoTracking().AnyAsync(sh => sh.SessionId == session.Id, cancellationToken))
+        var sessionShifts = await context.RealExamSessionShifts
+            .Where(sh => sh.SessionId == session.Id)
+            .ToListAsync(cancellationToken);
+
+        if (sessionShifts.Any(sh => !string.Equals(sh.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase)))
         {
-            return Result.Failure("CONFLICT: Kỳ thi đã có ca thi phòng Lab, không thể xóa.");
+            return Result.Failure("CONFLICT: Kỳ thi đã có ca thi phòng Lab đang hoạt động, không thể xóa.");
         }
 
-        if (await context.OfficialExamCandidates.AsNoTracking().AnyAsync(c => c.SessionId == session.Id, cancellationToken))
-        {
-            return Result.Failure("CONFLICT: Kỳ thi đã có danh sách thí sinh dự thi, không thể xóa.");
-        }
+        var sessionShiftIds = sessionShifts.Select(sh => sh.Id).ToList();
 
-        if (await context.StudentExamTickets.AsNoTracking().AnyAsync(t => t.Shift.SessionId == session.Id, cancellationToken))
+        if (sessionShiftIds.Count > 0
+            && await context.StudentExamTickets.AsNoTracking().AnyAsync(t => sessionShiftIds.Contains(t.ShiftId), cancellationToken))
         {
             return Result.Failure("CONFLICT: Kỳ thi đã có vé thi được cấp, không thể xóa.");
         }
 
-        if (await context.AppealRequests.AsNoTracking().AnyAsync(a => a.SessionId == session.Id, cancellationToken))
+        if (sessionShiftIds.Count > 0
+            && await context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(
+                sub => context.StudentExamTickets.Any(t => t.Id == sub.TicketId && sessionShiftIds.Contains(t.ShiftId)),
+                cancellationToken))
+        {
+            return Result.Failure("CONFLICT: Kỳ thi đã có dữ liệu bài nộp, không thể xóa.");
+        }
+
+        if (sessionShiftIds.Count > 0
+            && await context.ExamAntiCheatLogs.AsNoTracking().AnyAsync(
+                log => sessionShiftIds.Contains(log.ShiftId)
+                    || context.StudentExamTickets.Any(t => t.Id == log.TicketId && sessionShiftIds.Contains(t.ShiftId)),
+                cancellationToken))
+        {
+            return Result.Failure("CONFLICT: Kỳ thi đã có nhật ký giám sát an ninh, không thể xóa.");
+        }
+
+        if (await context.AppealRequests.AsNoTracking().AnyAsync(
+                a => a.SessionId == session.Id
+                    || (sessionShiftIds.Count > 0
+                        && context.StudentExamTickets.Any(t => t.Id == a.TicketId && sessionShiftIds.Contains(t.ShiftId))),
+                cancellationToken))
         {
             return Result.Failure("CONFLICT: Kỳ thi đã có đơn phúc khảo liên quan, không thể xóa.");
         }
@@ -102,6 +126,27 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             return Result.Failure("CONFLICT: Kỳ thi đang có bộ đề đã bàn giao, không thể xóa.");
         }
 
+        var unallocatedCandidates = await context.OfficialExamCandidates
+            .Where(c => c.SessionId == session.Id)
+            .ToListAsync(cancellationToken);
+
+        if (unallocatedCandidates.Count > 0 && !request.ClearUnallocatedCandidates)
+        {
+            return Result.Failure("CONFLICT: Kỳ thi đã có danh sách thí sinh dự thi, không thể xóa.");
+        }
+
+        var clearedCandidateCount = unallocatedCandidates.Count;
+        if (clearedCandidateCount > 0)
+        {
+            context.OfficialExamCandidates.RemoveRange(unallocatedCandidates);
+        }
+
+        var deletedCancelledShiftCount = sessionShifts.Count;
+        if (deletedCancelledShiftCount > 0)
+        {
+            context.RealExamSessionShifts.RemoveRange(sessionShifts);
+        }
+
         var oldValues = JsonSerializer.Serialize(new
         {
             session.Id,
@@ -110,7 +155,11 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             session.ExamAttemptType,
             session.Title,
             session.ExamDate,
-            session.Status
+            session.Status,
+            session.RequiredSetCount,
+            session.PreparationRequestedAt,
+            clearedCandidateCount,
+            deletedCancelledShiftCount
         });
 
         var revokedSessionSets = await context.OfficialExamSessionSets

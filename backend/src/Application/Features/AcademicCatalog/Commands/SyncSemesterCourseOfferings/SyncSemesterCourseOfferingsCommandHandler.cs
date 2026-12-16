@@ -5,6 +5,7 @@ using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicCatalog.DTOs;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.AcademicCatalog.Commands.SyncSemesterCourseOfferings;
 
@@ -47,6 +48,60 @@ public sealed class SyncSemesterCourseOfferingsCommandHandler(
         var offerings = await context.CourseOfferings
             .Where(o => o.SemesterId == request.SemesterId)
             .ToListAsync(cancellationToken);
+
+        var offeringsToDisable = offerings
+            .Where(o => o.IsEnabled && !selectedIds.Contains(o.CourseId))
+            .ToList();
+
+        if (offeringsToDisable.Count > 0)
+        {
+            var disabledCourseIds = offeringsToDisable.Select(o => o.CourseId).Distinct().ToList();
+            var disabledOfferingIds = offeringsToDisable.Select(o => o.Id).Distinct().ToList();
+
+            var hasActiveOfficialShifts = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => sh.Session.SemesterId == request.SemesterId &&
+                          disabledCourseIds.Contains(sh.Session.CourseId) &&
+                          sh.Session.Status.ToLower() != "concluded" &&
+                          sh.Session.Status.ToLower() != "cancelled" &&
+                          (sh.Status.ToLower() == "scheduled" || sh.Status.ToLower() == "in_progress"),
+                    cancellationToken);
+            if (hasActiveOfficialShifts)
+            {
+                return Result<SyncCourseOfferingsDto>.Failure(
+                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có ca thi thật (scheduled/in_progress) cho môn học này.");
+            }
+
+            var hasActiveInClassShifts = await context.InClassExamShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    sh => !sh.IsLocked &&
+                          (sh.Status.ToUpper() == "IN_PROGRESS" || sh.Status.ToUpper() == "CLOSED") &&
+                          ((sh.Class.CourseOfferingId.HasValue && disabledOfferingIds.Contains(sh.Class.CourseOfferingId.Value)) ||
+                           (sh.Class.SemesterId == request.SemesterId && disabledCourseIds.Contains(sh.Class.CourseId))),
+                    cancellationToken);
+            if (hasActiveInClassShifts)
+            {
+                return Result<SyncCourseOfferingsDto>.Failure(
+                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có ca kiểm tra trên lớp (MF-05) đang mở hoặc đã đóng chưa chốt sổ.");
+            }
+
+            var hasOpenAppeals = await context.AppealRequests
+                .AsNoTracking()
+                .AnyAsync(
+                    a => a.Session.SemesterId == request.SemesterId &&
+                         disabledCourseIds.Contains(a.Session.CourseId) &&
+                         (a.Status == AppealStatus.SubmittedToExamOffice ||
+                          a.Status == AppealStatus.AssignedToLecturer ||
+                          a.Status == AppealStatus.RegradedByLecturer),
+                    cancellationToken);
+            if (hasOpenAppeals)
+            {
+                return Result<SyncCourseOfferingsDto>.Failure(
+                    "CONFLICT: Không thể tắt mở môn trong học kỳ khi đang có đơn phúc khảo chưa xử lý xong cho môn học này.");
+            }
+        }
 
         var createdCount = 0;
         var enabledCount = 0;

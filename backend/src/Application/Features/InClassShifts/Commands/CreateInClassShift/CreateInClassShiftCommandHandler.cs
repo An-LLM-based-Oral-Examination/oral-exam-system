@@ -45,7 +45,7 @@ public sealed class CreateInClassShiftCommandHandler(
             .Include(c => c.CourseOffering)
             .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
 
-        if (!InClassShiftAcademicContext.IsOperational(classEntity))
+        if (classEntity is null || !await InClassShiftAcademicContext.IsOperationalAsync(context, classEntity, cancellationToken))
         {
             return Result<InClassExamShiftResponse>.Failure(InClassShiftErrors.ClassNotFound);
         }

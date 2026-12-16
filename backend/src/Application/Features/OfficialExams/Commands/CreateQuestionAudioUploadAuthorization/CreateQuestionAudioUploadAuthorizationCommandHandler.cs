@@ -1,14 +1,17 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization;
@@ -16,9 +19,13 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.CreateQues
 public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
     IApplicationDbContext context,
     IStorageService storageService,
-    IOfficialExamRecordingLeaseProtector? recordingLeaseProtector = null)
+    IOfficialExamRecordingLeaseProtector? recordingLeaseProtector = null,
+    ILogger<CreateQuestionAudioUploadAuthorizationCommandHandler>? logger = null,
+    TimeProvider? clock = null)
     : IRequestHandler<CreateQuestionAudioUploadAuthorizationCommand, Result<OfficialExamAudioUploadAuthorizationResponse>>
 {
+    public const string QuestionAudioUploadAuthorizedAction = "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED";
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<OfficialExamAudioUploadAuthorizationResponse>> Handle(
         CreateQuestionAudioUploadAuthorizationCommand request,
         CancellationToken cancellationToken)
@@ -147,15 +154,6 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(slotError);
         }
 
-        if (resolvedType?.Code is "READ_ALOUD_CLOZE" or "READING_MULTI_ORAL" or "LISTENING_SPEAKING"
-                or "ORAL_REPRODUCTION" or "AI_ROLEPLAY" or "AUDIO_QA"
-            && slotConfig.PrepSeconds is > 0
-            && slotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId)?.StartedAt is DateTime start
-            && request.AtUtc < start.AddSeconds(slotConfig.PrepSeconds.Value))
-        {
-            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.Preparing);
-        }
-
         var questionItems = await context.ExamQuestionItems
             .AsNoTracking()
             .Where(i => i.ExamQuestionId == request.QuestionId)
@@ -177,24 +175,16 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.QuestionItemRequired);
         }
 
+        if (slotConfig.PrepSeconds is > 0
+            && slotStates.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId)?.StartedAt is DateTime start
+            && request.AtUtc < TicketSectionClockHelper.AsUtc(start).AddSeconds(slotConfig.PrepSeconds.Value))
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.Preparing);
+        }
+
         if (request.FollowUpIndex > 0 && (!slotConfig.HasFollowUp || request.FollowUpIndex > slotConfig.MaxFollowUpQuestions))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.FollowUpNotEnabled);
-        }
-
-        var alreadyRecorded = await context.ExamQuestionSubmissions
-            .AsNoTracking()
-            .AnyAsync(
-                s => s.TicketId == ticket.Id
-                    && s.ExamQuestionId == request.QuestionId
-                    && s.QuestionItemId == request.QuestionItemId
-                    && s.FollowUpIndex == request.FollowUpIndex
-                    && s.AudioVerifiedAt != null,
-                cancellationToken);
-
-        if (alreadyRecorded)
-        {
-            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.AudioAlreadySealed);
         }
 
         var objectKey = OfficialExamAudioObjectKey.CreateForQuestion(
@@ -206,19 +196,88 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             request.FollowUpIndex,
             itemOrderIndex);
 
-        // Object key audio là bất biến theo (vé, câu hỏi, lượt) nên ghi âm lại sẽ trùng key với bản nháp cũ.
-        // Presigned PUT luôn kèm If-None-Match: * nên R2 trả 412 nếu object còn tồn tại, khiến lần nộp
-        // sau đó thất bại vì SHA-256 không khớp. Bản nháp chưa niêm phong chỉ là dữ liệu tạm nên xoá trước
-        // khi cấp URL mới; audio đã niêm phong đã bị chặn ở kiểm tra alreadyRecorded phía trên.
-        await storageService.DeleteObjectAsync(objectKey, cancellationToken);
-
         var expiresIn = TimeSpan.FromMinutes(OfficialExamRules.AudioUploadUrlLifetimeMinutes);
+
+        var prepResult = await context.ExecuteTicketDecisionAsync(
+            ticket.Id,
+            async ct =>
+            {
+                var trackedTicket = await context.StudentExamTickets
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == ticket.Id, ct);
+                if (trackedTicket is null)
+                {
+                    return Result<string>.Failure(OfficialExamErrors.TicketNotFound);
+                }
+
+                if (trackedTicket.Status == ExamTicketStatus.Locked || trackedTicket.IsLocked)
+                {
+                    return Result<string>.Failure(OfficialExamErrors.TicketLocked);
+                }
+
+                if (!string.Equals(trackedTicket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+                {
+                    return Result<string>.Failure(OfficialExamErrors.TicketNotInProgress);
+                }
+
+                var lockedDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
+                    trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+                if (lockedDeviceError is not null)
+                {
+                    return Result<string>.Failure(lockedDeviceError);
+                }
+
+                var alreadyRecorded = await context.ExamQuestionSubmissions
+                    .AsNoTracking()
+                    .AnyAsync(
+                        s => s.TicketId == ticket.Id
+                            && s.ExamQuestionId == request.QuestionId
+                            && s.QuestionItemId == request.QuestionItemId
+                            && s.FollowUpIndex == request.FollowUpIndex
+                            && s.AudioVerifiedAt != null,
+                        ct);
+
+                if (alreadyRecorded)
+                {
+                    return Result<string>.Failure(OfficialExamErrors.AudioAlreadySealed);
+                }
+
+                // Khóa trong ExecuteTicketDecisionAsync + ghi fencing AuditLog để SubmitOfficialQuestionAnswer
+                // phát hiện ngay nếu có lượt cấp quyền tải lên chạy xen giữa Pha 1 VerifySha256Async và Pha 2 commit DB.
+                await storageService.DeleteObjectAsync(objectKey, ct);
+
+                context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.ActorUserId,
+                    Action = QuestionAudioUploadAuthorizedAction,
+                    EntityName = "student_exam_tickets",
+                    EntityId = ticket.Id,
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        questionId = request.QuestionId,
+                        questionItemId = request.QuestionItemId,
+                        followUpIndex = request.FollowUpIndex,
+                        objectKey
+                    }),
+                    CreatedAt = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime)
+                });
+                await context.SaveChangesAsync(ct);
+
+                return Result<string>.Success(objectKey);
+            },
+            cancellationToken);
+
+        if (!prepResult.IsSuccess)
+        {
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(prepResult.Error);
+        }
 
         StoragePresignedUploadResult upload;
         try
         {
             upload = await storageService.CreatePresignedUploadUrlAsync(
-                objectKey,
+                prepResult.Value,
                 "audio/webm",
                 expiresIn,
                 request.ExpectedSha256Base64,
@@ -226,7 +285,9 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         }
         catch (ArgumentException ex)
         {
-            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure($"UNPROCESSABLE: {ex.Message}");
+            logger?.LogWarning(ex, "Không thể cấp liên kết tải lên âm thanh câu hỏi {QuestionId} trên vé {TicketId}.", request.QuestionId, request.TicketId);
+            return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(
+                "UNPROCESSABLE: Không thể khởi tạo liên kết tải lên tệp âm thanh câu hỏi. Vui lòng kiểm tra thông tin tệp và thử lại.");
         }
 
         var sectionState = sectionStates.FirstOrDefault(s => s.SectionId == slotConfig.SectionId);

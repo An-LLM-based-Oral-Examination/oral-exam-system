@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.Notifications.Commands.MarkAllNotificationsRead;
 using OralExamination.Application.Features.Notifications.Commands.MarkNotificationRead;
 using OralExamination.Application.Features.Notifications.Queries.GetNotifications;
@@ -52,24 +54,29 @@ public class NotificationsController(ISender sender) : ControllerBase
         var result = await _sender.Send(new GetNotificationsQuery(userId, unreadOnly, limit, page, pageSize), cancellationToken);
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                var forbiddenProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/notifications-403"
-                });
+                };
+                forbiddenProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status403Forbidden);
+                return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
             }
 
-            return NotFound(new ProblemDetails
+            var notFoundProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Không tìm thấy người dùng.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/notifications-404"
-            });
+            };
+            notFoundProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status404NotFound);
+            return NotFound(notFoundProblem);
         }
 
         return Ok(result.Value);
@@ -118,34 +125,41 @@ public class NotificationsController(ISender sender) : ControllerBase
 
     private IActionResult MapNotificationError(string? error, string badRequestTitle)
     {
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
         if (error?.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) == true)
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            var forbiddenProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Forbidden",
-                Detail = error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/notifications-403"
-            });
+            };
+            forbiddenProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status403Forbidden);
+            return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
         }
 
         if (error?.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) == true)
         {
-            return NotFound(new ProblemDetails
+            var notFoundProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Not Found",
-                Detail = error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/notifications-404"
-            });
+            };
+            notFoundProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status404NotFound);
+            return NotFound(notFoundProblem);
         }
 
-        return BadRequest(new ProblemDetails
+        var badRequestProblem = new ProblemDetails
         {
             Status = StatusCodes.Status400BadRequest,
             Title = badRequestTitle,
-            Detail = error,
+            Detail = cleanDetail,
             Type = "https://oralexam.fpt.edu.vn/errors/notifications-400"
-        });
+        };
+        badRequestProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status400BadRequest);
+        return BadRequest(badRequestProblem);
     }
 }

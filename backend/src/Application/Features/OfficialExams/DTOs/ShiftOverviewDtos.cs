@@ -72,7 +72,7 @@ public sealed record ShiftOverviewStudentDto(
     bool HasDeviceLocked,
     string? DeviceId,
     int DeviceUnlockCount,
-    DateTime CheckedInAt,
+    DateTime? CheckedInAt,
     DateTime? SubmittedAt,
     DateTime? GradesPublishedAt,
     int ViolationCount,

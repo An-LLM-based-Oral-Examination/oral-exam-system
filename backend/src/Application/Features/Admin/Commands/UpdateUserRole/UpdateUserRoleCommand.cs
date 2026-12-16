@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Admin.Commands.UpdateUserStatus;
 using OralExamination.Application.Features.Admin.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -65,6 +66,18 @@ public sealed class UpdateUserRoleCommandHandler
         var oldRole = user.Role;
         var oldStudentCode = user.StudentCode;
         var oldUsername = user.Username;
+
+        if (!string.Equals(oldRole, normalizedRole, StringComparison.OrdinalIgnoreCase))
+        {
+            var dependencyError = await UserOperationalDependencyGuard.CheckAsync(
+                _context,
+                user,
+                cancellationToken);
+            if (dependencyError is not null)
+            {
+                return Result<AdminUserItemDto>.Failure(dependencyError);
+            }
+        }
 
         string? nextStudentCode = user.StudentCode;
         string? nextUsername = user.Username;

@@ -37,7 +37,7 @@ public sealed class FinishStudentInClassExamCommandHandler(
                     return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(InClassShiftErrors.ShiftNotFound), []);
                 }
 
-                if (!InClassShiftAcademicContext.IsOperational(shift.Class))
+                if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, ct))
                 {
                     return new FinishOutcome(Result<FinishStudentInClassExamResponse>.Failure(InClassShiftErrors.ClassNotFound), []);
                 }

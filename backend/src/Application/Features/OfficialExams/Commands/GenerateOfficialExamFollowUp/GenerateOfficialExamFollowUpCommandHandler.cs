@@ -781,6 +781,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     FollowUpIndex = submission.FollowUpIndex,
                     OriginalAnswerTranscript = originalTranscript,
                     PreviousFollowUpPrompts = previousFollowUpPrompts,
+                    GradingMode = slotConfig.GradingMode,
+                    QuestionArchetype = slotConfig.ArchetypeCode,
                     ThrowOnTransientFailure = false
                 };
 

@@ -510,6 +510,7 @@ internal static class AuditEvidenceItemBuilder
                 SuspiciousReason = main.SuspiciousReason,
                 FinalScore = rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
+                DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
                 SectionId = slot?.SectionId,
                 SectionOrderIndex = slot?.Section?.OrderIndex,
                 SectionTitle = slot?.Section?.Title,
@@ -613,6 +614,7 @@ internal static class AuditEvidenceItemBuilder
                 AiScore = fu.AiScore ?? fuEval?.TotalScore,
                 FinalScore = fu.FinalScore ?? fu.AiScore ?? fuEval?.TotalScore,
                 CotTrace = fuEval?.CotTrace,
+                DualModelGrading = DualModelGradingTraceParser.TryParse(fuEval?.CotTrace),
                 TimelineMarkers = fuTimelineMarkers
             });
         }
@@ -720,6 +722,7 @@ internal static class AuditEvidenceItemBuilder
             IsSuspicious = isSuspicious,
             SuspiciousReason = suspiciousReason,
             AiChainOfThought = cotTrace,
+            DualModelGrading = DualModelGradingTraceParser.TryParse(latestSubmissionEval?.CotTrace),
             FinalScore = finalScore,
             IsLocked = ticket.IsLocked,
             SubmissionId = latestSubmission?.Id,

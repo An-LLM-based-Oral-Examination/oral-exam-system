@@ -2,6 +2,7 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -59,13 +60,19 @@ public class StudentController(ISender sender) : ControllerBase
         var result = await _sender.Send(new GetStudentDashboardQuery(resolvedStudentId), cancellationToken);
         if (!result.IsSuccess)
         {
-            return NotFound(new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var problem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Không tìm thấy thông tin sinh viên.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/student-not-found"
-            });
+            };
+            if (extractedCode is not null)
+            {
+                problem.Extensions["errorCode"] = extractedCode;
+            }
+            return NotFound(problem);
         }
 
         return Ok(result.Value);
@@ -99,35 +106,42 @@ public class StudentController(ISender sender) : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                var notFoundProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Không tìm thấy vé thi.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/ticket-not-found"
-                });
+                };
+                if (extractedCode is not null) notFoundProblem.Extensions["errorCode"] = extractedCode;
+                return NotFound(notFoundProblem);
             }
 
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                var forbiddenProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Không có quyền truy cập.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/forbidden"
-                });
+                };
+                if (extractedCode is not null) forbiddenProblem.Extensions["errorCode"] = extractedCode;
+                return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
             }
 
-            return UnprocessableEntity(new ProblemDetails
+            var unprocessableProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,
                 Title = "Chưa thể xem điểm thi.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/grade-not-published"
-            });
+            };
+            if (extractedCode is not null) unprocessableProblem.Extensions["errorCode"] = extractedCode;
+            return UnprocessableEntity(unprocessableProblem);
         }
 
         return Ok(result.Value);
@@ -162,43 +176,55 @@ public class StudentController(ISender sender) : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
-                return Conflict(new ProblemDetails
+            {
+                var conflictProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status409Conflict,
                     Title = "Không thể xác nhận điểm.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/acknowledge-conflict"
-                });
+                };
+                if (extractedCode is not null) conflictProblem.Extensions["errorCode"] = extractedCode;
+                return Conflict(conflictProblem);
+            }
+
             if (result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                var notFoundProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Không tìm thấy vé thi.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/ticket-not-found"
-                });
+                };
+                if (extractedCode is not null) notFoundProblem.Extensions["errorCode"] = extractedCode;
+                return NotFound(notFoundProblem);
             }
 
             if (result.Error.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                var forbiddenProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Không có quyền truy cập.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/forbidden"
-                });
+                };
+                if (extractedCode is not null) forbiddenProblem.Extensions["errorCode"] = extractedCode;
+                return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
             }
 
-            return UnprocessableEntity(new ProblemDetails
+            var unprocessableProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,
                 Title = "Không thể xác nhận điểm.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/acknowledge-grade-failed"
-            });
+            };
+            if (extractedCode is not null) unprocessableProblem.Extensions["errorCode"] = extractedCode;
+            return UnprocessableEntity(unprocessableProblem);
         }
 
         return Ok(result.Value);

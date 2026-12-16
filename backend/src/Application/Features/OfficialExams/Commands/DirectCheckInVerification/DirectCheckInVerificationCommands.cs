@@ -37,8 +37,17 @@ public sealed class RequestDirectCheckInVerificationCommandHandler(IApplicationD
                 .FirstOrDefaultAsync(item => item.Id == request.TicketId, ct);
             if (ticket is null) return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.TicketNotFound);
             if (ticket.StudentId != request.ActorUserId) return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.Forbidden);
-            if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
+            var nowUtc = DateTime.UtcNow;
+            var canRequestBeforeStart = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                    && !ticket.ExamStartedAt.HasValue);
+            if (!canRequestBeforeStart || ticket.IsLocked || ticket.SubmittedAt.HasValue)
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Chỉ được yêu cầu đối chiếu trước khi bắt đầu bài thi.");
+            if (ticket.Shift is null
+                || !ticket.Shift.IsExamPublished
+                || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
+                || (ticket.Shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime) <= nowUtc))
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa mở phát đề, đã kết thúc hoặc đã bị hủy.");
             if (!string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal))
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi này không cho phép đối chiếu trực tiếp thay ảnh.");
             if (!string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey))
@@ -47,7 +56,6 @@ public sealed class RequestDirectCheckInVerificationCommandHandler(IApplicationD
             if (ticket.DirectCheckInVerificationStatus is DirectCheckInVerificationStatus.Pending or DirectCheckInVerificationStatus.Confirmed)
                 return Result<DirectCheckInVerificationResponse>.Success(ToResponse(ticket));
 
-            var nowUtc = DateTime.UtcNow;
             ticket.DirectCheckInVerificationStatus = DirectCheckInVerificationStatus.Pending;
             ticket.DirectCheckInVerificationRequestedAt = nowUtc;
             ticket.DirectCheckInVerificationReason = reason;
@@ -108,6 +116,25 @@ public sealed class ConfirmDirectCheckInVerificationCommandHandler(IApplicationD
                 && ticket.Shift.ProctorUserId == user.Id, ct);
             if (!actorIsAssignedProctor)
                 return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.Forbidden);
+
+            var nowUtc = DateTime.UtcNow;
+            if (ticket.Shift is null
+                || !ticket.Shift.IsExamPublished
+                || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
+                || (ticket.Shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime) <= nowUtc))
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa xuất bản, đã kết thúc hoặc đã bị hủy, không thể xác nhận đối chiếu trực tiếp.");
+
+            if (ticket.IsLocked
+                || ticket.GradesPublishedAt.HasValue
+                || string.Equals(ticket.Status, ExamTicketStatus.Published, StringComparison.OrdinalIgnoreCase))
+                return Result<DirectCheckInVerificationResponse>.Failure("LOCKED: Vé thi đã được công bố điểm hoặc khóa một chiều, không thể xác nhận đối chiếu trực tiếp.");
+
+            var isEligibleTicketForConfirm = !ticket.SubmittedAt.HasValue
+                && (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase));
+            if (!isEligibleTicketForConfirm)
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Vé thi đã nộp bài hoặc không còn ở trạng thái hợp lệ để xác nhận đối chiếu trực tiếp.");
+
             if (!string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Pending, StringComparison.Ordinal))
             {
                 if (ticket.DirectCheckInVerificationStatus == DirectCheckInVerificationStatus.Confirmed
@@ -116,7 +143,6 @@ public sealed class ConfirmDirectCheckInVerificationCommandHandler(IApplicationD
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Vé thi không có yêu cầu đối chiếu trực tiếp đang chờ.");
             }
 
-            var nowUtc = DateTime.UtcNow;
             ticket.DirectCheckInVerificationStatus = DirectCheckInVerificationStatus.Confirmed;
             ticket.DirectCheckInVerificationConfirmedBy = request.ActorUserId;
             ticket.DirectCheckInVerificationConfirmedAt = nowUtc;

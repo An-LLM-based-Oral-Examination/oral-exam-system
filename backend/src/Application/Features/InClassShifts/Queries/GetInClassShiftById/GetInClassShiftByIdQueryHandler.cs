@@ -53,13 +53,26 @@ public sealed class GetInClassShiftByIdQueryHandler(
 
         if (actor.Role == UserRole.Student)
         {
-            bool isEnrolled = await context.ClassEnrollments.AnyAsync(
-                e => e.ClassId == shift.ClassId && e.StudentId == actor.Id && e.Status == "enrolled",
-                cancellationToken);
+            bool isEnrolled = await context.ClassEnrollments
+                .AsNoTracking()
+                .AnyAsync(
+                    e => e.ClassId == shift.ClassId && e.StudentId == actor.Id && e.Status == "enrolled",
+                    cancellationToken);
 
             if (!isEnrolled)
             {
-                return Result<InClassShiftDetailResponse>.Failure(InClassShiftErrors.StudentNotEnrolled);
+                bool isFinalized = shift.IsLocked || string.Equals(shift.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase);
+                bool hasDroppedEnrollment = isFinalized && await context.ClassEnrollments
+                    .AsNoTracking()
+                    .AnyAsync(
+                        e => e.ClassId == shift.ClassId && e.StudentId == actor.Id && e.Status == "dropped",
+                        cancellationToken);
+                bool hasParticipantRecord = hasDroppedEnrollment && shift.Participants.Any(p => p.StudentId == actor.Id);
+
+                if (!hasParticipantRecord)
+                {
+                    return Result<InClassShiftDetailResponse>.Failure(InClassShiftErrors.StudentNotEnrolled);
+                }
             }
         }
         else if (actor.Role == UserRole.Lecturer)
@@ -83,7 +96,9 @@ public sealed class GetInClassShiftByIdQueryHandler(
 
         // BOLA & Privacy Enforcement: Sinh viên chỉ được xem dữ liệu của chính mình
         bool isStudent = actor.Role == UserRole.Student;
-        bool canStudentViewScores = !isStudent || shift.Status == "FINALIZED";
+        bool canStudentViewScores = !isStudent
+            || shift.IsLocked
+            || string.Equals(shift.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase);
         bool canStudentViewLecturerNotes = canStudentViewScores;
 
         var visibleParticipants = isStudent

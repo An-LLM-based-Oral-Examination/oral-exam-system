@@ -1076,6 +1076,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-stat@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var proctor = new User { Id = Guid.NewGuid(), Email = "pr-stat@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex-stat@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -1084,6 +1086,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             RoomLab = "Lab 101",
             StartTime = DateTime.UtcNow.AddMinutes(-5),
             EndTime = DateTime.UtcNow.AddHours(1),
+            ProctorUserId = proctor.Id,
+            ExaminerUserId = examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
         };
@@ -1102,7 +1106,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct P109B", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
         var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "P109B-SET", Status = ExamSetStatus.Official, IsActive = true };
         var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift.SessionId, SemesterId = Guid.NewGuid(), CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
-        db.Users.Add(officer);
+        db.Users.AddRange(officer, proctor, examiner);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
         db.OfficialExamSessionSets.Add(sessionSet);
@@ -1161,6 +1165,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-pub@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var proctor = new User { Id = Guid.NewGuid(), Email = "pr-pub@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex-pub@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -1169,6 +1175,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             RoomLab = "Lab 201",
             StartTime = DateTime.UtcNow.AddHours(1),
             EndTime = DateTime.UtcNow.AddHours(2),
+            ProctorUserId = proctor.Id,
+            ExaminerUserId = examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
         };
@@ -1185,7 +1193,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             SessionSetId = null,
             Status = ExamTicketStatus.Scheduled
         };
-        db.Users.Add(officer);
+        db.Users.AddRange(officer, proctor, examiner);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
         db.OfficialExamSessionSets.Add(sessionSet);
@@ -1697,7 +1705,11 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             IsExamPublished = false
         };
 
-        db.Users.Add(officer);
+        var proctorB5 = new User { Id = Guid.NewGuid(), Email = "pr-b5@fpt.edu.vn", FullName = "Proctor B5", Role = UserRole.Proctor, IsActive = true };
+        var examinerB5 = new User { Id = Guid.NewGuid(), Email = "ex-b5@fpt.edu.vn", FullName = "Examiner B5", Role = UserRole.Lecturer, IsActive = true };
+        shift1.ProctorUserId = proctorB5.Id;
+        shift1.ExaminerUserId = examinerB5.Id;
+        db.Users.AddRange(officer, proctorB5, examinerB5);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
         db.OfficialExamSessionSets.Add(sessionSet);
@@ -2049,6 +2061,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
+        public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => inner.KioskEmergencyExitChallenges;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;

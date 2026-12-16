@@ -41,7 +41,8 @@ public class ReplayDlqTaskCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không tìm thấy tác vụ DLQ");
+        result.Error.Should().Contain("Không tìm thấy tác vụ xử lý lại tương ứng")
+            .And.NotContain("tác vụ DLQ");
         queueChannelMock.Verify(q => q.EnqueueAsync(It.IsAny<GradingTask>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -370,7 +371,9 @@ public class ReplayDlqTaskCommandHandlerTests
         var result = await handler.Handle(new ReplayDlqTaskCommand(dlqEntry.Id, DlqTestActors.Admin, "admin"), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("DEFERRED_GRADING:");
+        result.Error.Should().Contain("Chạy lại chấm thi thử thất bại:")
+            .And.Contain("sẽ tự động chấm bù trong ít phút")
+            .And.NotContain("DEFERRED_GRADING:");
         var refreshedDlq = await context.DeadLetterQueues.FindAsync(dlqEntry.Id);
         refreshedDlq!.Status.Should().Be("pending");
     }

@@ -2,13 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Controllers.v1;
 using FluentAssertions;
+using MediatR;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Appeals.Commands.AssignAppealLecturer;
 using OralExamination.Application.Features.Appeals.Commands.BatchAssignAppeals;
 using OralExamination.Application.Features.Appeals.Commands.CreateAppeal;
@@ -595,6 +601,64 @@ public sealed class Mf04AppealsV4UpgradeTests
         result.IsSuccess.Should().BeTrue(result.Error);
         result.Value.Should().ContainSingle(a => a.Id == ownedAppealWithoutTicket.Id && a.CourseId == ownedCourse.Id);
         result.Value.Should().NotContain(a => a.Id == otherAppealWithoutTicket.Id);
+    }
+
+    [Fact(DisplayName = "M4-AUDIT: AppealsController chuẩn hóa lỗi qua ApiErrorMessageSanitizer và bảo toàn extensions[\"errorCode\"]")]
+    public async Task AppealsController_SanitizesStackedPrefixes_AndPreservesMachineErrorCodeInExtensions()
+    {
+        var senderMock = new Mock<ISender>();
+        var actorId = Guid.NewGuid();
+        var controller = new AppealsController(senderMock.Object)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.NameIdentifier, actorId.ToString()),
+                        new Claim(ClaimTypes.Role, UserRole.ExaminationOfficer)
+                    ], "TestAuth"))
+                }
+            }
+        };
+
+        senderMock.Setup(s => s.Send(It.IsAny<AssignAppealLecturerCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<AppealResponseDto>.Failure("CONFLICT: APPEAL_QUOTA_EXCEEDED: Giảng viên đã đạt trần 24 đơn."));
+        var assignAction = await controller.AssignLecturer(
+            Guid.NewGuid(),
+            new AssignAppealLecturerRequestDto { LecturerId = Guid.NewGuid() },
+            CancellationToken.None);
+        var assignProblem = assignAction.Should().BeOfType<ObjectResult>().Which.Value.Should().BeOfType<ProblemDetails>().Subject;
+        assignProblem.Status.Should().Be(StatusCodes.Status409Conflict);
+        assignProblem.Detail.Should().Be("Giảng viên đã đạt trần 24 đơn.");
+        assignProblem.Extensions.Should().ContainKey("errorCode").WhoseValue.Should().Be("APPEAL_QUOTA_EXCEEDED");
+
+        senderMock.Setup(s => s.Send(It.IsAny<CreateAppealCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<AppealResponseDto>.Failure("LOCKED: Vé thi chưa được công bố chính thức."));
+        var createLocked = await controller.CreateAppeal(
+            new CreateAppealRequestDto { TicketId = Guid.NewGuid(), Reason = "Kiểm tra map LOCKED" },
+            CancellationToken.None);
+        var lockedProblem = createLocked.Should().BeOfType<ObjectResult>().Which.Value.Should().BeOfType<ProblemDetails>().Subject;
+        lockedProblem.Status.Should().Be(StatusCodes.Status403Forbidden);
+        lockedProblem.Detail.Should().Be("Vé thi chưa được công bố chính thức.");
+        lockedProblem.Extensions.Should().ContainKey("errorCode").WhoseValue.Should().Be("LOCKED");
+
+        senderMock.Setup(s => s.Send(It.IsAny<BatchAssignAppealsCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<BatchAssignAppealsResponseDto>.Failure("VALIDATION: Danh sách phân công không hợp lệ."));
+        var batchValidation = await controller.BatchAssign(new BatchAssignAppealsRequestDto(), CancellationToken.None);
+        var validationProblem = batchValidation.Should().BeOfType<BadRequestObjectResult>().Which.Value.Should().BeOfType<ProblemDetails>().Subject;
+        validationProblem.Status.Should().Be(StatusCodes.Status400BadRequest);
+        validationProblem.Detail.Should().Be("Danh sách phân công không hợp lệ.");
+        validationProblem.Extensions.Should().ContainKey("errorCode").WhoseValue.Should().Be("VALIDATION_FAILED");
+
+        senderMock.Setup(s => s.Send(It.IsAny<GetAppealByIdQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result<AppealResponseDto>.Failure("NOT_FOUND: APPEAL_NOT_FOUND — Đơn phúc khảo không tồn tại."));
+        var detailNotFound = await controller.GetAppealById(Guid.NewGuid(), CancellationToken.None);
+        var notFoundProblem = detailNotFound.Should().BeOfType<NotFoundObjectResult>().Which.Value.Should().BeOfType<ProblemDetails>().Subject;
+        notFoundProblem.Status.Should().Be(StatusCodes.Status404NotFound);
+        notFoundProblem.Detail.Should().Be("Đơn phúc khảo không tồn tại.");
+        notFoundProblem.Extensions.Should().ContainKey("errorCode").WhoseValue.Should().Be("APPEAL_NOT_FOUND");
     }
 
     private static DbSet<T> CreateAsyncDbSet<T>(IEnumerable<T> data) where T : class

@@ -700,13 +700,6 @@ public sealed class CreateCourseAuthoringAssignmentsCommandHandler(IApplicationD
             return Result<object>.Failure($"VALIDATION: Chọn các giảng viên khác nhau, số đề từ 1 đến {maxAssignmentSetCount}, hạn nộp ở tương lai có múi giờ và ghi chú tối đa 2000 ký tự.");
         }
 
-        var structure = await db.ExamStructures.AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Id == req.StructureId && s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, ct);
-        if (structure is null)
-        {
-            return Result<object>.Failure("VALIDATION: Chọn phiên bản Khung đề thi thật (OFFICIAL) đang hoạt động của môn học.");
-        }
-
         OfficialExamSession? session = null;
         var lecturerIds = req.Lecturers.Select(l => l.LecturerId).ToList();
         if (req.SessionId.HasValue && req.SessionId.Value != Guid.Empty)
@@ -721,11 +714,38 @@ public sealed class CreateCourseAuthoringAssignmentsCommandHandler(IApplicationD
             {
                 return Result<object>.Failure("CONFLICT: Kỳ thi đã qua giai đoạn chuẩn bị đề.");
             }
+            var hasActiveHandedOverSets = await db.OfficialExamSessionSets.AsNoTracking()
+                .AnyAsync(ss => ss.SessionId == session.Id && ss.RevokedAt == null, ct);
+            if (session.HandedOverAt.HasValue || hasActiveHandedOverSets)
+            {
+                return Result<object>.Failure(
+                    "CONFLICT: Kỳ thi đã bàn giao bộ đề cho Khảo thí. Hãy thu hồi bàn giao trước khi phân công thêm giảng viên soạn đề.");
+            }
+            if (session.ExamStructureId.HasValue && session.ExamStructureId.Value != req.StructureId)
+            {
+                return Result<object>.Failure(
+                    "CONFLICT: Kỳ thi đã khóa một phiên bản Khung đề khác. Chỉ được phân công soạn đề theo đúng phiên bản Khung đề của kỳ thi.");
+            }
             if (session.PreparationDeadline.HasValue && req.Deadline.ToUniversalTime() > session.PreparationDeadline.Value)
             {
                 return Result<object>.Failure("VALIDATION: Hạn nộp không được sau hạn bàn giao của kỳ thi.");
             }
+        }
 
+        var structure = await db.ExamStructures.AsNoTracking()
+            .FirstOrDefaultAsync(
+                s => s.Id == req.StructureId
+                    && s.CourseId == course.Id
+                    && s.StructureKind == ExamStructureKind.Official
+                    && (s.IsActive || (session != null && session.ExamStructureId == s.Id)),
+                ct);
+        if (structure is null)
+        {
+            return Result<object>.Failure("VALIDATION: Chọn phiên bản Khung đề thi thật (OFFICIAL) đang hoạt động của môn học.");
+        }
+
+        if (session is not null)
+        {
             if (await db.ExamAuthoringAssignments.AsNoTracking()
                 .AnyAsync(a => a.SessionId == session.Id && a.StructureId == structure.Id && lecturerIds.Contains(a.LecturerId), ct))
             {

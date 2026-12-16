@@ -330,6 +330,16 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(editCheck.Error);
         }
 
+        // Chụp mốc số lần cấp quyền upload audio câu hỏi TRƯỚC Pha 1 R2 I/O để phát hiện
+        // CreateQuestionAudioUploadAuthorization chạy xen giữa VerifySha256Async và Pha 2 ExecuteTicketDecisionAsync.
+        var uploadAuthCountBeforeVerify = await context.AuditLogs
+            .AsNoTracking()
+            .CountAsync(
+                a => a.Action == "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED"
+                    && a.EntityName == "student_exam_tickets"
+                    && a.EntityId == preTicket.Id,
+                cancellationToken);
+
         // Verify audio object metadata + SHA-256 trên R2 HOÀN TOÀN NGOÀI PostgreSQL transaction
         var metadata = await storageService.GetObjectMetadataAsync(expectedObjectKey, cancellationToken);
         if (metadata is null)
@@ -453,6 +463,19 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     }
 
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
+                }
+
+                var uploadAuthCountAfterVerify = await context.AuditLogs
+                    .AsNoTracking()
+                    .CountAsync(
+                        a => a.Action == "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED"
+                            && a.EntityName == "student_exam_tickets"
+                            && a.EntityId == ticket.Id,
+                        ct);
+                if (uploadAuthCountAfterVerify != uploadAuthCountBeforeVerify)
+                {
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
+                        "CONFLICT: Phiên tải lên audio câu hỏi mới vừa được khởi tạo đồng thời, vui lòng hoàn tất tải lên rồi nộp lại lượt trả lời này.");
                 }
 
                 var (lockedClockError, lockedSectionStates, lockedSlotStates) = await ValidateSectionAndSlotOpenForAnswerAsync(

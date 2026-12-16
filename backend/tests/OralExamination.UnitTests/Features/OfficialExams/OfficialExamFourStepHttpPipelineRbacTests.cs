@@ -258,6 +258,22 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
         eligibleJson.Should().Contain("\"courseCode\":\"DBI202\"").And.Contain("\"maxStudentsPerRoom\":24");
 
         // 2. POST shifts/batch -> 201 Created
+        Guid p2Id, l2Id, p3Id, l3Id;
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var p2 = new User { Id = Guid.NewGuid(), Email = "p2.http@fpt.edu.vn", FullName = "Proctor 2", Role = UserRole.Proctor, IsActive = true, AuthVersion = 1 };
+            var l2 = new User { Id = Guid.NewGuid(), Email = "l2.http@fpt.edu.vn", FullName = "Lecturer 2", Role = UserRole.Lecturer, IsActive = true, AuthVersion = 1 };
+            var p3 = new User { Id = Guid.NewGuid(), Email = "p3.http@fpt.edu.vn", FullName = "Proctor 3", Role = UserRole.Proctor, IsActive = true, AuthVersion = 1 };
+            var l3 = new User { Id = Guid.NewGuid(), Email = "l3.http@fpt.edu.vn", FullName = "Lecturer 3", Role = UserRole.Lecturer, IsActive = true, AuthVersion = 1 };
+            db.Users.AddRange(p2, l2, p3, l3);
+            await db.SaveChangesAsync();
+            p2Id = p2.Id;
+            l2Id = l2.Id;
+            p3Id = p3.Id;
+            l3Id = l3.Id;
+        }
+
         using var batchShiftsResp = await SendRawAsync(
             "POST",
             $"/api/v1/official-exams/sessions/{_session.Id}/shifts/batch",
@@ -265,12 +281,12 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             new
             {
                 shiftGroupName = "Ca 1",
-                startTime = "2026-12-15T00:30:00Z",
-                endTime = "2026-12-15T02:30:00Z",
+                startTime = DateTime.UtcNow.AddDays(1).Date.AddMinutes(30).ToString("O"),
+                endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(2).AddMinutes(30).ToString("O"),
                 rooms = new[]
                 {
-                    new { roomLab = "LAB-301", maxSeats = 24 },
-                    new { roomLab = "LAB-302", maxSeats = 24 }
+                    new { roomLab = "LAB-301", maxSeats = 24, proctorUserId = _users[UserRole.Proctor].Id, examinerUserId = _users[UserRole.Lecturer].Id },
+                    new { roomLab = "LAB-302", maxSeats = 24, proctorUserId = p2Id, examinerUserId = l2Id }
                 }
             });
         batchShiftsResp.StatusCode.Should().Be(HttpStatusCode.Created);
@@ -285,9 +301,9 @@ public sealed class OfficialExamFourStepHttpPipelineRbacTests : IDisposable
             new
             {
                 shiftGroupName = "Ca Trùng",
-                startTime = "2026-12-15T01:00:00Z",
-                endTime = "2026-12-15T03:00:00Z",
-                rooms = new[] { new { roomLab = "LAB-301", maxSeats = 24 } }
+                startTime = DateTime.UtcNow.AddDays(1).Date.AddHours(1).ToString("O"),
+                endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(3).ToString("O"),
+                rooms = new[] { new { roomLab = "LAB-301", maxSeats = 24, proctorUserId = p3Id, examinerUserId = l3Id } }
             });
         conflictShiftResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
 

@@ -683,6 +683,47 @@ public sealed class OfficialExamDlqReplayWorker : BackgroundService
             .Take(10)
             .ToListAsync(cancellationToken);
 
+        var remainingMockSlots = Math.Max(0, 10 - interruptedMockSessions.Count);
+        if (remainingMockSlots > 0)
+        {
+            var pausedCandidates = await context.MockExamSessions
+                .AsNoTracking()
+                .Include(s => s.Course)
+                .Where(s =>
+                    !excludedSessionIds.Contains(s.Id) &&
+                    s.Status == "in_progress" &&
+                    s.PausedAt != null)
+                .OrderBy(s => s.StartedAt)
+                .Take(50)
+                .ToListAsync(cancellationToken);
+
+            if (pausedCandidates.Count > 0)
+            {
+                var structureDurationsByCourse = await OralExamination.Application.Features.MockExams.Common.MockExamClockHelper
+                    .ResolveActiveStructureDurationsByCourseAsync(
+                        context,
+                        pausedCandidates.Select(s => s.CourseId).Distinct().ToList(),
+                        cancellationToken);
+
+                var expiredPausedSessions = pausedCandidates
+                    .Where(s =>
+                    {
+                        structureDurationsByCourse.TryGetValue(s.CourseId, out var structureDuration);
+                        var baseDuration = OralExamination.Application.Features.MockExams.Common.MockExamClockHelper
+                            .ResolveBaseDurationMinutes(s, structureDuration > 0 ? structureDuration : null);
+                        return OralExamination.Application.Features.MockExams.Common.MockExamClockHelper
+                            .IsSessionExpired(s, now, baseDuration, graceSeconds: 15);
+                    })
+                    .Take(remainingMockSlots)
+                    .ToList();
+
+                if (expiredPausedSessions.Count > 0)
+                {
+                    interruptedMockSessions.AddRange(expiredPausedSessions);
+                }
+            }
+        }
+
         foreach (var mockSession in interruptedMockSessions)
         {
             try

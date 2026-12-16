@@ -502,6 +502,22 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         reCommit50Res.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // 4. Mở 3 phòng (72 ghế) và auto-allocate 50 SV -> cân bằng [17, 17, 16]
+        Guid p2Id, p3Id, l2Id, l3Id;
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var p2 = CreateUser(UserRole.Proctor, "proctor2.s1@fpt.edu.vn");
+            var p3 = CreateUser(UserRole.Proctor, "proctor3.s1@fpt.edu.vn");
+            var l2 = CreateUser(UserRole.Lecturer, "lec2.s1@fpt.edu.vn");
+            var l3 = CreateUser(UserRole.Lecturer, "lec3.s1@fpt.edu.vn");
+            db.Users.AddRange(p2, p3, l2, l3);
+            await db.SaveChangesAsync();
+            p2Id = p2.Id;
+            p3Id = p3.Id;
+            l2Id = l2.Id;
+            l3Id = l3.Id;
+        }
+
         var openShiftsRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
         {
             shiftGroupName = "Ca 1",
@@ -509,9 +525,9 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             endTime = "2026-12-20T03:00:00Z",
             rooms = new[]
             {
-                new { roomLab = "LAB-101", maxSeats = 24 },
-                new { roomLab = "LAB-102", maxSeats = 24 },
-                new { roomLab = "LAB-103", maxSeats = 24 }
+                new { roomLab = "LAB-101", maxSeats = 24, proctorUserId = _proctor.Id, examinerUserId = _lecturer.Id },
+                new { roomLab = "LAB-102", maxSeats = 24, proctorUserId = p2Id, examinerUserId = l2Id },
+                new { roomLab = "LAB-103", maxSeats = 24, proctorUserId = p3Id, examinerUserId = l3Id }
             }
         });
         openShiftsRes.StatusCode.Should().Be(HttpStatusCode.Created);
@@ -530,13 +546,105 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             counts.Should().Equal(17, 17, 16);
         }
 
-        // 5. Sau khi đã có vé thi -> REPLACE bị chặn 409 Conflict (cả preview và commit); DELETE thí sinh đã có vé bị chặn 409
-        var replaceBlockedPreview = await SendFileUploadAsync(previewRoute, _officer, xlsx50, "roster50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
-        replaceBlockedPreview.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        // 5. Khi ca thi vẫn đang SCHEDULED & chưa mở đề, toàn bộ vé chưa sử dụng -> REPLACE được phép theo quy tắc A1:
+        //    giữ nguyên ghế của SV còn trong file mới (45 SV) và thu hồi ghế chưa sử dụng của 5 SV bị loại (SE180046..SE180050), kể cả vé đã gán sẵn SessionSetId trước khi mở đề!
+        var preservedStudentIds = _enrolledStudents.Take(45).Select(s => s.Id).ToHashSet();
+        var removedStudentIds = _enrolledStudents.Skip(45).Take(5).Select(s => s.Id).ToHashSet();
+        Dictionary<Guid, (Guid TicketId, int SeatNumber, Guid CandidateId)> preservedTicketsBefore;
+        Guid removedTicketIdWithSet;
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var shiftIds = await db.RealExamSessionShifts
+                .Where(s => s.SessionId == sessionId)
+                .Select(s => s.Id)
+                .ToListAsync();
+            var allTickets = await db.StudentExamTickets
+                .Where(t => shiftIds.Contains(t.ShiftId))
+                .ToListAsync();
 
-        var replaceBlockedCommit = await SendFileUploadAsync(commitRoute, _officer, xlsx50, "roster50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
-        replaceBlockedCommit.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            preservedTicketsBefore = allTickets
+                .Where(t => preservedStudentIds.Contains(t.StudentId))
+                .ToDictionary(t => t.StudentId, t => (t.Id, t.SeatNumber, t.CandidateId));
+            preservedTicketsBefore.Should().HaveCount(45);
 
+            var removedTicket = allTickets.First(t => removedStudentIds.Contains(t.StudentId));
+            var existingSessionSet = await db.OfficialExamSessionSets
+                .FirstOrDefaultAsync(ss => ss.SessionId == sessionId && ss.RevokedAt == null);
+            if (existingSessionSet is not null)
+            {
+                removedTicket.SessionSetId = existingSessionSet.Id;
+                await db.SaveChangesAsync();
+            }
+            removedTicketIdWithSet = removedTicket.Id;
+        }
+
+        var subset45Plus5Retake = _enrolledStudents.Take(45).Select(s => s.StudentCode!)
+            .Concat(_retakeOnlyStudents.Select(s => s.StudentCode!))
+            .ToList();
+        var replaceXlsx50 = BuildXlsxBytes("MSSV", subset45Plus5Retake);
+
+        var replaceUnopenedPreview = await SendFileUploadAsync(previewRoute, _officer, replaceXlsx50, "replace50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
+        replaceUnopenedPreview.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var doc = JsonDocument.Parse(await replaceUnopenedPreview.Content.ReadAsStringAsync()))
+        {
+            doc.RootElement.GetProperty("canCommit").GetBoolean().Should().BeTrue();
+            doc.RootElement.GetProperty("willRevokeTicketCount").GetInt32().Should().Be(5);
+            doc.RootElement.GetProperty("preservedTicketCount").GetInt32().Should().Be(45);
+        }
+
+        var replaceUnopenedCommit = await SendFileUploadAsync(commitRoute, _officer, replaceXlsx50, "replace50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
+        replaceUnopenedCommit.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var doc = JsonDocument.Parse(await replaceUnopenedCommit.Content.ReadAsStringAsync()))
+        {
+            doc.RootElement.GetProperty("importedCount").GetInt32().Should().Be(50);
+            doc.RootElement.GetProperty("totalCandidateCount").GetInt32().Should().Be(50);
+            doc.RootElement.GetProperty("revokedTicketCount").GetInt32().Should().Be(5);
+        }
+
+        // Xác minh trực tiếp trên DB: 45 vé ở lại giữ nguyên TicketId/SeatNumber/CandidateId, 5 vé bị loại đã xóa sạch
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var shiftIds = await db.RealExamSessionShifts
+                .Where(s => s.SessionId == sessionId)
+                .Select(s => s.Id)
+                .ToListAsync();
+            var ticketsAfter = await db.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => shiftIds.Contains(t.ShiftId))
+                .ToListAsync();
+            ticketsAfter.Should().HaveCount(45);
+            ticketsAfter.Should().NotContain(t => removedStudentIds.Contains(t.StudentId));
+            ticketsAfter.Should().NotContain(t => t.Id == removedTicketIdWithSet);
+            foreach (var (studentId, expected) in preservedTicketsBefore)
+            {
+                var actual = ticketsAfter.Should().ContainSingle(t => t.StudentId == studentId).Subject;
+                actual.Id.Should().Be(expected.TicketId);
+                actual.SeatNumber.Should().Be(expected.SeatNumber);
+                actual.CandidateId.Should().Be(expected.CandidateId);
+            }
+
+            var remainingCandidateStudentIds = await db.OfficialExamCandidates
+                .AsNoTracking()
+                .Where(c => c.SessionId == sessionId)
+                .Select(c => c.StudentId)
+                .ToListAsync();
+            remainingCandidateStudentIds.Should().HaveCount(50);
+            remainingCandidateStudentIds.Should().NotContain(id => removedStudentIds.Contains(id));
+        }
+
+        // Khôi phục lại đúng 50 SV ban đầu (giữ 45 vé cũ + cấp lại 5 vé) để các bước APPEND/alloc phía sau giữ nguyên dữ liệu
+        var restore50Commit = await SendFileUploadAsync(commitRoute, _officer, xlsx50, "roster50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
+        restore50Commit.StatusCode.Should().Be(HttpStatusCode.OK);
+        var realloc5Res = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/auto-allocate-students", _officer, new
+        {
+            assignHandedOverExamSets = false,
+            dryRun = false
+        });
+        realloc5Res.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // DELETE thí sinh đã có vé vẫn bị chặn 409
         var delAfterTicketRes = await SendJsonAsync("DELETE", $"/api/v1/official-exams/sessions/{sessionId}/candidates/{_enrolledStudents[0].Id}", _officer);
         delAfterTicketRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
 
@@ -605,6 +713,24 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
 
         var otherDhCandidatesRes = await SendJsonAsync("GET", $"/api/v1/official-exams/sessions/{sessionId}/candidates", _otherDeptHead);
         otherDhCandidatesRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 9. Khi ca thi đã mở đề (IsExamPublished = true) hoặc thí sinh đã điểm danh/gắn thiết bị -> REPLACE bị chặn 409 Conflict với thông báo tiếng Việt không chứa từ kỹ thuật REPLACE/APPEND
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var firstShift = await db.RealExamSessionShifts.FirstAsync(s => s.SessionId == sessionId);
+            firstShift.IsExamPublished = true;
+            firstShift.PublishedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var replaceAfterPublishPreview = await SendFileUploadAsync(previewRoute, _officer, xlsx50, "roster50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
+        replaceAfterPublishPreview.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var publishBlockBody = await replaceAfterPublishPreview.Content.ReadAsStringAsync();
+        publishBlockBody.Should().NotContain("chế độ REPLACE").And.NotContain("chế độ APPEND");
+
+        var replaceAfterPublishCommit = await SendFileUploadAsync(commitRoute, _officer, xlsx50, "roster50.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "REPLACE");
+        replaceAfterPublishCommit.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [Fact(DisplayName = "S1-CANDIDATE-SOURCE-01: Estimate & AutoAllocate đọc 100% từ official_exam_candidates (0 candidate -> 422 dù có 60 SV enrolled), và chặn 422 khi < 24 bộ đề HANDED_OVER (loại trừ IsSampleSet)")]
@@ -629,9 +755,9 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         var openRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
         {
             shiftGroupName = "Ca 1",
-            startTime = "2026-12-10T01:00:00Z",
-            endTime = "2026-12-10T03:00:00Z",
-            rooms = new[] { new { roomLab = "LAB-401", maxSeats = 24 } }
+            startTime = DateTime.UtcNow.AddDays(1).Date.AddHours(1).ToString("O"),
+            endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(3).ToString("O"),
+            rooms = new[] { new { roomLab = "LAB-401", maxSeats = 24, proctorUserId = _proctor.Id, examinerUserId = _lecturer.Id } }
         });
         openRes.StatusCode.Should().Be(HttpStatusCode.Created);
 
@@ -794,15 +920,27 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         }
 
         // 4. GetShifts hỗ trợ lọc examinerUserId + trả đúng examAttemptType, assignedTicketsCount, remainingSeats
+        Guid p2ShiftId, l2ShiftId;
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var p2 = CreateUser(UserRole.Proctor, "proctor.filter@fpt.edu.vn");
+            var l2 = CreateUser(UserRole.Lecturer, "lec.filter@fpt.edu.vn");
+            db.Users.AddRange(p2, l2);
+            await db.SaveChangesAsync();
+            p2ShiftId = p2.Id;
+            l2ShiftId = l2.Id;
+        }
+
         var openRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
         {
             shiftGroupName = "Ca Examiner",
-            startTime = "2026-12-10T04:00:00Z",
-            endTime = "2026-12-10T06:00:00Z",
+            startTime = DateTime.UtcNow.AddDays(1).Date.AddHours(4).ToString("O"),
+            endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(6).ToString("O"),
             rooms = new object[]
             {
                 new { roomLab = "LAB-501", maxSeats = 24, proctorUserId = _proctor.Id, examinerUserId = _lecturer.Id },
-                new { roomLab = "LAB-502", maxSeats = 24 }
+                new { roomLab = "LAB-502", maxSeats = 24, proctorUserId = p2ShiftId, examinerUserId = l2ShiftId }
             }
         });
         openRes.StatusCode.Should().Be(HttpStatusCode.Created);
@@ -816,6 +954,109 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         arr[0].GetProperty("examAttemptType").GetString().Should().Be("FE");
         arr[0].GetProperty("assignedTicketsCount").GetInt32().Should().Be(0);
         arr[0].GetProperty("remainingSeats").GetInt32().Should().Be(24);
+    }
+
+    [Theory(DisplayName = "A1-PROTECT-01: REPLACE trên ca chưa mở vẫn bị chặn 409 khi bất kỳ vé nào có DeviceId / DeviceLockedAt / CheckInPhoto / DirectCheckIn Pending / EmergencyExitChallenge / AntiCheatLog / AttendanceHistory")]
+    [InlineData("DeviceId")]
+    [InlineData("DeviceLockedAt")]
+    [InlineData("CheckInPhotoObjectKey")]
+    [InlineData("DirectCheckInPending")]
+    [InlineData("EmergencyExitChallenge")]
+    [InlineData("AntiCheatLog")]
+    [InlineData("AttendanceHistory")]
+    public async Task ReplaceMode_OnUnopenedShift_Blocks409WhenAnyTicketHasProtectedActivity(string activityType)
+    {
+        var sessionId = await CreateSessionViaApiAsync(OfficialExamAttemptType.FinalExam);
+        var previewRoute = $"/api/v1/official-exams/sessions/{sessionId}/candidates/import/preview";
+        var commitRoute = $"/api/v1/official-exams/sessions/{sessionId}/candidates/import/commit";
+
+        var initialCodes = _enrolledStudents.Take(4).Select(s => s.StudentCode!).ToList();
+        var initialCsv = Encoding.UTF8.GetBytes("MSSV\n" + string.Join("\n", initialCodes) + "\n");
+        (await SendFileUploadAsync(commitRoute, _officer, initialCsv, "init.csv", "text/csv", "REPLACE"))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var openRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
+        {
+            shiftGroupName = "Ca Protect",
+            startTime = DateTime.UtcNow.AddDays(1).Date.AddHours(1).ToString("O"),
+            endTime = DateTime.UtcNow.AddDays(1).Date.AddHours(2).AddMinutes(30).ToString("O"),
+            rooms = new[]
+            {
+                new { roomLab = "LAB-P1", maxSeats = 10, proctorUserId = _proctor.Id, examinerUserId = _lecturer.Id }
+            }
+        });
+        openRes.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        (await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/auto-allocate-students", _officer, new
+        {
+            assignHandedOverExamSets = false,
+            dryRun = false
+        })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var shift = await db.RealExamSessionShifts.FirstAsync(s => s.SessionId == sessionId);
+            var ticket = await db.StudentExamTickets.FirstAsync(t => t.ShiftId == shift.Id);
+            switch (activityType)
+            {
+                case "DeviceId":
+                    ticket.DeviceId = "DEV-KIOSK-001";
+                    break;
+                case "DeviceLockedAt":
+                    ticket.DeviceLockedAt = DateTime.UtcNow;
+                    break;
+                case "CheckInPhotoObjectKey":
+                    ticket.CheckInPhotoObjectKey = "checkin-photos/sample.jpg";
+                    break;
+                case "DirectCheckInPending":
+                    ticket.DirectCheckInVerificationStatus = "PENDING";
+                    ticket.DirectCheckInVerificationRequestedAt = DateTime.UtcNow;
+                    break;
+                case "EmergencyExitChallenge":
+                    db.KioskEmergencyExitChallenges.Add(new KioskEmergencyExitChallenge
+                    {
+                        TicketId = ticket.Id,
+                        IssuedBy = _officer.Id,
+                        DeviceId = "DEV-EXIT-01",
+                        KioskSessionTokenHash = "hash-session",
+                        ChallengeHash = "hash-challenge",
+                        Reason = "Power failure",
+                        ExpiresAt = DateTime.UtcNow.AddMinutes(2)
+                    });
+                    break;
+                case "AntiCheatLog":
+                    db.ExamAntiCheatLogs.Add(new ExamAntiCheatLog
+                    {
+                        ShiftId = shift.Id,
+                        TicketId = ticket.Id,
+                        StudentId = ticket.StudentId,
+                        EventType = "WINDOW_BLUR",
+                        Severity = "HIGH",
+                        Details = "Alt-Tab detected"
+                    });
+                    break;
+                case "AttendanceHistory":
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        UserId = _proctor.Id,
+                        Action = "PROCTOR_ATTENDANCE_UPDATED",
+                        EntityName = "student_exam_tickets",
+                        EntityId = ticket.Id,
+                        OldValues = "status=SCHEDULED",
+                        NewValues = "status=IN_PROGRESS",
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    break;
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var replacementCsv = Encoding.UTF8.GetBytes("MSSV\n" + _enrolledStudents[0].StudentCode + "\n");
+        (await SendFileUploadAsync(previewRoute, _officer, replacementCsv, "replace.csv", "text/csv", "REPLACE"))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await SendFileUploadAsync(commitRoute, _officer, replacementCsv, "replace.csv", "text/csv", "REPLACE"))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     private async Task<Guid> CreateSessionViaApiAsync(string attemptType)

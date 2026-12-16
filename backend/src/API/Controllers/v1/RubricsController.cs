@@ -3,10 +3,12 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.QuestionBank.Commands.CreateRubric;
 using OralExamination.Application.Features.QuestionBank.Commands.DeleteRubric;
 using OralExamination.Application.Features.QuestionBank.Commands.UpdateRubric;
@@ -178,57 +180,58 @@ public class RubricsController : ControllerBase
 
     private IActionResult RubricProblem(string error)
     {
+        var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(error);
         if (error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Type = "https://oralexam.fpt.edu.vn/errors/rubric-forbidden",
                 Title = "Không có quyền truy cập Barem Rubric",
                 Status = StatusCodes.Status403Forbidden,
-                Detail = error
-            });
+                Detail = cleanDetail
+            }, error));
         }
 
         if (error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
         {
-            return NotFound(new ProblemDetails
+            return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Type = "https://oralexam.fpt.edu.vn/errors/course-not-found",
                 Title = "Không tìm thấy tài nguyên",
                 Status = StatusCodes.Status404NotFound,
-                Detail = error
-            });
+                Detail = cleanDetail
+            }, error));
         }
 
         if (error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
         {
-            return Conflict(new ProblemDetails
+            return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Type = "https://oralexam.fpt.edu.vn/errors/rubric-conflict",
                 Title = "Xung đột tham chiếu Barem Rubric",
                 Status = StatusCodes.Status409Conflict,
-                Detail = error
-            });
+                Detail = cleanDetail
+            }, error));
         }
 
         if (error.StartsWith("INVARIANT:", StringComparison.OrdinalIgnoreCase) ||
             error.StartsWith("VALIDATION:", StringComparison.OrdinalIgnoreCase))
         {
-            return UnprocessableEntity(new ProblemDetails
+            return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Type = "https://oralexam.fpt.edu.vn/errors/rubric-invariant-violation",
                 Title = "Vi phạm quy tắc Barem Rubric 10.00 điểm",
                 Status = StatusCodes.Status422UnprocessableEntity,
-                Detail = error
-            });
+                Detail = cleanDetail
+            }, error));
         }
 
-        return BadRequest(new ProblemDetails
+        return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
         {
             Type = "https://oralexam.fpt.edu.vn/errors/rubric-request-failed",
             Title = "Không thể xử lý yêu cầu Barem Rubric",
             Status = StatusCodes.Status400BadRequest,
-            Detail = error
-        });
+            Detail = cleanDetail
+        }, error));
     }
 }

@@ -366,7 +366,7 @@ public class StudentDashboardAndAcknowledgeTests
             new AcknowledgeOfficialGradeCommand(ticketId, studentId),
             CancellationToken.None);
         unpublishedResult.IsSuccess.Should().BeFalse();
-        unpublishedResult.Error.Should().Contain("sau khi giảng viên đã công bố điểm");
+        unpublishedResult.Error.Should().Contain("sau khi Phòng Khảo thí đã công bố điểm");
     }
 
     [Fact(DisplayName = "BE-V03 StudentController: Trích xuất StudentId từ Claims và trả về 200 OK")]

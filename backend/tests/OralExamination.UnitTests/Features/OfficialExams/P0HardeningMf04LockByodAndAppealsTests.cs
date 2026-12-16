@@ -357,6 +357,9 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var checkIn = await new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator())
             .Handle(new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", InsideShift, LaptopA), CancellationToken.None);
         checkIn.IsSuccess.Should().BeTrue();
+        var trackedTicket1 = await context.StudentExamTickets.SingleAsync(t => t.Id == ticket1.Id);
+        trackedTicket1.ExamStartedAt = InsideShift;
+        await context.SaveChangesAsync();
 
         var attendanceHandler = new UpdateTicketAttendanceCommandHandler(context);
         var revertBound = await attendanceHandler.Handle(
@@ -1264,23 +1267,26 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         ticketAfterProctor.Status.Should().Be(ExamTicketStatus.InProgress);
         (await context.AuditLogs.AnyAsync(a => a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION")).Should().BeFalse();
 
-        // 3. Bộ đếm WINDOW_BLUR của sinh viên vẫn sạch (0): cần đủ 4 lần WINDOW_BLUR từ Kiosk SV mới kích hoạt khóa tự động
-        var studentEarlyBlur = await handler.Handle(
-            new LogAntiCheatEventCommand(
-                student1.Id,
-                ticket1.Id,
-                shift.Id,
-                student1.Id,
-                AntiCheatEventType.WindowBlur,
-                AntiCheatSeverity.Medium,
-                "Student kiosk blur #1",
-                "student-blur-1",
-                LaptopA,
-                sessionToken),
-            CancellationToken.None);
-        studentEarlyBlur.IsSuccess.Should().BeTrue();
-        studentEarlyBlur.Value.ViolationCount.Should().Be(1);
-        studentEarlyBlur.Value.IsLocked.Should().BeFalse();
+        // 3. Bộ đếm WINDOW_BLUR của sinh viên vẫn sạch (0): cần đủ WindowBlurLockThreshold (4) lần WINDOW_BLUR từ Kiosk SV mới kích hoạt khóa tự động
+        for (var strike = 1; strike < OfficialExamRules.WindowBlurLockThreshold; strike++)
+        {
+            var studentEarlyBlur = await handler.Handle(
+                new LogAntiCheatEventCommand(
+                    student1.Id,
+                    ticket1.Id,
+                    shift.Id,
+                    student1.Id,
+                    AntiCheatEventType.WindowBlur,
+                    AntiCheatSeverity.Medium,
+                    $"Student kiosk blur #{strike}",
+                    $"student-blur-{strike}",
+                    LaptopA,
+                    sessionToken),
+                CancellationToken.None);
+            studentEarlyBlur.IsSuccess.Should().BeTrue();
+            studentEarlyBlur.Value.ViolationCount.Should().Be(strike);
+            studentEarlyBlur.Value.IsLocked.Should().BeFalse();
+        }
 
         var studentBlur = await handler.Handle(
             new LogAntiCheatEventCommand(
@@ -1290,8 +1296,8 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
                 student1.Id,
                 AntiCheatEventType.WindowBlur,
                 AntiCheatSeverity.High,
-                "Student kiosk blur #2",
-                "student-blur-2",
+                $"Student kiosk blur #{OfficialExamRules.WindowBlurLockThreshold}",
+                $"student-blur-{OfficialExamRules.WindowBlurLockThreshold}",
                 LaptopA,
                 sessionToken),
             CancellationToken.None);
@@ -1309,7 +1315,10 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var (officer, _, _, _, _, course, session, shift, _, _, ticket1, ticket2) = await SeedStandardShiftAsync(context);
 
         // Clear existing session sets & ticket SessionSetIds (keep existing ExamSets intact per ExamPaperProtection);
-        // seed 1 sample handed-over set + 1 real handed-over set for 2 tickets
+        // seed 1 sample handed-over set + 1 real handed-over set for 2 tickets on an unpublished scheduled shift
+        shift.Status = ExamShiftWindow.Scheduled;
+        shift.IsExamPublished = false;
+        shift.PublishedAt = null;
         ticket1.SessionSetId = null;
         ticket2.SessionSetId = null;
         var existingSessionSets = await context.OfficialExamSessionSets.ToListAsync();

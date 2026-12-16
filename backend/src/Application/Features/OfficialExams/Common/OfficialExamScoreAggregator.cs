@@ -242,7 +242,7 @@ public static class OfficialExamScoreAggregator
                 && fu.FinalScore.Value != main.FinalScore.Value);
             if (mainWasManuallyOverridden && !anyDivergentFollowUpOverride)
             {
-                return Math.Clamp(Math.Round(main.FinalScore.Value, 2, MidpointRounding.AwayFromZero), 0m, 10m);
+                return Math.Clamp(main.FinalScore.Value, 0m, 10m);
             }
         }
 

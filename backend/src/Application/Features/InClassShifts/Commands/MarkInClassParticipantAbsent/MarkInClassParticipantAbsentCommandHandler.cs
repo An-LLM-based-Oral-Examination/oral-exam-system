@@ -56,7 +56,7 @@ public sealed class MarkInClassParticipantAbsentCommandHandler(
                     return Result<InClassShiftParticipantResponse>.Failure(InClassShiftErrors.LecturerNotAuthorized);
                 }
 
-                if (!InClassShiftAcademicContext.IsOperational(shift.Class))
+                if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, ct))
                 {
                     return Result<InClassShiftParticipantResponse>.Failure(InClassShiftErrors.ClassNotFound);
                 }

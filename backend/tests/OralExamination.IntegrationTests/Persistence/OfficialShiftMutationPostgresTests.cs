@@ -39,10 +39,12 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         var data = await TestData.OfficialAsync(context);
         var officer = new User { Email = $"{Guid.NewGuid():N}@officer.test", FullName = "Officer",
             Role = UserRole.ExaminationOfficer, IsActive = true };
-        context.Users.Add(officer);
+        var proctor = new User { Email = $"{Guid.NewGuid():N}@proctor.test", FullName = "Proctor",
+            Role = UserRole.Proctor, IsActive = true };
+        context.Users.AddRange(officer, proctor);
         data.Ticket.Shift.StartTime = DateTime.UtcNow.AddDays(2);
         data.Ticket.Shift.EndTime = DateTime.UtcNow.AddDays(2).AddHours(1);
-        data.Ticket.Shift.ProctorUserId = officer.Id;
+        data.Ticket.Shift.ProctorUserId = proctor.Id;
         data.Ticket.Shift.ExaminerUserId = data.Academic.Lecturer.Id;
         data.Ticket.Status = ExamTicketStatus.Scheduled;
         data.Ticket.AudioObjectKey = null;

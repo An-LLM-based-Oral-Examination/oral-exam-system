@@ -618,7 +618,8 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
             var academic = await TestData.AcademicAsync(seed);
             var head = new User { Email = $"rp-head-{Guid.NewGuid():N}@test.local", FullName = "TBM", Role = UserRole.DepartmentHead, IsActive = true };
             var officer = new User { Email = $"rp-eo-{Guid.NewGuid():N}@test.local", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
-            seed.Users.AddRange(head, officer);
+            var proctor = new User { Email = $"rp-proctor-{Guid.NewGuid():N}@test.local", FullName = "Giám thị RP", Role = UserRole.Proctor, IsActive = true };
+            seed.Users.AddRange(head, officer, proctor);
             academic.Course.DepartmentHeadUserId = head.Id;
 
             var qType = new CourseQuestionType { CourseId = academic.Course.Id, Code = "RP", Name = "Vấn đáp RP", DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
@@ -631,7 +632,7 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
             var session = new OfficialExamSession { CourseId = academic.Course.Id, SemesterId = academic.Course.SemesterId, ExamStructure = structure, Title = "RP Session", ExamDate = DateOnly.FromDateTime(DateTime.UtcNow), Status = "scheduled", HandedOverAt = DateTime.UtcNow, HandedOverBy = head.Id };
             var ss1 = new OfficialExamSessionSet { Session = session, SemesterId = academic.Course.SemesterId, CourseId = academic.Course.Id, ExamSet = set1, Structure = structure, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow };
             var ss2 = new OfficialExamSessionSet { Session = session, SemesterId = academic.Course.SemesterId, CourseId = academic.Course.Id, ExamSet = set2, Structure = structure, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow };
-            var shift = new RealExamSessionShift { Session = session, ShiftName = "Ca RP", RoomLab = "L2", StartTime = DateTime.UtcNow.AddDays(1), EndTime = DateTime.UtcNow.AddDays(1).AddHours(1), ProctorUserId = officer.Id, ExaminerUserId = academic.Lecturer.Id, MaxSeats = 24, Status = "scheduled", IsExamPublished = false };
+            var shift = new RealExamSessionShift { Session = session, ShiftName = "Ca RP", RoomLab = "L2", StartTime = DateTime.UtcNow.AddDays(1), EndTime = DateTime.UtcNow.AddDays(1).AddHours(1), ProctorUserId = proctor.Id, ExaminerUserId = academic.Lecturer.Id, MaxSeats = 24, Status = "scheduled", IsExamPublished = false };
             var cand = new OfficialExamCandidate { Session = session, StudentId = academic.Student.Id, ImportedBy = officer.Id };
             var ticket = new StudentExamTicket { Shift = shift, StudentId = academic.Student.Id, Candidate = cand, SessionSet = ss1, SeatNumber = 1, Status = ExamTicketStatus.Scheduled };
 

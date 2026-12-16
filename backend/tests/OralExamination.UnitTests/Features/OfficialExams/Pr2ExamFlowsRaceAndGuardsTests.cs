@@ -488,11 +488,13 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.cap@fpt.edu.vn", FullName = "EO Cap", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var proctor = new User { Id = Guid.NewGuid(), Email = "pr.cap@fpt.edu.vn", FullName = "Proctor Cap", Role = UserRole.Proctor, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex.cap@fpt.edu.vn", FullName = "Examiner Cap", Role = UserRole.Lecturer, IsActive = true };
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
         var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD", SemesterId = semester.Id, IsActive = true };
         var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "FE SWD", ExamDate = new DateOnly(2026, 12, 10), Status = "scheduled" };
 
-        db.Users.Add(officer);
+        db.Users.AddRange(officer, proctor, examiner);
         db.Semesters.Add(semester);
         db.Courses.Add(course);
         db.OfficialExamSessions.Add(session);
@@ -506,24 +508,24 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         await db.SaveChangesAsync();
 
         var openHandler = new BatchOpenExamShiftsCommandHandler(db);
-        var start = new DateTime(2026, 12, 10, 1, 0, 0, DateTimeKind.Utc);
+        var start = DateTime.UtcNow.Date.AddDays(1).AddHours(1);
         var end = start.AddHours(2);
 
         var reject41 = await openHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca quá trần", start, end,
-            [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-401", MaxSeats = 41 }]), CancellationToken.None);
+            [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-401", MaxSeats = 41, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]), CancellationToken.None);
         reject41.IsSuccess.Should().BeFalse();
         reject41.Error.Should().StartWith("UNPROCESSABLE:");
 
         var open30 = await openHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca phòng lớn", start, end,
-            [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 30 }]), CancellationToken.None);
+            [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 30, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]), CancellationToken.None);
         open30.IsSuccess.Should().BeTrue(because: open30.Error);
         open30.Value.TotalCapacityCreated.Should().Be(30);
 
         var open40Next = await openHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca nối tiếp 40 ghế", end, end.AddHours(2),
-            [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 40 }]), CancellationToken.None);
+            [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 40, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]), CancellationToken.None);
         open40Next.IsSuccess.Should().BeTrue(because: open40Next.Error);
         open40Next.Value.TotalCapacityCreated.Should().Be(40);
 
@@ -1000,7 +1002,8 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             new SubmitMockExamAnswerCommand(session.Id, studentId, questionId, corruptWebm, "bad.webm", "audio/webm", 20, DirectTranscript: "Văn bản chèn qua lỗi 400"),
             CancellationToken.None);
         res400.IsSuccess.Should().BeFalse();
-        res400.Error.Should().Contain("Lỗi khi bóc băng âm thanh");
+        res400.Error.Should().Contain("sự cố bóc băng")
+            .And.NotContain("Malformed WebM payload");
 
         // 2. Transcript đã đăng ký vào cache verified + 1 byte rác không có WebM header -> KHÔNG được hit cache
         const string cachedText = "Clean Architecture tách biệt tầng Domain khỏi Infrastructure và API";

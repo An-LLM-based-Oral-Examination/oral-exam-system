@@ -81,6 +81,7 @@ public class PublishGradesCommandHandlerTests
             RoomLab = "Lab 301",
             StartTime = DateTime.UtcNow.AddHours(-2),
             EndTime = DateTime.UtcNow.AddHours(-1),
+            IsExamPublished = true,
             Status = "in_progress",
             GradingFinalizedAt = finalized ? DateTime.UtcNow : null
         };
@@ -226,7 +227,7 @@ public class PublishGradesCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be("Giảng viên không tồn tại trong hệ thống.");
+        result.Error.Should().Be(PublishGradesErrors.ActorNotFound);
     }
 
     [Fact(DisplayName = "5. Handle trả về Failure khi người thực hiện không có quyền (ví dụ: student)")]

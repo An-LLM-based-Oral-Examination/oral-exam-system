@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
@@ -497,26 +498,34 @@ public class Wave1WorkflowFixesTests
             examiner.Id), default);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
 
-        // Move StartTime back to past to test deleting past-start shift with untouched ticket
+        // Move StartTime back to past -> deleting a shift whose StartTime has already arrived is blocked unless AllowPastStartIfUnopened=true
         shift.StartTime = DateTime.UtcNow.AddMinutes(-30);
         shift.EndTime = DateTime.UtcNow.AddMinutes(30);
         await db.SaveChangesAsync();
 
-        // If ticket has captured check-in photo or started exam, even RevokeUnusedTickets=true must block!
+        var blockedPastStartDelete = await new DeleteExamShiftCommandHandler(db).Handle(
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
+            default);
+        blockedPastStartDelete.IsSuccess.Should().BeFalse();
+        blockedPastStartDelete.Error.Should().Be(ShiftMutationErrors.AlreadyStarted);
+
+        // Move StartTime back to the future to test deleting an upcoming unopened shift with unused vs used tickets
+        shift.StartTime = DateTime.UtcNow.AddDays(2);
+        shift.EndTime = DateTime.UtcNow.AddDays(2).AddHours(1);
         untouchedTicket.CheckInPhotoCapturedAt = DateTime.UtcNow.AddMinutes(-5);
         await db.SaveChangesAsync();
 
         var blockedUsed = await new DeleteExamShiftCommandHandler(db).Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: true),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
             default);
         blockedUsed.IsSuccess.Should().BeFalse();
 
-        // Reset CheckInPhotoCapturedAt so ticket is truly untouched -> RevokeUnusedTickets=true deletes shift + revokes ticket
+        // Reset CheckInPhotoCapturedAt so ticket is truly untouched -> RevokeUnusedTickets=true deletes upcoming shift + revokes ticket
         untouchedTicket.CheckInPhotoCapturedAt = null;
         await db.SaveChangesAsync();
 
         var deleted = await new DeleteExamShiftCommandHandler(db).Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: true),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
             default);
         deleted.IsSuccess.Should().BeTrue(deleted.Error);
         (await db.RealExamSessionShifts.CountAsync()).Should().Be(0);

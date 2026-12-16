@@ -362,13 +362,28 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
         var publishedAt = ticket.GradesPublishedAt;
         var hours = (window ?? new AppealWindowOptions()).Hours;
         var restriction = AppealWindowPolicy.Restriction(ticket, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, hours);
-        var hasOpenAppeal = await _context.AppealRequests.AsNoTracking().AnyAsync(a => a.TicketId == ticket.Id &&
-            (a.Status == AppealStatus.SubmittedToExamOffice ||
-             a.Status == AppealStatus.AssignedToLecturer ||
-             a.Status == AppealStatus.RegradedByLecturer), cancellationToken);
-        if (hasOpenAppeal) restriction = "Đang có đơn phúc khảo được xử lý.";
-        var hasAppeal = hasOpenAppeal || await _context.AppealRequests.AsNoTracking()
-            .AnyAsync(a => a.TicketId == ticket.Id && a.Status != AppealStatus.Cancelled, cancellationToken);
+        var ticketAppeals = await _context.AppealRequests.AsNoTracking()
+            .Where(a => a.TicketId == ticket.Id && a.Status != AppealStatus.Cancelled)
+            .Select(a => new { a.SubmissionId, a.TargetQuestionId, a.Status })
+            .ToListAsync(cancellationToken);
+        var hasOpenAppeal = ticketAppeals.Any(a =>
+            a.Status == AppealStatus.SubmittedToExamOffice ||
+            a.Status == AppealStatus.AssignedToLecturer ||
+            a.Status == AppealStatus.RegradedByLecturer);
+        var hasResolvedWholeTicketAppeal = ticketAppeals.Any(a =>
+            !a.SubmissionId.HasValue &&
+            !a.TargetQuestionId.HasValue &&
+            (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected));
+        if (hasOpenAppeal)
+        {
+            restriction = "Đang có đơn phúc khảo được xử lý.";
+        }
+        else if (restriction is null && hasResolvedWholeTicketAppeal)
+        {
+            restriction = "Đơn phúc khảo toàn bài thi đã có quyết định xử lý nên không thể gửi lại.";
+        }
+
+        var hasAppeal = ticketAppeals.Count > 0;
         var canAcknowledge = publishedAt.HasValue && !hasAppeal &&
             !ticket.StudentAcknowledgementStatus.Equals("ACKNOWLEDGED", StringComparison.OrdinalIgnoreCase);
 
@@ -385,6 +400,10 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
             CourseCode = ticket.Shift?.Session?.Course?.Code ?? string.Empty,
             Status = ticket.Status,
             IsLocked = ticket.IsLocked,
+            IsAbsent = OfficialExamTicketScoreHelper.IsAbsent(ticket),
+            IsSuspended = OfficialExamTicketScoreHelper.IsSuspended(ticket),
+            HasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket),
+            SuspensionReason = OfficialExamTicketScoreHelper.ExtractSuspensionReason(ticket),
             TotalScore = totalScore,
             PublishedAt = publishedAt,
             PublishedBy = publishedBy,

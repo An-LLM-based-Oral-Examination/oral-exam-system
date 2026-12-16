@@ -95,11 +95,11 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
 
         if (isDeptHead
             && !examSet.IsSampleSet
-            && examSet.Status == ExamSetStatus.Draft
+            && examSet.Status is ExamSetStatus.Draft or ExamSetStatus.NeedsRevision
             && examSet.CreatedBy != actor.Id)
         {
             return Result.Failure(
-                "FORBIDDEN: Trưởng Bộ Môn không được xóa bản nháp (DRAFT) của giảng viên khác.");
+                "FORBIDDEN: Trưởng Bộ Môn không được xóa bản nháp (DRAFT/NEEDS_REVISION) của giảng viên khác.");
         }
 
         if (!examSet.IsActive)
@@ -113,10 +113,10 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
                 "CONFLICT: Bộ đề theo phân công phải được xử lý qua luồng chuẩn bị đề để giữ lịch sử phiên bản.");
         }
 
-        if (!examSet.IsSampleSet && examSet.Status != ExamSetStatus.Draft && examSet.Status != ExamSetStatus.Rejected)
+        if (!examSet.IsSampleSet && examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision or ExamSetStatus.Rejected))
         {
             return Result.Failure(
-                "CONFLICT: Chỉ có thể xóa bộ đề đang ở trạng thái DRAFT hoặc REJECTED.");
+                "CONFLICT: Chỉ có thể xóa bộ đề đang ở trạng thái DRAFT, NEEDS_REVISION hoặc REJECTED.");
         }
 
         var hasActiveHandover = await context.OfficialExamSessionSets

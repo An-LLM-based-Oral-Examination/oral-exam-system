@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.AddClassStudent;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.CreateClass;
 using OralExamination.Application.Features.AcademicHierarchy.Commands.DeleteClass;
@@ -56,7 +58,7 @@ public class ClassesController(ISender sender) : ControllerBase
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Forbidden",
-                Detail = "FORBIDDEN: Giảng viên không được phép tạo lớp học phần mạo danh giảng viên khác.",
+                Detail = "Giảng viên không được phép tạo lớp học phần mạo danh giảng viên khác.",
                 Type = "https://tools.ietf.org/html/rfc7807"
             });
         }
@@ -90,45 +92,21 @@ public class ClassesController(ISender sender) : ControllerBase
         {
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return StatusCode(StatusCodes.Status403Forbidden, ClassProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error));
             }
 
             if (result.Error.Contains("Không tìm thấy", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
-                {
-                    Status = StatusCodes.Status404NotFound,
-                    Title = "Not Found",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return NotFound(ClassProblem(StatusCodes.Status404NotFound, "Not Found", result.Error));
             }
 
             if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
             {
-                return Conflict(new ProblemDetails
-                {
-                    Status = StatusCodes.Status409Conflict,
-                    Title = "Conflict",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return Conflict(ClassProblem(StatusCodes.Status409Conflict, "Conflict", result.Error));
             }
 
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Title = "Unprocessable Entity",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return UnprocessableEntity(ClassProblem(StatusCodes.Status422UnprocessableEntity, "Unprocessable Entity", result.Error));
         }
 
         ApplyNoStoreHeaders();
@@ -154,7 +132,7 @@ public class ClassesController(ISender sender) : ControllerBase
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Forbidden",
-                Detail = "FORBIDDEN: Giảng viên không được tạo lớp mạo danh giảng viên khác.",
+                Detail = "Giảng viên không được tạo lớp mạo danh giảng viên khác.",
                 Type = "https://oralexam.fpt.edu.vn/errors/class-forbidden"
             });
         }
@@ -289,13 +267,7 @@ public class ClassesController(ISender sender) : ControllerBase
         var result = await _sender.Send(query, cancellationToken);
         if (!result.IsSuccess)
         {
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return BadRequest(ClassProblem(StatusCodes.Status400BadRequest, "Bad Request", result.Error));
         }
 
         return Ok(result.Value);
@@ -322,33 +294,15 @@ public class ClassesController(ISender sender) : ControllerBase
         {
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return StatusCode(StatusCodes.Status403Forbidden, ClassProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
-                {
-                    Status = StatusCodes.Status404NotFound,
-                    Title = "Not Found",
-                    Detail = result.Error["NOT_FOUND:".Length..].Trim(),
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return NotFound(ClassProblem(StatusCodes.Status404NotFound, "Not Found", result.Error));
             }
 
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return BadRequest(ClassProblem(StatusCodes.Status400BadRequest, "Bad Request", result.Error));
         }
 
         ApplyNoStoreHeaders();
@@ -457,44 +411,20 @@ public class ClassesController(ISender sender) : ControllerBase
         {
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return StatusCode(StatusCodes.Status403Forbidden, ClassProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
-                {
-                    Status = StatusCodes.Status404NotFound,
-                    Title = "Not Found",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return NotFound(ClassProblem(StatusCodes.Status404NotFound, "Not Found", result.Error));
             }
 
             if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
             {
-                return Conflict(new ProblemDetails
-                {
-                    Status = StatusCodes.Status409Conflict,
-                    Title = "Conflict",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return Conflict(ClassProblem(StatusCodes.Status409Conflict, "Conflict", result.Error));
             }
 
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Status = StatusCodes.Status422UnprocessableEntity,
-                Title = "Unprocessable Entity",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return UnprocessableEntity(ClassProblem(StatusCodes.Status422UnprocessableEntity, "Unprocessable Entity", result.Error));
         }
 
         ApplyNoStoreHeaders();
@@ -547,92 +477,40 @@ public class ClassesController(ISender sender) : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Forbidden",
-                    Detail = result.Error,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return StatusCode(StatusCodes.Status403Forbidden, ClassProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
-                {
-                    Status = StatusCodes.Status404NotFound,
-                    Title = "Not Found",
-                    Detail = result.Error["NOT_FOUND:".Length..].Trim(),
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return NotFound(ClassProblem(StatusCodes.Status404NotFound, "Not Found", result.Error));
             }
 
             if (result.Error.StartsWith("INVALID_PASSWORD:", StringComparison.OrdinalIgnoreCase))
             {
-                return BadRequest(new ProblemDetails
-                {
-                    Status = StatusCodes.Status400BadRequest,
-                    Title = "Bad Request",
-                    Detail = result.Error["INVALID_PASSWORD:".Length..].Trim(),
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return BadRequest(ClassProblem(StatusCodes.Status400BadRequest, "Bad Request", result.Error));
             }
 
             if (result.Error.StartsWith("JOIN_DISABLED:", StringComparison.OrdinalIgnoreCase))
             {
-                var detail = result.Error["JOIN_DISABLED:".Length..].Trim();
-                if (detail.Contains("đã bị vô hiệu hóa", StringComparison.OrdinalIgnoreCase) ||
-                    detail.Contains("đang bị vô hiệu hóa", StringComparison.OrdinalIgnoreCase))
+                if (cleanDetail.Contains("đã bị vô hiệu hóa", StringComparison.OrdinalIgnoreCase) ||
+                    cleanDetail.Contains("đang bị vô hiệu hóa", StringComparison.OrdinalIgnoreCase))
                 {
-                    return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
-                    {
-                        Status = StatusCodes.Status403Forbidden,
-                        Title = "Forbidden",
-                        Detail = detail,
-                        Type = "https://tools.ietf.org/html/rfc7807"
-                    });
+                    return StatusCode(StatusCodes.Status403Forbidden, ClassProblem(StatusCodes.Status403Forbidden, "Forbidden", result.Error));
                 }
 
-                return BadRequest(new ProblemDetails
-                {
-                    Status = StatusCodes.Status400BadRequest,
-                    Title = "Bad Request",
-                    Detail = detail,
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return BadRequest(ClassProblem(StatusCodes.Status400BadRequest, "Bad Request", result.Error));
             }
 
-            if (result.Error.StartsWith("ALREADY_ENROLLED:", StringComparison.OrdinalIgnoreCase))
+            if (result.Error.StartsWith("ALREADY_ENROLLED:", StringComparison.OrdinalIgnoreCase) ||
+                result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
             {
-                return Conflict(new ProblemDetails
-                {
-                    Status = StatusCodes.Status409Conflict,
-                    Title = "Conflict",
-                    Detail = result.Error["ALREADY_ENROLLED:".Length..].Trim(),
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                return Conflict(ClassProblem(StatusCodes.Status409Conflict, "Conflict", result.Error));
             }
 
-            if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
-            {
-                return Conflict(new ProblemDetails
-                {
-                    Status = StatusCodes.Status409Conflict,
-                    Title = "Conflict",
-                    Detail = result.Error["CONFLICT:".Length..].Trim(),
-                    Type = "https://tools.ietf.org/html/rfc7807"
-                });
-            }
-
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return BadRequest(ClassProblem(StatusCodes.Status400BadRequest, "Bad Request", result.Error));
         }
 
         return Ok(result.Value);
@@ -666,13 +544,7 @@ public class ClassesController(ISender sender) : ControllerBase
 
         if (!result.IsSuccess)
         {
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
-                Detail = result.Error,
-                Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            return BadRequest(ClassProblem(StatusCodes.Status400BadRequest, "Bad Request", result.Error));
         }
 
         return Ok(result.Value);
@@ -855,12 +727,18 @@ public class ClassesController(ISender sender) : ControllerBase
         response.Headers.Pragma = "no-cache";
     }
 
-    private static ProblemDetails ClassProblem(int status, string title, string detail) => new()
+    private static ProblemDetails ClassProblem(int status, string title, string? detail)
     {
-        Status = status,
-        Title = title,
-        Detail = detail,
-        Type = "https://tools.ietf.org/html/rfc7807"
-    };
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(detail);
+        var problem = new ProblemDetails
+        {
+            Status = status,
+            Title = title,
+            Detail = string.IsNullOrWhiteSpace(cleanDetail) ? title : cleanDetail,
+            Type = "https://tools.ietf.org/html/rfc7807"
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(status);
+        return problem;
+    }
 }
 

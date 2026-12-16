@@ -604,14 +604,13 @@ public sealed class SwarmAuditDbAndLocksRegressionTests
 
         var preview = await new PreviewExamRosterImportQueryHandler(db)
             .Handle(new PreviewExamRosterImportQuery(officer.Id, shortPublishedShift.Id, rows), default);
-        preview.IsSuccess.Should().BeTrue();
-        preview.Value.CanCommit.Should().BeFalse();
-        preview.Value.Issues.Should().Contain(i => i.Message.Contains("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT"));
+        preview.IsSuccess.Should().BeFalse();
+        preview.Error.Should().StartWith("CONFLICT:");
 
         var commit = await new CommitExamRosterImportCommandHandler(db)
             .Handle(new CommitExamRosterImportCommand(officer.Id, shortPublishedShift.Id, rows), default);
         commit.IsSuccess.Should().BeFalse();
-        commit.Error.Should().StartWith("UNPROCESSABLE:").And.Contain("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
+        commit.Error.Should().StartWith("CONFLICT:");
         (await db.StudentExamTickets.CountAsync()).Should().Be(0);
     }
 

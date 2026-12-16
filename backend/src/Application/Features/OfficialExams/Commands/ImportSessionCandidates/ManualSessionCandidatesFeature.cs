@@ -115,10 +115,11 @@ public sealed class AddSessionCandidatesCommandHandler(IApplicationDbContext con
             return Result<AddSessionCandidatesResponse>.Failure($"NOT_FOUND: {OfficialExamErrors.SessionNotFound}");
         }
 
-        if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(session.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
         {
             return Result<AddSessionCandidatesResponse>.Failure(
-                "CONFLICT: Chỉ có thể thêm thí sinh khi đợt thi đang ở trạng thái Đã lên lịch (scheduled).");
+                "CONFLICT: Chỉ có thể thêm thí sinh khi đợt thi đang ở trạng thái Đã lên lịch hoặc Đang diễn ra.");
         }
 
         var activeStudents = await context.Users

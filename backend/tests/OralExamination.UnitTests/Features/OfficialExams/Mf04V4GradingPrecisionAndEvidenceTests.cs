@@ -20,6 +20,7 @@ using OralExamination.Application.Features.Appeals.Commands.CreateAppeal;
 using OralExamination.Application.Features.Appeals.Commands.RegradeAppeal;
 using OralExamination.Application.Features.Appeals.Commands.ReviewAppealDecision;
 using OralExamination.Application.Features.Appeals.Queries.GetAppealEvidence;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
@@ -893,7 +894,9 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
     public async Task MixedOralAndTextWriting_WorkerRunsWhisperAndAntiTamper_AndPlaybackFallsBackToTicketMasterAudio()
     {
         var dbName = $"Mf04V4MixedOralWriting_{Guid.NewGuid():N}";
-        const string masterAudioKey = "official-exams/01_SE189301_master.webm";
+        var shiftId = Guid.NewGuid();
+        var ticketId = Guid.NewGuid();
+        var masterAudioKey = OfficialExamAudioObjectKey.Create(shiftId, ticketId, 1, "SE189301");
         var masterSha = new string('c', 64);
 
         var storageMock = new Mock<IStorageService>();
@@ -934,7 +937,6 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
         await using var provider = services.BuildServiceProvider();
         Guid examinerId;
-        Guid ticketId;
         Guid oralSubId;
         Guid oralJobId;
         Guid draftSubId;
@@ -963,8 +965,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE Mix", ExamDate = new DateOnly(2026, 11, 20), CreatedBy = officer.Id };
             var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
             var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
-            var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca Mix", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1), ExaminerUserId = examiner.Id, Status = "in_progress" };
-            var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = cand.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted, AudioObjectKey = masterAudioKey, AudioHashSha256 = masterSha };
+            var shift = new RealExamSessionShift { Id = shiftId, SessionId = session.Id, ShiftName = "Ca Mix", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1), ExaminerUserId = examiner.Id, Status = "in_progress" };
+            var ticket = new StudentExamTicket { Id = ticketId, ShiftId = shift.Id, StudentId = student.Id, CandidateId = cand.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted, AudioObjectKey = masterAudioKey, AudioHashSha256 = masterSha };
 
             // Q1 Oral dùng chung ticket.AudioObjectKey (submission.AudioObjectKey == null) và client gửi transcript giả mạo
             var oralSub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id, AudioObjectKey = null, TranscriptWhisper = "SPOOFED CLIENT TRANSCRIPT", GradingStatus = "pending", SubmittedAt = DateTime.UtcNow.AddMinutes(-10) };
@@ -982,7 +984,6 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             await db.SaveChangesAsync();
 
             examinerId = examiner.Id;
-            ticketId = ticket.Id;
             oralSubId = oralSub.Id;
             oralJobId = oralJob.Id;
             draftSubId = draftSub.Id;
@@ -1678,7 +1679,11 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
         var validRes = await handler.Handle(new OverrideExamScoreCommand(
             examiner.Id, ticket1.Id, 7.50m, "Chấm lại câu 1 hợp lệ đúng rubric và phạm vi.",
-            CriterionDetails: [new OverrideCriterionScoreDto(c1.Id, 3.50m, "Đạt ý cốt lõi", SubmissionId: sub1.Id)],
+            CriterionDetails:
+            [
+                new OverrideCriterionScoreDto(c1.Id, 3.50m, "Đạt ý cốt lõi", SubmissionId: sub1.Id),
+                new OverrideCriterionScoreDto(c2.Id, 4.00m, "Vận dụng thực tế tốt", SubmissionId: sub1.Id)
+            ],
             SubmissionId: sub1.Id), CancellationToken.None);
         validRes.IsSuccess.Should().BeTrue(validRes.Error);
 

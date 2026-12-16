@@ -507,9 +507,9 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             json.GetProperty("isExamPublished").GetBoolean().Should().BeTrue();
             json.GetProperty("isKioskLocked").GetBoolean().Should().BeFalse();
             json.GetProperty("violationCount").GetInt32().Should().Be(0);
-            json.GetProperty("maxViolations").GetInt32().Should().Be(1);
-            json.GetProperty("lockThreshold").GetInt32().Should().Be(2);
-            json.GetProperty("remainingStrikes").GetInt32().Should().Be(2);
+            json.GetProperty("maxViolations").GetInt32().Should().Be(OfficialExamRules.MaxAllowedWindowBlurs);
+            json.GetProperty("lockThreshold").GetInt32().Should().Be(OfficialExamRules.WindowBlurLockThreshold);
+            json.GetProperty("remainingStrikes").GetInt32().Should().Be(OfficialExamRules.WindowBlurLockThreshold);
             json.GetProperty("deviceId").GetString().Should().Be("dev-byod-student1-123456");
             json.GetProperty("deviceUnlockCount").GetInt32().Should().Be(1);
             json.TryGetProperty("serverNowUtc", out _).Should().BeTrue();
@@ -1169,6 +1169,7 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
             StartTime = DateTime.UtcNow.AddMinutes(-10),
             EndTime = DateTime.UtcNow.AddMinutes(50),
             ProctorUserId = proctor.Id,
+            IsExamPublished = true,
             Status = "in_progress"
         };
         var ticket = new StudentExamTicket

@@ -44,12 +44,15 @@ public sealed class DeleteClassCommandHandler(IApplicationDbContext context)
 
             if (targetClass.InClassExamShifts.Any(s =>
                     s.IsLocked ||
+                    string.Equals(s.Status, "SCHEDULED", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(s.Status, "IN_PROGRESS", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(s.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(s.Status, "CLOSED", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(s.Status, "ENDED", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(s.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase)))
             {
                 return Result.Failure(
-                    "CONFLICT: Không thể xóa/vô hiệu hóa lớp học phần đang có ca kiểm tra hoạt động, đã khóa hoặc đã chốt điểm.");
+                    "CONFLICT: Không thể xóa/vô hiệu hóa lớp học phần đang có ca kiểm tra (đã lên lịch, đang mở, đã đóng chưa chốt sổ hoặc đã chốt điểm).");
             }
 
             var oldValues = $"IsActive={targetClass.IsActive};IsJoinEnabled={targetClass.IsJoinEnabled}";

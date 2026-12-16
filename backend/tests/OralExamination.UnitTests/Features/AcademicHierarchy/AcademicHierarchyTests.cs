@@ -1604,9 +1604,23 @@ public class AcademicHierarchyTests
         (await deleteHandler.Handle(new DeleteClassCommand(classA.Id, lecturer1.Id, UserRole.Lecturer), CancellationToken.None))
             .Error.Should().StartWith("CONFLICT:");
 
-        // Allow delete once shift is closed and unlocked
+        // Block delete while shift is CLOSED (unfinalized) or FINALIZED (preserves grade history)
         activeShift.Status = "CLOSED";
         activeShift.IsLocked = false;
+        await context.SaveChangesAsync();
+
+        (await deleteHandler.Handle(new DeleteClassCommand(classA.Id, lecturer1.Id, UserRole.Lecturer), CancellationToken.None))
+            .Error.Should().StartWith("CONFLICT:");
+
+        activeShift.Status = "FINALIZED";
+        activeShift.IsLocked = true;
+        await context.SaveChangesAsync();
+
+        (await deleteHandler.Handle(new DeleteClassCommand(classA.Id, lecturer1.Id, UserRole.Lecturer), CancellationToken.None))
+            .Error.Should().StartWith("CONFLICT:");
+
+        // Allow delete once class has no active/recorded exam shifts
+        context.InClassExamShifts.Remove(activeShift);
         await context.SaveChangesAsync();
 
         var deleteOk = await deleteHandler.Handle(new DeleteClassCommand(classA.Id, lecturer1.Id, UserRole.Lecturer), CancellationToken.None);

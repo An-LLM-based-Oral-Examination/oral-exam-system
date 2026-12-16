@@ -116,11 +116,6 @@ public sealed class UpdateExamSetRequest
     public List<CreateInlineExamQuestionDto>? InlineManualQuestions { get; set; }
 }
 
-public sealed class SubmitExamSetRequest
-{
-    public Guid ExamSetId { get; set; }
-}
-
 public sealed class ApproveExamSetRequest
 {
     public Guid ExamSetId { get; set; }
@@ -138,11 +133,6 @@ public sealed class ApproveExamSetResultDto
     public int DuplicateQuestionCount { get; set; }
     public List<string> DuplicateWarnings { get; set; } = [];
     public List<DuplicateExamQuestion> DuplicateUsages { get; set; } = [];
-}
-
-public sealed class HandOverExamSetRequest
-{
-    public Guid ExamSetId { get; set; }
 }
 
 public sealed record PaperCriterionDto(string Name, string? Description, decimal MaxScore, decimal Weight, string? BloomLevel, int OrderIndex);

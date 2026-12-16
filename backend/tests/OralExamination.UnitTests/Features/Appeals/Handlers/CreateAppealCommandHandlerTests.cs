@@ -4,6 +4,7 @@ using System.Linq;
 using OralExamination.Application.Features.Appeals.Commands.RegradeAppeal;
 using OralExamination.Application.Features.Appeals.Commands.ReviewAppealDecision;
 using OralExamination.Infrastructure.Persistence.Interceptors;
+using OralExamination.Application.Features.Appeals;
 using OralExamination.Application.Features.Appeals.Queries.GetAppealEvidence;
 using OralExamination.Application.Features.Student.Queries.GetOfficialExamGrade;
 using System.Threading;
@@ -425,7 +426,7 @@ public class CreateAppealCommandHandlerTests
         var result = await handler.Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("PUBLISHED hoặc LOCKED");
+        result.Error.Should().StartWith("CONFLICT:").And.Contain("đã được công bố chính thức");
     }
 
     [Fact(DisplayName = "7. Handle nộp đơn phúc khảo thành công khi vé thi ở trạng thái LOCKED")]
@@ -695,7 +696,7 @@ public class CreateAppealCommandHandlerTests
         context.ExamQuestionSubmissions.Remove(sub);
         context.LecturerAudits.Add(new LecturerAudit
         {
-            TicketId = ticket.Id, LecturerId = lecturer.Id, OverrideReason = "[ABSENT] Vắng thi"
+            TicketId = ticket.Id, LecturerId = Guid.NewGuid(), OverrideReason = "[ABSENT] Vắng thi"
         });
         await context.SaveChangesAsync();
 
@@ -712,6 +713,56 @@ public class CreateAppealCommandHandlerTests
             new(appeal.Id, lecturer.Id, 0m, "Đã kiểm tra lại thông tin dự thi."), default);
         result.IsSuccess.Should().BeTrue(result.Error);
         (await context.LecturerAudits.AsNoTracking().SingleAsync()).OverrideReason.Should().StartWith("[ABSENT]");
+    }
+
+    [Fact]
+    public async Task DirectRegrade_ClearsAbsentMarkerWhenApprovingPositiveScore()
+    {
+        await using var context = CreateDbContext();
+        var (student, lecturer, ticket, sub) = await SeedDataAsync(context);
+        lecturer.Role = UserRole.Lecturer;
+        context.ExamQuestionSubmissions.Remove(sub);
+        context.LecturerAudits.Add(new LecturerAudit
+        {
+            TicketId = ticket.Id,
+            LecturerId = Guid.NewGuid(),
+            OriginalAiScore = 0m,
+            AuditedScore = 0m,
+            OverrideReason = "[ABSENT] Vắng thi"
+        });
+        await context.SaveChangesAsync();
+
+        var created = await new CreateAppealCommandHandler(context).Handle(
+            new(student.Id, ticket.Id, null, "Em có dự thi nhưng bị đánh nhầm vắng thi."), default);
+        created.IsSuccess.Should().BeTrue(created.Error);
+        var appeal = await context.AppealRequests.SingleAsync();
+        appeal.AssignedTo = lecturer.Id;
+        appeal.Status = AppealStatus.AssignedToLecturer;
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var result = await new RegradeAppealCommandHandler(context).Handle(
+            new(appeal.Id, lecturer.Id, 7.5m, "Đã đối chiếu bằng chứng dự thi và chấm lại đạt 7.5 điểm."), default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+
+        context.ChangeTracker.Clear();
+        var reloadedTicket = await context.StudentExamTickets
+            .AsNoTracking()
+            .Include(t => t.LecturerAudit)
+            .SingleAsync(t => t.Id == ticket.Id);
+        reloadedTicket.LecturerAudit.Should().NotBeNull();
+        reloadedTicket.LecturerAudit!.AuditedScore.Should().Be(7.5m);
+        reloadedTicket.LecturerAudit.OverrideReason.Should().NotStartWith("[ABSENT]");
+        reloadedTicket.LecturerAudit.OverrideReason.Should().Contain("[ĐÃ ĐIỀU CHỈNH VẮNG THI]");
+        reloadedTicket.LecturerAudit.OverrideReason.Should().Contain("Vắng thi");
+        reloadedTicket.LecturerAudit.OverrideReason.Should().Contain("Đã đối chiếu bằng chứng dự thi");
+        AppealWindowPolicy.IsAbsentOrSuspended(reloadedTicket).Should().BeFalse();
+        AppealWindowPolicy.WholeTicketOnly(reloadedTicket).Should().BeFalse();
+
+        var grade = await new GetOfficialExamGradeQueryHandler(context).Handle(new(ticket.Id, student.Id), default);
+        grade.IsSuccess.Should().BeTrue(grade.Error);
+        grade.Value!.TotalScore.Should().Be(7.5m);
+        grade.Value.InternalAppeal.WholeTicketOnly.Should().BeFalse();
     }
 
     [Theory]
@@ -780,6 +831,8 @@ public class CreateAppealCommandHandlerTests
         var grade = await new GetOfficialExamGradeQueryHandler(context).Handle(new(ticket.Id, student.Id), default);
         grade.Value!.TotalScore.Should().Be(7.63m); // 6.5 × 25% + 8 × 75%
         grade.Value.DetailedScorecard.Single(q => q.QuestionItemId == missing.Id).Score.Should().Be(8m);
+        grade.Value.InternalAppeal.CanAppeal.Should().BeTrue(
+            "Đơn phúc khảo theo câu/ý bỏ trống (TargetQuestionId != null) không phải đơn toàn bài nên không được chặn sai như đơn toàn bài đã xử lý.");
         (await context.ExamQuestionSubmissions.CountAsync()).Should().Be(1);
     }
 }

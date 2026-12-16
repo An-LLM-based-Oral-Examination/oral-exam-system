@@ -14,7 +14,7 @@ using OralExamination.Application.Common.Interfaces;
 
 namespace OralExamination.Infrastructure.Services;
 
-public sealed class DualModelGradingOrchestrator : IAiGradingService
+public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNativeGradingService
 {
     private readonly GeminiAiGradingService _geminiService;
     private readonly ICrossFamilyJudgeClient _crossFamilyJudge;
@@ -36,16 +36,35 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
         _randomSampleProvider = randomSampleProvider ?? DefaultRandomSampleProvider;
     }
 
-    public async Task<AiGradingResult> GradeAnswerAsync(
+    public Task<AiGradingResult> GradeAnswerAsync(
         AiGradingRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        GradeCoreAsync(request, studentAudioBase64: null, studentAudioMimeType: null, cancellationToken);
+
+    public Task<AiGradingResult> GradeAudioNativeAsync(
+        AiGradingRequest request,
+        string audioBase64,
+        string audioMimeType,
+        CancellationToken cancellationToken = default) =>
+        GradeCoreAsync(request, audioBase64, audioMimeType, cancellationToken);
+
+    private async Task<AiGradingResult> GradeCoreAsync(
+        AiGradingRequest request,
+        string? studentAudioBase64,
+        string? studentAudioMimeType,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        var hasAudioNativePayload = !string.IsNullOrWhiteSpace(studentAudioBase64)
+            && !string.IsNullOrWhiteSpace(studentAudioMimeType);
 
         // Step 0A: Backward-compatible passthrough for MF-01/02/05 or when flag/key is disabled.
         if (!request.EnableCrossFamilyCouncil || !_options.Enabled || !_crossFamilyJudge.IsConfigured)
         {
-            return await _geminiService.GradeAnswerAsync(request, cancellationToken);
+            return hasAudioNativePayload
+                ? await _geminiService.GradeAudioNativeAsync(request, studentAudioBase64!, studentAudioMimeType!, cancellationToken)
+                : await _geminiService.GradeAnswerAsync(request, cancellationToken);
         }
 
         // Step 0B: Zero-cost deterministic pre-check (0 LLM calls).
@@ -63,8 +82,16 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
         var geminiModels = _options.GetGeminiModelCandidates();
 
         // Step 1: Parallel Round 1 Blind Grading (Task.WhenAll) + Two-Way Fail-Safe.
+        // Judge A (Gemini) receives optional audio-native payload; Judge B (OpenAI) only ever receives transcript-only AiGradingRequest.
         var r1TaskA = CaptureJudgeExecutionAsync(
-            () => _geminiService.GradeCouncilRound1Async(request, geminiModels, attemptTimeout, totalTimeout, cancellationToken),
+            () => _geminiService.GradeCouncilRound1Async(
+                request,
+                geminiModels,
+                attemptTimeout,
+                totalTimeout,
+                studentAudioBase64,
+                studentAudioMimeType,
+                cancellationToken),
             cancellationToken);
         var r1TaskB = CaptureJudgeExecutionAsync(
             () => _crossFamilyJudge.GradeRound1Async(request, attemptTimeout, totalTimeout, cancellationToken),
@@ -99,7 +126,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
                 tag: "[DUAL_MODEL_DEGRADED]",
                 reason: "[DUAL_MODEL_DEGRADED] Giám khảo OpenAI tạm thời không khả dụng; giữ kết quả đơn mô hình từ Gemini và chuyển Giảng viên hậu kiểm.",
                 judgeLabel: $"JudgeA={normalizedA.ModelUsed}, JudgeB=UNAVAILABLE",
-                r1Summary: $"R1(A={normalizedA.Result.Score:0.00}, B=N/A)");
+                r1Summary: FormattableString.Invariant($"R1(A={normalizedA.Result.Score:0.00}, B=N/A)"));
         }
 
         if (rawR1EvalA is null && rawR1EvalB is not null)
@@ -116,7 +143,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
                 tag: "[DUAL_MODEL_DEGRADED_GEMINI_DOWN]",
                 reason: "[DUAL_MODEL_DEGRADED_GEMINI_DOWN] Giám khảo Gemini tạm thời không khả dụng; giữ kết quả đơn mô hình từ OpenAI và chuyển Giảng viên hậu kiểm.",
                 judgeLabel: $"JudgeA=UNAVAILABLE, JudgeB={normalizedB.ModelUsed}",
-                r1Summary: $"R1(A=N/A, B={normalizedB.Result.Score:0.00})");
+                r1Summary: FormattableString.Invariant($"R1(A=N/A, B={normalizedB.Result.Score:0.00})"));
         }
 
         var r1EvalA = EnsureCouncilNormalizedEvaluation(rawR1EvalA!, request, sanitizedTranscript, isEnglishCourse);
@@ -167,7 +194,15 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
                 var contextForB = BuildScoreBlindRound2Context(r1Gate.DivergentCriteria, request.Criteria, r1EvalA.Result.Details);
 
                 var r2TaskA = CaptureJudgeExecutionAsync(
-                    () => _geminiService.GradeCouncilRound2Async(request, contextForA, geminiModels, attemptTimeout, totalTimeout, cancellationToken),
+                    () => _geminiService.GradeCouncilRound2Async(
+                        request,
+                        contextForA,
+                        geminiModels,
+                        attemptTimeout,
+                        totalTimeout,
+                        studentAudioBase64,
+                        studentAudioMimeType,
+                        cancellationToken),
                     cancellationToken);
                 var r2TaskB = CaptureJudgeExecutionAsync(
                     () => _crossFamilyJudge.GradeRound2Async(request, contextForB, attemptTimeout, totalTimeout, cancellationToken),
@@ -317,13 +352,13 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
         }
 
         var r2TraceSegment = r2Convergence is not null
-            ? $" | R2(A={activeEvalA.Result.Score:0.00}, B={activeEvalB.Result.Score:0.00}, Δ2={r2Convergence.Delta2:0.00}, ShiftA={r2Convergence.ShiftA:0.00}, ShiftB={r2Convergence.ShiftB:0.00})"
+            ? FormattableString.Invariant($" | R2(A={activeEvalA.Result.Score:0.00}, B={activeEvalB.Result.Score:0.00}, Δ2={r2Convergence.Delta2:0.00}, ShiftA={r2Convergence.ShiftA:0.00}, ShiftB={r2Convergence.ShiftB:0.00})")
             : string.Empty;
 
         var councilTraceHeader =
-            $"{statusTag} JudgeA={activeEvalA.ModelUsed}, JudgeB={activeEvalB.ModelUsed} | " +
-            $"R1(A={r1EvalA.Result.Score:0.00}, B={r1EvalB.Result.Score:0.00}, Δ1={r1Gate.Delta1:0.00}){r2TraceSegment} | " +
-            $"Weights({weighted.WeightA:0.00}/{weighted.WeightB:0.00}), FinalScore={finalScore:0.00}, Confidence={finalConfidence:0.00}, IsSuspicious={isSuspicious}";
+            FormattableString.Invariant($"{statusTag} JudgeA={activeEvalA.ModelUsed}, JudgeB={activeEvalB.ModelUsed} | ") +
+            FormattableString.Invariant($"R1(A={r1EvalA.Result.Score:0.00}, B={r1EvalB.Result.Score:0.00}, Δ1={r1Gate.Delta1:0.00}){r2TraceSegment} | ") +
+            FormattableString.Invariant($"Weights({weighted.WeightA:0.00}/{weighted.WeightB:0.00}), FinalScore={finalScore:0.00}, Confidence={finalConfidence:0.00}, IsSuspicious={isSuspicious}");
 
         var fullCotTrace = BuildCombinedCotTrace(councilTraceHeader, activeEvalA.Result.CotTrace, activeEvalB.Result.CotTrace);
 
@@ -399,8 +434,9 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService
         confidence = Math.Min(confidence, 0.68m);
         var suspiciousReason = AppendReason(survivingEval.Result.SuspiciousReason, reason);
         var finalScore = survivingEval.Result.Score;
-        var traceHeader =
-            $"{tag} {judgeLabel} | {r1Summary} | Weights(1.00/0.00), FinalScore={finalScore:0.00}, Confidence={confidence:0.00}, IsSuspicious=True";
+        var degradedWeights = isGeminiDown ? "0.00/1.00" : "1.00/0.00";
+        var traceHeader = FormattableString.Invariant(
+            $"{tag} {judgeLabel} | {r1Summary} | Weights({degradedWeights}), FinalScore={finalScore:0.00}, Confidence={confidence:0.00}, IsSuspicious=True");
 
         var cotTrace = string.IsNullOrWhiteSpace(survivingEval.Result.CotTrace)
             ? traceHeader
