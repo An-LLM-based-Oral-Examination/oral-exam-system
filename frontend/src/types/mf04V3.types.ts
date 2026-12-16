@@ -12,19 +12,12 @@ export type QuestionArchetype =
   | 'AUDIO_PROMPT_ORAL'
 
 export type SlotGradingMode =
-  | 'TRANSCRIPT_RUBRIC'
-  | 'AUDIO_NATIVE_RUBRIC'
-  | 'TEXT_RUBRIC'
-  | 'CROSS_BLOCK_CHECK'
+  'TRANSCRIPT_RUBRIC' | 'AUDIO_NATIVE_RUBRIC' | 'TEXT_RUBRIC' | 'CROSS_BLOCK_CHECK'
 
 export type TicketSlotStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'TIMED_OUT'
 
 export type SlotCompletionReason =
-  | 'MANUAL_NEXT'
-  | 'SLOT_TIMEOUT'
-  | 'SECTION_TIMEOUT'
-  | 'EXAM_SUBMITTED'
-  | 'TICKET_LOCKED'
+  'MANUAL_NEXT' | 'SLOT_TIMEOUT' | 'SECTION_TIMEOUT' | 'EXAM_SUBMITTED' | 'TICKET_LOCKED'
 
 export interface ExamQuestionItemInput {
   orderIndex: number
@@ -143,7 +136,24 @@ export interface UpdateCourseQuestionTypeRequest {
   archetypeCode?: QuestionArchetype
 }
 
-export interface OfficialBlueprintSlotInput {
+export interface ItemGroupRule {
+  code: string
+  label: string
+  count: number
+  weight: number
+}
+
+export interface RoleplayRules {
+  minCues: number
+  maxCues: number
+}
+
+interface SlotPresentationRules {
+  itemGroups?: ItemGroupRule[] | null
+  roleplayRules?: RoleplayRules | null
+}
+
+export interface OfficialBlueprintSlotInput extends SlotPresentationRules {
   slotOrderInSection: number
   questionTypeId: string
   cloId: string | null
@@ -182,7 +192,8 @@ export interface SaveOfficialBlueprintRequest {
   sections: OfficialBlueprintSectionInput[]
 }
 
-export interface OfficialBlueprintSlotDto {
+export interface OfficialBlueprintSlotDto extends SlotPresentationRules {
+  questionTypeCode?: string | null
   id: string
   sectionId: string
   slotOrderInSection: number

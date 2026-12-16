@@ -1,3 +1,5 @@
+import { groupRows, paperConfig, roleError } from './paperPresentation'
+import type { ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
 import type { ExamQuestionItemDraft } from '@/components/official-exams/QuestionSubItemsEditor'
 import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import {
@@ -30,7 +32,12 @@ import type {
 export type { ExamQuestionItemDraft }
 export type DraftOrigin = 'manual' | 'ai' | 'bank'
 
-export interface SlotQuestionConstraints {
+interface PresentationConstraints {
+  questionTypeCode?: string | null
+  itemGroups?: ItemGroupRule[] | null
+  roleplayRules?: RoleplayRules | null
+}
+export interface SlotQuestionConstraints extends PresentationConstraints {
   archetypeCode?: QuestionArchetype
   gradingMode?: SlotGradingMode | null
   minSubItems?: number
@@ -60,7 +67,7 @@ export interface PaperQuestionDraft {
   bloomLevel: BloomLevel
   rubric: RubricDraft
 }
-export interface QuestionSlot {
+export interface QuestionSlot extends PresentationConstraints {
   difficulty: QuestionDifficulty
   question: PaperQuestionDraft
   step: 1 | 2
@@ -139,6 +146,15 @@ export function createEmptySubItems(count: number): ExamQuestionItemDraft[] {
     internalWeightInput: '1',
     promptTtsAudioKey: null,
   }))
+}
+
+export function initialSlotItems(slot: Pick<QuestionSlot, 'minSubItems' | 'itemGroups'>) {
+  const rows = groupRows(slot.itemGroups)
+  return createEmptySubItems(slot.minSubItems ?? 0).map((item, i) =>
+    rows[i]
+      ? { ...item, internalWeight: rows[i].weight, internalWeightInput: String(rows[i].weight) }
+      : item,
+  )
 }
 
 export function mapDtoItemsToDraft(
@@ -222,11 +238,19 @@ export function validateAuthoringConfigJson(raw?: string | null): string | null 
 export function slotToConstraints(
   slot?: Pick<
     QuestionSlot,
-    'archetypeCode' | 'gradingMode' | 'minSubItems' | 'maxSubItems' | 'maxAudioPlays'
+    | keyof PresentationConstraints
+    | 'archetypeCode'
+    | 'gradingMode'
+    | 'minSubItems'
+    | 'maxSubItems'
+    | 'maxAudioPlays'
   > | null,
 ): SlotQuestionConstraints | undefined {
   if (!slot) return undefined
   if (
+    !slot.questionTypeCode &&
+    !slot.roleplayRules &&
+    !slot.itemGroups &&
     slot.archetypeCode === undefined &&
     slot.gradingMode == null &&
     slot.minSubItems === undefined &&
@@ -236,6 +260,9 @@ export function slotToConstraints(
     return undefined
   }
   return {
+    questionTypeCode: slot.questionTypeCode,
+    itemGroups: slot.itemGroups,
+    roleplayRules: slot.roleplayRules,
     archetypeCode: slot.archetypeCode,
     gradingMode: slot.gradingMode,
     minSubItems: slot.minSubItems,
@@ -262,8 +289,10 @@ export function isStepOneErrorKey(key: string): boolean {
 }
 
 export function slotRequiresAudio(
-  slot?: Pick<QuestionSlot, 'maxAudioPlays'> | null,
+  slot?: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode'> | null,
 ): boolean {
+  if (slot?.questionTypeCode === 'AUDIO_QA') return false
+  if (slot?.questionTypeCode === 'LISTENING_SPEAKING') return true
   return typeof slot?.maxAudioPlays === 'number' && slot.maxAudioPlays > 0
 }
 
@@ -274,7 +303,7 @@ export function slotHasSubItemBounds(
 }
 
 export function slotMatchesAudio(
-  slot: Pick<QuestionSlot, 'maxAudioPlays'>,
+  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode'>,
   hasAudio?: boolean,
 ): boolean {
   if (!slotRequiresAudio(slot)) return true
@@ -326,18 +355,17 @@ export function emptyQuestion(cloId = ''): PaperQuestionDraft {
 export function touched(q: PaperQuestionDraft) {
   return Boolean(
     q.id ||
-      q.title ||
-      q.content ||
-      q.sampleAnswer ||
-      q.imageUrl ||
-      q.audioObjectKey ||
-      q.authoringConfigJson ||
-      (q.items ?? []).some(
-        (item) =>
-          item.promptText.trim() || item.expectedAnswer.trim() || item.scoringNotes.trim(),
-      ) ||
-      q.rubric.name ||
-      q.rubric.criteria.some((c) => c.criterionName || c.description),
+    q.title ||
+    q.content ||
+    q.sampleAnswer ||
+    q.imageUrl ||
+    q.audioObjectKey ||
+    q.authoringConfigJson ||
+    (q.items ?? []).some(
+      (item) => item.promptText.trim() || item.expectedAnswer.trim() || item.scoringNotes.trim(),
+    ) ||
+    q.rubric.name ||
+    q.rubric.criteria.some((c) => c.criterionName || c.description),
   )
 }
 export function questionErrors(
@@ -426,7 +454,14 @@ export function questionErrors(
       }
     })
   }
-  const configError = validateAuthoringConfigJson(q.authoringConfigJson)
+  if (slotRules?.questionTypeCode === 'AUDIO_QA' && q.origin !== 'bank') {
+    const clips = items.map((i) => i.promptTtsAudioKey?.trim())
+    if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length)
+      errors.items = 'Mỗi câu cần một tệp âm thanh riêng.'
+  }
+  const configError =
+    validateAuthoringConfigJson(paperConfig(q.authoringConfigJson, slotRules?.itemGroups)) ??
+    roleError(q.authoringConfigJson, slotRules?.roleplayRules)
   if (configError) {
     errors.authoringConfig = configError
   }
@@ -614,7 +649,9 @@ export function initialSlots(
         )
       }
       if (matchIndex < 0) {
-        matchIndex = pool.findIndex((q) => isEligibleLegacy(q) && q.difficulty === bpSlot.difficulty)
+        matchIndex = pool.findIndex(
+          (q) => isEligibleLegacy(q) && q.difficulty === bpSlot.difficulty,
+        )
       }
       if (matchIndex >= 0) {
         matchedByIndex[entryIndex] = pool.splice(matchIndex, 1)[0]
@@ -628,8 +665,7 @@ export function initialSlots(
       const slotArchetype = bpSlot.archetypeCode
         ? normalizeQuestionArchetype(bpSlot.archetypeCode)
         : undefined
-      const seededItems =
-        (bpSlot.minSubItems ?? 0) > 0 ? createEmptySubItems(bpSlot.minSubItems ?? 0) : []
+      const seededItems = (bpSlot.minSubItems ?? 0) > 0 ? initialSlotItems(bpSlot) : []
       return {
         difficulty: bpSlot.difficulty,
         question: matched
@@ -660,6 +696,9 @@ export function initialSlots(
         maxFollowUpQuestions: bpSlot.maxFollowUpQuestions,
         durationSeconds: bpSlot.durationSeconds ?? null,
         prepSeconds: bpSlot.prepSeconds ?? null,
+        questionTypeCode: bpSlot.questionTypeCode,
+        itemGroups: bpSlot.itemGroups,
+        roleplayRules: bpSlot.roleplayRules,
         minSubItems: bpSlot.minSubItems,
         maxSubItems: bpSlot.maxSubItems,
         maxAudioPlays: bpSlot.maxAudioPlays ?? null,
@@ -753,7 +792,11 @@ export function slotMatchesQuestion(
   const requireBloom = options?.requireBloom ?? true
   const requireV4Constraints = options?.requireV4Constraints ?? true
   if (slot.difficulty !== difficulty) return false
-  if (requireQuestionType && slot.questionTypeId && slot.questionTypeId !== (questionTypeId ?? null)) {
+  if (
+    requireQuestionType &&
+    slot.questionTypeId &&
+    slot.questionTypeId !== (questionTypeId ?? null)
+  ) {
     return false
   }
   if (requireClo && slot.targetCloId && slot.targetCloId !== (cloId ?? null)) return false

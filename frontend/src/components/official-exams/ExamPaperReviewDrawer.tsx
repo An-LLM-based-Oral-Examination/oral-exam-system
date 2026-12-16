@@ -1,3 +1,4 @@
+import { PaperPresentationReview } from './PaperPresentationReview'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { type ComponentProps, useEffect, useRef, useState } from 'react'
 import {
@@ -481,6 +482,7 @@ export function ExamPaperReviewDrawer({
                   </p>
                 )}
               </div>
+              <PaperPresentationReview key={question.questionId} question={question} />
               <QuestionDetailContent
                 imageInPopup
                 sampleAnswerBeforeRubric

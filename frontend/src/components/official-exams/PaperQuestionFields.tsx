@@ -1,3 +1,5 @@
+import {mergeWordLimits} from '@/lib/paperPresentation'
+import {PaperPresentationFields} from './PaperPresentationFields'
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import {
   AlertCircle,
@@ -97,6 +99,7 @@ export function PaperQuestionFields({
   const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
   const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
+  const itemAudio=slot.questionTypeCode==='AUDIO_QA'
   const requiresAudio = hasSlotMaxAudioPlays || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
   const showAudioField =
     requiresAudio ||
@@ -115,7 +118,7 @@ export function PaperQuestionFields({
       : 0)
   const showSubItemsEditor = slotMaxItems > 0 || (q.items?.length ?? 0) > 0
   const showWritingConfig =
-    resolvedArchetype === 'TEXT_WRITING' || Boolean(q.authoringConfigJson?.trim())
+    resolvedArchetype === 'TEXT_WRITING' || Boolean(q.authoringConfigJson?.trim() && !slot.questionTypeCode)
   const parsedWritingConfig = parseAuthoringConfig(q.authoringConfigJson)
   const minWordsValue =
     parsedWritingConfig.minWords != null ? String(parsedWritingConfig.minWords) : ''
@@ -428,7 +431,10 @@ export function PaperQuestionFields({
                 <FieldError message={errors.title} />
               </label>
               <TextareaField
-                label="Nội dung câu hỏi"
+                label={slot.questionTypeCode === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
+                  : slot.questionTypeCode === 'LISTENING_SPEAKING' ? 'Thông báo hiển thị cho sinh viên'
+                  : slot.questionTypeCode === 'READING_MULTI_ORAL' ? 'Nội dung bài đọc'
+                  : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}
                 labelAction={(
                   <button
                     type="button"
@@ -554,7 +560,7 @@ export function PaperQuestionFields({
               )}
               </div>
               )}
-              {showAudioField && (
+              {!itemAudio && showAudioField && (
                 <QuestionAudioStimulusField
                   courseId={courseId}
                   questionId={q.id}
@@ -577,8 +583,10 @@ export function PaperQuestionFields({
                 />
               )}
               </div>
+              <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
+               onChange={json=>update({authoringConfigJson:json})}/>
               {showSubItemsEditor && (
-                <QuestionSubItemsEditor
+                <QuestionSubItemsEditor questionId={q.id} groups={slot.itemGroups} itemAudio={itemAudio} courseId={courseId} onUploading={onUploading}
                   items={q.items ?? []}
                   minItems={slotMinItems}
                   maxItems={slotMaxItems}
@@ -619,7 +627,7 @@ export function PaperQuestionFields({
                           const nextRaw = e.target.value.trim()
                           if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
                           update({
-                            authoringConfigJson: buildWritingConfigJson(nextRaw, maxWordsValue),
+                            authoringConfigJson: mergeWordLimits(q.authoringConfigJson,buildWritingConfigJson(nextRaw, maxWordsValue)),
                           })
                         }}
                         className={cn(
@@ -649,7 +657,7 @@ export function PaperQuestionFields({
                           const nextRaw = e.target.value.trim()
                           if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
                           update({
-                            authoringConfigJson: buildWritingConfigJson(minWordsValue, nextRaw),
+                            authoringConfigJson: mergeWordLimits(q.authoringConfigJson,buildWritingConfigJson(minWordsValue, nextRaw)),
                           })
                         }}
                         className={cn(

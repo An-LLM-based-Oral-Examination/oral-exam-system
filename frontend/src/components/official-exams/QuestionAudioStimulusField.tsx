@@ -49,6 +49,7 @@ function formatAudioKeyLabel(objectKey: string): string {
 export interface QuestionAudioStimulusFieldProps {
   courseId?: string
   questionId?: string
+  itemId?: string
   audioObjectKey: string | null
   initialPreviewUrl?: string | null
   required?: boolean
@@ -56,13 +57,14 @@ export interface QuestionAudioStimulusFieldProps {
   readOnly?: boolean
   disabled?: boolean
   error?: string
-  onChange: (next: { audioObjectKey: string | null; previewUrl?: string | null }) => void
+  onChange?: (next: { audioObjectKey: string | null; previewUrl?: string | null }) => void
   onUploading?: (uploading: boolean) => void
 }
 
 export function QuestionAudioStimulusField({
   courseId,
   questionId,
+  itemId,
   audioObjectKey,
   initialPreviewUrl = null,
   required = false,
@@ -148,7 +150,7 @@ export function QuestionAudioStimulusField({
       if (!safePreviewUrl) {
         setLocalError(INVALID_PREVIEW_URL_MESSAGE)
       }
-      onChange({
+      onChange?.({
         audioObjectKey: result.audioObjectKey,
         previewUrl: safePreviewUrl,
       })
@@ -176,7 +178,7 @@ export function QuestionAudioStimulusField({
     try {
       const result = await questionService.getQuestionAudioPreviewUrl(
         questionId,
-        null,
+        itemId ?? null,
         controller.signal,
       )
       if (controller.signal.aborted) return
@@ -211,7 +213,7 @@ export function QuestionAudioStimulusField({
     setLocalError('')
     setPreviewState({ objectKey: null, url: null, expiresAt: null })
     if (fileInputRef.current) fileInputRef.current.value = ''
-    onChange({ audioObjectKey: null, previewUrl: null })
+    onChange?.({ audioObjectKey: null, previewUrl: null })
   }
 
   const displayError =
@@ -238,7 +240,7 @@ export function QuestionAudioStimulusField({
               Bắt buộc · Tối đa {maxAudioPlays} lượt nghe
             </span>
           ) : (
-            <span className={ds.mutedChip}>Tùy chọn</span>
+            !readOnly && <span className={ds.mutedChip}>{required ? 'Bắt buộc' : 'Tùy chọn'}</span>
           )}
           {readOnly && (
             <span className="inline-flex items-center gap-1 rounded-full border border-[#CBD8E6] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1E3A5F]">
