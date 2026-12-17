@@ -351,37 +351,26 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(
       screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
     ).toBeInTheDocument()
-    // Single-question ORAL_STANDARD slots hide sub-item corridor and media controls.
+    // Single-question ORAL_STANDARD slots hide sub-item corridor, media controls, and removed per-slot/prep timers.
     expect(screen.queryByLabelText('Tối thiểu')).toBeNull()
     expect(screen.queryByLabelText('Tối đa')).toBeNull()
     expect(screen.queryByText(/Kèm tệp âm thanh ngữ liệu/i)).toBeNull()
-    expect(screen.getByLabelText(/Thời lượng cứng vị trí/i)).toHaveValue(120)
-
-    // The pinned one-slot Section starts with its own strict timer.
-    const strictToggle = screen.getByLabelText(/Đồng hồ cứng theo từng Vị trí — Phần 1/i)
-    expect(strictToggle).toBeChecked()
-
+    expect(screen.queryByLabelText(/Thời lượng cứng vị trí/i)).toBeNull()
+    expect(screen.queryByLabelText(/Đồng hồ cứng theo từng Vị trí — Phần 1/i)).toBeNull()
     expect(screen.queryByLabelText(/Chuyển giờ dư sang Vị trí tiếp theo trong Phần 1/i)).toBeNull()
-    expect(screen.getByText('Tổng giờ vị trí: 120s / 120s')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Thời gian chuẩn bị/i)).toBeNull()
 
-    // Exceed section budget (130 > 120) -> blocked client-side
-    const durationInputs = screen.getAllByLabelText(/Thời lượng cứng vị trí/i)
-    fireEvent.change(durationInputs[0], { target: { value: '130' } })
-    expect(screen.getByText('Tổng giờ vị trí: 130s / 120s')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /Tổng thời lượng các vị trí \(130 giây\) vượt quá giới hạn thời lượng của Phần \(120 giây \/ 2 phút\)/i,
-    )
-    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+    // Section-level 2-tier scoring rules and authoring guidelines are configurable by TBM
+    const scoringRuleInput = screen.getByLabelText(/Quy chế chấm điểm chung của Phần/i)
+    const authoringGuideInput = screen.getByLabelText(/Quy chuẩn soạn đề \/ Phân bổ độ khó/i)
+    fireEvent.change(scoringRuleInput, {
+      target: { value: '1.0 khi đúng từ & rõ; 0.5 khi thiếu âm cuối -s/-es/-ed.' },
+    })
+    fireEvent.change(authoringGuideInput, {
+      target: { value: 'Difficulty mix: 3 easy, 4 average, 3 challenging.' },
+    })
 
-    // Set < 15s -> blocked client-side
-    fireEvent.change(durationInputs[0], { target: { value: '10' } })
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/từ 15 giây trở lên/i)
-    expect(officialBlueprintService.save).not.toHaveBeenCalled()
-
-    // Valid budget (45 <= 120) -> saves with strict timer.
-    fireEvent.change(durationInputs[0], { target: { value: '45' } })
+    // Save enforces Part-only timing (hasStrictSlotTimers=false, durationSeconds=null, prepSeconds=null) + sends Section rules
     fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
@@ -389,36 +378,16 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         expect.objectContaining({
           sections: [
             expect.objectContaining({
-              hasStrictSlotTimers: true,
-              allowSlotCarryOver: false,
-              slots: [
-                expect.objectContaining({ slotOrderInSection: 1, durationSeconds: 45 }),
-              ],
-            }),
-          ],
-        }),
-      ),
-    )
-
-    // Wait for reload after first save before toggling strict timers OFF
-    await waitFor(() =>
-      expect(officialBlueprintService.getActive).toHaveBeenCalledTimes(2),
-    )
-
-    // Turn strict timers OFF -> clears allowSlotCarryOver=false & durationSeconds=null
-    fireEvent.click(screen.getByLabelText(/Đồng hồ cứng theo từng Vị trí — Phần 1/i))
-    expect(screen.queryByLabelText(/Chuyển giờ dư sang Vị trí tiếp theo/i)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
-    await waitFor(() =>
-      expect(officialBlueprintService.save).toHaveBeenLastCalledWith(
-        'course-1',
-        expect.objectContaining({
-          sections: [
-            expect.objectContaining({
               hasStrictSlotTimers: false,
               allowSlotCarryOver: false,
+              scoringRuleNotes: '1.0 khi đúng từ & rõ; 0.5 khi thiếu âm cuối -s/-es/-ed.',
+              authoringGuidelineNotes: 'Difficulty mix: 3 easy, 4 average, 3 challenging.',
               slots: [
-                expect.objectContaining({ slotOrderInSection: 1, durationSeconds: null }),
+                expect.objectContaining({
+                  slotOrderInSection: 1,
+                  durationSeconds: null,
+                  prepSeconds: null,
+                }),
               ],
             }),
           ],
@@ -524,9 +493,12 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    // TEXT_WRITING locks TEXT_RUBRIC & hides voice/follow-up controls (only 2 slots have Chế độ trả lời, not 3)
-    expect(screen.getAllByLabelText('Chế độ trả lời')).toHaveLength(2)
+    // STIMULUS_MULTI_ORAL (TRANSCRIPT_RUBRIC) has interactive Chế độ trả lời select;
+    // TEXT_WRITING locks TEXT_RUBRIC (không ghi âm); ORAL_REPRODUCTION locks mandatory VoiceOnly (no select, no follow-up, no sub-items).
+    expect(screen.getAllByLabelText('Chế độ trả lời')).toHaveLength(1)
     expect(screen.getByText(/Cách chấm khóa: Chấm bài viết trực tiếp \+ Rubric/i)).toBeInTheDocument()
+    expect(screen.getByText('Bắt buộc ghi âm (VoiceOnly)')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Câu hỏi phụ/i)).toBeNull()
 
     // STIMULUS_MULTI_ORAL: toggle Audio R2 & Notepad
     fireEvent.click(screen.getByLabelText(/Kèm tệp âm thanh ngữ liệu/i))
@@ -661,6 +633,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           orderIndex: 1,
           title: 'Đọc Nghe & Viết',
           description: null,
+          scoringRuleNotes: 'Quy chế chấm chung Phần 1: đọc rõ âm cuối.',
+          authoringGuidelineNotes: 'Quy chuẩn soạn chung Phần 1: ngữ cảnh học thuật.',
           durationMinutes: 20,
           hasStrictSlotTimers: true,
           allowSlotCarryOver: true,
@@ -677,6 +651,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
               maxAudioPlays: 2,
               allowNotepad: true,
               gradingMode: 'TRANSCRIPT_RUBRIC',
+              scoringRuleNotes: 'Quy chế riêng Vị trí 1: chấm phát âm 30%.',
+              authoringGuidelineNotes: 'Quy chuẩn riêng Vị trí 1: 3-5 câu hỏi ngắn.',
             }),
             makeSlot(2, {
               id: 'slot-write',
@@ -767,11 +743,15 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       name: /Khung đề v1: Khung đề đa kỹ năng PEN401/,
     })
     expect(
-      within(dialog).getByText('Đồng hồ cứng vị trí · Chuyển giờ dư trong Phần'),
-    ).toBeInTheDocument()
+      within(dialog).queryByText('Đồng hồ cứng vị trí · Chuyển giờ dư trong Phần'),
+    ).toBeNull()
+    expect(within(dialog).queryByText('Giờ cứng 300s')).toBeNull()
+    expect(within(dialog).queryByText('Chuẩn bị 60s')).toBeNull()
+    expect(within(dialog).getByText(/Quy chế chấm chung Phần 1/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Quy chuẩn soạn chung Phần 1/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Quy chế riêng Vị trí 1/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Quy chuẩn riêng Vị trí 1/i)).toBeInTheDocument()
     expect(within(dialog).getByText('Ngữ liệu · Đa câu')).toBeInTheDocument()
-    expect(within(dialog).getByText('Giờ cứng 300s')).toBeInTheDocument()
-    expect(within(dialog).getByText('Chuẩn bị 60s')).toBeInTheDocument()
     expect(within(dialog).getByText('3–5 câu con')).toBeInTheDocument()
     expect(within(dialog).getByText('Audio tối đa 2 lần')).toBeInTheDocument()
     expect(within(dialog).getByText('Bảng nháp')).toBeInTheDocument()
@@ -864,11 +844,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    // Slot 1 initially has prepSeconds = 45
-    const prepInput = screen.getByLabelText(/Thời gian chuẩn bị/i) as HTMLInputElement
-    expect(prepInput.value).toBe('45')
+    // Prep timer input is removed completely under Part-only timing policy
+    expect(screen.queryByLabelText(/Thời gian chuẩn bị/i)).toBeNull()
 
-    // Switch Slot 1 from STIMULUS_MULTI_ORAL to ORAL_STANDARD -> prepSeconds resets to '' and field hides
+    // Switch Slot 1 from STIMULUS_MULTI_ORAL to ORAL_STANDARD
     const qtSelects = screen.getAllByLabelText('Loại câu hỏi *') as HTMLSelectElement[]
     fireEvent.change(qtSelects[0], { target: { value: 'qt-oral' } })
     expect(screen.queryByLabelText(/Thời gian chuẩn bị/i)).toBeNull()
@@ -993,5 +972,489 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         'Không thể đổi kiểu bài học thuật vì loại câu hỏi này đang được câu hỏi hoặc khung đề tham chiếu.',
       )
     })
+  })
+
+  it('PEN401 English Archetype Policy: Cloze/AudioQA/Roleplay lock VoiceOnly, hide irrelevant sub-items/follow-up/buffer controls, and switching STIMULUS_MULTI_ORAL to AUDIO_NATIVE_RUBRIC locks VoiceOnly', async () => {
+    const qtCloze = makeQuestionType('qt-cloze', 'Đọc to hoàn thành từ khuyết (Part 1)', 'ORAL_CLOZE_READ_ALOUD', {
+      code: 'READ_ALOUD_CLOZE',
+      displayOrder: 1,
+    })
+    const qtRead = makeQuestionType('qt-read', 'Đọc hiểu & Trả lời miệng 3 câu (Part 2.1)', 'STIMULUS_MULTI_ORAL', {
+      code: 'READING_MULTI_ORAL',
+      displayOrder: 2,
+    })
+    const qtRoleplay = makeQuestionType('qt-rp', 'Đóng vai tình huống theo Cue Card (Part 4B)', 'AI_ROLEPLAY', {
+      code: 'AI_ROLEPLAY',
+      displayOrder: 3,
+    })
+    const qtAudioQa = makeQuestionType('qt-aqa', 'Nghe & Trả lời 2 câu hỏi mở rộng (Part 4C)', 'AUDIO_PROMPT_ORAL', {
+      code: 'AUDIO_QA',
+      displayOrder: 4,
+    })
+
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      qtCloze,
+      qtRead,
+      qtRoleplay,
+      qtAudioQa,
+    ])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        courseCode: 'ENT001',
+        totalQuestions: 4,
+        sections: [
+          {
+            id: 'sec-pen',
+            orderIndex: 1,
+            title: 'PEN Integrated',
+            description: null,
+            durationMinutes: 30,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [
+              makeSlot(1, {
+                id: 'slot-cloze',
+                sectionId: 'sec-pen',
+                questionTypeId: 'qt-cloze',
+                questionTypeName: qtCloze.name,
+                archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+                maxPoints: 2.5,
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                prepSeconds: 30,
+              }),
+              makeSlot(2, {
+                id: 'slot-read',
+                sectionId: 'sec-pen',
+                slotOrderInSection: 2,
+                questionTypeId: 'qt-read',
+                questionTypeName: qtRead.name,
+                archetypeCode: 'STIMULUS_MULTI_ORAL',
+                maxPoints: 2.5,
+                gradingMode: 'TRANSCRIPT_RUBRIC',
+                inputMode: 'VoiceWithTranscriptEdit',
+                transcriptBufferSeconds: 60,
+                minSubItems: 3,
+                maxSubItems: 3,
+              }),
+              makeSlot(3, {
+                id: 'slot-rp',
+                sectionId: 'sec-pen',
+                slotOrderInSection: 3,
+                questionTypeId: 'qt-rp',
+                questionTypeName: qtRoleplay.name,
+                archetypeCode: 'AI_ROLEPLAY',
+                maxPoints: 2.5,
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                hasFollowUp: true,
+                maxFollowUpQuestions: 2,
+                prepSeconds: 30,
+              }),
+              makeSlot(4, {
+                id: 'slot-aqa',
+                sectionId: 'sec-pen',
+                slotOrderInSection: 4,
+                questionTypeId: 'qt-aqa',
+                questionTypeName: qtAudioQa.name,
+                archetypeCode: 'AUDIO_PROMPT_ORAL',
+                maxPoints: 2.5,
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                minSubItems: 2,
+                maxSubItems: 2,
+                keepStimulusVisible: false,
+              }),
+            ],
+          },
+        ],
+      }),
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      blueprint: makeBlueprint(),
+      createdNewVersion: false,
+      previousStructureId: null,
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT001" />)
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    // Only Slot 2 (STIMULUS_MULTI_ORAL) and Slot 4 (AUDIO_PROMPT_ORAL) render Số câu con — Cloze & Roleplay hide it!
+    expect(screen.getAllByLabelText('Tối thiểu')).toHaveLength(2)
+    expect(screen.getAllByLabelText('Tối đa')).toHaveLength(2)
+
+    // Only Slot 3 (AI_ROLEPLAY) renders Câu hỏi phụ checkbox — Cloze, Reading, AudioQA do NOT!
+    expect(screen.getAllByLabelText(/Câu hỏi phụ/i)).toHaveLength(1)
+
+    // Cloze, Roleplay, AudioQA lock VoiceOnly (3 locked boxes); only Slot 2 (currently TRANSCRIPT_RUBRIC) has Chế độ trả lời select + buffer input
+    expect(screen.getAllByText('Bắt buộc ghi âm (VoiceOnly)')).toHaveLength(3)
+    expect(screen.getAllByLabelText('Chế độ trả lời')).toHaveLength(1)
+    expect(screen.getAllByLabelText('Sửa nhận diện (giây)')).toHaveLength(1)
+
+    // Cloze hides Giữ ngữ liệu checkbox (only Reading & Roleplay have it -> 2 checkboxes)
+    expect(screen.getAllByLabelText(/Giữ ngữ liệu khi trả lời/i)).toHaveLength(2)
+    // AudioQA shows locked hidden-text badge
+    expect(screen.getByText(/Ẩn đề chữ · Chỉ phát clip âm thanh câu hỏi/i)).toBeInTheDocument()
+
+    // Switch Slot 2 (READING_MULTI_ORAL) gradingMode -> AUDIO_NATIVE_RUBRIC: immediately locks VoiceOnly and hides select + buffer!
+    const gradingSelects = screen.getAllByLabelText('Cách chấm điểm') as HTMLSelectElement[]
+    fireEvent.change(gradingSelects[0], { target: { value: 'AUDIO_NATIVE_RUBRIC' } })
+    expect(screen.queryByLabelText('Chế độ trả lời')).toBeNull()
+    expect(screen.queryByLabelText('Sửa nhận diện (giây)')).toBeNull()
+    expect(screen.getAllByText('Bắt buộc ghi âm (VoiceOnly)')).toHaveLength(4)
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    await waitFor(() =>
+      expect(officialBlueprintService.save).toHaveBeenCalledWith(
+        'course-1',
+        expect.objectContaining({
+          sections: [
+            expect.objectContaining({
+              slots: [
+                expect.objectContaining({
+                  slotOrderInSection: 1,
+                  inputMode: 'VoiceOnly',
+                  transcriptBufferSeconds: null,
+                  hasFollowUp: false,
+                  gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                  keepStimulusVisible: true,
+                  minSubItems: 0,
+                  maxSubItems: 0,
+                }),
+                expect.objectContaining({
+                  slotOrderInSection: 2,
+                  inputMode: 'VoiceOnly',
+                  transcriptBufferSeconds: null,
+                  gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                }),
+                expect.objectContaining({
+                  slotOrderInSection: 3,
+                  inputMode: 'VoiceOnly',
+                  hasFollowUp: true,
+                  maxFollowUpQuestions: 2,
+                  gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                }),
+                expect.objectContaining({
+                  slotOrderInSection: 4,
+                  inputMode: 'VoiceOnly',
+                  hasFollowUp: false,
+                  gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                  keepStimulusVisible: false,
+                }),
+              ],
+            }),
+          ],
+        }),
+      ),
+    )
+  })
+
+  it('hides CLO, Difficulty, and Bloom on English courses while keeping them on SE courses, and auto-rebalances sibling slot durations in multi-slot sections', async () => {
+    const qtRead = makeQuestionType('qt-read', 'Đọc hiểu & Trả lời miệng', 'STIMULUS_MULTI_ORAL', {
+      code: 'READING_MULTI_ORAL',
+    })
+    const qtListen = makeQuestionType('qt-listen', 'Nghe & Trả lời miệng', 'STIMULUS_MULTI_ORAL', {
+      code: 'LISTENING_SPEAKING',
+    })
+    const qtRepro = makeQuestionType('qt-repro', 'Trình bày lại bài viết', 'ORAL_REPRODUCTION', {
+      code: 'ORAL_REPRODUCTION',
+    })
+    const qtRoleplay = makeQuestionType('qt-role', 'Đóng vai AI', 'AI_ROLEPLAY', {
+      code: 'AI_ROLEPLAY',
+    })
+    const qtAudioQa = makeQuestionType('qt-aqa', 'Nghe câu hỏi & Trả lời', 'AUDIO_PROMPT_ORAL', {
+      code: 'AUDIO_QA',
+    })
+    const qtWriting = makeQuestionType('qt-write', 'Viết luận', 'TEXT_WRITING', {
+      code: 'ENGLISH_WRITING',
+    })
+
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      qtRead,
+      qtListen,
+      qtWriting,
+      qtRepro,
+      qtRoleplay,
+      qtAudioQa,
+    ])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        courseCode: 'ENT001',
+        durationMinutes: 55,
+        totalQuestions: 6,
+        sections: [
+          {
+            id: 'sec-2',
+            orderIndex: 1,
+            title: 'Part 2: Read, Listen and Answer',
+            description: null,
+            durationMinutes: 17,
+            hasStrictSlotTimers: true,
+            allowSlotCarryOver: false,
+            slots: [
+              makeSlot(1, {
+                id: 'slot-2-1',
+                sectionId: 'sec-2',
+                slotOrderInSection: 1,
+                questionTypeId: 'qt-read',
+                questionTypeName: qtRead.name,
+                archetypeCode: 'STIMULUS_MULTI_ORAL',
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                maxPoints: 1.2,
+                durationSeconds: 420,
+                prepSeconds: 240,
+                minSubItems: 3,
+                maxSubItems: 3,
+                cloId: null,
+                bloomLevel: null,
+              }),
+              makeSlot(2, {
+                id: 'slot-2-2',
+                sectionId: 'sec-2',
+                slotOrderInSection: 2,
+                questionTypeId: 'qt-listen',
+                questionTypeName: qtListen.name,
+                archetypeCode: 'STIMULUS_MULTI_ORAL',
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                maxPoints: 2.8,
+                durationSeconds: 600,
+                prepSeconds: 60,
+                minSubItems: 5,
+                maxSubItems: 5,
+                maxAudioPlays: 2,
+                cloId: null,
+                bloomLevel: null,
+              }),
+            ],
+          },
+          {
+            id: 'sec-3',
+            orderIndex: 2,
+            title: 'Part 3: Writing',
+            description: null,
+            durationMinutes: 30,
+            hasStrictSlotTimers: true,
+            allowSlotCarryOver: false,
+            slots: [
+              makeSlot(3, {
+                id: 'slot-3-1',
+                sectionId: 'sec-3',
+                slotOrderInSection: 1,
+                questionTypeId: 'qt-write',
+                questionTypeName: qtWriting.name,
+                archetypeCode: 'TEXT_WRITING',
+                gradingMode: 'TEXT_RUBRIC',
+                inputMode: 'VoiceOnly',
+                maxPoints: 4.0,
+                durationSeconds: 1800,
+                prepSeconds: null,
+                cloId: null,
+                bloomLevel: null,
+              }),
+            ],
+          },
+          {
+            id: 'sec-4',
+            orderIndex: 3,
+            title: 'Part 4: Speaking',
+            description: null,
+            durationMinutes: 8,
+            hasStrictSlotTimers: true,
+            allowSlotCarryOver: false,
+            slots: [
+              makeSlot(4, {
+                id: 'slot-4-1',
+                sectionId: 'sec-4',
+                slotOrderInSection: 1,
+                questionTypeId: 'qt-repro',
+                questionTypeName: qtRepro.name,
+                archetypeCode: 'ORAL_REPRODUCTION',
+                gradingMode: 'CROSS_BLOCK_CHECK',
+                inputMode: 'VoiceOnly',
+                maxPoints: 0.4,
+                durationSeconds: 120,
+                prepSeconds: 30,
+                contextSourceSlotId: 'slot-3-1',
+                contextSourceGlobalOrderIndex: 3,
+                keepStimulusVisible: false,
+                cloId: null,
+                bloomLevel: null,
+              }),
+              makeSlot(5, {
+                id: 'slot-4-2',
+                sectionId: 'sec-4',
+                slotOrderInSection: 2,
+                questionTypeId: 'qt-role',
+                questionTypeName: qtRoleplay.name,
+                archetypeCode: 'AI_ROLEPLAY',
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                maxPoints: 0.8,
+                durationSeconds: 240,
+                prepSeconds: 30,
+                hasFollowUp: true,
+                maxFollowUpQuestions: 2,
+                cloId: null,
+                bloomLevel: null,
+              }),
+              makeSlot(6, {
+                id: 'slot-4-3',
+                sectionId: 'sec-4',
+                slotOrderInSection: 3,
+                questionTypeId: 'qt-aqa',
+                questionTypeName: qtAudioQa.name,
+                archetypeCode: 'AUDIO_PROMPT_ORAL',
+                gradingMode: 'AUDIO_NATIVE_RUBRIC',
+                inputMode: 'VoiceOnly',
+                maxPoints: 0.8,
+                durationSeconds: 120,
+                prepSeconds: null,
+                minSubItems: 2,
+                maxSubItems: 2,
+                keepStimulusVisible: false,
+                cloId: null,
+                bloomLevel: null,
+              }),
+            ],
+          },
+        ],
+      }),
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      blueprint: makeBlueprint({ courseCode: 'ENT001' }),
+      createdNewVersion: false,
+      previousStructureId: null,
+    })
+
+    const { unmount } = render(
+      <OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT001" />,
+    )
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    // English course hides CLO, Difficulty, Bloom selectors and uses Part-level duration only
+    expect(screen.queryByLabelText('CLO mục tiêu')).toBeNull()
+    expect(screen.queryByLabelText('Độ khó')).toBeNull()
+    expect(screen.queryByLabelText('Mức Bloom')).toBeNull()
+    expect(screen.queryByLabelText(/Thời lượng cứng vị trí/i)).toBeNull()
+    expect(screen.getAllByLabelText(/Quy chế chấm điểm chung của Phần/i).length).toBeGreaterThanOrEqual(1)
+
+    // Switch to Part 4 tab cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Part 4: Speaking/i }))
+    expect(screen.getAllByLabelText('Loại câu hỏi *').length).toBeGreaterThanOrEqual(3)
+
+    // Save sends null cloId, null bloomLevel, and Part-only timing (hasStrictSlotTimers=false, durationSeconds=null)
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    await waitFor(() =>
+      expect(officialBlueprintService.save).toHaveBeenCalledWith(
+        'course-1',
+        expect.objectContaining({
+          sections: expect.arrayContaining([
+            expect.objectContaining({
+              orderIndex: 1,
+              hasStrictSlotTimers: false,
+              slots: expect.arrayContaining([
+                expect.objectContaining({
+                  slotOrderInSection: 1,
+                  cloId: null,
+                  bloomLevel: null,
+                  durationSeconds: null,
+                  prepSeconds: null,
+                }),
+                expect.objectContaining({
+                  slotOrderInSection: 2,
+                  cloId: null,
+                  bloomLevel: null,
+                  durationSeconds: null,
+                  prepSeconds: null,
+                }),
+              ]),
+            }),
+            expect.objectContaining({
+              orderIndex: 3,
+              hasStrictSlotTimers: false,
+              slots: expect.arrayContaining([
+                expect.objectContaining({ slotOrderInSection: 1, durationSeconds: null, prepSeconds: null }),
+                expect.objectContaining({ slotOrderInSection: 2, durationSeconds: null, prepSeconds: null }),
+                expect.objectContaining({ slotOrderInSection: 3, durationSeconds: null, prepSeconds: null }),
+              ]),
+            }),
+          ]),
+        }),
+      ),
+    )
+
+    // Verify SE course (SWP391) still shows CLO, Difficulty, Bloom
+    unmount()
+    const qtOral = makeQuestionType('qt-oral', 'Vấn đáp lý thuyết', 'ORAL_STANDARD', {
+      code: 'THEORY',
+    })
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([qtOral])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        courseCode: 'SWP391',
+        sections: [
+          {
+            id: 'sec-se',
+            orderIndex: 1,
+            title: 'Lý thuyết',
+            description: null,
+            durationMinutes: 10,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [makeSlot(1, { id: 'slot-se-1', sectionId: 'sec-se', questionTypeId: 'qt-oral' })],
+          },
+        ],
+      }),
+    })
+    render(<OfficialBlueprintEditorPanel courseId="course-se" courseCode="SWP391" />)
+    expect(await screen.findByLabelText('CLO mục tiêu')).toBeInTheDocument()
+    expect(screen.getByLabelText('Độ khó')).toBeInTheDocument()
+    expect(screen.getByLabelText('Mức Bloom')).toBeInTheDocument()
+  })
+
+  it('keeps slot notes <details> open when clearing text instead of collapsing mid-edit', async () => {
+    const qtOral = makeQuestionType('qt-oral', 'Vấn đáp lý thuyết', 'ORAL_STANDARD', {
+      code: 'THEORY',
+    })
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([qtOral])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: makeBlueprint({
+        courseCode: 'SWP391',
+        sections: [
+          {
+            id: 'sec-notes',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 10,
+            hasStrictSlotTimers: false,
+            allowSlotCarryOver: false,
+            slots: [
+              makeSlot(1, {
+                id: 'slot-notes-1',
+                sectionId: 'sec-notes',
+                questionTypeId: 'qt-oral',
+                scoringRuleNotes: 'Ghi chú ban đầu',
+              }),
+            ],
+          },
+        ],
+      }),
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-notes" courseCode="SWP391" />)
+    const notesTextarea = (await screen.findByLabelText('Quy chế chấm riêng (bổ sung)')) as HTMLTextAreaElement
+    const detailsEl = notesTextarea.closest('details')
+    expect(detailsEl?.open).toBe(true)
+
+    fireEvent.change(notesTextarea, { target: { value: '' } })
+    expect(notesTextarea.value).toBe('')
+    expect(detailsEl?.open).toBe(true)
   })
 })

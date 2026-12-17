@@ -22,7 +22,11 @@ import {
   type PaperQuestionDraft,
   type QuestionSlot,
 } from '@/lib/examPaperAuthoring'
-import { getArchetypeMeta, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
+import {
+  getArchetypeMeta,
+  isEnglishCourseCode,
+  normalizeQuestionArchetype,
+} from '@/lib/mf04V4Archetypes'
 import { preparationError, DIFFICULTY_LABELS } from '@/lib/examPreparation'
 import { ExamLoadError } from './ExamPreparationShared'
 import type { ExamBlueprint, AvailablePaperQuestion } from '@/types/examPreparation.types'
@@ -35,6 +39,7 @@ export interface IncomingQuestion {
 }
 export function PaperBankDialog({
   courseId,
+  courseCode,
   sessionId,
   paperId,
   blueprint,
@@ -46,6 +51,7 @@ export function PaperBankDialog({
   onApply,
 }: {
   courseId: string
+  courseCode?: string
   sessionId?: string | null
   paperId?: string
   blueprint: ExamBlueprint
@@ -56,6 +62,7 @@ export function PaperBankDialog({
   onClose: () => void
   onApply: (questions: IncomingQuestion[], emptyOnly: boolean) => void
 }) {
+  const isEnglishCourse = isEnglishCourseCode(courseCode)
   const questionTypeOptions = (() => {
     const opts = questionTypes.map((qt) => ({ value: qt.id, label: qt.name }))
     if (
@@ -74,7 +81,8 @@ export function PaperBankDialog({
   const pinnedSlotBlooms = allSlotsPinBloom
     ? bloomOptions.filter((level) => slots.some((s) => s.bloomLevel === level))
     : []
-  const singlePinnedBloom = pinnedSlotBlooms.length === 1 ? pinnedSlotBlooms[0] : null
+  const singlePinnedBloom =
+    !isEnglishCourse && pinnedSlotBlooms.length === 1 ? pinnedSlotBlooms[0] : null
   const bloomFilterOptions =
     pinnedSlotBlooms.length > 0 ? pinnedSlotBlooms : bloomOptions
   const [difficulty, setDifficulty] = useState('')
@@ -182,18 +190,22 @@ export function PaperBankDialog({
     if (usage && !quota) return 'Câu hỏi không còn khả dụng trong phạm vi cấu trúc'
     if (quota && !quota.canSelect) return quota.disabledReason ?? 'Câu hỏi đã hết lượt sử dụng'
     if (q.courseId !== courseId) return 'Ngoài phạm vi môn học'
-    if (q.cloId ? !clos.some((c) => c.id === q.cloId) : !hasOpenCloSlot) return 'Ngoài phạm vi CLO'
+    if (!isEnglishCourse && (q.cloId ? !clos.some((c) => c.id === q.cloId) : !hasOpenCloSlot)) {
+      return 'Ngoài phạm vi CLO'
+    }
     const capacity = blueprint[`${q.difficulty}Count`]
-    if (!capacity) return 'Cấu trúc không có mức độ khó này'
+    if (!isEnglishCourse && !capacity) return 'Cấu trúc không có mức độ khó này'
     const matchingSlots = targetSlots.filter(
       (s) =>
-        s.difficulty === q.difficulty &&
+        (isEnglishCourse || s.difficulty === q.difficulty) &&
         (!s.questionTypeId || s.questionTypeId === resolvedTypeId) &&
         (!s.targetCloId || s.targetCloId === q.cloId) &&
-        (!s.bloomLevel || s.bloomLevel === q.bloomLevel),
+        (isEnglishCourse || !s.bloomLevel || s.bloomLevel === q.bloomLevel),
     )
     if (matchingSlots.length === 0) {
-      return 'Không khớp Loại câu hỏi / CLO / Bloom của các vị trí trong Khung đề'
+      return isEnglishCourse
+        ? 'Không khớp Loại câu hỏi của các vị trí trong Khung đề'
+        : 'Không khớp Loại câu hỏi / CLO / Bloom của các vị trí trong Khung đề'
     }
     const audioMatchedSlots = matchingSlots.filter((s) => slotMatchesAudio(s, qHasAudio))
     if (audioMatchedSlots.length === 0) {
@@ -212,7 +224,7 @@ export function PaperBankDialog({
       return `Số câu con (${qItemCount}) ngoài khung TBM (${ranges.join(', ')} câu)`
     }
     if (!selected.some((s) => s.id === q.id)) {
-      if (selected.filter((s) => s.difficulty === q.difficulty).length >= capacity) {
+      if (!isEnglishCourse && selected.filter((s) => s.difficulty === q.difficulty).length >= capacity) {
         return 'Đã chọn đủ số câu cho vị trí phù hợp trong Khung đề'
       }
       const nextSelection = [...selected, q].map((item) => {
@@ -236,7 +248,12 @@ export function PaperBankDialog({
           ),
         }
       })
-      if (!canFitBankSelection(targetSlots, nextSelection)) {
+      if (
+        !canFitBankSelection(targetSlots, nextSelection, {
+          ignoreDifficulty: isEnglishCourse,
+          ignoreBloom: isEnglishCourse,
+        })
+      ) {
         return 'Đã chọn đủ số câu cho vị trí phù hợp trong Khung đề'
       }
     }
@@ -266,7 +283,7 @@ export function PaperBankDialog({
             q.courseId !== courseId ||
             !q.isActive ||
             q.approvalStatus !== 'APPROVED' ||
-            (q.cloId ? !clos.some((c) => c.id === q.cloId) : !hasOpenCloSlot),
+            (!isEnglishCourse && (q.cloId ? !clos.some((c) => c.id === q.cloId) : !hasOpenCloSlot)),
         ) ||
         !canFitBankSelection(
           targetSlots,
@@ -278,6 +295,7 @@ export function PaperBankDialog({
             itemCount: q.itemCount ?? q.items?.length ?? 0,
             hasAudio: Boolean(q.hasAudio || q.audioObjectKey),
           })),
+          { ignoreDifficulty: isEnglishCourse, ignoreBloom: isEnglishCourse },
         )
       )
         throw new Error('Có câu hỏi đã thay đổi hoặc không còn phù hợp. Vui lòng chọn lại.')
@@ -299,9 +317,9 @@ export function PaperBankDialog({
         q.bankCurationStatus === 'CURATED_INTO_BANK') &&
       (!usage || Boolean(usageRow)) &&
       (!questionTypeId || resolvedTypeId === questionTypeId) &&
-      (!cloId || q.cloId === cloId) &&
-      (!difficulty || q.difficulty === difficulty) &&
-      (!bloom || q.bloomLevel === bloom)
+      (!cloId || isEnglishCourse || q.cloId === cloId) &&
+      (!difficulty || isEnglishCourse || q.difficulty === difficulty) &&
+      (!bloom || isEnglishCourse || q.bloomLevel === bloom)
     )
   })
   const pageCount = Math.max(1, Math.ceil(matching.length / 8))
@@ -374,8 +392,12 @@ export function PaperBankDialog({
                 <li key={index} className="min-w-0 rounded-lg border border-[#D6E6F2] bg-white px-2.5 py-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-bold text-[#0F2854]">Câu {index + 1}</span>
-                    <QuestionDifficultyBadge difficulty={slot.difficulty} compact />
-                    {slot.bloomLevel && <span className={cn(ds.infoChip, 'h-[17px] justify-center px-1.5 py-0 text-[11px] leading-none')}>{slot.bloomLevel}</span>}
+                    {!isEnglishCourse && <QuestionDifficultyBadge difficulty={slot.difficulty} compact />}
+                    {!isEnglishCourse && slot.bloomLevel && (
+                      <span className={cn(ds.infoChip, 'h-[17px] justify-center px-1.5 py-0 text-[11px] leading-none')}>
+                        {slot.bloomLevel}
+                      </span>
+                    )}
                   </div>
                   {details.length > 0 && (
                     <p className="mt-0.5 break-words leading-snug">{details.join(' · ')}</p>
@@ -388,10 +410,12 @@ export function PaperBankDialog({
       )}
       <div
         className={cn(
-          'mb-3 grid min-w-0 grid-cols-2 items-start gap-2',
-          showQuestionTypeFilter
-            ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,9rem)_minmax(0,8.5rem)]'
-            : 'sm:grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,8.5rem)]',
+          'mb-3 grid min-w-0 items-start gap-2',
+          isEnglishCourse
+            ? 'grid-cols-1'
+            : showQuestionTypeFilter
+              ? 'grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,9rem)_minmax(0,8.5rem)]'
+              : 'grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(0,8.5rem)]',
         )}
       >
         {showQuestionTypeFilter && (
@@ -411,59 +435,63 @@ export function PaperBankDialog({
             wrapOptions
           />
         )}
-        <FilterDropMenu
-          label="Lọc CLO"
-          value={cloId}
-          options={[
-            { value: '', label: 'Tất cả CLO' },
-            ...clos.map((c) => ({ value: c.id, label: `${c.cloCode} — ${c.description}` })),
-          ]}
-          wrapOptions
-          onChange={(v) => {
-            setCloId(v)
-            setPage(1)
-          }}
-          className="w-full"
-          menuMinWidth={0}
-        />
-        <FilterDropMenu
-          label="Độ khó"
-          value={difficulty}
-          options={[
-            { value: '', label: 'Tất cả độ khó' },
-            ...(['easy', 'medium', 'hard'] as const).map((value) => ({
-              value,
-              label: DIFFICULTY_LABELS[value],
-            })),
-          ]}
-          onChange={(v) => {
-            setDifficulty(v)
-            setPage(1)
-          }}
-          className="w-full max-w-[9rem]"
-          menuMinWidth={0}
-          wrapOptions
-        />
-        <FilterDropMenu
-          label="Bloom"
-          value={bloom}
-          disabled={Boolean(singlePinnedBloom)}
-          options={
-            singlePinnedBloom
-              ? [{ value: singlePinnedBloom, label: singlePinnedBloom }]
-              : [
-                  { value: '', label: 'Tất cả Bloom' },
-                  ...bloomFilterOptions.map((value) => ({ value, label: value })),
-                ]
-          }
-          onChange={(v) => {
-            setBloom(v)
-            setPage(1)
-          }}
-          className="w-full max-w-[8.5rem]"
-          menuMinWidth={0}
-          wrapOptions
-        />
+        {!isEnglishCourse && (
+          <>
+            <FilterDropMenu
+              label="Lọc CLO"
+              value={cloId}
+              options={[
+                { value: '', label: 'Tất cả CLO' },
+                ...clos.map((c) => ({ value: c.id, label: `${c.cloCode} — ${c.description}` })),
+              ]}
+              wrapOptions
+              onChange={(v) => {
+                setCloId(v)
+                setPage(1)
+              }}
+              className="w-full"
+              menuMinWidth={0}
+            />
+            <FilterDropMenu
+              label="Độ khó"
+              value={difficulty}
+              options={[
+                { value: '', label: 'Tất cả độ khó' },
+                ...(['easy', 'medium', 'hard'] as const).map((value) => ({
+                  value,
+                  label: DIFFICULTY_LABELS[value],
+                })),
+              ]}
+              onChange={(v) => {
+                setDifficulty(v)
+                setPage(1)
+              }}
+              className="w-full max-w-[9rem]"
+              menuMinWidth={0}
+              wrapOptions
+            />
+            <FilterDropMenu
+              label="Bloom"
+              value={bloom}
+              disabled={Boolean(singlePinnedBloom)}
+              options={
+                singlePinnedBloom
+                  ? [{ value: singlePinnedBloom, label: singlePinnedBloom }]
+                  : [
+                      { value: '', label: 'Tất cả Bloom' },
+                      ...bloomFilterOptions.map((value) => ({ value, label: value })),
+                    ]
+              }
+              onChange={(v) => {
+                setBloom(v)
+                setPage(1)
+              }}
+              className="w-full max-w-[8.5rem]"
+              menuMinWidth={0}
+              wrapOptions
+            />
+          </>
+        )}
       </div>
       {error && (
         <ExamLoadError
@@ -531,7 +559,7 @@ export function PaperBankDialog({
                     return (
                       <>
                         <div className="mb-1 flex flex-wrap gap-2">
-                          <QuestionDifficultyBadge difficulty={q.difficulty} />
+                          {!isEnglishCourse && <QuestionDifficultyBadge difficulty={q.difficulty} />}
                           {resolvedTypeName && (
                             <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
                               {resolvedTypeName}
@@ -546,10 +574,14 @@ export function PaperBankDialog({
                             <span className={ds.infoChip}>{rowItemCount} câu con</span>
                           )}
                           {rowHasAudio && <span className={ds.successChip}>Có Audio</span>}
-                          <span className={ds.infoChip}>
-                            {clos.find((c) => c.id === q.cloId)?.cloCode ?? 'Chưa gắn CLO'}
-                          </span>
-                          <span className={ds.infoChip}>{q.bloomLevel}</span>
+                          {!isEnglishCourse && (
+                            <>
+                              <span className={ds.infoChip}>
+                                {clos.find((c) => c.id === q.cloId)?.cloCode ?? 'Chưa gắn CLO'}
+                              </span>
+                              <span className={ds.infoChip}>{q.bloomLevel}</span>
+                            </>
+                          )}
                           {typeof usageRow?.bankUsageCount === 'number' && (
                             <span className={ds.mutedChip}>
                               Đang dùng trong {usageRow.bankUsageCount} bộ đề

@@ -16,6 +16,8 @@ public sealed class ExamStructureSection
     public int DurationMinutes { get; set; } = 10;
     public bool HasStrictSlotTimers { get; set; }
     public bool AllowSlotCarryOver { get; set; }
+    public string? ScoringRuleNotes { get; set; }
+    public string? AuthoringGuidelineNotes { get; set; }
 
     public ExamStructure Structure { get; set; } = null!;
     public ICollection<ExamStructureSlot> Slots { get; set; } = new List<ExamStructureSlot>();

@@ -18,6 +18,7 @@ import type {
   AuditMainSubmissionItem,
 } from '@/types/officialExam.types'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   buildRubricMarkerLookup,
@@ -136,8 +137,12 @@ export function AppealRegradeEvidenceDrawer({
   const [waveformSeekState, setWaveformSeekState] = useState<
     (WaveformSeekRequest & { scopeKey: string }) | null
   >(null)
+  const [followUpSeekState, setFollowUpSeekState] = useState<
+    (WaveformSeekRequest & { submissionId: string }) | null
+  >(null)
   const loadEpochRef = useRef(0)
   const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const followUpWaveformRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const rubricTableRef = useRef<HTMLDivElement>(null)
   const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
   const seekNonceRef = useRef(0)
@@ -195,6 +200,7 @@ export function AppealRegradeEvidenceDrawer({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setWaveformSeekState(null)
+        setFollowUpSeekState(null)
         setTimelineSelection({ scopeKey: '', markerIndex: null })
         onClose()
       }
@@ -363,6 +369,7 @@ export function AppealRegradeEvidenceDrawer({
 
   const handleCloseDrawer = () => {
     setWaveformSeekState(null)
+    setFollowUpSeekState(null)
     setTimelineSelection({ scopeKey: '', markerIndex: null })
     onClose()
   }
@@ -512,6 +519,7 @@ export function AppealRegradeEvidenceDrawer({
                           onClick={() => {
                             setSelectedSubState({ appealId, submissionId: subKey })
                             setWaveformSeekState(null)
+                            setFollowUpSeekState(null)
                             setTimelineSelection({ scopeKey: '', markerIndex: null })
                           }}
                           className={cn(
@@ -631,6 +639,25 @@ export function AppealRegradeEvidenceDrawer({
                       onSeekHandled={handleWaveformSeekHandled}
                     />
                   </div>
+                  {(activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? evidence.pronunciationAssessment : null)) && (
+                    <PronunciationAssessmentCard
+                      assessment={(activeSub?.pronunciationAssessment ?? evidence.pronunciationAssessment)!}
+                      onSeekToMs={
+                        activeAudioUrl
+                          ? (offsetMs) => {
+                              pendingScrollTargetRef.current = 'waveform'
+                              seekNonceRef.current += 1
+                              setWaveformSeekState({
+                                scopeKey: activeTimelineScopeKey,
+                                timeSec: Math.max(0, offsetMs / 1000),
+                                nonce: seekNonceRef.current,
+                                autoPlay: true,
+                              })
+                            }
+                          : undefined
+                      }
+                    />
+                  )}
 
                   <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
                     <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
@@ -902,15 +929,57 @@ export function AppealRegradeEvidenceDrawer({
                           </p>
                         ) : null}
                         {item.audioR2Url ? (
-                          <WaveformPlayer
-                            key={`drawer-followup-${item.submissionId}`}
-                            audioUrl={item.audioR2Url}
-                            hashSha256={item.audioHashSha256}
-                            studentCode={`${evidence.studentCode}-FU${item.followUpIndex}`}
-                            seatNumber={evidence.seatNumber}
-                            ticketId={evidence.ticketId}
-                            submissionId={item.submissionId}
-                            timelineMarkers={item.timelineMarkers}
+                          <div
+                            ref={(el) => {
+                              followUpWaveformRefs.current[item.submissionId] = el
+                            }}
+                          >
+                            <WaveformPlayer
+                              key={`drawer-followup-${item.submissionId}`}
+                              audioUrl={item.audioR2Url}
+                              hashSha256={item.audioHashSha256}
+                              studentCode={`${evidence.studentCode}-FU${item.followUpIndex}`}
+                              seatNumber={evidence.seatNumber}
+                              ticketId={evidence.ticketId}
+                              submissionId={item.submissionId}
+                              timelineMarkers={item.timelineMarkers}
+                              seekRequest={
+                                followUpSeekState?.submissionId === item.submissionId
+                                  ? {
+                                      timeSec: followUpSeekState.timeSec,
+                                      nonce: followUpSeekState.nonce,
+                                      autoPlay: followUpSeekState.autoPlay,
+                                    }
+                                  : null
+                              }
+                              onSeekHandled={(handledNonce) =>
+                                setFollowUpSeekState((prev) =>
+                                  prev?.nonce === handledNonce ? null : prev,
+                                )
+                              }
+                            />
+                          </div>
+                        ) : null}
+                        {item.pronunciationAssessment ? (
+                          <PronunciationAssessmentCard
+                            compact
+                            assessment={item.pronunciationAssessment}
+                            onSeekToMs={
+                              item.audioR2Url
+                                ? (offsetMs) => {
+                                    seekNonceRef.current += 1
+                                    setFollowUpSeekState({
+                                      submissionId: item.submissionId,
+                                      timeSec: Math.max(0, offsetMs / 1000),
+                                      nonce: seekNonceRef.current,
+                                      autoPlay: true,
+                                    })
+                                    scrollElementIntoViewNearest(
+                                      followUpWaveformRefs.current[item.submissionId],
+                                    )
+                                  }
+                                : undefined
+                            }
                           />
                         ) : null}
                       </article>

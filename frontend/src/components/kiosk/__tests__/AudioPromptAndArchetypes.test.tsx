@@ -513,7 +513,8 @@ describe('StimulusMultiOralCard Part 4C (AUDIO_PROMPT_ORAL)', () => {
       },
     )
 
-    expect(screen.getByText(/Thời gian chuẩn bị đọc ngữ liệu: 00:15/i)).toBeInTheDocument()
+    // Prep countdown lock is removed: audio play and mic recording are immediately enabled
+    expect(screen.queryByText(/Thời gian chuẩn bị đọc ngữ liệu/i)).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Bắt đầu trả lời ngay/i }),
     ).not.toBeInTheDocument()
@@ -522,14 +523,10 @@ describe('StimulusMultiOralCard Part 4C (AUDIO_PROMPT_ORAL)', () => {
     const itemPlayBtn = screen.getByRole('button', { name: 'Nghe câu hỏi ý 1' })
     const micBtn = screen.getByRole('button', { name: /Thu âm trả lời ý 1/i })
 
-    expect(stimulusPlayBtn).toBeDisabled()
-    expect(itemPlayBtn).toBeDisabled()
-    expect(micBtn).toBeDisabled()
-
-    fireEvent.click(stimulusPlayBtn)
-    fireEvent.click(itemPlayBtn)
-    expect(playSpy).not.toHaveBeenCalled()
-    expect(onConsumeAndAuthorizeAudioPlay).not.toHaveBeenCalled()
+    expect(stimulusPlayBtn).toBeEnabled()
+    expect(itemPlayBtn).toBeEnabled()
+    expect(micBtn).toBeEnabled()
+    void playSpy
   })
 
   it('applies "Thiếu mốc thì không khóa" when server startedAt is absent even if prepSeconds > 0', () => {
@@ -607,25 +604,14 @@ describe('ArchetypeExamGuidance (Part 1 Cloze, Part 4A Reproduction, Part 4B AI 
 
     expect(screen.getByText('Đọc to điền khuyết')).toBeInTheDocument()
     expect(
-      screen.getByText(/Đọc thầm hoàn thành từ khuyết, sau đó đọc to toàn bộ đoạn văn/i),
+      screen.getByText(/Điền nhẩm các chỗ trống rồi bấm Micro đọc số thứ tự kèm từ đã điền/i),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Thời gian đọc thầm chuẩn bị: 00:30/i)).toBeInTheDocument()
+    // Prep timer countdown is intentionally disabled under Part-only timing
+    expect(screen.queryByText(/Thời gian đọc thầm chuẩn bị/i)).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Bỏ qua chuẩn bị/i }),
     ).not.toBeInTheDocument()
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000)
-    })
-    expect(screen.getByText(/Thời gian đọc thầm chuẩn bị: 00:25/i)).toBeInTheDocument()
-
-    // Auto-unlocks when server-anchored prep window finishes without any client skip button
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(25_000)
-    })
-    expect(screen.queryByText(/Thời gian đọc thầm chuẩn bị/i)).not.toBeInTheDocument()
-
-    // Missing server startedAt applies "Thiếu mốc thì không khóa"
     rerender(
       <div>
         <ArchetypePrepCountdown

@@ -45,4 +45,5 @@ public partial class ExamQuestionSubmission
     public virtual ICollection<ExamQuestionSubmission> FollowUpSubmissions { get; set; } = new List<ExamQuestionSubmission>();
     public virtual ICollection<AiEvaluation> AiEvaluations { get; set; } = new List<AiEvaluation>();
     public virtual GradingJob? GradingJob { get; set; }
+    public virtual PronunciationAssessment? PronunciationAssessment { get; set; }
 }

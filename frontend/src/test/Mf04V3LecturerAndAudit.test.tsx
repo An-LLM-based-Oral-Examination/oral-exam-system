@@ -951,6 +951,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
 
   it('4. ExamAuthoringPage can attach an independent draft to a matching request and keeps the dialog open if submission fails', async () => {
     const bp = buildOfficialBlueprintV3()
+    const nonUrgentDeadline = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
     const assignment: ExamAuthoringAssignment = {
       id: 'assign-1',
       lecturerId: 'lec-me',
@@ -960,7 +961,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       courseId: 'course-1',
       courseCode: 'SWP391',
       setCount: 4,
-      deadline: '2026-12-20T00:00:00Z',
+      deadline: nonUrgentDeadline,
       notes: null,
       assignedAt: '2026-11-01T00:00:00Z',
       blueprint: {
@@ -992,7 +993,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       requiredSetCount: 3,
       approvedSetCount: 2,
       handedOverSetCount: 2,
-      deadline: '2026-12-20T00:00:00Z',
+      deadline: nonUrgentDeadline,
       notes: null,
       requestedAt: '2026-11-01T00:00:00Z',
       handedOverAt: null,

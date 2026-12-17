@@ -2060,6 +2060,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
+        public DbSet<PronunciationAssessment> PronunciationAssessments => inner.PronunciationAssessments;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
         public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => inner.KioskEmergencyExitChallenges;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;

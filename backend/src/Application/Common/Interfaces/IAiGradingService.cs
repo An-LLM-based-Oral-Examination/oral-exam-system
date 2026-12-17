@@ -43,6 +43,8 @@ public class AiGradingRequest
     public string? QuestionArchetype { get; set; }
     public string? CrossBlockSourceText { get; set; }
     public string? CrossBlockSourcePrompt { get; set; }
+    public string? SlotScoringRuleNotes { get; set; }
+    public PronunciationAssessmentSnapshot? PronunciationAssessment { get; set; }
 }
 
 public class AiGradingResult

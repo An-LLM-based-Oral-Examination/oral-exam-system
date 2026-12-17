@@ -91,6 +91,8 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.GradingJob)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.PronunciationAssessment)
+            .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
@@ -123,6 +125,7 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
         var reviewedIds = lockedIds.Count == 0
             ? new HashSet<Guid>()
             : (await _context.AuditLogs
+                .AsNoTracking()
                 .Where(log => log.Action == "LOCK_TICKET_GRADE" && log.EntityId.HasValue
                     && lockedIds.Contains(log.EntityId.Value))
                 .Select(log => log.EntityId!.Value)

@@ -75,6 +75,15 @@ services:
       Speech__PrimarySttProvider: ${Speech__PrimarySttProvider:-Cloudflare}
       Speech__OfficialTtsOnly: "${SPEECH_OFFICIAL_TTS_ONLY:-${Speech__OfficialTtsOnly:-false}}"
       Speech__PreferGeminiTtsFallback: "${SPEECH_PREFER_GEMINI_TTS_FALLBACK:-${Speech__PreferGeminiTtsFallback:-false}}"
+      AzureSpeech__Enabled: "${AZURE_SPEECH_ENABLED:-false}"
+      AzureSpeech__SubscriptionKey: ${AZURE_SPEECH_KEY:-}
+      AzureSpeech__SecondarySubscriptionKey: ${AZURE_SPEECH_KEY_2:-}
+      AzureSpeech__Region: ${AZURE_SPEECH_REGION:-eastasia}
+      AzureSpeech__Locale: ${AZURE_SPEECH_LOCALE:-en-US}
+      AzureSpeech__TimeoutSeconds: ${AZURE_SPEECH_TIMEOUT_SECONDS:-25}
+      AzureSpeech__MaxConcurrency: ${AZURE_SPEECH_MAX_CONCURRENCY:-1}
+      AzureSpeech__FfmpegPath: ${AZURE_SPEECH_FFMPEG_PATH:-ffmpeg}
+      AzureSpeech__EnabledCoursePrefixes: ${AZURE_SPEECH_ENABLED_COURSE_PREFIXES:-ENT}
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Maximum Pool Size=200;Minimum Pool Size=10;Timeout=30"
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}
       CLASS_JOIN_PASSWORD_KEY: ${CLASS_JOIN_PASSWORD_KEY:-}

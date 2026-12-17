@@ -371,6 +371,7 @@ export function WaveformPlayer({
     promise: Promise<ArrayBuffer | null>
   } | null>(null)
   const pendingResumeTimeRef = useRef<number | null>(null)
+  const pendingAutoPlayRef = useRef(false)
   const lastHandledSeekNonceRef = useRef<number | null>(null)
   const anomalyCursorRef = useRef(-1)
   const [waveform, setWaveform] = useState<number[] | null>(null)
@@ -505,8 +506,13 @@ export function WaveformPlayer({
         if (audioDur > 0) {
           audio.currentTime = Math.min(clamped, audioDur)
           pendingResumeTimeRef.current = null
+          pendingAutoPlayRef.current = false
+          if (autoPlay) {
+            void Promise.resolve(audio.play()).catch(() => undefined)
+          }
         } else {
           pendingResumeTimeRef.current = clamped
+          pendingAutoPlayRef.current = autoPlay
           try {
             audio.currentTime = clamped
             if (audio.readyState >= 1) {
@@ -515,12 +521,21 @@ export function WaveformPlayer({
           } catch {
             // Trình duyệt có thể chưa tải metadata, sẽ tự seek trong onLoadedMetadata
           }
-        }
-        if (autoPlay) {
-          void Promise.resolve(audio.play()).catch(() => undefined)
+          if (autoPlay) {
+            void Promise.resolve(audio.play())
+              .then(() => {
+                if (audio.readyState >= 1) {
+                  pendingAutoPlayRef.current = false
+                }
+              })
+              .catch(() => {
+                // Giữ pendingAutoPlayRef = true để handleLoadedMetadata phát lại sau khi nạp metadata
+              })
+          }
         }
       } else {
         pendingResumeTimeRef.current = clamped
+        pendingAutoPlayRef.current = autoPlay
       }
 
       setCurrentTimeSec(clamped)
@@ -977,6 +992,7 @@ export function WaveformPlayer({
 
   useEffect(() => {
     pendingResumeTimeRef.current = null
+    pendingAutoPlayRef.current = false
   }, [sourceKey])
 
   useEffect(() => {
@@ -997,9 +1013,14 @@ export function WaveformPlayer({
       pendingResumeTimeRef.current = null
       audio.currentTime = finiteAudioDuration > 0 ? Math.min(targetTime, finiteAudioDuration) : targetTime
     }
+    const shouldAutoPlay = pendingAutoPlayRef.current
+    pendingAutoPlayRef.current = false
     setDuration(finiteAudioDuration)
     setCurrentTimeSec(audio.currentTime)
     setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
+    if (shouldAutoPlay && audio.paused) {
+      void Promise.resolve(audio.play()).catch(() => undefined)
+    }
   }
 
   const updateProgress = () => {
@@ -1016,6 +1037,7 @@ export function WaveformPlayer({
   }
 
   const handleAudioPlay = () => {
+    pendingAutoPlayRef.current = false
     setPlaying(true)
     window.dispatchEvent(new CustomEvent(WAVEFORM_PLAY_EVENT, { detail: { playerId } }))
   }

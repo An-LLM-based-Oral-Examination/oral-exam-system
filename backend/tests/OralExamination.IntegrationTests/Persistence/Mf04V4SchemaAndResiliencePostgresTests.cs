@@ -45,7 +45,7 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
                   AND table_name <> '__EFMigrationsHistory';
                 """;
             var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-            tableCount.Should().Be(53);
+            tableCount.Should().Be(54);
         }
 
         // 3. Kiểm chứng đủ 12 Composite Foreign Keys đã validated (conkey >= 2 cột)

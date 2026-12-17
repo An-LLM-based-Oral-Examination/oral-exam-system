@@ -1432,7 +1432,7 @@ export function ExaminationOfficerExamManagementPage() {
         0,
       )
       if (totalEffectiveSeats < candidatePreview.validCount) {
-        const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Áp dụng đề xuất" hoặc thêm phòng (tối đa 40 ghế/phòng).`
+        const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Theo đề xuất" ở Bước 2 hoặc thêm phòng (tối đa 40 ghế/phòng).`
         setError(seatError)
         return
       }

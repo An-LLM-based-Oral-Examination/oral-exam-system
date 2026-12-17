@@ -587,6 +587,7 @@ export function ExaminationOfficerGradePublicationPage() {
               shiftId: overview.shiftId,
               shiftName: overview.shiftName,
               roomLab: overview.roomLab,
+              shiftStatus: overview.status,
               courseId: overview.courseId,
               semesterId: overview.semesterId ?? undefined,
               startTime: overview.startTime,

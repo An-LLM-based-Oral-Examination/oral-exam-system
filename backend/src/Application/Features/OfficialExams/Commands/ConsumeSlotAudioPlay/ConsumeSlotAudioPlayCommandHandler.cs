@@ -255,15 +255,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        if (slot.PrepSeconds is > 0)
-        {
-            var prepAnchor = slotState.StartedAt ?? sectionState?.StartedAt;
-            if (prepAnchor is DateTime start && nowUtc < start.AddSeconds(slot.PrepSeconds.Value))
-            {
-                return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.Preparing);
-            }
-        }
-
+        // Bỏ khóa chờ đếm ngược chuẩn bị (prepSeconds) để thí sinh có thể bấm nghe Audio ngay trong quỹ giờ của Part.
         // Khóa ExecuteTicketDecisionAsync bao trùm cả bước kiểm tra biên nhận idempotency và ghi AuditLog.
         // Vẫn tái kiểm tra thiết bị, quyền sở hữu và đồng hồ phía trên ngay cả khi client retry.
         AuditLog? receipt = null;

@@ -23,7 +23,6 @@ import { useAudioRecorder } from '@/hooks/useAudioRecorder'
 import { MicrophoneRecoveryBanner } from '@/components/audio/MicrophoneRecoveryBanner'
 import {
   ArchetypeBadge,
-  ArchetypePrepCountdown,
   ArchetypePromptBlock,
   RoleplayDialogueTracker,
 } from '@/components/kiosk/ArchetypeExamGuidance'
@@ -650,48 +649,6 @@ function computeRemainingFromDeadline(
   return signed === null ? null : Math.max(0, signed)
 }
 
-function computeServerAnchoredPrepState(params: {
-  prepSeconds?: number | null
-  slotStartedAt?: string | null
-  sectionStartedAt?: string | null
-  serverNowMs: number
-  isSubmitted?: boolean
-  isTurnLocked?: boolean
-}) {
-  const configuredPrepSeconds =
-    typeof params.prepSeconds === 'number' &&
-    Number.isFinite(params.prepSeconds) &&
-    params.prepSeconds > 0
-      ? Math.trunc(params.prepSeconds)
-      : 0
-  const prepAnchor = params.slotStartedAt ?? params.sectionStartedAt ?? null
-  const prepStartMs = Date.parse(prepAnchor ?? '')
-  const hasServerPrepClock = Number.isFinite(prepStartMs)
-  const remainingSeconds =
-    hasServerPrepClock &&
-    configuredPrepSeconds > 0 &&
-    !params.isSubmitted &&
-    !params.isTurnLocked
-      ? Math.max(
-          0,
-          configuredPrepSeconds -
-            Math.floor(Math.max(0, params.serverNowMs - prepStartMs) / 1000),
-        )
-      : 0
-  const isPrepActive =
-    hasServerPrepClock &&
-    configuredPrepSeconds > 0 &&
-    !params.isSubmitted &&
-    !params.isTurnLocked &&
-    remainingSeconds > 0
-  return {
-    configuredPrepSeconds,
-    hasServerPrepClock,
-    remainingSeconds,
-    isPrepActive,
-  }
-}
-
 function getBrowserAudioContextCtor(): typeof AudioContext | undefined {
   if (typeof window === 'undefined') return undefined
   return (
@@ -785,6 +742,8 @@ function OfficialExamLivePage() {
   }>({ status: 'idle', total: 0, loaded: 0, failedCount: 0 })
   const [isRefreshingMedia, setIsRefreshingMedia] = useState(false)
   const [consumingAudioSlotId, setConsumingAudioSlotId] = useState<string | null>(null)
+  const [activeAudioCardKey, setActiveAudioCardKey] = useState<string | null>(null)
+  const [pendingAutoSubmit, setPendingAutoSubmit] = useState(false)
   const [notepadsByQuestion, setNotepadsByQuestion] = useState<Record<string, string>>({})
   const [writingTextsByQuestion, setWritingTextsByQuestion] = useState<Record<string, string>>({})
   const [writingSaveStatusByQuestion, setWritingSaveStatusByQuestion] = useState<
@@ -797,6 +756,16 @@ function OfficialExamLivePage() {
   const timedOutSlotsRef = useRef<Set<string>>(new Set())
   const completingSlotRef = useRef(false)
   const slotLockedErrorActiveRef = useRef(false)
+  const terminatingExamRef = useRef(false)
+  const examTimeoutHandledTicketIdRef = useRef<string | null>(null)
+  const flushActiveWorkBeforeTerminationRef = useRef<
+    | ((
+        targetTicket: KioskWorkstationTicket,
+        reasonNotice: string,
+        options?: { autoSubmit?: boolean },
+      ) => Promise<void>)
+    | null
+  >(null)
   const consumingAudioSlotRef = useRef<string | null>(null)
   const audioAttemptIdsBySlotRef = useRef<Map<string, string>>(new Map())
   const recordingLeaseTokensRef = useRef<Map<string, string>>(new Map())
@@ -1164,27 +1133,6 @@ function OfficialExamLivePage() {
       }),
     [recordedTurnKeys, visibleQuestions, writingSaveStatusByQuestion, writingTextsByQuestion],
   )
-  const hasUnsavedLocalAudioInView = useMemo(
-    () =>
-      visibleQuestions.some((q) => {
-        if (isTextWritingQuestion(q)) return false
-        if (q.items && q.items.length > 0) {
-          return q.items.some((item) => {
-            const k = turnKey(q.questionId, 0, item.id)
-            return !recordedTurnKeys[k] && Boolean(hasLocalAudioByKey[k])
-          })
-        }
-        const mainK = turnKey(q.questionId, 0)
-        if (!recordedTurnKeys[mainK] && Boolean(hasLocalAudioByKey[mainK])) return true
-        return (followUpsByQuestion[q.questionId] ?? []).some((fu) => {
-          const fk = turnKey(q.questionId, fu.followUpIndex)
-          return !fu.recorded && !recordedTurnKeys[fk] && Boolean(hasLocalAudioByKey[fk])
-        })
-      }),
-    [followUpsByQuestion, hasLocalAudioByKey, recordedTurnKeys, visibleQuestions],
-  )
-  const needsGraceDelay =
-    isRecordingQuestionTurn || hasDirtyUnfinalizedWritingInView || hasUnsavedLocalAudioInView
   const countUnansweredMainForQuestions = useCallback(
     (targetQuestions: WorkstationExamQuestion[]) =>
       targetQuestions.reduce((total, q) => {
@@ -1972,19 +1920,22 @@ function OfficialExamLivePage() {
         }
       }
       const activeTicketOnUnmount = ticketRef.current
-      for (const [qId, timerId] of writingTimersMap.entries()) {
+      for (const [sKey, timerId] of writingTimersMap.entries()) {
         window.clearTimeout(timerId)
-        const pendingText = writingTextsMap[qId] ?? ''
+        const pendingText = writingTextsMap[sKey] ?? ''
         if (activeTicketOnUnmount && pendingText.trim()) {
-          const startedAt = writingStartedAtMap[qId] ?? recordingStartedAtRef.current
+          const parsed = sKey.includes('::')
+            ? parseTurnKey(sKey)
+            : { questionId: sKey, questionItemId: null as string | null }
+          const startedAt = writingStartedAtMap[sKey] ?? recordingStartedAtRef.current
           const elapsedSec = startedAt ? Math.max(1, Math.round((Date.now() - startedAt) / 1000)) : 1
           void saveWritingDraftLocal({
             userId: currentUserId,
             ticketId: activeTicketOnUnmount.id,
-            questionId: qId,
-            questionItemId: null,
+            questionId: parsed.questionId,
+            questionItemId: parsed.questionItemId,
             writtenAnswerText: pendingText,
-            draftVersion: writingVersionMap[qId] ?? 0,
+            draftVersion: writingVersionMap[sKey] ?? 0,
             contentHash: computeWritingContentHash(pendingText),
             timeSpentSeconds: elapsedSec,
           })
@@ -2676,7 +2627,9 @@ function OfficialExamLivePage() {
   )
   const shouldTickClock = Boolean(
     isExamSessionActive ||
-      (isInProgress && !isSubmitted && (hasSections || hasActiveTranscriptBuffer)),
+      (isInProgress &&
+        !isSubmitted &&
+        (hasSections || hasActiveTranscriptBuffer || Boolean(ticket?.examDeadlineUtc))),
   )
 
   useEffect(() => {
@@ -2847,15 +2800,8 @@ function OfficialExamLivePage() {
             )
           } else if (hb.shouldTerminateExam) {
             if (!isInEffectiveGraceWindowRef.current) {
-              cancelRecordersRef.current()
-              setExamSessionStarted(false)
-              setRecordingTurnKey(null)
-              stopMicTest()
-              setExamTerminatedByServer(true)
-              setConfirmEarlyNextOpen(false)
-              setConfirmEarlySlotNextOpen(false)
-              setConfirmSubmitOpen(false)
-              setError(
+              void flushActiveWorkBeforeTerminationRef.current?.(
+                currentTicket,
                 hb.notice ||
                   'Ca thi đã kết thúc hoặc thời gian làm bài đã hết. Phiên ghi âm đã dừng; vui lòng chốt nộp bài hoặc liên hệ Giám thị.',
               )
@@ -2982,6 +2928,29 @@ function OfficialExamLivePage() {
       },
     ): Promise<number> => {
       let savedCount = 0
+      let lockedFlushCode: 'SECTION_LOCKED' | 'SLOT_LOCKED' | null = null
+      const recordLockedFlushError = (code: 'SECTION_LOCKED' | 'SLOT_LOCKED') => {
+        if (code === 'SECTION_LOCKED') {
+          sectionLockedErrorActiveRef.current = true
+          lockedFlushCode = 'SECTION_LOCKED'
+        } else {
+          slotLockedErrorActiveRef.current = true
+          if (!lockedFlushCode) {
+            lockedFlushCode = 'SLOT_LOCKED'
+          }
+        }
+      }
+      const emitLockedFlushWarningIfNeeded = () => {
+        if (lockedFlushCode === 'SECTION_LOCKED') {
+          setError(
+            'Phần thi đã vượt cửa sổ ân hạn 5 giây nên lượt trả lời cuối chưa kịp lưu lên máy chủ (409 SECTION_LOCKED). Vui lòng báo Giám thị nếu cần hỗ trợ.',
+          )
+        } else if (lockedFlushCode === 'SLOT_LOCKED') {
+          setError(
+            'Vị trí câu hỏi đã vượt cửa sổ ân hạn 5 giây nên lượt trả lời cuối chưa kịp lưu lên máy chủ (409 SLOT_LOCKED). Vui lòng báo Giám thị nếu cần hỗ trợ.',
+          )
+        }
+      }
       const effectiveAnswersMap = overrides?.answersMap ?? answers
       const effectiveBaselinesMap = overrides?.baselinesMap ?? voiceBaselinesByQuestion
       const effectiveTimestampsMap = overrides?.timestampsMap ?? timestampsByQuestion
@@ -3113,10 +3082,12 @@ function OfficialExamLivePage() {
                       break
                     }
                     if (flushCode === 'TICKET_NOT_IN_PROGRESS') {
+                      emitLockedFlushWarningIfNeeded()
                       return savedCount
                     }
                     if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
                       writingSyncedHashRef.current[sKey] = contentHash
+                      recordLockedFlushError(flushCode)
                       break
                     }
                     throw flushError
@@ -3201,9 +3172,11 @@ function OfficialExamLivePage() {
                 continue
               }
               if (flushCode === 'TICKET_NOT_IN_PROGRESS') {
+                emitLockedFlushWarningIfNeeded()
                 return savedCount
               }
               if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
+                recordLockedFlushError(flushCode)
                 continue
               }
               throw flushError
@@ -3280,9 +3253,11 @@ function OfficialExamLivePage() {
                 continue
               }
               if (flushCode === 'TICKET_NOT_IN_PROGRESS') {
+                emitLockedFlushWarningIfNeeded()
                 return savedCount
               }
               if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
+                recordLockedFlushError(flushCode)
                 continue
               }
               throw flushError
@@ -3373,15 +3348,18 @@ function OfficialExamLivePage() {
               continue
             }
             if (flushCode === 'TICKET_NOT_IN_PROGRESS') {
+              emitLockedFlushWarningIfNeeded()
               return savedCount
             }
             if (flushCode === 'SLOT_LOCKED' || flushCode === 'SECTION_LOCKED') {
+              recordLockedFlushError(flushCode)
               continue
             }
             throw flushError
           }
         }
       }
+      emitLockedFlushWarningIfNeeded()
       return savedCount
     },
     [
@@ -3527,14 +3505,18 @@ function OfficialExamLivePage() {
             : prev,
         )
         if (res.allSectionsFinished) {
+          setActiveAudioCardKey(null)
+          setPendingAutoSubmit(true)
           setNotice(
-            'Bạn đã hoàn thành toàn bộ các Phần thi. Vui lòng bấm "Nộp bài và niêm phong" để kết thúc phiên thi.',
+            'Bạn đã hoàn thành toàn bộ các Phần thi. Đang tự động chốt và niêm phong bài thi...',
           )
         } else if (reason === 'SECTION_TIMEOUT') {
+          setActiveAudioCardKey(null)
           setNotice(
             `Hết thời gian Phần ${res.completedSection.sectionOrderIndex} — Phần đã được khóa và chuyển tự động sang Phần tiếp theo.`,
           )
         } else {
+          setActiveAudioCardKey(null)
           setNotice(
             `Đã hoàn thành Phần ${res.completedSection.sectionOrderIndex} (khóa cứng theo phần, không cộng dồn sang phần khác) và chuyển sang Phần tiếp theo.`,
           )
@@ -3698,6 +3680,7 @@ function OfficialExamLivePage() {
         syncServerClock(res.serverUtcNow)
         setConfirmEarlySlotNextOpen(false)
         setSlotSyncFailed(false)
+        setActiveAudioCardKey(null)
         setTicket((prev) =>
           prev
             ? {
@@ -3813,7 +3796,7 @@ function OfficialExamLivePage() {
       activeSlotState.status !== 'IN_PROGRESS' ||
       !activeSlotState.deadlineUtc ||
       rawActiveSlotRemainingSeconds === null ||
-      rawActiveSlotRemainingSeconds > -1 ||
+      rawActiveSlotRemainingSeconds > 0 ||
       (rawActiveSectionRemainingSeconds !== null && rawActiveSectionRemainingSeconds <= 0) ||
       completingSlot ||
       completingSection ||
@@ -3821,9 +3804,6 @@ function OfficialExamLivePage() {
       Boolean(transcribingTurnKey) ||
       Boolean(retryingFollowUpKey)
     ) {
-      return
-    }
-    if (needsGraceDelay && rawActiveSlotRemainingSeconds > -3) {
       return
     }
     if (timedOutSlotsRef.current.has(activeSlotState.slotId)) return
@@ -3843,7 +3823,6 @@ function OfficialExamLivePage() {
     isDisciplinaryLocked,
     isInProgress,
     isSubmitted,
-    needsGraceDelay,
     rawActiveSectionRemainingSeconds,
     rawActiveSlotRemainingSeconds,
     requiresByodCheckIn,
@@ -3852,6 +3831,165 @@ function OfficialExamLivePage() {
     submittingTurnKey,
     transcribingTurnKey,
   ])
+
+  const flushActiveWorkBeforeTermination = useCallback(
+    async (
+      targetTicket: KioskWorkstationTicket,
+      reasonNotice: string,
+      options?: { autoSubmit?: boolean },
+    ) => {
+      if (terminatingExamRef.current) return
+      terminatingExamRef.current = true
+      try {
+        const headers = bridge.getKioskHeaders(targetTicket.id)
+        const flushedOverrides: {
+          answersMap?: Record<string, string>
+          baselinesMap?: Record<string, string>
+          timestampsMap?: Record<string, string | null>
+          durationsMap?: Record<string, number>
+        } = {}
+
+        if (recordingTurnKey && questionRecorder.isRecording) {
+          const activeKey = recordingTurnKey
+          const {
+            questionId: activeQId,
+            questionItemId: activeItemId,
+            followUpIndex: activeFuIndex,
+          } = parseTurnKey(activeKey)
+          const storageKey = turnStorageKey(activeQId, activeFuIndex, activeItemId)
+          const startedAtMs = questionRecordingStartedAtRef.current
+          questionRecordingStartedAtRef.current = null
+          const stoppedAtMs = getCurrentTimestampMs()
+          const questionRecSeconds = startedAtMs
+            ? Math.max(1, Math.round((stoppedAtMs - startedAtMs) / 1000))
+            : 1
+          try {
+            const questionAudio = await questionRecorder.stopRecording()
+            const tailAudio = questionRecorder.getLastTailBlob?.() ?? null
+            setRecordingTurnKey(null)
+            recordedTurnBlobsRef.current.set(activeKey, questionAudio)
+            setHasLocalAudioByKey((current) => ({ ...current, [activeKey]: true }))
+            const nextDurations = { ...turnDurationsByKey, [activeKey]: questionRecSeconds }
+            flushedOverrides.durationsMap = nextDurations
+            setTurnDurationsByKey(nextDurations)
+            try {
+              const { text, timestampsJson } = await transcribeQuestionAudio(
+                questionAudio,
+                `question-${activeQId}.webm`,
+                recordingVocabularyHintRef.current,
+                tailAudio,
+              )
+              const trimmedText = text.trim()
+              if (trimmedText) {
+                const nextBaselines = { ...voiceBaselinesByQuestion, [storageKey]: trimmedText }
+                const nextAnswers = { ...answers, [storageKey]: trimmedText }
+                const nextTimestamps = { ...timestampsByQuestion, [storageKey]: timestampsJson }
+                flushedOverrides.baselinesMap = nextBaselines
+                flushedOverrides.answersMap = nextAnswers
+                flushedOverrides.timestampsMap = nextTimestamps
+                setVoiceBaselinesByQuestion(nextBaselines)
+                setAnswers(nextAnswers)
+                setTimestampsByQuestion(nextTimestamps)
+              }
+            } catch {
+              // Giữ blob ghi âm cục bộ để tải lên R2 dù STT tạm gián đoạn khi hết giờ ca thi.
+            }
+          } catch {
+            questionRecorder.cancelRecording()
+            setRecordingTurnKey(null)
+          }
+        } else if (questionRecorder.isRecording) {
+          questionRecorder.cancelRecording()
+        }
+
+        const requiresPerTurn =
+          hasSections || hasPerTurnFollowUp || hasV4Features || !hasAnyOralQuestion
+        if (audioRecorder.isRecording) {
+          if (!requiresPerTurn) {
+            try {
+              const wholeAudio = await audioRecorder.stopRecording()
+              recordedExamAudioRef.current = wholeAudio
+              setHasRecordedAudioBlob(true)
+            } catch {
+              audioRecorder.cancelRecording()
+            }
+          } else {
+            audioRecorder.cancelRecording()
+          }
+        }
+
+        const candidateQuestions = hasSections ? visibleQuestions : questions
+        const hasPendingAudio = recordedTurnBlobsRef.current.size > 0
+        const hasPendingWriting = candidateQuestions.some((q) => {
+          if (!isTextWritingQuestion(q)) return false
+          const itemIds = q.items && q.items.length > 0 ? q.items.map((item) => item.id) : [null]
+          return itemIds.some((itemId) => {
+            const tKey = turnKey(q.questionId, 0, itemId)
+            const sKey = turnStorageKey(q.questionId, 0, itemId)
+            return (
+              !recordedTurnKeysRef.current[tKey] &&
+              !recordedTurnKeys[tKey] &&
+              Boolean((writingTextsRef.current[sKey] ?? '').trim())
+            )
+          })
+        })
+        if (hasPendingAudio || hasPendingWriting) {
+          try {
+            await flushUnsavedPerTurnAnswers(
+              targetTicket,
+              candidateQuestions,
+              headers,
+              flushedOverrides,
+            )
+          } catch {
+            // Không chặn bước đóng phiên nếu máy chủ đã khóa ca thi.
+          }
+        }
+
+        if (!mountedRef.current) return
+        setActiveAudioCardKey(null)
+        setExamSessionStarted(false)
+        setRecordingTurnKey(null)
+        stopMicTest()
+        setConfirmEarlyNextOpen(false)
+        setConfirmEarlySlotNextOpen(false)
+        setConfirmSubmitOpen(false)
+        setExamTerminatedByServer(true)
+        if (!sectionLockedErrorActiveRef.current && !slotLockedErrorActiveRef.current) {
+          setError(reasonNotice)
+        }
+        if (options?.autoSubmit) {
+          setPendingAutoSubmit(true)
+        }
+      } finally {
+        terminatingExamRef.current = false
+      }
+    },
+    [
+      answers,
+      audioRecorder,
+      bridge,
+      flushUnsavedPerTurnAnswers,
+      hasAnyOralQuestion,
+      hasPerTurnFollowUp,
+      hasSections,
+      hasV4Features,
+      questionRecorder,
+      questions,
+      recordedTurnKeys,
+      recordingTurnKey,
+      stopMicTest,
+      timestampsByQuestion,
+      transcribeQuestionAudio,
+      turnDurationsByKey,
+      visibleQuestions,
+      voiceBaselinesByQuestion,
+    ],
+  )
+
+  useLayoutEffect(() => {
+    flushActiveWorkBeforeTerminationRef.current = flushActiveWorkBeforeTermination
+  }, [flushActiveWorkBeforeTermination])
 
   useEffect(() => {
     if (
@@ -3868,16 +4006,13 @@ function OfficialExamLivePage() {
       activeSectionState.status !== 'IN_PROGRESS' ||
       !activeSectionState.deadlineUtc ||
       rawActiveSectionRemainingSeconds === null ||
-      rawActiveSectionRemainingSeconds > -1 ||
+      rawActiveSectionRemainingSeconds > 0 ||
       completingSection ||
       completingSlot ||
       Boolean(submittingTurnKey) ||
       Boolean(transcribingTurnKey) ||
       Boolean(retryingFollowUpKey)
     ) {
-      return
-    }
-    if (needsGraceDelay && rawActiveSectionRemainingSeconds > -3) {
       return
     }
     if (timedOutSectionsRef.current.has(activeSectionState.sectionId)) return
@@ -3897,12 +4032,71 @@ function OfficialExamLivePage() {
     isDisciplinaryLocked,
     isInProgress,
     isSubmitted,
-    needsGraceDelay,
     rawActiveSectionRemainingSeconds,
     requiresByodCheckIn,
     retryingFollowUpKey,
     sectionSyncFailed,
     submittingTurnKey,
+    transcribingTurnKey,
+  ])
+
+  useEffect(() => {
+    const currentTicket = ticketRef.current
+    if (
+      !currentTicket ||
+      !isInProgress ||
+      !canViewQuestions ||
+      isSubmitted ||
+      isDisciplinaryLocked ||
+      requiresByodCheckIn ||
+      examTerminatedByServer ||
+      duplicateTabDetected ||
+      totalExamRemainingSeconds === null ||
+      totalExamRemainingSeconds > 0 ||
+      completingSection ||
+      completingSlot ||
+      busy ||
+      Boolean(submittingTurnKey) ||
+      Boolean(transcribingTurnKey) ||
+      Boolean(retryingFollowUpKey)
+    ) {
+      return
+    }
+    // Nếu Phần hiện tại cũng đang hết giờ, nhường luồng SECTION_TIMEOUT đóng Phần và tự chốt bài ở Phần cuối.
+    if (
+      hasSections &&
+      activeSectionState?.status === 'IN_PROGRESS' &&
+      activeSectionState.deadlineUtc &&
+      rawActiveSectionRemainingSeconds !== null &&
+      rawActiveSectionRemainingSeconds <= 0
+    ) {
+      return
+    }
+    if (examTimeoutHandledTicketIdRef.current === currentTicket.id) return
+    examTimeoutHandledTicketIdRef.current = currentTicket.id
+    void flushActiveWorkBeforeTermination(
+      currentTicket,
+      'Đã hết thời gian làm bài theo đồng hồ máy chủ. Hệ thống đang lưu bài làm và tự động nộp bài...',
+      { autoSubmit: true },
+    )
+  }, [
+    activeSectionState,
+    busy,
+    canViewQuestions,
+    completingSection,
+    completingSlot,
+    duplicateTabDetected,
+    examTerminatedByServer,
+    flushActiveWorkBeforeTermination,
+    hasSections,
+    isDisciplinaryLocked,
+    isInProgress,
+    isSubmitted,
+    rawActiveSectionRemainingSeconds,
+    requiresByodCheckIn,
+    retryingFollowUpKey,
+    submittingTurnKey,
+    totalExamRemainingSeconds,
     transcribingTurnKey,
   ])
 
@@ -4526,29 +4720,9 @@ function OfficialExamLivePage() {
     if (isEffectiveTurnLocked || Boolean(transcribingTurnKey)) {
       return
     }
-    const targetQuestion = questions.find((q) => q.questionId === questionId)
-    const targetSlotState = targetQuestion?.structureSlotId
-      ? (slotStateBySlotId.get(targetQuestion.structureSlotId) ?? activeSlotState)
-      : activeSlotState
-    const targetSectionState = targetQuestion?.sectionId
-      ? (sectionStates.find((st) => st.sectionId === targetQuestion.sectionId) ??
-        activeSectionState)
-      : activeSectionState
-    const { isPrepActive: isTargetPrepActive } = computeServerAnchoredPrepState({
-      prepSeconds: targetQuestion?.prepSeconds,
-      slotStartedAt: targetSlotState?.startedAt ?? null,
-      sectionStartedAt: targetSectionState?.startedAt ?? null,
-      serverNowMs: currentServerNowMs,
-      isSubmitted,
-      isTurnLocked: isEffectiveTurnLocked,
-    })
-    if (followUpIndex === 0 && isTargetPrepActive) {
+    if (recordingTurnKey && recordingTurnKey !== key) {
+      setError('Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước.')
       return
-    }
-
-    if (questionRecorder.isRecording) {
-      questionRecorder.cancelRecording()
-      setRecordingTurnKey(null)
     }
     questionSegmentPromisesRef.current = []
     questionSegmentHadErrorRef.current = false
@@ -5050,33 +5224,40 @@ function OfficialExamLivePage() {
     }
   }
 
-  const handleSubmit = useCallback(async () => {
-    const requiresPerTurnFinalize =
-      hasSections || hasPerTurnFollowUp || hasV4Features || !hasAnyOralQuestion
-    const existingPerTurnRecords = Object.values(recordedTurnKeys).some(Boolean)
-    const canFinalizeWithoutMasterAudio =
-      requiresPerTurnFinalize || existingPerTurnRecords
-    if (
-      !ticket ||
-      !isInProgress ||
-      (!isExamSessionActive &&
-        !recordedExamAudioRef.current &&
-        !(canFinalizeWithoutMasterAudio && examTerminatedByServer)) ||
-      busy ||
-      completingSection ||
-      completingSectionRef.current ||
-      completingSlot ||
-      completingSlotRef.current ||
-      Boolean(transcribingTurnKey) ||
-      Boolean(submittingTurnKey) ||
-      Boolean(retryingFollowUpKey)
-    ) {
-      return
-    }
-    setBusy(true)
-    sectionLockedErrorActiveRef.current = false
-    slotLockedErrorActiveRef.current = false
-    setError(null)
+  const handleSubmit = useCallback(
+    async (options?: { preserveError?: boolean; allowWhenExamEnded?: boolean }) => {
+      const requiresPerTurnFinalize =
+        hasSections || hasPerTurnFollowUp || hasV4Features || !hasAnyOralQuestion
+      const existingPerTurnRecords = Object.values(recordedTurnKeys).some(Boolean)
+      const canFinalizeWithoutMasterAudio =
+        requiresPerTurnFinalize || existingPerTurnRecords
+      if (
+        !ticket ||
+        !isInProgress ||
+        (!isExamSessionActive &&
+          !recordedExamAudioRef.current &&
+          !(
+            canFinalizeWithoutMasterAudio &&
+            (examTerminatedByServer || options?.allowWhenExamEnded)
+          )) ||
+        busy ||
+        completingSection ||
+        completingSectionRef.current ||
+        completingSlot ||
+        completingSlotRef.current ||
+        Boolean(transcribingTurnKey) ||
+        Boolean(submittingTurnKey) ||
+        Boolean(retryingFollowUpKey)
+      ) {
+        return
+      }
+      setBusy(true)
+      setActiveAudioCardKey(null)
+      if (!options?.preserveError) {
+        sectionLockedErrorActiveRef.current = false
+        slotLockedErrorActiveRef.current = false
+        setError(null)
+      }
     const headers = bridge.getKioskHeaders(ticket.id)
     let isUploadingAudioToStorage = false
     try {
@@ -5397,6 +5578,38 @@ function OfficialExamLivePage() {
     turnDurationsByKey,
     visibleQuestions,
     voiceBaselinesByQuestion,
+  ])
+
+  useEffect(() => {
+    if (
+      !pendingAutoSubmit ||
+      completingSection ||
+      completingSlot ||
+      busy ||
+      isSubmitted ||
+      isDisciplinaryLocked ||
+      Boolean(transcribingTurnKey) ||
+      Boolean(submittingTurnKey) ||
+      Boolean(retryingFollowUpKey)
+    ) {
+      return
+    }
+    setPendingAutoSubmit(false)
+    void handleSubmit({
+      preserveError: sectionLockedErrorActiveRef.current || slotLockedErrorActiveRef.current,
+      allowWhenExamEnded: true,
+    })
+  }, [
+    busy,
+    completingSection,
+    completingSlot,
+    handleSubmit,
+    isDisciplinaryLocked,
+    isSubmitted,
+    pendingAutoSubmit,
+    retryingFollowUpKey,
+    submittingTurnKey,
+    transcribingTurnKey,
   ])
 
   useEffect(() => {
@@ -5988,6 +6201,49 @@ function OfficialExamLivePage() {
                     />
                   ) : (
                     <>
+                      {!hasStrictSlotTimers && visibleQuestions.length > 1 && (
+                        <nav
+                          aria-label="Chuyển nhanh giữa các câu trong phần thi"
+                          className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFE] px-3 py-2"
+                        >
+                          <span className="mr-1 text-[11px] font-bold text-[#1E3A5F]">
+                            Di chuyển trong phần:
+                          </span>
+                          {visibleQuestions.map((navQ, navIdx) => {
+                            const navNum = navQ.orderIndex || navIdx + 1
+                            const isNavMainSaved = isTextWritingQuestion(navQ)
+                              ? (navQ.items && navQ.items.length > 0
+                                  ? navQ.items.map((item) => item.id)
+                                  : [null]
+                                ).every((itemId) =>
+                                  Boolean(recordedTurnKeys[turnKey(navQ.questionId, 0, itemId)]),
+                                )
+                              : countUnansweredMainForQuestions([navQ]) === 0
+                            const navDone =
+                              isNavMainSaved && countUnansweredFollowUpsForQuestions([navQ]) === 0
+                            return (
+                              <button
+                                key={`part-nav-${navQ.questionId}`}
+                                type="button"
+                                onClick={() => {
+                                  document
+                                    .getElementById(`exam-question-card-${navQ.questionId}`)
+                                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                                }}
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors',
+                                  navDone
+                                    ? 'border-[#b7e4cf] bg-[#eaf8f1] text-[#14765e] hover:bg-[#d8f3e5]'
+                                    : 'border-[#9EB7D2] bg-white text-[#0F2854] hover:border-[#1C4D8D] hover:bg-[#E7F3FB]',
+                                )}
+                              >
+                                Câu {navNum}
+                                {navDone && <CheckCircle2 className="size-3" aria-hidden="true" />}
+                              </button>
+                            )
+                          })}
+                        </nav>
+                      )}
                       {visibleQuestions.map((question, index) => {
                     const qConfig = resolveQuestionRuntimeConfig(question, ticket)
                     const qVoiceOnly = qConfig.isVoiceOnly
@@ -6057,6 +6313,8 @@ function OfficialExamLivePage() {
                               !fuHasBaseline ||
                               fuRemaining <= 0
                             const fuRevError = revisionErrorsByQuestion[fuKey]
+                            const isRecordingAnotherFuTurn =
+                              Boolean(recordingTurnKey) && recordingTurnKey !== fuKey
 
                             return (
                               <div
@@ -6086,7 +6344,14 @@ function OfficialExamLivePage() {
                                                 completingSlot ||
                                                 Boolean(submittingTurnKey) ||
                                                 Boolean(transcribingTurnKey) ||
-                                                Boolean(retryingFollowUpKey)
+                                                Boolean(retryingFollowUpKey) ||
+                                                isRecordingAnotherFuTurn ||
+                                                Boolean(activeAudioCardKey)
+                                              }
+                                              title={
+                                                isRecordingAnotherFuTurn
+                                                  ? 'Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước'
+                                                  : undefined
                                               }
                                               onClick={() =>
                                                 void handleToggleTurnVoice(
@@ -6096,7 +6361,7 @@ function OfficialExamLivePage() {
                                                 )
                                               }
                                               className={cn(
-                                                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-white transition disabled:opacity-50',
+                                                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50',
                                                 recordingTurnKey === fuKey
                                                   ? 'bg-[#b33d52] enabled:hover:bg-[#942e41]'
                                                   : 'bg-[#1C4D8D] enabled:hover:bg-[#0F2854]',
@@ -6181,6 +6446,14 @@ function OfficialExamLivePage() {
                                       </div>
                                     )}
                                 </div>
+                                {isRecordingAnotherFuTurn &&
+                                  !followUp.recorded &&
+                                  isExamSessionActive &&
+                                  !isSubmitted && (
+                                    <p className="mt-1.5 text-[11px] font-medium text-[#855209]">
+                                      Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước.
+                                    </p>
+                                  )}
                                 {fuDraftMissingAudio && (
                                   <p
                                     role="alert"
@@ -6232,8 +6505,12 @@ function OfficialExamLivePage() {
 
                     if (isTextWritingQuestion(question)) {
                       return (
-                        <TextWritingCard
+                        <div
                           key={question.questionId}
+                          id={`exam-question-card-${question.questionId}`}
+                          className="scroll-mt-4"
+                        >
+                        <TextWritingCard
                           question={question}
                           displayNumber={displayNumber}
                           difficultyLabel={formatDifficultyLabel(question.difficulty)}
@@ -6289,6 +6566,7 @@ function OfficialExamLivePage() {
                             )
                           }
                         />
+                        </div>
                       )
                     }
 
@@ -6341,8 +6619,12 @@ function OfficialExamLivePage() {
                       }
 
                       return (
-                        <StimulusMultiOralCard
+                        <div
                           key={question.questionId}
+                          id={`exam-question-card-${question.questionId}`}
+                          className="scroll-mt-4"
+                        >
+                        <StimulusMultiOralCard
                           question={question}
                           displayNumber={displayNumber}
                           difficultyLabel={formatDifficultyLabel(question.difficulty)}
@@ -6368,6 +6650,13 @@ function OfficialExamLivePage() {
                           transcribingTurnKey={transcribingTurnKey}
                           retryingFollowUpKey={retryingFollowUpKey}
                           recordingTurnKey={recordingTurnKey}
+                          activeAudioCardKey={activeAudioCardKey}
+                          onAudioPlaybackChange={(nextCardKey) =>
+                            setActiveAudioCardKey((current) => {
+                              if (nextCardKey !== null) return nextCardKey
+                              return current === question.questionId ? null : current
+                            })
+                          }
                           isConsumingAudioPlay={Boolean(
                             consumingAudioSlotId &&
                               consumingAudioSlotId ===
@@ -6413,6 +6702,7 @@ function OfficialExamLivePage() {
                           hasFollowUp={Boolean(qHasFollowUp && !hasSubItems)}
                           followUpSection={!hasSubItems ? renderFollowUpsSection(true) : null}
                         />
+                        </div>
                       )
                     }
 
@@ -6444,26 +6734,14 @@ function OfficialExamLivePage() {
                       bufferRemainingSeconds <= 0
                     const revisionError = revisionErrorsByQuestion[question.questionId]
                     const editPercent = revisionPercentByQuestion[question.questionId] ?? 0
-                    const questionSlotState = question.structureSlotId
-                      ? (slotStateBySlotId.get(question.structureSlotId) ?? activeSlotState)
-                      : activeSlotState
-                    const questionSectionState = question.sectionId
-                      ? (sectionStates.find((st) => st.sectionId === question.sectionId) ??
-                        activeSectionState)
-                      : activeSectionState
-                    const { isPrepActive: isArchetypePrepActive } = computeServerAnchoredPrepState({
-                      prepSeconds: question.prepSeconds,
-                      slotStartedAt: questionSlotState?.startedAt ?? null,
-                      sectionStartedAt: questionSectionState?.startedAt ?? null,
-                      serverNowMs: currentServerNowMs,
-                      isSubmitted,
-                      isTurnLocked: isEffectiveTurnLocked,
-                    })
+                    const isRecordingAnotherMainTurn =
+                      Boolean(recordingTurnKey) && recordingTurnKey !== mainTurnKey
 
                     return (
                       <article
                         key={question.questionId}
-                        className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4"
+                        id={`exam-question-card-${question.questionId}`}
+                        className="scroll-mt-4 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4"
                       >
                         <div className="flex items-start gap-3">
                           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#1C4D8D] text-sm font-bold text-white">
@@ -6497,13 +6775,19 @@ function OfficialExamLivePage() {
                                         <button
                                           type="button"
                                           disabled={
-                                            isArchetypePrepActive ||
                                             busy ||
                                             completingSection ||
                                             completingSlot ||
                                             Boolean(submittingTurnKey) ||
                                             Boolean(transcribingTurnKey) ||
-                                            Boolean(retryingFollowUpKey)
+                                            Boolean(retryingFollowUpKey) ||
+                                            isRecordingAnotherMainTurn ||
+                                            Boolean(activeAudioCardKey)
+                                          }
+                                          title={
+                                            isRecordingAnotherMainTurn
+                                              ? 'Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước'
+                                              : undefined
                                           }
                                           onClick={() =>
                                             void handleToggleTurnVoice(
@@ -6513,7 +6797,7 @@ function OfficialExamLivePage() {
                                             )
                                           }
                                           className={cn(
-                                            'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition disabled:opacity-50',
+                                            'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50',
                                             recordingTurnKey === mainTurnKey
                                               ? 'bg-[#b33d52] text-white enabled:hover:bg-[#942e41]'
                                               : 'bg-[#1C4D8D] text-white enabled:hover:bg-[#0F2854]',
@@ -6599,6 +6883,14 @@ function OfficialExamLivePage() {
                                   </div>
                                 )}
                             </div>
+                            {isRecordingAnotherMainTurn &&
+                              !isMainSaved &&
+                              isExamSessionActive &&
+                              !isSubmitted && (
+                                <p className="mt-1.5 text-[11px] font-medium text-[#855209]">
+                                  Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước.
+                                </p>
+                              )}
                             {isMainDraftMissingAudio && (
                               <p
                                 role="alert"
@@ -6610,22 +6902,6 @@ function OfficialExamLivePage() {
                                 Phần (tránh bị tính 0đ).
                               </p>
                             )}
-                            {typeof question.prepSeconds === 'number' &&
-                              question.prepSeconds > 0 && (
-                                <ArchetypePrepCountdown
-                                  key={`prep-${question.questionId}-${question.prepSeconds}`}
-                                  archetype={question.archetypeCode}
-                                  prepSeconds={question.prepSeconds}
-                                  slotStartedAt={questionSlotState?.startedAt ?? null}
-                                  sectionStartedAt={questionSectionState?.startedAt ?? null}
-                                  serverUtcNow={ticket?.serverNowUtc ?? null}
-                                  serverNowMs={currentServerNowMs}
-                                  isExamSessionActive={isExamSessionActive}
-                                  isSubmitted={isSubmitted}
-                                  isTurnLocked={isEffectiveTurnLocked}
-                                  formatDuration={formatRecordingDuration}
-                                />
-                              )}
                             {isGuidedSpecialOralArchetype(question.archetypeCode) ? (
                               <ArchetypePromptBlock
                                 archetype={question.archetypeCode}

@@ -131,7 +131,11 @@ export interface PaperQuestion {
   sectionId?: string | null
   sectionOrderIndex?: number | null
   sectionTitle?: string | null
+  sectionScoringRuleNotes?: string | null
+  sectionAuthoringGuidelineNotes?: string | null
   slotOrderInSection?: number | null
+  slotScoringRuleNotes?: string | null
+  slotAuthoringGuidelineNotes?: string | null
   questionTypeId?: string | null
   questionTypeName?: string | null
   maxPoints?: number | null

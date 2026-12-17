@@ -152,6 +152,98 @@ public static class KioskQuestionPresentation
             "swap roles, give feedback, reveal the sample answer or repeat a previous question.";
     }
 
+    private static bool TryParseIntElement(JsonElement element, out int value)
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out value))
+            return true;
+
+        if (element.ValueKind == JsonValueKind.String
+            && int.TryParse(element.GetString()?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+            return true;
+
+        value = 0;
+        return false;
+    }
+
+    public static int? TryReadPrepSeconds(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            if (!TryGetPropertyIgnoreCase(doc.RootElement, "prepSeconds", out var value)
+                && !TryGetPropertyIgnoreCase(doc.RootElement, "prep_seconds", out value))
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Null) return null;
+            return TryParseIntElement(value, out var parsed) && parsed >= 0 ? parsed : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static int? ResolveEffectivePrepSeconds(
+        int? slotPrepSeconds,
+        string? questionAuthoringConfigJson,
+        int? slotDurationSeconds)
+    {
+        var raw = TryReadPrepSeconds(questionAuthoringConfigJson) ?? slotPrepSeconds;
+        if (!raw.HasValue) return null;
+
+        var maxAllowed = slotDurationSeconds.HasValue
+            ? Math.Max(0, Math.Min(600, slotDurationSeconds.Value - 15))
+            : 600;
+        return Math.Clamp(raw.Value, 0, maxAllowed);
+    }
+
+    public static string? ValidateAuthoringPrepSeconds(
+        string? json,
+        int? slotDurationSeconds,
+        int slotGlobalOrderIndex,
+        bool isTextWriting)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+
+            if (!TryGetPropertyIgnoreCase(doc.RootElement, "prepSeconds", out var value)
+                && !TryGetPropertyIgnoreCase(doc.RootElement, "prep_seconds", out value))
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Null) return null;
+            if (!TryParseIntElement(value, out var parsed) || parsed < 0 || parsed > 600)
+            {
+                return $"UNPROCESSABLE:INVALID_PREP_SECONDS: Vị trí #{slotGlobalOrderIndex}: Thời gian đọc đề / chuẩn bị phải là số nguyên từ 0 đến 600 giây.";
+            }
+
+            if (isTextWriting && parsed > 0)
+            {
+                return $"UNPROCESSABLE:INVALID_PREP_SECONDS: Vị trí #{slotGlobalOrderIndex}: Bài viết văn bản không hỗ trợ thời gian chuẩn bị riêng.";
+            }
+
+            if (slotDurationSeconds.HasValue && parsed > slotDurationSeconds.Value - 15)
+            {
+                return $"UNPROCESSABLE:INVALID_PREP_SECONDS: Vị trí #{slotGlobalOrderIndex}: Thời gian đọc đề / chuẩn bị ({parsed}s) phải nhỏ hơn tổng thời lượng vị trí ({slotDurationSeconds.Value}s) ít nhất 15 giây để đảm bảo thời gian trả lời.";
+            }
+
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     public static string RoleplayContext(string? json)
     {
         var card = Read(json);

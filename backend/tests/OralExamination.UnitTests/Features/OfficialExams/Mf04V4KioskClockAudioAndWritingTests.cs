@@ -2886,10 +2886,10 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         batchSession.TranscriptBufferSeconds.Should().Be(75);
     }
 
-    [Fact(DisplayName = "V4K-26: ConsumeSlotAudioPlay chặn 409 SLOT_PREPARING trong thời gian PrepSeconds (kể cả untimed slot lazy-create neo theo sectionState.StartedAt) và giữ canonical AuditLog")]
+    [Fact(DisplayName = "V4K-26: ConsumeSlotAudioPlay mở nghe ngay không chặn PrepSeconds (cả timed và untimed slot lazy-create), giữ MaxAudioPlays và canonical AuditLog")]
     public async Task ConsumeSlotAudioPlay_EnforcesPrepSeconds_OnTimedAndUntimedSlots_AndLogsCanonicalAudit()
     {
-        // 1. Strict slot (PrepSeconds = 15): gọi tại +5s -> 409 SLOT_PREPARING, gọi tại +15s -> 200 OK + KIOSK_SLOT_AUDIO_PLAY_CONSUMED
+        // 1. Timed slot (MaxAudioPlays = 2): gọi ngay tại +5s -> 200 OK (không còn chặn 409 SLOT_PREPARING) + KIOSK_SLOT_AUDIO_PLAY_CONSUMED
         var fxTimed = await SeedV4FixtureAsync(sec1StrictTimers: true, slot1ADurationSeconds: 60, slot1AMaxAudioPlays: 2);
         await using var _1 = fxTimed.Db;
         const string deviceTimed = "BYOD-V4-PREP-TIMED-026";
@@ -2900,28 +2900,32 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
 
         var prepClock = new MutableTimeProvider(new DateTimeOffset(fxTimed.StartUtc.AddSeconds(5), TimeSpan.Zero));
         var timedHandler = new ConsumeSlotAudioPlayCommandHandler(fxTimed.Db, prepClock);
-        var duringPrep = await timedHandler.Handle(
+        var firstPlay = await timedHandler.Handle(
             new ConsumeSlotAudioPlayCommand(fxTimed.Student.Id, fxTimed.Ticket.Id, fxTimed.Slot1A.Id, Guid.NewGuid(), deviceTimed, tokenTimed),
             default);
-        duringPrep.IsSuccess.Should().BeFalse();
-        duringPrep.Error.Should().Be(OfficialExamErrors.Preparing);
+        firstPlay.IsSuccess.Should().BeTrue(firstPlay.Error);
+        firstPlay.Value.AudioPlayCount.Should().Be(1);
 
-        prepClock.Set(new DateTimeOffset(fxTimed.StartUtc.AddSeconds(15), TimeSpan.Zero));
-        var attemptId = Guid.NewGuid();
-        var afterPrep = await timedHandler.Handle(
-            new ConsumeSlotAudioPlayCommand(fxTimed.Student.Id, fxTimed.Ticket.Id, fxTimed.Slot1A.Id, attemptId, deviceTimed, tokenTimed),
+        var secondPlay = await timedHandler.Handle(
+            new ConsumeSlotAudioPlayCommand(fxTimed.Student.Id, fxTimed.Ticket.Id, fxTimed.Slot1A.Id, Guid.NewGuid(), deviceTimed, tokenTimed),
             default);
-        afterPrep.IsSuccess.Should().BeTrue(afterPrep.Error);
-        afterPrep.Value.AudioPlayCount.Should().Be(1);
+        secondPlay.IsSuccess.Should().BeTrue(secondPlay.Error);
+        secondPlay.Value.AudioPlayCount.Should().Be(2);
 
-        var audit = await fxTimed.Db.AuditLogs.AsNoTracking()
-            .SingleAsync(a => a.Action == "KIOSK_SLOT_AUDIO_PLAY_CONSUMED");
-        audit.Action.Should().Be("KIOSK_SLOT_AUDIO_PLAY_CONSUMED");
-        audit.EntityName.Should().Be("ticket_slot_states");
+        var thirdPlay = await timedHandler.Handle(
+            new ConsumeSlotAudioPlayCommand(fxTimed.Student.Id, fxTimed.Ticket.Id, fxTimed.Slot1A.Id, Guid.NewGuid(), deviceTimed, tokenTimed),
+            default);
+        thirdPlay.IsSuccess.Should().BeFalse();
+        thirdPlay.Error.Should().Be(OfficialExamErrors.AudioPlayLimitExceeded);
 
-        // 2. Untimed slot lazy-create (HasStrictSlotTimers = false, PrepSeconds = 15):
-        //    sectionState.StartedAt = StartUtc -> tại +10s lazy-create slotState neo StartedAt = sectionState.StartedAt nên vẫn 409 SLOT_PREPARING;
-        //    tại +16s thành công mà không reset StartedAt.
+        var audits = await fxTimed.Db.AuditLogs.AsNoTracking()
+            .Where(a => a.Action == "KIOSK_SLOT_AUDIO_PLAY_CONSUMED")
+            .ToListAsync();
+        audits.Should().HaveCount(2);
+        audits.Should().OnlyContain(a => a.EntityName == "ticket_slot_states");
+
+        // 2. Untimed slot lazy-create (HasStrictSlotTimers = false):
+        //    gọi ngay tại +10s thành công (không chặn SLOT_PREPARING) và vẫn neo StartedAt = sectionState.StartedAt.
         var fxUntimed = await SeedV4FixtureAsync(sec1StrictTimers: false, slot1AMaxAudioPlays: 2);
         await using var _2 = fxUntimed.Db;
         const string deviceUntimed = "BYOD-V4-PREP-UNTIMED-026";
@@ -2932,21 +2936,14 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
 
         var untimedClock = new MutableTimeProvider(new DateTimeOffset(fxUntimed.StartUtc.AddSeconds(10), TimeSpan.Zero));
         var untimedHandler = new ConsumeSlotAudioPlayCommandHandler(fxUntimed.Db, untimedClock);
-        var untimedPrep = await untimedHandler.Handle(
+        var untimedFirst = await untimedHandler.Handle(
             new ConsumeSlotAudioPlayCommand(fxUntimed.Student.Id, fxUntimed.Ticket.Id, fxUntimed.Slot1A.Id, Guid.NewGuid(), deviceUntimed, tokenUntimed),
             default);
-        untimedPrep.IsSuccess.Should().BeFalse();
-        untimedPrep.Error.Should().Be(OfficialExamErrors.Preparing);
+        untimedFirst.IsSuccess.Should().BeTrue(untimedFirst.Error);
+        untimedFirst.Value.AudioPlayCount.Should().Be(1);
 
         var lazySlotState = await fxUntimed.Db.TicketSlotStates.AsNoTracking()
             .SingleAsync(s => s.TicketId == fxUntimed.Ticket.Id && s.SlotId == fxUntimed.Slot1A.Id);
         lazySlotState.StartedAt.Should().Be(fxUntimed.StartUtc);
-
-        untimedClock.Set(new DateTimeOffset(fxUntimed.StartUtc.AddSeconds(16), TimeSpan.Zero));
-        var untimedReady = await untimedHandler.Handle(
-            new ConsumeSlotAudioPlayCommand(fxUntimed.Student.Id, fxUntimed.Ticket.Id, fxUntimed.Slot1A.Id, Guid.NewGuid(), deviceUntimed, tokenUntimed),
-            default);
-        untimedReady.IsSuccess.Should().BeTrue(untimedReady.Error);
-        untimedReady.Value.AudioPlayCount.Should().Be(1);
     }
 }

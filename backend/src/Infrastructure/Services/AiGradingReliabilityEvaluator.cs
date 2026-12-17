@@ -577,12 +577,75 @@ public static class AiGradingReliabilityEvaluator
             SuspiciousReason: suspiciousReason);
     }
 
+    public static bool IsPronunciationCriterion(string? criterionName)
+    {
+        if (string.IsNullOrWhiteSpace(criterionName))
+        {
+            return false;
+        }
+
+        var normalized = criterionName.Trim().ToLowerInvariant();
+        return normalized.Contains("pronunciation", StringComparison.Ordinal)
+            || normalized.Contains("phát âm", StringComparison.Ordinal)
+            || normalized.Contains("phat am", StringComparison.Ordinal);
+    }
+
+    public static (bool IsDiscrepant, string? Reason) EvaluatePronunciationAzureDiscrepancy(
+        IReadOnlyList<AiGradingCriterion>? criteria,
+        IReadOnlyList<GradingDetailDto>? weightedDetails,
+        PronunciationAssessmentSnapshot? assessment)
+    {
+        if (assessment is null || criteria is null || criteria.Count == 0 || weightedDetails is null || weightedDetails.Count == 0)
+        {
+            return (false, null);
+        }
+
+        var matched = MatchDetailsToCriteria(criteria, weightedDetails);
+        for (var i = 0; i < criteria.Count; i++)
+        {
+            var criterion = criteria[i];
+            if (!IsPronunciationCriterion(criterion.Name) || criterion.MaxScore <= 0m)
+            {
+                continue;
+            }
+
+            var detail = matched[i];
+            if (detail is null)
+            {
+                continue;
+            }
+
+            var (minRatio, maxRatio) = assessment.PronunciationScore switch
+            {
+                >= 85m => (0.875m, 1.000m),
+                >= 70m => (0.625m, 0.875m),
+                >= 55m => (0.375m, 0.625m),
+                >= 40m => (0.125m, 0.375m),
+                _ => (0.000m, 0.125m)
+            };
+
+            var expectedMin = Math.Round(criterion.MaxScore * minRatio, 2, MidpointRounding.AwayFromZero);
+            var expectedMax = Math.Round(criterion.MaxScore * maxRatio, 2, MidpointRounding.AwayFromZero);
+            var tolerance = Math.Round(criterion.MaxScore * 0.25m, 2, MidpointRounding.AwayFromZero);
+
+            if (detail.Score < expectedMin - tolerance || detail.Score > expectedMax + tolerance)
+            {
+                var reason = FormattableString.Invariant(
+                    $"[AZURE_PRONUNCIATION_DELTA] Điểm tiêu chí '{criterion.Name}' ({detail.Score:0.00}/{criterion.MaxScore:0.00}đ) lệch quá {tolerance:0.00}đ (25% thang điểm) so với khung Azure Speech ({expectedMin:0.00}–{expectedMax:0.00}đ, PronScore={assessment.PronunciationScore:0.0}/100); cần Giảng viên hậu kiểm.");
+                return (true, reason);
+            }
+        }
+
+        return (false, null);
+    }
+
     public static GroundingWeightedResult ComputeGroundingWeightedDetails(
         IReadOnlyList<AiGradingCriterion>? criteria,
         IReadOnlyList<GradingDetailDto>? detailsA,
         GroundingEvaluationResult groundingA,
         IReadOnlyList<GradingDetailDto>? detailsB,
-        GroundingEvaluationResult groundingB)
+        GroundingEvaluationResult groundingB,
+        bool preferAudioNativeJudgeForPronunciation = false)
     {
         decimal weightA;
         decimal weightB;
@@ -618,14 +681,17 @@ public static class AiGradingReliabilityEvaluator
             var dB = matchedB[i];
             var scoreA = dA?.Score ?? 0m;
             var scoreB = dB?.Score ?? 0m;
+            var useAudioPronWeights = preferAudioNativeJudgeForPronunciation && IsPronunciationCriterion(criterion.Name);
+            var criterionWeightA = useAudioPronWeights ? 0.80m : weightA;
+            var criterionWeightB = useAudioPronWeights ? 0.20m : weightB;
             var finalDetailScore = Math.Clamp(
-                Math.Round((weightA * scoreA) + (weightB * scoreB), 2, MidpointRounding.AwayFromZero),
+                Math.Round((criterionWeightA * scoreA) + (criterionWeightB * scoreB), 2, MidpointRounding.AwayFromZero),
                 0.0m,
                 maxScore);
 
             sumWeighted += finalDetailScore;
 
-            var preferA = weightA >= weightB;
+            var preferA = criterionWeightA >= criterionWeightB;
             var primaryDetail = preferA ? dA : dB;
             var secondaryDetail = preferA ? dB : dA;
 
