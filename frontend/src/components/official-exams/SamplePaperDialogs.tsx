@@ -156,6 +156,53 @@ function matchesBlueprintSlot(
   return { ok: reasons.length === 0, reasons, isLegacyMismatch: false }
 }
 
+type OrderedBlueprintSlotEntry = {
+  section: OfficialBlueprintDto['sections'][number]
+  slot: OfficialBlueprintSlotDto
+}
+
+function collectOrderedBlueprintSlots(
+  blueprint: OfficialBlueprintDto | null | undefined,
+): OrderedBlueprintSlotEntry[] {
+  if (!blueprint || !blueprint.sections || blueprint.sections.length === 0) {
+    return []
+  }
+  const list: OrderedBlueprintSlotEntry[] = []
+  for (const section of [...blueprint.sections].sort((a, b) => a.orderIndex - b.orderIndex)) {
+    for (const slot of [...section.slots].sort(
+      (a, b) => a.slotOrderInSection - b.slotOrderInSection,
+    )) {
+      list.push({ section, slot })
+    }
+  }
+  return list
+}
+
+function buildInitialSlotSelection(
+  orderedSlots: readonly OrderedBlueprintSlotEntry[],
+  initialPaper?: ExamPaper,
+): Record<string, string> {
+  const nextMap: Record<string, string> = {}
+  if (initialPaper && initialPaper.questions.length > 0) {
+    const sortedExisting = [...initialPaper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
+    for (const { slot } of orderedSlots) {
+      const directMatch = sortedExisting.find((q) => q.structureSlotId === slot.id)
+      if (directMatch) {
+        nextMap[slot.id] = directMatch.questionId
+      }
+    }
+    if (Object.keys(nextMap).length === 0) {
+      sortedExisting.forEach((q, idx) => {
+        const fallbackEntry = orderedSlots[idx]
+        if (fallbackEntry) {
+          nextMap[fallbackEntry.slot.id] = q.questionId
+        }
+      })
+    }
+  }
+  return nextMap
+}
+
 export function SamplePaperCreateDialog({
   courseId,
   courseCode,
@@ -219,8 +266,24 @@ export function SamplePaperCreateDialog({
           .map((q) => q.questionId)
       : [],
   )
-  const [slotSelectionMap, setSlotSelectionMap] = useState<Record<string, string>>({})
-  const [activeSlotId, setActiveSlotId] = useState<string>('')
+  const initialOrderedSlots = useMemo(
+    () =>
+      initialBlueprint && initialBlueprint.id === structureId
+        ? collectOrderedBlueprintSlots(initialBlueprint)
+        : [],
+    [initialBlueprint, structureId],
+  )
+  const [slotSelectionMap, setSlotSelectionMap] = useState<Record<string, string>>(() =>
+    initialOrderedSlots.length > 0
+      ? buildInitialSlotSelection(initialOrderedSlots, initialPaper)
+      : {},
+  )
+  const [activeSlotId, setActiveSlotId] = useState<string>(() => {
+    if (initialOrderedSlots.length === 0) return ''
+    const initialMap = buildInitialSlotSelection(initialOrderedSlots, initialPaper)
+    const firstEmpty = initialOrderedSlots.find(({ slot }) => !initialMap[slot.id])?.slot.id
+    return firstEmpty ?? initialOrderedSlots[0]?.slot.id ?? ''
+  })
   const [retryCount, setRetryCount] = useState(0)
   const [questionTypesState, setQuestionTypesState] = useState<{
     key: string
@@ -229,7 +292,11 @@ export function SamplePaperCreateDialog({
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const pending = useRef(false)
-  const initializedSlotsKeyRef = useRef('')
+  const initializedSlotsKeyRef = useRef(
+    initialOrderedSlots.length > 0 && initialBlueprint
+      ? `${initialBlueprint.id}:${initialPaper?.id ?? 'new'}`
+      : '',
+  )
 
   const requestKey = `${courseId}:${retryCount}`
   const bpRequestKey = `${courseId}:${structureId}:${retryCount}`
@@ -280,28 +347,10 @@ export function SamplePaperCreateDialog({
     !(initialBlueprint && initialBlueprint.id === structureId) &&
     blueprintState?.key !== bpRequestKey
 
-  const orderedBlueprintSlots = useMemo(() => {
-    if (!resolvedBlueprint || !resolvedBlueprint.sections || resolvedBlueprint.sections.length === 0) {
-      return [] as Array<{
-        section: OfficialBlueprintDto['sections'][number]
-        slot: OfficialBlueprintSlotDto
-      }>
-    }
-    const list: Array<{
-      section: OfficialBlueprintDto['sections'][number]
-      slot: OfficialBlueprintSlotDto
-    }> = []
-    for (const section of [...resolvedBlueprint.sections].sort(
-      (a, b) => a.orderIndex - b.orderIndex,
-    )) {
-      for (const slot of [...section.slots].sort(
-        (a, b) => a.slotOrderInSection - b.slotOrderInSection,
-      )) {
-        list.push({ section, slot })
-      }
-    }
-    return list
-  }, [resolvedBlueprint])
+  const orderedBlueprintSlots = useMemo(
+    () => collectOrderedBlueprintSlots(resolvedBlueprint),
+    [resolvedBlueprint],
+  )
 
   const isSlottedMode = orderedBlueprintSlots.length > 0
 
@@ -311,24 +360,7 @@ export function SamplePaperCreateDialog({
     if (initializedSlotsKeyRef.current === initKey) return
     initializedSlotsKeyRef.current = initKey
 
-    const nextMap: Record<string, string> = {}
-    if (initialPaper && initialPaper.questions.length > 0) {
-      const sortedExisting = [...initialPaper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
-      for (const { slot } of orderedBlueprintSlots) {
-        const directMatch = sortedExisting.find((q) => q.structureSlotId === slot.id)
-        if (directMatch) {
-          nextMap[slot.id] = directMatch.questionId
-        }
-      }
-      if (Object.keys(nextMap).length === 0) {
-        sortedExisting.forEach((q, idx) => {
-          const fallbackEntry = orderedBlueprintSlots[idx]
-          if (fallbackEntry) {
-            nextMap[fallbackEntry.slot.id] = q.questionId
-          }
-        })
-      }
-    }
+    const nextMap = buildInitialSlotSelection(orderedBlueprintSlots, initialPaper)
     setSlotSelectionMap(nextMap)
     const firstEmpty = orderedBlueprintSlots.find(({ slot }) => !nextMap[slot.id])?.slot.id
     setActiveSlotId(firstEmpty ?? orderedBlueprintSlots[0]?.slot.id ?? '')
