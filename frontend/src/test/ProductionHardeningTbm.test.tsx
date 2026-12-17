@@ -310,7 +310,7 @@ describe('Production Hardening — TBM Slice', () => {
     fireEvent.click(within(loadAlert).getByRole('button', { name: /Thử lại/ }))
 
     const bufferInput = (await screen.findByLabelText(
-      /Thời gian kiểm tra nội dung nhận diện/i,
+      /Thời gian kiểm tra nhận diện/i,
     )) as HTMLInputElement
     expect(bufferInput.value).toBe('60')
 

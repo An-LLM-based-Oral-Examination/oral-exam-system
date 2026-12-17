@@ -1636,8 +1636,8 @@ export function CreatePracticeQuestionForm({
                 }
               }}
               options={[
-                { value: 'practice', label: 'Kho Luyện tập & Thi thử (MF-01/02/05)' },
-                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' }] : []),
+                { value: 'practice', label: 'Kho Luyện tập & Thi thử' },
+                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật' }] : []),
               ]}
               disabled={dialogBusy || Boolean(editingGeneratedTempId)}
               className="mt-1.5 w-full"
