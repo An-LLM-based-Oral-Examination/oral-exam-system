@@ -183,6 +183,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         int shiftEndOffsetMinutes = 60,
         int? shiftEndOffsetSeconds = null,
         bool audioOnly = false,
+        bool legacyTicket = true,
         Action<ExamStructureSlot, ExamQuestion, Course, OralExamDbContext>? configureBeforeSave = null)
     {
         var db = CreateDb();
@@ -563,6 +564,13 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
                 shift,
                 startUtc,
                 default);
+            // Existing v4 tests model attempts started before shared clocks rolled out.
+            if (legacyTicket)
+            {
+                db.TicketSlotStates.RemoveRange(await db.TicketSlotStates.ToListAsync());
+                await db.SaveChangesAsync();
+                await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(db, ticket, shift, startUtc, default);
+            }
         }
 
         return new V4KioskFixture(
@@ -570,6 +578,52 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             sec1, sec2, slot1A, slot1B, slot2A, slot2B,
             q1, q1Item1, q1Item2, q2, q3, q4,
             session, shift, sessionSet, ticket, startUtc);
+    }
+
+    [Fact]
+    public async Task SharedClock_AllowsOutOfOrderAudio_PreservesLimits_AndClosesWholeSection()
+    {
+        var fx = await SeedV4FixtureAsync(legacyTicket: false, configureBeforeSave: (slot, question, course, _) =>
+        {
+            slot.MaxAudioPlays = 1;
+            question.AudioObjectKey = $"exam-media/questions/{course.Id:D}/00000000000000000000000000000009.mp3";
+        });
+        await using var db = fx.Db;
+        const string device = "BYOD-SHARED-CLOCK-01";
+        var checkIn = await new CheckInExamTicketCommandHandler(db, new CheckInExamTicketCommandValidator())
+            .Handle(new CheckInExamTicketCommand(fx.Student.Id, fx.Ticket.Id, "127.0.0.1", fx.StartUtc, device, "4.1.0"), default);
+        checkIn.IsSuccess.Should().BeTrue(checkIn.Error);
+        var token = checkIn.Value.ActiveSessionToken!;
+        checkIn.Value.ActiveSlotId.Should().BeNull();
+        var slots = checkIn.Value.SlotStates!;
+        slots.Should().HaveCount(4).And.OnlyContain(s => s.AllocatedSeconds == null && s.DeadlineUtc == null);
+        slots.Count(s => s.Status == TicketSlotStatus.InProgress).Should().Be(2);
+        var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc.AddSeconds(20), TimeSpan.Zero));
+        var audio = new ConsumeSlotAudioPlayCommandHandler(db, clock);
+        ConsumeSlotAudioPlayCommand Play(Guid slotId) =>
+            new(fx.Student.Id, fx.Ticket.Id, slotId, Guid.NewGuid(), device, token);
+        var play = await audio.Handle(Play(fx.Slot1B.Id), default);
+        play.IsSuccess.Should().BeTrue(play.Error);
+
+        var resume = await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
+            db, fx.Ticket, fx.Shift, fx.StartUtc.AddSeconds(130), default);
+        resume.ActiveSlotId.Should().BeNull();
+        clock.Set(new DateTimeOffset(fx.StartUtc.AddSeconds(130), TimeSpan.Zero));
+        var replay = await audio.Handle(Play(fx.Slot1B.Id), default);
+        replay.Error.Should().Be(OfficialExamErrors.AudioPlayLimitExceeded);
+        var earlier = await audio.Handle(Play(fx.Slot1A.Id), default);
+        earlier.IsSuccess.Should().BeTrue(earlier.Error);
+
+        var complete = new CompleteTicketSectionCommandHandler(db, clock);
+        var command = new CompleteTicketSectionCommand(fx.Student.Id, fx.Ticket.Id, fx.Section1.Id,
+            SectionCompletionReason.ManualNext, false, device, token);
+        (await complete.Handle(command, default)).IsSuccess.Should().BeFalse();
+        var next = await complete.Handle(command with { ConfirmUnanswered = true }, default);
+        next.IsSuccess.Should().BeTrue(next.Error);
+        next.Value.ActiveSectionId.Should().Be(fx.Section2.Id);
+        next.Value.ActiveSlotId.Should().BeNull();
+        next.Value.SlotStates!.Count(s => s.Status == TicketSlotStatus.InProgress).Should().Be(2);
+        (await audio.Handle(Play(fx.Slot1A.Id), default)).IsSuccess.Should().BeFalse();
     }
 
     [Fact(DisplayName = "V4K-01: Tầng Section cứng 0s carry-over, đóng mọi TicketSlotStates của Phần cũ và tự mở Slot 1 của Phần kế tiếp")]
