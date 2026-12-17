@@ -2012,6 +2012,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<ExamStructure> ExamStructures => inner.ExamStructures;
         public DbSet<ExamStructureSection> ExamStructureSections => inner.ExamStructureSections;
         public DbSet<ExamStructureSlot> ExamStructureSlots => inner.ExamStructureSlots;
+        public DbSet<PronunciationAssessment> PronunciationAssessments => inner.PronunciationAssessments;
         public DbSet<ExamSet> ExamSets => inner.ExamSets;
         public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => inner.ExamAuthoringAssignments;
         public DbSet<ExamSetQuestion> ExamSetQuestions => inner.ExamSetQuestions;

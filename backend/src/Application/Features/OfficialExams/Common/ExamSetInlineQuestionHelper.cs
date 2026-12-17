@@ -144,6 +144,28 @@ internal static class ExamSetInlineQuestionHelper
             return Result<BuiltInlineQuestions>.Success(new BuiltInlineQuestions(createdInlineQuestions, createdInlineRubrics));
         }
 
+        var courseInfo = await context.Courses
+            .AsNoTracking()
+            .Where(c => c.Id == courseId)
+            .Select(c => new
+            {
+                c.Code,
+                AcademicProgramCode = c.AcademicProgram != null ? c.AcademicProgram.Code : null
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(courseInfo?.AcademicProgramCode)
+            || (!string.IsNullOrWhiteSpace(courseInfo?.Code)
+                && (courseInfo.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
+                    || courseInfo.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
+                    || courseInfo.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+
+        var hasAnyActiveClo = await context.CourseClos
+            .AsNoTracking()
+            .AnyAsync(c => c.CourseId == courseId && c.IsActive, cancellationToken);
+
+        var allowMissingClo = isEnglishCourse && !hasAnyActiveClo;
+
         var inlineCloIds = inlineQuestions
             .Where(q => q is not null && q.CloId.HasValue && q.CloId.Value != Guid.Empty)
             .Select(q => q.CloId!.Value)
@@ -246,18 +268,25 @@ internal static class ExamSetInlineQuestionHelper
                     "UNPROCESSABLE: Mô tả hình ảnh câu hỏi tạo tay không được vượt quá 2000 ký tự.");
             }
 
+            Guid? resolvedCloId = null;
             if (!item.CloId.HasValue || item.CloId.Value == Guid.Empty)
             {
-                return Result<BuiltInlineQuestions>.Failure(
-                    "UNPROCESSABLE: Câu hỏi tạo tay bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+                if (!allowMissingClo)
+                {
+                    return Result<BuiltInlineQuestions>.Failure(
+                        "UNPROCESSABLE: Câu hỏi tạo tay bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+                }
             }
-
-            if (!validCloIds.Contains(item.CloId.Value))
+            else
             {
-                return Result<BuiltInlineQuestions>.Failure(
-                    "UNPROCESSABLE: CLO của câu hỏi tạo tay không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                if (!validCloIds.Contains(item.CloId.Value))
+                {
+                    return Result<BuiltInlineQuestions>.Failure(
+                        "UNPROCESSABLE: CLO của câu hỏi tạo tay không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                }
+
+                resolvedCloId = item.CloId.Value;
             }
-            Guid? resolvedCloId = item.CloId.Value;
 
             if (!item.QuestionTypeId.HasValue || item.QuestionTypeId.Value == Guid.Empty)
             {

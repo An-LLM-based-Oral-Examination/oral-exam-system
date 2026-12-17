@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.QuestionBank;
@@ -40,6 +41,13 @@ public static class ExamPaperRules
             && (a.SessionId == null || (a.Session != null && a.Session.Status == "scheduled")), ct);
     }
 
+    private static bool IsEnglishCourse(Course? course) =>
+        course is not null && (
+            SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
+            || (!string.IsNullOrWhiteSpace(course.Code)
+                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
+                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase))));
+
     public static async Task<string?> Validate(IApplicationDbContext db, ExamSet set, CancellationToken ct)
     {
         if (!set.IsActive || set.IsSampleSet)
@@ -48,6 +56,8 @@ public static class ExamPaperRules
         var structure = await db.ExamStructures
             .AsNoTracking()
             .AsSplitQuery()
+            .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(s => s.Sections.OrderBy(sec => sec.OrderIndex))
                 .ThenInclude(sec => sec.Slots.OrderBy(sl => sl.SlotOrderInSection))
                     .ThenInclude(sl => sl.QuestionType)
@@ -56,6 +66,8 @@ public static class ExamPaperRules
             .FirstOrDefaultAsync(s => s.Id == set.StructureId && s.CourseId == set.CourseId, ct);
         if (structure is null || structure.StructureKind != ExamStructureKind.Official)
             return "VALIDATION: Không tìm thấy Khung đề thi thật (OFFICIAL) khớp với môn học.";
+
+        var isEnglishCourse = IsEnglishCourse(structure.Course);
 
         if (set.AssignmentId.HasValue)
         {
@@ -157,7 +169,7 @@ public static class ExamPaperRules
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp Loại câu hỏi của Slot.";
                 }
 
-                if (!string.Equals(q.Difficulty, slot.Difficulty, StringComparison.OrdinalIgnoreCase))
+                if (!isEnglishCourse && !string.Equals(q.Difficulty, slot.Difficulty, StringComparison.OrdinalIgnoreCase))
                 {
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp độ khó ({slot.Difficulty}) của Slot.";
                 }
@@ -167,7 +179,8 @@ public static class ExamPaperRules
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp CLO mục tiêu của Slot.";
                 }
 
-                if (!string.IsNullOrWhiteSpace(slot.BloomLevel)
+                if (!isEnglishCourse
+                    && !string.IsNullOrWhiteSpace(slot.BloomLevel)
                     && !string.Equals(q.BloomLevel, slot.BloomLevel, StringComparison.OrdinalIgnoreCase))
                 {
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp mức độ Bloom ({slot.BloomLevel}) của Slot.";
@@ -175,6 +188,11 @@ public static class ExamPaperRules
 
                 var ruleError = SlotPresentationRules.CheckQuestion(slot, q.AuthoringConfigJson, subItems);
                 if (ruleError != null) return ruleError;
+                var slotIsTextWriting = string.Equals(slot.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.Ordinal)
+                    || string.Equals(slot.GradingMode, SlotGradingMode.TextRubric, StringComparison.Ordinal);
+                var prepErr = KioskQuestionPresentation.ValidateAuthoringPrepSeconds(
+                    q.AuthoringConfigJson, slot.DurationSeconds, slot.GlobalOrderIndex, slotIsTextWriting);
+                if (prepErr is not null) return prepErr;
                 var actualItemCount = itemTtsKeys.Count;
                 var compat = ExamSetStructureValidator.ValidateSlotCompatibility(slot, actualItemCount, q.AudioObjectKey, itemTtsKeys);
                 if (!compat.IsSuccess)
@@ -300,9 +318,12 @@ public static class ExamPaperRules
     {
         var structure = await db.ExamStructures
             .AsNoTracking()
+            .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(s => s.Slots)
                 .ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == set.StructureId, ct);
+        var isEnglishCourse = IsEnglishCourse(structure?.Course);
         var structureSlots = (structure?.Slots ?? [])
             .OrderBy(s => s.GlobalOrderIndex)
             .ToList();
@@ -547,7 +568,7 @@ public static class ExamPaperRules
                             return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp Loại câu hỏi của Khung đề.";
                         }
 
-                        if (!string.Equals(q.Difficulty, targetSlot.Difficulty, StringComparison.OrdinalIgnoreCase))
+                        if (!isEnglishCourse && !string.Equals(q.Difficulty, targetSlot.Difficulty, StringComparison.OrdinalIgnoreCase))
                         {
                             return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp độ khó ({targetSlot.Difficulty}) của Khung đề.";
                         }
@@ -557,7 +578,8 @@ public static class ExamPaperRules
                             return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp CLO mục tiêu của Khung đề.";
                         }
 
-                        if (!string.IsNullOrWhiteSpace(targetSlot.BloomLevel)
+                        if (!isEnglishCourse
+                            && !string.IsNullOrWhiteSpace(targetSlot.BloomLevel)
                             && !string.Equals(q.BloomLevel, targetSlot.BloomLevel, StringComparison.OrdinalIgnoreCase))
                         {
                             return $"VALIDATION: Câu hỏi mẫu ở vị trí #{targetSlot.GlobalOrderIndex} không khớp mức độ Bloom ({targetSlot.BloomLevel}) của Khung đề.";
@@ -622,6 +644,11 @@ public static class ExamPaperRules
             {
                 var ruleError = SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items ?? []);
                 if (ruleError != null) return ruleError;
+                var slotIsTextWriting = string.Equals(targetSlot.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.Ordinal)
+                    || string.Equals(targetSlot.GradingMode, SlotGradingMode.TextRubric, StringComparison.Ordinal);
+                var prepErr = KioskQuestionPresentation.ValidateAuthoringPrepSeconds(
+                    q.AuthoringConfigJson, targetSlot.DurationSeconds, targetSlot.GlobalOrderIndex, slotIsTextWriting);
+                if (prepErr is not null) return prepErr;
                 var itemCount = q.Items?.Count ?? 0;
                 var compat = ExamSetStructureValidator.ValidateSlotCompatibility(targetSlot, itemCount, q.AudioObjectKey, q.Items?.Select(i => i.PromptTtsAudioKey).ToList() ?? []);
                 if (!compat.IsSuccess)

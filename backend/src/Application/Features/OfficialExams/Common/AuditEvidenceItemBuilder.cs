@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using OralExamination.Application.Common.Interfaces;
@@ -531,7 +532,8 @@ internal static class AuditEvidenceItemBuilder
                 QuestionItemExpectedAnswer = resolvedItem?.ExpectedAnswer,
                 QuestionItemScoringNotes = resolvedItem?.ScoringNotes,
                 CriterionDetails = BuildCriterionDetails(main, mainEval),
-                TimelineMarkers = mainTimelineMarkers
+                TimelineMarkers = mainTimelineMarkers,
+                PronunciationAssessment = BuildPronunciationAssessmentDto(main.PronunciationAssessment)
             });
         }
 
@@ -615,7 +617,8 @@ internal static class AuditEvidenceItemBuilder
                 FinalScore = fu.FinalScore ?? fu.AiScore ?? fuEval?.TotalScore,
                 CotTrace = fuEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(fuEval?.CotTrace),
-                TimelineMarkers = fuTimelineMarkers
+                TimelineMarkers = fuTimelineMarkers,
+                PronunciationAssessment = BuildPronunciationAssessmentDto(fu.PronunciationAssessment)
             });
         }
 
@@ -753,7 +756,58 @@ internal static class AuditEvidenceItemBuilder
             TimelineMarkers = latestSubmission is not null
                 && timelineBySubmissionId.TryGetValue(latestSubmission.Id, out var latestMarkers)
                 ? latestMarkers
-                : []
+                : [],
+            PronunciationAssessment = BuildPronunciationAssessmentDto(latestSubmission?.PronunciationAssessment)
+        };
+    }
+
+    private static readonly JsonSerializerOptions PronunciationJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    internal static PronunciationAssessmentEvidenceDto? BuildPronunciationAssessmentDto(PronunciationAssessment? entity)
+    {
+        if (entity is null)
+        {
+            return null;
+        }
+
+        List<PronunciationWordEvidenceDto> words = [];
+        if (!string.IsNullOrWhiteSpace(entity.WordDetailsJson))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<PronunciationWordEvidenceDto>>(
+                    entity.WordDetailsJson,
+                    PronunciationJsonOptions);
+                if (parsed is { Count: > 0 })
+                {
+                    words = parsed;
+                }
+            }
+            catch (JsonException)
+            {
+                words = [];
+            }
+        }
+
+        return new PronunciationAssessmentEvidenceDto
+        {
+            Provider = entity.Provider,
+            AssessmentMode = entity.AssessmentMode,
+            Locale = entity.Locale,
+            AccuracyScore = entity.AccuracyScore,
+            FluencyScore = entity.FluencyScore,
+            ProsodyScore = entity.ProsodyScore,
+            CompletenessScore = entity.CompletenessScore,
+            PronunciationScore = entity.PronunciationScore,
+            SpeechRateWpm = entity.SpeechRateWpm,
+            PauseCount = entity.PauseCount,
+            MispronouncedWordCount = entity.MispronouncedWordCount,
+            OmissionCount = entity.OmissionCount,
+            Words = words,
+            AssessedAt = entity.AssessedAt
         };
     }
 }
