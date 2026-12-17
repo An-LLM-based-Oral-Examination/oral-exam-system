@@ -678,14 +678,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     cancellationToken);
         }
 
-        var effectiveQuestionContent = question?.Content ?? string.Empty;
-        if (examSetQuestion?.StructureSlot?.QuestionType?.ArchetypeCode == QuestionArchetype.AiRoleplay)
-        {
-            effectiveQuestionContent += KioskQuestionPresentation.RoleplayContext(question?.AuthoringConfigJson);
-            effectiveQuestionContent += "\nContinue in character as the other participant in this scenario. " +
-                "Ask one short, natural question responding to the student's last turn. Stay in the language of the scenario. " +
-                "Do not give feedback, reveal the sample answer or repeat previous questions.";
-        }
+        var effectiveQuestionContent = KioskQuestionPresentation.WithRoleplayContext(
+            question?.Content ?? string.Empty, slotConfig.ArchetypeCode, question?.AuthoringConfigJson);
         var effectiveSampleAnswer = question?.SampleAnswer ?? string.Empty;
         if (questionItem is not null)
         {

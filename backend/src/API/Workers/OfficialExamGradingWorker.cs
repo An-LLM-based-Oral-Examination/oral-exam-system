@@ -713,7 +713,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         var request = new AiGradingRequest
         {
-            QuestionContent = questionContentForAi,
+            QuestionContent = KioskQuestionPresentation.WithRoleplayContext(
+                questionContentForAi, slotQuestionArchetype, submission.ExamQuestion!.AuthoringConfigJson),
             SampleAnswer = sampleAnswerForAi,
             CourseCode = submission.ExamQuestion!.Course?.Code,
             Transcript = answerTextForGrading,

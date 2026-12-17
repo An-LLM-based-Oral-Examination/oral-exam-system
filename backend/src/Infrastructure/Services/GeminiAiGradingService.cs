@@ -416,6 +416,16 @@ public partial class GeminiAiGradingService : IAiGradingService, IAudioNativeGra
         var inlineAudio = TryResolveStudentAudioInlineData(request, studentAudioBase64, studentAudioMimeType);
         var crossBlockContextBlock = CouncilPromptBuilder.BuildCrossBlockPromptBlock(request);
 
+        var followUpInstruction = string.Equals(request.QuestionArchetype, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
+            ? "FollowUpPrompt is the examinerRole's next spoken line, addressed to studentRole. The student's message is incoming dialogue. " +
+              "Answer it in character, then ask ONE new question about the student's preferences, constraints or circumstances. " +
+              "Never act out the student's cues or ask the student for facts that only examinerRole can supply. " +
+              "For example, a service provider asks about the customer's deadline, not when the provider will finish the work. " +
+              "Do not repeat a prior question or invent a price or commitment."
+            : isEnglishCourse
+                ? "Câu hỏi phụ BẮT BUỘC được tạo động từ chính nội dung câu trả lời thực tế của sinh viên trong thẻ student_transcript kết hợp với nội dung Câu hỏi gốc / Đáp án mẫu (nhắc lại một ý cụ thể sinh viên vừa nói trong thẻ student_transcript và hỏi đào sâu vào khía cạnh/ý tưởng của đề bài mà sinh viên chưa làm rõ). TUYỆT ĐỐI CẤM dùng câu mẫu chung chung hoặc lặp lại câu hỏi đã hỏi."
+                : "Câu hỏi phụ BẮT BUỘC được tạo động trực tiếp từ nội dung câu trả lời của sinh viên trong thẻ student_transcript và nội dung Câu hỏi gốc / Đáp án mẫu (nhắc lại đúng ý/khái niệm sinh viên vừa nêu trong thẻ student_transcript và hỏi xoáy vào phần kiến thức trong đề bài mà sinh viên trả lời còn thiếu hoặc chưa sâu). TUYỆT ĐỐI CẤM dùng câu mẫu chung chung hoặc lặp lại câu hỏi đã hỏi.";
+
         string BuildPrompt(bool hasAttachedStudentAudio)
         {
             var audioNativeContextBlock = CouncilPromptBuilder.BuildAudioNativePromptBlock(request, hasAttachedStudentAudio);
@@ -453,7 +463,7 @@ Quy trình suy luận (Chain-of-Thought):
 4. Trong mảng Details, trường CriterionId BẮT BUỘC copy chính xác chuỗi Id của từng tiêu chí từ Barem Rubric.
 5. Sinh trường ""FollowUpPrompt"" (ngắn gọn 1-2 câu bằng {followUpLanguageLabel}):
    - Nếu Score == 0.0 hoặc IsSuspicious == true (trả lời sai hoàn toàn, lạc đề hoặc báo không biết): BẮT BUỘC trả về ""FollowUpPrompt"": null.
-   - Nếu Score > 0.0 và IsSuspicious == false: Câu hỏi phụ BẮT BUỘC được tạo động từ chính nội dung câu trả lời thực tế của sinh viên trong thẻ student_transcript kết hợp với nội dung Câu hỏi gốc / Đáp án mẫu (nhắc lại một ý cụ thể sinh viên vừa nói trong thẻ student_transcript và hỏi đào sâu vào khía cạnh/ý tưởng của đề bài mà sinh viên chưa làm rõ). TUYỆT ĐỐI CẤM dùng câu mẫu chung chung hoặc lặp lại câu hỏi đã hỏi.
+   - Nếu Score > 0.0 và IsSuspicious == false: {followUpInstruction}
 
 BẮT BUỘC TRẢ VỀ ĐỊNH DẠNG JSON THUẦN TÚY (KHÔNG DÙNG MARKDOWN CODEBLOCK).
 LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
@@ -501,7 +511,7 @@ Quy trình suy luận (Chain-of-Thought):
 4. Trong mảng Details, trường CriterionId BẮT BUỘC copy chính xác chuỗi Id của từng tiêu chí từ Barem Rubric.
 5. Sinh trường ""FollowUpPrompt"" (ngắn gọn 1-2 câu bằng {followUpLanguageLabel}):
    - Nếu Score == 0.0 hoặc IsSuspicious == true (trả lời sai hoàn toàn, lạc đề hoặc báo không biết): BẮT BUỘC trả về ""FollowUpPrompt"": null.
-   - Nếu Score > 0.0 và IsSuspicious == false: Câu hỏi phụ BẮT BUỘC được tạo động trực tiếp từ nội dung câu trả lời của sinh viên trong thẻ student_transcript và nội dung Câu hỏi gốc / Đáp án mẫu (nhắc lại đúng ý/khái niệm sinh viên vừa nêu trong thẻ student_transcript và hỏi xoáy vào phần kiến thức trong đề bài mà sinh viên trả lời còn thiếu hoặc chưa sâu). TUYỆT ĐỐI CẤM dùng câu mẫu chung chung hoặc lặp lại câu hỏi đã hỏi.
+   - Nếu Score > 0.0 và IsSuspicious == false: {followUpInstruction}
 
 BẮT BUỘC TRẢ VỀ ĐỊNH DẠNG JSON THUẦN TÚY (KHÔNG DÙNG MARKDOWN CODEBLOCK, giữ CotTrace và Comment ngắn gọn 1-2 câu súc tích).
 LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:

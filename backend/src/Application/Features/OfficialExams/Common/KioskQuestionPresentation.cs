@@ -137,6 +137,21 @@ public static class KioskQuestionPresentation
         return null;
     }
 
+    // The live handler can reuse the worker's generated prompt. Both need the same speaker perspective.
+    public static string WithRoleplayContext(string content, string? archetype, string? json)
+    {
+        if (!string.Equals(archetype, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase))
+            return content;
+
+        return content + RoleplayContext(json) +
+            "\nFor FollowUpPrompt only, speak as examinerRole to studentRole. " +
+            "The scenario describes the candidate. The cues are the candidate's tasks, not your lines. " +
+            "In your reply, 'I' refers to examinerRole and 'you' to the candidate. " +
+            "Respond to the candidate's last turn with one short natural question in the scenario language. " +
+            "Ask about something the candidate can answer. Never ask the candidate to provide your service, " +
+            "swap roles, give feedback, reveal the sample answer or repeat a previous question.";
+    }
+
     public static string RoleplayContext(string? json)
     {
         var card = Read(json);
