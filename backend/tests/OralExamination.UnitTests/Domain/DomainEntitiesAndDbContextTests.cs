@@ -28,14 +28,14 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 53 thực thể trong Model")]
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 54 thực thể trong Model")]
     public void DbContext_Must_Contain_Exactly_36_Entity_Types()
     {
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(53,
-            "53 clean 3NF entities including the single-use Kiosk emergency-exit challenge");
+        entityTypes.Should().HaveCount(54,
+            "54 clean 3NF entities including Kiosk emergency-exit challenge and pronunciation_assessments");
 
         var expectedEntities = new[]
         {
@@ -79,6 +79,7 @@ public class DomainEntitiesAndDbContextTests
             typeof(RealExamSessionShift),
             typeof(StudentExamTicket),
             typeof(ExamQuestionSubmission),
+            typeof(PronunciationAssessment),
             typeof(LecturerAudit),
             typeof(LecturerAuditDetail),
             typeof(AppealRequest),
@@ -362,7 +363,7 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(126, "the model includes the appeal target scope constraint");
+        allCheckConstraints.Count.Should().Be(129, "the model includes the appeal target scope and pronunciation assessment constraints");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()

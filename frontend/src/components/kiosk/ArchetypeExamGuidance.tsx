@@ -1,10 +1,8 @@
-import { useEffect, useState } from 'react'
 import {
   BookOpenText,
   CheckCircle2,
   EyeOff,
   MessagesSquare,
-  Timer,
 } from 'lucide-react'
 import {
   parseRoleplayCueCard,
@@ -14,12 +12,6 @@ import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import { cn } from '@/lib/utils'
 import type { QuestionArchetype } from '@/types/mf04V3.types'
-
-function getMonotonicMs(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
-}
 
 export function ArchetypeBadge({ archetype }: { archetype?: QuestionArchetype | null }) {
   const normalized = normalizeQuestionArchetype(archetype)
@@ -50,55 +42,6 @@ export function ArchetypeBadge({ archetype }: { archetype?: QuestionArchetype | 
   return null
 }
 
-interface ServerAnchoredPrepState {
-  configuredPrepSeconds: number
-  hasServerPrepClock: boolean
-  remainingSeconds: number
-  isPrepActive: boolean
-}
-
-function computeServerAnchoredPrepState(params: {
-  prepSeconds?: number | null
-  slotStartedAt?: string | null
-  sectionStartedAt?: string | null
-  serverNowMs: number
-  isSubmitted?: boolean
-  isTurnLocked?: boolean
-}): ServerAnchoredPrepState {
-  const configuredPrepSeconds =
-    typeof params.prepSeconds === 'number' &&
-    Number.isFinite(params.prepSeconds) &&
-    params.prepSeconds > 0
-      ? Math.trunc(params.prepSeconds)
-      : 0
-  const prepAnchor = params.slotStartedAt ?? params.sectionStartedAt ?? null
-  const prepStartMs = Date.parse(prepAnchor ?? '')
-  const hasServerPrepClock = Number.isFinite(prepStartMs)
-  const remainingSeconds =
-    hasServerPrepClock &&
-    configuredPrepSeconds > 0 &&
-    !params.isSubmitted &&
-    !params.isTurnLocked
-      ? Math.max(
-          0,
-          configuredPrepSeconds -
-            Math.floor(Math.max(0, params.serverNowMs - prepStartMs) / 1000),
-        )
-      : 0
-  const isPrepActive =
-    hasServerPrepClock &&
-    configuredPrepSeconds > 0 &&
-    !params.isSubmitted &&
-    !params.isTurnLocked &&
-    remainingSeconds > 0
-  return {
-    configuredPrepSeconds,
-    hasServerPrepClock,
-    remainingSeconds,
-    isPrepActive,
-  }
-}
-
 export interface ArchetypePrepCountdownProps {
   archetype?: QuestionArchetype | null
   prepSeconds: number
@@ -112,99 +55,10 @@ export interface ArchetypePrepCountdownProps {
   formatDuration: (seconds: number) => string
 }
 
-export function ArchetypePrepCountdown({
-  archetype,
-  prepSeconds,
-  slotStartedAt,
-  sectionStartedAt,
-  serverUtcNow,
-  serverNowMs,
-  isSubmitted,
-  isTurnLocked = false,
-  formatDuration,
-}: ArchetypePrepCountdownProps) {
-  const parsedServerUtcMs =
-    typeof serverUtcNow === 'string' ? Date.parse(serverUtcNow) : Number.NaN
-  const propServerNowMs =
-    typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)
-      ? serverNowMs
-      : Number.isFinite(parsedServerUtcMs)
-        ? parsedServerUtcMs
-        : null
-  const [fallbackWallNowMs, setFallbackWallNowMs] = useState<number>(() => Date.now())
-  const clockAnchorKey =
-    typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)
-      ? `ms:${serverNowMs}`
-      : Number.isFinite(parsedServerUtcMs)
-        ? `utc:${parsedServerUtcMs}`
-        : 'wall'
-  const [liveServerClock, setLiveServerClock] = useState<{
-    anchorKey: string
-    serverMs: number
-  } | null>(null)
-
-  const effectiveServerNowMs =
-    liveServerClock && liveServerClock.anchorKey === clockAnchorKey
-      ? liveServerClock.serverMs
-      : (propServerNowMs ?? fallbackWallNowMs)
-
-  const prepState = computeServerAnchoredPrepState({
-    prepSeconds,
-    slotStartedAt,
-    sectionStartedAt,
-    serverNowMs: effectiveServerNowMs,
-    isSubmitted,
-    isTurnLocked,
-  })
-
-  useEffect(() => {
-    if (!prepState.isPrepActive) {
-      return
-    }
-    const baseServerMs = propServerNowMs ?? Date.now()
-    const basePerfMs = getMonotonicMs()
-    const timer = window.setInterval(() => {
-      const elapsedMs = Math.max(0, getMonotonicMs() - basePerfMs)
-      const nextServerMs = baseServerMs + elapsedMs
-      if (propServerNowMs === null) {
-        setFallbackWallNowMs(nextServerMs)
-      }
-      setLiveServerClock({
-        anchorKey: clockAnchorKey,
-        serverMs: nextServerMs,
-      })
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [clockAnchorKey, prepState.isPrepActive, propServerNowMs])
-
-  if (!prepState.isPrepActive) {
-    return null
-  }
-
-  const normalized = normalizeQuestionArchetype(archetype)
-  const prepLabel =
-    normalized === 'ORAL_CLOZE_READ_ALOUD'
-      ? 'Thời gian đọc thầm chuẩn bị'
-      : normalized === 'ORAL_REPRODUCTION'
-        ? 'Thời gian chuẩn bị trình bày từ trí nhớ'
-        : normalized === 'AI_ROLEPLAY'
-          ? 'Thời gian đọc thẻ tình huống nhập vai'
-          : 'Thời gian chuẩn bị'
-
-  return (
-    <div
-      role="status"
-      className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#E7F3FB] px-3.5 py-2 text-xs font-semibold text-[#1C4D8D]"
-    >
-      <span className="inline-flex items-center gap-1.5 tabular-nums">
-        <Timer className="size-4 shrink-0" aria-hidden="true" />
-        {prepLabel}: {formatDuration(prepState.remainingSeconds)}
-      </span>
-      <span className="text-[11px] font-medium text-[#1E3A5F]">
-        Tự động mở khóa thu âm sau khi hết thời gian chuẩn bị.
-      </span>
-    </div>
-  )
+/** Thời gian chuẩn bị chặn mic đã được gỡ bỏ theo quy chế thi theo Phần; giữ export tương thích ngược. */
+export function ArchetypePrepCountdown(_props: ArchetypePrepCountdownProps) {
+  void _props
+  return null
 }
 
 export interface ArchetypePromptBlockProps {
@@ -223,7 +77,10 @@ export function ArchetypePromptBlock({ archetype, content }: ArchetypePromptBloc
           className="flex items-start gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3 py-2 text-xs font-semibold text-[#855209]"
         >
           <BookOpenText className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span>Đọc thầm hoàn thành từ khuyết, sau đó đọc to toàn bộ đoạn văn.</span>
+          <span>
+            Điền nhẩm các chỗ trống rồi bấm Micro đọc số thứ tự kèm từ đã điền (ví dụ: &ldquo;one
+            [từ], two [từ]...&rdquo;) — không cần đọc lại cả đoạn văn.
+          </span>
         </p>
         <div className="rounded-xl border border-[#CBD8E6] bg-white p-3.5">
           <p className="select-none text-[15px] leading-8 font-medium whitespace-pre-line text-[#0F2854]">

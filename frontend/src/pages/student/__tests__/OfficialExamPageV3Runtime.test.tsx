@@ -860,7 +860,7 @@ describe('OfficialExamPage — MF-04 v3 Runtime Guards, Heartbeat, Grace Window 
     expect(screen.getByText('Đã lưu bản ghi âm lượt trả lời Câu 1.')).toBeInTheDocument()
   })
 
-  it('Scenario 5a: shows calm status banner during 5s grace window without premature hard-lock alert and allows stopping active recording', async () => {
+  it('Scenario 5a: shows calm status banner during 5s grace window without premature hard-lock alert and immediately starts stopping/flushing at 0s', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.parse('2026-12-01T08:04:58.000Z'))
 
@@ -872,36 +872,41 @@ describe('OfficialExamPage — MF-04 v3 Runtime Guards, Heartbeat, Grace Window 
     })
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(makeTicketState(ticket))
+    const deferredStt = createDeferred<Awaited<ReturnType<typeof transcribeSpeech>>>()
+    vi.mocked(transcribeSpeech).mockReturnValueOnce(deferredStt.promise)
     const completeSectionSpy = vi.spyOn(kioskExamService, 'completeSection')
 
-    render(<OfficialExamPage />)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10)
-    })
+    try {
+      render(<OfficialExamPage />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10)
+      })
 
-    // Start recording Q1 right before deadline
-    fireEvent.click(screen.getByRole('button', { name: 'Thu âm trả lời câu này' }))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
+      // Start recording Q1 right before deadline
+      fireEvent.click(screen.getByRole('button', { name: 'Thu âm trả lời câu này' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
 
-    // Advance 4 seconds -> now 2 seconds PAST deadline (inside 5s grace window)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_000)
-    })
+      // Advance 4 seconds -> now 2 seconds PAST deadline (inside 5s grace window)
+      // Immediate SECTION_TIMEOUT at <= 0s stops recording & starts STT/flush within full 5s grace window
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000)
+      })
 
-    expect(screen.getByText(/cửa sổ ân hạn 5 giây cuối Phần/i)).toBeInTheDocument()
-    expect(
-      screen.queryByText(/Phần 1 đã hết thời gian hoặc đã bị khóa/i),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /Đồng bộ & Chuyển Phần/i }),
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Dừng & Bóc băng câu này' })).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Thu âm trả lời câu này' }),
-    ).not.toBeInTheDocument()
-    expect(completeSectionSpy).not.toHaveBeenCalled()
+      expect(screen.getByText(/cửa sổ ân hạn 5 giây cuối Phần/i)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Phần 1 đã hết thời gian hoặc đã bị khóa/i),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: /Đồng bộ & Chuyển Phần/i }),
+      ).not.toBeInTheDocument()
+      expect(questionRecorder.stopRecording).toHaveBeenCalledTimes(1)
+      expect(questionRecorder.cancelRecording).not.toHaveBeenCalled()
+      expect(completeSectionSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(transcribeSpeech).mockReset()
+    }
   })
 
   it('Scenario 5b: preserves 409 SECTION_LOCKED error across refreshTicket({ preserveError: true }) and subsequent auto SECTION_TIMEOUT', async () => {

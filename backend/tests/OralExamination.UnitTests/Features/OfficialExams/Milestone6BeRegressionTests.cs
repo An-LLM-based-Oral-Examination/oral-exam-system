@@ -119,24 +119,59 @@ public sealed class Milestone6BeRegressionTests
         notStartedRes.IsSuccess.Should().BeFalse();
         notStartedRes.Error.Should().Be(OfficialExamErrors.SlotNotStarted);
 
-        // Slot in active section 1 lazy-creates TicketSlotState and succeeds
+        // Slot in active Part-only section 1 (HasStrictSlotTimers = false) succeeds idempotently WITHOUT locking to COMPLETED
         var res = await completeHandler.Handle(
             new CompleteTicketSlotCommand(student.Id, ticket.Id, slot1.Id, SlotCompletionReason.ManualNext, true, deviceId, sessionToken),
             default);
         res.IsSuccess.Should().BeTrue(res.Error);
-        res.Value.CompletedSlot.Status.Should().Be(TicketSlotStatus.Completed);
+        res.Value.CompletedSlot.Status.Should().Be(TicketSlotStatus.InProgress);
+        res.Value.CompletedSlot.AllocatedSeconds.Should().BeNull();
+        res.Value.CompletedSlot.MaxAudioPlays.Should().BeNull();
 
-        var persisted = await db.TicketSlotStates.AsNoTracking().SingleAsync(s => s.TicketId == ticket.Id && s.SlotId == slot1.Id);
-        persisted.Status.Should().Be(TicketSlotStatus.Completed);
-        persisted.AllocatedSeconds.Should().BeNull();
-        persisted.MaxAudioPlays.Should().BeNull();
+        (await db.TicketSlotStates.CountAsync(s => s.TicketId == ticket.Id)).Should().Be(0);
 
-        // Idempotent replay succeeds
+        // Idempotent replay succeeds without locking
         var replay = await completeHandler.Handle(
             new CompleteTicketSlotCommand(student.Id, ticket.Id, slot1.Id, SlotCompletionReason.ManualNext, true, deviceId, sessionToken),
             default);
         replay.IsSuccess.Should().BeTrue(replay.Error);
-        replay.Value.CompletedSlot.Status.Should().Be(TicketSlotStatus.Completed);
+        replay.Value.CompletedSlot.Status.Should().Be(TicketSlotStatus.InProgress);
+
+        // SLOT_TIMEOUT on untimed Part-only section is rejected with SLOT_NOT_TIMED_OUT
+        var timeoutRes = await completeHandler.Handle(
+            new CompleteTicketSlotCommand(student.Id, ticket.Id, slot1.Id, SlotCompletionReason.SlotTimeout, true, deviceId, sessionToken),
+            default);
+        timeoutRes.IsSuccess.Should().BeFalse();
+        timeoutRes.Error.Should().Be(OfficialExamErrors.SlotNotTimedOut);
+
+        // Existing untimed audio-tracked TicketSlotState remains IN_PROGRESS (never locked to COMPLETED)
+        var secState1 = await db.TicketSectionStates.AsNoTracking().SingleAsync(s => s.TicketId == ticket.Id && s.SectionId == section1.Id);
+        var audioTrackedSlot = new TicketSlotState
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            SectionStateId = secState1.Id,
+            SlotId = slot1.Id,
+            SlotOrderInSection = 1,
+            Status = TicketSlotStatus.InProgress,
+            AllocatedSeconds = null,
+            StartedAt = nowUtc,
+            AudioPlayCount = 1,
+            MaxAudioPlays = 2
+        };
+        db.TicketSlotStates.Add(audioTrackedSlot);
+        await db.SaveChangesAsync();
+
+        var existingSlotRes = await completeHandler.Handle(
+            new CompleteTicketSlotCommand(student.Id, ticket.Id, slot1.Id, SlotCompletionReason.ManualNext, true, deviceId, sessionToken),
+            default);
+        existingSlotRes.IsSuccess.Should().BeTrue(existingSlotRes.Error);
+        existingSlotRes.Value.CompletedSlot.Status.Should().Be(TicketSlotStatus.InProgress);
+
+        var persisted = await db.TicketSlotStates.AsNoTracking().SingleAsync(s => s.Id == audioTrackedSlot.Id);
+        persisted.Status.Should().Be(TicketSlotStatus.InProgress);
+        persisted.AudioPlayCount.Should().Be(1);
+        TicketSlotClockHelper.ValidateSlotAcceptsAnswer(persisted, nowUtc).Should().BeNull();
     }
 
     [Fact(DisplayName = "M6-BE-02: ExamPreparationWorkflow.HandOver rejects mismatched StructureId even when OfficialExamSessionSets is empty")]

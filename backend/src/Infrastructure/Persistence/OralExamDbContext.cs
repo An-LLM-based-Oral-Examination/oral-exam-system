@@ -54,6 +54,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<RealExamSessionShift> RealExamSessionShifts { get; set; }
     public virtual DbSet<StudentExamTicket> StudentExamTickets { get; set; }
     public virtual DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; set; }
+    public DbSet<PronunciationAssessment> PronunciationAssessments => Set<PronunciationAssessment>();
     public virtual DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; set; }
     public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => Set<KioskEmergencyExitChallenge>();
     public virtual DbSet<LecturerAudit> LecturerAudits { get; set; }
@@ -1326,6 +1327,51 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .WithMany(p => p.Submissions)
                 .HasForeignKey(d => d.ExamQuestionId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // 23b. pronunciation_assessments (3NF bảng #54 — 1:1 với exam_question_submissions)
+        modelBuilder.Entity<PronunciationAssessment>(entity =>
+        {
+            entity.ToTable("pronunciation_assessments", t =>
+            {
+                t.HasCheckConstraint("ck_pronunciation_assessments_mode", "assessment_mode IN ('SCRIPTED', 'UNSCRIPTED')");
+                t.HasCheckConstraint(
+                    "ck_pronunciation_assessments_scores",
+                    "accuracy_score BETWEEN 0 AND 100 AND fluency_score BETWEEN 0 AND 100 AND pronunciation_score BETWEEN 0 AND 100 AND (prosody_score IS NULL OR prosody_score BETWEEN 0 AND 100) AND (completeness_score IS NULL OR completeness_score BETWEEN 0 AND 100)");
+                t.HasCheckConstraint(
+                    "ck_pronunciation_assessments_counts",
+                    "pause_count >= 0 AND mispronounced_word_count >= 0 AND omission_count >= 0 AND (speech_rate_wpm IS NULL OR speech_rate_wpm >= 0)");
+            });
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.ExamSubmissionId).HasColumnName("exam_submission_id").IsRequired();
+            entity.Property(e => e.Provider).HasColumnName("provider").HasMaxLength(40).HasDefaultValue("azure_speech").IsRequired();
+            entity.Property(e => e.AssessmentMode).HasColumnName("assessment_mode").HasMaxLength(20).HasDefaultValue("UNSCRIPTED").IsRequired();
+            entity.Property(e => e.Locale).HasColumnName("locale").HasMaxLength(20).HasDefaultValue("en-US").IsRequired();
+            entity.Property(e => e.AccuracyScore).HasColumnName("accuracy_score").HasPrecision(5, 2).IsRequired();
+            entity.Property(e => e.FluencyScore).HasColumnName("fluency_score").HasPrecision(5, 2).IsRequired();
+            entity.Property(e => e.ProsodyScore).HasColumnName("prosody_score").HasPrecision(5, 2);
+            entity.Property(e => e.CompletenessScore).HasColumnName("completeness_score").HasPrecision(5, 2);
+            entity.Property(e => e.PronunciationScore).HasColumnName("pronunciation_score").HasPrecision(5, 2).IsRequired();
+            entity.Property(e => e.SpeechRateWpm).HasColumnName("speech_rate_wpm").HasPrecision(6, 2);
+            entity.Property(e => e.PauseCount).HasColumnName("pause_count").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.MispronouncedWordCount).HasColumnName("mispronounced_word_count").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.OmissionCount).HasColumnName("omission_count").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.WordDetailsJson)
+                .HasColumnName("word_details_json")
+                .HasColumnType("jsonb")
+                .HasDefaultValue("[]")
+                .IsRequired();
+            entity.Property(e => e.AssessedAt).HasColumnName("assessed_at").HasDefaultValueSql("CURRENT_TIMESTAMP").IsRequired();
+
+            entity.HasIndex(e => e.ExamSubmissionId)
+                .IsUnique()
+                .HasDatabaseName("uq_pronunciation_assessments_exam_submission_id");
+
+            entity.HasOne(e => e.ExamSubmission)
+                .WithOne(s => s.PronunciationAssessment)
+                .HasForeignKey<PronunciationAssessment>(e => e.ExamSubmissionId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<GradingJob>(entity =>

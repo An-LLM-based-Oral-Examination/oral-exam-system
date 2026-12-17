@@ -277,7 +277,7 @@ public sealed class Mf04RuntimeProctorAuditRegressionTests
         startedQ.Items.Should().ContainSingle();
     }
 
-    [Fact(DisplayName = "RT-02 (#215-🔴2 & 🟡6): CreateQuestionAudioUploadAuthorization ghi fencing AuditLog, không xóa R2 khi đã niêm phong & ép PrepSeconds trên Code tùy chỉnh")]
+    [Fact(DisplayName = "RT-02 (#215-🔴2 & 🟡6): CreateQuestionAudioUploadAuthorization mở mic ngay không chặn PrepSeconds, ghi fencing AuditLog & không xóa R2 khi đã niêm phong")]
     public async Task CreateQuestionAudioUploadAuthorization_RespectsPrepGuardOnCustomCodeAndWritesFencingAudit()
     {
         await using var db = CreateDb();
@@ -312,28 +312,20 @@ public sealed class Mf04RuntimeProctorAuditRegressionTests
         await db.SaveChangesAsync();
 
         var storage = new Mock<IStorageService>(MockBehavior.Strict);
-        var handler = new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage.Object);
-
-        // 1. Đang trong 30s prep (mới qua 10s) -> phải trả SLOT_PREPARING dù Code tùy chỉnh không nằm trong danh sách cũ
-        var prepRes = await handler.Handle(
-            new(student.Id, ticket.Id, question.Id, 0, null, DeviceA, SessionTokenA, nowUtc, item1.Id), default);
-        prepRes.IsSuccess.Should().BeFalse();
-        prepRes.Error.Should().Be(OfficialExamErrors.Preparing);
-
-        // 1b. Sau khi hết prep, cấp quyền tải lên ghi fencing AuditLog KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED
-        storage.Setup(s => s.DeleteObjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
         storage.Setup(s => s.CreatePresignedUploadUrlAsync(It.IsAny<string>(), "audio/webm", It.IsAny<TimeSpan>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string key, string ct, TimeSpan ttl, string? _, CancellationToken _) =>
                 new StoragePresignedUploadResult($"https://r2.test/put/{key}", key, nowUtc.Add(ttl), new Dictionary<string, string> { ["Content-Type"] = ct }));
+        var handler = new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage.Object);
+
+        // 1. Mở khóa thu âm ngay (đã gỡ bỏ cổng chặn 409 SLOT_PREPARING theo quy chế mới) & ghi fencing AuditLog KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED
         var okAuth = await handler.Handle(
-            new(student.Id, ticket.Id, question.Id, 0, null, DeviceA, SessionTokenA, nowUtc.AddSeconds(31), item1.Id), default);
+            new(student.Id, ticket.Id, question.Id, 0, null, DeviceA, SessionTokenA, nowUtc, item1.Id), default);
         okAuth.IsSuccess.Should().BeTrue(okAuth.Error);
         (await db.AuditLogs.CountAsync(a =>
             a.Action == CreateQuestionAudioUploadAuthorizationCommandHandler.QuestionAudioUploadAuthorizedAction
             && a.EntityId == ticket.Id)).Should().Be(1);
 
-        // 2. Sau khi hết prep, nếu đã có submission AudioVerifiedAt != null -> chặn AudioAlreadySealed và không gọi thêm DeleteObjectAsync
+        // 2. Nếu đã có submission AudioVerifiedAt != null -> chặn AudioAlreadySealed và không gọi thêm DeleteObjectAsync
         db.ExamQuestionSubmissions.Add(new ExamQuestionSubmission
         {
             Id = Guid.NewGuid(),
@@ -350,7 +342,7 @@ public sealed class Mf04RuntimeProctorAuditRegressionTests
             new(student.Id, ticket.Id, question.Id, 0, null, DeviceA, SessionTokenA, nowUtc.AddSeconds(40), item1.Id), default);
         sealedRes.IsSuccess.Should().BeFalse();
         sealedRes.Error.Should().Be(OfficialExamErrors.AudioAlreadySealed);
-        storage.Verify(s => s.DeleteObjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        storage.Verify(s => s.DeleteObjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact(DisplayName = "RT-03 (#215-🔴3): Heartbeat giữ ShouldTerminateExam=false trong 5s ân hạn sau ExamDeadlineUtc/EndTime và true sau +5s")]

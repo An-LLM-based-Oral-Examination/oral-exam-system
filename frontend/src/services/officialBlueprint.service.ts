@@ -108,6 +108,8 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
+    scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
+    authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
   }
 }
 
@@ -126,6 +128,8 @@ function normalizeBlueprintSection(value: unknown): OfficialBlueprintSectionDto 
     durationMinutes: readNumber(record, 'durationMinutes') ?? 0,
     hasStrictSlotTimers,
     allowSlotCarryOver,
+    scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
+    authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
     slots: Array.isArray(rawSlots)
       ? rawSlots
           .map(normalizeBlueprintSlot)

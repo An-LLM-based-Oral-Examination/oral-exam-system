@@ -72,6 +72,38 @@ export interface AuditCriterionEvidenceItem {
   comment: string | null
 }
 
+export interface PronunciationPhonemeIssueEvidence {
+  phoneme: string
+  accuracyScore: number
+}
+
+export interface PronunciationWordEvidence {
+  word: string
+  offsetMs: number
+  durationMs: number
+  accuracyScore: number
+  errorType: string
+  phonemeIssues?: PronunciationPhonemeIssueEvidence[] | null
+  suspectedMissingEnding?: boolean
+}
+
+export interface PronunciationAssessmentEvidence {
+  provider: string
+  assessmentMode: 'SCRIPTED' | 'UNSCRIPTED' | string
+  locale: string
+  accuracyScore: number
+  fluencyScore: number
+  prosodyScore: number | null
+  completenessScore: number | null
+  pronunciationScore: number
+  speechRateWpm: number | null
+  pauseCount: number
+  mispronouncedWordCount: number
+  omissionCount: number
+  words: PronunciationWordEvidence[]
+  assessedAt: string
+}
+
 export interface AuditMainSubmissionItem {
   answerStatus?: string | null
   submissionId: string
@@ -111,6 +143,7 @@ export interface AuditMainSubmissionItem {
   writtenAnswerText?: string | null
   criterionDetails?: AuditCriterionEvidenceItem[]
   timelineMarkers?: EvidenceTimelineMarker[]
+  pronunciationAssessment?: PronunciationAssessmentEvidence | null
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -128,6 +161,7 @@ export interface AuditFollowUpEvidenceItem {
   cotTrace: string | null
   dualModelGrading?: DualModelGradingSummary | null
   timelineMarkers?: EvidenceTimelineMarker[]
+  pronunciationAssessment?: PronunciationAssessmentEvidence | null
 }
 
 export interface AuditEvidenceItem {
@@ -176,6 +210,7 @@ export interface AuditEvidenceItem {
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
   timelineMarkers?: EvidenceTimelineMarker[]
+  pronunciationAssessment?: PronunciationAssessmentEvidence | null
 }
 
 export interface ExamAntiCheatLog {

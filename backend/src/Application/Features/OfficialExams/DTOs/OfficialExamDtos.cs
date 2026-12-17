@@ -59,6 +59,42 @@ public sealed class AuditEvidenceItemDto
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+}
+
+public sealed class PronunciationPhonemeIssueEvidenceDto
+{
+    public string Phoneme { get; set; } = string.Empty;
+    public decimal AccuracyScore { get; set; }
+}
+
+public sealed class PronunciationWordEvidenceDto
+{
+    public string Word { get; set; } = string.Empty;
+    public int OffsetMs { get; set; }
+    public int DurationMs { get; set; }
+    public decimal AccuracyScore { get; set; }
+    public string ErrorType { get; set; } = "None";
+    public List<PronunciationPhonemeIssueEvidenceDto>? PhonemeIssues { get; set; }
+    public bool SuspectedMissingEnding { get; set; }
+}
+
+public sealed class PronunciationAssessmentEvidenceDto
+{
+    public string Provider { get; set; } = "azure_speech";
+    public string AssessmentMode { get; set; } = "UNSCRIPTED";
+    public string Locale { get; set; } = "en-US";
+    public decimal AccuracyScore { get; set; }
+    public decimal FluencyScore { get; set; }
+    public decimal? ProsodyScore { get; set; }
+    public decimal? CompletenessScore { get; set; }
+    public decimal PronunciationScore { get; set; }
+    public decimal? SpeechRateWpm { get; set; }
+    public int PauseCount { get; set; }
+    public int MispronouncedWordCount { get; set; }
+    public int OmissionCount { get; set; }
+    public List<PronunciationWordEvidenceDto> Words { get; set; } = new();
+    public DateTime AssessedAt { get; set; }
 }
 
 public sealed class DualModelGradingSummaryDto
@@ -149,6 +185,7 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -192,6 +229,7 @@ public sealed class AuditFollowUpEvidenceItemDto
     public string? CotTrace { get; set; }
     public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
 }
 
 /// <summary>

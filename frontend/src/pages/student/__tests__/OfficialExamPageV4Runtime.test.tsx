@@ -736,7 +736,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     expect(screen.getByRole('button', { name: 'Hoàn thành Phần cuối' })).toBeInTheDocument()
   })
 
-  it('Scenario 2a: strict slot 5s grace window shows calm banner without premature hard-lock and allows stopping active recording', async () => {
+  it('Scenario 2a: strict slot 5s grace window shows calm banner without premature hard-lock and immediately starts stopping/flushing at 0s', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(Date.parse('2026-12-02T08:01:58.000Z'))
 
@@ -755,31 +755,36 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(
       makeTicketState(ticketNearDeadline),
     )
+    const deferredStop = createDeferred<Blob>()
+    questionRecorder.stopRecording.mockReturnValueOnce(deferredStop.promise)
     const completeSlotSpy = vi.spyOn(kioskExamService, 'completeSlot')
 
-    render(<OfficialExamPage />)
-    expect(
-      await screen.findByText(/Describe your favorite technical project in detail/i),
-    ).toBeInTheDocument()
+    const { unmount } = render(<OfficialExamPage />)
+    try {
+      expect(
+        await screen.findByText(/Describe your favorite technical project in detail/i),
+      ).toBeInTheDocument()
 
-    // Start recording right before slot deadline
-    fireEvent.click(screen.getByRole('button', { name: 'Thu âm trả lời câu này' }))
-    await waitFor(() => expect(questionRecorder.isRecording).toBe(true))
+      // Start recording right before slot deadline
+      fireEvent.click(screen.getByRole('button', { name: 'Thu âm trả lời câu này' }))
+      await waitFor(() => expect(questionRecorder.isRecording).toBe(true))
 
-    // Advance 4s -> 2s past slot deadline (inside 5s slot grace window while section still has 4 min)
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_000)
-    })
+      // Advance 4s -> 2s past slot deadline (inside 5s slot grace window while section still has 4 min)
+      // Immediate SLOT_TIMEOUT at <= 0s stops recording & starts flush within full 5s grace window
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000)
+      })
 
-    expect(screen.getByText(/cửa sổ ân hạn 5 giây cuối Vị trí/i)).toBeInTheDocument()
-    expect(
-      screen.queryByText(/Vị trí 1 đã hết thời gian hoặc đã bị khóa/i),
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Dừng & Bóc băng câu này' })).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Thu âm trả lời câu này' }),
-    ).not.toBeInTheDocument()
-    expect(completeSlotSpy).not.toHaveBeenCalled()
+      expect(screen.getByText(/cửa sổ ân hạn 5 giây cuối Vị trí/i)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Vị trí 1 đã hết thời gian hoặc đã bị khóa/i),
+      ).not.toBeInTheDocument()
+      expect(questionRecorder.stopRecording).toHaveBeenCalledTimes(1)
+      expect(questionRecorder.cancelRecording).not.toHaveBeenCalled()
+      expect(completeSlotSpy).not.toHaveBeenCalled()
+    } finally {
+      unmount()
+    }
   })
 
   it('Scenario 2b: 409 SLOT_LOCKED on answer submit clears RAM blob, preserves error via refreshTicket, and syncs cleanly to Slot 2 without false TICKET_LOCKED', async () => {
@@ -915,15 +920,12 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Đã tải sẵn cục bộ')).toBeInTheDocument()
 
-    // Server prep window already elapsed (30s > prepSeconds=20) with keepStimulusVisible=false -> stimulus is auto-hidden with NO client skip button
+    // Prep timer lock is removed: stimulus stays visible until recording/answer starts
     expect(
       screen.queryByRole('button', { name: /Bắt đầu trả lời ngay/i }),
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText(/Ngữ liệu đoạn văn đọc trước khi nghe và trả lời các ý phụ/i),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/Ngữ liệu bài đọc đã được ẩn sau giai đoạn đọc chuẩn bị/i),
+      screen.getByText(/Ngữ liệu đoạn văn đọc trước khi nghe và trả lời các ý phụ/i),
     ).toBeInTheDocument()
 
     // Double-click Play while consumeAudioPlay is in-flight -> awaits audioEl.play() then single-flight calls API ONLY ONCE
@@ -2536,31 +2538,26 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     ).toBeInTheDocument()
   })
 
-  it('Scenario 22 (Challenger Finding #1): active server prep phase locks Mic and Stimulus Play with NO skip button', async () => {
+  it('Scenario 22 (Prep timer removed): Mic and Stimulus Play are immediately unlocked with no blocking prep countdown', async () => {
     const ticket = makeStimulusTicket()
     vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(ticket)
     vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(makeTicketState(ticket))
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(createMockAudioResponse('fake-mp3-bytes'))
-    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play')
-    const consumeSpy = vi.spyOn(kioskExamService, 'consumeAudioPlay')
 
     render(<OfficialExamPage />)
 
     expect(
-      await screen.findByText(/Thời gian chuẩn bị đọc ngữ liệu: 00:20/i),
+      await screen.findByText(/Đã tải sẵn 1\/1 tệp âm thanh đề thi cục bộ/i),
     ).toBeInTheDocument()
+    expect(screen.queryByText(/Thời gian chuẩn bị đọc ngữ liệu/i)).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Bắt đầu trả lời ngay/i }),
     ).not.toBeInTheDocument()
 
     const playBtn = screen.getByRole('button', { name: /Phát âm thanh \(còn 2 lượt\)/i })
     const micBtn = screen.getByRole('button', { name: /Thu âm trả lời ý 1/i })
-    expect(playBtn).toBeDisabled()
-    expect(micBtn).toBeDisabled()
-
-    fireEvent.click(playBtn)
-    expect(playSpy).not.toHaveBeenCalled()
-    expect(consumeSpy).not.toHaveBeenCalled()
+    expect(playBtn).toBeEnabled()
+    expect(micBtn).toBeEnabled()
   })
 
   it('Scenario 23 (Challenger Finding #1): missing server startedAt applies "Thiếu mốc thì không khóa" and keeps audio & mic enabled', async () => {
@@ -2591,7 +2588,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     expect(screen.getByRole('button', { name: /Thu âm trả lời ý 1/i })).toBeEnabled()
   })
 
-  it('Scenario 24 (Non-stimulus prep lock): ORAL_CLOZE_READ_ALOUD disables "Thu âm trả lời câu này" during server prep without skip, and unlocks when startedAt is absent or prep has elapsed', async () => {
+  it('Scenario 24 (Non-stimulus prep removed): ORAL_CLOZE_READ_ALOUD keeps "Thu âm trả lời câu này" immediately enabled without prep countdown', async () => {
     const baseStrict = makeStrictSlotTicket()
     const clozeQuestion = {
       ...baseStrict.questions[0],
@@ -2600,7 +2597,7 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
       content: 'Please read (1) cus _ _ _ _ carefully.',
     }
 
-    // 1. Active server prep (startedAt === BASE_NOW, prepSeconds === 20) -> mic disabled, no skip button
+    // 1. Even with legacy prepSeconds=20 in payload -> no countdown lock, mic immediately enabled
     const activePrepTicket = makeStrictSlotTicket({
       questions: [clozeQuestion, ...baseStrict.questions.slice(1)],
     })
@@ -2611,12 +2608,12 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
 
     const { unmount } = render(<OfficialExamPage />)
     expect(
-      await screen.findByText(/Thời gian đọc thầm chuẩn bị: 00:20/i),
-    ).toBeInTheDocument()
+      await screen.findByRole('button', { name: /Thu âm trả lời câu này/i }),
+    ).toBeEnabled()
+    expect(screen.queryByText(/Thời gian đọc thầm chuẩn bị/i)).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /Bỏ qua chuẩn bị/i }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Thu âm trả lời câu này/i })).toBeDisabled()
     unmount()
 
     // 2. Absent server startedAt ("Thiếu mốc thì không khóa") -> mic enabled

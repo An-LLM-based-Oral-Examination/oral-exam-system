@@ -186,7 +186,14 @@ public sealed class CompleteTicketSlotCommandHandler(
             }
             else
             {
-                targetSlotState = new TicketSlotState
+                if (string.Equals(normalizedReason, SlotCompletionReason.SlotTimeout, StringComparison.Ordinal))
+                {
+                    return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotTimedOut);
+                }
+
+                // Chế độ đồng hồ theo Phần (HasStrictSlotTimers == false): trả thành công idempotent,
+                // KHÔNG chuyển TicketSlotState sang COMPLETED để thí sinh có thể tự do quay lại câu hỏi trong cùng Phần.
+                var ephemeralSlotState = new TicketSlotState
                 {
                     Id = Guid.NewGuid(),
                     TicketId = ticket.Id,
@@ -203,8 +210,10 @@ public sealed class CompleteTicketSlotCommandHandler(
                     MaxAudioPlays = blueprintSlot.MaxAudioPlays,
                     LastAudioPlayedAt = null
                 };
-                context.TicketSlotStates.Add(targetSlotState);
-                allSlotStates.Add(targetSlotState);
+                allSlotStates.Add(ephemeralSlotState);
+
+                return Result<CompleteTicketSlotResponse>.Success(
+                    BuildResponse(ticket.Id, ephemeralSlotState, parentSectionState, orderedSections, allSlotStates, nowUtc));
             }
         }
         else
@@ -259,7 +268,8 @@ public sealed class CompleteTicketSlotCommandHandler(
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == parentSectionState.SectionId, cancellationToken);
 
-        var isStrictTimedSlot = targetSlotState.AllocatedSeconds.HasValue;
+        var isStrictTimedSlot = targetSlotState.AllocatedSeconds.HasValue
+            && blueprintSection is not { HasStrictSlotTimers: false };
         bool isTimedOut;
 
         if (!isStrictTimedSlot)
@@ -269,7 +279,10 @@ public sealed class CompleteTicketSlotCommandHandler(
                 return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.SlotNotTimedOut);
             }
 
-            isTimedOut = false;
+            // Chế độ đồng hồ theo Phần (HasStrictSlotTimers == false): giữ nguyên trạng thái IN_PROGRESS
+            // để client cũ gọi CompleteTicketSlot không vô tình khóa 409 SLOT_LOCKED khi thí sinh quay lại câu trong cùng Phần.
+            return Result<CompleteTicketSlotResponse>.Success(
+                BuildResponse(ticket.Id, targetSlotState, parentSectionState, orderedSections, allSlotStates, nowUtc));
         }
         else
         {

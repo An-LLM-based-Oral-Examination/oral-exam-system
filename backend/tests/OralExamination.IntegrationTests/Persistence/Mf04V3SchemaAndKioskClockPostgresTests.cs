@@ -61,7 +61,7 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
               AND table_name <> '__EFMigrationsHistory'
             """;
         var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-        tableCount.Should().Be(53);
+        tableCount.Should().Be(54);
 
         // Verify case-insensitive / trim unique index uq_course_question_types_course_name_ci on PG16
         var academic = await TestData.AcademicAsync(context);

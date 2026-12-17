@@ -1,5 +1,6 @@
 import { PaperPresentationReview } from './PaperPresentationReview'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
+import { SlotGuidelinesBanner } from './SlotGuidelinesBanner'
 import { type ComponentProps, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -29,6 +30,7 @@ import {
   preparationDate,
   preparationError,
 } from '@/lib/examPreparation'
+import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 import type { CourseClo } from '@/types/courseClo.types'
 import type {
   PaperSimilarityReport,
@@ -58,6 +60,7 @@ function PaperReviewPopup(props: Pick<ComponentProps<typeof SideDrawer>, 'label'
 
 export function ExamPaperReviewDrawer({
   paper,
+  courseCode,
   author,
   clos,
   readOnly,
@@ -73,6 +76,7 @@ export function ExamPaperReviewDrawer({
   sidePanel?: boolean
   sidePanelActions?: ComponentProps<typeof SideDrawer>['footer']
   paper: ExamPaper
+  courseCode?: string | null
   author: string
   clos: CourseClo[]
   readOnly: boolean
@@ -81,6 +85,7 @@ export function ExamPaperReviewDrawer({
   onNext?: () => void
   onReviewed: (id: string, status: PaperStatus, notes: string) => void
 }) {
+  const isEnglishCourse = isEnglishCourseCode(courseCode ?? paper.courseCode)
   const questions = [...paper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
   const [questionIndex, setQuestionIndex] = useState('0')
   const [seen, setSeen] = useState(() => new Set(['0']))
@@ -470,18 +475,35 @@ export function ExamPaperReviewDrawer({
                 <h3 className="mt-2 text-base font-bold wrap-anywhere text-[#0F2854]">
                   {question.title}
                 </h3>
-                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
-                  <QuestionDifficultyBadge difficulty={question.difficulty} />
-                  <span>
-                    {[question.questionTypeName, question.bloomLevel, clo?.cloCode].filter(Boolean).join(' · ')}
-                  </span>
-                </div>
-                {clo && (
-                  <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-[#1E3A5F]">
-                    {clo.description} · Bloom mục tiêu: {clo.bloomLevel}
-                  </p>
+                {isEnglishCourse ? (
+                  question.questionTypeName ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
+                      <span>{question.questionTypeName}</span>
+                    </div>
+                  ) : null
+                ) : (
+                  <>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#1E3A5F]">
+                      <QuestionDifficultyBadge difficulty={question.difficulty} />
+                      <span>
+                        {[question.questionTypeName, question.bloomLevel, clo?.cloCode].filter(Boolean).join(' · ')}
+                      </span>
+                    </div>
+                    {clo && (
+                      <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-[#1E3A5F]">
+                        {clo.description} · Bloom mục tiêu: {clo.bloomLevel}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
+              <SlotGuidelinesBanner
+                sectionTitle={question.sectionTitle}
+                sectionScoringRuleNotes={question.sectionScoringRuleNotes}
+                sectionAuthoringGuidelineNotes={question.sectionAuthoringGuidelineNotes}
+                slotScoringRuleNotes={question.slotScoringRuleNotes}
+                slotAuthoringGuidelineNotes={question.slotAuthoringGuidelineNotes}
+              />
               <PaperPresentationReview key={question.questionId} question={question} />
               <QuestionDetailContent
                 imageInPopup

@@ -2,12 +2,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExamPaperAuthoringDialog } from '../ExamPaperAuthoringDialog'
+import { ExamPaperReviewDrawer } from '../ExamPaperReviewDrawer'
 import { PaperBankDialog } from '../PaperBankDialog'
 import { PaperBankPromotionDialog } from '../PaperBankPromotionDialog'
 import { PaperSimilarityPanel } from '../PaperSimilarityPanel'
 import { similarityTone } from '@/lib/examPreparation'
 import { ExamAuthoringDetailPage } from '@/pages/lecturer/ExamAuthoringDetailPage'
-import { initialSlots, paperReady, questionErrors } from '@/lib/examPaperAuthoring'
+import { emptyQuestion, initialSlots, paperReady, placementPlan, questionErrors } from '@/lib/examPaperAuthoring'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
@@ -22,6 +23,7 @@ import type {
   PaperQuestion,
 } from '@/types/examPreparation.types'
 import type { QuestionDetail, QuestionDifficulty, QuestionSummary } from '@/types/rubric.types'
+import type { OfficialBlueprintDto } from '@/types/mf04V3.types'
 vi.mock('@/services/examPreparation.service', () => ({
   examPreparationService: {
     createPaper: vi.fn(),
@@ -1781,5 +1783,504 @@ describe('Soạn bộ đề với các tab cố định', () => {
     expect(within(dialog).getByText('Sửa nhận diện 60s')).toBeInTheDocument()
     expect(within(dialog).queryByText('Chỉ ghi âm')).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/Hỏi phụ tối đa/i)).not.toBeInTheDocument()
+  })
+
+  it('hides CLO/Bloom/Difficulty on ENT001 and auto-balances prepSeconds <-> answerSeconds in PaperQuestionFields', async () => {
+    vi.mocked(service.createQuestion).mockResolvedValue({ questionId: 'ent-created-q1' })
+    const entBlueprint: OfficialBlueprintDto = {
+      id: 'bp-ent',
+      courseId: 'course-ent',
+      courseCode: 'ENT001',
+      structureKind: 'OFFICIAL',
+      parentStructureId: null,
+      createdBy: 'head-1',
+      version: 2,
+      name: 'PEN401 ENT001',
+      totalQuestions: 1,
+      durationMinutes: 7,
+      easyCount: 0,
+      mediumCount: 1,
+      hardCount: 0,
+      requiredSetCount: 2,
+      isActive: true,
+      isReferenced: false,
+      createdAt: '2026-12-17T00:00:00Z',
+      sections: [
+        {
+          id: 'sec-2',
+          orderIndex: 2,
+          title: 'Part 2: Read, Listen and Answer',
+          description: null,
+          durationMinutes: 7,
+          hasStrictSlotTimers: true,
+          allowSlotCarryOver: false,
+          slots: [
+            {
+              id: 'slot-2-1',
+              sectionId: 'sec-2',
+              slotOrderInSection: 1,
+              globalOrderIndex: 1,
+              questionTypeId: 'qt-read',
+              questionTypeName: 'Đọc hiểu & Trả lời miệng',
+              questionTypeCode: 'READING_MULTI_ORAL',
+              archetypeCode: 'STIMULUS_MULTI_ORAL',
+              gradingMode: 'AUDIO_NATIVE_RUBRIC',
+              cloId: null,
+              cloCode: null,
+              difficulty: 'medium',
+              bloomLevel: null,
+              maxPoints: 10,
+              inputMode: 'VoiceOnly',
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+              durationSeconds: 420,
+              prepSeconds: 240,
+              minSubItems: 1,
+              maxSubItems: 3,
+              maxAudioPlays: null,
+              allowNotepad: false,
+              keepStimulusVisible: true,
+            },
+          ],
+        },
+      ],
+    }
+    const entPrep = {
+      courseId: 'course-ent',
+      courseCode: 'ENT001',
+      title: 'Thi cuối kỳ ENT001',
+      sessionId: 'session-ent',
+    }
+    const entFlatBlueprint: ExamBlueprint = {
+      ...blueprint,
+      id: 'bp-ent',
+      totalQuestions: 1,
+      durationMinutes: 7,
+      easyCount: 0,
+      mediumCount: 1,
+      hardCount: 0,
+    }
+
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={entPrep}
+        assignment={{ ...assignment, structureId: 'bp-ent' }}
+        blueprint={entFlatBlueprint}
+        officialBlueprint={entBlueprint}
+        clos={clos}
+        onClose={onClose}
+        onSaved={onSaved}
+      />,
+    )
+
+    // CLO, Bloom, Difficulty and removed prep <-> answer time split box are hidden on ENT001
+    expect(screen.queryByText('Chuẩn đầu ra (CLO)')).toBeNull()
+    expect(screen.queryByText('Bloom của câu hỏi')).toBeNull()
+    expect(screen.queryByText(/Trung bình/)).toBeNull()
+    expect(screen.queryByLabelText('Thời gian đọc đề / chuẩn bị (giây)')).toBeNull()
+    expect(screen.queryByLabelText('Thời gian trả lời (giây)')).toBeNull()
+
+    // Fill required fields; Part 2 default PEN rubric (2 criteria 7/3) is pre-populated automatically
+    fireEvent.change(screen.getByLabelText('Tiêu đề'), { target: { value: 'Reading Passage 2.1' } })
+    fireEvent.change(screen.getByLabelText('Nội dung bài đọc'), {
+      target: { value: 'Read this passage about remote work trends.' },
+    })
+    fireEvent.change(screen.getByLabelText('Đáp án mẫu'), { target: { value: answer } })
+    fireEvent.change(screen.getByLabelText('Câu hỏi con #1'), {
+      target: { value: 'What is the main advantage mentioned?' },
+    })
+    fireEvent.change(screen.getByLabelText('Đáp án chuẩn câu con #1'), {
+      target: { value: 'Flexible schedule and reduced commute time.' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Barem' }))
+    expect((screen.getByLabelText('Tên rubric') as HTMLInputElement).value).toBe(
+      'Part 2 Comprehension & Speaking Rubric (PEN)',
+    )
+    expect((screen.getByLabelText('Tiêu chí 1') as HTMLInputElement).value).toBe(
+      'Comprehension & Answer Accuracy',
+    )
+    expect((screen.getByLabelText('Tiêu chí 2') as HTMLInputElement).value).toBe(
+      'Pronunciation & Intelligibility',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+
+    await waitFor(() =>
+      expect(service.createQuestion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Reading Passage 2.1',
+        }),
+      ),
+    )
+  })
+
+  it('allows bank questions of any difficulty on ENT001 in paperReady, placementPlan, and PaperBankDialog', async () => {
+    const entBlueprint: OfficialBlueprintDto = {
+      id: 'bp-ent-bank',
+      courseId: 'course-ent',
+      courseCode: 'ENT001',
+      structureKind: 'OFFICIAL',
+      parentStructureId: null,
+      createdBy: 'head-1',
+      version: 2,
+      name: 'PEN401 ENT001',
+      totalQuestions: 1,
+      durationMinutes: 5,
+      easyCount: 0,
+      mediumCount: 1,
+      hardCount: 0,
+      requiredSetCount: 2,
+      isActive: true,
+      isReferenced: false,
+      createdAt: '2026-12-17T00:00:00Z',
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Part 1: Cloze',
+          description: null,
+          durationMinutes: 5,
+          hasStrictSlotTimers: true,
+          allowSlotCarryOver: false,
+          slots: [
+            {
+              id: 'slot-1-1',
+              sectionId: 'sec-1',
+              slotOrderInSection: 1,
+              globalOrderIndex: 1,
+              questionTypeId: 'qt-cloze',
+              questionTypeName: 'Đọc điền khuyết',
+              questionTypeCode: 'READ_ALOUD_CLOZE',
+              archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+              gradingMode: 'AUDIO_NATIVE_RUBRIC',
+              cloId: null,
+              cloCode: null,
+              difficulty: 'medium',
+              bloomLevel: null,
+              maxPoints: 10,
+              inputMode: 'VoiceOnly',
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+              durationSeconds: 300,
+              prepSeconds: 30,
+              minSubItems: 0,
+              maxSubItems: 0,
+              maxAudioPlays: null,
+              allowNotepad: false,
+              keepStimulusVisible: true,
+            },
+          ],
+        },
+      ],
+    }
+    const entFlatBlueprint: ExamBlueprint = {
+      ...blueprint,
+      id: 'bp-ent-bank',
+      totalQuestions: 1,
+      durationMinutes: 5,
+      easyCount: 0,
+      mediumCount: 1,
+      hardCount: 0,
+    }
+    const easyPaperQuestion: PaperQuestion = {
+      ...item('ent-q1', 'easy', true),
+      structureSlotId: 'slot-1-1',
+      questionTypeId: 'qt-cloze',
+      difficulty: 'easy',
+    }
+    expect(paperReady(paper('ent-p1', [easyPaperQuestion]), entFlatBlueprint, clos, entBlueprint)).toBe(true)
+
+    const slots = initialSlots(entFlatBlueprint, clos, undefined, entBlueprint)
+    const planned = placementPlan(
+      slots,
+      [
+        {
+          difficulty: 'easy',
+          question: {
+            ...slots[0].question,
+            id: 'bank-easy-1',
+            originId: 'bank-easy-1',
+            origin: 'bank',
+            questionTypeId: 'qt-cloze',
+          },
+        },
+      ],
+      { emptyOnly: true, ignoreDifficulty: true },
+    )
+    expect(planned[0].target).toBe(0)
+
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [
+        {
+          ...summary('ent-easy-bank', 'easy'),
+          courseId: 'course-ent',
+          questionTypeId: 'qt-cloze',
+          questionTypeName: 'Đọc điền khuyết',
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+      ],
+      totalCount: 1,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+    vi.mocked(service.availableQuestions).mockResolvedValue([
+      {
+        questionId: 'ent-easy-bank',
+        sourceQuestionId: 'ent-easy-bank',
+        questionTypeId: 'qt-cloze',
+        questionTypeName: 'Đọc điền khuyết',
+        usedCount: 0,
+        maxUses: 1,
+        remainingUses: 1,
+        canSelect: true,
+        disabledReason: null,
+        bankUsageCount: 0,
+        isYellowPendingByOtherLecturer: false,
+      },
+    ])
+
+    render(
+      <PaperBankDialog
+        courseId="course-ent"
+        courseCode="ENT001"
+        blueprint={entFlatBlueprint}
+        clos={clos}
+        slots={slots}
+        onClose={vi.fn()}
+        onApply={vi.fn()}
+      />,
+    )
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'Chọn Ngân hàng ent-easy-bank' })
+    expect(checkbox).not.toBeDisabled()
+    expect(screen.queryByRole('button', { name: /Độ khó/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Lọc CLO/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Bloom/i })).toBeNull()
+  })
+
+  it('ENT course without active CLOs allows saving with cloId: null, exempts bank CLO lock, sets archetypeCode in emptyQuestion, and discard only calls onClose', async () => {
+    const seededDraft = emptyQuestion('', {
+      isEnglishCourse: true,
+      archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+    })
+    expect(seededDraft.archetypeCode).toBe('ORAL_CLOZE_READ_ALOUD')
+    expect(
+      questionErrors(
+        { ...seededDraft, title: 'Part 1 Cloze', content: 'Fill blanks', sampleAnswer: answer },
+        clos,
+        null,
+        null,
+        undefined,
+        { isEnglishCourse: true },
+      ).cloId,
+    ).toBeUndefined()
+
+    const entBp: ExamBlueprint = {
+      ...blueprint,
+      id: 'bp-ent-noclo',
+      totalQuestions: 1,
+      durationMinutes: 10,
+      easyCount: 0,
+      mediumCount: 1,
+      hardCount: 0,
+      cloIds: [],
+    }
+    const entPrep: ExamPreparation = {
+      ...preparation,
+      courseId: 'course-ent-0',
+      courseCode: 'ENT403',
+    }
+    vi.mocked(service.createPaper).mockResolvedValue({
+      ...paper('ent-draft', []),
+      id: 'ent-draft',
+      setCode: 'DE-ENT-01',
+    })
+    vi.mocked(service.createQuestion).mockResolvedValue({ questionId: 'ent-q-created' })
+    vi.mocked(service.savePaper).mockResolvedValue({})
+
+    const closeSpy = vi.fn()
+    const savedSpy = vi.fn()
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={entPrep}
+        assignment={null}
+        blueprint={entBp}
+        clos={[]}
+        onClose={closeSpy}
+        onSaved={savedSpy}
+      />,
+    )
+
+    // No red CLO banner and Save button is enabled for ENT without active CLOs
+    expect(screen.queryByText(/Không còn CLO đang hoạt động/i)).toBeNull()
+    const saveBtn = screen.getByRole('button', { name: /Lưu bản nháp/i })
+    expect(saveBtn).not.toBeDisabled()
+
+    // Type dirty changes then discard -> must ONLY call onClose, never onSaved
+    fireEvent.change(screen.getByPlaceholderText('Tên ngắn gọn giúp nhận diện câu hỏi'), {
+      target: { value: 'Part 1 Cloze Draft' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ thay đổi' }))
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+    expect(savedSpy).not.toHaveBeenCalled()
+
+    const entOfficialBp: OfficialBlueprintDto = {
+      id: 'bp-ent-noclo',
+      courseId: 'course-ent-0',
+      courseCode: 'ENT403',
+      name: 'Khung đề ENT403',
+      structureKind: 'OFFICIAL',
+      version: 1,
+      parentStructureId: null,
+      isActive: true,
+      isReferenced: false,
+      totalQuestions: 1,
+      durationMinutes: 10,
+      easyCount: 0,
+      mediumCount: 1,
+      hardCount: 0,
+      requiredSetCount: 1,
+      createdBy: 'head-1',
+      createdAt: '2026-01-01',
+      sections: [
+        {
+          id: 'sec-ent-1',
+          orderIndex: 1,
+          title: 'Part 1',
+          description: null,
+          durationMinutes: 10,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          slots: [
+            {
+              id: 'slot-ent-1',
+              sectionId: 'sec-ent-1',
+              slotOrderInSection: 1,
+              globalOrderIndex: 1,
+              questionTypeId: 'qt-cloze',
+              questionTypeName: 'Cloze',
+              archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+              gradingMode: 'AUDIO_NATIVE_RUBRIC',
+              cloId: null,
+              cloCode: null,
+              difficulty: 'medium',
+              bloomLevel: null,
+              maxPoints: 10,
+              inputMode: 'VoiceOnly',
+              transcriptBufferSeconds: null,
+              hasFollowUp: false,
+              maxFollowUpQuestions: 0,
+              durationSeconds: null,
+              prepSeconds: null,
+              minSubItems: 0,
+              maxSubItems: 0,
+              maxAudioPlays: null,
+              allowNotepad: false,
+              keepStimulusVisible: true,
+            },
+          ],
+        },
+      ],
+    }
+
+    // Re-render and save a valid ENT manual question -> cloId must be null (never '')
+    cleanup()
+    const closeSpy2 = vi.fn()
+    const savedSpy2 = vi.fn()
+    render(
+      <ExamPaperAuthoringDialog
+        preparation={entPrep}
+        assignment={null}
+        blueprint={entBp}
+        officialBlueprint={entOfficialBp}
+        clos={[]}
+        onClose={closeSpy2}
+        onSaved={savedSpy2}
+      />,
+    )
+    fireEvent.change(screen.getByPlaceholderText('Tên ngắn gọn giúp nhận diện câu hỏi'), {
+      target: { value: 'ENT Question 1' },
+    })
+    fireEvent.change(screen.getByLabelText(/Nội dung câu hỏi/i), {
+      target: { value: 'Read aloud the 5 missing words clearly.' },
+    })
+    fireEvent.change(screen.getByLabelText(/Đáp án mẫu/i), {
+      target: { value: answer },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Lưu bản nháp/i }))
+    await waitFor(() =>
+      expect(service.createQuestion).toHaveBeenCalledWith(
+        expect.objectContaining({ cloId: null }),
+      ),
+    )
+
+    // PaperBankDialog for ENT ignores legacy cloId even when clos is empty
+    cleanup()
+    const entSlots = initialSlots(entBp, [])
+    vi.mocked(questionService.getQuestions).mockResolvedValue({
+      items: [
+        {
+          ...summary('ent-old-clo-q', 'easy'),
+          courseId: 'course-ent-0',
+          cloId: 'legacy-clo-id',
+          isActive: true,
+          bankCurationStatus: 'BANK_READY',
+        },
+      ],
+      totalCount: 1,
+      pageNumber: 1,
+      pageSize: 100,
+      totalPages: 1,
+    })
+    vi.mocked(service.availableQuestions).mockResolvedValue([
+      {
+        questionId: 'ent-old-clo-q',
+        sourceQuestionId: 'ent-old-clo-q',
+        usedCount: 0,
+        maxUses: 1,
+        remainingUses: 1,
+        canSelect: true,
+        disabledReason: null,
+        bankUsageCount: 0,
+        isYellowPendingByOtherLecturer: false,
+      },
+    ])
+    render(
+      <PaperBankDialog
+        courseId="course-ent-0"
+        courseCode="ENT403"
+        blueprint={entBp}
+        clos={[]}
+        slots={entSlots}
+        onClose={vi.fn()}
+        onApply={vi.fn()}
+      />,
+    )
+    const bankCheckbox = await screen.findByRole('checkbox', {
+      name: 'Chọn Ngân hàng ent-old-clo-q',
+    })
+    expect(bankCheckbox).not.toBeDisabled()
+    expect(screen.queryByText('Ngoài phạm vi CLO')).toBeNull()
+
+    // ExamPaperReviewDrawer hides difficulty/Bloom/CLO for ENT courses
+    cleanup()
+    render(
+      <ExamPaperReviewDrawer
+        paper={{ ...paper('ent-review'), courseCode: 'ENT403' }}
+        author="Giảng viên"
+        clos={clos}
+        readOnly
+        reviewer={false}
+        onClose={vi.fn()}
+        onReviewed={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText('CLO1')).toBeNull()
+    expect(screen.queryByText(/Bloom mục tiêu/i)).toBeNull()
   })
 })

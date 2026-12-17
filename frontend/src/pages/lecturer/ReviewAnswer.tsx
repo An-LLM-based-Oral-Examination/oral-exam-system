@@ -26,6 +26,7 @@ import type {
   AuditFollowUpEvidenceItem,
 } from '@/types/officialExam.types'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   buildRubricMarkerLookup,
@@ -361,7 +362,11 @@ function SubmissionAnswer({
   const [waveformSeekState, setWaveformSeekState] = useState<
     (WaveformSeekRequest & { scopeKey: string }) | null
   >(null)
+  const [followUpSeekState, setFollowUpSeekState] = useState<
+    (WaveformSeekRequest & { submissionId: string }) | null
+  >(null)
   const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const followUpWaveformRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const rubricTableRef = useRef<HTMLDivElement>(null)
   const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
   const seekNonceRef = useRef(0)
@@ -671,6 +676,26 @@ function SubmissionAnswer({
                 }}
                 onSeekHandled={handleWaveformSeekHandled}
               />
+              {(activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? activeCandidate.pronunciationAssessment : null)) && (
+                <PronunciationAssessmentCard
+                  compact={embedded}
+                  assessment={(activeSub?.pronunciationAssessment ?? activeCandidate.pronunciationAssessment)!}
+                  onSeekToMs={
+                    activeAudioUrl
+                      ? (offsetMs) => {
+                          pendingScrollTargetRef.current = 'waveform'
+                          seekNonceRef.current += 1
+                          setWaveformSeekState({
+                            scopeKey: activeTimelineScopeKey,
+                            timeSec: Math.max(0, offsetMs / 1000),
+                            nonce: seekNonceRef.current,
+                            autoPlay: true,
+                          })
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </div>
           </div>
         )}
@@ -897,16 +922,56 @@ function SubmissionAnswer({
                     )}
                   </div>
                   {fu.audioR2Url && (
-                    <WaveformPlayer
+                    <div
+                      ref={(el) => {
+                        followUpWaveformRefs.current[fu.submissionId] = el
+                      }}
+                    >
+                      <WaveformPlayer
+                        compact={embedded}
+                        key={`waveform-followup-${fu.submissionId}`}
+                        audioUrl={fu.audioR2Url}
+                        hashSha256={fu.audioHashSha256}
+                        studentCode={activeCandidate.studentCode}
+                        seatNumber={activeCandidate.seatNumber}
+                        ticketId={activeCandidate.ticketId}
+                        submissionId={fu.submissionId}
+                        timelineMarkers={fu.timelineMarkers}
+                        seekRequest={
+                          followUpSeekState?.submissionId === fu.submissionId
+                            ? {
+                                timeSec: followUpSeekState.timeSec,
+                                nonce: followUpSeekState.nonce,
+                                autoPlay: followUpSeekState.autoPlay,
+                              }
+                            : null
+                        }
+                        onSeekHandled={(handledNonce) =>
+                          setFollowUpSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+                        }
+                      />
+                    </div>
+                  )}
+                  {fu.pronunciationAssessment && (
+                    <PronunciationAssessmentCard
                       compact={embedded}
-                      key={`waveform-followup-${fu.submissionId}`}
-                      audioUrl={fu.audioR2Url}
-                      hashSha256={fu.audioHashSha256}
-                      studentCode={activeCandidate.studentCode}
-                      seatNumber={activeCandidate.seatNumber}
-                      ticketId={activeCandidate.ticketId}
-                      submissionId={fu.submissionId}
-                      timelineMarkers={fu.timelineMarkers}
+                      assessment={fu.pronunciationAssessment}
+                      onSeekToMs={
+                        fu.audioR2Url
+                          ? (offsetMs) => {
+                              seekNonceRef.current += 1
+                              setFollowUpSeekState({
+                                submissionId: fu.submissionId,
+                                timeSec: Math.max(0, offsetMs / 1000),
+                                nonce: seekNonceRef.current,
+                                autoPlay: true,
+                              })
+                              scrollElementIntoViewNearest(
+                                followUpWaveformRefs.current[fu.submissionId],
+                              )
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </article>

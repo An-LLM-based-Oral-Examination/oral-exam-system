@@ -807,6 +807,28 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             }
         }
 
+        foreach (var entry in context.ChangeTracker.Entries<PronunciationAssessment>().Where(IsAddedModifiedOrDeleted))
+        {
+            if (entry.Entity.ExamSubmissionId != Guid.Empty)
+            {
+                plan.CandidateOfficialSubmissionIds.Add(entry.Entity.ExamSubmissionId);
+            }
+
+            if (entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                if (entry.Property(nameof(PronunciationAssessment.ExamSubmissionId)).OriginalValue is Guid originalSubmissionId
+                    && originalSubmissionId != Guid.Empty)
+                {
+                    plan.CandidateOfficialSubmissionIds.Add(originalSubmissionId);
+                }
+
+                if (entry.Entity.Id != Guid.Empty)
+                {
+                    plan.MutatedPronunciationAssessmentIds.Add(entry.Entity.Id);
+                }
+            }
+        }
+
         foreach (var entry in context.ChangeTracker.Entries<LecturerAuditDetail>().Where(IsAddedModifiedOrDeleted))
         {
             if (entry.State == EntityState.Added)
@@ -1268,6 +1290,17 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             }
         }
 
+        if (plan.MutatedPronunciationAssessmentIds.Count > 0)
+        {
+            var ids = plan.MutatedPronunciationAssessmentIds.ToList();
+            var pronunciationSubIds = context.Set<PronunciationAssessment>()
+                .AsNoTracking()
+                .Where(pa => ids.Contains(pa.Id))
+                .Select(pa => pa.ExamSubmissionId)
+                .ToList();
+            plan.CandidateOfficialSubmissionIds.UnionWith(pronunciationSubIds);
+        }
+
         if (plan.MutatedOfficialSubmissionIds.Count > 0)
         {
             plan.CandidateOfficialSubmissionIds.UnionWith(plan.MutatedOfficialSubmissionIds);
@@ -1660,6 +1693,17 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                     plan.CandidateInClassSubmissionIds.Add(item.InClassSubmissionId.Value);
                 }
             }
+        }
+
+        if (plan.MutatedPronunciationAssessmentIds.Count > 0)
+        {
+            var ids = plan.MutatedPronunciationAssessmentIds.ToList();
+            var pronunciationSubIds = await context.Set<PronunciationAssessment>()
+                .AsNoTracking()
+                .Where(pa => ids.Contains(pa.Id))
+                .Select(pa => pa.ExamSubmissionId)
+                .ToListAsync(cancellationToken);
+            plan.CandidateOfficialSubmissionIds.UnionWith(pronunciationSubIds);
         }
 
         if (plan.MutatedOfficialSubmissionIds.Count > 0)
@@ -2138,6 +2182,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         public HashSet<Guid> AppealAwareMutatedAuditDetailIds { get; } = [];
         public HashSet<Guid> CandidateOfficialSubmissionIds { get; } = [];
         public HashSet<Guid> MutatedOfficialSubmissionIds { get; } = [];
+        public HashSet<Guid> MutatedPronunciationAssessmentIds { get; } = [];
         public HashSet<Guid> MutatedTicketSectionStateIds { get; } = [];
         public HashSet<Guid> MutatedTicketSlotStateIds { get; } = [];
         public HashSet<Guid> MutatedAntiCheatLogIds { get; } = [];

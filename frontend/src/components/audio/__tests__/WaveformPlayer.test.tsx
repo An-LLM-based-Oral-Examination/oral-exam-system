@@ -838,4 +838,40 @@ describe('WaveformPlayer Smart Evidence Timeline (Phase 2)', () => {
       revokeObjectUrlSpy.mockRestore()
     }
   })
+
+  it('retries autoPlay and restores currentTime on loadedmetadata when seekRequest arrives before metadata loads', async () => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    const playMock = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('Not ready yet'))
+      .mockResolvedValueOnce(undefined)
+
+    const { container } = render(
+      <WaveformPlayer
+        audioUrl="https://r2.example.com/pre-metadata-seek.webm"
+        studentCode="SE180010"
+        seatNumber={2}
+        seekRequest={{ timeSec: 4.5, nonce: 1, autoPlay: true }}
+      />,
+    )
+
+    const audio = container.querySelector('audio') as HTMLAudioElement
+    expect(audio).not.toBeNull()
+    Object.defineProperty(audio, 'play', { configurable: true, value: playMock })
+    Object.defineProperty(audio, 'duration', { configurable: true, value: Number.NaN })
+    Object.defineProperty(audio, 'readyState', { configurable: true, value: 0 })
+    Object.defineProperty(audio, 'paused', { configurable: true, value: true })
+
+    await waitFor(() => expect(playMock).toHaveBeenCalledTimes(1))
+
+    Object.defineProperty(audio, 'duration', { configurable: true, value: 30 })
+    Object.defineProperty(audio, 'readyState', { configurable: true, value: 4 })
+    fireEvent.loadedMetadata(audio)
+
+    expect(audio.currentTime).toBeCloseTo(4.5, 2)
+    await waitFor(() => expect(playMock).toHaveBeenCalledTimes(2))
+  })
 })

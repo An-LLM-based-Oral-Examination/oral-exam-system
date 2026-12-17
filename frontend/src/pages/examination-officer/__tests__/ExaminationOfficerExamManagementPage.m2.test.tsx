@@ -183,7 +183,10 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
     fireEvent.click(await screen.findByRole('button', { name: 'Tạo ca thi' }))
     const dialog = await screen.findByRole('dialog', { name: 'Tạo ca thi' })
 
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
+    expect(within(dialog).queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+    )
 
     const excelFile = new File(['student_code\nSE190001'], 'candidates35.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

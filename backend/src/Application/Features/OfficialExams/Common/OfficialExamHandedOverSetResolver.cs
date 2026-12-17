@@ -145,7 +145,7 @@ public static class OfficialExamHandedOverSetResolver
             ArchetypeCode: archetypeCode,
             GradingMode: gradingMode,
             DurationSeconds: slot.DurationSeconds,
-            PrepSeconds: slot.PrepSeconds,
+            PrepSeconds: null,
             MinSubItems: slot.MinSubItems,
             MaxSubItems: slot.MaxSubItems,
             ContextSourceSlotId: slot.ContextSourceSlotId,

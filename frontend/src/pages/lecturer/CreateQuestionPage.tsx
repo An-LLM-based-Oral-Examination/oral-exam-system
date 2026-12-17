@@ -58,7 +58,11 @@ import {
   serializeQuestionItems,
   validateAuthoringConfigJson,
 } from '@/lib/examPaperAuthoring'
-import { getArchetypeMeta, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
+import {
+  getArchetypeMeta,
+  isEnglishCourseCode,
+  normalizeQuestionArchetype,
+} from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { userMessage } from '@/lib/userMessage'
@@ -754,7 +758,11 @@ export function CreatePracticeQuestionForm({
     const nextSubItemErrors: Record<string, string> = {}
 
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
-    if (!availableClos.some((clo) => clo.id === selectedCloId)) {
+    const selectedCourseCode =
+      availableCourses.find((course) => course.id === courseId)?.code ?? ''
+    const allowMissingClo =
+      isEnglishCourseCode(selectedCourseCode) && availableClos.length === 0
+    if (!allowMissingClo && !availableClos.some((clo) => clo.id === selectedCloId)) {
       errors.cloId = 'Chọn CLO đang hoạt động của môn học trước khi lưu câu hỏi.'
     }
     if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
@@ -924,7 +932,7 @@ export function CreatePracticeQuestionForm({
     try {
       const requestPayload = {
         courseId: courseId.trim(),
-        cloId: selectedCloId,
+        cloId: selectedCloId.trim() || null,
         ...(isExamScope ? { questionTypeId: selectedQuestionTypeId } : {}),
         title: title.trim(),
         content: content.trim(),
