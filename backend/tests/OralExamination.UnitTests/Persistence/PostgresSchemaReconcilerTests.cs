@@ -194,7 +194,8 @@ public class PostgresSchemaReconcilerTests
             "20261213193738_PreserveLockedTicketDeviceBindings",
             "20261215095929_AddMissingAnswerAppealScope",
             "20261216020608_AddSlotPresentationRules",
-            "20261216025759_AddShiftGradingFinalizedAt");
+            "20261216025759_AddShiftGradingFinalizedAt",
+            "20261217083840_AddPronunciationAssessmentsAndBlueprintRules");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -276,7 +277,8 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().NotBeNullOrWhiteSpace();
         migrationSource.Should().NotBeNullOrWhiteSpace();
 
-        reconcilerSource.Should().Contain("53 bảng 3NF");
+        reconcilerSource.Should().Contain("54 bảng 3NF");
+        reconcilerSource.Should().Contain("\"pronunciation_assessments\"");
         reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ix_kiosk_exit_challenges_ticket_expires\", false)");

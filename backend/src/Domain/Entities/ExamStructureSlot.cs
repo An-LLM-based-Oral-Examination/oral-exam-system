@@ -47,6 +47,8 @@ public sealed class ExamStructureSlot
     public int? MaxAudioPlays { get; set; }
     public bool AllowNotepad { get; set; }
     public bool KeepStimulusVisible { get; set; } = true;
+    public string? ScoringRuleNotes { get; set; }
+    public string? AuthoringGuidelineNotes { get; set; }
 
     public ExamStructureSection Section { get; set; } = null!;
     public ExamStructure Structure { get; set; } = null!;

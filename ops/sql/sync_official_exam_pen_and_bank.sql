@@ -206,6 +206,10 @@ DECLARE
     v_qid uuid;
     v_item jsonb;
     v_ord integer := 0;
+    v_authoring_cfg_clean jsonb := CASE
+        WHEN p_authoring_cfg IS NULL THEN NULL
+        ELSE NULLIF(p_authoring_cfg - 'prepSeconds' - 'PrepSeconds' - 'prep_seconds', '{}'::jsonb)
+    END;
 BEGIN
     SELECT id INTO v_cid FROM public.courses WHERE code = p_course_code AND is_active = TRUE;
     IF v_cid IS NULL THEN
@@ -232,8 +236,8 @@ BEGIN
             bank_curation_status = CASE WHEN bank_curation_status = 'PENDING_CURATION' THEN 'BANK_READY' ELSE bank_curation_status END,
             audio_object_key = COALESCE(audio_object_key, p_audio_key),
             authoring_config_json = CASE
-                WHEN p_authoring_cfg IS NOT NULL THEN COALESCE(authoring_config_json, '{}'::jsonb) || p_authoring_cfg
-                ELSE authoring_config_json
+                WHEN v_authoring_cfg_clean IS NOT NULL THEN NULLIF((COALESCE(authoring_config_json, '{}'::jsonb) || v_authoring_cfg_clean) - 'prepSeconds' - 'PrepSeconds' - 'prep_seconds', '{}'::jsonb)
+                ELSE NULLIF(authoring_config_json - 'prepSeconds' - 'PrepSeconds' - 'prep_seconds', '{}'::jsonb)
             END,
             rubric_id = CASE
                 WHEN p_qtype_code IN ('TEXT_WRITING', 'ENGLISH_WRITING') AND rubric_id IS DISTINCT FROM v_rid THEN v_rid
@@ -245,7 +249,8 @@ BEGIN
               OR approval_status <> 'APPROVED'
               OR bank_curation_status = 'PENDING_CURATION'
               OR (p_audio_key IS NOT NULL AND audio_object_key IS NULL)
-              OR (p_authoring_cfg IS NOT NULL AND (authoring_config_json IS NULL OR (authoring_config_json || p_authoring_cfg) IS DISTINCT FROM authoring_config_json))
+              OR (v_authoring_cfg_clean IS NOT NULL AND (authoring_config_json IS NULL OR (authoring_config_json || v_authoring_cfg_clean) IS DISTINCT FROM authoring_config_json))
+              OR (authoring_config_json IS NOT NULL AND authoring_config_json ?| ARRAY['prepSeconds','PrepSeconds','prep_seconds'])
               OR (p_qtype_code IN ('TEXT_WRITING', 'ENGLISH_WRITING') AND rubric_id IS DISTINCT FROM v_rid)
           );
 
@@ -292,7 +297,7 @@ BEGIN
         p_title, p_content, p_sample_answer, p_key_points, p_diff, p_bloom,
         v_head, NOW(), 'manual', 'APPROVED', v_lec, NULL,
         NULL, NULL, 'BANK_READY', NULL, NULL,
-        TRUE, FALSE, NOW(), p_audio_key, p_authoring_cfg
+        TRUE, FALSE, NOW(), p_audio_key, v_authoring_cfg_clean
     );
 
     IF p_items IS NOT NULL AND jsonb_array_length(p_items) > 0 THEN
@@ -519,7 +524,9 @@ BEGIN
             v_head, NOW(), 'manual', 'APPROVED', v_head, NULL,
             NULL, NULL, 'EXCLUDED_FROM_BANK', NULL, NULL,
             TRUE, FALSE, NOW(), v_slot_rec->>'audio_object_key',
-            CASE WHEN v_slot_rec ? 'authoring_config_json' AND jsonb_typeof(v_slot_rec->'authoring_config_json') = 'object' THEN v_slot_rec->'authoring_config_json' ELSE NULL END
+            CASE WHEN v_slot_rec ? 'authoring_config_json' AND jsonb_typeof(v_slot_rec->'authoring_config_json') = 'object'
+                 THEN NULLIF((v_slot_rec->'authoring_config_json') - 'prepSeconds' - 'PrepSeconds' - 'prep_seconds', '{}'::jsonb)
+                 ELSE NULL END
         );
 
         IF v_slot_rec ? 'items' AND jsonb_typeof(v_slot_rec->'items') = 'array' THEN
@@ -788,15 +795,15 @@ BEGIN
         v_head := pg_temp.resolve_actor_for_course(v_cid, FALSE, 0);
 
         -- Ensure all 7/7 QuestionArchetypes are active on every ENT course (keeping legacy types active to protect FK integrity)
-        v_cloze_qt    := pg_temp.ensure_qtype(v_cid, 'READ_ALOUD_CLOZE', 'Đọc to hoàn thành từ khuyết (Part 1)', 'Hoàn thành 5 từ khuyết theo chữ cái đầu trong đoạn văn ngắn (đọc thầm 30s) rồi đọc to nguyên văn trong 60s.', 1, 'ORAL_CLOZE_READ_ALOUD');
-        v_read_qt     := pg_temp.ensure_qtype(v_cid, 'READING_MULTI_ORAL', 'Đọc hiểu & Trả lời miệng 3 câu (Part 2.1)', 'Đọc bài đọc học thuật (giữ nguyên văn bản trên màn hình, 4 phút chuẩn bị) và trả lời miệng ngắn gọn 3 câu hỏi con.', 2, 'STIMULUS_MULTI_ORAL');
-        v_listen_qt   := pg_temp.ensure_qtype(v_cid, 'LISTENING_SPEAKING', 'Đọc thông báo, Nghe hiểu & Vấn đáp 5 câu (Part 2.2)', 'Đọc thông báo ngắn (1 phút), nghe hội thoại R2 riêng tư tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi con (3 câu Nghe + 2 câu Tích hợp).', 3, 'STIMULUS_MULTI_ORAL');
+        v_cloze_qt    := pg_temp.ensure_qtype(v_cid, 'READ_ALOUD_CLOZE', 'Đọc to hoàn thành từ khuyết (Part 1)', 'Hoàn thành 5 từ khuyết theo chữ cái đầu trong đoạn văn ngắn rồi bấm Micro đọc số thứ tự kèm từ đã điền (ví dụ: "one [word], two [word]...").', 1, 'ORAL_CLOZE_READ_ALOUD');
+        v_read_qt     := pg_temp.ensure_qtype(v_cid, 'READING_MULTI_ORAL', 'Đọc hiểu & Trả lời miệng 3 câu (Part 2.1)', 'Đọc bài đọc học thuật (giữ nguyên văn bản trên màn hình) và trả lời miệng ngắn gọn 3 câu hỏi con.', 2, 'STIMULUS_MULTI_ORAL');
+        v_listen_qt   := pg_temp.ensure_qtype(v_cid, 'LISTENING_SPEAKING', 'Đọc thông báo, Nghe hiểu & Vấn đáp 5 câu (Part 2.2)', 'Đọc thông báo ngắn, nghe hội thoại R2 riêng tư tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi con (3 câu Nghe + 2 câu Tích hợp).', 3, 'STIMULUS_MULTI_ORAL');
         v_write_qt    := pg_temp.ensure_qtype(v_cid, 'ENGLISH_WRITING', 'Viết luận 2 đoạn Ưu – Nhược điểm (Part 3)', 'Viết bài luận ngắn 2 đoạn (~150–180 từ) phân tích ưu và nhược điểm, chấm trực tiếp theo PEN Writing Rubric (không ghi âm).', 4, 'TEXT_WRITING');
-        v_repro_qt    := pg_temp.ensure_qtype(v_cid, 'ORAL_REPRODUCTION', 'Trình bày lại nội dung bài viết (Part 4A)', 'Ẩn bài viết Part 3, chuẩn bị 30 giây và trình bày miệng 1 ưu điểm hoặc nhược điểm đã viết trong 1 phút (đối chiếu chéo với Part 3).', 5, 'ORAL_REPRODUCTION');
-        v_role_qt     := pg_temp.ensure_qtype(v_cid, 'AI_ROLEPLAY', 'Đóng vai tình huống theo Cue Card (Part 4B)', 'Đọc thẻ tình huống (Cue Card) 30 giây rồi giao tiếp đóng vai với giám khảo AI kèm tối đa 2 lượt hỏi đáp mở rộng.', 6, 'AI_ROLEPLAY');
+        v_repro_qt    := pg_temp.ensure_qtype(v_cid, 'ORAL_REPRODUCTION', 'Trình bày lại nội dung bài viết (Part 4A)', 'Ẩn bài viết Part 3 và trình bày miệng 1 ưu điểm hoặc nhược điểm đã viết (đối chiếu chéo với Part 3).', 5, 'ORAL_REPRODUCTION');
+        v_role_qt     := pg_temp.ensure_qtype(v_cid, 'AI_ROLEPLAY', 'Đóng vai tình huống theo Cue Card (Part 4B)', 'Đọc thẻ tình huống (Cue Card) rồi giao tiếp đóng vai với giám khảo AI kèm tối đa 2 lượt hỏi đáp mở rộng.', 6, 'AI_ROLEPLAY');
         v_audio_qa_qt := pg_temp.ensure_qtype(v_cid, 'AUDIO_QA', 'Nghe & Trả lời 2 câu hỏi mở rộng (Part 4C)', 'Nghe lần lượt 2 câu hỏi mở rộng và trả lời miệng mỗi câu khoảng 1 phút.', 7, 'AUDIO_PROMPT_ORAL');
         v_std_qt      := pg_temp.ensure_qtype(v_cid, 'STANDARD', 'Speaking Standard', 'Standard FPTU English speaking prompt.', 8, 'ORAL_STANDARD');
-        v_cue_qt      := pg_temp.ensure_qtype(v_cid, 'CUE_CARD_MULTI', 'Cue Card & Đa câu hỏi Speaking (Dự phòng)', 'Thẻ chủ đề / tình huống PEN có chuẩn bị, bảng nháp và chuỗi câu hỏi gợi ý trả lời miệng.', 9, 'STIMULUS_MULTI_ORAL');
+        v_cue_qt      := pg_temp.ensure_qtype(v_cid, 'CUE_CARD_MULTI', 'Cue Card & Đa câu hỏi Speaking (Dự phòng)', 'Thẻ chủ đề / tình huống PEN kèm bảng nháp và chuỗi câu hỏi gợi ý trả lời miệng.', 9, 'STIMULUS_MULTI_ORAL');
         v_disc_qt     := pg_temp.ensure_qtype(v_cid, 'EXTENDED_DISCUSSION', 'Thảo luận mở rộng & Phản biện (Dự phòng)', 'Câu hỏi phân tích chuyên sâu & phản biện mở rộng có câu hỏi phụ (Follow-up) theo chủ đề PEN.', 10, 'ORAL_STANDARD');
 
         -- Ensure dedicated PEN Writing Rubric and migrate all ENT TEXT_WRITING bank questions (and unsubmitted active paper copies with legacy 120-250 word config)
@@ -921,8 +928,8 @@ BEGIN
         v_slot5 := gen_random_uuid();
 
         INSERT INTO public.exam_structure_sections (id, structure_id, order_index, title, description, duration_minutes, allow_slot_carry_over, has_strict_slot_timers) VALUES
-            (v_sec1, v_target_sid, 1, 'Part 1: Vocabulary and Grammar (Cloze Read Aloud)', 'Hoàn thành từ khuyết trong 2 đoạn văn ngắn (mỗi đoạn 5 chỗ trống, đọc thầm 30 giây) rồi đọc to cả đoạn trong 1 phút. Tổng trọng số 20% (2.00đ).', 5, FALSE, FALSE),
-            (v_sec2, v_target_sid, 2, 'Part 2: Read, Listen and Answer', 'Bài 2.1: Đọc hiểu (4 phút) và trả lời miệng 3 câu hỏi (1.20đ). Bài 2.2: Đọc thông báo (1 phút), nghe hội thoại R2 tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi (2.80đ). Tổng trọng số 40% (4.00đ).', 17, FALSE, FALSE),
+            (v_sec1, v_target_sid, 1, 'Part 1: Vocabulary and Grammar (Cloze Read Aloud)', 'Hoàn thành 5 từ khuyết trong mỗi đoạn văn (2 đoạn văn ngắn) rồi bấm Micro đọc số thứ tự kèm từ đã điền (không cần đọc lại cả đoạn). Tổng trọng số 20% (2.00đ).', 5, FALSE, FALSE),
+            (v_sec2, v_target_sid, 2, 'Part 2: Read, Listen and Answer', 'Bài 2.1: Đọc hiểu và trả lời miệng 3 câu hỏi (1.20đ). Bài 2.2: Đọc thông báo, nghe hội thoại R2 tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi (2.80đ). Tổng trọng số 40% (4.00đ).', 17, FALSE, FALSE),
             (v_sec3, v_target_sid, 3, 'Part 3: Writing (2 Paragraphs — Advantages & Disadvantages)', 'Viết 2 đoạn văn khoảng 150–180 từ phân tích ưu điểm và nhược điểm theo chủ đề bài đọc, chấm trực tiếp theo PEN Writing Rubric (không ghi âm). Tổng trọng số 20% (2.00đ).', 30, FALSE, FALSE),
             (v_sec4, v_target_sid, 4, 'Part 4: Speaking (Reproduction, Role-play & Follow-up)', 'Bài 4A (0.40đ): Ẩn bài viết Part 3 và trình bày miệng 1 ý đã viết. Bài 4B (0.80đ): Đóng vai theo Cue Card với AI Follow-up. Bài 4C (0.80đ): Trả lời miệng 2 câu hỏi mở rộng. Tổng trọng số 20% (2.00đ).', 8, FALSE, FALSE);
 
@@ -930,18 +937,149 @@ BEGIN
             id, section_id, structure_id, slot_order_in_section, global_order_index, question_type_id, clo_id,
             difficulty, bloom_level, max_points, input_mode, transcript_buffer_seconds, has_follow_up, max_follow_up_questions,
             allow_notepad, context_source_slot_id, duration_seconds, grading_mode, keep_stimulus_visible, max_audio_plays,
-            max_sub_items, min_sub_items, prep_seconds
+            max_sub_items, min_sub_items, prep_seconds, item_groups_json, roleplay_rules_json
         ) VALUES
-            (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_cloze_qt,    NULL, 'easy',   'Remember',   1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, 30),
-            (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_cloze_qt,    NULL, 'medium', 'Apply',      1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, 30),
-            (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_read_qt,     NULL, 'medium', 'Understand', 1.20, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'TRANSCRIPT_RUBRIC',   TRUE,  NULL, 3, 3, 240),
-            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_listen_qt,   NULL, 'medium', 'Apply',      2.80, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL,    NULL, 'TRANSCRIPT_RUBRIC',   TRUE,  2,    5, 5, 60),
-            (v_slot5,           v_sec3, v_target_sid, 1, 5, v_write_qt,    NULL, 'medium', 'Evaluate',   2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'TEXT_RUBRIC',         TRUE,  NULL, 0, 0, NULL),
-            (gen_random_uuid(), v_sec4, v_target_sid, 1, 6, v_repro_qt,    NULL, 'medium', 'Apply',      0.40, 'VoiceOnly', NULL, FALSE, 0, FALSE, v_slot5, NULL, 'CROSS_BLOCK_CHECK',   FALSE, NULL, 0, 0, 30),
-            (gen_random_uuid(), v_sec4, v_target_sid, 2, 7, v_role_qt,     NULL, 'hard',   'Analyze',    0.80, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL,    NULL, 'TRANSCRIPT_RUBRIC',   TRUE,  NULL, 0, 0, 30),
-            (gen_random_uuid(), v_sec4, v_target_sid, 3, 8, v_audio_qa_qt, NULL, 'hard',   'Evaluate',   0.80, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'TRANSCRIPT_RUBRIC',   FALSE, NULL, 2, 2, NULL);
+            (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_cloze_qt,    NULL, 'easy',   NULL, 1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, NULL),
+            (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_cloze_qt,    NULL, 'medium', NULL, 1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, NULL),
+            (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_read_qt,     NULL, 'medium', NULL, 1.20, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 3, 3, NULL, NULL, NULL),
+            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_listen_qt,   NULL, 'medium', NULL, 2.80, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  2,    5, 5, NULL, '[{"code":"LISTEN","label":"Listening","count":3,"weight":1},{"code":"BOTH","label":"Reading and Listening","count":2,"weight":2}]'::jsonb, NULL),
+            (v_slot5,           v_sec3, v_target_sid, 1, 5, v_write_qt,    NULL, 'medium', NULL, 2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'TEXT_RUBRIC',         TRUE,  NULL, 0, 0, NULL, NULL, NULL),
+            (gen_random_uuid(), v_sec4, v_target_sid, 1, 6, v_repro_qt,    NULL, 'medium', NULL, 0.40, 'VoiceOnly', NULL, FALSE, 0, FALSE, v_slot5, NULL, 'CROSS_BLOCK_CHECK',   FALSE, NULL, 0, 0, NULL, NULL, NULL),
+            (gen_random_uuid(), v_sec4, v_target_sid, 2, 7, v_role_qt,     NULL, 'hard',   NULL, 0.80, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, '{"minCues":2,"maxCues":5}'::jsonb),
+            (gen_random_uuid(), v_sec4, v_target_sid, 3, 8, v_audio_qa_qt, NULL, 'hard',   NULL, 0.80, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', FALSE, NULL, 2, 2, NULL, NULL, NULL);
     END LOOP;
 END $$;
+
+-- Idempotent in-place alignment for existing active 8-slot PEN OFFICIAL blueprints (ENT001..ENT503):
+-- Upgrades speaking slots to AUDIO_NATIVE_RUBRIC, enforces mandatory VoiceOnly, clears invalid follow-ups,
+-- and ensures presentation rules (item_groups_json / roleplay_rules_json) are populated without creating new blueprint versions.
+UPDATE public.exam_structure_slots sl
+SET grading_mode = 'AUDIO_NATIVE_RUBRIC',
+    input_mode = 'VoiceOnly',
+    transcript_buffer_seconds = NULL,
+    has_follow_up = CASE
+        WHEN qt.code IN ('READ_ALOUD_CLOZE', 'AUDIO_QA') THEN FALSE
+        ELSE sl.has_follow_up
+    END,
+    max_follow_up_questions = CASE
+        WHEN qt.code IN ('READ_ALOUD_CLOZE', 'AUDIO_QA') THEN 0
+        ELSE sl.max_follow_up_questions
+    END,
+    keep_stimulus_visible = CASE
+        WHEN qt.code = 'READ_ALOUD_CLOZE' THEN TRUE
+        WHEN qt.code = 'AUDIO_QA' THEN FALSE
+        ELSE sl.keep_stimulus_visible
+    END
+FROM public.exam_structures es
+JOIN public.courses c ON c.id = es.course_id
+JOIN public.course_question_types qt ON qt.course_id = c.id
+WHERE sl.structure_id = es.id
+  AND sl.question_type_id = qt.id
+  AND es.structure_kind = 'OFFICIAL'
+  AND es.is_active = TRUE
+  AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  AND qt.code IN ('READ_ALOUD_CLOZE', 'READING_MULTI_ORAL', 'LISTENING_SPEAKING', 'AI_ROLEPLAY', 'AUDIO_QA')
+  AND (
+      sl.grading_mode IS DISTINCT FROM 'AUDIO_NATIVE_RUBRIC'
+      OR sl.input_mode IS DISTINCT FROM 'VoiceOnly'
+      OR sl.transcript_buffer_seconds IS NOT NULL
+      OR (qt.code IN ('READ_ALOUD_CLOZE', 'AUDIO_QA') AND (sl.has_follow_up = TRUE OR sl.max_follow_up_questions <> 0))
+      OR (qt.code = 'READ_ALOUD_CLOZE' AND sl.keep_stimulus_visible = FALSE)
+      OR (qt.code = 'AUDIO_QA' AND sl.keep_stimulus_visible = TRUE)
+  );
+
+UPDATE public.exam_structure_slots sl
+SET input_mode = 'VoiceOnly',
+    transcript_buffer_seconds = NULL,
+    has_follow_up = FALSE,
+    max_follow_up_questions = 0,
+    grading_mode = CASE
+        WHEN qt.code = 'ENGLISH_WRITING' THEN 'TEXT_RUBRIC'
+        WHEN qt.code = 'ORAL_REPRODUCTION' THEN 'CROSS_BLOCK_CHECK'
+        ELSE sl.grading_mode
+    END,
+    keep_stimulus_visible = CASE
+        WHEN qt.code = 'ENGLISH_WRITING' THEN TRUE
+        WHEN qt.code = 'ORAL_REPRODUCTION' THEN FALSE
+        ELSE sl.keep_stimulus_visible
+    END
+FROM public.exam_structures es
+JOIN public.courses c ON c.id = es.course_id
+JOIN public.course_question_types qt ON qt.course_id = c.id
+WHERE sl.structure_id = es.id
+  AND sl.question_type_id = qt.id
+  AND es.structure_kind = 'OFFICIAL'
+  AND es.is_active = TRUE
+  AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  AND qt.code IN ('ENGLISH_WRITING', 'ORAL_REPRODUCTION')
+  AND (
+      sl.input_mode IS DISTINCT FROM 'VoiceOnly'
+      OR sl.transcript_buffer_seconds IS NOT NULL
+      OR sl.has_follow_up = TRUE
+      OR sl.max_follow_up_questions <> 0
+      OR (qt.code = 'ENGLISH_WRITING' AND (sl.grading_mode <> 'TEXT_RUBRIC' OR sl.keep_stimulus_visible = FALSE))
+      OR (qt.code = 'ORAL_REPRODUCTION' AND (sl.grading_mode <> 'CROSS_BLOCK_CHECK' OR sl.keep_stimulus_visible = TRUE))
+  );
+
+UPDATE public.exam_structure_slots sl
+SET item_groups_json = '[{"code":"LISTEN","label":"Listening","count":3,"weight":1},{"code":"BOTH","label":"Reading and Listening","count":2,"weight":2}]'::jsonb
+FROM public.exam_structures es
+JOIN public.courses c ON c.id = es.course_id
+JOIN public.course_question_types qt ON qt.course_id = c.id
+WHERE sl.structure_id = es.id
+  AND sl.question_type_id = qt.id
+  AND es.structure_kind = 'OFFICIAL'
+  AND es.is_active = TRUE
+  AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  AND qt.code = 'LISTENING_SPEAKING'
+  AND sl.min_sub_items = 5
+  AND sl.max_sub_items = 5
+  AND sl.item_groups_json IS NULL;
+
+UPDATE public.exam_structure_slots sl
+SET roleplay_rules_json = '{"minCues":2,"maxCues":5}'::jsonb
+FROM public.exam_structures es
+JOIN public.courses c ON c.id = es.course_id
+JOIN public.course_question_types qt ON qt.course_id = c.id
+WHERE sl.structure_id = es.id
+  AND sl.question_type_id = qt.id
+  AND es.structure_kind = 'OFFICIAL'
+  AND es.is_active = TRUE
+  AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  AND qt.code = 'AI_ROLEPLAY'
+  AND sl.roleplay_rules_json IS NULL;
+
+-- Idempotent Part-only timer alignment & CLO/Bloom cleanup for active 8-slot PEN OFFICIAL blueprints (ENT001..ENT503):
+-- Keeps Part-only timing (has_strict_slot_timers = FALSE, allow_slot_carry_over = FALSE, duration_seconds = NULL, prep_seconds = NULL)
+-- and clears clo_id/bloom_level on English slots.
+UPDATE public.exam_structure_sections sec
+SET has_strict_slot_timers = FALSE,
+    allow_slot_carry_over = FALSE
+FROM public.exam_structures es
+JOIN public.courses c ON c.id = es.course_id
+WHERE sec.structure_id = es.id
+  AND es.structure_kind = 'OFFICIAL'
+  AND es.is_active = TRUE
+  AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  AND (sec.has_strict_slot_timers = TRUE OR sec.allow_slot_carry_over = TRUE);
+
+UPDATE public.exam_structure_slots sl
+SET duration_seconds = NULL,
+    prep_seconds = NULL,
+    clo_id = NULL,
+    bloom_level = NULL
+FROM public.exam_structures es
+JOIN public.courses c ON c.id = es.course_id
+WHERE sl.structure_id = es.id
+  AND es.structure_kind = 'OFFICIAL'
+  AND es.is_active = TRUE
+  AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+  AND (
+      sl.duration_seconds IS NOT NULL
+      OR sl.prep_seconds IS NOT NULL
+      OR sl.clo_id IS NOT NULL
+      OR sl.bloom_level IS NOT NULL
+  );
 
 -- Soft-archive unreferenced legacy ENT sets attached to inactive ENT blueprints (e.g., obsolete 4-slot v1 ENTxxx-PEN-D01..D04)
 -- so Department Head & Exam Office only see active 8-slot PEN401 sets, while preserving any set actively handed over to a session.
@@ -1076,7 +1214,7 @@ BEGIN
                        (sl.global_order_index = 1 AND sl.question_type_id = v_theory_qt AND lower(sl.difficulty) = 'easy' AND lower(COALESCE(sl.bloom_level, '')) = 'understand' AND sl.max_points = 2.00 AND sl.has_follow_up = FALSE AND sl.min_sub_items = 0 AND sl.max_sub_items = 0)
                        OR (sl.global_order_index = 2 AND sl.question_type_id = v_theory_qt AND lower(sl.difficulty) = 'medium' AND lower(COALESCE(sl.bloom_level, '')) = 'apply' AND sl.max_points = 2.00 AND sl.has_follow_up = FALSE AND sl.min_sub_items = 0 AND sl.max_sub_items = 0)
                        OR (sl.global_order_index = 3 AND sl.question_type_id = v_scen_qt AND lower(sl.difficulty) = 'hard' AND lower(COALESCE(sl.bloom_level, '')) = 'analyze' AND sl.max_points = 3.00 AND sl.has_follow_up = TRUE AND sl.max_follow_up_questions = 2 AND sl.min_sub_items = 0 AND sl.max_sub_items = 0)
-                       OR (sl.global_order_index = 4 AND sl.question_type_id = v_case_qt AND lower(sl.difficulty) = 'medium' AND lower(COALESCE(sl.bloom_level, '')) = 'apply' AND sl.max_points = 3.00 AND sl.has_follow_up = FALSE AND sl.min_sub_items = 3 AND sl.max_sub_items = 3 AND sl.allow_notepad = TRUE AND sl.prep_seconds = 60 AND sl.keep_stimulus_visible = TRUE)
+                       OR (sl.global_order_index = 4 AND sl.question_type_id = v_case_qt AND lower(sl.difficulty) = 'medium' AND lower(COALESCE(sl.bloom_level, '')) = 'apply' AND sl.max_points = 3.00 AND sl.has_follow_up = FALSE AND sl.min_sub_items = 3 AND sl.max_sub_items = 3 AND sl.allow_notepad = TRUE AND sl.prep_seconds IS NULL AND sl.keep_stimulus_visible = TRUE)
                    )
                ), FALSE)
         INTO v_old_slot_cnt, v_old_valid_oral
@@ -1165,7 +1303,7 @@ BEGIN
             (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_theory_qt, NULL, 'easy',   'Understand', 2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL),
             (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_theory_qt, NULL, 'medium', 'Apply',      2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL),
             (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_scen_qt,   NULL, 'hard',   'Analyze',    3.00, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL),
-            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_case_qt,   NULL, 'medium', 'Apply',      3.00, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 3, 3, 60);
+            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_case_qt,   NULL, 'medium', 'Apply',      3.00, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 3, 3, NULL);
     END LOOP;
 END $$;
 

@@ -138,6 +138,8 @@ public partial class OralExamDbContext
             entity.Property(e => e.DurationMinutes).HasColumnName("duration_minutes").IsRequired();
             entity.Property(e => e.HasStrictSlotTimers).HasColumnName("has_strict_slot_timers").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.AllowSlotCarryOver).HasColumnName("allow_slot_carry_over").HasDefaultValue(false).IsRequired();
+            entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
+            entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
 
             entity.HasIndex(e => new { e.StructureId, e.OrderIndex })
                 .IsUnique()
@@ -224,6 +226,8 @@ public partial class OralExamDbContext
                 .HasDefaultValue(true)
                 .ValueGeneratedNever()
                 .IsRequired();
+            entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
+            entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
 
             entity.HasIndex(e => new { e.SectionId, e.SlotOrderInSection })
                 .IsUnique()

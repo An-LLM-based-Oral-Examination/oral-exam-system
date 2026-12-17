@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace OralExamination.Infrastructure.Persistence;
 
 /// <summary>
-/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 53 bảng 3NF (MF-04 v4.1 + Kiosk Security).
+/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 54 bảng 3NF (MF-04 v4.1 + Kiosk Security + Azure Speech PA).
 /// Giữ phần SQL bổ sung cho các extension/functional index đặc thù PostgreSQL (pgcrypto, pg_trgm, lower(btrim))
 /// và các probe fail-closed khi khởi động API.
 /// </summary>
@@ -561,7 +561,8 @@ $reconcile_post$;
                 "ticket_slot_states",
                 "official_exam_candidates",
                 "student_exam_tickets",
-                "kiosk_emergency_exit_challenges"
+                "kiosk_emergency_exit_challenges",
+                "pronunciation_assessments"
             };
             var tableNamesSql = string.Join(", ", requiredTables.Select(t => $"'{t}'"));
             cmd.CommandText = $"""
@@ -638,7 +639,10 @@ $reconcile_post$;
                 "ck_exam_question_submissions_draft_version",
                 "ck_exam_question_submissions_follow_up_consistency",
                 "ck_exam_sets_status",
-                "ck_appeal_requests_scope"
+                "ck_appeal_requests_scope",
+                "ck_pronunciation_assessments_mode",
+                "ck_pronunciation_assessments_scores",
+                "ck_pronunciation_assessments_counts"
             };
             var checkNamesSql = string.Join(", ", requiredChecks.Select(c => $"'{c}'"));
             cmd.CommandText = $"""
@@ -743,7 +747,8 @@ $reconcile_post$;
                 ("exam_sets", "uq_exam_sets_active_course_set_code", true),
                 ("exam_sets", "uq_exam_sets_active_sample_structure", true),
                 ("kiosk_emergency_exit_challenges", "ux_kiosk_exit_challenges_hash", true),
-                ("kiosk_emergency_exit_challenges", "ix_kiosk_exit_challenges_ticket_expires", false)
+                ("kiosk_emergency_exit_challenges", "ix_kiosk_exit_challenges_ticket_expires", false),
+                ("pronunciation_assessments", "uq_pronunciation_assessments_exam_submission_id", true)
             };
 
             var indexNamesSql = string.Join(", ", requiredIndexes.Select(i => $"'{i.Index}'"));
@@ -851,11 +856,13 @@ $reconcile_post$;
                 }
             }
 
-            // 6. Kiểm tra 2 cột jsonb presentation rules (Migration #15) trên bảng exam_structure_slots
+            // 6. Kiểm tra 4 cột 3NF trên bảng exam_structure_slots (presentation rules + scoring/authoring rules) và 2 cột trên exam_structure_sections
             var requiredSlotPresentationColumns = new[]
             {
                 "item_groups_json",
-                "roleplay_rules_json"
+                "roleplay_rules_json",
+                "scoring_rule_notes",
+                "authoring_guideline_notes"
             };
             var slotPresentationColsSql = string.Join(", ", requiredSlotPresentationColumns.Select(c => $"'{c}'"));
             cmd.CommandText = $"""
@@ -880,6 +887,37 @@ $reconcile_post$;
                 {
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'exam_structure_slots'!");
+                }
+            }
+
+            var requiredSectionRuleColumns = new[]
+            {
+                "scoring_rule_notes",
+                "authoring_guideline_notes"
+            };
+            var sectionRuleColsSql = string.Join(", ", requiredSectionRuleColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'exam_structure_sections'
+                  AND column_name IN ({sectionRuleColsSql});
+                """;
+            var foundSectionRuleColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundSectionRuleColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredSectionRuleColumns)
+            {
+                if (!foundSectionRuleColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'exam_structure_sections'!");
                 }
             }
 

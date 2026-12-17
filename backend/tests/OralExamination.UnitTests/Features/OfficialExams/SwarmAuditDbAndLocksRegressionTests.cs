@@ -5,10 +5,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Moq;
+using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateOfficialExamSession;
+using OralExamination.Application.Features.OfficialExams.Commands.CreateQuestionAudioUploadAuthorization;
 using OralExamination.Application.Features.OfficialExams.Commands.ImportExamRoster;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateOfficialExamSession;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -1564,5 +1570,278 @@ public sealed class SwarmAuditDbAndLocksRegressionTests
             paper.ApprovedBy = Guid.NewGuid();
             await Assert.ThrowsAsync<OneWayLockException>(() => ctxOverwriteApprover.SaveChangesAsync());
         }
+    }
+
+    [Theory(DisplayName = "SWARM-DB-PA-01: OneWayLockInterceptor chặn Added/Modified/Deleted (kể cả detached stub) trên PronunciationAssessment khi vé đã is_locked = true")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneWayLock_BlocksPronunciationAssessmentMutationsOnLockedTicket(bool useAsync)
+    {
+        var dbName = $"swarm-owl-pa-{useAsync}-{Guid.NewGuid():N}";
+        Guid lockedSubId;
+        Guid unlockedSubId;
+        Guid existingPaId;
+
+        await using (var seed = CreateDb(dbName, withOneWayLock: true))
+        {
+            var head = new User { Id = Guid.NewGuid(), Email = "head@pa.test", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
+            var student1 = new User { Id = Guid.NewGuid(), Email = "sv1@pa.test", FullName = "SV1", StudentCode = "SE181001", Role = UserRole.Student, IsActive = true };
+            var student2 = new User { Id = Guid.NewGuid(), Email = "sv2@pa.test", FullName = "SV2", StudentCode = "SE181002", Role = UserRole.Student, IsActive = true };
+            var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+            var course = new Course { Id = Guid.NewGuid(), Code = "ENT403", Name = "ENT403", SemesterId = semester.Id, IsActive = true };
+            var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "CLOZE", Name = "Cloze", ArchetypeCode = QuestionArchetype.OralClozeReadAloud, DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+            var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R", TotalMaxScore = 10m, IsActive = true };
+            var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q1", Content = "Read", SampleAnswer = new string('A', 60), IsPaperCopy = true, IsActive = true };
+            var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "S", ExamDate = new(2026, 12, 17) };
+            var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "P1", StartTime = DateTime.UtcNow.AddHours(-2), EndTime = DateTime.UtcNow.AddHours(-1), Status = "completed" };
+            var lockedTicket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student1.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted, IsLocked = false };
+            var unlockedTicket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student2.Id, SeatNumber = 2, Status = ExamTicketStatus.Submitted, IsLocked = false };
+            var lockedSub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = lockedTicket.Id, ExamQuestionId = question.Id, GradingStatus = "graded" };
+            var unlockedSub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = unlockedTicket.Id, ExamQuestionId = question.Id, GradingStatus = "graded" };
+            var existingPa = new PronunciationAssessment
+            {
+                Id = Guid.NewGuid(),
+                ExamSubmissionId = lockedSub.Id,
+                Provider = "azure_speech",
+                AssessmentMode = "SCRIPTED",
+                Locale = "en-US",
+                AccuracyScore = 85m,
+                FluencyScore = 84m,
+                PronunciationScore = 84.5m
+            };
+
+            seed.AddRange(head, student1, student2, semester, course, qType, rubric, question, session, shift, lockedTicket, unlockedTicket, lockedSub, unlockedSub, existingPa);
+            await SaveAsyncOrSync(seed, useAsync);
+
+            // Lock ticket 1 via One-Way Lock
+            lockedTicket.Status = ExamTicketStatus.Published;
+            lockedTicket.IsLocked = true;
+            await SaveAsyncOrSync(seed, useAsync);
+
+            lockedSubId = lockedSub.Id;
+            unlockedSubId = unlockedSub.Id;
+            existingPaId = existingPa.Id;
+        }
+
+        // 0. Unlocked ticket allows Adding PronunciationAssessment
+        await using (var ctxUnlocked = CreateDb(dbName, withOneWayLock: true))
+        {
+            ctxUnlocked.PronunciationAssessments.Add(new PronunciationAssessment
+            {
+                Id = Guid.NewGuid(),
+                ExamSubmissionId = unlockedSubId,
+                AccuracyScore = 80m,
+                FluencyScore = 80m,
+                PronunciationScore = 80m
+            });
+            await SaveAsyncOrSync(ctxUnlocked, useAsync);
+        }
+
+        // 1. Added PronunciationAssessment targeting locked ticket submission -> blocked
+        await using (var ctxAdd = CreateDb(dbName, withOneWayLock: true))
+        {
+            ctxAdd.PronunciationAssessments.Add(new PronunciationAssessment
+            {
+                Id = Guid.NewGuid(),
+                ExamSubmissionId = lockedSubId,
+                AccuracyScore = 95m,
+                FluencyScore = 95m,
+                PronunciationScore = 95m
+            });
+            await AssertOneWayLockThrownAsync(ctxAdd, useAsync);
+        }
+
+        // 2. Tracked Modified on locked ticket's PronunciationAssessment -> blocked
+        await using (var ctxMod = CreateDb(dbName, withOneWayLock: true))
+        {
+            var pa = await ctxMod.PronunciationAssessments.SingleAsync(x => x.Id == existingPaId);
+            pa.PronunciationScore = 99m;
+            await AssertOneWayLockThrownAsync(ctxMod, useAsync);
+        }
+
+        // 3. Tracked Deleted on locked ticket's PronunciationAssessment -> blocked
+        await using (var ctxDel = CreateDb(dbName, withOneWayLock: true))
+        {
+            var pa = await ctxDel.PronunciationAssessments.SingleAsync(x => x.Id == existingPaId);
+            ctxDel.PronunciationAssessments.Remove(pa);
+            await AssertOneWayLockThrownAsync(ctxDel, useAsync);
+        }
+
+        // 4. Detached stub Remove (ExamSubmissionId = Guid.Empty) targeting locked row -> blocked via DB lookup
+        await using (var ctxDetachedDel = CreateDb(dbName, withOneWayLock: true))
+        {
+            ctxDetachedDel.PronunciationAssessments.Remove(new PronunciationAssessment { Id = existingPaId });
+            await AssertOneWayLockThrownAsync(ctxDetachedDel, useAsync);
+        }
+
+        // 5. Detached stub Update attempting to reparent ExamSubmissionId to unlocked submission -> blocked
+        await using (var ctxDetachedUpd = CreateDb(dbName, withOneWayLock: true))
+        {
+            var stub = new PronunciationAssessment
+            {
+                Id = existingPaId,
+                ExamSubmissionId = unlockedSubId,
+                PronunciationScore = 100m
+            };
+            ctxDetachedUpd.PronunciationAssessments.Update(stub);
+            await AssertOneWayLockThrownAsync(ctxDetachedUpd, useAsync);
+        }
+    }
+
+    [Fact(DisplayName = "SWARM-DB-CLO-02: ExamSetInlineQuestionHelper miễn CloId cho môn Tiếng Anh (ENT*/ENG*) khi có 0 CLO active, vẫn bắt buộc với môn SE")]
+    public async Task CreateExamSet_InlineManualQuestion_ExemptsCloIdForEnglishCourseWithZeroActiveClos()
+    {
+        await using var db = CreateDb(withOneWayLock: false);
+        var head = new User { Id = Guid.NewGuid(), Email = "head@entclo.test", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
+        var lecturer = new User { Id = Guid.NewGuid(), Email = "lec@entclo.test", FullName = "Lecturer", Role = UserRole.Lecturer, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+
+        var entCourse = new Course { Id = Guid.NewGuid(), Code = "ENT601", Name = "English 6", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
+        var seCourse = new Course { Id = Guid.NewGuid(), Code = "PRN999", Name = "PRN", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
+
+        var entQt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = entCourse.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var seQt = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = seCourse.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+
+        var entRubric = new Rubric
+        {
+            Id = Guid.NewGuid(), CourseId = entCourse.Id, Name = "ENT R", TotalMaxScore = 10m, IsActive = true,
+            Criteria =
+            [
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "C1", MaxScore = 6m, Weight = 0.6m, OrderIndex = 1 },
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "C2", MaxScore = 4m, Weight = 0.4m, OrderIndex = 2 }
+            ]
+        };
+        var seRubric = new Rubric
+        {
+            Id = Guid.NewGuid(), CourseId = seCourse.Id, Name = "SE R", TotalMaxScore = 10m, IsActive = true,
+            Criteria =
+            [
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "C1", MaxScore = 6m, Weight = 0.6m, OrderIndex = 1 },
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "C2", MaxScore = 4m, Weight = 0.4m, OrderIndex = 2 }
+            ]
+        };
+
+        var entStruct = new ExamStructure { Id = Guid.NewGuid(), CourseId = entCourse.Id, CreatedBy = head.Id, Name = "ENT BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, DurationMinutes = 10, IsActive = true };
+        var entSec = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = entStruct.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 10 };
+        var entSlot = new ExamStructureSlot { Id = Guid.NewGuid(), StructureId = entStruct.Id, SectionId = entSec.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = entQt.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 10m };
+
+        var seStruct = new ExamStructure { Id = Guid.NewGuid(), CourseId = seCourse.Id, CreatedBy = head.Id, Name = "SE BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, MediumCount = 1, DurationMinutes = 10, IsActive = true };
+        var seSec = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = seStruct.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 10 };
+        var seSlot = new ExamStructureSlot { Id = Guid.NewGuid(), StructureId = seStruct.Id, SectionId = seSec.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = seQt.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 10m };
+
+        db.AddRange(
+            head, lecturer, semester, entCourse, seCourse, entQt, seQt, entRubric, seRubric,
+            entStruct, entSec, entSlot, seStruct, seSec, seSlot,
+            new CourseLecturer { Id = Guid.NewGuid(), CourseId = entCourse.Id, LecturerUserId = lecturer.Id, IsActive = true },
+            new CourseLecturer { Id = Guid.NewGuid(), CourseId = seCourse.Id, LecturerUserId = lecturer.Id, IsActive = true });
+        await db.SaveChangesAsync();
+
+        var handler = new CreateExamSetCommandHandler(db);
+
+        // 1. ENT course with 0 active CLOs allows CloId = null
+        var entRes = await handler.Handle(new CreateExamSetCommand(
+            entStruct.Id, entCourse.Id, null, "ENT601-INLINE-01", [], lecturer.Id, UserRole.Lecturer, false,
+            [
+                new CreateInlineExamQuestionDto
+                {
+                    StructureSlotId = entSlot.Id,
+                    Title = "ENT Inline No CLO",
+                    Content = "Describe your daily commute and give two reasons why you prefer it.",
+                    SampleAnswer = "I commute by bus every morning because it is affordable, reliable, and allows me to review notes before class.",
+                    Difficulty = QuestionDifficulty.Medium,
+                    BloomLevel = BloomLevel.Apply,
+                    CloId = null,
+                    QuestionTypeId = entQt.Id,
+                    RubricId = entRubric.Id
+                }
+            ]), default);
+        entRes.IsSuccess.Should().BeTrue(entRes.Error);
+
+        // 2. SE course with 0 active CLOs still rejects CloId = null
+        var seRes = await handler.Handle(new CreateExamSetCommand(
+            seStruct.Id, seCourse.Id, null, "PRN999-INLINE-01", [], lecturer.Id, UserRole.Lecturer, false,
+            [
+                new CreateInlineExamQuestionDto
+                {
+                    StructureSlotId = seSlot.Id,
+                    Title = "SE Inline No CLO",
+                    Content = "Explain dependency injection lifetimes in ASP.NET Core.",
+                    SampleAnswer = "ASP.NET Core provides Transient, Scoped, and Singleton lifetimes to manage service instances safely per request or process.",
+                    Difficulty = QuestionDifficulty.Medium,
+                    BloomLevel = BloomLevel.Apply,
+                    CloId = null,
+                    QuestionTypeId = seQt.Id,
+                    RubricId = seRubric.Id
+                }
+            ]), default);
+        seRes.IsSuccess.Should().BeFalse();
+        seRes.Error.Should().Contain("CLO");
+    }
+
+    [Fact(DisplayName = "SWARM-DB-UPLOAD-03: CreateQuestionAudioUploadAuthorization không gọi DeleteObjectAsync (tránh TOCTOU) và re-check Section/Slot trong lock")]
+    public async Task CreateQuestionAudioUploadAuthorization_NeverDeletesObjectAndRechecksLockState()
+    {
+        await using var db = CreateDb(withOneWayLock: false);
+        var nowUtc = new DateTime(2026, 12, 17, 9, 0, 0, DateTimeKind.Utc);
+        var head = new User { Id = Guid.NewGuid(), Email = "head@up.test", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv@up.test", FullName = "SV", StudentCode = "SE181099", Role = UserRole.Student, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "ENT403", Name = "ENT403", SemesterId = semester.Id, IsActive = true };
+        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = head.Id };
+        var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "R", TotalMaxScore = 10m, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = head.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 20, IsActive = true };
+        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 20 };
+        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), StructureId = structure.Id, SectionId = section.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = QuestionDifficulty.Medium, MaxPoints = 10m };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = qType.Id, RubricId = rubric.Id, Title = "Q1", Content = "Speak", SampleAnswer = new string('A', 60), IsPaperCopy = true, IsActive = true };
+        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "UP-01", Status = ExamSetStatus.Official, IsActive = true, CreatedBy = head.Id };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, ExamStructureId = structure.Id, Title = "S", ExamDate = new(2026, 12, 17), Status = "in_progress" };
+        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, HandedOverBy = head.Id, HandedOverAt = nowUtc.AddHours(-1) };
+        var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca 1", RoomLab = "L1", StartTime = nowUtc.AddMinutes(-5), EndTime = nowUtc.AddMinutes(30), Status = ExamShiftWindow.InProgress, IsExamPublished = true };
+        const string deviceId = "BYOD-UPLOAD-OUTSIDE-01";
+        const string sessionToken = "kiosk-token-upload-outside-01";
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, SessionSetId = sessionSet.Id, SeatNumber = 1,
+            Status = ExamTicketStatus.InProgress, ExamStartedAt = nowUtc.AddMinutes(-1), ExamDeadlineUtc = nowUtc.AddMinutes(19),
+            DeviceId = deviceId, DeviceLockedAt = nowUtc.AddMinutes(-1), DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(sessionToken)
+        };
+        var secState = new TicketSectionState
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, SectionId = section.Id, SectionOrderIndex = 1,
+            Status = TicketSectionStatus.InProgress, AllocatedSeconds = 1200, StartedAt = nowUtc.AddMinutes(-1), DeadlineUtc = nowUtc.AddMinutes(19)
+        };
+
+        db.AddRange(head, student, semester, course, qType, rubric, structure, section, slot, question, examSet, session, sessionSet, shift, ticket, secState,
+            new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = question.Id, StructureSlotId = slot.Id, OrderIndex = 1 });
+        await db.SaveChangesAsync();
+
+        // MockBehavior.Strict với 0 setup cho DeleteObjectAsync -> chứng minh handler tuyệt đối KHÔNG gọi DeleteObjectAsync
+        var storage = new Mock<IStorageService>(MockBehavior.Strict);
+        storage.Setup(s => s.CreatePresignedUploadUrlAsync(It.IsAny<string>(), "audio/webm", It.IsAny<TimeSpan>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, string ct, TimeSpan ttl, string? _, CancellationToken _) =>
+                new StoragePresignedUploadResult($"https://r2.test/put/{key}", key, nowUtc.Add(ttl), new Dictionary<string, string> { ["Content-Type"] = ct }));
+
+        var handler = new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage.Object);
+        var res = await handler.Handle(
+            new CreateQuestionAudioUploadAuthorizationCommand(student.Id, ticket.Id, question.Id, 0, null, deviceId, sessionToken, nowUtc, null),
+            default);
+
+        res.IsSuccess.Should().BeTrue(res.Error);
+        storage.Verify(s => s.DeleteObjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await db.AuditLogs.CountAsync(a => a.Action == CreateQuestionAudioUploadAuthorizationCommandHandler.QuestionAudioUploadAuthorizedAction && a.EntityId == ticket.Id))
+            .Should().Be(1);
+
+        // Khi section đã đóng (COMPLETED), handler từ chối với SECTION_LOCKED và không ghi thêm fencing AuditLog
+        secState.Status = TicketSectionStatus.Completed;
+        secState.CompletedAt = nowUtc;
+        await db.SaveChangesAsync();
+
+        var lockedRes = await handler.Handle(
+            new CreateQuestionAudioUploadAuthorizationCommand(student.Id, ticket.Id, question.Id, 0, null, deviceId, sessionToken, nowUtc.AddSeconds(1), null),
+            default);
+        lockedRes.IsSuccess.Should().BeFalse();
+        lockedRes.Error.Should().Be(OfficialExamErrors.SectionLocked);
+        (await db.AuditLogs.CountAsync(a => a.Action == CreateQuestionAudioUploadAuthorizationCommandHandler.QuestionAudioUploadAuthorizedAction && a.EntityId == ticket.Id))
+            .Should().Be(1);
     }
 }
