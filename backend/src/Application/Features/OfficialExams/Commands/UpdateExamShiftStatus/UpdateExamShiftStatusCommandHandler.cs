@@ -317,7 +317,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                             orderedSections,
                             ticketSlotStates,
                             openAtUtc,
-                            slotState => context.TicketSlotStates.Add(slotState));
+                            slotState => context.TicketSlotStates.Add(slotState),
+                            initializingTicket: true);
                     }
                 }
             }

@@ -360,7 +360,8 @@ public static class TicketSlotClockHelper
         IReadOnlyList<ExamStructureSection> blueprintSections,
         List<TicketSlotState> existingSlotStates,
         DateTime nowUtc,
-        Action<TicketSlotState> addSlotState)
+        Action<TicketSlotState> addSlotState,
+        bool initializingTicket = false)
     {
         if (sectionStates.Count == 0 || blueprintSections.Count == 0)
         {
@@ -370,6 +371,11 @@ public static class TicketSlotClockHelper
         var blueprintById = blueprintSections
             .GroupBy(s => s.Id)
             .ToDictionary(g => g.Key, g => g.First());
+        // New attempts share one section deadline. Keep timed slots for tickets already
+        // started under the sequential policy. If a legacy ticket lost every slot row,
+        // rebuild conservatively from its blueprint instead of unlocking future slots.
+        var legacyTimers = existingSlotStates.Any(s => s.AllocatedSeconds.HasValue)
+            || (!initializingTicket && existingSlotStates.Count == 0);
         var existingBySlotId = existingSlotStates
             .Select(s => s.SlotId)
             .ToHashSet();
@@ -402,7 +408,7 @@ public static class TicketSlotClockHelper
                     continue;
                 }
 
-                int? allocatedSeconds = blueprintSection.HasStrictSlotTimers
+                int? allocatedSeconds = legacyTimers && blueprintSection.HasStrictSlotTimers
                     ? Math.Max(15, slot.DurationSeconds ?? 60)
                     : null;
 
@@ -474,7 +480,7 @@ public static class TicketSlotClockHelper
                     }
 
                     // Nếu mới khởi tạo ngay tại startCursor == utc và Slot 1 là strict timer -> luôn mở Slot 1 (kể cả khi secDeadline == utc)
-                    if (blueprintSection.HasStrictSlotTimers && startCursor >= utc)
+                    if (newForSection.All(s => s.AllocatedSeconds.HasValue) && startCursor >= utc)
                     {
                         var firstSlot = newForSection.OrderBy(s => s.SlotOrderInSection).First();
                         var firstDeadline = TicketSectionClockHelper.MinUtc(

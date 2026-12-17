@@ -438,7 +438,8 @@ public static class TicketSectionClockHelper
                 orderedSections,
                 slotStates,
                 utc,
-                slotState => db.TicketSlotStates.Add(slotState)))
+                slotState => db.TicketSlotStates.Add(slotState),
+                initializingTicket: true))
             {
                 dirty = true;
             }

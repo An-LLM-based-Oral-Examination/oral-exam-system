@@ -139,6 +139,27 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         Guid? activeSectionId = null;
         IReadOnlyList<KioskMediaPreCacheItemDto> mediaPreCache = [];
 
+        var rawSectionStates = await _context.TicketSectionStates
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .OrderBy(s => s.SectionOrderIndex)
+            .ToListAsync(cancellationToken);
+        if (rawSectionStates.Count > 0)
+        {
+            sectionStates = TicketSectionClockHelper.ToDtos(rawSectionStates, nowUtc);
+            activeSectionId = TicketSectionClockHelper.GetActiveSection(rawSectionStates)?.SectionId;
+        }
+
+        var rawSlotStates = await _context.TicketSlotStates
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .OrderBy(s => s.SlotOrderInSection)
+            .ToListAsync(cancellationToken);
+        var timedSections = rawSlotStates.Where(s => s.AllocatedSeconds.HasValue)
+            .Select(s => s.SectionStateId).ToHashSet();
+        var timedSectionIds = rawSectionStates.Where(s => timedSections.Contains(s.Id))
+            .Select(s => s.SectionId).ToHashSet();
+
         List<ExamSetQuestion> examSetQuestions = [];
         Dictionary<Guid, CourseQuestionType> questionTypesById = [];
         if (ticket.SessionSet is not null)
@@ -348,8 +369,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         .ThenBy(q => q.OrderIndex)
                         .Select(q => q.QuestionId)
                         .ToList(),
-                    HasStrictSlotTimers: sec.HasStrictSlotTimers,
-                    AllowSlotCarryOver: sec.AllowSlotCarryOver,
+                    HasStrictSlotTimers: timedSectionIds.Contains(sec.Id),
+                    AllowSlotCarryOver: timedSectionIds.Contains(sec.Id) && sec.AllowSlotCarryOver,
                     SlotIds: (sec.Slots ?? [])
                         .OrderBy(sl => sl.SlotOrderInSection)
                         .Select(sl => sl.Id)
@@ -357,22 +378,6 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 .ToList();
         }
 
-        var rawSectionStates = await _context.TicketSectionStates
-            .AsNoTracking()
-            .Where(s => s.TicketId == ticket.Id)
-            .OrderBy(s => s.SectionOrderIndex)
-            .ToListAsync(cancellationToken);
-        if (rawSectionStates.Count > 0)
-        {
-            sectionStates = TicketSectionClockHelper.ToDtos(rawSectionStates, nowUtc);
-            activeSectionId = TicketSectionClockHelper.GetActiveSection(rawSectionStates)?.SectionId;
-        }
-
-        var rawSlotStates = await _context.TicketSlotStates
-            .AsNoTracking()
-            .Where(s => s.TicketId == ticket.Id)
-            .OrderBy(s => s.SlotOrderInSection)
-            .ToListAsync(cancellationToken);
         var slotStates = TicketSlotClockHelper.ToDtos(rawSlotStates, rawSectionStates, nowUtc);
         var activeSlot = TicketSlotClockHelper.GetActiveTimedSlot(rawSlotStates);
         var activeSlotRemainingSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(activeSlot?.DeadlineUtc, nowUtc);
