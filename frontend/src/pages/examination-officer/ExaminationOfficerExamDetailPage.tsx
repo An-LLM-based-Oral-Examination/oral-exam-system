@@ -1492,8 +1492,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         const normalizedShiftStatus = (shift.status ?? '').trim().toLowerCase()
                         const isPreOpenEditable =
                           normalizedShiftStatus === 'scheduled' && !shift.isExamPublished
-                        const canReassignStaffAfterLock =
-                          !isPreOpenEditable &&
+                        const canReassignStaff =
                           normalizedShiftStatus !== 'cancelled' &&
                           !shift.isGradesPublished &&
                           typeof officialExamService.reassignShiftStaff === 'function'
@@ -1513,7 +1512,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             >
                               Cập nhật ca
                             </button>
-                            {canReassignStaffAfterLock ? (
+                            {canReassignStaff ? (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1938,6 +1937,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             {formatEoTimeRange(shift.startTime, shift.endTime)}
                             {shiftDur !== null ? ` (${shiftDur} phút)` : ''}
                           </p>
+                          <p className="mt-1 text-xs text-[#526D8F]">
+                            Giám thị:{' '}
+                            <strong className="font-semibold text-[#0F2854]">
+                              {shift.proctorName ||
+                                (shift.proctorUserId ? 'Chưa cập nhật' : 'Chưa gán')}
+                            </strong>{' '}
+                            · Giám khảo:{' '}
+                            <strong className="font-semibold text-[#0F2854]">
+                              {shift.examinerName ||
+                                (shift.examinerUserId ? 'Chưa cập nhật' : 'Chưa gán')}
+                            </strong>
+                          </p>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           <span className={statusMeta.chipClass}>{statusMeta.label}</span>
@@ -2019,6 +2030,32 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             className={cn(eoUi.btnPrimary, 'h-9 px-3 text-xs')}
                           >
                             <CheckCircle2 className="size-3.5" /> Mở đề thi
+                          </button>
+                        ) : null}
+                        {normalizedStatus !== 'cancelled' &&
+                        !shift.isGradesPublished &&
+                        typeof officialExamService.reassignShiftStaff === 'function' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReassignStaffTarget({
+                                shiftId: shift.id,
+                                shiftName: shift.shiftName,
+                                roomLab: shift.roomLab,
+                                shiftStatus: shift.status,
+                                courseId: session?.courseId,
+                                semesterId: session?.semesterId,
+                                startTime: shift.startTime,
+                                endTime: shift.endTime,
+                                proctorUserId: shift.proctorUserId,
+                                proctorName: shift.proctorName,
+                                examinerUserId: shift.examinerUserId,
+                                examinerName: shift.examinerName,
+                              })
+                            }
+                            className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
+                          >
+                            <UserCog className="size-4" /> Đổi Giám thị / Giám khảo
                           </button>
                         ) : null}
                       </div>
@@ -2190,6 +2227,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                                 shiftId: shift.id,
                                 shiftName: shift.shiftName,
                                 roomLab: shift.roomLab,
+                                shiftStatus: shift.status,
                                 courseId: session?.courseId,
                                 semesterId: session?.semesterId,
                                 startTime: shift.startTime,

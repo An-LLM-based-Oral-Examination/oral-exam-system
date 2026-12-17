@@ -401,8 +401,9 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeDisabled()
+    expect(screen.queryByText(/Sinh viên dự kiến/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
 
     rerender(
       <CreateSingleShiftDialog
@@ -428,10 +429,9 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
 
-    // Removing the broken file re-enables both Apply buttons
+    // Removing the broken file re-enables Step 1 progression
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
@@ -441,17 +441,20 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Áp dụng' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled()
   })
 
-  it('offers inline TBM exam request inside CreateSingleShiftDialog defaulting to max students per room when exam sets are insufficient', async () => {
+  it('offers inline TBM exam request on Step 3 of CreateSingleShiftDialog defaulting to max students per room when exam sets are insufficient', async () => {
     const onRequestPreparation = vi.fn().mockResolvedValue(undefined)
     const baseForm = createInitialShiftForm()
     baseForm.semesterId = 'sem-1'
     baseForm.courseId = 'course-1'
     baseForm.shifts[0].startTime = '2099-12-10T08:00'
     baseForm.shifts[0].endTime = '2099-12-10T09:00'
+    baseForm.shifts[0].rooms = [
+      { id: 'room-1', roomLab: 'Phòng 101', maxSeats: '14', proctorUserId: 'p1', examinerUserId: 'e1' },
+      { id: 'room-2', roomLab: 'Phòng 102', maxSeats: '13', proctorUserId: 'p2', examinerUserId: 'e2' },
+    ]
 
     render(
       <CreateSingleShiftDialog
@@ -525,26 +528,17 @@ describe('EO Shift Staff & Time UX Helpers', () => {
           feSession: null,
           reSession: null,
         }}
-        selectedCourseSessions={[
-          {
-            id: 'session-fe-1',
-            courseId: 'course-1',
-            semesterId: 'sem-1',
-            examAttemptType: 'FE',
-            title: 'CSD201 · FALL-TEST · Thi lần 1',
-            examDate: '2099-12-10',
-            hasFollowUp: false,
-            maxFollowUpQuestions: 2,
-            examInputMode: 'VoiceOnly',
-            transcriptBufferSeconds: 60,
-            status: 'scheduled',
-            activeShiftCount: 2,
-          },
-        ]}
-        existingAttemptActiveShiftCount={2}
+        selectedCourseSessions={[]}
+        existingAttemptActiveShiftCount={0}
         existingPreparation={null}
-        proctorOptions={[]}
-        examinerOptions={[]}
+        proctorOptions={[
+          { userId: 'p1', fullName: 'Giám thị 1' },
+          { userId: 'p2', fullName: 'Giám thị 2' },
+        ]}
+        examinerOptions={[
+          { userId: 'e1', fullName: 'Giám khảo 1' },
+          { userId: 'e2', fullName: 'Giám khảo 2' },
+        ]}
         shiftForm={baseForm}
         error=""
         offeringsError=""
@@ -558,7 +552,9 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu TBM/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục: Xem lại/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Yêu cầu TBM làm đề/i }))
     const inlineDialog = await screen.findByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' })
     const setsInput = inlineDialog.querySelector('#inline-prep-sets') as HTMLInputElement
     // 27 students split across 2 rooms -> max 14 students per room!
@@ -586,6 +582,11 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     const baseForm = createInitialShiftForm()
     baseForm.semesterId = 'sem-1'
     baseForm.courseId = 'course-1'
+    baseForm.shifts[0].startTime = '2099-12-10T08:00'
+    baseForm.shifts[0].endTime = '2099-12-10T09:00'
+    baseForm.shifts[0].rooms = [
+      { id: 'room-1', roomLab: 'Phòng 101', maxSeats: '24', proctorUserId: 'p1', examinerUserId: 'e1' },
+    ]
 
     render(
       <CreateSingleShiftDialog
@@ -659,26 +660,11 @@ describe('EO Shift Staff & Time UX Helpers', () => {
           feSession: null,
           reSession: null,
         }}
-        selectedCourseSessions={[
-          {
-            id: 'session-fe-1',
-            courseId: 'course-1',
-            semesterId: 'sem-1',
-            examAttemptType: 'FE',
-            title: 'CSD201 · FALL-TEST · Thi lần 1',
-            examDate: '2099-12-10',
-            hasFollowUp: false,
-            maxFollowUpQuestions: 2,
-            examInputMode: 'VoiceOnly',
-            transcriptBufferSeconds: 60,
-            status: 'scheduled',
-            activeShiftCount: 2,
-          },
-        ]}
-        existingAttemptActiveShiftCount={2}
+        selectedCourseSessions={[]}
+        existingAttemptActiveShiftCount={0}
         existingPreparation={null}
-        proctorOptions={[]}
-        examinerOptions={[]}
+        proctorOptions={[{ userId: 'p1', fullName: 'Giám thị 1' }]}
+        examinerOptions={[{ userId: 'e1', fullName: 'Giám khảo 1' }]}
         shiftForm={baseForm}
         error=""
         offeringsError=""
@@ -692,7 +678,9 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu TBM/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục: Xem lại/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Yêu cầu TBM làm đề/i }))
     const inlineDialog = await screen.findByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' })
     const setsInput = inlineDialog.querySelector('#inline-prep-sets') as HTMLInputElement
     const deadlineInput = inlineDialog.querySelector('#inline-prep-deadline') as HTMLInputElement
@@ -718,13 +706,16 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(screen.getByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' })).toBeInTheDocument()
   })
 
-  it('enforces Strict Gate Q7 in CreateSingleShiftDialog by disabling inline TBM request when session has 0 active shifts', () => {
+  it('allows early inline TBM request on Step 3 when no session exists and blocks Step 1 when matching attempt is already completed', async () => {
     const onRequestPreparation = vi.fn().mockResolvedValue(undefined)
     const baseForm = createInitialShiftForm()
     baseForm.semesterId = 'sem-1'
     baseForm.courseId = 'course-1'
     baseForm.shifts[0].startTime = '2099-12-10T08:00'
     baseForm.shifts[0].endTime = '2099-12-10T09:00'
+    baseForm.shifts[0].rooms = [
+      { id: 'room-1', roomLab: 'Phòng 101', maxSeats: '24', proctorUserId: 'p1', examinerUserId: 'e1' },
+    ]
 
     const commonProps = {
       open: true,
@@ -798,8 +789,8 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         reSession: null,
       },
       existingPreparation: null,
-      proctorOptions: [],
-      examinerOptions: [],
+      proctorOptions: [{ userId: 'p1', fullName: 'Giám thị 1' }],
+      examinerOptions: [{ userId: 'e1', fullName: 'Giám khảo 1' }],
       shiftForm: baseForm,
       error: '',
       offeringsError: '',
@@ -816,15 +807,17 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       <CreateSingleShiftDialog {...commonProps} selectedCourseSessions={[]} />,
     )
 
-    // Allows early inline request even when no session/shift has been created yet
-    const requestBtnNoSession = screen.getByRole('button', { name: /Yêu cầu TBM/i })
+    // Allows early inline request on Step 3 even when no session/shift has been created yet
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Tiếp tục: Xem lại/i }))
+    const requestBtnNoSession = await screen.findByRole('button', { name: /Yêu cầu TBM làm đề/i })
     expect(requestBtnNoSession).toBeEnabled()
     fireEvent.click(requestBtnNoSession)
     expect(
       screen.getByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
     ).toBeInTheDocument()
 
-    // Still blocks inline request if matching attempt session is already completed/cancelled
+    // Still disables inline request if matching attempt session becomes completed/cancelled
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
@@ -848,7 +841,8 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
-    const requestBtnCompleted = screen.getByRole('button', { name: /Yêu cầu TBM/i })
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
+    const requestBtnCompleted = screen.getByRole('button', { name: /Yêu cầu TBM làm đề/i })
     expect(requestBtnCompleted).toBeDisabled()
     expect(onRequestPreparation).not.toHaveBeenCalled()
   })

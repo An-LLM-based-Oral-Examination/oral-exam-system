@@ -25,7 +25,7 @@ import { toast } from '@/components/common/toastStore'
 import { questionService } from '@/services/question.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { DIFFICULTY_LABELS, preparationError } from '@/lib/examPreparation'
-import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
+import { isEnglishCourseCode, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { roundScore, roundWeight } from '@/lib/questionValidation'
 import {
   bloomOptions,
@@ -83,13 +83,15 @@ function isAudioRequiredForSlot(
 function validateSlotQuestion(
   slot: QuestionSlot,
   activeClos: CourseClo[],
+  isEnglishCourse = false,
 ): Record<string, string> {
   const found = questionErrors(
     slot.question,
     activeClos,
     slot.targetCloId,
-    slot.bloomLevel,
+    isEnglishCourse ? null : slot.bloomLevel,
     slotToConstraints(slot),
+    { isEnglishCourse },
   )
   if (
     isAudioRequiredForSlot(slot, slot.question) &&
@@ -125,6 +127,7 @@ export function ExamPaperAuthoringDialog({
   onClose: () => void
   onSaved: () => void
 }) {
+  const isEnglishCourse = isEnglishCourseCode(preparation.courseCode)
   const activeClos = resolveBlueprintActiveClos(clos, blueprint, officialBlueprint)
   const [slots, setSlots] = useState<QuestionSlot[]>(() =>
     initialSlots(blueprint, activeClos, paper, officialBlueprint),
@@ -208,7 +211,7 @@ export function ExamPaperAuthoringDialog({
     }
   }, [blueprint.totalQuestions, slots, yellowUsageMap])
   const completed = slots.filter(
-    (s) => touched(s.question) && !Object.keys(validateSlotQuestion(s, activeClos)).length,
+    (s) => touched(s.question) && !Object.keys(validateSlotQuestion(s, activeClos, isEnglishCourse)).length,
   ).length
   const remaining = slots.filter((s) => !touched(s.question))
   const aiEligibleRemaining = remaining.filter(
@@ -241,7 +244,7 @@ export function ExamPaperAuthoringDialog({
   function selectStep(step: 1 | 2) {
     if (!slot) return
     if (step === 2 && slot.step === 1 && slot.question.origin !== 'bank') {
-      const validation = validateSlotQuestion(slot, activeClos)
+      const validation = validateSlotQuestion(slot, activeClos, isEnglishCourse)
       const contentErrors = Object.fromEntries(
         Object.entries(validation).filter(([key]) => isStepOneErrorKey(key)),
       )
@@ -284,7 +287,11 @@ export function ExamPaperAuthoringDialog({
     setReplacement(undefined)
   }
   function fromBank(incoming: IncomingQuestion[], emptyOnly: boolean) {
-    const plan = placementPlan(slots, incoming, { emptyOnly })
+    const plan = placementPlan(slots, incoming, {
+      emptyOnly,
+      ignoreDifficulty: isEnglishCourse,
+      ignoreBloom: isEnglishCourse,
+    })
     setBank(false)
     if (plan.some((p) => touched(slots[p.target].question))) setReplacement(plan)
     else applyPlan(plan)
@@ -331,7 +338,13 @@ export function ExamPaperAuthoringDialog({
         incoming.some((q) => !activeClos.some((c) => c.id === q.question.cloId))
       )
         throw new Error('AI trả về chưa đúng số câu, độ khó hoặc phạm vi CLO. Hãy thử lại.')
-      applyPlan(placementPlan(slots, incoming, { emptyOnly: true }))
+      applyPlan(
+        placementPlan(slots, incoming, {
+          emptyOnly: true,
+          ignoreDifficulty: isEnglishCourse,
+          ignoreBloom: isEnglishCourse,
+        }),
+      )
       setAi(false)
       toast.success('Đã thêm đề xuất AI. Hãy rà soát trước khi lưu.')
     } catch (failure) {
@@ -344,10 +357,10 @@ export function ExamPaperAuthoringDialog({
   async function save() {
     if (pending.current || uploading) return
     const invalid = slots.findIndex(
-      (s) => touched(s.question) && Object.keys(validateSlotQuestion(s, activeClos)).length,
+      (s) => touched(s.question) && Object.keys(validateSlotQuestion(s, activeClos, isEnglishCourse)).length,
     )
     if (invalid >= 0) {
-      const found = validateSlotQuestion(slots[invalid], activeClos)
+      const found = validateSlotQuestion(slots[invalid], activeClos, isEnglishCourse)
       setIndex(invalid)
       setErrors(found)
       setSlots((current) =>
@@ -419,12 +432,12 @@ export function ExamPaperAuthoringDialog({
             sampleAnswer: q.sampleAnswer.trim(),
             keyPoints: q.keyPoints,
             difficulty: slots[i].difficulty,
-            bloomLevel: q.bloomLevel,
+            bloomLevel: q.bloomLevel || 'Apply',
             source: q.origin === 'ai' ? 'flm_api' : 'manual',
             usageScope: 'exam',
             isPaperPrivate: true,
             hasFollowUp: false,
-            cloId: q.cloId,
+            cloId: q.cloId || activeClos[0]?.id || clos[0]?.id || null,
             ...(resolvedQuestionTypeId ? { questionTypeId: resolvedQuestionTypeId } : {}),
             imageUrl: safeImageUrl,
             imageDescription: safeImageDescription,
@@ -522,18 +535,22 @@ export function ExamPaperAuthoringDialog({
                   <span className="font-bold whitespace-nowrap text-[#1C4D8D]">
                     {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút
                   </span>
-                  <span className="rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#14765e]">
-                    Dễ {blueprint.easyCount}
-                  </span>
-                  <span className="rounded-full border border-[#eed39a] bg-[#fff4df] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#855209]">
-                    TB {blueprint.mediumCount}
-                  </span>
-                  <span className="rounded-full border border-[#efbdc6] bg-[#fdf0f2] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#b8344b]">
-                    Khó {blueprint.hardCount}
-                  </span>
-                  <span className="text-[11px] font-medium whitespace-nowrap text-[#4A6788]">
-                    · {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
-                  </span>
+                  {!isEnglishCourse && (
+                    <>
+                      <span className="rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#14765e]">
+                        Dễ {blueprint.easyCount}
+                      </span>
+                      <span className="rounded-full border border-[#eed39a] bg-[#fff4df] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#855209]">
+                        TB {blueprint.mediumCount}
+                      </span>
+                      <span className="rounded-full border border-[#efbdc6] bg-[#fdf0f2] px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-[#b8344b]">
+                        Khó {blueprint.hardCount}
+                      </span>
+                      <span className="text-[11px] font-medium whitespace-nowrap text-[#4A6788]">
+                        · {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
               <div
@@ -593,14 +610,16 @@ export function ExamPaperAuthoringDialog({
               <p className="text-sm font-bold text-[#1C4D8D]">
                 {completed}/{slots.length} câu hoàn chỉnh
               </p>
-              <p className="mt-1 text-xs text-[#1E3A5F]">
-                {difficulties
-                  .map(
-                    (d) =>
-                      `${DIFFICULTY_LABELS[d]} ${slots.filter((s) => s.difficulty === d && touched(s.question)).length}/${slots.filter((s) => s.difficulty === d).length}`,
-                  )
-                  .join(' · ')}
-              </p>
+              {!isEnglishCourse && (
+                <p className="mt-1 text-xs text-[#1E3A5F]">
+                  {difficulties
+                    .map(
+                      (d) =>
+                        `${DIFFICULTY_LABELS[d]} ${slots.filter((s) => s.difficulty === d && touched(s.question)).length}/${slots.filter((s) => s.difficulty === d).length}`,
+                    )
+                    .join(' · ')}
+                </p>
+              )}
             </div>
             <button type="button" className={ds.outlineButton} disabled={blocked} onClick={close}>
               Hủy
@@ -608,7 +627,7 @@ export function ExamPaperAuthoringDialog({
             <button
               type="button"
               className={ds.primaryButton}
-              disabled={blocked || !activeClos.length || !slots.length}
+              disabled={blocked || (!isEnglishCourse && !activeClos.length) || !slots.length}
               onClick={() => void save()}
             >
               <Save className="size-4" />
@@ -622,7 +641,7 @@ export function ExamPaperAuthoringDialog({
             <ExamLoadError message={error} />
           </div>
         )}
-        {!activeClos.length && (
+        {!isEnglishCourse && !activeClos.length && (
           <div className="shrink-0 p-4 pb-0">
             <ExamLoadError message="Không còn CLO đang hoạt động trong cấu trúc. Liên hệ Trưởng bộ môn để kiểm tra phân công." />
           </div>
@@ -673,7 +692,7 @@ export function ExamPaperAuthoringDialog({
           >
             {slots.map((s, i) => {
               const filled = touched(s.question)
-              const validation = validateSlotQuestion(s, activeClos)
+              const validation = validateSlotQuestion(s, activeClos, isEnglishCourse)
               const complete = filled && !Object.keys(validation).length
               const missingContent = Object.keys(validation).some((key) => isStepOneErrorKey(key))
               const state = !filled
@@ -790,19 +809,21 @@ export function ExamPaperAuthoringDialog({
                     >
                       {s.question.title || 'Chưa có câu hỏi'}
                     </span>
-                    <span className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <QuestionDifficultyBadge difficulty={s.difficulty} />
-                      {s.targetCloCode && (
-                        <span className="rounded-md border border-[#D3E1EE] bg-[#F4F8FC] px-1.5 py-0.5 text-[11px] font-medium text-[#33547A]">
-                          {s.targetCloCode}
-                        </span>
-                      )}
-                      {s.bloomLevel && (
-                        <span className="rounded-md border border-[#D3E1EE] bg-[#F4F8FC] px-1.5 py-0.5 text-[11px] font-medium text-[#33547A]">
-                          {s.bloomLevel}
-                        </span>
-                      )}
-                    </span>
+                    {(!isEnglishCourse || Boolean(s.targetCloCode) || Boolean(s.bloomLevel)) && (
+                      <span className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {!isEnglishCourse && <QuestionDifficultyBadge difficulty={s.difficulty} />}
+                        {!isEnglishCourse && s.targetCloCode && (
+                          <span className="rounded-md border border-[#D3E1EE] bg-[#F4F8FC] px-1.5 py-0.5 text-[11px] font-medium text-[#33547A]">
+                            {s.targetCloCode}
+                          </span>
+                        )}
+                        {!isEnglishCourse && s.bloomLevel && (
+                          <span className="rounded-md border border-[#D3E1EE] bg-[#F4F8FC] px-1.5 py-0.5 text-[11px] font-medium text-[#33547A]">
+                            {s.bloomLevel}
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </button>
                 </Fragment>
               )
@@ -841,6 +862,7 @@ export function ExamPaperAuthoringDialog({
         <DialogScope name={paperCode.trim() || 'Bộ đề đang soạn'}>
           <PaperBankDialog
             courseId={preparation.courseId}
+            courseCode={preparation.courseCode}
             paperId={draftId ?? paper?.id}
             sessionId={preparation.sessionId}
             blueprint={blueprint}
@@ -895,7 +917,7 @@ export function ExamPaperAuthoringDialog({
                 >
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <span className={fieldLabelClass()}>Câu hỏi mới</span>
-                    <QuestionDifficultyBadge difficulty={p.difficulty} />
+                    {!isEnglishCourse && <QuestionDifficultyBadge difficulty={p.difficulty} />}
                   </div>
                   <p className="mb-[10px] text-sm font-bold wrap-anywhere text-[#0F2854]">
                     {p.question.title}
@@ -913,11 +935,11 @@ export function ExamPaperAuthoringDialog({
                         )
                       }
                       options={slots.flatMap((s, n) =>
-                        s.difficulty === p.difficulty &&
+                        (isEnglishCourse || s.difficulty === p.difficulty) &&
                         (!s.questionTypeId ||
                           s.questionTypeId === (p.question.questionTypeId ?? null)) &&
                         (!s.targetCloId || s.targetCloId === (p.question.cloId || null)) &&
-                        (!s.bloomLevel || s.bloomLevel === p.question.bloomLevel) &&
+                        (isEnglishCourse || !s.bloomLevel || s.bloomLevel === p.question.bloomLevel) &&
                         slotMatchesAudio(
                           s,
                           Boolean(p.question.hasAudio || p.question.audioObjectKey),
@@ -926,7 +948,7 @@ export function ExamPaperAuthoringDialog({
                           ? [
                               {
                                 value: String(n),
-                                label: `Câu ${n + 1}${s.questionTypeName ? ` · ${s.questionTypeName}` : ''} · ${DIFFICULTY_LABELS[s.difficulty]} · ${touched(s.question) ? 'Đã có nội dung' : 'Trống'}`,
+                                label: `Câu ${n + 1}${s.questionTypeName ? ` · ${s.questionTypeName}` : ''}${!isEnglishCourse ? ` · ${DIFFICULTY_LABELS[s.difficulty]}` : ''} · ${touched(s.question) ? 'Đã có nội dung' : 'Trống'}`,
                               },
                             ]
                           : [],
@@ -984,32 +1006,36 @@ export function ExamPaperAuthoringDialog({
                 <div>
                   <h3 className="text-sm font-bold text-[#0F2854]">Câu hỏi cần tạo</h3>
                   <p className="mt-1 text-xs text-[#1E3A5F]">
-                    Theo độ khó và phạm vi CLO được giao.
+                    {isEnglishCourse
+                      ? 'Sinh tự động cho các vị trí trống đủ điều kiện trong khung đề.'
+                      : 'Theo độ khó và phạm vi CLO được giao.'}
                   </p>
                 </div>
                 <span className={ds.infoChip}>{aiEligibleRemaining.length} câu</span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {difficulties.map((difficulty) => (
-                  <div
-                    key={difficulty}
-                    className={cn(
-                      'min-w-0 rounded-xl border px-3 py-2',
-                      difficulty === 'easy'
-                        ? 'border-[#a9dfc7] bg-[#eaf8f1]'
-                        : difficulty === 'medium'
-                          ? 'border-[#eed39a] bg-[#fff4df]'
-                          : 'border-[#efbdc6] bg-[#fdf0f2]',
-                    )}
-                  >
-                    <QuestionDifficultyBadge difficulty={difficulty} />
-                    <p className="mt-1 text-base font-bold text-[#0F2854] tabular-nums">
-                      {aiEligibleRemaining.filter((s) => s.difficulty === difficulty).length}{' '}
-                      <span className="text-xs font-medium text-[#1E3A5F]">câu</span>
-                    </p>
-                  </div>
-                ))}
-              </div>
+              {!isEnglishCourse && (
+                <div className="grid grid-cols-3 gap-2">
+                  {difficulties.map((difficulty) => (
+                    <div
+                      key={difficulty}
+                      className={cn(
+                        'min-w-0 rounded-xl border px-3 py-2',
+                        difficulty === 'easy'
+                          ? 'border-[#a9dfc7] bg-[#eaf8f1]'
+                          : difficulty === 'medium'
+                            ? 'border-[#eed39a] bg-[#fff4df]'
+                            : 'border-[#efbdc6] bg-[#fdf0f2]',
+                      )}
+                    >
+                      <QuestionDifficultyBadge difficulty={difficulty} />
+                      <p className="mt-1 text-base font-bold text-[#0F2854] tabular-nums">
+                        {aiEligibleRemaining.filter((s) => s.difficulty === difficulty).length}{' '}
+                        <span className="text-xs font-medium text-[#1E3A5F]">câu</span>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
               <p className="border-t border-[#CBD8E6] pt-3 text-xs leading-relaxed text-[#1E3A5F]">
                 AI chỉ điền các câu còn trống. Câu đã soạn được giữ nguyên.
                 {remaining.length > aiEligibleRemaining.length
@@ -1065,7 +1091,6 @@ export function ExamPaperAuthoringDialog({
                 className={ds.dangerButton}
                 onClick={() => {
                   if (confirmClose) {
-                    onSaved()
                     onClose()
                   } else if (clearIndex !== undefined) {
                     const clearedTarget = clearIndex
@@ -1075,7 +1100,10 @@ export function ExamPaperAuthoringDialog({
                           ? {
                               ...s,
                               question: {
-                                ...emptyQuestion(s.targetCloId ?? activeClos[0]?.id ?? ''),
+                                ...emptyQuestion(s.targetCloId ?? activeClos[0]?.id ?? '', {
+                                  isEnglishCourse,
+                                  archetypeCode: s.archetypeCode,
+                                }),
                                 questionTypeId: s.questionTypeId ?? null,
                                 archetypeCode: s.archetypeCode,
                                 items:

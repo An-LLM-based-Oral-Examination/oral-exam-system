@@ -804,4 +804,206 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     fireEvent.click(addStudentBtn)
     expect(await screen.findByRole('dialog', { name: /Thí sinh trong phòng/i })).toBeInTheDocument()
   })
+
+  it('ExaminationOfficerExamDetailPage exposes Đổi Giám thị / Giám khảo directly on Step 2 (pre-open) and Step 4 shift cards', async () => {
+    const futureStart = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    const futureEnd = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'ENT001',
+        title: 'ENT001 · FE',
+        examDate: futureStart.slice(0, 10),
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceWithTranscriptEdit',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        candidateCount: 3,
+        allocatedCandidateCount: 3,
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-preopen-1',
+        sessionId: 'session-1',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 101',
+        startTime: futureStart,
+        endTime: futureEnd,
+        proctorUserId: 'p1',
+        proctorName: 'Giam Thi 1',
+        examinerUserId: 'e1',
+        examinerName: 'Ly Minh Chau',
+        status: 'scheduled',
+        isExamPublished: false,
+        isGradesPublished: false,
+        maxSeats: 3,
+        assignedTicketsCount: 3,
+      },
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('button', { name: 'Cập nhật ca' })).toBeEnabled()
+    const step2ReassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
+    expect(step2ReassignBtn).toBeEnabled()
+    fireEvent.click(step2ReassignBtn)
+    expect(await screen.findByRole('dialog', { name: /Đổi Giám thị \/ Giám khảo/i })).toBeInTheDocument()
+
+    unmount()
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=4']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Giam Thi 1')).toBeInTheDocument()
+    expect(screen.getByText('Ly Minh Chau')).toBeInTheDocument()
+    const step4ReassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
+    expect(step4ReassignBtn).toBeEnabled()
+    fireEvent.click(step4ReassignBtn)
+    expect(await screen.findByRole('dialog', { name: /Đổi Giám thị \/ Giám khảo/i })).toBeInTheDocument()
+  })
+
+  it('ExaminationOfficerExamDetailPage Step 5 passes shiftStatus=completed to ReassignShiftStaffDialog so proctor is locked', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        title: 'PRN231 · FE',
+        examDate: '2026-11-20',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 30,
+        status: 'completed',
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-done-1',
+        sessionId: 'session-1',
+        shiftName: 'Ca 1 Hoàn Tất',
+        roomLab: 'LAB-301',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        proctorUserId: 'p1',
+        proctorName: 'Trần Giám Thị',
+        examinerUserId: 'e1',
+        examinerName: 'Nguyễn Giám Khảo',
+        status: 'completed',
+        isExamPublished: true,
+        isGradesPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 10,
+      },
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=5']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const reassignBtn = await screen.findByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
+    fireEvent.click(reassignBtn)
+
+    const dialog = await screen.findByRole('dialog', { name: /Đổi Giám thị \/ Giám khảo/i })
+    expect(dialog.querySelector('#reassign-shift-proctor')).toBeDisabled()
+    expect(dialog.querySelector('#reassign-shift-examiner')).toBeEnabled()
+  })
+
+  it('ExaminationOfficerExamDetailPage hides Đổi Giám thị / Giám khảo when shift is cancelled or grades are published', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        title: 'PRN231 · FE',
+        examDate: '2026-11-20',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 30,
+        status: 'completed',
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-cancelled-1',
+        sessionId: 'session-1',
+        shiftName: 'Ca Hủy',
+        roomLab: 'LAB-101',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        proctorUserId: 'p1',
+        proctorName: 'Trần Giám Thị',
+        examinerUserId: 'e1',
+        examinerName: 'Nguyễn Giám Khảo',
+        status: 'cancelled',
+        isExamPublished: false,
+        isGradesPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 0,
+      },
+      {
+        id: 'shift-published-grades-1',
+        sessionId: 'session-1',
+        shiftName: 'Ca Đã Công Bố',
+        roomLab: 'LAB-102',
+        startTime: '2026-11-20T10:00:00.000Z',
+        endTime: '2026-11-20T11:30:00.000Z',
+        proctorUserId: 'p1',
+        proctorName: 'Trần Giám Thị',
+        examinerUserId: 'e1',
+        examinerName: 'Nguyễn Giám Khảo',
+        status: 'completed',
+        isExamPublished: true,
+        isGradesPublished: true,
+        maxSeats: 24,
+        assignedTicketsCount: 10,
+      },
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Ca Hủy/)).toBeInTheDocument()
+    expect(screen.getByText(/Ca Đã Công Bố/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })).not.toBeInTheDocument()
+  })
 })

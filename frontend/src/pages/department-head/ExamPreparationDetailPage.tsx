@@ -68,9 +68,12 @@ import {
   preparationError,
 } from '@/lib/examPreparation'
 import {
+  ARCHETYPE_BADGE_CLASSES,
   getArchetypeMeta,
   getGradingModeMeta,
+  isEnglishCourseCode,
   normalizeQuestionArchetype,
+  requiresMandatoryVoiceOnly,
 } from '@/lib/mf04V4Archetypes'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import type {
@@ -614,20 +617,24 @@ export function ExamPreparationDetailPage() {
                         v{v3Blueprint.version} · {v3Blueprint.sections.length} Phần ·{' '}
                         {v3Blueprint.totalQuestions} câu · {v3Blueprint.durationMinutes}p
                       </p>
-                      <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                        Dễ {v3Blueprint.easyCount} / TB {v3Blueprint.mediumCount} / Khó{' '}
-                        {v3Blueprint.hardCount}
-                      </p>
+                      {!isEnglishCourseCode(v3Blueprint.courseCode || preparation.courseCode) && (
+                        <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                          Dễ {v3Blueprint.easyCount} / TB {v3Blueprint.mediumCount} / Khó{' '}
+                          {v3Blueprint.hardCount}
+                        </p>
+                      )}
                     </>
                   ) : hasBlueprint && blueprint ? (
                     <>
                       <p className="mt-1 text-sm font-bold text-[#0F2854]">
                         {blueprint.totalQuestions} câu · {blueprint.durationMinutes}p
                       </p>
-                      <p className="mt-0.5 text-xs text-[#1E3A5F]">
-                        Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
-                        {blueprint.hardCount}
-                      </p>
+                      {!isEnglishCourseCode(preparation.courseCode) && (
+                        <p className="mt-0.5 text-xs text-[#1E3A5F]">
+                          Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
+                          {blueprint.hardCount}
+                        </p>
+                      )}
                     </>
                   ) : (
                     <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
@@ -1169,12 +1176,18 @@ export function ExamPreparationDetailPage() {
                       {displayedModalBlueprint.sections.length} Phần ·{' '}
                       {displayedModalBlueprint.totalQuestions} câu hỏi
                     </span>
-                    <span className="text-[#9EB7D2]">·</span>
-                    <span>
-                      Dễ {displayedModalBlueprint.easyCount} / TB{' '}
-                      {displayedModalBlueprint.mediumCount} / Khó{' '}
-                      {displayedModalBlueprint.hardCount}
-                    </span>
+                    {!isEnglishCourseCode(
+                      displayedModalBlueprint.courseCode || preparation.courseCode,
+                    ) && (
+                      <>
+                        <span className="text-[#9EB7D2]">·</span>
+                        <span>
+                          Dễ {displayedModalBlueprint.easyCount} / TB{' '}
+                          {displayedModalBlueprint.mediumCount} / Khó{' '}
+                          {displayedModalBlueprint.hardCount}
+                        </span>
+                      </>
+                    )}
                     <span className="text-[#9EB7D2]">·</span>
                     <span>Mục tiêu {displayedModalBlueprint.requiredSetCount} bộ đề</span>
                   </div>
@@ -1200,18 +1213,22 @@ export function ExamPreparationDetailPage() {
                             </h4>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
-                              {sec.hasStrictSlotTimers && (
-                                <span className={ds.infoChip}>
-                                  Đồng hồ cứng vị trí ·{' '}
-                                  {sec.allowSlotCarryOver
-                                    ? 'Chuyển giờ dư trong Phần'
-                                    : 'Không chuyển giờ dư'}
-                                </span>
-                              )}
                             </div>
                           </div>
                           {sec.description && (
                             <p className="mt-1.5 text-xs text-[#1E3A5F]">{sec.description}</p>
+                          )}
+                          {sec.scoringRuleNotes?.trim() && (
+                            <p className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                              <strong className="text-[#0F2854]">Quy chế chấm: </strong>
+                              {sec.scoringRuleNotes}
+                            </p>
+                          )}
+                          {sec.authoringGuidelineNotes?.trim() && (
+                            <p className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                              <strong className="text-[#0F2854]">Quy chuẩn soạn đề: </strong>
+                              {sec.authoringGuidelineNotes}
+                            </p>
                           )}
                           <div className="mt-2 divide-y divide-[#EEF3F8]">
                             {sec.slots.map((slot) => {
@@ -1227,28 +1244,33 @@ export function ExamPreparationDetailPage() {
                                 <div key={slot.id} className="space-y-1.5 py-2 text-xs text-[#1E3A5F]">
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
-                                      <strong className="text-[#0F2854]">
-                                        Câu {slot.globalOrderIndex}:
-                                      </strong>{' '}
-                                      {slot.questionTypeName} ·{' '}
-                                      {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
-                                      {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
-                                      {slot.cloCode ?? 'Bất kỳ CLO'}
+                                      {isEnglishCourseCode(
+                                        displayedModalBlueprint.courseCode ||
+                                          preparation.courseCode,
+                                      ) ? (
+                                        <strong className="text-[#0F2854]">
+                                          Câu {slot.globalOrderIndex}: {slot.questionTypeName}
+                                        </strong>
+                                      ) : (
+                                        <>
+                                          <strong className="text-[#0F2854]">
+                                            Câu {slot.globalOrderIndex}:
+                                          </strong>{' '}
+                                          {slot.questionTypeName} ·{' '}
+                                          {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                                          {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                                          {slot.cloCode ?? 'Bất kỳ CLO'}
+                                        </>
+                                      )}
                                     </div>
                                     <span className={cn(ds.successChip, 'shrink-0 tabular-nums')}>
                                       {slot.maxPoints.toFixed(2)} đ
                                     </span>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1">
-                                    {!slotMeta.isSimpleStandard && (
-                                      <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
-                                    )}
-                                    {slot.durationSeconds != null && (
-                                      <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
-                                    )}
-                                    {slot.prepSeconds != null && slot.prepSeconds > 0 && (
-                                      <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-                                    )}
+                                    <span className={ARCHETYPE_BADGE_CLASSES[slotMeta.badgeTone]}>
+                                      {slotMeta.shortLabel}
+                                    </span>
                                     {maxSub > 0 && (
                                       <span className={ds.infoChip}>
                                         {minSub === maxSub
@@ -1276,11 +1298,18 @@ export function ExamPreparationDetailPage() {
                                           {getGradingModeMeta(slot.gradingMode).shortLabel}
                                         </span>
                                       )}
-                                    {slotArch !== 'TEXT_WRITING' && (
+                                    {slotArch === 'TEXT_WRITING' ? (
+                                      <span className={ds.successChip}>Không ghi âm</span>
+                                    ) : (
                                       <span className={ds.mutedChip}>
-                                        {slot.inputMode === 'VoiceOnly'
-                                          ? 'Chỉ ghi âm'
-                                          : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                                        {requiresMandatoryVoiceOnly(
+                                          slotArch,
+                                          slot.gradingMode ?? slotMeta.defaultGradingMode,
+                                        )
+                                          ? 'Bắt buộc ghi âm'
+                                          : slot.inputMode === 'VoiceOnly'
+                                            ? 'Chỉ ghi âm'
+                                            : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
                                       </span>
                                     )}
                                     {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
@@ -1289,6 +1318,20 @@ export function ExamPreparationDetailPage() {
                                       </span>
                                     )}
                                   </div>
+                                  {slot.scoringRuleNotes?.trim() && (
+                                    <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                                      <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>
+                                      {slot.scoringRuleNotes}
+                                    </p>
+                                  )}
+                                  {slot.authoringGuidelineNotes?.trim() && (
+                                    <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                                      <strong className="text-[#0F2854]">
+                                        Quy chuẩn soạn đề riêng:{' '}
+                                      </strong>
+                                      {slot.authoringGuidelineNotes}
+                                    </p>
+                                  )}
                                 </div>
                               )
                             })}
@@ -1310,15 +1353,19 @@ export function ExamPreparationDetailPage() {
                     <div className="flex flex-wrap gap-2 rounded-xl border border-[#CBD8E6] bg-white p-3.5">
                       <span className={ds.infoChip}>{blueprint.totalQuestions} câu hỏi</span>
                       <span className={ds.infoChip}>{blueprint.durationMinutes} phút</span>
-                      <span className={ds.infoChip}>
-                        Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
-                        {blueprint.hardCount}
-                      </span>
-                      <span className={ds.infoChip}>
-                        {blueprint.cloIds.length > 0
-                          ? `${blueprint.cloIds.length} CLO`
-                          : 'Bất kỳ CLO hoạt động'}
-                      </span>
+                      {!isEnglishCourseCode(preparation.courseCode) && (
+                        <>
+                          <span className={ds.infoChip}>
+                            Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
+                            {blueprint.hardCount}
+                          </span>
+                          <span className={ds.infoChip}>
+                            {blueprint.cloIds.length > 0
+                              ? `${blueprint.cloIds.length} CLO`
+                              : 'Bất kỳ CLO hoạt động'}
+                          </span>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1442,6 +1489,7 @@ export function ExamPreparationDetailPage() {
           <ExamPaperReviewDrawer
             key={selected.id}
             paper={selected}
+            courseCode={preparation.courseCode}
             author={authorName(selected)}
             clos={data.clos}
             readOnly={sessionLocked}

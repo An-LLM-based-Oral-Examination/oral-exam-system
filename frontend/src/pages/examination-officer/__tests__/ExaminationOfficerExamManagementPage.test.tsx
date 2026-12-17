@@ -148,8 +148,10 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
   const selectCourse = async () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
-    const courseSelect = dialog.getByLabelText(/Môn thi trong học kỳ/)
-    await waitFor(() => expect(courseSelect).toHaveValue('course-1'))
+    expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+    )
   }
 
   const goToStep2 = () => {
@@ -229,8 +231,10 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(screen.queryByLabelText(/Học kỳ/)).not.toBeInTheDocument()
     await openCreateDialog()
     await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
-    await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
-    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeDisabled()
+    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
+    expect(dialog.getByText(/PRN231 —/)).toBeInTheDocument()
+    expect(dialog.queryByText(/Sinh viên dự kiến/i)).not.toBeInTheDocument()
     expect(listSemesters).toHaveBeenCalledWith()
     expect(listSemesterCourseOfferings).toHaveBeenCalledWith('semester-1')
     expect(screen.queryByText('Tạo kỳ thi')).not.toBeInTheDocument()
@@ -279,8 +283,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
         screen.getByText(/Môn học này chưa có lớp\/đợt mở trong học kỳ đang chọn/i),
       ).toBeInTheDocument(),
     )
-    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
-    expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toBeDisabled()
+    expect(screen.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
     expect(listSemesterCourseOfferings).toHaveBeenLastCalledWith('semester-2')
   })
@@ -411,9 +414,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() =>
-      expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'),
-    )
+    await selectCourse()
     goToStep2()
     await waitFor(() => {
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0)
@@ -464,9 +465,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() =>
-      expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'),
-    )
+    await selectCourse()
     goToStep2()
     await waitFor(() => {
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0)
@@ -514,9 +513,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    await waitFor(() =>
-      expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'),
-    )
+    await selectCourse()
     goToStep2()
     await waitFor(() => {
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0)
@@ -827,7 +824,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
     expect(await screen.findByText(/Hợp lệ: 20 thí sinh/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i }))
+    goToStep2()
     await waitFor(() =>
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
     )
@@ -912,7 +909,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     })
     expect(await screen.findByText(/Hợp lệ: 10 thí sinh/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i }))
+    goToStep2()
     await waitFor(() =>
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
     )
@@ -1029,7 +1026,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       )
 
       await openCreateDialog()
-      await waitFor(() => expect(screen.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
+      await selectCourse()
 
       const csvFile = new File(['student_code\nSE190001\nSE190002\nSE190003'], 'dssv_test_3_sv.csv', {
         type: 'text/csv',
@@ -1039,7 +1036,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       })
       expect(await screen.findByText(/Hợp lệ: 3 thí sinh/)).toBeInTheDocument()
 
-      fireEvent.click(screen.getByRole('button', { name: /Áp dụng đề xuất & sang Bước 2/i }))
+      goToStep2()
       await waitFor(() =>
         expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
       )
@@ -1431,13 +1428,13 @@ describe('ExaminationOfficerExamManagementPage', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
     fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
 
-    // Locked course stays preserved in #exam-course and shows warning because SU26 does not offer PRN231
+    // Locked course stays preserved without redundant #exam-course select and shows warning because SU26 does not offer PRN231
     await waitFor(() =>
       expect(
         dialog.getByText(/Môn học này chưa có lớp\/đợt mở trong học kỳ đang chọn/i),
       ).toBeInTheDocument(),
     )
-    expect(dialog.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
 
     // Close dialog -> navigate back to Course-First list -> main grid still displays FA26 offering PRN231 (not overwritten by SU26 SWT301)
@@ -1606,7 +1603,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await waitFor(() =>
       expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
     )
-    expect(dialog.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1')
+    expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     goToStep2()
     await waitFor(() =>
       expect(screen.getAllByRole('option', { name: /Nguyễn Giám thị/ })).not.toHaveLength(0),
@@ -1620,7 +1617,9 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     await openCreateDialog()
     const reopened = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
-    await waitFor(() => expect(reopened.getByLabelText(/Môn thi trong học kỳ/)).toHaveValue('course-1'))
+    await waitFor(() =>
+      expect(reopened.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+    )
     expect(reopened.queryByText(/Đang tải danh sách môn/i)).not.toBeInTheDocument()
   })
 

@@ -51,6 +51,7 @@ import {
 import {
   getArchetypeMeta,
   getGradingModeMeta,
+  isEnglishCourseCode,
   normalizeQuestionArchetype,
 } from '@/lib/mf04V4Archetypes'
 import { examPreparationService as service } from '@/services/examPreparation.service'
@@ -232,8 +233,9 @@ export function ExamAuthoringDetailPage() {
       ['OFFICIAL', 'SUBMITTED_FOR_REVIEW'].includes(p.status) ||
       isPaperHandedOver(p, handedOverSetIds),
   ).length
+  const isEnglishCourse = isEnglishCourseCode(officialBlueprint?.courseCode ?? prep.courseCode)
   const ready = papers.filter(
-    (p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos, officialBlueprint),
+    (p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos, officialBlueprint, prep.courseCode),
   )
   const expectedTotalQuestions =
     officialBlueprint?.sections && officialBlueprint.sections.length > 0
@@ -365,9 +367,14 @@ export function ExamAuthoringDetailPage() {
                 {prep.semesterCode}
               </p>
               <p className="mt-2 text-sm leading-relaxed font-semibold text-[#1C4D8D]">
-                {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút · Dễ{' '}
-                {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó {blueprint.hardCount} ·{' '}
-                {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
+                {blueprint.totalQuestions} câu · {blueprint.durationMinutes} phút
+                {!isEnglishCourse && (
+                  <>
+                    {' · '}Dễ {blueprint.easyCount} / TB {blueprint.mediumCount} / Khó{' '}
+                    {blueprint.hardCount} ·{' '}
+                    {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
+                  </>
+                )}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <span className={ds.infoChip}>Được giao {assignment.setCount} bộ đề</span>
@@ -685,11 +692,15 @@ export function ExamAuthoringDetailPage() {
                   {officialBlueprint.sections.length} Phần · {officialBlueprint.totalQuestions} câu
                   hỏi
                 </span>
-                <span className="text-[#9EB7D2]">·</span>
-                <span>
-                  Dễ {officialBlueprint.easyCount} / TB {officialBlueprint.mediumCount} / Khó{' '}
-                  {officialBlueprint.hardCount}
-                </span>
+                {!isEnglishCourse && (
+                  <>
+                    <span className="text-[#9EB7D2]">·</span>
+                    <span>
+                      Dễ {officialBlueprint.easyCount} / TB {officialBlueprint.mediumCount} / Khó{' '}
+                      {officialBlueprint.hardCount}
+                    </span>
+                  </>
+                )}
                 <span className="text-[#9EB7D2]">·</span>
                 <span>Mục tiêu {officialBlueprint.requiredSetCount} bộ đề</span>
               </div>
@@ -710,16 +721,22 @@ export function ExamAuthoringDetailPage() {
                       </h4>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
-                        {sec.hasStrictSlotTimers && (
-                          <span className={ds.infoChip}>Đồng hồ cứng theo vị trí</span>
-                        )}
-                        {sec.allowSlotCarryOver && (
-                          <span className={ds.mutedChip}>Chuyển giờ dư trong phần</span>
-                        )}
                       </div>
                     </div>
                     {sec.description && (
                       <p className="mt-1.5 text-xs text-[#1E3A5F]">{sec.description}</p>
+                    )}
+                    {sec.scoringRuleNotes?.trim() && (
+                      <p className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                        <strong className="text-[#0F2854]">Quy chế chấm: </strong>
+                        {sec.scoringRuleNotes}
+                      </p>
+                    )}
+                    {sec.authoringGuidelineNotes?.trim() && (
+                      <p className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                        <strong className="text-[#0F2854]">Quy chuẩn soạn đề: </strong>
+                        {sec.authoringGuidelineNotes}
+                      </p>
                     )}
                     <div className="mt-2 divide-y divide-[#EEF3F8]">
                       {sec.slots.map((slot) => {
@@ -735,10 +752,15 @@ export function ExamAuthoringDetailPage() {
                                 <strong className="text-[#0F2854]">
                                   Câu {slot.globalOrderIndex}:
                                 </strong>{' '}
-                                {slot.questionTypeName} ·{' '}
-                                {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
-                                {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
-                                {slot.cloCode ?? 'Bất kỳ CLO'}
+                                {slot.questionTypeName}
+                                {!isEnglishCourse && (
+                                  <>
+                                    {' · '}
+                                    {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                                    {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                                    {slot.cloCode ?? 'Bất kỳ CLO'}
+                                  </>
+                                )}
                               </div>
                               <span className={cn(ds.successChip, 'shrink-0 tabular-nums')}>
                                 {slot.maxPoints.toFixed(2)} đ
@@ -753,15 +775,6 @@ export function ExamAuthoringDetailPage() {
                                   slot.gradingMode !== 'TRANSCRIPT_RUBRIC') && (
                                   <span className={ds.mutedChip}>
                                     {getGradingModeMeta(slot.gradingMode).shortLabel}
-                                  </span>
-                                )}
-                              {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
-                                <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-                              )}
-                              {typeof slot.durationSeconds === 'number' &&
-                                slot.durationSeconds > 0 && (
-                                  <span className={ds.mutedChip}>
-                                    Thời lượng {slot.durationSeconds}s
                                   </span>
                                 )}
                               {(slot.maxSubItems ?? 0) > 0 && (
@@ -793,6 +806,20 @@ export function ExamAuthoringDetailPage() {
                                 </span>
                               )}
                             </div>
+                            {slot.scoringRuleNotes?.trim() && (
+                              <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                                <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>
+                                {slot.scoringRuleNotes}
+                              </p>
+                            )}
+                            {slot.authoringGuidelineNotes?.trim() && (
+                              <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                                <strong className="text-[#0F2854]">
+                                  Quy chuẩn soạn đề riêng:{' '}
+                                </strong>
+                                {slot.authoringGuidelineNotes}
+                              </p>
+                            )}
                           </div>
                         )
                       })}
@@ -843,6 +870,7 @@ export function ExamAuthoringDetailPage() {
         <ExamPaperReviewDrawer
           key={selected.id}
           paper={selected}
+          courseCode={prep.courseCode}
           author={user?.fullName ?? 'Bạn'}
           clos={data.clos}
           readOnly

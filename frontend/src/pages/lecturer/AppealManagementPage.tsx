@@ -52,6 +52,7 @@ import { ReviewTabs, ReviewAnswer, ReviewPoints, ReviewScopeHeader, CONFIDENCE_T
 import { isAbsentOverrideReason } from '@/components/examination-officer/eoFormatters'
 import { ExamReviewDetailSurface, ReviewNavigation } from './ExamReviewDetailSurface'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   resolveTranscriptHighlightTone,
@@ -404,7 +405,11 @@ function AppealManagementPageContent({
   const [waveformSeekState, setWaveformSeekState] = useState<
     (WaveformSeekRequest & { scopeKey: string }) | null
   >(null)
+  const [followUpSeekState, setFollowUpSeekState] = useState<
+    (WaveformSeekRequest & { submissionId: string }) | null
+  >(null)
   const inlineWaveformContainerRef = useRef<HTMLDivElement>(null)
+  const followUpWaveformRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const pendingInlineScrollRef = useRef(false)
   const inlineSeekNonceRef = useRef(0)
 
@@ -457,6 +462,7 @@ function AppealManagementPageContent({
       setSelected(appeal)
       setSelectedSubmissionId(appeal?.submissionId ?? '')
       setWaveformSeekState(null)
+      setFollowUpSeekState(null)
       setTimelineSelection({ scopeKey: '', markerIndex: null })
       setLecturerId('')
       setScoreDraft(null)
@@ -1837,17 +1843,34 @@ function AppealManagementPageContent({
                         ? findReviewSubmission(scopedParts, targetSubId) ?? scopedParts[0] ?? appealedMainSub
                         : findReviewSubmission(mainSubs, targetSubId) ?? mainSubs[0] ?? null
                       const itemTarget = appealedMainSub && scopedParts.includes(appealedMainSub) ? appealedMainSub.submissionId : null
-                      const activeSubId = activeSub
-                        ? activeSub.submissionId
+                      const activeIsMissing =
+                        activeSub?.answerStatus === 'MISSING' ||
+                        Boolean(activeSub?.submissionId && activeSub.submissionId.startsWith('missing:'))
+                      const rawActiveSubId = activeSub
+                        ? activeIsMissing
+                          ? null
+                          : activeSub.submissionId
                         : (evidence.submissionId ?? null)
-                      const activeFollowUps = filterFollowUpsForSubmission(
-                        evidence.followUpItems ?? [],
-                        activeSub,
-                        mainSubs.length,
-                      )
-                      const activeAudioUrl = activeSub ? activeSub.audioR2Url : evidence.audioR2Url
+                      const activeSubId =
+                        rawActiveSubId && !rawActiveSubId.startsWith('missing:')
+                          ? rawActiveSubId
+                          : null
+                      const activeFollowUps = activeIsMissing
+                        ? []
+                        : filterFollowUpsForSubmission(
+                            evidence.followUpItems ?? [],
+                            activeSub,
+                            mainSubs.length,
+                          )
+                      const activeAudioUrl = activeSub
+                        ? activeIsMissing
+                          ? null
+                          : activeSub.audioR2Url
+                        : evidence.audioR2Url
                       const activeAudioHash = activeSub
-                        ? activeSub.audioHashSha256
+                        ? activeIsMissing
+                          ? null
+                          : activeSub.audioHashSha256
                         : evidence.audioHashSha256
                       const activeTranscript = activeSub
                         ? activeSub.transcriptWhisper
@@ -1993,6 +2016,7 @@ function AppealManagementPageContent({
                                     onClick={() => {
                                       setSelectedSubmissionId(sub.submissionId)
                                       setWaveformSeekState(null)
+                                      setFollowUpSeekState(null)
                                       setTimelineSelection({ scopeKey: '', markerIndex: null })
                                     }}
                                     className={cn(
@@ -2128,7 +2152,7 @@ function AppealManagementPageContent({
                                 hashSha256={activeAudioHash}
                                 studentCode={evidence.studentCode}
                                 seatNumber={evidence.seatNumber}
-                                ticketId={evidence.ticketId}
+                                ticketId={activeIsMissing ? null : evidence.ticketId}
                                 submissionId={activeSubId}
                                 timelineMarkers={activeTimelineMarkers}
                                 selectedMarkerIndex={selectedMarkerIndex}
@@ -2147,6 +2171,26 @@ function AppealManagementPageContent({
                                 }
                                 onSeekHandled={handleInlineSeekHandled}
                               />
+                              {(activeSub?.pronunciationAssessment ?? (!mainSubs.length ? evidence.pronunciationAssessment : null)) && (
+                                <PronunciationAssessmentCard
+                                  compact
+                                  assessment={(activeSub?.pronunciationAssessment ?? evidence.pronunciationAssessment)!}
+                                  onSeekToMs={
+                                    activeAudioUrl
+                                      ? (offsetMs) => {
+                                          pendingInlineScrollRef.current = true
+                                          inlineSeekNonceRef.current += 1
+                                          setWaveformSeekState({
+                                            scopeKey: activeTimelineScopeKey,
+                                            timeSec: Math.max(0, offsetMs / 1000),
+                                            nonce: inlineSeekNonceRef.current,
+                                            autoPlay: true,
+                                          })
+                                        }
+                                      : undefined
+                                  }
+                                />
+                              )}
                             </div>
                           )}
                           <div className="grid gap-3 text-xs text-[#1E3A5F] sm:grid-cols-2">
@@ -2249,16 +2293,58 @@ function AppealManagementPageContent({
                                       </p>
                                     ) : null}
                                     {fu.audioR2Url ? (
-                                      <WaveformPlayer
-                                        key={`appeal-inline-fu-${fu.submissionId}`}
-                                        audioUrl={fu.audioR2Url}
-                                        hashSha256={fu.audioHashSha256}
-                                        studentCode={`${evidence.studentCode}-FU${fu.followUpIndex}`}
-                                        seatNumber={evidence.seatNumber}
-                                        ticketId={evidence.ticketId}
-                                        submissionId={fu.submissionId}
-                                        timelineMarkers={fu.timelineMarkers}
-                                        enableKeyboardShortcuts={false}
+                                      <div
+                                        ref={(el) => {
+                                          followUpWaveformRefs.current[fu.submissionId] = el
+                                        }}
+                                      >
+                                        <WaveformPlayer
+                                          key={`appeal-inline-fu-${fu.submissionId}`}
+                                          audioUrl={fu.audioR2Url}
+                                          hashSha256={fu.audioHashSha256}
+                                          studentCode={`${evidence.studentCode}-FU${fu.followUpIndex}`}
+                                          seatNumber={evidence.seatNumber}
+                                          ticketId={evidence.ticketId}
+                                          submissionId={fu.submissionId}
+                                          timelineMarkers={fu.timelineMarkers}
+                                          seekRequest={
+                                            followUpSeekState?.submissionId === fu.submissionId
+                                              ? {
+                                                  timeSec: followUpSeekState.timeSec,
+                                                  nonce: followUpSeekState.nonce,
+                                                  autoPlay: followUpSeekState.autoPlay,
+                                                }
+                                              : null
+                                          }
+                                          onSeekHandled={(handledNonce) =>
+                                            setFollowUpSeekState((prev) =>
+                                              prev?.nonce === handledNonce ? null : prev,
+                                            )
+                                          }
+                                          enableKeyboardShortcuts={false}
+                                        />
+                                      </div>
+                                    ) : null}
+                                    {fu.pronunciationAssessment ? (
+                                      <PronunciationAssessmentCard
+                                        compact
+                                        assessment={fu.pronunciationAssessment}
+                                        onSeekToMs={
+                                          fu.audioR2Url
+                                            ? (offsetMs) => {
+                                                inlineSeekNonceRef.current += 1
+                                                setFollowUpSeekState({
+                                                  submissionId: fu.submissionId,
+                                                  timeSec: Math.max(0, offsetMs / 1000),
+                                                  nonce: inlineSeekNonceRef.current,
+                                                  autoPlay: true,
+                                                })
+                                                scrollElementIntoViewNearest(
+                                                  followUpWaveformRefs.current[fu.submissionId],
+                                                )
+                                              }
+                                            : undefined
+                                        }
                                       />
                                     ) : null}
                                   </article>

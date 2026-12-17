@@ -1343,7 +1343,6 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
       step: 1,
       archetypeCode: 'ORAL_STANDARD',
       keepStimulusVisible: true,
-      prepSeconds: 30,
       targetCloId: CLO_1.id,
       targetCloCode: CLO_1.cloCode,
       question: emptyQuestion(CLO_1.id),
