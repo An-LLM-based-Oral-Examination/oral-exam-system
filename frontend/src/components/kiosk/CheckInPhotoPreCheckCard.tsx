@@ -142,6 +142,7 @@ export function CheckInPhotoPreCheckCard({
   const autoStartAttemptedTicketRef = useRef<string | null>(null)
   const captureInFlightRef = useRef(false)
   const blobObjectUrlRef = useRef<string | null>(null)
+  const retakingRef = useRef(false)
 
   const revokeFallbackBlobPreview = useCallback(() => {
     if (blobObjectUrlRef.current) {
@@ -270,7 +271,7 @@ export function CheckInPhotoPreCheckCard({
   }, [effectivePhase, videoFrameReady])
 
   useEffect(() => {
-    if (hasCheckInPhoto && !retaking) {
+    if (hasCheckInPhoto && !retaking && !retakingRef.current) {
       stopCamera()
     }
   }, [hasCheckInPhoto, retaking, stopCamera])
@@ -344,6 +345,7 @@ export function CheckInPhotoPreCheckCard({
       setFallbackBlobPreviewUrl(nextBlobPreviewUrl)
       setLocalPreviewUrl(response.previewUrl || null)
       setLocalCapturedAt(response.capturedAtUtc || new Date().toISOString())
+      retakingRef.current = false
       setRetaking(false)
       setCameraError(null)
       setUploadError(null)
@@ -355,6 +357,7 @@ export function CheckInPhotoPreCheckCard({
       if (!mountedRef.current) return
       setUploadError(mapUploadErrorMessage(captureOrUploadError))
       setPhase(hasCheckInPhoto ? 'confirmed' : 'idle')
+      retakingRef.current = false
       setRetaking(false)
     } finally {
       captureInFlightRef.current = false
@@ -363,12 +366,14 @@ export function CheckInPhotoPreCheckCard({
 
   const handleStartRetake = () => {
     if (disabled) return
+    retakingRef.current = true
     setRetaking(true)
     setUploadError(null)
     void startCamera()
   }
 
   const handleCancelRetake = () => {
+    retakingRef.current = false
     stopCamera()
     setVideoFrameReady(false)
     setRetaking(false)
