@@ -2023,6 +2023,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
+        public DbSet<ExamRecoveryIncident> ExamRecoveryIncidents => inner.ExamRecoveryIncidents;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
         public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;

@@ -52,6 +52,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<OfficialExamSession> OfficialExamSessions { get; set; }
     public virtual DbSet<OfficialExamCandidate> OfficialExamCandidates { get; set; } = null!;
     public virtual DbSet<RealExamSessionShift> RealExamSessionShifts { get; set; }
+    public virtual DbSet<ExamRecoveryIncident> ExamRecoveryIncidents { get; set; }
     public virtual DbSet<StudentExamTicket> StudentExamTickets { get; set; }
     public virtual DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; set; }
     public DbSet<PronunciationAssessment> PronunciationAssessments => Set<PronunciationAssessment>();
@@ -1192,8 +1193,26 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         });
 
         // 22. student_exam_tickets
+        modelBuilder.Entity<ExamRecoveryIncident>(entity =>
+        {
+            entity.ToTable("exam_recovery_incidents");
+            entity.Property(i => i.CompensationSeconds).HasDefaultValue(0);
+            entity.HasIndex(i => i.TicketId).IsUnique().HasFilter("\"Kind\" = 'SESSION_INTERRUPTED' AND \"Status\" IN ('OPEN','FORWARDED','APPROVED')");
+            entity.HasKey(i => i.Id);
+            entity.HasOne<StudentExamTicket>().WithMany().HasForeignKey(i => i.TicketId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(i => new { i.TicketId, i.Status });
+            entity.Property(i => i.Kind).HasMaxLength(40);
+            entity.Property(i => i.Status).HasMaxLength(30);
+            entity.Property(i => i.CaptureId).HasMaxLength(128);
+            entity.Property(i => i.Reason).HasMaxLength(500);
+        });
+
         modelBuilder.Entity<StudentExamTicket>(entity =>
         {
+            entity.Property(t => t.ResumeState).HasColumnName("resume_state").HasMaxLength(24);
+            entity.Property(t => t.CompensatedSeconds).HasColumnName("compensated_seconds").HasDefaultValue(0);
+            entity.Property(t => t.PendingAnswerCount).HasColumnName("pending_answer_count").HasDefaultValue(0);
+            entity.Property(t => t.LastSyncAt).HasColumnName("last_sync_at");
             entity.ToTable("student_exam_tickets", t =>
             {
                 t.HasCheckConstraint("ck_tickets_seat", "seat_number >= 1 AND seat_number <= 40");

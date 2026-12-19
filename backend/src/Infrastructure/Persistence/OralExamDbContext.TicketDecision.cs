@@ -4,6 +4,14 @@ namespace OralExamination.Infrastructure.Persistence;
 
 public partial class OralExamDbContext
 {
+    public async Task LockRecordingQuotaAsync(Guid sessionId, Guid studentId, CancellationToken ct)
+    {
+        if (!Database.IsRelational()) return;
+        if (Database.CurrentTransaction is null) throw new InvalidOperationException("A ticket transaction is required.");
+        var key = $"recording:{sessionId:N}:{studentId:N}";
+        await Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+    }
+
     public async Task<T> ExecuteTicketDecisionAsync<T>(Guid ticketId, Func<CancellationToken, Task<T>> decision, CancellationToken cancellationToken = default)
     {
         if (!Database.IsRelational())
