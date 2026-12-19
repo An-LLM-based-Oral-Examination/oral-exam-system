@@ -60,7 +60,7 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
-            requireBoundDevice: true);
+            requireBoundDevice: true, requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(deviceError);
@@ -82,7 +82,7 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
         }
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);

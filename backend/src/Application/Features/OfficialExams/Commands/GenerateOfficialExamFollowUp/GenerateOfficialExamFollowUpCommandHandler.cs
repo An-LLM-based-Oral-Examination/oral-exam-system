@@ -51,7 +51,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<OfficialExamNextFollowUpResponse>.Failure(deviceError);
@@ -73,7 +73,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var nowUtc = DateTime.UtcNow;
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<OfficialExamNextFollowUpResponse>.Failure(shiftWindowError);
@@ -1138,7 +1138,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
             if (ticket is not null && ticket.ExamDeadlineUtc.HasValue)
             {
-                var shiftEndUtc = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
+                var shiftEndUtc = TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket));
                 ticket.ExamDeadlineUtc = TicketSectionClockHelper.MinUtc(
                     TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value).AddSeconds(compensatedSeconds),
                     shiftEndUtc);
@@ -1326,7 +1326,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var revalidatedDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (revalidatedDeviceError is not null)
         {
             return (revalidatedDeviceError, null);
@@ -1347,7 +1347,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             return ("CONFLICT: Ca thi không tồn tại hoặc chưa mở phát đề.", null);
         }
 
-        var shiftError = ExamShiftWindow.ValidateActiveSubmissionWindow(trackedTicket.Shift, nowUtc);
+        var shiftError = ExamShiftWindow.ValidateActiveSubmissionWindow(trackedTicket.Shift, nowUtc, trackedTicket);
         var effectiveExamDeadline = trackedTicket.ExamDeadlineUtc.HasValue
             ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(trackedTicket, trackedTicket.Shift)
             : null;

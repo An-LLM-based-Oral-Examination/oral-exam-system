@@ -87,7 +87,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
-            requireBoundDevice: true);
+            requireBoundDevice: true, requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<ConsumeSlotAudioPlayResponse>.Failure(deviceError);
@@ -109,7 +109,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
         }
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<ConsumeSlotAudioPlayResponse>.Failure(shiftWindowError);

@@ -55,7 +55,7 @@ public static class TicketSectionClockHelper
     {
         if (ticket.ExamDeadlineUtc.HasValue && shift is not null && shift.EndTime != default)
         {
-            return MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
+            return ticket.CompensatedSeconds > 0 ? AsUtc(ticket.ExamDeadlineUtc.Value) : MinUtc(ticket.ExamDeadlineUtc.Value, shift.EndTime);
         }
 
         if (ticket.ExamDeadlineUtc.HasValue)
@@ -331,7 +331,7 @@ public static class TicketSectionClockHelper
         CancellationToken ct)
     {
         var utc = AsUtc(nowUtc);
-        var shiftEndUtc = shift.EndTime != default ? AsUtc(shift.EndTime) : utc.AddMinutes(60);
+        var shiftEndUtc = shift.EndTime != default ? AsUtc(ExamShiftWindow.EndFor(ticket, shift)) : utc.AddMinutes(60);
 
         OfficialExamSessionSet? sessionSet = null;
         if (ticket.SessionSetId.HasValue)
@@ -446,6 +446,11 @@ public static class TicketSectionClockHelper
 
             if (alreadyExpiredPastGrace)
             {
+                // Recovery-aware clients finalize explicitly after delivery, never extend the answering window.
+                if (ticket.LastSyncAt.HasValue) {
+                    await db.SaveChangesAsync(ct);
+                    return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: false, slotStates, null);
+                }
                 await AutoSubmitExpiredTicketAsync(db, ticket, sessionSet?.ExamSetId, slotStates, utc, ct);
                 await db.SaveChangesAsync(ct);
                 return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: true, slotStates, null);
@@ -470,6 +475,11 @@ public static class TicketSectionClockHelper
             if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                 && utc > effectiveExamDeadlineWithGrace)
             {
+                // Recovery-aware clients finalize explicitly after delivery, never extend the answering window.
+                if (ticket.LastSyncAt.HasValue) {
+                    await db.SaveChangesAsync(ct);
+                    return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: false, slotStates, null);
+                }
                 await AutoSubmitExpiredTicketAsync(db, ticket, sessionSet?.ExamSetId, slotStates, utc, ct);
                 await db.SaveChangesAsync(ct);
                 return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: true, slotStates, null);
@@ -560,6 +570,11 @@ public static class TicketSectionClockHelper
                     TicketSlotClockHelper.CloseOpenSlotsForSection(slotStates, openState.Id, effectiveExamDeadline, isSectionTimeout: true);
                 }
 
+                // Recovery-aware clients finalize explicitly after delivery, never extend the answering window.
+                if (ticket.LastSyncAt.HasValue) {
+                    await db.SaveChangesAsync(ct);
+                    return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: false, slotStates, null);
+                }
                 await AutoSubmitExpiredTicketAsync(db, ticket, sessionSet?.ExamSetId, slotStates, utc, ct);
                 await db.SaveChangesAsync(ct);
                 return new TicketSectionClockOutcome(states, null, AutoSubmittedOnTimeout: true, slotStates, null);

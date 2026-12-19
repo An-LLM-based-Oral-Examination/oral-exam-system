@@ -1544,7 +1544,7 @@ public class OfficialExamsController : ControllerBase
             remoteIp,
             DateTime.UtcNow,
             deviceId,
-            kioskVersion), cancellationToken);
+            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1567,7 +1567,8 @@ public class OfficialExamsController : ControllerBase
             DateTime.UtcNow,
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
-            ResolveKioskVersion()), cancellationToken);
+            ResolveKioskVersion(),
+            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: true), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }

@@ -114,7 +114,7 @@ public sealed class CompleteTicketSlotCommandHandler(
                 return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.ShiftNotFound);
             }
 
-            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
             if (preShiftWindowError is not null)
             {
                 return Result<CompleteTicketSlotResponse>.Failure(preShiftWindowError);
@@ -243,7 +243,7 @@ public sealed class CompleteTicketSlotCommandHandler(
             return Result<CompleteTicketSlotResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<CompleteTicketSlotResponse>.Failure(shiftWindowError);

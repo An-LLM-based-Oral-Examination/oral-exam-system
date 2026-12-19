@@ -954,7 +954,8 @@ public sealed record StudentWorkstationTicketResponse(
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
     DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
-    string? ExamDistributionMode = null);
+    string? ExamDistributionMode = null,
+    string? ResumeState = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,
