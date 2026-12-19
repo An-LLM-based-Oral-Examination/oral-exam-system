@@ -424,6 +424,9 @@ public sealed class OverrideExamScoreCommandHandler
         {
             foreach (var submission in nonDraftSubmissions)
             {
+                // Ghi đè toàn vé là quyết định cuối của Giám khảo: gỡ cờ duyệt từng từ để vé không kẹt
+                // ở OfficialExamTicketScoreHelper.HasPendingPronunciationReview (khóa vé/chốt ca/công bố).
+                submission.RequiresPronunciationReview = false;
                 submission.FinalScore = roundedAuditedScore;
                 submission.GradingStatus = "audited";
             }

@@ -196,18 +196,37 @@ internal static class OfficialExamShiftCloseHelper
         DateTime closedAtUtc,
         CancellationToken ct)
     {
-        var violationLockedTicketIds = await context.StudentExamTickets
-            .AsNoTracking()
+        var violationLockedTickets = await context.StudentExamTickets
+            .Include(t => t.SectionStates)
+                .ThenInclude(section => section.SlotStates)
+            .Include(t => t.SlotStates)
+            .AsSplitQuery()
             .Where(t => t.ShiftId == shiftId
                 && t.Status == ExamTicketStatus.Locked
                 && !t.IsLocked)
-            .Select(t => t.Id)
             .ToListAsync(ct);
 
-        if (violationLockedTicketIds.Count == 0)
+        if (violationLockedTickets.Count == 0)
         {
             return;
         }
+
+        // Vé bị Kiosk khóa do vi phạm vẫn có thể còn Phần/Slot đang mở: GradingJob.WaitForSectionStateId chỉ được
+        // dispatcher nhận khi Phần COMPLETED/TIMED_OUT, nên phải đóng Phần/Slot và niêm phong lượt ghi âm đã chọn.
+        foreach (var lockedTicket in violationLockedTickets)
+        {
+            TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
+                lockedTicket.SectionStates,
+                closedAtUtc,
+                SectionCompletionReason.TicketLocked);
+            TicketSlotClockHelper.CloseOpenSlotsOnFinalize(
+                lockedTicket.SlotStates,
+                closedAtUtc,
+                SlotCompletionReason.TicketLocked);
+            await RecordingPolicy.SealPendingAsync(context, lockedTicket.Id, null, closedAtUtc, ct);
+        }
+
+        var violationLockedTicketIds = violationLockedTickets.Select(t => t.Id).ToList();
 
         var lockedDrafts = await context.ExamQuestionSubmissions
             .Where(s => violationLockedTicketIds.Contains(s.TicketId)

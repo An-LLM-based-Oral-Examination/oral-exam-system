@@ -472,6 +472,18 @@ public partial class OralExamDbContext
         return true;
     }
 
+    public virtual Task<T> ExecuteAdminPrivilegeMutationAsync<T>(
+        Func<CancellationToken, Task<T>> mutation,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsNpgsql())
+        {
+            return mutation(cancellationToken);
+        }
+
+        return ExecuteTransactionLockAsync("admin-privilege-mutation", mutation, cancellationToken);
+    }
+
     private async Task<T> ExecuteTransactionLockAsync<T>(string key, Func<CancellationToken, Task<T>> mutation,
         CancellationToken cancellationToken, Guid? joiningShiftId = null)
     {

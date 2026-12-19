@@ -829,6 +829,52 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             }
         }
 
+        // Lượt ghi âm là chứng cứ chấm điểm: không cho thêm/sửa/xóa khi vé đã One-Way Lock trong CSDL.
+        // Luồng hợp lệ (RecordingPolicy.Seal lúc khóa vé/chốt ca) chạy cùng SaveChanges với IsLocked = true,
+        // lúc đó CSDL vẫn chưa khóa nên không bị chặn.
+        foreach (var entry in context.ChangeTracker.Entries<RecordingTake>().Where(IsAddedModifiedOrDeleted))
+        {
+            if (entry.Entity.SubmissionId != Guid.Empty)
+            {
+                plan.CandidateOfficialSubmissionIds.Add(entry.Entity.SubmissionId);
+            }
+
+            if (entry.State is EntityState.Modified or EntityState.Deleted
+                && entry.Property(nameof(RecordingTake.SubmissionId)).OriginalValue is Guid originalTakeSubmissionId
+                && originalTakeSubmissionId != Guid.Empty)
+            {
+                plan.CandidateOfficialSubmissionIds.Add(originalTakeSubmissionId);
+            }
+        }
+
+        // Hàng đợi xóa R2: chặn XẾP MỚI hoặc ĐỔI ObjectKey sang/từ khóa thuộc vé đã khóa
+        // (key dạng official-exams/{shiftId}/{ticketId}/...). Sửa riêng DeleteAfterUtc (gia hạn ca, claim lease, backoff)
+        // và xóa dòng sau khi R2 đã dọn (RecordingCleanupWorker) là luồng hợp lệ nên không bị chặn.
+        foreach (var entry in context.ChangeTracker.Entries<PendingRecordingDeletion>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                if (TryExtractTicketIdFromRecordingKey(entry.Entity.ObjectKey, out var recordingTicketId))
+                {
+                    plan.CandidateTicketIds.Add(recordingTicketId);
+                }
+            }
+            else if (entry.State == EntityState.Modified
+                && entry.Property(nameof(PendingRecordingDeletion.ObjectKey)).IsModified)
+            {
+                if (TryExtractTicketIdFromRecordingKey(entry.Entity.ObjectKey, out var currentKeyTicketId))
+                {
+                    plan.CandidateTicketIds.Add(currentKeyTicketId);
+                }
+
+                if (entry.Property(nameof(PendingRecordingDeletion.ObjectKey)).OriginalValue is string originalObjectKey
+                    && TryExtractTicketIdFromRecordingKey(originalObjectKey, out var originalKeyTicketId))
+                {
+                    plan.CandidateTicketIds.Add(originalKeyTicketId);
+                }
+            }
+        }
+
         foreach (var entry in context.ChangeTracker.Entries<LecturerAuditDetail>().Where(IsAddedModifiedOrDeleted))
         {
             if (entry.State == EntityState.Added)
@@ -1918,6 +1964,22 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 plan.CandidateTicketIds.Add(item.ClaimedTicketId);
             }
         }
+    }
+
+    private static bool TryExtractTicketIdFromRecordingKey(string? objectKey, out Guid ticketId)
+    {
+        ticketId = Guid.Empty;
+        const string prefix = "official-exams/";
+        if (string.IsNullOrEmpty(objectKey) || !objectKey.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = objectKey.Split('/');
+        return segments.Length >= 4
+            && Guid.TryParse(segments[1], out _)
+            && Guid.TryParse(segments[2], out ticketId)
+            && ticketId != Guid.Empty;
     }
 
     private static List<Guid> CollectSubmissionVerificationIds(

@@ -346,7 +346,7 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             MaxFollowUps: maxFollowUps,
             ServerNowUtc: now,
             RemainingSeconds: remainingSeconds,
-            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
+            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code, course.Code)
         );
 
         return Result<StartMockExamResponse>.Success(response);

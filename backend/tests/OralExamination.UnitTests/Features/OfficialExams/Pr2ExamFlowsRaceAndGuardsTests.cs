@@ -68,7 +68,7 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         return bytes;
     }
 
-    [Fact(DisplayName = "PR2-2.1: MF-05 chọn đủ số câu từ tập CLO khi số CLO lớn hơn số câu/SV")]
+    [Fact(DisplayName = "PR2-2.1: MF-05 chặn 422 khi số CLO lớn hơn số câu/SV và AllocateBalancedQuestions vẫn lọc đúng tập CLO")]
     public async Task Pr2_2_1_InClassShift_AllocatesOnlyFromSelectedClosWhenThereAreFewerQuestions()
     {
         await using var db = CreateDbContext();
@@ -102,8 +102,9 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
             SelectedDifficulties: ["easy"],
             SelectedCloIds: [clo1.Id, clo2.Id, clo3.Id]), CancellationToken.None);
 
-        createResult.IsSuccess.Should().BeTrue();
-        createResult.Value.SelectedCloIds.Should().Equal(clo1.Id, clo2.Id, clo3.Id);
+        createResult.IsSuccess.Should().BeFalse();
+        createResult.Error.Should().StartWith("UNPROCESSABLE:");
+        createResult.Error.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
 
         var outsideQuestion = new PoolCandidateQuestion(Guid.NewGuid(), Guid.NewGuid(), "easy");
         var candidates = new List<PoolCandidateQuestion>

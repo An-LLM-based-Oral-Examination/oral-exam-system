@@ -160,6 +160,8 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         submission.FinalScore ??= submission.AiScore;
                     }
 
+                    await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, now, ct);
+
                     if (ticket.SectionStates.Count > 0)
                     {
                         TicketSectionClockHelper.CloseOpenSectionsOnFinalize(

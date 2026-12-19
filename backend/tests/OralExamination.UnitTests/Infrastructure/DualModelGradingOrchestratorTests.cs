@@ -990,6 +990,32 @@ public sealed class DualModelGradingOrchestratorTests
     }
 
     [Fact]
+    public async Task TwoWayFailSafe_AiRoleplay_PreservesFollowUpPromptWhenSingleVendorDegrades()
+    {
+        var geminiOkHandler = new StubHttpMessageHandler((_, _, _) => GeminiOk(BuildGradingJson(
+            8.75m, 0.95m, false, "Gemini surviving roleplay feedback",
+            ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+            ("crit-2", 75, 3.75m, "Polymorphism allows a base reference to invoke overridden methods", null))));
+        var openAiOkHandler = new StubHttpMessageHandler((_, _, _) => OpenAiOk(BuildGradingJson(
+            7.50m, 0.94m, false, "OpenAI surviving roleplay feedback",
+            ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+            ("crit-2", 50, 2.5m, "Polymorphism allows a base reference to invoke overridden methods", null))));
+        var failHandler = new StubHttpMessageHandler((_, _, _) =>
+            JsonError(HttpStatusCode.ServiceUnavailable, "Provider outage"));
+
+        var roleplayRequest = CreateCouncilRequest();
+        roleplayRequest.QuestionArchetype = OralExamination.Domain.Enums.QuestionArchetype.AiRoleplay;
+
+        var resOpenAiDown = await CreateOrchestrator(geminiOkHandler, failHandler).GradeAnswerAsync(roleplayRequest);
+        resOpenAiDown.SuspiciousReason.Should().Contain("[DUAL_MODEL_DEGRADED]");
+        resOpenAiDown.FollowUpPrompt.Should().Be("Can you compare compile-time and runtime polymorphism?");
+
+        var resGeminiDown = await CreateOrchestrator(failHandler, openAiOkHandler).GradeAnswerAsync(roleplayRequest);
+        resGeminiDown.SuspiciousReason.Should().Contain("[DUAL_MODEL_DEGRADED_GEMINI_DOWN]");
+        resGeminiDown.FollowUpPrompt.Should().Be("Can you compare compile-time and runtime polymorphism?");
+    }
+
+    [Fact]
     public async Task FeedbackSynthesizer_FallbackChainAndAntiTamper_NeverAltersFinalScoresOrFlags()
     {
         // Subcase A: Gemini synthesizer (gemini-3.5-flash-lite) returns 500 -> falls back to OpenAI (gpt-4.1-mini)

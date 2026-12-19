@@ -18,11 +18,16 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
 {
     private readonly IApplicationDbContext _context;
     private readonly IStorageService? _storageService;
+    private readonly IPronunciationAssessmentService? _pronunciationService;
 
-    public GetAppealEvidenceQueryHandler(IApplicationDbContext context, IStorageService? storageService = null)
+    public GetAppealEvidenceQueryHandler(
+        IApplicationDbContext context,
+        IStorageService? storageService = null,
+        IPronunciationAssessmentService? pronunciationService = null)
     {
         _context = context;
         _storageService = storageService;
+        _pronunciationService = pronunciationService;
     }
 
     public async Task<Result<AuditEvidenceItemDto>> Handle(GetAppealEvidenceQuery request, CancellationToken cancellationToken)
@@ -125,7 +130,19 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
 
         var approvedMissing = await MissingAnswerScores.Approved(_context)
             .Where(a => a.TicketId == ticket.Id).ToListAsync(cancellationToken);
-        var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken, approvedMissing);
+        var pronunciationEnabled = false;
+        if (_pronunciationService is not null)
+        {
+            var courseCode = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == ticket.ShiftId)
+                .Select(s => s.Session != null && s.Session.Course != null ? s.Session.Course.Code : null)
+                .FirstOrDefaultAsync(cancellationToken);
+            pronunciationEnabled = _pronunciationService.IsEnabledForCourse(courseCode);
+        }
+
+        var item = await AuditEvidenceItemBuilder.BuildAsync(
+            ticket, questionMap, _storageService, cancellationToken, approvedMissing, pronunciationEnabled);
         return Result<AuditEvidenceItemDto>.Success(item);
     }
 }

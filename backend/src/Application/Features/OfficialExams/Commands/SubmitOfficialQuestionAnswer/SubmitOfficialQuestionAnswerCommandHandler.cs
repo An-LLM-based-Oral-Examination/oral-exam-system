@@ -346,13 +346,13 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
         // Chụp mốc số lần cấp quyền upload audio câu hỏi TRƯỚC Pha 1 R2 I/O để phát hiện
         // CreateQuestionAudioUploadAuthorization chạy xen giữa VerifySha256Async và Pha 2 ExecuteTicketDecisionAsync.
-        var uploadAuthCountBeforeVerify = await context.AuditLogs
-            .AsNoTracking()
-            .CountAsync(
-                a => a.Action == "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED"
-                    && a.EntityName == "student_exam_tickets"
-                    && a.EntityId == preTicket.Id,
-                cancellationToken);
+        var uploadAuthCountBeforeVerify = await CountUploadAuthorizationsForAnswerAsync(
+            context,
+            preTicket.Id,
+            request.QuestionId,
+            request.QuestionItemId,
+            request.FollowUpIndex,
+            cancellationToken);
 
         // Verify audio object metadata + SHA-256 trên R2 HOÀN TOÀN NGOÀI PostgreSQL transaction
         var metadata = await storageService.GetObjectMetadataAsync(expectedObjectKey, cancellationToken);
@@ -482,13 +482,13 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
 
-                var uploadAuthCountAfterVerify = await context.AuditLogs
-                    .AsNoTracking()
-                    .CountAsync(
-                        a => a.Action == "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED"
-                            && a.EntityName == "student_exam_tickets"
-                            && a.EntityId == ticket.Id,
-                        ct);
+                var uploadAuthCountAfterVerify = await CountUploadAuthorizationsForAnswerAsync(
+                    context,
+                    ticket.Id,
+                    request.QuestionId,
+                    request.QuestionItemId,
+                    request.FollowUpIndex,
+                    ct);
                 if (uploadAuthCountAfterVerify != uploadAuthCountBeforeVerify)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
@@ -614,11 +614,12 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         if (existing.SelectedTakeNumber is null)
                             existing.RecordingTakes.Add(RecordingTake.Capture(existing));
                     }
-                    else
+                    else if (!string.IsNullOrWhiteSpace(existing.AudioObjectKey)
+                        && !string.Equals(existing.AudioObjectKey, expectedObjectKey, StringComparison.Ordinal))
                     {
                         context.PendingRecordingDeletions.Add(new PendingRecordingDeletion
                         {
-                            ObjectKey = existing.AudioObjectKey!,
+                            ObjectKey = existing.AudioObjectKey,
                             DeleteAfterUtc = nowUtc
                         });
                     }
@@ -636,6 +637,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         existing.SelectedTakeNumber = existing.RecordingCount;
                         existing.RecordingTakes.Add(RecordingTake.Capture(existing));
                     }
+                    await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                     await context.SaveChangesAsync(ct);
                     return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
                         existing.Id, ticket.Id, request.QuestionId, existing.FollowUpIndex, expectedObjectKey,
@@ -673,6 +675,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     UpdatedAt = nowUtc
                 });
 
+                await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                 await context.SaveChangesAsync(ct);
 
                 return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
@@ -939,6 +942,73 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     WrittenAnswerText: submission.WrittenAnswerText));
             },
             cancellationToken);
+    }
+
+    /// <summary>Bản ghi âm đã nộp thành công không còn là bản bị bỏ dở: gỡ khỏi hàng đợi xóa R2.</summary>
+    private static async Task DequeueSubmittedRecordingKeyAsync(
+        IApplicationDbContext context,
+        string objectKey,
+        CancellationToken ct)
+    {
+        var queued = await context.PendingRecordingDeletions
+            .Where(p => p.ObjectKey == objectKey)
+            .ToListAsync(ct);
+        if (queued.Count > 0)
+        {
+            context.PendingRecordingDeletions.RemoveRange(queued);
+        }
+    }
+
+    private sealed record UploadAuthorizationAuditPayload(Guid? QuestionId, Guid? QuestionItemId, int? FollowUpIndex);
+
+    /// <summary>
+    /// Đếm lượt cấp quyền tải audio (fencing) CHỈ của đúng câu trả lời đang nộp (questionId + questionItemId + followUpIndex),
+    /// để lượt cấp quyền cho câu khác (auto-advance Part 1) không gây 409 giả. Payload không đọc được JSON được tính là
+    /// trùng (fail-closed) để không bỏ lọt fencing.
+    /// </summary>
+    internal static async Task<int> CountUploadAuthorizationsForAnswerAsync(
+        IApplicationDbContext context,
+        Guid ticketId,
+        Guid questionId,
+        Guid? questionItemId,
+        int followUpIndex,
+        CancellationToken ct)
+    {
+        var payloads = await context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.Action == "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED"
+                && a.EntityName == "student_exam_tickets"
+                && a.EntityId == ticketId)
+            .Select(a => a.NewValues)
+            .ToListAsync(ct);
+
+        var jsonOptions = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var matched = 0;
+        foreach (var json in payloads)
+        {
+            UploadAuthorizationAuditPayload? payload;
+            try
+            {
+                payload = string.IsNullOrWhiteSpace(json)
+                    ? null
+                    : System.Text.Json.JsonSerializer.Deserialize<UploadAuthorizationAuditPayload>(json, jsonOptions);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                matched++;
+                continue;
+            }
+
+            if (payload is null
+                || (payload.QuestionId == questionId
+                    && payload.QuestionItemId == questionItemId
+                    && (payload.FollowUpIndex ?? 0) == followUpIndex))
+            {
+                matched++;
+            }
+        }
+
+        return matched;
     }
 
     internal static async Task<(string? Error, List<TicketSectionState> SectionStates, List<TicketSlotState> SlotStates)> ValidateSectionAndSlotOpenForAnswerAsync(

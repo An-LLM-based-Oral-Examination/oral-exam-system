@@ -303,7 +303,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         QuestionTypeCode: typeCode,
                         Items: [],
                         SavedWritingDraft: null,
-                        EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code)));
+                        EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code, esq.ExamQuestion.Course?.Code)));
                     continue;
                 }
 
@@ -401,7 +401,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                     AllowRecordingPlayback: sc.AllowRecordingPlayback,
                     RecordingStates: recordingStates,
                     SavedWritingDraft: savedDraft,
-                    EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code)));
+                    EnglishStt: SpeechCourseLanguage.UsesEnglishStt(esq.ExamQuestion.Course?.AcademicProgram?.Code, esq.ExamQuestion.Course?.Code)));
             }
             workstationQuestions = questionDtos;
 

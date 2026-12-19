@@ -1113,7 +1113,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
         Action act = () => AbuseProtection.BindAndValidateOptions(invalidConfig);
         act.Should().Throw<InvalidOperationException>();
 
-        // 2. Kiểm tra phân loại Category cho đủ 4 route join lớp và không ăn nhầm GET hoặc MF-05 shift join
+        // 2. Kiểm tra phân loại Category cho đủ 4 route join lớp + OTP MF-05 (/join, /enter) và không ăn nhầm GET hoặc /resume
         static string ResolveCategory(string method, string path)
         {
             var ctx = new DefaultHttpContext();
@@ -1127,7 +1127,9 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
         ResolveCategory(HttpMethods.Post, $"/api/v1/classes/{Guid.NewGuid()}/join").Should().Be("class-join");
         ResolveCategory(HttpMethods.Post, $"/api/v1/student/classes/{Guid.NewGuid()}/join").Should().Be("class-join");
         ResolveCategory(HttpMethods.Get, "/api/v1/classes/join").Should().Be("general");
-        ResolveCategory(HttpMethods.Post, $"/api/v1/student/in-class-shifts/{Guid.NewGuid()}/join").Should().Be("general");
+        ResolveCategory(HttpMethods.Post, $"/api/v1/student/in-class-shifts/{Guid.NewGuid()}/join").Should().Be("class-join");
+        ResolveCategory(HttpMethods.Post, $"/api/v1/student/in-class-shifts/{Guid.NewGuid()}/enter").Should().Be("class-join");
+        ResolveCategory(HttpMethods.Post, $"/api/v1/student/in-class-shifts/{Guid.NewGuid()}/resume").Should().Be("general");
 
         // 3. Kiểm thử pipeline HTTP thật với ClassJoinPermits = 3
         var dbName = $"p0-11-rate-{Guid.NewGuid()}";

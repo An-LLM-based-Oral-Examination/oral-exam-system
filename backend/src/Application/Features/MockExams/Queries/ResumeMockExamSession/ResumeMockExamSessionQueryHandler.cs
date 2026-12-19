@@ -310,7 +310,7 @@ public sealed class ResumeMockExamSessionQueryHandler(
             MaxFollowUps: maxFollowUps,
             ServerNowUtc: serverNowUtc,
             RemainingSeconds: remainingSeconds,
-            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code)
+            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course?.AcademicProgram?.Code, course?.Code)
         );
 
         return Result<ResumeMockExamResponse>.Success(response);

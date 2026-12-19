@@ -23,7 +23,8 @@ internal static class AuditEvidenceItemBuilder
         IReadOnlyDictionary<Guid, ExamQuestion> questionMap,
         IStorageService? storageService,
         CancellationToken cancellationToken,
-        IEnumerable<AppealRequest>? approvedMissing = null)
+        IEnumerable<AppealRequest>? approvedMissing = null,
+        bool pronunciationServiceEnabled = false)
     {
         var orderedSubmissions = ticket.Submissions
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
@@ -274,6 +275,32 @@ internal static class AuditEvidenceItemBuilder
             return string.Equals(gradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase);
         }
 
+        var pronunciationStatusBySubmissionId = new Dictionary<Guid, string>();
+
+        string ResolvePronunciationStatus(ExamQuestionSubmission sub, bool hasAudio, bool isSharedMasterAudio)
+        {
+            questionMap.TryGetValue(sub.ExamQuestionId, out var statusQuestion);
+            setQuestionByQuestionId.TryGetValue(sub.ExamQuestionId, out var statusSetQuestion);
+            var statusArchetype = statusSetQuestion?.StructureSlot?.QuestionType?.ArchetypeCode
+                ?? statusQuestion?.QuestionType?.ArchetypeCode;
+            var statusGradingMode = statusSetQuestion?.StructureSlot?.GradingMode
+                ?? (statusArchetype is not null
+                    ? QuestionArchetype.GetDefaultGradingMode(statusArchetype)
+                    : null);
+
+            var status = PronunciationAssessmentStatuses.Resolve(
+                hasAssessment: sub.PronunciationAssessment is not null,
+                serviceEnabledForCourse: pronunciationServiceEnabled,
+                slotEligible: PronunciationAssessmentStatuses.IsSlotEligible(statusGradingMode, statusArchetype),
+                hasAudio: hasAudio,
+                isSharedMasterAudio: isSharedMasterAudio,
+                jobStatus: sub.GradingJob?.Status,
+                gradingStatus: sub.GradingStatus,
+                transcript: sub.TranscriptWhisper);
+            pronunciationStatusBySubmissionId[sub.Id] = status;
+            return status;
+        }
+
         static DateTime AsUtc(DateTime value) =>
             value.Kind switch
             {
@@ -494,6 +521,8 @@ internal static class AuditEvidenceItemBuilder
                 }
             }
 
+            var mainPronunciationStatus = ResolvePronunciationStatus(main, mainHasAudio, isSharedMasterAudio);
+
             mainSubmissionItems.Add(new AuditMainSubmissionEvidenceItemDto
             {
                 SubmissionId = main.Id,
@@ -541,7 +570,8 @@ internal static class AuditEvidenceItemBuilder
                 QuestionItemScoringNotes = resolvedItem?.ScoringNotes,
                 CriterionDetails = BuildCriterionDetails(main, mainEval),
                 TimelineMarkers = mainTimelineMarkers,
-                PronunciationAssessment = BuildPronunciationAssessmentDto(main.PronunciationAssessment)
+                PronunciationAssessment = BuildPronunciationAssessmentDto(main.PronunciationAssessment),
+                PronunciationAssessmentStatus = mainPronunciationStatus
             });
         }
 
@@ -609,6 +639,8 @@ internal static class AuditEvidenceItemBuilder
                     PreviousSubmissionSubmittedAtUtc: fuBounds.PrevUtc,
                     NextSubmissionSubmittedAtUtc: fuBounds.NextUtc));
             timelineBySubmissionId[fu.Id] = fuTimelineMarkers;
+            var followUpPronunciationStatus = ResolvePronunciationStatus(fu, fuHasAudio, isSharedMasterAudio: false);
+
             followUpItems.Add(new AuditFollowUpEvidenceItemDto
             {
                 SubmissionId = fu.Id,
@@ -626,7 +658,8 @@ internal static class AuditEvidenceItemBuilder
                 CotTrace = fuEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(fuEval?.CotTrace),
                 TimelineMarkers = fuTimelineMarkers,
-                PronunciationAssessment = BuildPronunciationAssessmentDto(fu.PronunciationAssessment)
+                PronunciationAssessment = BuildPronunciationAssessmentDto(fu.PronunciationAssessment),
+                PronunciationAssessmentStatus = followUpPronunciationStatus
             });
         }
 
@@ -766,7 +799,11 @@ internal static class AuditEvidenceItemBuilder
                 && timelineBySubmissionId.TryGetValue(latestSubmission.Id, out var latestMarkers)
                 ? latestMarkers
                 : [],
-            PronunciationAssessment = BuildPronunciationAssessmentDto(latestSubmission?.PronunciationAssessment)
+            PronunciationAssessment = BuildPronunciationAssessmentDto(latestSubmission?.PronunciationAssessment),
+            PronunciationAssessmentStatus = latestSubmission is not null
+                && pronunciationStatusBySubmissionId.TryGetValue(latestSubmission.Id, out var latestPronunciationStatus)
+                ? latestPronunciationStatus
+                : null
         };
     }
 

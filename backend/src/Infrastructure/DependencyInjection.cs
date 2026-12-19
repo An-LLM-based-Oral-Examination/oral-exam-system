@@ -250,6 +250,12 @@ public static class DependencyInjection
             options.Region = region;
         }
 
+        var secondaryRegion = Resolve("AZURE_SPEECH_REGION_2", "AzureSpeech__SecondaryRegion", "AzureSpeech:SecondaryRegion");
+        if (!string.IsNullOrWhiteSpace(secondaryRegion))
+        {
+            options.SecondaryRegion = secondaryRegion;
+        }
+
         var locale = Resolve("AZURE_SPEECH_LOCALE", "AzureSpeech__Locale", "AzureSpeech:Locale");
         if (!string.IsNullOrWhiteSpace(locale))
         {

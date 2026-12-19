@@ -184,6 +184,10 @@ public sealed class LockExamTicketCommandHandler
                     submission.FinalScore ??= submission.AiScore;
                 }
 
+                // Niêm phong lượt ghi âm đã chọn trước khi khóa một chiều: bản thừa vào hàng đợi xóa R2 trong CÙNG SaveChanges
+                // (OneWayLockInterceptor kiểm tra IsLocked đã lưu trong CSDL nên bước này chưa bị chặn).
+                await RecordingPolicy.SealPendingAsync(_context, ticket.Id, null, now, ct);
+
                 TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
                     ticket.SectionStates,
                     now,
