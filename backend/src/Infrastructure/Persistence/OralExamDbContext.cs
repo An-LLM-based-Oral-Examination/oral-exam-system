@@ -61,6 +61,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<LecturerAuditDetail> LecturerAuditDetails { get; set; }
     public virtual DbSet<AppealRequest> AppealRequests { get; set; }
     public virtual DbSet<DeadLetterQueue> DeadLetterQueues { get; set; }
+    public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => Set<PendingRecordingDeletion>();
     public virtual DbSet<GradingJob> GradingJobs { get; set; }
     public virtual DbSet<AuditLog> AuditLogs { get; set; }
     public virtual DbSet<SystemConfig> SystemConfigs { get; set; } = null!;
@@ -1295,6 +1296,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         // 23. exam_question_submissions
         modelBuilder.Entity<ExamQuestionSubmission>(entity =>
         {
+            entity.Property(e => e.RequiresPronunciationReview).HasColumnName("requires_pronunciation_review");
+            entity.Property(e => e.SelectedTakeNumber).HasColumnName("selected_take_number");
+            entity.Property(e => e.RecordingFinalized).HasColumnName("recording_finalized");
+            entity.Property(e => e.RecordingCount).HasColumnName("recording_count");
             entity.ToTable("exam_question_submissions", t =>
             {
                 t.HasCheckConstraint("ck_submissions_grading_status", "grading_status IN ('draft', 'pending', 'transcribing', 'transcribed', 'ai_graded', 'audited', 'failed')");
@@ -1374,8 +1379,38 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        modelBuilder.Entity<RecordingTake>(entity =>
+        {
+            entity.ToTable("recording_takes");
+            entity.HasKey(e => new { e.SubmissionId, e.TakeNumber });
+            entity.HasOne<ExamQuestionSubmission>().WithMany(e => e.RecordingTakes)
+                .HasForeignKey(e => e.SubmissionId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(e => e.SubmissionId).HasColumnName("submission_id");
+            entity.Property(e => e.TakeNumber).HasColumnName("take_number");
+            entity.Property(e => e.ObjectKey).HasColumnName("object_key");
+            entity.HasIndex(e => e.ObjectKey).IsUnique();
+            entity.Property(e => e.Hash).HasColumnName("hash");
+            entity.Property(e => e.VerifiedAt).HasColumnName("verified_at");
+            entity.Property(e => e.InitialTranscript).HasColumnName("initial_transcript");
+            entity.Property(e => e.Transcript).HasColumnName("transcript");
+            entity.Property(e => e.EditRatio).HasColumnName("edit_ratio");
+            entity.Property(e => e.Timestamps).HasColumnName("timestamps");
+            entity.Property(e => e.TimeSpentSeconds).HasColumnName("time_spent_seconds");
+        });
+
+        modelBuilder.Entity<PendingRecordingDeletion>(entity =>
+        {
+            entity.ToTable("pending_recording_deletions");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.ObjectKey).HasColumnName("object_key").HasMaxLength(512);
+            entity.Property(e => e.DeleteAfterUtc).HasColumnName("delete_after_utc");
+            entity.HasIndex(e => e.DeleteAfterUtc);
+        });
+
         modelBuilder.Entity<GradingJob>(entity =>
         {
+            entity.Property(e => e.WaitForSectionStateId).HasColumnName("wait_for_section_state_id");
             entity.ToTable("grading_jobs", t =>
             {
                 t.HasCheckConstraint("ck_grading_jobs_status", "status IN ('pending', 'processing', 'completed', 'failed')");

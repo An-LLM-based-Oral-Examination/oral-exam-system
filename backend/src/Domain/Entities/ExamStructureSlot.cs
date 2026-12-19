@@ -45,6 +45,8 @@ public sealed class ExamStructureSlot
     public Guid? ContextSourceSlotId { get; set; }
     public string GradingMode { get; set; } = SlotGradingMode.TranscriptRubric;
     public int? MaxAudioPlays { get; set; }
+    public int MaxReRecordings { get; set; } = 1;
+    public bool AllowRecordingPlayback { get; set; } = true;
     public bool AllowNotepad { get; set; }
     public bool KeepStimulusVisible { get; set; } = true;
     public string? ScoringRuleNotes { get; set; }
