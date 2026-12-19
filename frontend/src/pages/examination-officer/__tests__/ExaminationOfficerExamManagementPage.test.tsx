@@ -922,7 +922,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
     const assignSetsToggle = within(dialog).getByRole('checkbox', {
-      name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+      name: /Phát bộ đề đã bàn giao ngay khi chia phòng/i,
     })
     expect(assignSetsToggle).toBeChecked()
     fireEvent.click(assignSetsToggle)
@@ -1050,12 +1050,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
 
       expect(
-        within(dialog).getByText(/Hiện có 0\/3 bộ đề đã bàn giao \(tối đa 3 SV\/phòng\)\./),
+        within(dialog).getByText(/Đã bàn giao 0 bộ đề\. Dự kiến cần 3 bộ cho đợt thi\./),
       ).toBeInTheDocument()
       expect(within(dialog).getByRole('button', { name: /Yêu cầu TBM làm đề/i })).toBeInTheDocument()
       expect(
         within(dialog).queryByRole('checkbox', {
-          name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+          name: /Phát bộ đề đã bàn giao ngay khi chia phòng/i,
         }),
       ).not.toBeInTheDocument()
       expect(
