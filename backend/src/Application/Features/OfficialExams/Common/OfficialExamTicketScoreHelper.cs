@@ -13,6 +13,9 @@ internal static class OfficialExamTicketScoreHelper
     public static bool IsAbsent(StudentExamTicket ticket) =>
         ticket.LecturerAudit?.OverrideReason?.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase) == true;
 
+    public static bool HasPendingPronunciationReview(StudentExamTicket ticket) =>
+        !IsAbsentOrSuspended(ticket) && ticket.Submissions.Any(s => s.RequiresPronunciationReview);
+
     public static bool IsAbsentOrSuspended(StudentExamTicket ticket) =>
         IsAbsent(ticket) || IsSuspended(ticket);
 
@@ -61,12 +64,7 @@ internal static class OfficialExamTicketScoreHelper
         && !ticket.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase));
 
     internal static bool HasSubstantiveSubmissionContent(ExamQuestionSubmission submission) =>
-        !string.IsNullOrWhiteSpace(submission.TranscriptWhisper)
-        || !string.IsNullOrWhiteSpace(submission.InitialVoiceTranscript)
-        || !string.IsNullOrWhiteSpace(submission.WrittenAnswerText)
-        || !string.IsNullOrWhiteSpace(submission.AudioObjectKey)
-        || !string.IsNullOrWhiteSpace(submission.AudioR2Url)
-        || submission.AudioVerifiedAt.HasValue;
+        submission.HasAnswerEvidence();
 
     public static int CountSubstantiveAnswers(StudentExamTicket ticket)
     {
@@ -171,7 +169,7 @@ internal static class OfficialExamTicketScoreHelper
             submission.GradingJob is not null
             && (string.Equals(submission.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(submission.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase)));
-        if (hasInFlightGradingJob)
+        if (hasInFlightGradingJob || HasPendingPronunciationReview(ticket))
         {
             return false;
         }

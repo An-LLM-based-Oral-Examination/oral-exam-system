@@ -81,6 +81,10 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             return Result.Failure("CONFLICT: Không thể công bố đề thi khi vẫn còn vé thi trong ca chưa được gán bộ đề.");
         }
 
+        var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        if (!plan.IsValid)
+            return Result.Failure(ExamSetAllocationPlan.InvalidDistribution);
+
         var maxBlueprintDuration = await context.StudentExamTickets
             .AsNoTracking()
             .Where(t => t.ShiftId == shift.Id && t.SessionSetId.HasValue)

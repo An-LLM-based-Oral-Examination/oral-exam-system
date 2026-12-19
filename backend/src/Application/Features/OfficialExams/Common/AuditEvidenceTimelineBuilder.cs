@@ -933,6 +933,8 @@ public static partial class AuditEvidenceTimelineBuilder
         AiEvaluation? eval,
         double durationSec)
     {
+        if (AuditEvidenceItemBuilder.IsLegacyBlank(submission)) return;
+
         var hasExplicitSuspiciousReason = !string.IsNullOrWhiteSpace(submission.SuspiciousReason);
         var lowConfSegments = segments
             .Where(s => s.Confidence.HasValue && s.Confidence.Value < LowConfidenceThreshold)
