@@ -48,6 +48,8 @@ vi.mock('@/services/officialExam.service', () => ({
   },
 }))
 
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
     getShiftAttendance: vi.fn(),
@@ -636,7 +638,9 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
       // Apply seat filter & open Unlock dialog, then switch route to shift-2
       fireEvent.click(screen.getByRole('button', { name: 'Đang thi' }))
-      fireEvent.click(screen.getAllByRole('button', { name: 'Mở khóa máy' })[0])
+      const unlock = screen.getByRole('button', { name: 'Mở khóa máy' })
+      await waitFor(() => expect(unlock).toBeEnabled())
+      fireEvent.click(unlock)
       expect(
         await screen.findByRole('button', { name: 'Xác nhận mở khóa thiết bị' }),
       ).toBeInTheDocument()
