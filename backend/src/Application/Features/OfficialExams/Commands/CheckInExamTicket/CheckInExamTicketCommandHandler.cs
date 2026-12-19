@@ -66,12 +66,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             normalizedDeviceId = parsedDeviceId;
         }
 
-        var shiftId = await _context.StudentExamTickets
+        var assignment = await _context.StudentExamTickets
             .AsNoTracking()
             .Where(item => item.Id == request.TicketId)
-            .Select(item => (Guid?)item.ShiftId)
+            .Select(item => new { item.ShiftId, item.SessionSetId })
             .FirstOrDefaultAsync(cancellationToken);
 
+        Guid? shiftId = assignment?.ShiftId;
         if (!shiftId.HasValue)
         {
             return Result<ExamTicketResponse>.Failure(OfficialExamErrors.TicketNotFound);
@@ -85,7 +86,16 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             // ExecuteShiftMutationAsync khóa hàng ca thi + toàn bộ student_exam_tickets (ORDER BY id FOR UPDATE),
             // dùng chung khóa hàng student_exam_tickets với ExecuteTicketDecisionAsync để tuần tự hóa tuyệt đối
             // giữa CheckIn/Rebind và CompleteTicketSection/Submit/AntiCheat mà không phát sinh deadlock.
-            outcome = await _context.ExecuteShiftMutationAsync(
+            // Only a first assignment competes with paper distribution in other rooms.
+            var allocationSession = assignment?.SessionSetId is null
+                ? await _context.RealExamSessionShifts.AsNoTracking().Where(s => s.Id == shiftId.Value)
+                    .Select(s => (Guid?)s.SessionId).SingleOrDefaultAsync(cancellationToken)
+                : null;
+            outcome = allocationSession.HasValue
+                ? await _context.ExecuteOfficialSessionAllocationAsync(allocationSession.Value, CheckInAsync, cancellationToken)
+                : await CheckInAsync(cancellationToken);
+
+            Task<Result<ExamTicketResponse>> CheckInAsync(CancellationToken token) => _context.ExecuteShiftMutationAsync(
                 shiftId.Value,
                 isOfficial: true,
                 async ct =>
@@ -367,7 +377,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     return Result<ExamTicketResponse>.Success(
                         EnrichClockResponse(ticket, response, rawSessionToken, initialSync, nowUtc));
                 },
-                cancellationToken);
+                token);
         }
         catch (DbUpdateException ex) when (IsShiftDeviceUniqueViolation(ex))
         {

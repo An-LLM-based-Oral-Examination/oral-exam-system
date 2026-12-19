@@ -90,6 +90,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             return Result<OfficialExamNextFollowUpResponse>.Failure("NOT_FOUND: Không tìm thấy bài nộp câu hỏi cho vé thi này.");
         }
 
+        if (submission.SelectedTakeNumber.HasValue && !submission.RecordingFinalized)
+            return Result<OfficialExamNextFollowUpResponse>.Failure("CONFLICT: Chưa chốt bản ghi.");
+
         ExamSetQuestion? examSetQuestion = null;
         if (ticket.SessionSet is not null)
         {
@@ -981,17 +984,12 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             },
             cancellationToken);
         }
-        catch (OperationCanceledException) when (!requestCancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             if (preClaim.ExtendedJobLease)
             {
                 await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, logger);
             }
-
-            logger?.LogWarning(
-                "Follow-up generation exceeded the {TimeoutSeconds}s budget for submission {SubmissionId}; continuing without a follow-up.",
-                OfficialExamRules.FollowUpCutoffSeconds,
-                submission.Id);
 
             await CompleteFollowUpAttemptAsync(
                 context,
@@ -1002,6 +1000,10 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 OfficialExamRules.FollowUpStatusSkippedSystemError,
                 CancellationToken.None);
 
+            // A disconnected kiosk must not leave this turn in PROCESSING forever.
+            if (requestCancellationToken.IsCancellationRequested) throw;
+
+            logger?.LogWarning("Follow-up interrupted for submission {SubmissionId}.", submission.Id);
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
                 HasMoreFollowUp: false,
                 FollowUpIndex: submission.FollowUpIndex,
@@ -1012,15 +1014,6 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 QuestionItemId: submission.QuestionItemId,
 
                 Outcome: OfficialExamFollowUpOutcome.SystemError));
-        }
-        catch (OperationCanceledException)
-        {
-            if (preClaim.ExtendedJobLease)
-            {
-                await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, logger);
-            }
-
-            throw;
         }
     }
 

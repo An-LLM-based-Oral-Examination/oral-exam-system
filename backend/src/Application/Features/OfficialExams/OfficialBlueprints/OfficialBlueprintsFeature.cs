@@ -48,7 +48,9 @@ public sealed record OfficialBlueprintSlotDto(
     IReadOnlyList<ItemGroupRule>? ItemGroups = null,
     RoleplayRules? RoleplayRules = null,
     string? ScoringRuleNotes = null,
-    string? AuthoringGuidelineNotes = null);
+    string? AuthoringGuidelineNotes = null,
+    int MaxReRecordings = 1,
+    bool AllowRecordingPlayback = true);
 
 public sealed record OfficialBlueprintSectionDto(
     Guid Id,
@@ -127,6 +129,8 @@ public sealed class SaveOfficialBlueprintSlotInput
     public Guid? ContextSourceSlotId { get; set; }
     public int? ContextSourceGlobalOrderIndex { get; set; }
     public string? GradingMode { get; set; }
+    public int MaxReRecordings { get; set; } = 1;
+    public bool AllowRecordingPlayback { get; set; } = true;
     public int? MaxAudioPlays { get; set; }
     public bool AllowNotepad { get; set; }
     public bool KeepStimulusVisible { get; set; } = true;
@@ -150,6 +154,7 @@ public sealed class SaveOfficialBlueprintSectionInput
 public sealed class SaveOfficialBlueprintRequest
 {
     public string Name { get; set; } = string.Empty;
+    // Accepted for legacy clients only. The examination officer owns the session quantity.
     public int RequiredSetCount { get; set; } = 1;
     public List<SaveOfficialBlueprintSectionInput> Sections { get; set; } = [];
 }
@@ -383,6 +388,8 @@ internal static class OfficialBlueprintHelpers
                             : null,
                         GradingMode: sl.GradingMode,
                         MaxAudioPlays: sl.MaxAudioPlays,
+                        MaxReRecordings: sl.MaxReRecordings,
+                        AllowRecordingPlayback: sl.AllowRecordingPlayback,
                         AllowNotepad: sl.AllowNotepad,
                         KeepStimulusVisible: sl.KeepStimulusVisible,
                         QuestionTypeCode: sl.QuestionType?.Code,
@@ -519,12 +526,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         {
             return Result<SaveOfficialBlueprintResponse>.Failure(
                 $"UNPROCESSABLE: Tên Khung đề không được trống và tối đa {ExamStructureBounds.MaxNameLength} ký tự.");
-        }
-
-        if (req.RequiredSetCount is < ExamStructureBounds.MinRequiredSetCount or > ExamStructureBounds.MaxRequiredSetCount)
-        {
-            return Result<SaveOfficialBlueprintResponse>.Failure(
-                $"UNPROCESSABLE: Số bộ đề mục tiêu phải từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
         }
 
         if (req.Sections is null || req.Sections.Count == 0)
@@ -861,6 +862,12 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                         $"UNPROCESSABLE: INVALID_SUB_ITEMS_CORRIDOR: Hành lang số câu hỏi con [{slot.MinSubItems}..{slot.MaxSubItems}] tại vị trí #{currentGlobalOrder} không hợp lệ cho kiểu bài '{archetypeCode}'.");
                 }
 
+                if (slot.MaxReRecordings < 0)
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure(
+                        $"UNPROCESSABLE: INVALID_MAX_RE_RECORDINGS: Số lần ghi âm lại tại vị trí #{currentGlobalOrder} không được âm.");
+                }
+
                 if (slot.MaxAudioPlays.HasValue)
                 {
                     if (archetypeCode is QuestionArchetype.TextWriting or QuestionArchetype.OralReproduction)
@@ -1010,7 +1017,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             targetStructure.MediumCount = mediumCount;
             targetStructure.HardCount = hardCount;
             targetStructure.DurationMinutes = totalDuration;
-            targetStructure.RequiredSetCount = req.RequiredSetCount;
         }
         else
         {
@@ -1051,7 +1057,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 MediumCount = mediumCount,
                 HardCount = hardCount,
                 DurationMinutes = totalDuration,
-                RequiredSetCount = req.RequiredSetCount,
                 IsActive = !useTwoPhaseActivation,
                 CreatedAt = now
             };
@@ -1113,6 +1118,8 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     ContextSourceSlot = contextSourceEntity,
                     GradingMode = slotPlan.ResolvedGradingMode,
                     MaxAudioPlays = slIn.MaxAudioPlays,
+                    MaxReRecordings = slIn.MaxReRecordings,
+                    AllowRecordingPlayback = slIn.AllowRecordingPlayback,
                     AllowNotepad = slIn.AllowNotepad,
                     KeepStimulusVisible = slIn.KeepStimulusVisible,
                     ScoringRuleNotes = string.IsNullOrWhiteSpace(slIn.ScoringRuleNotes) ? null : slIn.ScoringRuleNotes.Trim(),

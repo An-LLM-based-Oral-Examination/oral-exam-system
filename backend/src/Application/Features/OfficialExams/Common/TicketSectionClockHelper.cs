@@ -650,6 +650,7 @@ public static class TicketSectionClockHelper
         CancellationToken ct,
         ShiftClosePreloadCache? preload = null)
     {
+        await RecordingPolicy.SealPendingAsync(db, ticket.Id, null, nowUtc, ct);
         foreach (var openSlot in slotStates.Where(s =>
             string.Equals(s.Status, TicketSlotStatus.InProgress, StringComparison.Ordinal)
             || string.Equals(s.Status, TicketSlotStatus.NotStarted, StringComparison.Ordinal)))
@@ -801,6 +802,7 @@ public static class TicketSectionClockHelper
                             QuestionItemId = item.Id,
                             IsFollowUp = false,
                             FollowUpIndex = 0,
+                            RecordingCount = 0,
                             TranscriptWhisper = string.Empty,
                             WrittenAnswerText = isTextSlot ? string.Empty : null,
                             TimeSpentSeconds = 0,
@@ -837,6 +839,7 @@ public static class TicketSectionClockHelper
                         QuestionItemId = null,
                         IsFollowUp = false,
                         FollowUpIndex = 0,
+                        RecordingCount = 0,
                         TranscriptWhisper = string.Empty,
                         WrittenAnswerText = isTextSlot ? string.Empty : null,
                         TimeSpentSeconds = 0,
@@ -926,6 +929,9 @@ public static class TicketSectionClockHelper
         {
             return;
         }
+
+        if (closedSectionIds is { Count: > 0 })
+            await RecordingPolicy.SealPendingAsync(db, ticketId, closedSectionIds, nowUtc, ct);
 
         var sectionIdList = closedSectionIds is { Count: > 0 }
             ? closedSectionIds.Distinct().ToList()

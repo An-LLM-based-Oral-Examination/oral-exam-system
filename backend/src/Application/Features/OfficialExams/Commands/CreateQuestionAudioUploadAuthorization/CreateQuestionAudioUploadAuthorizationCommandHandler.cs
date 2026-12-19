@@ -189,6 +189,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             request.FollowUpIndex,
             itemOrderIndex);
 
+        var originalKey = objectKey;
+        var previousCount = 0;
         var expiresIn = TimeSpan.FromMinutes(OfficialExamRules.AudioUploadUrlLifetimeMinutes);
 
         var prepResult = await context.ExecuteTicketDecisionAsync(
@@ -258,9 +260,9 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(lockedSlotError);
                 }
 
-                var alreadyRecorded = await context.ExamQuestionSubmissions
+                var saved = await context.ExamQuestionSubmissions
                     .AsNoTracking()
-                    .AnyAsync(
+                    .FirstOrDefaultAsync(
                         s => s.TicketId == ticket.Id
                             && s.ExamQuestionId == request.QuestionId
                             && s.QuestionItemId == request.QuestionItemId
@@ -268,9 +270,23 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                             && s.AudioVerifiedAt != null,
                         ct);
 
-                if (alreadyRecorded)
+                if (saved is not null ? !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, saved, request.ExpectedRecordingCount, trackedTicket.ShiftId)
+                    : request.ExpectedRecordingCount.GetValueOrDefault() != 0)
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
+                }
+
+                if (saved is not null)
+                {
+                    previousCount = saved.RecordingCount;
+                    objectKey = $"{originalKey[..^5]}_R{previousCount + 1}_{Guid.NewGuid():N}.webm";
+                    // If the upload is abandoned, collect it only after its authorization and lease expire.
+                    var end = lockedEffectiveExamDeadline ?? trackedTicket.Shift!.EndTime;
+                    context.PendingRecordingDeletions.Add(new PendingRecordingDeletion
+                    {
+                        ObjectKey = objectKey,
+                        DeleteAfterUtc = end.Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds)
+                    });
                 }
 
                 // Khóa trong ExecuteTicketDecisionAsync + ghi fencing AuditLog để SubmitOfficialQuestionAnswer
@@ -335,7 +351,9 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
             slotConfig.StructureSlotId,
             normalizedDeviceId,
             request.AtUtc,
-            leaseExpiresAtUtc));
+            leaseExpiresAtUtc,
+            prepResult.Value.ObjectKey,
+            previousCount));
 
         return Result<OfficialExamAudioUploadAuthorizationResponse>.Success(new OfficialExamAudioUploadAuthorizationResponse(
             upload.ObjectKey,

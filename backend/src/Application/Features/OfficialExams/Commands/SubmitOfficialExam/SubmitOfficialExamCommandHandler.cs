@@ -246,6 +246,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                             QuestionItemId = item.Id,
                             IsFollowUp = false,
                             FollowUpIndex = 0,
+                            RecordingCount = 0,
                             TranscriptWhisper = string.Empty,
                             WrittenAnswerText = isTextSlot ? string.Empty : null,
                             TimeSpentSeconds = 0,
@@ -282,6 +283,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                         QuestionItemId = null,
                         IsFollowUp = false,
                         FollowUpIndex = 0,
+                        RecordingCount = 0,
                         TranscriptWhisper = string.Empty,
                         WrittenAnswerText = isTextSlot ? string.Empty : null,
                         TimeSpentSeconds = 0,
@@ -496,6 +498,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             });
         }
 
+        await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, now, cancellationToken);
         ticket.Status = ExamTicketStatus.Submitted;
         ticket.SubmittedAt = now;
         TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
