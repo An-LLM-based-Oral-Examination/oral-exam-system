@@ -7,6 +7,7 @@ using OralExamination.Application.Features.OfficialExams.Common;
 namespace API.Controllers.v1;
 
 [ApiController]
+[Authorize]
 [Route("api/v1/official-exams")]
 public sealed class ExamRecoveryController(ISender sender) : ControllerBase
 {
