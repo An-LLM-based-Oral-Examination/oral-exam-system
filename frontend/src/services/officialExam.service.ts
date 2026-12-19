@@ -304,6 +304,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi chính không hợp lệ.')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
+    requiresPronunciationReview: readBoolean(record, 'requiresPronunciationReview') ?? false,
     answerStatus: readNullableString(record, 'answerStatus'),
     // Missing questions need a stable local navigation key, never a playback or score API id.
     submissionId: readString(record, 'answerStatus') === 'MISSING'
@@ -687,9 +688,15 @@ function normalizeAttemptType(value: unknown): ExamAttemptType {
   return typeof value === 'string' && value.trim().toUpperCase() === 'RE' ? 'RE' : 'FE'
 }
 
+function distributionMode(record: Record<string, unknown>) {
+  const mode = readString(record, 'examDistributionMode')
+  return mode === 'SHARED_PER_SHIFT' || mode === 'UNIQUE_PER_STUDENT' || mode === 'LEGACY' ? mode : undefined
+}
+
 function normalizeSession(value: unknown): OfficialExamSession {
   const record = requireRecord(value, 'Kỳ thi thật không hợp lệ.')
   return {
+    examDistributionMode: distributionMode(record),
     id: requiredString(record, 'id', 'Kỳ thi thật thiếu mã kỳ thi.'),
     courseId: requiredString(record, 'courseId', 'Kỳ thi thật thiếu mã môn học.'),
     courseCode: readNullableString(record, 'courseCode'),
@@ -730,6 +737,8 @@ function normalizeShift(value: unknown): ExamShift {
     id: requiredString(record, 'id', 'Ca thi thật thiếu mã ca thi.'),
     sessionId: requiredString(record, 'sessionId', 'Ca thi thật thiếu mã kỳ thi.'),
     shiftName: requiredString(record, 'shiftName', 'Ca thi thật thiếu tên ca.'),
+    originalStartTime: readNullableString(record, 'originalStartTime'),
+    originalEndTime: readNullableString(record, 'originalEndTime'),
     roomLab: requiredString(record, 'roomLab', 'Ca thi thật thiếu phòng thi.'),
     startTime: requiredDateString(record, 'startTime', 'Ca thi thật thiếu thời gian bắt đầu.'),
     endTime: requiredDateString(record, 'endTime', 'Ca thi thật thiếu thời gian kết thúc.'),
@@ -1007,6 +1016,8 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     maxSubItems: readNumber(record, 'maxSubItems') ?? 0,
     contextSourceSlotId: readNullableString(record, 'contextSourceSlotId'),
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
     audioObjectKey: readNullableString(record, 'audioObjectKey'),
@@ -1419,6 +1430,7 @@ function normalizeEligibleCourse(value: unknown): SemesterEligibleExamCourse {
     activeClassCount: readNumber(record, 'activeClassCount') ?? 0,
     eligibleStudentCount: readNumber(record, 'eligibleStudentCount') ?? 0,
     maxStudentsPerRoom: readNumber(record, 'maxStudentsPerRoom') ?? 24,
+    examDistributionMode: distributionMode(record),
     recommendedRoomCount: readNumber(record, 'recommendedRoomCount') ?? 0,
     activeExamStructureId: readNullableString(record, 'activeExamStructureId'),
     activeExamStructureName: readNullableString(record, 'activeExamStructureName'),

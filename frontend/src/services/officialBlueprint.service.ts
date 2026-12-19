@@ -106,6 +106,8 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     contextSourceGlobalOrderIndex: readNullableNumber(record, 'contextSourceGlobalOrderIndex'),
     gradingMode,
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
     scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
@@ -211,7 +213,6 @@ export const officialBlueprintService = {
   ): Promise<SaveOfficialBlueprintResponse> {
     const payload: SaveOfficialBlueprintRequest = {
       name: input.name,
-      requiredSetCount: input.requiredSetCount,
       sections: input.sections.map((section) => {
         const hasStrictSlotTimers = section.hasStrictSlotTimers
         const allowSlotCarryOver =

@@ -105,6 +105,9 @@ export interface ExamPreparation {
   isUsingOutdatedBlueprint?: boolean
   status: PreparationStatus
   requiredSetCount: number
+  examDistributionMode?: import('./officialExam.types').ExamDistributionMode
+  isSetCountEstimate?: boolean
+  minimumRequiredSetCount?: number
   suggestedRequiredSetCount?: number
   activeShiftCount?: number
   maxShiftSeats?: number
