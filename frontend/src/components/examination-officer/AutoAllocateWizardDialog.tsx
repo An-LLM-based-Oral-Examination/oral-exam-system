@@ -1,3 +1,4 @@
+import { computeDefaultRequiredExamSets } from './eoFormatters'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, LoaderCircle, Shuffle } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
@@ -17,6 +18,7 @@ import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 interface AutoAllocateWizardDialogProps {
   open: boolean
   sessionId: string
+  mode?: import('@/types/officialExam.types').ExamDistributionMode
   shifts: ExamShift[]
   estimate: OfficialExamEnrollmentEstimate | null
   onClose: () => void
@@ -26,6 +28,7 @@ interface AutoAllocateWizardDialogProps {
 export function AutoAllocateWizardDialog({
   open,
   sessionId,
+  mode,
   shifts,
   estimate,
   onClose,
@@ -165,6 +168,19 @@ export function AutoAllocateWizardDialog({
   }
 
   const requiredSetsPerRoomEstimate = useMemo(() => {
+    if (mode && mode !== 'LEGACY') {
+      const after = new Map(dryRunResult?.shiftGroups.flatMap(group =>
+        group.rooms.map(room => [room.shiftId, room.totalAfter] as const),
+      ))
+      const rooms = shifts.map(shift => ({
+        ...shift,
+        maxSeats: after.get(shift.id) ?? (!dryRunResult && selectedShifts.includes(shift)
+          ? shift.maxSeats : shift.assignedTicketsCount),
+      }))
+      return rooms.some(room => (room.maxSeats ?? 0) > 0)
+        ? computeDefaultRequiredExamSets({ shifts: rooms, mode })
+        : 0
+    }
     if (dryRunResult) {
       const peakRoomAfter = dryRunResult.shiftGroups.reduce((maxVal, group) => {
         for (const room of group.rooms) {
@@ -197,7 +213,7 @@ export function AutoAllocateWizardDialog({
       maxSelectedRoomSeats,
       existingMaxOccupancy + estimate.unallocatedStudentCount,
     )
-  }, [dryRunResult, estimate, selectedShifts])
+  }, [dryRunResult, estimate, selectedShifts, shifts, mode])
 
   const insufficientSetsWarning =
     assignHandedOverExamSets &&
@@ -284,9 +300,7 @@ export function AutoAllocateWizardDialog({
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span>
-                Số bộ đề đã bàn giao ({estimate?.handedOverExamSetCount}) nhỏ hơn sĩ số phòng cần
-                phát đề không trùng. Tắt tùy chọn phát đề đồng thời hoặc bổ sung thêm bộ đề đã bàn
-                giao.
+                Đã bàn giao {estimate?.handedOverExamSetCount} bộ đề. Dự kiến cần {requiredSetsPerRoomEstimate} bộ cho các ca thi.
               </span>
             </div>
           ) : null}
@@ -340,7 +354,7 @@ export function AutoAllocateWizardDialog({
                   setDryRunResult(null)
                 }}
               />
-              Đồng thời phát bộ đề đã bàn giao không trùng trong từng phòng
+              Đồng thời phát bộ đề đã bàn giao cho các phòng
             </label>
           </div>
 

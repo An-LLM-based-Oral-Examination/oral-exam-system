@@ -1,3 +1,4 @@
+import { computeDefaultRequiredExamSets } from './eoFormatters'
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -1020,43 +1021,30 @@ function CreateShiftWizardContent({
   )
 
   const recommendation = buildShiftRoomRecommendation(effectiveStudentCount)
-
-  const plannedRoomMaxSeats = shifts.reduce((maxVal, shift) => {
-    for (const room of shift.rooms) {
-      const parsed = validateShiftCapacityInput(room.maxSeats, {
-        defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
-      })
-      if (parsed.value && parsed.value > maxVal) {
-        maxVal = parsed.value
-      }
-    }
-    return maxVal
-  }, 0)
-
-  const recommendedRoomMaxSeats =
-    recommendation.shifts.length > 0
-      ? Math.max(...recommendation.shifts.map((item) => item.maxStudentsPerRoom))
-      : DEFAULT_SHIFT_CAPACITY
-
-  const requiredSetsNeeded = Math.max(
-    1,
-    Math.min(
-      50,
-      step === 1 && !hasUserCustomizedShifts
-        ? recommendedRoomMaxSeats
-        : plannedRoomMaxSeats || recommendedRoomMaxSeats,
-    ),
-  )
-  const handedOverSetCount = selectedEligibleCourse?.handedOverExamSetCount ?? 0
-  const hasInsufficientExamSets =
-    Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
-
   const sameAttemptSessions = selectedCourseSessions.filter(
     (session) => (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
   )
   const matchingAttemptSession =
     sameAttemptSessions.find((session) => (session.status ?? '').trim().toLowerCase() === 'scheduled') ??
     sameAttemptSessions[0]
+  const mode = matchingAttemptSession?.examDistributionMode ?? selectedEligibleCourse?.examDistributionMode
+  const requiredSetsNeeded = computeDefaultRequiredExamSets({
+    mode,
+    eligibleStudentCount: effectiveStudentCount,
+    shifts: step === 1 && !hasUserCustomizedShifts ? [] : shifts.flatMap(shift =>
+      shift.rooms.map(room => ({
+        startTime: shift.startTime,
+        endTime: shift.endTime,
+        maxSeats: validateShiftCapacityInput(room.maxSeats, {
+          defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
+        }).value,
+      })),
+    ),
+  })
+  const handedOverSetCount = matchingAttemptSession?.handedOverSetCount ?? selectedEligibleCourse?.handedOverExamSetCount ?? 0
+  const hasInsufficientExamSets =
+    Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
+
   const isMatchingAttemptNonScheduled = Boolean(
     matchingAttemptSession &&
       (matchingAttemptSession.status ?? '').trim().toLowerCase() !== 'scheduled',
@@ -1091,8 +1079,8 @@ function CreateShiftWizardContent({
     const parsedDeadline = new Date(inlinePrepDeadline)
     const trimmedNotes = inlinePrepNotes.trim()
 
-    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 50) {
-      setInlinePrepError('Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50.')
+    if (!Number.isInteger(parsedCount) || parsedCount < 1) {
+      setInlinePrepError('Số bộ đề cần chuẩn bị phải là số nguyên dương.')
       return
     }
     if (
@@ -2682,8 +2670,7 @@ function CreateShiftWizardContent({
                   <div className="mt-3 space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-amber-800">
-                        Hiện có {handedOverSetCount}/{requiredSetsNeeded} bộ đề đã bàn giao (tối đa{' '}
-                        {requiredSetsNeeded} SV/phòng).
+                        Đã bàn giao {handedOverSetCount} bộ đề. Dự kiến cần {requiredSetsNeeded} bộ cho đợt thi.
                       </span>
                       <button
                         type="button"
@@ -2719,7 +2706,7 @@ function CreateShiftWizardContent({
                     }
                     className="size-4 shrink-0 accent-[#1C4D8D]"
                   />
-                  <span>Phát bộ đề đã bàn giao không trùng ngay khi chia phòng</span>
+                  <span>Phát bộ đề đã bàn giao ngay khi chia phòng</span>
                 </label>
               ) : null}
             </section>
@@ -2854,7 +2841,6 @@ function CreateShiftWizardContent({
                 id="inline-prep-sets"
                 type="number"
                 min={1}
-                max={50}
                 step={1}
                 disabled={inlinePrepBusy}
                 className={eoUi.inputField}
@@ -2894,7 +2880,7 @@ function CreateShiftWizardContent({
               maxLength={2000}
               disabled={inlinePrepBusy}
               className={cn(eoUi.textareaField, 'min-h-20 py-2')}
-              placeholder={`Cần ${requiredSetsNeeded} bộ đề không trùng cho mỗi phòng thi...`}
+              placeholder={`Cần ${requiredSetsNeeded} bộ đề cho đợt thi...`}
               value={inlinePrepNotes}
               onChange={(event) => {
                 setInlinePrepNotes(event.target.value)
