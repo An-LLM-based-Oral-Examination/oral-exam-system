@@ -1664,6 +1664,22 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("question_item_id");
 
+                    b.Property<int>("RecordingCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("recording_count");
+
+                    b.Property<bool>("RecordingFinalized")
+                        .HasColumnType("boolean")
+                        .HasColumnName("recording_finalized");
+
+                    b.Property<bool>("RequiresPronunciationReview")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_pronunciation_review");
+
+                    b.Property<int?>("SelectedTakeNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("selected_take_number");
+
                     b.Property<DateTime>("SubmittedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -2156,6 +2172,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("allow_notepad");
 
+                    b.Property<bool>("AllowRecordingPlayback")
+                        .HasColumnType("boolean")
+                        .HasColumnName("allow_recording_playback");
+
                     b.Property<string>("AuthoringGuidelineNotes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
@@ -2237,6 +2257,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasPrecision(4, 2)
                         .HasColumnType("numeric(4,2)")
                         .HasColumnName("max_points");
+
+                    b.Property<int>("MaxReRecordings")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_re_recordings");
 
                     b.Property<int>("MaxSubItems")
                         .ValueGeneratedOnAdd()
@@ -2393,6 +2417,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid?>("WaitForSectionStateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("wait_for_section_state_id");
 
                     b.HasKey("Id");
 
@@ -3344,6 +3372,12 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("date")
                         .HasColumnName("exam_date");
 
+                    b.Property<string>("ExamDistributionMode")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("exam_distribution_mode");
+
                     b.Property<Guid?>("ExamStructureId")
                         .HasColumnType("uuid")
                         .HasColumnName("exam_structure_id");
@@ -3538,6 +3572,30 @@ namespace OralExamination.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_session_sets_source_type", "source_type IN ('FROM_BANK', 'NEW_AUTHORED')");
                         });
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.PendingRecordingDeletion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("DeleteAfterUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delete_after_utc");
+
+                    b.Property<string>("ObjectKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("object_key");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeleteAfterUtc");
+
+                    b.ToTable("pending_recording_deletions", (string)null);
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.PracticeAnswer", b =>
@@ -4223,6 +4281,14 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(24)
                         .HasColumnName("max_seats");
 
+                    b.Property<DateTime?>("OriginalEndTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("original_end_time");
+
+                    b.Property<DateTime?>("OriginalStartTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("original_start_time");
+
                     b.Property<int>("PolicyVersion")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -4299,6 +4365,58 @@ namespace OralExamination.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_shifts_time", "end_time > start_time");
                         });
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.RecordingTake", b =>
+                {
+                    b.Property<Guid>("SubmissionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("submission_id");
+
+                    b.Property<int>("TakeNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("take_number");
+
+                    b.Property<decimal?>("EditRatio")
+                        .HasColumnType("numeric")
+                        .HasColumnName("edit_ratio");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("hash");
+
+                    b.Property<string>("InitialTranscript")
+                        .HasColumnType("text")
+                        .HasColumnName("initial_transcript");
+
+                    b.Property<string>("ObjectKey")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("object_key");
+
+                    b.Property<int>("TimeSpentSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("time_spent_seconds");
+
+                    b.Property<string>("Timestamps")
+                        .HasColumnType("text")
+                        .HasColumnName("timestamps");
+
+                    b.Property<string>("Transcript")
+                        .HasColumnType("text")
+                        .HasColumnName("transcript");
+
+                    b.Property<DateTime>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("verified_at");
+
+                    b.HasKey("SubmissionId", "TakeNumber");
+
+                    b.HasIndex("ObjectKey")
+                        .IsUnique();
+
+                    b.ToTable("recording_takes", (string)null);
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.RefreshToken", b =>
@@ -4643,6 +4761,11 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_locked");
 
+                    b.Property<bool>("IsSharedDistribution")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_shared_distribution");
+
                     b.Property<DateTime?>("LastDeviceUnlockedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_device_unlocked_at");
@@ -4731,7 +4854,7 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasIndex("ShiftId", "SessionSetId")
                         .IsUnique()
                         .HasDatabaseName("uq_tickets_shift_session_set")
-                        .HasFilter("session_set_id IS NOT NULL");
+                        .HasFilter("session_set_id IS NOT NULL AND NOT is_shared_distribution");
 
                     b.HasIndex("ShiftId", "StudentId")
                         .IsUnique()
@@ -6375,6 +6498,15 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("Session");
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.RecordingTake", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.ExamQuestionSubmission", null)
+                        .WithMany("RecordingTakes")
+                        .HasForeignKey("SubmissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.RefreshToken", b =>
                 {
                     b.HasOne("OralExamination.Domain.Entities.User", "User")
@@ -6599,6 +6731,8 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("GradingJob");
 
                     b.Navigation("PronunciationAssessment");
+
+                    b.Navigation("RecordingTakes");
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamSet", b =>
