@@ -216,6 +216,7 @@ internal static class OfficialExamSchedulingHelper
         CancellationToken cancellationToken)
     {
         return await context.Courses
+            .Include(course => course.AcademicProgram)
             .AsNoTracking()
             .Where(course => course.IsActive &&
                 (course.CourseOfferings.Any(offering => offering.SemesterId == semesterId && offering.IsEnabled)

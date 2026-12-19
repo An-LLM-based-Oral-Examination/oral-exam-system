@@ -13,6 +13,11 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 internal static class AuditEvidenceItemBuilder
 {
+    // Suppress only the old, synthetic blank flag. Preserve real evidence and combined reasons.
+    internal static bool IsLegacyBlank(ExamQuestionSubmission submission) =>
+        submission.SuspiciousReason == "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."
+        && !submission.HasAnswerEvidence() && string.IsNullOrWhiteSpace(submission.AudioHashSha256);
+
     public static async Task<AuditEvidenceItemDto> BuildAsync(
         StudentExamTicket ticket,
         IReadOnlyDictionary<Guid, ExamQuestion> questionMap,
@@ -32,6 +37,7 @@ internal static class AuditEvidenceItemBuilder
         var latestSubmission = mainSubmissions.LastOrDefault() ?? orderedSubmissions.LastOrDefault();
 
         var latestEvalPerSubmission = orderedSubmissions
+            .Where(s => !IsLegacyBlank(s))
             .Select(s => s.AiEvaluations
                 .OrderByDescending(e => e.EvaluatedAt)
                 .FirstOrDefault())
@@ -293,7 +299,7 @@ internal static class AuditEvidenceItemBuilder
 
         bool CanFallbackToMasterAudioFor(ExamQuestionSubmission sub, bool isTextWithoutAudio)
         {
-            if (isTextWithoutAudio || string.IsNullOrWhiteSpace(ticketKey))
+            if (isTextWithoutAudio || sub.RecordingCount == 0 || IsLegacyBlank(sub) || string.IsNullOrWhiteSpace(ticketKey))
             {
                 return false;
             }
@@ -398,7 +404,8 @@ internal static class AuditEvidenceItemBuilder
         for (var idx = 0; idx < mainSubmissions.Count; idx++)
         {
             var main = mainSubmissions[idx];
-            var mainEval = main.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
+            var legacyBlank = IsLegacyBlank(main);
+            var mainEval = legacyBlank ? null : main.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
             questionMap.TryGetValue(main.ExamQuestionId, out var mainQuestion);
             setQuestionByQuestionId.TryGetValue(main.ExamQuestionId, out var esq);
             mainQuestion ??= esq?.ExamQuestion;
@@ -507,8 +514,9 @@ internal static class AuditEvidenceItemBuilder
                 TimestampsWhisper = main.TimestampsWhisper,
                 AiScore = rawMainAi,
                 ConfidenceScore = mainEval?.ConfidenceScore,
-                IsSuspicious = main.IsSuspicious,
-                SuspiciousReason = main.SuspiciousReason,
+                RequiresPronunciationReview = main.RequiresPronunciationReview,
+                IsSuspicious = !legacyBlank && main.IsSuspicious,
+                SuspiciousReason = legacyBlank ? null : main.SuspiciousReason,
                 FinalScore = rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
@@ -646,10 +654,11 @@ internal static class AuditEvidenceItemBuilder
             isSuspicious = true;
             suspiciousReason = $"Độ tin cậy AI thấp ({(int)Math.Round(confidenceScore.Value * 100, MidpointRounding.AwayFromZero)}% < 70%). Cần đối soát lại phát âm hoặc chất lượng ghi âm.";
         }
-        else if (orderedSubmissions.Any(s => s.IsSuspicious))
+        else if (orderedSubmissions.Any(s => s.IsSuspicious && !IsLegacyBlank(s)))
         {
             isSuspicious = true;
             suspiciousReason = orderedSubmissions
+                .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
                 .Select(s => s.SuspiciousReason)
                 .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
                 ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";

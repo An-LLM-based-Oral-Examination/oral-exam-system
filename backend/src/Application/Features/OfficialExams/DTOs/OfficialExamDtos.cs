@@ -147,6 +147,7 @@ public sealed class AuditCriterionEvidenceItemDto
 
 public sealed class AuditMainSubmissionEvidenceItemDto
 {
+    public bool RequiresPronunciationReview { get; set; }
     public string? AnswerStatus { get; set; }
     public Guid? SubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
@@ -290,7 +291,8 @@ public sealed record OfficialExamSessionResponse(
     int HandedOverSetCount = 0,
     int ActiveShiftCount = 0,
     int? BlueprintDurationMinutes = null,
-    bool HasShiftDurationMismatch = false);
+    bool HasShiftDurationMismatch = false,
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
 
 public sealed record SemesterCourseAttemptSessionSummaryDto(
     Guid SessionId,
@@ -319,7 +321,8 @@ public sealed record SemesterEligibleExamCourseDto(
     string? ExistingSessionTitle,
     string? ExistingSessionStatus,
     SemesterCourseAttemptSessionSummaryDto? FeSession = null,
-    SemesterCourseAttemptSessionSummaryDto? ReSession = null);
+    SemesterCourseAttemptSessionSummaryDto? ReSession = null,
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
 
 public sealed class BatchCreateOfficialExamSessionCourseItemDto
 {
@@ -544,7 +547,9 @@ public sealed record ExamShiftResponse(
     bool EnableKeyboardLockdown = true,
     int PolicyVersion = 1,
     bool EnableFocusMonitoring = true,
-    DateTime? GradingFinalizedAt = null);
+    DateTime? GradingFinalizedAt = null,
+    DateTime? OriginalStartTime = null,
+    DateTime? OriginalEndTime = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -754,7 +759,20 @@ public sealed record WorkstationExamQuestionDto(
     IReadOnlyList<KioskQuestionItemDto>? Items = null,
     KioskWritingDraftStateDto? SavedWritingDraft = null,
     bool EnglishStt = false,
-    string? QuestionTypeCode = null);
+    string? QuestionTypeCode = null,
+    int MaxReRecordings = 0,
+    bool AllowRecordingPlayback = true,
+    IReadOnlyList<KioskRecordingStateDto>? RecordingStates = null);
+
+public sealed record KioskRecordingTakeDto(int TakeNumber, string? PlaybackUrl);
+
+public sealed record KioskRecordingStateDto(
+    Guid? QuestionItemId,
+    int RecordingCount,
+    string? PlaybackUrl,
+    int SelectedTakeNumber = 1,
+    bool IsFinalized = false,
+    IReadOnlyList<KioskRecordingTakeDto>? Takes = null);
 
 public sealed record ExamTicketResponse(
     Guid Id,
@@ -935,7 +953,8 @@ public sealed record StudentWorkstationTicketResponse(
     string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
-    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
+    string? ExamDistributionMode = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

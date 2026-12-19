@@ -151,6 +151,7 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 s.Status,
                 s.SemesterId,
                 s.ExamAttemptType,
+                s.ExamDistributionMode,
                 s.RequiredSetCount,
                 s.ReusePercent,
                 s.PreparationDeadline,
@@ -318,7 +319,8 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 handedOverCount,
                 sessionShifts.Count,
                 blueprintDuration,
-                hasMismatch);
+                hasMismatch,
+                ExamDistributionMode: s.ExamDistributionMode);
         }).ToList();
 
         return Result<List<OfficialExamSessionResponse>>.Success(sessions);

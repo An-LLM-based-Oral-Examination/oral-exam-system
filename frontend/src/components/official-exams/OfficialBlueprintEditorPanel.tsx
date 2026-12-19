@@ -102,6 +102,8 @@ interface EditableSlot {
   contextSourceLocalId: string
   gradingMode: SlotGradingMode
   useAudioStimulus: boolean
+  maxReRecordings: string
+  allowRecordingPlayback: boolean
   maxAudioPlays: string
   allowNotepad: boolean
   keepStimulusVisible: boolean
@@ -232,6 +234,8 @@ function createEmptySlot(
     contextSourceLocalId: '',
     gradingMode,
     useAudioStimulus: normalizedCode === 'LISTENING_SPEAKING',
+    maxReRecordings: '1',
+    allowRecordingPlayback: true,
     maxAudioPlays: '2',
     allowNotepad: normalizedCode === 'LISTENING_SPEAKING',
     keepStimulusVisible: meta.defaultKeepStimulusVisible,
@@ -249,7 +253,7 @@ function createEmptySection(
 ): EditableSection {
   return {
     localId: makeId('sec'),
-    title: 'Nội dung đánh giá',
+    title: '',
     description: '',
     scoringRuleNotes: '',
     authoringGuidelineNotes: '',
@@ -365,6 +369,8 @@ function mapBlueprintToSections(
               contextSourceLocalId: meta.requiresContextSource ? resolvedSourceLocalId : '',
               gradingMode: resolvedGradingMode,
               useAudioStimulus: meta.supportsAudioStimulus && slot.maxAudioPlays != null,
+              maxReRecordings: String(slot.maxReRecordings ?? 1),
+              allowRecordingPlayback: slot.allowRecordingPlayback ?? true,
               maxAudioPlays: slot.maxAudioPlays != null ? String(slot.maxAudioPlays) : '2',
               allowNotepad: meta.supportsNotepad && Boolean(slot.allowNotepad),
               keepStimulusVisible: meta.supportsKeepStimulusVisible
@@ -415,7 +421,6 @@ export function OfficialBlueprintEditorPanel({
   const [clos, setClos] = useState<CourseClo[]>([])
 
   const [name, setName] = useState(`Khung đề thi vấn đáp chính thức ${courseCode}`)
-  const [requiredSetCount, setRequiredSetCount] = useState('10')
   const [sections, setSections] = useState<EditableSection[]>([])
   const [hasEditedPoints, setHasEditedPoints] = useState(false)
   const [showPercent, setShowPercent] = useState(false)
@@ -492,7 +497,6 @@ export function OfficialBlueprintEditorPanel({
           const qtLookup = new Map(qtList.map((item) => [item.id, item]))
           const mappedSections = mapBlueprintToSections(bpRes.blueprint, qtLookup)
           setName(bpRes.blueprint.name)
-          setRequiredSetCount(String(bpRes.blueprint.requiredSetCount || 10))
           setSections(mappedSections)
           setActiveSectionId((prev) =>
             mappedSections.some((sec) => sec.localId === prev)
@@ -502,23 +506,14 @@ export function OfficialBlueprintEditorPanel({
         } else {
           const defaultQt = activeQts[0]?.id ?? ''
           const defaultArch = normalizeQuestionArchetype(activeQts[0]?.archetypeCode)
-          const initialSec: EditableSection = {
-            localId: makeId('sec'),
-            title: 'Lý thuyết nền tảng',
-            description: '',
-            scoringRuleNotes: '',
-            authoringGuidelineNotes: '',
-            durationMinutes: '10',
-            hasStrictSlotTimers: false,
-            allowSlotCarryOver: false,
-            slots: [
-              {
-                ...createEmptySlot(defaultQt, 10, defaultArch, activeQts[0]?.code, courseCode),
-              },
-            ],
-          }
+          const initialSec = createEmptySection(
+            1,
+            defaultQt,
+            defaultArch,
+            activeQts[0]?.code,
+            courseCode,
+          )
           setName(`Khung đề thi vấn đáp chính thức ${courseCode}`)
-          setRequiredSetCount('10')
           setSections([initialSec])
           setActiveSectionId(initialSec.localId)
         }
@@ -784,6 +779,18 @@ export function OfficialBlueprintEditorPanel({
     )
   }
 
+  function hasTitleError(section: EditableSection) {
+    return (
+      (section.title.length > 0 && !section.title.trim()) ||
+      section.title.trim().length > 150 ||
+      validationIssue?.fieldId === `sec-title-${section.localId}`
+    )
+  }
+
+  function renameSection(secId: string, title: string) {
+    updateSection(secId, (section) => ({ ...section, title }))
+  }
+
   function addSection() {
     if (summary.totalQuestions >= 20) return
     clearValidation()
@@ -1037,14 +1044,6 @@ export function OfficialBlueprintEditorPanel({
       })
       return
     }
-    const parsedRequiredSets = Number(requiredSetCount)
-    if (!Number.isInteger(parsedRequiredSets) || parsedRequiredSets < 1 || parsedRequiredSets > 20) {
-      reportValidationIssue({
-        message: 'Số bộ đề mục tiêu phải là số nguyên từ 1 đến 20.',
-        fieldId: 'bp-required-sets',
-      })
-      return
-    }
     if (sections.length === 0) {
       reportValidationIssue({ message: 'Khung đề phải có ít nhất 1 Phần.' })
       return
@@ -1217,6 +1216,17 @@ export function OfficialBlueprintEditorPanel({
           return
         }
 
+        const maxReRecordings = archetype === 'TEXT_WRITING' ? 0 : Number(slot.maxReRecordings)
+        if (archetype !== 'TEXT_WRITING' && (!slot.maxReRecordings.trim() ||
+          !Number.isInteger(maxReRecordings) || maxReRecordings < 0 || maxReRecordings > 2147483647)) {
+          reportValidationIssue({
+            message: 'Số lần ghi âm lại phải là số nguyên không âm.',
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: 'slot-re-recordings-' + slot.localId,
+          })
+          return
+        }
         let maxAudioPlays: number | null = null
         if (meta.supportsAudioStimulus && slot.useAudioStimulus) {
           const parsedAudio = Number(slot.maxAudioPlays.trim())
@@ -1316,6 +1326,8 @@ export function OfficialBlueprintEditorPanel({
           contextSourceSlotId: null,
           contextSourceGlobalOrderIndex,
           gradingMode: effectiveGradingMode,
+          maxReRecordings,
+          allowRecordingPlayback: archetype !== 'TEXT_WRITING' && slot.allowRecordingPlayback,
           maxAudioPlays,
           allowNotepad: meta.supportsNotepad ? slot.allowNotepad : false,
           keepStimulusVisible: meta.supportsKeepStimulusVisible
@@ -1371,7 +1383,6 @@ export function OfficialBlueprintEditorPanel({
     try {
       const response = await officialBlueprintService.save(courseId, {
         name: trimmedName,
-        requiredSetCount: parsedRequiredSets,
         sections: payloadSections,
       })
       const message = response.createdNewVersion
@@ -1409,7 +1420,6 @@ export function OfficialBlueprintEditorPanel({
   function applyVersionToEditor(detail: OfficialBlueprintDto) {
     const mappedSections = mapBlueprintToSections(detail, allQuestionTypesMap)
     setName(detail.name)
-    setRequiredSetCount(String(detail.requiredSetCount || 10))
     setSections(mappedSections)
     setActiveSectionId(mappedSections[0]?.localId ?? '')
     setPercentDrafts({})
@@ -1717,7 +1727,7 @@ export function OfficialBlueprintEditorPanel({
 
           {/* Compact Top Toolbar */}
           <div className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white/95 p-3.5 shadow-[0_6px_18px_rgba(15,40,84,0.08)]">
-            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_auto] md:items-end">
+            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
               <div className="min-w-0">
                 <label htmlFor="bp-name" className={fieldLabelClass()}>
                   Tên Khung đề thi thật <span className="text-[#c2415b]">*</span>
@@ -1736,29 +1746,6 @@ export function OfficialBlueprintEditorPanel({
                     ds.field,
                     'mt-1 h-9 text-sm',
                     validationIssue?.fieldId === 'bp-name' &&
-                      'border-[#c2415b] ring-2 ring-[#f3bdc9]',
-                  )}
-                />
-              </div>
-              <div className="min-w-0">
-                <label htmlFor="bp-required-sets" className={fieldLabelClass()}>
-                  Số bộ đề mục tiêu (1–20)
-                </label>
-                <input
-                  id="bp-required-sets"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={requiredSetCount}
-                  onChange={(e) => {
-                    setRequiredSetCount(e.target.value)
-                    clearValidation()
-                    setSaveNotice('')
-                  }}
-                  className={cn(
-                    ds.field,
-                    'mt-1 h-9 text-sm tabular-nums',
-                    validationIssue?.fieldId === 'bp-required-sets' &&
                       'border-[#c2415b] ring-2 ring-[#f3bdc9]',
                   )}
                 />
@@ -1887,7 +1874,7 @@ export function OfficialBlueprintEditorPanel({
                 {sections.map((sec, idx) => {
                   const isActive = showAllSections || sec.localId === resolvedActiveSectionId
                   const isSelected = sec.localId === resolvedActiveSectionId
-                  const secTitleInvalid = !sec.title.trim() || sec.title.trim().length > 150
+                  const secTitleInvalid = hasTitleError(sec)
                   const secDurNum = Number(sec.durationMinutes)
                   const secDurInvalid =
                     !Number.isInteger(secDurNum) || secDurNum < 1 || secDurNum > 180
@@ -1953,9 +1940,7 @@ export function OfficialBlueprintEditorPanel({
                                 : `${secPoints.toFixed(2)} đ`}
                             </span>
                           </div>
-                          <p className="mt-1 truncate text-xs font-bold text-[#0F2854]">
-                            {sec.title.trim() || `Chưa đặt tiêu đề`}
-                          </p>
+                          <span className="sr-only">{sec.title.trim()}</span>
                           <p className="mt-0.5 text-[11px] text-[#1E3A5F] tabular-nums">
                             {sec.durationMinutes || '0'} phút · {sec.slots.length} câu
                           </p>
@@ -1983,6 +1968,27 @@ export function OfficialBlueprintEditorPanel({
                             </button>
                           </div>
                         )}
+                      </div>
+
+                      <div className="px-2.5 pb-2.5">
+                        <input
+                          type="text"
+                          aria-label={`Tên Phần ${idx + 1}`}
+                          aria-required="true"
+                          aria-invalid={secTitleInvalid}
+                          placeholder="Nhập tên phần thi"
+                          maxLength={150}
+                          value={sec.title}
+                          onFocus={() => setActiveSectionId(sec.localId)}
+                          onChange={(event) => renameSection(sec.localId, event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                              event.preventDefault()
+                              event.currentTarget.blur()
+                            }
+                          }}
+                          className={cn(ds.field, 'h-9 w-full min-w-0 text-xs font-semibold')}
+                        />
                       </div>
 
                       {sec.slots.length > 0 && (
@@ -2063,8 +2069,7 @@ export function OfficialBlueprintEditorPanel({
                   const n = Number(s.maxPoints)
                   return acc + (Number.isFinite(n) ? n : 0)
                 }, 0)
-                const sectionTitleInvalid =
-                  !section.title.trim() || section.title.trim().length > 150
+                const sectionTitleInvalid = hasTitleError(section)
                 const sectionDurationInvalid =
                   !Number.isInteger(sectionDurationNum) ||
                   sectionDurationNum < 1 ||
@@ -2179,22 +2184,17 @@ export function OfficialBlueprintEditorPanel({
                             id={`sec-title-${section.localId}`}
                             type="text"
                             maxLength={150}
+                            placeholder="Nhập tên phần thi"
+                            aria-required="true"
                             value={section.title}
-                            onChange={(e) =>
-                              updateSection(section.localId, (prev) => ({
-                                ...prev,
-                                title: e.target.value,
-                              }))
+                            onChange={(event) =>
+                              renameSection(section.localId, event.currentTarget.value)
                             }
-                            aria-invalid={
-                              sectionTitleInvalid ||
-                              validationIssue?.fieldId === `sec-title-${section.localId}`
-                            }
+                            aria-invalid={sectionTitleInvalid}
                             className={cn(
                               ds.field,
                               'mt-1 h-9 text-xs',
-                              (sectionTitleInvalid ||
-                                validationIssue?.fieldId === `sec-title-${section.localId}`) &&
+                              sectionTitleInvalid &&
                                 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
                             )}
                           />
@@ -2711,6 +2711,27 @@ export function OfficialBlueprintEditorPanel({
                               </div>
                             </div>
 
+                            {!isTextWriting && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-4 rounded-lg border border-[#CBD8E6] bg-white px-3 py-2 text-xs font-semibold text-[#0F2854]">
+                                <label className="flex items-center gap-2">
+                                  Số lần ghi âm lại mỗi {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : 'câu'}
+                                  <input
+                                    id={`slot-re-recordings-${slot.localId}`}
+                                    className="w-20 rounded-lg border border-[#9EB7D2] px-2 py-1.5"
+                                    type="number" min={0} step={1} value={slot.maxReRecordings}
+                                    onChange={event => updateSlot(section.localId, slot.localId, 'maxReRecordings', event.target.value)}
+                                  />
+                                </label>
+                                <label className="flex items-center gap-2">
+                                  <input type="checkbox" checked={slot.allowRecordingPlayback}
+                                    onChange={event => updateSlot(section.localId, slot.localId, 'allowRecordingPlayback', event.target.checked)} />
+                                  Cho phép nghe lại bản ghi của mình
+                                </label>
+                                <span className="font-normal text-[#486281]">
+                                  {slot.maxReRecordings === '0' ? 'Chỉ ghi âm một lần, tự gửi khi dừng.' : 'Không tính lần ghi âm đầu tiên.'}
+                                </span>
+                              </div>
+                            )}
                             <SlotRulesEditor code={qt?.code} archetypeCode={qt?.archetypeCode} groups={slot.itemGroups??[]} roles={slot.roleplayRules}
                               onGroups={v=>updateSlot(section.localId,slot.localId,'itemGroups',v)}
                               onRoles={v=>updateSlot(section.localId,slot.localId,'roleplayRules',v)} />
@@ -2729,7 +2750,7 @@ export function OfficialBlueprintEditorPanel({
                                     slotSubItemsInvalid ? 'text-[#9f1239]' : 'text-[#0F2854]',
                                   )}
                                 >
-                                  Số câu con:
+                                  {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'Số từ cần đọc' : 'Số câu con:'}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <label
@@ -3420,6 +3441,11 @@ export function OfficialBlueprintEditorPanel({
                                 {minSub === maxSub
                                   ? `${minSub} câu con`
                                   : `${minSub}–${maxSub} câu con`}
+                              </span>
+                            )}
+                            {slotArch !== 'TEXT_WRITING' && (
+                              <span className={ds.mutedChip}>
+                                Ghi lại {slot.maxReRecordings ?? 1} lần · {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
                               </span>
                             )}
                             {slot.maxAudioPlays != null && (

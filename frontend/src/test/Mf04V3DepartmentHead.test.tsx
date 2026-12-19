@@ -380,7 +380,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(within(deleteDialog).queryByText(/isActive = false/i)).toBeNull()
   })
 
-  it('OfficialBlueprintEditorPanel enforces BE bounds (requiredSetCount<=20, section title<=150, totalSlots<=20, totalDuration<=180)', async () => {
+  it('OfficialBlueprintEditorPanel enforces BE bounds (section title<=150, totalSlots<=20, totalDuration<=180)', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
     vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
@@ -414,18 +414,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
 
     const saveBtn = screen.getByRole('button', { name: /Lưu Khung đề thi thật/i })
 
-    // 1. requiredSetCount > 20
-    const requiredSetsInput = screen.getByLabelText(/Số bộ đề mục tiêu/i) as HTMLInputElement
-    expect(requiredSetsInput.max).toBe('20')
-    fireEvent.change(requiredSetsInput, { target: { value: '21' } })
-    fireEvent.click(saveBtn)
-    expect(
-      await screen.findByText('Số bộ đề mục tiêu phải là số nguyên từ 1 đến 20.'),
-    ).toBeInTheDocument()
-    expect(officialBlueprintService.save).not.toHaveBeenCalled()
-
-    // Restore valid requiredSetCount -> 2. section.title > 150
-    fireEvent.change(requiredSetsInput, { target: { value: '10' } })
+    expect(screen.queryByLabelText(/Số bộ đề mục tiêu/i)).not.toBeInTheDocument()
     const sec1Title = screen.getByLabelText(/Tiêu đề Phần 1/i) as HTMLInputElement
     expect(sec1Title.maxLength).toBe(150)
     fireEvent.change(sec1Title, { target: { value: 'P'.repeat(151) } })
@@ -649,7 +638,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
 
     // Eligible set-1 is auto-preselected on mount -> count is already 1
     expect(set1Checkbox).toBeChecked()
-    expect(screen.getByRole('button', { name: 'Bàn giao 1 bộ đề đã chọn' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Bàn giao 1 bộ đề đã chọn' })).toBeDisabled()
 
     // Click refresh -> set-1 is now locked in current semester -> selectedIds auto-pruned to 0
     fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
@@ -1267,6 +1256,31 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(pointInputs[1]).toHaveAttribute('aria-invalid', 'false')
   })
 
+  it.each(['ENT402', 'SWD393'])('edits blank section titles in both views for %s', async (code) => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: false,
+      blueprint: null,
+    })
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode={code} />)
+    const first = await screen.findByLabelText('Tên Phần 1')
+    expect(first).toHaveValue('')
+    fireEvent.change(first, { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    expect(await screen.findAllByText(/Vui lòng nhập tiêu đề Phần/i)).not.toHaveLength(0)
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+    fireEvent.change(first, { target: { value: 'Listening' } })
+    expect(screen.getByLabelText(/Tiêu đề Phần 1/i)).toHaveValue('Listening')
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm Phần thi mới' }))
+    expect(screen.getByLabelText('Tên Phần 2')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText(/Tiêu đề Phần 2/i), { target: { value: 'Writing' } })
+    expect(screen.getByLabelText('Tên Phần 2')).toHaveValue('Writing')
+    fireEvent.click(screen.getByRole('button', { name: 'Đưa Phần 2 lên' }))
+    expect(screen.getByLabelText('Tên Phần 1')).toHaveValue('Writing')
+    expect(screen.getByLabelText('Tên Phần 2')).toHaveValue('Listening')
+  })
+
   it('OfficialBlueprintEditorPanel lets TBM add multiple Slots in one Section and saves multi-slot payload', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
     vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
@@ -1283,6 +1297,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWT301" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
+    fireEvent.change(screen.getByLabelText('Tên Phần 1'), { target: { value: '  Kiểm thử  ' } })
+
     // Add a second slot into Phần 1 -> auto-rebalances 5.00 + 5.00 = 10.00
     fireEvent.click(screen.getByRole('button', { name: 'Thêm vị trí câu hỏi vào Phần 1' }))
     const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
@@ -1298,6 +1314,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
           sections: [
             expect.objectContaining({
               orderIndex: 1,
+              title: 'Kiểm thử',
               slots: [
                 expect.objectContaining({ slotOrderInSection: 1, maxPoints: 5 }),
                 expect.objectContaining({ slotOrderInSection: 2, maxPoints: 5 }),

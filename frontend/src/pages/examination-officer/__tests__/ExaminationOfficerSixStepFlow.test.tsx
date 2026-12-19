@@ -695,7 +695,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     // Toggle assignHandedOverExamSets while first request is still in-flight -> triggers second dryRun
     fireEvent.click(
       screen.getByRole('checkbox', {
-        name: /Đồng thời phát bộ đề đã bàn giao không trùng trong từng phòng/i,
+        name: /Đồng thời phát bộ đề đã bàn giao cho các phòng/i,
       }),
     )
 

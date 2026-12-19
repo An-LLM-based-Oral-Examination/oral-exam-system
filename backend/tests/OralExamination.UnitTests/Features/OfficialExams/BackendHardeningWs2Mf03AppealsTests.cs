@@ -304,7 +304,7 @@ public sealed class BackendHardeningWs2Mf03AppealsTests
             Title = "FE PRN231",
             ExamDate = new DateOnly(2026, 12, 22),
             Status = "scheduled",
-            RequiredSetCount = 2,
+            RequiredSetCount = 1,
             PreparationDeadline = DateTime.UtcNow.AddDays(10),
             PreparationRequestedBy = officer.Id,
             PreparationRequestedAt = DateTime.UtcNow

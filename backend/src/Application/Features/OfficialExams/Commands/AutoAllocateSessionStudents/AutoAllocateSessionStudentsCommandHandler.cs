@@ -64,6 +64,8 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                     ? item.Semester.Code
                     : (item.Course.Semester != null ? item.Course.Semester.Code : null),
                 item.ExamAttemptType,
+                item.ExamDistributionMode,
+                item.RequiredSetCount,
                 item.ExamStructureId,
                 item.Status,
                 ResolvedSemesterId = item.SemesterId != Guid.Empty ? item.SemesterId : item.Course.SemesterId
@@ -198,24 +200,28 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         OfficialExamSchedulingHelper.ShuffleInPlace(unallocatedStudents, _randomGenerator);
         var groupPlans = OfficialExamSchedulingHelper.AllocateAcrossShiftGroups(roomSlots, unallocatedStudents.Count);
 
-        var candidateSessionSetIds = new List<Guid>();
+        var shortage = await ExamSetAllocationPlan.CheckDemandAsync(context, session.Id,
+            session.ExamDistributionMode, session.RequiredSetCount,
+            groupPlans.SelectMany(group => group.Rooms).ToDictionary(room => room.ShiftId, room => room.AssignedNow),
+            cancellationToken);
+        if (shortage != null) return Result<AutoAllocateSessionStudentsResponse>.Failure(shortage);
+
+        var plannedByRoom = new Dictionary<Guid, List<Guid>>();
         if (request.AssignHandedOverExamSets)
         {
-            var activeSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
-                context, session.Id, cancellationToken);
-            candidateSessionSetIds = activeSessionSets.Select(ss => ss.Id).ToList();
+            var plan = await ExamSetAllocationPlan.LoadAsync(context, session.Id, cancellationToken);
+            if (!plan.IsValid)
+                return Result<AutoAllocateSessionStudentsResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
-            foreach (var group in groupPlans)
+            foreach (var room in groupPlans.SelectMany(group => group.Rooms).Where(room => room.AssignedNow > 0))
             {
-                foreach (var room in group.Rooms.Where(item => item.AssignedNow > 0))
+                var available = plan.Reserve(room.ShiftId, room.AssignedNow, _randomGenerator);
+                if (available.Count < room.AssignedNow)
                 {
-                    var availableSetsInRoomCount = candidateSessionSetIds.Count(setId => !room.ExistingExamSetIds.Contains(setId));
-                    if (availableSetsInRoomCount < room.AssignedNow)
-                    {
-                        return Result<AutoAllocateSessionStudentsResponse>.Failure(
-                            $"UNPROCESSABLE: Phòng '{room.RoomLab}' cần {room.AssignedNow} bộ đề không trùng, nhưng hiện chỉ có {availableSetsInRoomCount} bộ đề đã bàn giao khả dụng. Hãy yêu cầu Trưởng Bộ môn bàn giao thêm đề hoặc tắt tùy chọn phát đề ngay.");
-                    }
+                    return Result<AutoAllocateSessionStudentsResponse>.Failure(
+                        $"UNPROCESSABLE: Phòng '{room.RoomLab}' cần {(plan.Shared ? 1 : room.AssignedNow)} bộ đề, nhưng hiện chỉ có {available.Count} bộ đề đã bàn giao khả dụng. Hãy yêu cầu Trưởng Bộ môn bàn giao thêm đề hoặc tắt tùy chọn phát đề ngay.");
                 }
+                plannedByRoom[room.ShiftId] = available.Select(s => s.Id).ToList();
             }
         }
 
@@ -236,14 +242,7 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                         continue;
                     }
 
-                    List<Guid>? shuffledRoomSessionSets = null;
-                    if (request.AssignHandedOverExamSets)
-                    {
-                        shuffledRoomSessionSets = candidateSessionSetIds
-                            .Where(setId => !room.ExistingExamSetIds.Contains(setId))
-                            .ToList();
-                        OfficialExamSchedulingHelper.ShuffleInPlace(shuffledRoomSessionSets, _randomGenerator);
-                    }
+                    plannedByRoom.TryGetValue(room.ShiftId, out var shuffledRoomSessionSets);
 
                     for (var index = 0; index < room.AssignedNow; index++)
                     {

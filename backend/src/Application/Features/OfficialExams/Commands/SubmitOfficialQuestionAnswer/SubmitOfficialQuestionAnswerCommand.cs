@@ -23,4 +23,7 @@ public sealed record SubmitOfficialQuestionAnswerCommand(
     Guid? QuestionItemId = null,
     string? WrittenAnswerText = null,
     int? DraftVersion = null,
-    string? RecordingLeaseToken = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;
+    string? RecordingLeaseToken = null,
+    bool EnableTakeSelection = false,
+    int? LocalRecordingCount = null,
+    int? ConfirmedTakeNumber = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;

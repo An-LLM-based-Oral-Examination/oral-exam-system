@@ -114,8 +114,13 @@ public class NonDuplicateExamSetAssignmentTests
         result1.Value.ExamSetId!.Value.Should().NotBe(result2.Value.ExamSetId!.Value);
     }
 
-    [Fact(DisplayName = "SET-ASSIGN-03: Hai ca thi khác nhau có thể sử dụng lại cùng một bộ đề")]
-    public async Task Different_Shifts_Can_Reuse_Same_ExamSet()
+    [Theory]
+    [InlineData("SHARED_PER_SHIFT", true, true)]
+    [InlineData("SHARED_PER_SHIFT", false, false)]
+    [InlineData("UNIQUE_PER_STUDENT", true, true)]
+    [InlineData("UNIQUE_PER_STUDENT", false, false)]
+    [InlineData("LEGACY", false, true)]
+    public async Task SetReuseBetweenRoomsDependsOnOriginalSlot(string mode, bool sameSlot, bool permitted)
     {
         await using var context = CreateDbContext();
 
@@ -134,6 +139,12 @@ public class NonDuplicateExamSetAssignmentTests
         var singleSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "CSD201-SET01", Status = ExamSetStatus.Official, IsActive = true };
         var singleSessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = singleSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = head.Id, HandedOverAt = DateTime.UtcNow };
 
+        session.ExamDistributionMode = mode;
+        if (sameSlot)
+        {
+            shift2.OriginalStartTime = shift1.StartTime;
+            shift2.OriginalEndTime = shift1.EndTime;
+        }
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.ExamStructures.Add(structure);
@@ -150,7 +161,12 @@ public class NonDuplicateExamSetAssignmentTests
         var res2 = await handler.Handle(new AssignExamTicketCommand(head.Id, shift2.Id, student2.Id, 1, "192.168.1.101"), CancellationToken.None);
 
         res1.IsSuccess.Should().BeTrue();
-        res2.IsSuccess.Should().BeTrue();
+        res2.IsSuccess.Should().Be(permitted);
+        if (!permitted)
+        {
+            (await context.StudentExamTickets.CountAsync()).Should().Be(1);
+            return;
+        }
 
         var ticket1 = await context.StudentExamTickets.FindAsync(res1.Value.Id);
         var ticket2 = await context.StudentExamTickets.FindAsync(res2.Value.Id);

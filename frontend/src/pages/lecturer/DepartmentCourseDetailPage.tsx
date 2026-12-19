@@ -1,3 +1,6 @@
+import { examPreparationService } from '@/services/examPreparation.service'
+import type { ExamPreparation } from '@/types/examPreparation.types'
+import { distributionDescription } from '@/lib/examDistribution'
 import { DialogScope } from '@/design/DialogContext'
 import { BackLink } from '@/components/common/BackLink'
 import { useEffect, useState } from 'react'
@@ -49,6 +52,20 @@ export default function DepartmentCourseDetailPage() {
   const { courseId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = resolveCourseTab(searchParams.get('tab'))
+  const sessionId = tab === 'blueprint' ? searchParams.get('sessionId') : null
+  const [request, setRequest] = useState<ExamPreparation>()
+  useEffect(() => {
+    if (!sessionId) return
+    const controller = new AbortController()
+    void examPreparationService.list(sessionId, controller.signal).then((items) => {
+      if (!controller.signal.aborted) {
+        setRequest(items.find((p) => p.sessionId === sessionId && p.courseId === courseId))
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setRequest(undefined)
+    })
+    return () => controller.abort()
+  }, [sessionId, courseId])
   const [configurationOpen, setConfigurationOpen] = useState(false)
   const [courseReload, setCourseReload] = useState(0)
   const [termReload, setTermReload] = useState(0)
@@ -302,6 +319,13 @@ export default function DepartmentCourseDetailPage() {
               courseCode={detail.course.code}
             />
           ) : tab === 'blueprint' ? (
+            <>
+            {request && request.sessionId === sessionId && request.courseId === courseId && (
+              <p className="mb-3 rounded-xl bg-blue-50 px-4 py-3 text-sm text-[#0F2854]">
+                {request.title} · Khảo thí yêu cầu <strong>{request.requiredSetCount} bộ đề</strong>.{' '}
+                {distributionDescription(request.examDistributionMode)}
+              </p>
+            )}
             <OfficialBlueprintEditorPanel
               key={courseId}
               courseId={detail.course.id}
@@ -312,6 +336,7 @@ export default function DepartmentCourseDetailPage() {
                 setSearchParams(params, { replace: true })
               }}
             />
+            </>
           ) : (
             <CourseExamSetBankPanel
               key={courseId}

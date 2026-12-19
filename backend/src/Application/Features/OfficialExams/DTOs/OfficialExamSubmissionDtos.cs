@@ -43,7 +43,8 @@ public sealed record SubmitOfficialExamResponse(
 public sealed record CreateQuestionAudioUploadAuthorizationRequest(
     int FollowUpIndex = 0,
     string? ExpectedSha256Base64 = null,
-    Guid? QuestionItemId = null);
+    Guid? QuestionItemId = null,
+    int? ExpectedRecordingCount = null);
 
 public sealed record SubmitOfficialQuestionAnswerRequest(
     int FollowUpIndex = 0,
@@ -58,7 +59,10 @@ public sealed record SubmitOfficialQuestionAnswerRequest(
     Guid? QuestionItemId = null,
     string? WrittenAnswerText = null,
     int? DraftVersion = null,
-    string? RecordingLeaseToken = null);
+    string? RecordingLeaseToken = null,
+    bool EnableTakeSelection = false,
+    int? LocalRecordingCount = null,
+    int? ConfirmedTakeNumber = null);
 
 public sealed record SubmitOfficialQuestionAnswerResponse(
     Guid SubmissionId,
@@ -70,7 +74,9 @@ public sealed record SubmitOfficialQuestionAnswerResponse(
     string Status,
     bool CanRequestFollowUp,
     Guid? QuestionItemId = null,
-    string? WrittenAnswerText = null);
+    string? WrittenAnswerText = null,
+    int RecordingCount = 0,
+    string? PlaybackUrl = null);
 
 public sealed record OfficialExamNextFollowUpResponse(
     bool HasMoreFollowUp,

@@ -105,6 +105,7 @@ export interface PronunciationAssessmentEvidence {
 }
 
 export interface AuditMainSubmissionItem {
+  requiresPronunciationReview?: boolean
   answerStatus?: string | null
   submissionId: string
   examQuestionId: string
@@ -286,7 +287,10 @@ export interface PublishExamShiftResponse {
   message: string
 }
 
+export type ExamDistributionMode = 'SHARED_PER_SHIFT' | 'UNIQUE_PER_STUDENT' | 'LEGACY'
+
 export interface OfficialExamSession {
+  examDistributionMode?: ExamDistributionMode
   id: string
   courseId: string
   courseCode?: string | null
@@ -397,6 +401,8 @@ export interface DeleteExamShiftOptions {
 }
 
 export interface ExamShift {
+  originalStartTime?: string | null
+  originalEndTime?: string | null
   id: string
   sessionId: string
   shiftName: string
@@ -586,6 +592,8 @@ export interface WorkstationExamQuestion {
   maxSubItems?: number
   contextSourceSlotId?: string | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
   audioObjectKey?: string | null
@@ -845,6 +853,7 @@ export interface EligibleCourseSessionSummary {
 }
 
 export interface SemesterEligibleExamCourse {
+  examDistributionMode?: ExamDistributionMode
   courseId: string
   courseCode: string
   courseName: string

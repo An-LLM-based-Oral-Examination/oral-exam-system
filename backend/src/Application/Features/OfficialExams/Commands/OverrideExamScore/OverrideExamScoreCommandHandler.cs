@@ -207,6 +207,11 @@ public sealed class OverrideExamScoreCommandHandler
             ?? 0.00m;
 
         ExamQuestionSubmission? targetSubmission = null;
+        if (request.SubmissionId.GetValueOrDefault() == Guid.Empty &&
+            OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
+            return Result<OverrideExamScoreResponseDto>.Failure(
+                "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+
         if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty)
         {
             targetSubmission = ticket.Submissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
@@ -386,6 +391,7 @@ public sealed class OverrideExamScoreCommandHandler
 
         if (targetSubmission is not null)
         {
+            targetSubmission.RequiresPronunciationReview = false;
             targetSubmission.FinalScore = roundedAuditedScore;
             targetSubmission.GradingStatus = "audited";
 
@@ -409,7 +415,7 @@ public sealed class OverrideExamScoreCommandHandler
                 }
             }
 
-            foreach (var sibling in nonDraftSubmissions.Where(s => s.Id != targetSubmission.Id))
+            foreach (var sibling in nonDraftSubmissions.Where(s => s.Id != targetSubmission.Id && !s.RequiresPronunciationReview))
             {
                 sibling.FinalScore ??= sibling.AiScore;
             }

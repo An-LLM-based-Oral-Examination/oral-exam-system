@@ -1370,6 +1370,12 @@ public partial class OralExamDbContext
                         "INVALID_PREP_SECONDS: Thời gian chuẩn bị (prep_seconds) phải nằm trong khoảng 0..600 giây.");
                 }
 
+                if (slot.MaxReRecordings < 0)
+                {
+                    throw new InvalidOperationException(
+                        "INVALID_MAX_RE_RECORDINGS: Số lần ghi âm lại không được âm.");
+                }
+
                 if (slot.MaxAudioPlays.HasValue && (slot.MaxAudioPlays.Value < 1 || slot.MaxAudioPlays.Value > 5))
                 {
                     throw new InvalidOperationException(

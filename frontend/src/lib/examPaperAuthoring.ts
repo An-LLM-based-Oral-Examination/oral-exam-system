@@ -43,6 +43,8 @@ export interface SlotQuestionConstraints extends PresentationConstraints {
   minSubItems?: number
   maxSubItems?: number
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   durationSeconds?: number | null
 }
 
@@ -92,6 +94,8 @@ export interface QuestionSlot extends PresentationConstraints {
   minSubItems?: number
   maxSubItems?: number
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
   contextSourceSlotId?: string | null
@@ -638,6 +642,9 @@ export function questionErrors(
       if (!item.promptText.trim()) {
         errors[`item-${idx}-prompt`] = 'Vui lòng nhập nội dung câu hỏi con.'
       }
+      if (slotRules?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && /\s/u.test(item.promptText.trim())) {
+        errors[`item-${idx}-prompt`] = 'Mỗi mục chỉ chứa một từ.'
+      }
       if (!item.expectedAnswer.trim()) {
         errors[`item-${idx}-expected`] = 'Vui lòng nhập đáp án chuẩn cho câu hỏi con.'
       }
@@ -906,6 +913,8 @@ export function initialSlots(
         roleplayRules: bpSlot.roleplayRules,
         minSubItems: bpSlot.minSubItems,
         maxSubItems: bpSlot.maxSubItems,
+        maxReRecordings: bpSlot.maxReRecordings,
+        allowRecordingPlayback: bpSlot.allowRecordingPlayback,
         maxAudioPlays: bpSlot.maxAudioPlays ?? null,
         allowNotepad: bpSlot.allowNotepad,
         keepStimulusVisible: bpSlot.keepStimulusVisible,

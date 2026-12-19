@@ -156,6 +156,10 @@ public sealed class LockExamTicketCommandHandler
                         "CONFLICT: Không thể khóa điểm khi bài thi vẫn còn câu hỏi đang trong hàng đợi chấm điểm AI (pending/processing).");
                 }
 
+                if (OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
+                    return Result<LockExamTicketResponseDto>.Failure(
+                        "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi khóa điểm.");
+
                 var hasValidScore = ticket.LecturerAudit != null
                     ? (!OfficialExamTicketScoreHelper.IsAbsentOrSuspended(ticket)
                         && nonDraftSubmissions.Count > 0

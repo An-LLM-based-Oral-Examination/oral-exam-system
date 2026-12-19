@@ -2032,6 +2032,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;
         public DbSet<OralExamination.Domain.Entities.DeadLetterQueue> DeadLetterQueues => inner.DeadLetterQueues;
+        public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => inner.PendingRecordingDeletions;
         public DbSet<GradingJob> GradingJobs => inner.GradingJobs;
         public DbSet<AuditLog> AuditLogs => inner.AuditLogs;
         public DbSet<SystemConfig> SystemConfigs => inner.SystemConfigs;

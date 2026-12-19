@@ -157,7 +157,13 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
             var assessmentMode = "UNSCRIPTED";
             var filterClozeOrdinalFillers = false;
 
-            if (isCloze)
+            if (isCloze && request.IsIndividualWord && !string.IsNullOrWhiteSpace(request.ReferenceText))
+            {
+                // A standalone prompt can itself be a number or a short word such as "I".
+                referenceText = request.ReferenceText.Trim();
+                assessmentMode = "SCRIPTED";
+            }
+            else if (isCloze)
             {
                 var scriptedRef = ClozeTargetWordsExtractor.BuildScriptedReferenceText(
                     request.ReferenceText,

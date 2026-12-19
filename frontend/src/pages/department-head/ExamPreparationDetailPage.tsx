@@ -1,3 +1,4 @@
+import { distributionDescription } from '@/lib/examDistribution'
 import { DialogScope } from '@/design/DialogContext'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
@@ -488,7 +489,7 @@ export function ExamPreparationDetailPage() {
       ? data.clos.filter((c) => blueprint.cloIds.includes(c.id))
       : data.clos.filter((c) => c.isActive)
     : []
-  const courseBlueprintPath = `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(preparation.courseId)}?tab=blueprint`
+  const courseBlueprintPath = `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(preparation.courseId)}?tab=blueprint&sessionId=${encodeURIComponent(sessionId)}`
   const suggestedMeta = [
     preparation.activeShiftCount != null ? `${preparation.activeShiftCount} ca` : null,
     preparation.maxShiftSeats != null ? `tối đa ${preparation.maxShiftSeats} ghế` : null,
@@ -595,11 +596,12 @@ export function ExamPreparationDetailPage() {
                     {preparation.suggestedRequiredSetCount != null &&
                       preparation.suggestedRequiredSetCount > 0 && (
                         <span className="ml-1.5 text-xs font-medium text-[#1E3A5F]">
-                          (Gợi ý: {preparation.suggestedRequiredSetCount}
+                          ({preparation.isSetCountEstimate ? 'Dự kiến' : 'Gợi ý'}: {preparation.suggestedRequiredSetCount}
                           {suggestedMeta.length > 0 ? ` · ${suggestedMeta.join(' · ')}` : ''})
                         </span>
                       )}
                   </p>
+                  <p className="text-xs">{distributionDescription(preparation.examDistributionMode)}</p>
                   {samplePaper && (
                     <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
                       Đề mẫu: {samplePaper.setCode} ({samplePaper.questions.length} câu)
@@ -1189,7 +1191,7 @@ export function ExamPreparationDetailPage() {
                       </>
                     )}
                     <span className="text-[#9EB7D2]">·</span>
-                    <span>Mục tiêu {displayedModalBlueprint.requiredSetCount} bộ đề</span>
+                    <span>Khảo thí yêu cầu {preparation.requiredSetCount} bộ đề</span>
                   </div>
                   {displayedModalBlueprint.sections.length === 0 ? (
                     <p className="rounded-xl border border-[#CBD8E6] bg-white px-3.5 py-3 text-xs text-[#1E3A5F]">

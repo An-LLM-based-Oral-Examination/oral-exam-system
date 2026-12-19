@@ -39,7 +39,8 @@ public sealed record PronunciationAssessmentRequest(
     string FileName,
     string? CourseCode,
     string? QuestionArchetype,
-    string? ReferenceText);
+    string? ReferenceText,
+    bool IsIndividualWord = false);
 
 public interface IPronunciationAssessmentService
 {

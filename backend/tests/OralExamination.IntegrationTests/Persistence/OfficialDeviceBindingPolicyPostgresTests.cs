@@ -102,9 +102,10 @@ public sealed class OfficialDeviceBindingPolicyPostgresTests(PostgresFixture fix
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
         var (previous, current) = await SeedLegacyPairAsync(context);
-        current.Status = ExamTicketStatus.Submitted;
-        current.DeviceId = DeviceId;
-        await context.SaveChangesAsync();
+        // Only write columns available at PreviousMigration.
+        (await context.StudentExamTickets.Where(t => t.Id == current.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Status, ExamTicketStatus.Submitted)
+                .SetProperty(t => t.DeviceId, DeviceId))).Should().Be(1);
 
         await migrator.MigrateAsync();
         (await database.ScalarAsync<string>("SELECT indexdef FROM pg_indexes WHERE indexname='uq_tickets_shift_device'"))
@@ -127,8 +128,9 @@ public sealed class OfficialDeviceBindingPolicyPostgresTests(PostgresFixture fix
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
         var (_, current) = await SeedLegacyPairAsync(context);
-        current.DeviceId = DeviceId;
-        await context.SaveChangesAsync(); // The old index allowed a scheduled ticket to share a locked device.
+        // The old index allowed a scheduled ticket to share a locked device.
+        (await context.StudentExamTickets.Where(t => t.Id == current.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.DeviceId, DeviceId))).Should().Be(1);
 
         var error = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync());
         error.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);

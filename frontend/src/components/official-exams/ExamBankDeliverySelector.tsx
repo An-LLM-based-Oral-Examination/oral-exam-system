@@ -225,7 +225,7 @@ export function ExamBankDeliverySelector({
 
   async function handleDeliver(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pendingRef.current || selectedIds.length === 0) return
+    if (pendingRef.current || selectedIds.length !== remainingNeeded || remainingNeeded === 0) return
 
     pendingRef.current = true
     setBusy(true)
@@ -286,7 +286,7 @@ export function ExamBankDeliverySelector({
             <button
               type="submit"
               form="bank-delivery-form"
-              disabled={busy || selectedIds.length === 0}
+              disabled={busy || selectedIds.length !== remainingNeeded || remainingNeeded === 0}
               className={ds.primaryButton}
             >
               <Send className="size-4" aria-hidden="true" />
@@ -317,7 +317,7 @@ export function ExamBankDeliverySelector({
               <p className="text-xs font-semibold text-[#5b34a6]">Đang chọn thêm</p>
               <p className="mt-1 text-lg font-bold text-[#5b34a6] tabular-nums">
                 {selectedIds.length} bộ đề
-                {remainingNeeded > 0 ? ` (cần +${remainingNeeded})` : ''}
+                {remainingNeeded > 0 ? ` (cần chọn đúng ${remainingNeeded})` : ''}
               </p>
             </div>
           </div>

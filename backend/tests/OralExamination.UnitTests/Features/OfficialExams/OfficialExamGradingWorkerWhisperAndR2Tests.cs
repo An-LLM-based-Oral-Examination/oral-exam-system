@@ -322,6 +322,31 @@ public sealed class OfficialExamGradingWorkerWhisperAndR2Tests
     }
 
     [Fact]
+    public async Task SkippedAnswer_ScoresZeroWithoutCallingAiOrCreatingSuspicion()
+    {
+        var grader = new Mock<IAiGradingService>(MockBehavior.Strict);
+        var (provider, _, task, sub) = CreateWorkerHarness(
+            ExamInputMode.VoiceOnly, "", null, null, null, false, null, null, grader.Object);
+        using var services = provider;
+        var worker = new OfficialExamGradingWorker(
+            Mock.Of<IOfficialExamGradingQueue>(), services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OfficialExamGradingWorker>.Instance);
+
+        await worker.ProcessAsync(task, CancellationToken.None);
+
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+        var saved = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == sub.Id);
+        saved.GradingStatus.Should().Be("ai_graded");
+        saved.AiScore.Should().Be(0m);
+        saved.RecordingCount.Should().Be(0);
+        saved.IsSuspicious.Should().BeFalse();
+        saved.SuspiciousReason.Should().BeNull();
+        (await db.AiEvaluations.AnyAsync(e => e.ExamSubmissionId == sub.Id)).Should().BeFalse();
+        grader.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task Worker_VoiceOnlyEmptyTranscript_RunsWhisperFromR2_AndPassesFollowUpContextToAiGrader()
     {
         var validHash = new string('c', 64);

@@ -19,6 +19,27 @@ describe('reviewGroup', () => {
     expect(reviewGroup(paper, true, false)).toBe('attention')
   })
 
+  it('keeps the ticket open until all word recordings are reviewed', () => {
+    const ticket = {
+      ...paper, isManuallyReviewed: true, confidenceScore: 1,
+      mainSubmissions: [
+        { submissionId: 'word-a', requiresPronunciationReview: false },
+        { submissionId: 'word-b', requiresPronunciationReview: true },
+      ],
+    } as AuditEvidenceItem
+    expect(reviewGroup(ticket, true, false)).toBe('attention')
+    ticket.mainSubmissions![1].requiresPronunciationReview = false
+    expect(reviewGroup(ticket, true, false)).toBe('reviewed')
+  })
+
+  it('keeps the last saved word visible until the lecturer locks the ticket', () => {
+    const saved = { ...paper, status: 'AI_GRADED', confidenceScore: 0.92, mainSubmissions: [
+      { archetypeCode: 'ORAL_CLOZE_READ_ALOUD', questionItemId: 'word', answerStatus: 'RECORDED', requiresPronunciationReview: false },
+    ] } as AuditEvidenceItem
+    expect(reviewGroup(saved, true, false)).toBe('attention')
+    expect(reviewGroup({ ...saved, isLocked: true, isManuallyReviewed: true }, true, false)).toBe('reviewed')
+  })
+
   it('moves the paper to reviewed after individual confirmation', () => {
     expect(reviewGroup({ ...paper, isLocked: true, isManuallyReviewed: true }, true, false)).toBe('reviewed')
   })

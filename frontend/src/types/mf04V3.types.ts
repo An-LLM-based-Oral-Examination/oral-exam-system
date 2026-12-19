@@ -173,6 +173,8 @@ export interface OfficialBlueprintSlotInput extends SlotPresentationRules {
   contextSourceGlobalOrderIndex?: number | null
   gradingMode?: SlotGradingMode | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
   scoringRuleNotes?: string | null
@@ -193,7 +195,6 @@ export interface OfficialBlueprintSectionInput {
 
 export interface SaveOfficialBlueprintRequest {
   name: string
-  requiredSetCount: number
   sections: OfficialBlueprintSectionInput[]
 }
 
@@ -223,6 +224,8 @@ export interface OfficialBlueprintSlotDto extends SlotPresentationRules {
   contextSourceGlobalOrderIndex?: number | null
   gradingMode?: SlotGradingMode | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
   scoringRuleNotes?: string | null

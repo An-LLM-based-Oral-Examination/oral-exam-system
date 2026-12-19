@@ -702,7 +702,7 @@ export function ExamAuthoringDetailPage() {
                   </>
                 )}
                 <span className="text-[#9EB7D2]">·</span>
-                <span>Mục tiêu {officialBlueprint.requiredSetCount} bộ đề</span>
+                <span>Khảo thí yêu cầu {prep.requiredSetCount} bộ đề</span>
               </div>
               <div
                 className={cn(

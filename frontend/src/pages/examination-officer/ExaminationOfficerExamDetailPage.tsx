@@ -1,3 +1,4 @@
+import { distributionDescription } from '@/lib/examDistribution'
 import { ShiftKioskPolicyFields } from '@/components/examination-officer/ShiftKioskPolicyFields'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -473,7 +474,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     try {
       const result = await officialExamService.distributeShiftTickets(shift.id)
       toast.success(
-        result.message || `Đã phát bộ đề không trùng cho ${result.totalDistributed} thí sinh.`,
+        result.message || `Đã phát đề cho ${result.totalDistributed} thí sinh.`,
       )
       await load()
     } catch (distributeError) {
@@ -894,6 +895,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       shortShifts.length > 0,
   )
 
+  const distributionMode = session?.examDistributionMode ?? preparation?.examDistributionMode
   const suggestedRequiredSetCount = useMemo(() => {
     if (
       typeof preparation?.suggestedRequiredSetCount === 'number' &&
@@ -902,12 +904,13 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       return preparation.suggestedRequiredSetCount
     }
     return computeDefaultRequiredExamSets({
+      mode: distributionMode,
       shifts: activeShifts,
       eligibleStudentCount: estimate?.eligibleStudentCount,
       maxStudentsPerRoom: estimate?.maxStudentsPerRoom,
       recommendedRoomCount: estimate?.recommendedTotalRooms,
     })
-  }, [activeShifts, estimate, preparation?.suggestedRequiredSetCount])
+  }, [activeShifts, estimate, preparation?.suggestedRequiredSetCount, distributionMode])
 
   const handedOverCount = Math.max(
     examSets.length,
@@ -1602,24 +1605,25 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className={eoUi.cardTitle}>Bước 3 · Yêu cầu &amp; Nhận bàn giao Bộ đề</h2>
                   <span className={eoUi.pillBrand}>
-                    {handedOverCount} bộ đề bàn giao · Gợi ý {suggestedRequiredSetCount} bộ
+                    {handedOverCount} bộ đề bàn giao · {preparation?.isSetCountEstimate === false ? 'Gợi ý' : 'Dự kiến'} {suggestedRequiredSetCount} bộ
+                    {preparation?.minimumRequiredSetCount != null && ` · Tối thiểu ${preparation.minimumRequiredSetCount} bộ`}
                   </span>
                 </div>
                 <p className={eoUi.cardHint}>
-                  Gửi yêu cầu chuẩn bị đề đến Trưởng Bộ môn (có thể đặt sớm trước khi xếp ca thi) và theo dõi bộ đề được bàn giao.
+                  {distributionDescription(distributionMode)} Có thể yêu cầu thêm bộ đề dự phòng trước khi bàn giao.
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {session &&
                 session.status.toLowerCase() === 'scheduled' &&
-                !preparation &&
+                handedOverCount === 0 && preparation?.status !== 'HANDED_OVER' &&
                 !preparationLoadError ? (
                   <button
                     type="button"
                     onClick={() => setShowRequestPrepModal(true)}
                     className={cn(eoUi.btnPrimary, 'whitespace-nowrap')}
                   >
-                    <Send className="size-4 shrink-0" /> Yêu cầu chuẩn bị đề
+                    <Send className="size-4 shrink-0" /> {preparation ? 'Điều chỉnh số bộ đề' : 'Yêu cầu chuẩn bị đề'}
                   </button>
                 ) : null}
                 {handedOverCount > 0 ? (
@@ -1674,8 +1678,8 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             ) : (
               <div className={cn(eoUi.insetBox, 'mx-5 mt-4 flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs text-[#1E3A5F]')}>
                 <span>
-                  Số ca đang mở:{' '}
-                  <strong className="font-semibold text-[#0F2854]">{activeShifts.length} ca</strong>
+                  Số phòng đang mở:{' '}
+                  <strong className="font-semibold text-[#0F2854]">{activeShifts.length} phòng</strong>
                 </span>
                 <span>
                   Gợi ý số bộ đề cần chuẩn bị:{' '}
@@ -1784,7 +1788,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   </span>
                 </div>
                 <p className={eoUi.cardHint}>
-                  Chia thí sinh vào các phòng thi, phân bổ bộ đề không trùng và mở đề thi trước khi vào ca.
+                  {distributionDescription(distributionMode)} Chia thí sinh vào phòng và phát đề trước khi mở thi.
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
@@ -1891,7 +1895,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                     ? 'Phòng thi chưa có thí sinh nào được xếp ghế.'
                     : handedOverCount === 0
                       ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
-                      : handedOverCount < capacity.assignedTicketsCount
+                      : distributionMode !== 'SHARED_PER_SHIFT' && handedOverCount < capacity.assignedTicketsCount
                         ? `Chưa đủ bộ đề bàn giao (${handedOverCount}/${capacity.assignedTicketsCount} bộ) để phát không trùng trong phòng.`
                         : undefined
                 const canPublish = !isPublished && normalizedStatus === 'scheduled'
@@ -2446,6 +2450,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           <AutoAllocateWizardDialog
             open
             sessionId={sessionId}
+            mode={distributionMode}
             shifts={shifts}
             estimate={estimate}
             onClose={() => setShowAutoAllocateModal(false)}
@@ -3057,6 +3062,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             sessionId={sessionId}
             sessionTitle={sessionTitle}
             examDate={session?.examDate}
+            existing={preparation}
             defaultRequiredSetCount={suggestedRequiredSetCount}
             suggestedRequiredSetCount={suggestedRequiredSetCount}
             activeShiftCount={activeShifts.length}

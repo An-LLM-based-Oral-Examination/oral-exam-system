@@ -13,6 +13,7 @@ import {
   isPublishedShift,
   reviewGroup,
   countPendingAuditTickets,
+  pendingPronunciationCount,
 } from './auditStatus'
 import { submissionNeedsAttention } from './reviewSections'
 import { questionParts, formatConfidence, formatSubmissionTabLabel } from './reviewAnswerUtils'
@@ -136,7 +137,6 @@ function auditReasonChip(reason: string) {
   switch (reason) {
     case 'Chấm dự phòng':
     case 'Bản ghi có tiếng ồn':
-    case 'Bỏ trống câu hỏi':
     case 'Trả lời lạc đề':
     case 'Từ chối trả lời':
       return ds.warningChip
@@ -158,7 +158,6 @@ const warningLabels: [RegExp, string][] = [
   [/EvidenceQuote|trích dẫn.*không khớp/i, 'Trích dẫn không khớp'],
   [/dao động điểm|lệch lớn so với AI/i, 'Chênh lệch điểm'],
   [/dữ liệu bài nộp không hợp lệ/i, 'Dữ liệu không hợp lệ'],
-  [/bỏ trống/i, 'Bỏ trống câu hỏi'],
   [/lạc đề|off.topic/i, 'Trả lời lạc đề'],
   [/từ chối trả lời|refusal/i, 'Từ chối trả lời'],
 ]
@@ -177,7 +176,7 @@ function auditReasons(candidate: AuditEvidenceItem, lowConfidence: boolean) {
       for (const [, label] of matches) reasons.add(label)
     }
   }
-  if (!reasons.size && needsLecturerAttention(candidate)) reasons.add('Có bất thường')
+  if (!reasons.size && !pendingPronunciationCount(candidate) && needsLecturerAttention(candidate)) reasons.add('Có bất thường')
   return Array.from(reasons)
 }
 
@@ -422,6 +421,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     [routeShiftId, sortedShifts],
   )
   const shiftEnded = useMemo(() => isShiftEndedForAudit(activeShift), [activeShift])
+  const pendingWords = evidence.reduce((sum, candidate) => sum + pendingPronunciationCount(candidate), 0)
   const pendingAuditCount = countPendingAuditTickets(evidence, activeShift)
 
   const uniqueTicketCount = useMemo(
@@ -528,6 +528,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
     }
     if (!embedded && unmarkedScheduledCount > 0) return 'Hãy chốt vắng thi trước khi hoàn tất hậu kiểm.'
+    if (pendingWords) return 'Hãy hoàn tất hậu kiểm bài làm trước khi chốt ca.'
     if (embedded && pendingAuditCount > 0) {
       return `Còn ${pendingAuditCount} bài cần hậu kiểm trước khi hoàn tất hậu kiểm.`
     }
@@ -540,6 +541,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     alreadyPublished,
     embedded,
     pendingAuditCount,
+    pendingWords,
     finalizeStats.kioskAutoLockedCount,
     finalizeStats.pendingAiCount,
     shiftEnded,
@@ -635,7 +637,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const activeSub: AuditMainSubmissionItem | null =
     mainSubmissions.length > 0
       ? (findReviewSubmission(mainSubmissions, selectedSubmissionId) ??
-        (embedded && mainSubmissions.find(submissionNeedsAttention) || mainSubmissions[0]))
+        (embedded && (mainSubmissions.find(sub => sub.requiresPronunciationReview) ?? mainSubmissions.find(submissionNeedsAttention)) || mainSubmissions[0]))
       : null
 
   const groupedQuestion = embedded && questionParts(activeSub, mainSubmissions).length > 0
@@ -716,11 +718,13 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     ? UNGRADED_LOCK_BLOCK_STATUSES.has(activeCandidate.status.toUpperCase()) ||
       !hasCompleteScore(activeCandidate)
     : false
+  const activePendingWords = activeCandidate ? pendingPronunciationCount(activeCandidate) : 0
   const canLockActiveTicket = Boolean(
     activeCandidate &&
       !alreadyPublished &&
       !activeCandidate.isLocked &&
       !activeIsKioskAutoLocked &&
+      !activePendingWords &&
       !activeIncompleteForLock,
   )
   const lockBlockedReason = !activeCandidate
@@ -731,9 +735,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         ? shiftEnded
           ? 'Cần chỉnh điểm hậu kiểm hoặc để Phòng Khảo thí đình chỉ trước khi xác nhận.'
           : 'Cần Phòng Khảo thí xử lý khóa tự động trước khi xác nhận hậu kiểm.'
-        : activeIncompleteForLock
-          ? 'Cần có đủ điểm các câu trước khi xác nhận hậu kiểm.'
-          : ''
+        : activePendingWords
+          ? 'Hãy lưu điểm từng từ trước khi chốt.'
+          : activeIncompleteForLock
+            ? 'Cần có đủ điểm các câu trước khi xác nhận hậu kiểm.'
+            : ''
 
   const openShift = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -749,6 +755,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
 
   const saveOverride = async (newScore: number, reason: string) => {
     if (!activeCandidate || !canAudit || overridePendingRef.current) return
+    if (activePendingWords && !activeSubmissionId) return
     overridePendingRef.current = true
     setIsSavingOverride(true)
     setError('')
@@ -766,7 +773,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         setEvidence(current => current.map(candidate => candidate.ticketId !== activeCandidate.ticketId ? candidate : {
           ...candidate,
           mainSubmissions: candidate.mainSubmissions?.map(sub => sub.submissionId === activeSubmissionId
-            ? { ...sub, finalScore, weightedFinalScore }
+            ? { ...sub, finalScore, weightedFinalScore, requiresPronunciationReview: false }
             : sub),
         }))
       }
@@ -962,7 +969,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
           <UserX className="size-4" aria-hidden="true" /> Chốt vắng thi ({unmarkedScheduledCount})
         </button>}
         {showFinalizeControl && !gradingFinalized && <button type="button" className={ds.primaryButton}
-          disabled={Boolean(finalizeBlockedReason) || isFinalizingShift} onClick={() => setConfirmFinalizeOpen(true)}>
+          title={finalizeBlockedReason || undefined} disabled={Boolean(finalizeBlockedReason) || isFinalizingShift} onClick={() => setConfirmFinalizeOpen(true)}>
           <CheckCheck className="size-4" aria-hidden="true" /> {isFinalizingShift ? 'Đang hoàn tất…' : 'Hoàn tất hậu kiểm'}
         </button>}
         <RefreshButton label="Tải lại bằng chứng" busy={isLoading} onClick={refreshShift} />
@@ -1186,7 +1193,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       <div className="h-full rounded-full bg-[#4988C4]" style={{ width: `${reviewPercent}%` }} />
                     </div>
                   </div>
-                  {showFinalizeControl && !gradingFinalized && finalizeBlockedReason && (
+                  {showFinalizeControl && !gradingFinalized && !pendingWords && finalizeBlockedReason && (
                     <p className="text-xs font-medium text-[#795014]">{finalizeBlockedReason}</p>
                   )}
                 </div>
@@ -1440,7 +1447,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                 </span>
                               </div>
                               <div>
-                                <span className="block text-xs font-medium text-[#526D8F]">Điểm AI</span>
+                                <span className="block text-xs font-medium text-[#526D8F]">Điểm đề xuất</span>
                                 <span className="mt-0.5 block text-sm font-semibold text-[#1E3A5F]">
                                   {aiTotal == null ? '—' : aiTotal.toFixed(2)}
                                 </span>
@@ -1587,7 +1594,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                   </div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-x-2 rounded-xl border border-[#ADCDEE] bg-[#EFF7FF] px-3 py-1.5">
-                      <p className="text-xs font-bold text-[#1E3A5F]">Điểm AI cả bài</p>
+                      <p className="text-xs font-bold text-[#1E3A5F]">Điểm đề xuất</p>
                       <p className="text-lg font-black whitespace-nowrap text-[#174785] tabular-nums sm:text-xl">
                         {overallAi == null ? '—' : <ReviewPoints points={overallAi} maximum={'10'} />}
                       </p>
@@ -1605,11 +1612,10 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                 footer={embedded && canAudit && activeCandidate && !activeCandidate.isLocked && !alreadyPublished && (
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#9EB7D2] bg-white px-4 py-3">
                     {lockBlockedReason && <p className="min-w-0 flex-1 text-xs text-[#1E3A5F]">{lockBlockedReason}</p>}
-                    {canLockActiveTicket && (
-                      <button type="button" className={ds.primaryButton} disabled={isLocking} onClick={() => setConfirmLockOpen(true)}>
-                        <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang xác nhận…' : 'Xác nhận'}
-                      </button>
-                    )}
+                    <button type="button" className={ds.primaryButton} disabled={!canLockActiveTicket || isLocking}
+                      title={lockBlockedReason || undefined} onClick={() => setConfirmLockOpen(true)}>
+                      <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang chốt…' : 'Chốt điểm'}
+                    </button>
                   </div>
                 )}>
               <div ref={reviewBodyRef} className={cn('min-w-0', embedded ? 'bg-white' : 'bg-[#F4FBFD]')}>
@@ -1989,7 +1995,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         embedded ? (
                           !activeCandidate.isLocked && !alreadyPublished && !activeKioskLockBlocksEdit && activeSubmissionId && (
                             drawerOpen && overrideTarget === activeSubmissionId && (
-                              <FormDialog title="Điều chỉnh điểm" eyebrow="Hậu kiểm bài thi"
+                              <FormDialog title={activeSub?.requiresPronunciationReview ? `Xác nhận điểm phát âm · ${activeSub.questionItemPrompt ?? "Từ đang chọn"}` : "Điều chỉnh điểm"} eyebrow="Hậu kiểm bài thi"
                                 icon={Pencil} size="sm" nested busy={isSavingOverride}
                                 onClose={() => setOverrideTarget(null)}
                                 headerClassName="py-3" bodyClassName="bg-white p-4" spacing="custom"

@@ -128,7 +128,8 @@ public sealed class OfficialExamSubmissionsController(
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
             DateTime.UtcNow,
-            effectiveRequest.QuestionItemId), cancellationToken);
+            effectiveRequest.QuestionItemId,
+            effectiveRequest.ExpectedRecordingCount), cancellationToken);
 
         if (!result.IsSuccess)
         {
@@ -187,8 +188,22 @@ public sealed class OfficialExamSubmissionsController(
             request.QuestionItemId,
             request.WrittenAnswerText,
             request.DraftVersion,
-            request.RecordingLeaseToken), cancellationToken);
+            request.RecordingLeaseToken,
+            request.EnableTakeSelection, request.LocalRecordingCount, request.ConfirmedTakeNumber), cancellationToken);
 
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    [HttpPost("recording-selection")]
+    public async Task<IActionResult> SelectRecording(
+        Guid ticketId, [FromBody] RecordingSelectionRequest request, CancellationToken cancellationToken)
+    {
+        var actor = GetActorId();
+        if (actor is null) return Unauthorized();
+        if (CheckMinimumKioskVersion() is IActionResult error) return error;
+
+        var result = await sender.Send(new SelectRecordingCommand(actor.Value, ticketId,
+            ResolveDeviceId(), ResolveKioskSessionToken(), request), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
 

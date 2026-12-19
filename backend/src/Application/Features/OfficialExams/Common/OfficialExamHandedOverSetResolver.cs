@@ -32,7 +32,9 @@ public sealed record ResolvedSlotRuntimeConfig(
     bool AllowNotepad = false,
     bool KeepStimulusVisible = true,
     bool HasStrictSlotTimers = false,
-    bool AllowSlotCarryOver = false);
+    bool AllowSlotCarryOver = false,
+    int MaxReRecordings = 0,
+    bool AllowRecordingPlayback = true);
 
 /// <summary>
 /// Nguồn sự thật duy nhất để truy vấn các Bộ đề đã bàn giao vào Kỳ thi (official_exam_session_sets),
@@ -150,6 +152,8 @@ public static class OfficialExamHandedOverSetResolver
             MaxSubItems: slot.MaxSubItems,
             ContextSourceSlotId: slot.ContextSourceSlotId,
             MaxAudioPlays: slot.MaxAudioPlays,
+            MaxReRecordings: slot.MaxReRecordings,
+            AllowRecordingPlayback: slot.AllowRecordingPlayback,
             AllowNotepad: slot.AllowNotepad,
             KeepStimulusVisible: slot.KeepStimulusVisible,
             HasStrictSlotTimers: slot.Section?.HasStrictSlotTimers ?? false,

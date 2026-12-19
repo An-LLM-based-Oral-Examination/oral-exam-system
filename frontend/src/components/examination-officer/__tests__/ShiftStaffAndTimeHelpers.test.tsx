@@ -689,7 +689,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     // Boundary 0 rejected client-side
     fireEvent.change(setsInput, { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho Trưởng BM/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/từ 1 đến 50/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/dương/)
     expect(onRequestPreparation).not.toHaveBeenCalled()
 
     // Past deadline rejected client-side
@@ -845,6 +845,22 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     const requestBtnCompleted = screen.getByRole('button', { name: /Yêu cầu TBM làm đề/i })
     expect(requestBtnCompleted).toBeDisabled()
     expect(onRequestPreparation).not.toHaveBeenCalled()
+  })
+
+  it('groups rooms by original window despite extension and distinguishes legacy, shared and individual modes', () => {
+    const shifts = [20, 15, 12, 10].map((maxSeats, i) => ({
+      maxSeats,
+      startTime: '2027-01-12T09:00:00Z',
+      endTime: '2027-01-12T11:00:00Z',
+      originalEndTime: i < 2 ? '2027-01-12T10:00:00Z' : null,
+    }))
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'SHARED_PER_SHIFT' })).toBe(2)
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'UNIQUE_PER_STUDENT' })).toBe(32)
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'LEGACY' })).toBe(20)
+    expect(computeDefaultRequiredExamSets({
+      shifts: shifts.map(room => ({ ...room, maxSeats: 30 })),
+      mode: 'UNIQUE_PER_STUDENT',
+    })).toBe(60)
   })
 
   it('computes default required exam sets accurately across single-shift, multi-shift (>72 students), cancelled shifts, and 0-student boundaries', () => {
@@ -1215,12 +1231,12 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i }))
 
     expect(
-      screen.getByText(/Hiện có 0\/3 bộ đề đã bàn giao \(tối đa 3 SV\/phòng\)\./),
+      screen.getByText(/Đã bàn giao 0 bộ đề. Dự kiến cần 3 bộ cho đợt thi/),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Yêu cầu TBM làm đề/i })).toBeInTheDocument()
     expect(
       screen.queryByRole('checkbox', {
-        name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+        name: /Phát bộ đề đã bàn giao ngay khi chia phòng/i,
       }),
     ).not.toBeInTheDocument()
     expect(
@@ -1236,7 +1252,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     const checkbox = screen.getByRole('checkbox', {
-      name: /Phát bộ đề đã bàn giao không trùng ngay khi chia phòng/i,
+      name: /Phát bộ đề đã bàn giao ngay khi chia phòng/i,
     })
     expect(checkbox).toBeEnabled()
     expect(checkbox).toBeChecked()

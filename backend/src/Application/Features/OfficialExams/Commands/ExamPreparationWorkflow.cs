@@ -12,7 +12,7 @@ using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands;
 
-public enum PreparationAction { Request, Configure, SwitchBlueprint, Assign, AssignBatch, SaveDraft, ArchiveDraft, RequestChanges, Reject, HandOver, UpdateReuse, UpdateAssignment, DeleteAssignment }
+public enum PreparationAction { Request, Configure, SwitchBlueprint, Assign, AssignBatch, SaveDraft, ArchiveDraft, RequestChanges, Reject, HandOver, UpdateReuse, UpdateAssignment, DeleteAssignment, UpdateRequest }
 public sealed record ExamPreparationCommand(Guid Id, Guid ActorId, string? ActorRole, PreparationAction Action,
     RequestExamPreparation? Request = null, ConfigureExamBlueprint? Blueprint = null, AssignExamAuthor? Assignment = null,
     SaveExamSetDraft? Draft = null, ReviewExamSet? Review = null, HandOverExamPreparation? Delivery = null, AssignExamAuthors? Assignments = null,
@@ -62,7 +62,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
     private async Task<Result<object>> Execute(ExamPreparationCommand c, CancellationToken ct)
     {
-        var role = c.Action == PreparationAction.Request ? UserRole.ExaminationOfficer :
+        var role = c.Action is PreparationAction.Request or PreparationAction.UpdateRequest ? UserRole.ExaminationOfficer :
             c.Action is PreparationAction.SaveDraft or PreparationAction.ArchiveDraft ? UserRole.Lecturer : UserRole.DepartmentHead;
         if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(db, c.ActorId, c.ActorRole, role, ct)) return Fail(OfficialExamErrors.Forbidden);
         if (c.Action is PreparationAction.SaveDraft or PreparationAction.ArchiveDraft or PreparationAction.RequestChanges or PreparationAction.Reject) return await ChangePaper(c, ct);
@@ -78,28 +78,44 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
         if (role == UserRole.DepartmentHead && !await OfficialExamAuthorization.OwnsAcademicCourseAsync(db, session.CourseId, c.ActorId, ct))
             return Fail(OfficialExamErrors.Forbidden);
 
-        if (c.Action == PreparationAction.Request)
+        if (c.Action is PreparationAction.Request or PreparationAction.UpdateRequest)
         {
             var b = c.Request;
-            if (b is null || b.RequiredSetCount is < 1 or > 50 || b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Notes?.Length > 2000)
-                return Fail("VALIDATION: Số đề phải từ 1 đến 50, hạn bàn giao ở tương lai có múi giờ và ghi chú tối đa 2000 ký tự.");
-            if (session.PreparationRequestedAt.HasValue)
-                return Fail("CONFLICT: Kỳ thi đã có yêu cầu chuẩn bị đề.");
+            var updating = c.Action == PreparationAction.UpdateRequest;
+            if (b is null || b.RequiredSetCount < 1)
+                return Fail("VALIDATION: Phải yêu cầu ít nhất một bộ đề.");
+            if (updating)
+            {
+                if (!session.PreparationRequestedAt.HasValue || !session.RequiredSetCount.HasValue || !session.PreparationDeadline.HasValue)
+                    return Fail("CONFLICT: Kỳ thi chưa có yêu cầu chuẩn bị đề.");
+                if (session.HandedOverAt.HasValue || await db.OfficialExamSessionSets.AnyAsync(x => x.SessionId == session.Id, ct))
+                    return Fail("CONFLICT: Không thể thay đổi số đề khi đã có bàn giao.");
+                if (session.RequiredSetCount > b.RequiredSetCount)
+                {
+                    var usages = await ExamReuseRules.Counts(db, session.Id, ct);
+                    var limit = ExamReuseRules.Limit(b.RequiredSetCount, session.ReusePercent);
+                    if (usages.Values.Any(v => v > limit))
+                        return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại.");
+                }
+            }
+            else
+            {
+                if (session.PreparationRequestedAt.HasValue)
+                    return Fail("CONFLICT: Kỳ thi đã có yêu cầu chuẩn bị đề.");
+                if (b.Deadline.Kind == DateTimeKind.Unspecified || b.Deadline.ToUniversalTime() <= DateTime.UtcNow || b.Notes?.Length > 2000)
+                    return Fail("VALIDATION: Hạn bàn giao ở tương lai có múi giờ và ghi chú tối đa 2000 ký tự.");
+            }
 
-            // Cho phép Khảo thí gửi yêu cầu chuẩn bị đề sớm (trước hoặc sau khi tạo ca thi);
-            // nếu đã có ca thi active thì vẫn dùng để tính số bộ đề gợi ý chính xác theo số phòng/sĩ số.
-            var activeShifts = await db.RealExamSessionShifts.AsNoTracking()
-                .Where(s => s.SessionId == session.Id && s.Status != "cancelled")
-                .Select(s => new { s.Id, s.MaxSeats, s.StartTime, s.EndTime })
-                .ToListAsync(ct);
-
+            var rooms = await ExamPaperRules.ActiveRooms(db, [session.Id]).ToListAsync(ct);
+            if (rooms.Any(r => r.IsExamPublished))
+                return Fail("CONFLICT: Kỳ thi đã công bố đề.");
             var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
                 .CountAsync(x => x.SessionId == session.Id, ct);
-            var suggestedRequiredSetCount = ExamPaperRules.ComputeSuggestedRequiredSetCount(
-                activeShifts.Select(s => (s.StartTime, s.EndTime, s.MaxSeats)),
-                candidateCount);
+            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
+            if (b.RequiredSetCount < demand.Minimum)
+                return Fail($"VALIDATION: Phải yêu cầu ít nhất {demand.Minimum} bộ đề cho các ca hiện tại.");
 
-            if (!session.ExamStructureId.HasValue)
+            if (!updating && !session.ExamStructureId.HasValue)
             {
                 var activeBlueprintId = await db.ExamStructures.AsNoTracking()
                     .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive)
@@ -112,22 +128,41 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 }
             }
 
+            var previousCount = session.RequiredSetCount;
+            var changed = !updating || previousCount != b.RequiredSetCount;
+            if (!updating)
+            {
+                session.PreparationDeadline = b.Deadline.ToUniversalTime();
+                session.PreparationNotes = b.Notes?.Trim();
+                session.PreparationRequestedBy = c.ActorId;
+                session.PreparationRequestedAt = DateTime.UtcNow;
+            }
+            else if (changed)
+            {
+                db.AuditLogs.Add(new AuditLog
+                {
+                    UserId = c.ActorId,
+                    EntityName = "official_exam_sessions",
+                    EntityId = session.Id,
+                    Action = "UPDATE_PREPARATION_COUNT",
+                    OldValues = previousCount.ToString(),
+                    NewValues = b.RequiredSetCount.ToString()
+                });
+            }
             session.RequiredSetCount = b.RequiredSetCount;
-            session.PreparationDeadline = b.Deadline.ToUniversalTime();
-            session.PreparationNotes = b.Notes?.Trim();
-            session.PreparationRequestedBy = c.ActorId;
-            session.PreparationRequestedAt = DateTime.UtcNow;
 
             var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(session.Course);
-            if (departmentHeadId.HasValue && departmentHeadId.Value != c.ActorId &&
+            if (changed && departmentHeadId.HasValue && departmentHeadId.Value != c.ActorId &&
                 await db.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, ct))
             {
-                var deadlineVn = session.PreparationDeadline.Value.AddHours(7).ToString("dd/MM/yyyy HH:mm");
+                var deadlineVn = session.PreparationDeadline!.Value.AddHours(7).ToString("dd/MM/yyyy HH:mm");
                 db.Notifications.Add(WorkflowNotificationFactory.Create(
                     departmentHeadId.Value,
                     WorkflowNotificationTypes.ExamPreparationRequested,
-                    $"Yêu cầu chuẩn bị đề thi {session.Course.Code}",
-                    $"Phòng Khảo thí yêu cầu chuẩn bị {session.RequiredSetCount} bộ đề cho đợt thi \"{session.Title}\" (hạn bàn giao: {deadlineVn}).",
+                    updating ? $"Điều chỉnh số đề thi {session.Course.Code}" : $"Yêu cầu chuẩn bị đề thi {session.Course.Code}",
+                    updating
+                        ? $"Phòng Khảo thí điều chỉnh số đề cho đợt thi {session.Title} từ {previousCount} thành {session.RequiredSetCount} bộ (hạn bàn giao: {deadlineVn})."
+                        : $"Phòng Khảo thí yêu cầu chuẩn bị {session.RequiredSetCount} bộ đề cho đợt thi \"{session.Title}\" (hạn bàn giao: {deadlineVn}).",
                     "official_exam_session",
                     session.Id,
                     new Dictionary<string, string?>
@@ -143,7 +178,10 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 Id = session.Id,
                 SessionId = session.Id,
                 RequiredSetCount = session.RequiredSetCount.Value,
-                SuggestedRequiredSetCount = suggestedRequiredSetCount,
+                session.ExamDistributionMode,
+                MinimumRequiredSetCount = demand.Minimum,
+                SuggestedRequiredSetCount = demand.Suggested,
+                IsSetCountEstimate = demand.IsEstimate,
                 Deadline = session.PreparationDeadline
             });
         }
@@ -264,7 +302,6 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 activeOfficial.EasyCount = b.EasyCount;
                 activeOfficial.MediumCount = b.MediumCount;
                 activeOfficial.HardCount = b.HardCount;
-                activeOfficial.RequiredSetCount = requiredSetCount;
 
                 BuildDefaultSectionAndSlots(db, activeOfficial, b, defaultType.Id);
                 session.ExamStructureId = activeOfficial.Id;
@@ -352,7 +389,6 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 EasyCount = b.EasyCount,
                 MediumCount = b.MediumCount,
                 HardCount = b.HardCount,
-                RequiredSetCount = requiredSetCount,
                 IsActive = !useTwoPhaseActivation
             };
             BuildDefaultSectionAndSlots(db, structure, b, defaultType.Id);
@@ -780,6 +816,18 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             {
                 return Fail(reuseError);
             }
+
+            var delivered = await db.OfficialExamSessionSets.AsNoTracking()
+                .CountAsync(x => x.SessionId == session.Id && x.RevokedAt == null, ct);
+            if (ids.Count != requiredSetCount - delivered)
+                return Fail($"UNPROCESSABLE: Cần bàn giao đúng {requiredSetCount} bộ đề, đã bàn giao {delivered} bộ.");
+
+            var rooms = await ExamPaperRules.ActiveRooms(db, [session.Id]).ToListAsync(ct);
+            if (rooms.Any(r => r.IsExamPublished))
+                return Fail("CONFLICT: Kỳ thi đã công bố đề.");
+            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, 0);
+            if (requiredSetCount < demand.Minimum)
+                return Fail($"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề. Khảo thí cần điều chỉnh yêu cầu trước khi bàn giao.");
 
             var now = DateTime.UtcNow;
             session.ExamStructureId ??= sets[0].StructureId;
