@@ -33,7 +33,7 @@ public sealed class SelectRecordingCommandHandler(IApplicationDbContext context,
                 return Fail(OfficialExamErrors.TicketNotInProgress);
 
             var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-            var windowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, now);
+            var windowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, now, ticket);
             if (windowError != null) return Fail(windowError);
             var answer = await context.ExamQuestionSubmissions.Include(s => s.RecordingTakes).Include(s => s.GradingJob)
                 .SingleOrDefaultAsync(s => s.TicketId == ticket.Id && s.ExamQuestionId == choice.QuestionId

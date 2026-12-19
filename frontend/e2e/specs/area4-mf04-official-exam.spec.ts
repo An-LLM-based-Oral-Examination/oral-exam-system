@@ -205,6 +205,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
       },
     ])
 
+    await apiMocks.mockJson('GET', `/api/v1/official-exams/shifts/${shiftId}/recovery`, 200, [])
     await page.route(`**/api/v1/proctor/shifts/${shiftId}/attendance`, async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       return route.fulfill({

@@ -9,6 +9,10 @@ namespace OralExamination.Domain.Entities;
 public partial class StudentExamTicket : ILockableEntity
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string? ResumeState { get; set; }
+    public int CompensatedSeconds { get; set; }
+    public int PendingAnswerCount { get; set; }
+    public DateTime? LastSyncAt { get; set; }
     public Guid ShiftId { get; set; }
     public Guid StudentId { get; set; }
     public Guid CandidateId { get; set; }

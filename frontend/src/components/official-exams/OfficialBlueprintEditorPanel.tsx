@@ -222,7 +222,7 @@ function createEmptySlot(
     durationSeconds: '',
     prepSeconds: '',
     itemGroups:
-      normalizedCode === 'LISTENING_SPEAKING'
+      archetype === 'ORAL_CLOZE_READ_ALOUD' ? [clozeGroup(1, defaultMinSub)] : normalizedCode === 'LISTENING_SPEAKING'
         ? [
             { code: 'LISTEN', label: 'Listening', count: 3, weight: 1 },
             { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
@@ -973,7 +973,10 @@ export function OfficialBlueprintEditorPanel({
             next.roleplayRules = { minCues: 2, maxCues: 5 }
           }
 
-          if (qtCode === 'READING_MULTI_ORAL') {
+          if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
+            next.minSubItems = next.maxSubItems = '1'
+            next.itemGroups = [clozeGroup(1, 1)]
+          } else if (qtCode === 'READING_MULTI_ORAL') {
             next.minSubItems = '3'
             next.maxSubItems = '3'
             next.useAudioStimulus = false
@@ -2735,7 +2738,22 @@ export function OfficialBlueprintEditorPanel({
                             <SlotRulesEditor code={qt?.code} archetypeCode={qt?.archetypeCode} groups={slot.itemGroups??[]} roles={slot.roleplayRules}
                               onGroups={v=>updateSlot(section.localId,slot.localId,'itemGroups',v)}
                               onRoles={v=>updateSlot(section.localId,slot.localId,'roleplayRules',v)} />
-                            {showSubItemsBox && (
+                            {archetype === 'ORAL_CLOZE_READ_ALOUD' && (
+                              <div className="mt-3 flex flex-wrap gap-4 rounded-xl bg-blue-50 p-3">
+                                {(['passageCount','count'] as const).map(key => (
+                                  <label key={key} className="grid gap-1 text-xs font-semibold text-blue-950">
+                                    {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
+                                    <input type="number" min={1} max={20} className="w-32 rounded-lg border bg-white p-2"
+                                      value={slot.itemGroups?.[0]?.[key] ?? (key === 'count' ? slot.minSubItems : '')}
+                                      placeholder="Đề cũ"
+                                      onChange={event => updateSlot(section.localId,slot.localId,'itemGroups',[
+                                        {...clozeGroup(slot.itemGroups?.[0]?.passageCount ?? 1,Number(slot.minSubItems)||1),[key]:Number(event.target.value)}
+                                      ])}/>
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                            {showSubItemsBox && archetype !== 'ORAL_CLOZE_READ_ALOUD' && (
                               <div
                                 className={cn(
                                   'mt-2.5 flex flex-wrap items-end gap-3 rounded-lg border bg-white px-3 py-2',
@@ -2750,7 +2768,7 @@ export function OfficialBlueprintEditorPanel({
                                     slotSubItemsInvalid ? 'text-[#9f1239]' : 'text-[#0F2854]',
                                   )}
                                 >
-                                  {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'Số từ cần đọc' : 'Số câu con:'}
+                                  Số câu con:
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <label
@@ -3545,4 +3563,8 @@ export function OfficialBlueprintEditorPanel({
       )}
     </section>
   )
+}
+
+function clozeGroup(passageCount:number,count:number): ItemGroupRule {
+  return {code:'CLOZE',label:'Đọc từ khuyết',passageCount,count,weight:1}
 }

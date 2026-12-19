@@ -186,7 +186,7 @@ public static class ExamPaperRules
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp mức độ Bloom ({slot.BloomLevel}) của Slot.";
                 }
 
-                var ruleError = SlotPresentationRules.CheckQuestion(slot, q.AuthoringConfigJson, subItems);
+                var ruleError = SlotPresentationRules.CheckQuestion(slot, q.AuthoringConfigJson, subItems, q.Content);
                 if (ruleError != null) return ruleError;
                 var slotIsTextWriting = string.Equals(slot.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.Ordinal)
                     || string.Equals(slot.GradingMode, SlotGradingMode.TextRubric, StringComparison.Ordinal);
@@ -642,7 +642,7 @@ public static class ExamPaperRules
 
             if (slotId.HasValue && structureSlotById.TryGetValue(slotId.Value, out var targetSlot))
             {
-                var ruleError = SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items ?? []);
+                var ruleError = SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items ?? [], q.Content);
                 if (ruleError != null) return ruleError;
                 var slotIsTextWriting = string.Equals(targetSlot.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.Ordinal)
                     || string.Equals(targetSlot.GradingMode, SlotGradingMode.TextRubric, StringComparison.Ordinal);

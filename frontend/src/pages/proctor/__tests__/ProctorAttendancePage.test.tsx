@@ -8,6 +8,8 @@ import type { ProctorSeatItem } from '@/types/proctor.types'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
     getShiftAttendance: vi.fn(),

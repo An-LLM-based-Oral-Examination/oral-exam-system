@@ -6,7 +6,7 @@ using OralExamination.Application.Features.QuestionBank;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
-public sealed record ItemGroupRule(string Code, string Label, int Count, decimal Weight);
+public sealed record ItemGroupRule(string Code, string Label, int Count, decimal Weight, int? PassageCount = null);
 public sealed record RoleplayRules(int MinCues, int MaxCues);
 
 public static class SlotPresentationRules
@@ -22,7 +22,7 @@ public static class SlotPresentationRules
     public static string? Serialize(object? value) =>
         value is null ? null : JsonSerializer.Serialize(value, Options);
 
-    public static string? CheckQuestion(ExamStructureSlot slot, string? json, IEnumerable<ExamQuestionItem> items)
+    public static string? CheckQuestion(ExamStructureSlot slot, string? json, IEnumerable<ExamQuestionItem> items, string? content = null)
     {
         var groups = ReadGroups(slot.ItemGroupsJson);
         var roles = ReadRoleplay(slot.RoleplayRulesJson);
@@ -31,6 +31,27 @@ public static class SlotPresentationRules
         var error = $"UNPROCESSABLE: SLOT_PRESENTATION_MISMATCH: Vị trí #{slot.GlobalOrderIndex}. ";
         if (groups is { Count: > 0 })
         {
+            if (groups[0].PassageCount is int passages)
+            {
+                var rows = items.OrderBy(i => i.OrderIndex).ToArray();
+                var parts = Regex.Split(content?.Trim() ?? "", @"\r?\n[ \t]*\r?\n");
+                var blanks = ReadClozeHints(content);
+                if (parts.Length != passages || parts.Any(p => ReadClozeHints(p).Count == 0) ||
+                    rows.Length != groups[0].Count || blanks.Count != rows.Length)
+                    return error + "Số đoạn hoặc số chỗ khuyết không khớp khung đề.";
+                for (int n = 0; n < rows.Length; n++)
+                {
+                    var word = rows[n].PromptText.Trim();
+                    var (ordinal, hint) = blanks[n];
+                    var prefix = hint.TrimEnd('_');
+                    if (ordinal != n + 1 || rows[n].OrderIndex != ordinal || rows[n].InternalWeight != groups[0].Weight ||
+                        !Regex.IsMatch(word, @"^[A-Za-z'-]+$") || word != rows[n].ExpectedAnswer?.Trim() ||
+                        !word.StartsWith(prefix, StringComparison.Ordinal) || word.Length != hint.Length ||
+                        !string.IsNullOrWhiteSpace(rows[n].PromptTtsAudioKey))
+                        return error + $"Kiểm tra từ khuyết thứ {n + 1}.";
+                }
+                return null;
+            }
             var expected = groups.Select(g => new KioskQuestionPresentation.Group(g.Label, g.Count));
             if (card?.Groups is null || !card.Groups.SequenceEqual(expected))
                 return error + "Nhóm câu hỏi và số câu phải khớp khung đề.";
@@ -60,6 +81,10 @@ public static class SlotPresentationRules
         return null;
     }
 
+    public static IReadOnlyList<(int Index, string Hint)> ReadClozeHints(string? content) =>
+        Regex.Matches(content ?? "", @"\[([1-9][0-9]?):([A-Za-z'-]*_+)\]")
+            .Select(m => (int.Parse(m.Groups[1].Value), m.Groups[2].Value)).ToArray();
+
     public static string? Validate(string? typeCode, int minSubItems, int maxSubItems,
         IReadOnlyList<ItemGroupRule>? groups, RoleplayRules? roleplayRules, string? archetypeCode = null)
     {
@@ -74,6 +99,15 @@ public static class SlotPresentationRules
         }
 
         if (groups is not { Count: > 0 }) return null;
+        if (groups.Any(g => g?.PassageCount != null))
+        {
+            return (code == "READ_ALOUD_CLOZE" || archetype == QuestionArchetype.OralClozeReadAloud)
+                && groups.Count == 1 && groups[0] is { Code: "CLOZE", PassageCount: > 0, Weight: 1 }
+                && !string.IsNullOrWhiteSpace(groups[0].Label) && groups[0].Label.Length <= 100
+                && groups[0].PassageCount <= groups[0].Count && groups[0].Count == minSubItems
+                && minSubItems == maxSubItems && maxSubItems <= QuestionAuthoringV4Validator.MaxSubItemsPerQuestion
+                ? null : "Số đoạn phải từ 1 đến tổng số từ, tối đa 20 từ.";
+        }
         if (code is not ("READING_MULTI_ORAL" or "LISTENING_SPEAKING" or "CUE_CARD_MULTI")
             && archetype != QuestionArchetype.StimulusMultiOral)
             return "Loại bài này không hỗ trợ nhóm câu hỏi con.";

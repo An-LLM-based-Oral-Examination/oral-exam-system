@@ -59,7 +59,7 @@ public sealed class SealOfficialExamAudioCommandHandler(
             .FirstOrDefaultAsync(s => s.Id == preTicket.ShiftId, cancellationToken);
         if (preShift is not null)
         {
-            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preShift, preNowUtc);
+            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preShift, preNowUtc, preTicket);
             if (preShiftWindowError is not null)
             {
                 return Result<OfficialExamAudioSealResponse>.Failure(preShiftWindowError);
@@ -183,7 +183,7 @@ public sealed class SealOfficialExamAudioCommandHandler(
                     .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, ct);
                 if (shift is not null)
                 {
-                    var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, nowUtc);
+                    var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, nowUtc, ticket);
                     if (shiftWindowError is not null)
                     {
                         return Result<OfficialExamAudioSealResponse>.Failure(shiftWindowError);

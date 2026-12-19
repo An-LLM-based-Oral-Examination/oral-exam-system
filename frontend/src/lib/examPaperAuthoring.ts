@@ -668,6 +668,17 @@ export function questionErrors(
     if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length)
       errors.items = 'Mỗi câu cần một tệp âm thanh riêng.'
   }
+  const cloze = slotRules?.itemGroups?.[0]
+  if (cloze?.passageCount) {
+    const parts = q.content.trim().split(/\r?\n[ \t]*\r?\n/)
+    const blanks = [...q.content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
+    if (parts.length !== cloze.passageCount || parts.some(p => !/\[\d+:/.test(p)) ||
+      blanks.length !== cloze.count || blanks.some(([,number,hint],i) => {
+        const target = items[i]?.promptText.trim()
+        return Number(number) !== i+1 || !target || !target.startsWith(hint.replace(/_+$/, '')) ||
+          target.length !== hint.length || target !== items[i]?.expectedAnswer.trim()
+      })) errors.content = 'Mỗi đoạn cần ít nhất một chỗ khuyết. Kiểm tra tổng số từ và thứ tự gợi ý.'
+  }
   const configError =
     validateAuthoringConfigJson(paperConfig(q.authoringConfigJson, slotRules?.itemGroups)) ??
     roleError(q.authoringConfigJson, slotRules?.roleplayRules)

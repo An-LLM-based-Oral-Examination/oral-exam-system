@@ -218,14 +218,14 @@ public sealed class KioskHeartbeatCommandHandler(
             }
         }
 
-        var shiftEndUtc = AsUtc(ticket.Shift.EndTime);
+        var shiftEndUtc = AsUtc(ExamShiftWindow.EndFor(ticket));
         var rawRemainingSeconds = Math.Floor((shiftEndUtc - nowUtc).TotalSeconds);
         var remainingShiftSeconds = rawRemainingSeconds <= 0
             ? 0
             : (rawRemainingSeconds >= int.MaxValue ? int.MaxValue : (int)rawRemainingSeconds);
 
         var examDeadlineUtc = currentExamDeadlineField.HasValue && ticket.Shift.EndTime != default
-            ? TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, ticket.Shift.EndTime)
+            ? TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, shiftEndUtc)
             : (currentExamDeadlineField.HasValue ? AsUtc(currentExamDeadlineField.Value) : (ticket.Shift.EndTime != default ? shiftEndUtc : (DateTime?)null));
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(examDeadlineUtc, nowUtc);
         var sectionStateDtos = TicketSectionClockHelper.ToDtos(currentSectionStates, nowUtc);
@@ -249,8 +249,7 @@ public sealed class KioskHeartbeatCommandHandler(
                 or ExamTicketStatus.AiGraded
                 or ExamTicketStatus.Audited
                 or ExamTicketStatus.Published
-            || shiftExpired
-            || examExpired
+            || ((shiftExpired || examExpired) && !ticket.LastSyncAt.HasValue)
             || !ExamShiftWindow.IsOpenStatus(currentShiftStatus);
 
         var allowMultipleDisplays = ticket.Shift.AllowMultipleDisplays;

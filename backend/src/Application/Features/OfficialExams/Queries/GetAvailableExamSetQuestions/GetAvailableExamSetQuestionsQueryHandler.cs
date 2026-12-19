@@ -269,11 +269,11 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
         {
             var candidates = await questionQuery.Select(q => new
             {
-                q.Id, q.AuthoringConfigJson,
+                q.Id, q.Content, q.AuthoringConfigJson,
                 Items = q.Items.Select(i => new ExamQuestionItem
-                    { OrderIndex = i.OrderIndex, InternalWeight = i.InternalWeight }).ToList()
+                    { OrderIndex = i.OrderIndex, InternalWeight = i.InternalWeight, PromptText = i.PromptText, ExpectedAnswer = i.ExpectedAnswer, PromptTtsAudioKey = i.PromptTtsAudioKey }).ToList()
             }).ToListAsync(cancellationToken);
-            var matches = candidates.Where(q => SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items) == null)
+            var matches = candidates.Where(q => SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items, q.Content) == null)
                 .Select(q => q.Id).ToList();
             questionQuery = questionQuery.Where(q => matches.Contains(q.Id));
         }

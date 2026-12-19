@@ -130,7 +130,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             || ticket.DeviceUnlockCount > 0
                             || ticket.ExamStartedAt.HasValue);
                     var inWindow = isRecoveryCheckIn
-                        ? ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc)
+                        ? ExamShiftWindow.CanReconnect(ticket, request.AtUtc)
                         : ExamShiftWindow.Contains(ticket.Shift, request.AtUtc);
                     if (!inWindow)
                     {
@@ -209,12 +209,14 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 CreatedAt = nowUtc
                             });
 
+                            if (ticket.ExamStartedAt.HasValue && ticket.ResumeState == "ACTIVE")
+                                ticket.ResumeState = request.SealedRetry ? "SYNC_ONLY" : "HOLD";
                             await SaveTicketWithExamCodeAsync(ticket, ct);
 
                             // Reconnect chỉ được đồng bộ lại clock khi sinh viên đã bấm Bắt đầu.
                             // Vé vừa được Giám thị điểm danh có Status=IN_PROGRESS nhưng ExamStartedAt=null,
                             // vì vậy nhánh này không được vô tình khởi chạy thời gian thi.
-                            var resumedSync = ticket.ExamStartedAt.HasValue
+                            var resumedSync = ticket.ExamStartedAt.HasValue && ticket.ResumeState is null
                                 ? await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
                                     _context,
                                     ticket,
@@ -222,7 +224,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                     nowUtc,
                                     ct)
                                 : EmptyClockOutcome();
-                            shouldExposeMedia = CanExposeMediaForShift(ticket, resumedSync);
+                            shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, resumedSync);
                             var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                             return Result<ExamTicketResponse>.Success(
                                 EnrichClockResponse(ticket, resumed, rawSessionToken, resumedSync, nowUtc));
@@ -283,9 +285,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             CreatedAt = nowUtc
                         });
 
+                        if (ticket.ExamStartedAt.HasValue && ticket.ResumeState == "ACTIVE")
+                            ticket.ResumeState = request.SealedRetry ? "SYNC_ONLY" : "HOLD";
                         await SaveTicketWithExamCodeAsync(ticket, ct);
 
-                        var reboundSync = ticket.ExamStartedAt.HasValue
+                        var reboundSync = ticket.ExamStartedAt.HasValue && ticket.ResumeState is null
                             ? await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
                                 _context,
                                 ticket,
@@ -293,7 +297,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 nowUtc,
                                 ct)
                             : EmptyClockOutcome();
-                        shouldExposeMedia = CanExposeMediaForShift(ticket, reboundSync);
+                        shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, reboundSync);
                         var rebound = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                         return Result<ExamTicketResponse>.Success(
                             EnrichClockResponse(ticket, rebound, rawSessionToken, reboundSync, nowUtc));
@@ -371,7 +375,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     // Pre-check chỉ gắn thiết bị và cấp phiên Kiosk. Vé vẫn SCHEDULED cho tới khi
                     // Giám thị xác nhận điểm danh; đồng hồ chỉ khởi chạy khi sinh viên bấm Bắt đầu.
                     var initialSync = EmptyClockOutcome();
-                    shouldExposeMedia = CanExposeMediaForShift(ticket, initialSync);
+                    shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, initialSync);
 
                     var response = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                     return Result<ExamTicketResponse>.Success(

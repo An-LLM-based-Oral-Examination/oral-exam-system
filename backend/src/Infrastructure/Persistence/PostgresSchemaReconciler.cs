@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace OralExamination.Infrastructure.Persistence;
 
 /// <summary>
-/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 56 bảng 3NF (MF-04 v4.1 + Kiosk Security + Azure Speech PA).
+/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 57 bảng 3NF (MF-04 v4.1 + Kiosk Security + Azure Speech PA).
 /// Giữ phần SQL bổ sung cho các extension/functional index đặc thù PostgreSQL (pgcrypto, pg_trgm, lower(btrim))
 /// và các probe fail-closed khi khởi động API.
 /// </summary>
@@ -563,6 +563,7 @@ $reconcile_post$;
                 "student_exam_tickets",
                 "kiosk_emergency_exit_challenges",
                 "pronunciation_assessments",
+                "exam_recovery_incidents",
                 "pending_recording_deletions",
                 "recording_takes"
             };
@@ -752,6 +753,8 @@ $reconcile_post$;
                 ("kiosk_emergency_exit_challenges", "ux_kiosk_exit_challenges_hash", true),
                 ("kiosk_emergency_exit_challenges", "ix_kiosk_exit_challenges_ticket_expires", false),
                 ("pronunciation_assessments", "uq_pronunciation_assessments_exam_submission_id", true),
+                ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId_Status", false),
+                ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId", true),
                 ("pending_recording_deletions", "IX_pending_recording_deletions_delete_after_utc", false),
                 ("recording_takes", "IX_recording_takes_object_key", true)
             };
@@ -996,6 +999,11 @@ $reconcile_post$;
                 ("recording_takes", "object_key"),
                 ("recording_takes", "hash"),
                 ("recording_takes", "verified_at"),
+                ("student_exam_tickets", "resume_state"),
+                ("student_exam_tickets", "compensated_seconds"),
+                ("student_exam_tickets", "pending_answer_count"),
+                ("student_exam_tickets", "last_sync_at"),
+                ("exam_recovery_incidents", "CompensationSeconds"),
                 ("pending_recording_deletions", "object_key"),
                 ("pending_recording_deletions", "delete_after_utc")
             };
@@ -1020,7 +1028,7 @@ $reconcile_post$;
                 if (!foundPr101Columns.Contains($"{table}.{column}"))
                 {
                     throw new InvalidOperationException(
-                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{column}' trên bảng '{table}' (migration PR #101)!");
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{column}' trên bảng '{table}'!");
                 }
             }
 

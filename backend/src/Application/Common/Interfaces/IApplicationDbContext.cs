@@ -47,6 +47,7 @@ public interface IApplicationDbContext
     DbSet<OfficialExamSession> OfficialExamSessions { get; }
     DbSet<OfficialExamCandidate> OfficialExamCandidates { get; }
     DbSet<RealExamSessionShift> RealExamSessionShifts { get; }
+    DbSet<ExamRecoveryIncident> ExamRecoveryIncidents { get; }
     DbSet<StudentExamTicket> StudentExamTickets { get; }
     DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; }
     DbSet<PronunciationAssessment> PronunciationAssessments =>
@@ -79,6 +80,8 @@ public interface IApplicationDbContext
     /// Bắt đầu phạm vi khóa phân bổ câu hỏi bằng Advisory Lock trên PostgreSQL (hoặc no-op nếu là InMemory).
     /// </summary>
     Task<IAsyncDisposable?> BeginShiftAllocationLockScopeAsync(Guid shiftId, CancellationToken cancellationToken = default);
+
+    Task LockRecordingQuotaAsync(Guid sessionId, Guid studentId, CancellationToken ct) => Task.CompletedTask;
 
     Task<T> ExecuteTicketDecisionAsync<T>(Guid ticketId, Func<CancellationToken, Task<T>> decision, CancellationToken cancellationToken = default);
     /// <summary>Serialize and atomically persist a mock start for one student/course/Vietnam day.</summary>
