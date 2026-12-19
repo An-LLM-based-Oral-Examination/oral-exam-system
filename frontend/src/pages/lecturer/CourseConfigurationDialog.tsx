@@ -251,51 +251,63 @@ export function CourseConfigurationDialog({
         )}
         {draft && (
           <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block" htmlFor="course-mock-duration">
-                <span className={fieldLabelClass(false)}>Thời gian thi thử (phút)</span>
-                <input
-                  id="course-mock-duration"
-                  type="number"
-                  min={1}
-                  max={180}
-                  step={1}
-                  required
-                  disabled={saving}
-                  className={cn(ds.field, 'mt-1.5')}
-                  value={draft.mockExamDurationMinutes}
-                  onChange={(event) =>
-                    updateDraft((current) => ({
-                      ...current,
-                      mockExamDurationMinutes: event.target.value,
-                    }))
-                  }
-                />
+            <div className="grid gap-x-3 sm:grid-cols-2">
+              <label
+                htmlFor="course-mock-duration"
+                className={cn(
+                  fieldLabelClass(false),
+                  'block sm:col-start-1 sm:row-start-1 sm:self-end',
+                )}
+              >
+                Thời gian thi thử (phút)
               </label>
+              <input
+                id="course-mock-duration"
+                type="number"
+                min={1}
+                max={180}
+                step={1}
+                required
+                disabled={saving}
+                className={cn(ds.field, 'mt-1.5 sm:col-start-1 sm:row-start-2')}
+                value={draft.mockExamDurationMinutes}
+                onChange={(event) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    mockExamDurationMinutes: event.target.value,
+                  }))
+                }
+              />
 
-              <label className="block" htmlFor="course-transcript-buffer">
-                <span className={fieldLabelClass(false)}>Thời gian kiểm tra nội dung nhận diện (giây)</span>
-                <input
-                  id="course-transcript-buffer"
-                  type="number"
-                  min={10}
-                  max={300}
-                  step={1}
-                  required
-                  disabled={saving}
-                  className={cn(ds.field, 'mt-1.5')}
-                  value={draft.transcriptBufferSeconds}
-                  onChange={(event) =>
-                    updateDraft((current) => ({
-                      ...current,
-                      transcriptBufferSeconds: event.target.value,
-                    }))
-                  }
-                />
-                <span className="mt-1 block text-[11px] text-[#1E3A5F]">
-                  Hợp lệ từ 10 đến 300 giây (mặc định 60 giây).
-                </span>
+              <label
+                htmlFor="course-transcript-buffer"
+                className={cn(
+                  fieldLabelClass(false),
+                  'mt-3 block sm:col-start-2 sm:row-start-1 sm:mt-0 sm:self-end',
+                )}
+              >
+                Thời gian kiểm tra nhận diện (giây)
               </label>
+              <input
+                id="course-transcript-buffer"
+                type="number"
+                min={10}
+                max={300}
+                step={1}
+                required
+                disabled={saving}
+                className={cn(ds.field, 'mt-1.5 sm:col-start-2 sm:row-start-2')}
+                value={draft.transcriptBufferSeconds}
+                onChange={(event) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    transcriptBufferSeconds: event.target.value,
+                  }))
+                }
+              />
+              <span className="mt-1 block text-[11px] text-[#1E3A5F] sm:col-start-2 sm:row-start-3">
+                Hợp lệ từ 10 đến 300 giây (mặc định 60 giây).
+              </span>
             </div>
 
             <label className="block" htmlFor="course-exam-input-mode">

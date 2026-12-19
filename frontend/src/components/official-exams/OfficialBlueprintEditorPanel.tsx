@@ -1529,7 +1529,7 @@ export function OfficialBlueprintEditorPanel({
   )
 
   return (
-    <section className={ds.section}>
+    <section className={cn(ds.section, 'overflow-clip')}>
       <SectionHeader
         icon={Layers}
         title="Khung đề thi thật"
@@ -1725,8 +1725,8 @@ export function OfficialBlueprintEditorPanel({
             </div>
           )}
 
-          {/* Sticky Compact Top Toolbar */}
-          <div className="sticky top-2 z-20 space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white/95 p-3.5 shadow-[0_6px_18px_rgba(15,40,84,0.08)] backdrop-blur-sm">
+          {/* Compact Top Toolbar */}
+          <div className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white/95 p-3.5 shadow-[0_6px_18px_rgba(15,40,84,0.08)]">
             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
               <div className="min-w-0">
                 <label htmlFor="bp-name" className={fieldLabelClass()}>
@@ -1854,7 +1854,7 @@ export function OfficialBlueprintEditorPanel({
           {/* 2-Column Master-Detail Workspace */}
           <div className="grid items-start gap-4 lg:grid-cols-[296px_minmax(0,1fr)]">
             {/* Left Column: Outline Navigator */}
-            <aside className="space-y-2.5 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 lg:sticky lg:top-36 lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto">
+            <aside className="space-y-2.5 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 lg:sticky lg:top-[89px] lg:max-h-[calc(100vh-105px)] lg:overflow-y-auto lg:overscroll-contain">
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
                   Mục lục Phần ({sections.length})
@@ -2093,7 +2093,7 @@ export function OfficialBlueprintEditorPanel({
                       sectionNodeRefs.current[section.localId] = node
                     }}
                     className={cn(
-                      'overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors',
+                      'scroll-mt-24 overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors',
                       !isVisible && 'hidden',
                       sectionHighlightRed
                         ? 'border-[#e58fa1] ring-1 ring-[#f3bdc9]'
@@ -2280,7 +2280,7 @@ export function OfficialBlueprintEditorPanel({
                           </div>
                           <textarea
                             id={`sec-scoring-rule-${section.localId}`}
-                            rows={2}
+                            rows={4}
                             maxLength={2000}
                             value={section.scoringRuleNotes}
                             placeholder="VD: 1.0 điểm khi đọc đúng từ & rõ; 0.5 điểm khi thiếu âm cuối -s/-es/-ed; còn lại 0..."
@@ -2292,7 +2292,7 @@ export function OfficialBlueprintEditorPanel({
                             }
                             className={cn(
                               ds.field,
-                              'mt-1 min-h-16 resize-y py-1.5 text-xs',
+                              'mt-1 h-28 resize-none py-2 text-xs leading-relaxed',
                               validationIssue?.fieldId === `sec-scoring-rule-${section.localId}` &&
                                 'border-[#c2415b] ring-2 ring-[#f3bdc9]',
                             )}
@@ -2312,7 +2312,7 @@ export function OfficialBlueprintEditorPanel({
                           </div>
                           <textarea
                             id={`sec-authoring-guide-${section.localId}`}
-                            rows={2}
+                            rows={4}
                             maxLength={2000}
                             value={section.authoringGuidelineNotes}
                             placeholder="VD: Difficulty mix: 3 easy, 4 average, 3 challenging; từ vựng chủ đề học thuật..."
@@ -2324,7 +2324,7 @@ export function OfficialBlueprintEditorPanel({
                             }
                             className={cn(
                               ds.field,
-                              'mt-1 min-h-16 resize-y py-1.5 text-xs',
+                              'mt-1 h-28 resize-none py-2 text-xs leading-relaxed',
                               validationIssue?.fieldId === `sec-authoring-guide-${section.localId}` &&
                                 'border-[#c2415b] ring-2 ring-[#f3bdc9]',
                             )}

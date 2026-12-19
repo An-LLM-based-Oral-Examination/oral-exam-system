@@ -930,10 +930,11 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(examPreparationService.similarity).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Đóng bộ đề' }))
 
-    // Filtered empty state shows distinct message + "Xóa bộ lọc" button
+    // Filtered empty state shows distinct message + "Xóa bộ lọc" button (auto-search / Enter without "Lọc" button)
+    expect(screen.queryByRole('button', { name: 'Lọc' })).not.toBeInTheDocument()
     const searchInput = screen.getByLabelText('Tìm mã bộ đề trong ngân hàng')
     fireEvent.change(searchInput, { target: { value: 'KHONG-TON-TAI' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Lọc' }))
+    fireEvent.keyDown(searchInput, { key: 'Enter' })
     expect(await screen.findByText('Không tìm thấy bộ đề phù hợp bộ lọc')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }))
     expect(await screen.findByText('SWP391-DRAFT-01')).toBeInTheDocument()

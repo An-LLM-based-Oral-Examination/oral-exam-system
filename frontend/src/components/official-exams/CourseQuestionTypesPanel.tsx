@@ -607,10 +607,13 @@ export function CourseQuestionTypesPanel({
             onSubmit={(e) => void handleSubmit(e)}
             className="space-y-4"
           >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="qt-code" className={fieldLabelClass(Boolean(fieldErrors.code))}>
-                  Mã loại câu hỏi (không bắt buộc)
+            <div className="grid gap-3 sm:grid-cols-2 sm:items-start">
+              <div className="min-w-0">
+                <label
+                  htmlFor="qt-code"
+                  className={cn(fieldLabelClass(Boolean(fieldErrors.code)), 'block')}
+                >
+                  Mã loại câu hỏi
                 </label>
                 <input
                   id="qt-code"
@@ -626,10 +629,10 @@ export function CourseQuestionTypesPanel({
                 />
                 <FieldError message={fieldErrors.code} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="qt-order"
-                  className={fieldLabelClass(Boolean(fieldErrors.displayOrder))}
+                  className={cn(fieldLabelClass(Boolean(fieldErrors.displayOrder)), 'block')}
                 >
                   Thứ tự hiển thị <span className="text-[#c2415b]">*</span>
                 </label>

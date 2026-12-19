@@ -47,7 +47,7 @@ describe('CourseConfigurationDialog', () => {
     const onClose = vi.fn()
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    const bufferInput = await screen.findByLabelText(/Thời gian kiểm tra nội dung nhận diện/i)
+    const bufferInput = await screen.findByLabelText(/Thời gian kiểm tra nhận diện/i)
     const modeSelect = screen.getByLabelText(/Chế độ nhập câu trả lời/i)
 
     expect(bufferInput).toHaveValue(60)
