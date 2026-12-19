@@ -173,8 +173,12 @@ export interface OfficialBlueprintSlotInput extends SlotPresentationRules {
   contextSourceGlobalOrderIndex?: number | null
   gradingMode?: SlotGradingMode | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
 }
 
 export interface OfficialBlueprintSectionInput {
@@ -184,12 +188,13 @@ export interface OfficialBlueprintSectionInput {
   durationMinutes: number
   hasStrictSlotTimers?: boolean
   allowSlotCarryOver?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
   slots: OfficialBlueprintSlotInput[]
 }
 
 export interface SaveOfficialBlueprintRequest {
   name: string
-  requiredSetCount: number
   sections: OfficialBlueprintSectionInput[]
 }
 
@@ -219,8 +224,12 @@ export interface OfficialBlueprintSlotDto extends SlotPresentationRules {
   contextSourceGlobalOrderIndex?: number | null
   gradingMode?: SlotGradingMode | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
 }
 
 export interface OfficialBlueprintSectionDto {
@@ -231,6 +240,8 @@ export interface OfficialBlueprintSectionDto {
   durationMinutes: number
   hasStrictSlotTimers?: boolean
   allowSlotCarryOver?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
   slots: OfficialBlueprintSlotDto[]
 }
 

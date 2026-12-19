@@ -1011,7 +1011,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     const editLink = within(viewDialog).getByRole('link', {
       name: /Chỉnh sửa tại Khung đề thi thật/,
     })
-    expect(editLink).toHaveAttribute('href', '/department-head/courses/course?tab=blueprint')
+    expect(editLink).toHaveAttribute('href', '/department-head/courses/course?tab=blueprint&sessionId=session')
     expect(service.configure).not.toHaveBeenCalled()
     expect(officialExamService.configureFollowUp).not.toHaveBeenCalled()
   })
@@ -1029,7 +1029,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount(`${base}/session`)
 
     const setupLink = await screen.findByRole('link', { name: /Thiết lập Khung đề/ })
-    expect(setupLink).toHaveAttribute('href', '/department-head/courses/course?tab=blueprint')
+    expect(setupLink).toHaveAttribute('href', '/department-head/courses/course?tab=blueprint&sessionId=session')
     cleanup()
 
     vi.mocked(officialBlueprintService.getVersion)
@@ -1779,7 +1779,9 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
     fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
     const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
-    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
+    const saveBtn = within(editDialog).getByRole('button', { name: 'Lưu thay đổi' })
+    await waitFor(() => expect(saveBtn).toBeEnabled())
+    fireEvent.click(saveBtn)
     expect(await within(editDialog).findByText('Mã đề mẫu đã tồn tại.')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })).toBeTruthy()
   })

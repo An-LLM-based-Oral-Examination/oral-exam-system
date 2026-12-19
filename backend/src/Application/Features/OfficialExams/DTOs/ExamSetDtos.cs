@@ -43,7 +43,11 @@ public sealed class ExamSetQuestionItemDto
     public Guid? SectionId { get; set; }
     public int? SectionOrderIndex { get; set; }
     public string? SectionTitle { get; set; }
+    public string? SectionScoringRuleNotes { get; set; }
+    public string? SectionAuthoringGuidelineNotes { get; set; }
     public int? SlotOrderInSection { get; set; }
+    public string? SlotScoringRuleNotes { get; set; }
+    public string? SlotAuthoringGuidelineNotes { get; set; }
     public Guid? QuestionTypeId { get; set; }
     public string? QuestionTypeName { get; set; }
     public decimal? MaxPoints { get; set; }

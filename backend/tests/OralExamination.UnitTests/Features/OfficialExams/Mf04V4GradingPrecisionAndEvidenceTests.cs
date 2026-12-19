@@ -302,7 +302,10 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         var savedBlank = await verifyDb.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == blankSubId);
         savedBlank.GradingStatus.Should().Be("ai_graded");
         savedBlank.AiScore.Should().Be(0m);
-        savedBlank.IsSuspicious.Should().BeTrue();
+        savedBlank.IsSuspicious.Should().BeFalse();
+        savedBlank.RecordingCount.Should().Be(0);
+        savedBlank.SuspiciousReason.Should().BeNull();
+        (await verifyDb.AiEvaluations.AnyAsync(e => e.ExamSubmissionId == blankSubId)).Should().BeFalse();
 
         var savedDraft = await verifyDb.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == draftSubId);
         savedDraft.GradingStatus.Should().Be("draft");
@@ -674,8 +677,10 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         evSlot2Item2.WeightedFinalScore.Should().Be(0.49m);
     }
 
-    [Fact]
-    public async Task SingleSlotMultiItem_OverridePublishReportVerifyAppealAndDashboard_AllPreserveSubItemWeightsAndUnansweredItems()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SingleSlotMultiItem_OverridePublishReportVerifyAppealAndDashboard_AllPreserveSubItemWeightsAndUnansweredItems(bool reviewWord)
     {
         var dbName = $"Mf04V4FullChainWeights_{Guid.NewGuid():N}";
         Guid officerId;
@@ -725,7 +730,7 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
             // SV1: chỉ nộp duy nhất 1 câu con #1 (weight=1), bỏ trống #2 (w=2) & #3 (w=3)
             var ticket1 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student1.Id, CandidateId = cand1.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.AiGraded, IsLocked = false };
-            var subS1Item1 = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket1.Id, ExamQuestionId = qMulti.Id, QuestionItemId = item1.Id, TranscriptWhisper = "S1 item 1", AiScore = 6.0m, GradingStatus = "ai_graded", SubmittedAt = DateTime.UtcNow.AddMinutes(-30) };
+            var subS1Item1 = new ExamQuestionSubmission { RequiresPronunciationReview = reviewWord, Id = Guid.NewGuid(), TicketId = ticket1.Id, ExamQuestionId = qMulti.Id, QuestionItemId = item1.Id, TranscriptWhisper = "S1 item 1", AiScore = 6.0m, GradingStatus = "ai_graded", SubmittedAt = DateTime.UtcNow.AddMinutes(-30) };
 
             // SV2: nộp #1 (w=1, 6.0m + follow-up 6.0m) và #2 (w=2, 9.0m), bỏ trống #3 (w=3, 0m) => (6*1 + 9*2 + 0*3) / 6 = 4.00m
             var ticket2 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student2.Id, CandidateId = cand2.Id, SessionSetId = sessionSet.Id, SeatNumber = 2, Status = ExamTicketStatus.AiGraded, IsLocked = false };
@@ -750,6 +755,22 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             subS1Item1Id = subS1Item1.Id;
             subS2Item1FuId = subS2Item1Fu.Id;
             item1Id = item1.Id;
+        }
+
+        if (reviewWord)
+        {
+            await using var gate = CreateInMemoryDb(dbName);
+            var whole = await new OverrideExamScoreCommandHandler(gate).Handle(
+                new OverrideExamScoreCommand(examinerId, ticket1Id, 10m, "Override all before word review"), default);
+            whole.IsSuccess.Should().BeFalse();
+            whole.Error.Should().Contain("phát âm");
+            var locked = await new LockExamTicketCommandHandler(gate).Handle(
+                new LockExamTicketCommand(examinerId, ticket1Id), default);
+            locked.IsSuccess.Should().BeFalse();
+            locked.Error.Should().Contain("phát âm");
+            var finalize = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(gate).Handle(
+                new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examinerId, shiftId), default);
+            finalize.IsSuccess.Should().BeFalse();
         }
 
         // 1. OverrideExamScore trên SV1 (1 submission, 1 setQuestion, 3 ExamQuestionItems): 9.00 * 1 / 6 = 1.50m (KHÔNG được ghi thẳng 9.00m!)

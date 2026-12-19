@@ -339,7 +339,10 @@ for (const viewport of [
     await expect(dialog.getByText('Phần 1 · Vấn đáp kiến trúc')).toBeVisible()
     await expect(
       dialog.getByRole('link', { name: 'Chỉnh sửa tại Khung đề thi thật', exact: true }),
-    ).toHaveAttribute('href', `/department-head/courses/${E2E_IDS.course}?tab=blueprint`)
+    ).toHaveAttribute(
+      'href',
+      `/department-head/courses/${E2E_IDS.course}?tab=blueprint&sessionId=${sessionId}`,
+    )
     await expect.poll(() => dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 2)).toBe(true)
     await dialog.getByRole('button', { name: 'Đóng', exact: true }).last().click()
     await expect(dialog).toHaveCount(0)

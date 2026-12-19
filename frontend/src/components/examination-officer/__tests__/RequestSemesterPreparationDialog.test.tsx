@@ -674,7 +674,7 @@ describe('RequestSemesterPreparationDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 2 môn/i }))
 
     expect(
-      await screen.findByText(/Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50\./i),
+      await screen.findByText(/Số bộ đề cần chuẩn bị phải là số nguyên dương\./i),
     ).toBeInTheDocument()
     expect(examPreparationService.request).not.toHaveBeenCalled()
   })

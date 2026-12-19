@@ -2012,6 +2012,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<ExamStructure> ExamStructures => inner.ExamStructures;
         public DbSet<ExamStructureSection> ExamStructureSections => inner.ExamStructureSections;
         public DbSet<ExamStructureSlot> ExamStructureSlots => inner.ExamStructureSlots;
+        public DbSet<PronunciationAssessment> PronunciationAssessments => inner.PronunciationAssessments;
         public DbSet<ExamSet> ExamSets => inner.ExamSets;
         public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => inner.ExamAuthoringAssignments;
         public DbSet<ExamSetQuestion> ExamSetQuestions => inner.ExamSetQuestions;
@@ -2031,6 +2032,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;
         public DbSet<OralExamination.Domain.Entities.DeadLetterQueue> DeadLetterQueues => inner.DeadLetterQueues;
+        public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => inner.PendingRecordingDeletions;
         public DbSet<GradingJob> GradingJobs => inner.GradingJobs;
         public DbSet<AuditLog> AuditLogs => inner.AuditLogs;
         public DbSet<SystemConfig> SystemConfigs => inner.SystemConfigs;

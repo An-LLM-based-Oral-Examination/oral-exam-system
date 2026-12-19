@@ -43,7 +43,7 @@ namespace OralExamination.IntegrationTests.Persistence;
 public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixture)
 {
     [Fact]
-    public async Task CleanBaselineSchema_Has53Tables_EnforcesCiQuestionTypeUnique_AndPassesFailClosedVerifier()
+    public async Task CleanBaselineSchema_Has56Tables_EnforcesCiQuestionTypeUnique_AndPassesFailClosedVerifier()
     {
         await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
@@ -61,7 +61,7 @@ public sealed class Mf04V3SchemaAndKioskClockPostgresTests(PostgresFixture fixtu
               AND table_name <> '__EFMigrationsHistory'
             """;
         var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-        tableCount.Should().Be(53);
+        tableCount.Should().Be(56);
 
         // Verify case-insensitive / trim unique index uq_course_question_types_course_name_ci on PG16
         var academic = await TestData.AcademicAsync(context);

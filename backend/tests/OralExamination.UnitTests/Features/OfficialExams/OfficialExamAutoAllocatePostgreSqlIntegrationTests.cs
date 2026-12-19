@@ -56,13 +56,14 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             IsActive = true
         });
 
+        var examDay = DateTime.UtcNow.Date.AddDays(2);
         seed.Semesters.Add(new Semester
         {
             Id = semesterId,
             Code = $"MF4{suffix[..6]}",
             Name = "MF04 Integration Semester",
-            StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            StartDate = DateOnly.FromDateTime(examDay.AddMonths(-1)),
+            EndDate = DateOnly.FromDateTime(examDay.AddMonths(1)),
             IsActive = true
         });
 
@@ -95,7 +96,7 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             CourseId = courseId,
             SemesterId = semesterId,
             Title = $"Kỳ thi tích hợp {suffix}",
-            ExamDate = new DateOnly(2026, 12, 18),
+            ExamDate = DateOnly.FromDateTime(examDay),
             Status = "scheduled",
             CreatedBy = officerId
         });
@@ -172,8 +173,8 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
                         officerId,
                         sessionId,
                         "Ca Tích Hợp",
-                        new DateTime(2026, 12, 18, 1, 0, 0, DateTimeKind.Utc),
-                        new DateTime(2026, 12, 18, 3, 0, 0, DateTimeKind.Utc),
+                        examDay.AddHours(1),
+                        examDay.AddHours(3),
                         new[]
                         {
                             new BatchOpenExamShiftRoomDto { RoomLab = $"L1-{suffix[..5]}", MaxSeats = 24, ProctorUserId = proctorIds[0], ExaminerUserId = examinerIds[0] },

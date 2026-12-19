@@ -147,7 +147,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         var session = await context.OfficialExamSessions
             .AsNoTracking()
             .Where(item => item.Id == request.SessionId)
-            .Select(item => new { item.Id, item.Status, item.ExamAttemptType, item.SemesterId, item.CourseId, item.ExamStructureId })
+            .Select(item => new { item.Id, item.Status, item.ExamAttemptType, item.SemesterId, item.CourseId, item.ExamStructureId, item.RequiredSetCount, item.ExamDistributionMode })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -293,6 +293,15 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         }
 
         var nowUtc = DateTime.UtcNow;
+        if (session.RequiredSetCount is int requested && session.ExamDistributionMode == OralExamination.Domain.Enums.ExamDistributionModes.SharedPerShift)
+        {
+            var rooms = await ExamPaperRules.ActiveRooms(context, [session.Id]).ToListAsync(cancellationToken);
+            var slots = rooms.Select(r => (r.OriginalStart, r.OriginalEnd)).Append((startTimeUtc, endTimeUtc)).Distinct().Count();
+            if (slots > requested)
+                return Result<BatchOpenExamShiftsResponse>.Failure(
+                    $"CONFLICT: Cần ít nhất {slots} bộ đề cho {slots} ca thi. Số bộ đề đã yêu cầu là {requested}.");
+        }
+
         var createdShifts = new List<RealExamSessionShift>(request.Rooms.Count);
         foreach (var room in request.Rooms)
         {
@@ -307,6 +316,8 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 ShiftName = shiftName,
                 RoomLab = trimmedLab,
                 MaxSeats = room.MaxSeats,
+                OriginalStartTime = startTimeUtc,
+                OriginalEndTime = endTimeUtc,
                 StartTime = startTimeUtc,
                 EndTime = endTimeUtc,
                 ProctorUserId = room.ProctorUserId,
@@ -382,7 +393,9 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 EnforceUniqueDevice: shift.EnforceUniqueDevice,
                 EnableKeyboardLockdown: shift.EnableKeyboardLockdown,
                 EnableFocusMonitoring: shift.EnableFocusMonitoring,
-                PolicyVersion: shift.PolicyVersion))
+                PolicyVersion: shift.PolicyVersion,
+                OriginalStartTime: shift.OriginalStartTime,
+                OriginalEndTime: shift.OriginalEndTime))
             .ToList();
 
         return Result<BatchOpenExamShiftsResponse>.Success(new BatchOpenExamShiftsResponse(

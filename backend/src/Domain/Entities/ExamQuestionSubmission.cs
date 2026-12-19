@@ -23,6 +23,10 @@ public partial class ExamQuestionSubmission
     public decimal? TranscriptEditRatio { get; set; }
     public string? WrittenAnswerText { get; set; }
     public int DraftVersion { get; set; }
+    public int? SelectedTakeNumber { get; set; }
+    public bool RecordingFinalized { get; set; }
+    public ICollection<RecordingTake> RecordingTakes { get; } = new List<RecordingTake>();
+    public int RecordingCount { get; set; } = 1;
     public string? AudioObjectKey { get; set; }
     public DateTime? AudioVerifiedAt { get; set; }
     public string? AudioR2Url { get; set; }
@@ -33,10 +37,19 @@ public partial class ExamQuestionSubmission
     public decimal? AiScore { get; set; }
     public decimal? FinalScore { get; set; }
     public string GradingStatus { get; set; } = "pending";
+    public bool RequiresPronunciationReview { get; set; }
     public bool IsSuspicious { get; set; }
     public string? SuspiciousReason { get; set; }
     public DateTime? GradingStartedAt { get; set; }
     public DateTime SubmittedAt { get; set; } = DateTime.UtcNow;
+
+    public bool HasAnswerEvidence() =>
+        !string.IsNullOrWhiteSpace(TranscriptWhisper)
+        || !string.IsNullOrWhiteSpace(InitialVoiceTranscript)
+        || !string.IsNullOrWhiteSpace(WrittenAnswerText)
+        || !string.IsNullOrWhiteSpace(AudioObjectKey)
+        || !string.IsNullOrWhiteSpace(AudioR2Url)
+        || AudioVerifiedAt.HasValue;
 
     public virtual StudentExamTicket Ticket { get; set; } = null!;
     public virtual ExamQuestion ExamQuestion { get; set; } = null!;
@@ -45,4 +58,5 @@ public partial class ExamQuestionSubmission
     public virtual ICollection<ExamQuestionSubmission> FollowUpSubmissions { get; set; } = new List<ExamQuestionSubmission>();
     public virtual ICollection<AiEvaluation> AiEvaluations { get; set; } = new List<AiEvaluation>();
     public virtual GradingJob? GradingJob { get; set; }
+    public virtual PronunciationAssessment? PronunciationAssessment { get; set; }
 }

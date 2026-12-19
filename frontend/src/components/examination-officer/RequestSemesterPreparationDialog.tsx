@@ -222,6 +222,7 @@ function RequestSemesterPreparationContent({
           ? course.reSession.candidateCount
           : course.eligibleStudentCount
       const recommendedSets = computeDefaultRequiredExamSets({
+        mode: matchedSession?.examDistributionMode ?? course.examDistributionMode,
         eligibleStudentCount: attemptStudentCount,
         maxStudentsPerRoom: course.maxStudentsPerRoom,
         recommendedRoomCount: attemptType === 'RE' ? undefined : course.recommendedRoomCount,
@@ -275,8 +276,8 @@ function RequestSemesterPreparationContent({
       return
     }
     const parsedSets = Number(requiredSetCount)
-    if (!Number.isInteger(parsedSets) || parsedSets < 1 || parsedSets > 50) {
-      setError('Số bộ đề cần chuẩn bị phải là số nguyên từ 1 đến 50.')
+    if (!Number.isInteger(parsedSets) || parsedSets < 1) {
+      setError('Số bộ đề cần chuẩn bị phải là số nguyên dương.')
       return
     }
     const parsedDeadline = new Date(deadline)
@@ -488,7 +489,6 @@ function RequestSemesterPreparationContent({
               id="semester-prep-sets"
               type="number"
               min={1}
-              max={50}
               value={requiredSetCount}
               disabled={busy}
               onChange={(event) => setSetCountDraft(event.target.value)}

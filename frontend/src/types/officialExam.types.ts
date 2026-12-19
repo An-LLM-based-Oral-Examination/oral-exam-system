@@ -72,7 +72,40 @@ export interface AuditCriterionEvidenceItem {
   comment: string | null
 }
 
+export interface PronunciationPhonemeIssueEvidence {
+  phoneme: string
+  accuracyScore: number
+}
+
+export interface PronunciationWordEvidence {
+  word: string
+  offsetMs: number
+  durationMs: number
+  accuracyScore: number
+  errorType: string
+  phonemeIssues?: PronunciationPhonemeIssueEvidence[] | null
+  suspectedMissingEnding?: boolean
+}
+
+export interface PronunciationAssessmentEvidence {
+  provider: string
+  assessmentMode: 'SCRIPTED' | 'UNSCRIPTED' | string
+  locale: string
+  accuracyScore: number
+  fluencyScore: number
+  prosodyScore: number | null
+  completenessScore: number | null
+  pronunciationScore: number
+  speechRateWpm: number | null
+  pauseCount: number
+  mispronouncedWordCount: number
+  omissionCount: number
+  words: PronunciationWordEvidence[]
+  assessedAt: string
+}
+
 export interface AuditMainSubmissionItem {
+  requiresPronunciationReview?: boolean
   answerStatus?: string | null
   submissionId: string
   examQuestionId: string
@@ -111,6 +144,7 @@ export interface AuditMainSubmissionItem {
   writtenAnswerText?: string | null
   criterionDetails?: AuditCriterionEvidenceItem[]
   timelineMarkers?: EvidenceTimelineMarker[]
+  pronunciationAssessment?: PronunciationAssessmentEvidence | null
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -128,6 +162,7 @@ export interface AuditFollowUpEvidenceItem {
   cotTrace: string | null
   dualModelGrading?: DualModelGradingSummary | null
   timelineMarkers?: EvidenceTimelineMarker[]
+  pronunciationAssessment?: PronunciationAssessmentEvidence | null
 }
 
 export interface AuditEvidenceItem {
@@ -176,6 +211,7 @@ export interface AuditEvidenceItem {
   mainSubmissions?: AuditMainSubmissionItem[]
   followUpItems?: AuditFollowUpEvidenceItem[]
   timelineMarkers?: EvidenceTimelineMarker[]
+  pronunciationAssessment?: PronunciationAssessmentEvidence | null
 }
 
 export interface ExamAntiCheatLog {
@@ -251,7 +287,10 @@ export interface PublishExamShiftResponse {
   message: string
 }
 
+export type ExamDistributionMode = 'SHARED_PER_SHIFT' | 'UNIQUE_PER_STUDENT' | 'LEGACY'
+
 export interface OfficialExamSession {
+  examDistributionMode?: ExamDistributionMode
   id: string
   courseId: string
   courseCode?: string | null
@@ -362,6 +401,8 @@ export interface DeleteExamShiftOptions {
 }
 
 export interface ExamShift {
+  originalStartTime?: string | null
+  originalEndTime?: string | null
   id: string
   sessionId: string
   shiftName: string
@@ -551,6 +592,8 @@ export interface WorkstationExamQuestion {
   maxSubItems?: number
   contextSourceSlotId?: string | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
   audioObjectKey?: string | null
@@ -810,6 +853,7 @@ export interface EligibleCourseSessionSummary {
 }
 
 export interface SemesterEligibleExamCourse {
+  examDistributionMode?: ExamDistributionMode
   courseId: string
   courseCode: string
   courseName: string

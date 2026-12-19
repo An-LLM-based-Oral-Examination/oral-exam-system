@@ -212,6 +212,7 @@ public sealed class UpdateOfficialExamSessionCommandHandler(
             0,
             session.RequiredSetCount,
             session.ReusePercent,
-            session.PreparationDeadline));
+            session.PreparationDeadline,
+            ExamDistributionMode: session.ExamDistributionMode));
     }
 }

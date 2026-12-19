@@ -97,6 +97,8 @@ public partial class OralExamDbContext
         // M1 + M2: real_exam_session_shifts — distinct proctor/examiner CHECK, ESR indexes, PAdES certificate hash/thumbprint/signed_at
         modelBuilder.Entity<RealExamSessionShift>(entity =>
         {
+            entity.Property(e => e.OriginalStartTime).HasColumnName("original_start_time");
+            entity.Property(e => e.OriginalEndTime).HasColumnName("original_end_time");
             entity.ToTable("real_exam_session_shifts", t =>
             {
                 t.HasCheckConstraint(

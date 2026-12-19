@@ -14,6 +14,7 @@ import { examPreparationService as service } from '@/services/examPreparation.se
 import { examSetBankService } from '@/services/examSetBank.service'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import { DIFFICULTY_LABELS, PAPER_LABELS, preparationDate, preparationError } from '@/lib/examPreparation'
+import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -1124,7 +1125,11 @@ export function ExamAuthoringPage() {
             </div>
             {requestBlueprintState === 'loading' ? <SectionListLoading label="Đang tải khung đề…" /> :
               requestBlueprintState === 'error' ? <SectionListError /> :
-              !requestBlueprint ? <EmptyState compact icon={BookOpen} title="Chưa có khung đề" /> : (
+              !requestBlueprint ? <EmptyState compact icon={BookOpen} title="Chưa có khung đề" /> : (() => {
+                const isRequestBlueprintEnglish = isEnglishCourseCode(
+                  requestBlueprint.courseCode || courseCodes.get(detailRequest.courseId),
+                )
+                return (
                 <section aria-label="Cấu trúc khung đề" className="space-y-2">
                   {[...requestBlueprint.sections].sort((a, b) => a.orderIndex - b.orderIndex).map((section, index) => (
                     <details key={section.id} open={index === 0} className="group overflow-hidden rounded-xl border border-[#B7CCE1] bg-white open:border-[#90B1D3]">
@@ -1136,25 +1141,56 @@ export function ExamAuthoringPage() {
                         </span>
                       </summary>
                       {section.description && <p className="px-4 pt-2 text-xs leading-relaxed text-[#1E3A5F]">{section.description}</p>}
+                      {section.scoringRuleNotes?.trim() && (
+                        <p className="mx-4 mt-2 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                          <strong className="text-[#0F2854]">Quy chế chấm: </strong>
+                          {section.scoringRuleNotes}
+                        </p>
+                      )}
+                      {section.authoringGuidelineNotes?.trim() && (
+                        <p className="mx-4 mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                          <strong className="text-[#0F2854]">Quy chuẩn soạn đề: </strong>
+                          {section.authoringGuidelineNotes}
+                        </p>
+                      )}
                       <ul className="divide-y divide-[#D6E4F0] px-4">
-                        {[...section.slots].sort((a, b) => a.globalOrderIndex - b.globalOrderIndex).map((slot) => (
+                        {[...section.slots].sort((a, b) => a.globalOrderIndex - b.globalOrderIndex).map((slot) => {
+                          const slotMetaParts = [
+                            ...(isRequestBlueprintEnglish
+                              ? []
+                              : [DIFFICULTY_LABELS[slot.difficulty], slot.bloomLevel, slot.cloCode]),
+                            slot.maxAudioPlays ? 'Audio tối đa ' + slot.maxAudioPlays + ' lượt' : null,
+                            slot.maxSubItems ? (slot.minSubItems ?? 0) + '–' + slot.maxSubItems + ' câu con' : null,
+                          ].filter(Boolean)
+                          return (
                           <li key={slot.id} className="flex items-start gap-2.5 py-2.5 text-xs text-[#1E3A5F]">
                             <span className="shrink-0 rounded-lg bg-[#DDEDFC] px-2 py-1 font-bold text-[#174379]">Câu {slot.globalOrderIndex}</span>
-                            <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="min-w-0 flex-1 space-y-1">
                               <p className="wrap-anywhere text-sm font-semibold text-[#0F2854]">{slot.questionTypeName}</p>
-                              <p>{[DIFFICULTY_LABELS[slot.difficulty], slot.bloomLevel, slot.cloCode,
-                                slot.maxAudioPlays ? 'Audio tối đa ' + slot.maxAudioPlays + ' lượt' : null,
-                                slot.maxSubItems ? (slot.minSubItems ?? 0) + '–' + slot.maxSubItems + ' câu con' : null,
-                              ].filter(Boolean).join(' · ')}</p>
+                              {slotMetaParts.length > 0 && <p>{slotMetaParts.join(' · ')}</p>}
+                              {slot.scoringRuleNotes?.trim() && (
+                                <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                                  <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>
+                                  {slot.scoringRuleNotes}
+                                </p>
+                              )}
+                              {slot.authoringGuidelineNotes?.trim() && (
+                                <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                                  <strong className="text-[#0F2854]">Quy chuẩn soạn đề riêng: </strong>
+                                  {slot.authoringGuidelineNotes}
+                                </p>
+                              )}
                             </div>
                             <span className={cn(ds.successChip, 'shrink-0 border-[#9ACBB7] bg-[#DFF3E9] text-[#155946]')}>{slot.maxPoints.toFixed(2)} đ</span>
                           </li>
-                        ))}
+                          )
+                        })}
                       </ul>
                     </details>
                   ))}
                 </section>
-              )}
+                )
+              })()}
           </div>
         </FormDialog>
       )}
@@ -1322,6 +1358,11 @@ export function ExamAuthoringPage() {
         <ExamPaperReviewDrawer
           key={proactiveViewingPaper.id}
           paper={proactiveViewingPaper}
+          courseCode={
+            proactiveViewingPaper.courseCode ??
+            courseCodes.get(proactiveViewingPaper.courseId) ??
+            undefined
+          }
           sidePanel
           sidePanelActions={viewedItem && canEditPaper(viewedItem) ? (
             <>

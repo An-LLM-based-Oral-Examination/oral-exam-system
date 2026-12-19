@@ -38,8 +38,8 @@ export function reviewSections(items: AuditMainSubmissionItem[], targetId?: stri
         earned += score ?? 0
       }
       const scoreLabel = graded ? earned.toFixed(2) + ' / ' + maximum.toFixed(2) + ' đ' : 'Chưa đủ điểm'
-      const description = [scoreLabel, target && 'Có câu phúc khảo', flagged.length ? flagged.length + ' cảnh báo' : '']
+      const description = [scoreLabel, target && 'Có câu phúc khảo']
         .filter(Boolean).join(' · ')
-      return { value, label, questions, scoreLabel, description, preferred: target ?? flagged[0] ?? first }
+      return { value, label, questions, scoreLabel, description, preferred: target ?? questions.find(q => q.requiresPronunciationReview) ?? flagged[0] ?? first }
     })
 }

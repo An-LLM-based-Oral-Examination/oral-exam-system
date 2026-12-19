@@ -410,18 +410,6 @@ export function LoginPage() {
               </div>
             ))}
           </div>
-
-          <div className="absolute right-[7%] bottom-[3.6%] left-[7%] z-10 flex items-center gap-5 text-xs text-[#9aabc1]">
-            <span className="flex items-center gap-1.5">
-              <ShieldCheck className="size-3 text-[#72b9f4]" />
-              Bảo vệ phiên đăng nhập
-            </span>
-            <span className="h-3 w-px bg-white/10" />
-            <span className="flex items-center gap-1.5">
-              <LockKeyhole className="size-3 text-[#54e2c0]" />
-              Mã hóa TLS đầu cuối
-            </span>
-          </div>
         </section>
 
         <section className="relative flex h-full min-h-0 flex-col overflow-hidden bg-[linear-gradient(180deg,#EAF5FB_0%,#F4FBFD_42%,#FFFFFF_100%)]">
@@ -457,9 +445,6 @@ export function LoginPage() {
                 <h2 className="text-[1.45rem] font-bold tracking-[-0.03em] text-[#0F2854]">
                   Chào mừng trở lại
                 </h2>
-                <p className="login-subtitle mx-auto mt-1.5 max-w-[34ch] text-sm leading-relaxed text-[#1E3A5F]">
-                  Đăng nhập để luyện tập và thi vấn đáp với phản hồi AI theo tiêu chí đánh giá.
-                </p>
               </div>
 
               <form onSubmit={handlePasswordLogin} className="space-y-3.5" noValidate>
@@ -612,22 +597,8 @@ export function LoginPage() {
                   </p>
                 )}
               </div>
-
-              <div className="login-security mt-5 text-center">
-                <p className="flex items-center justify-center gap-1.5 text-xs text-[#1E3A5F]">
-                  <ShieldCheck className="size-3.5 text-[#4988C4]" />
-                  Phiên đăng nhập được bảo vệ an toàn.
-                </p>
-                <p id="login-support" className="login-support mt-1.5 text-xs text-[#1E3A5F]">
-                  Cần hỗ trợ? Liên hệ trợ giảng hoặc quản trị viên hệ thống.
-                </p>
-              </div>
             </div>
           </div>
-
-          <footer className="login-footer relative z-10 shrink-0 px-6 pb-4 text-center text-[11px] text-[#1E3A5F] sm:px-8">
-            © 2026 Khoa Kỹ thuật Phần mềm. Bảo lưu mọi quyền.
-          </footer>
         </section>
       </div>
     </main>

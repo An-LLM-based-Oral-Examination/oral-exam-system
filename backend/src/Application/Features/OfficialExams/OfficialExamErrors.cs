@@ -53,7 +53,6 @@ public static class OfficialExamErrors
     public const string BatchSubmissionNotSupported = "CONFLICT: BATCH_SUBMISSION_NOT_SUPPORTED — Đề thi nhiều phần hoặc có đồng hồ theo từng vị trí câu hỏi không hỗ trợ nộp gộp; vui lòng nộp từng lượt rồi xác nhận nộp bài cuối cùng.";
     public const string SectionNotFound = "NOT_FOUND: SECTION_NOT_FOUND — Không tìm thấy phần thi tương ứng trong vé thi.";
     public const string SectionNotStarted = "CONFLICT: SECTION_NOT_STARTED — Phần thi chưa bắt đầu, không thể đánh dấu hoàn thành.";
-    public const string Preparing = "CONFLICT: SLOT_PREPARING — Chưa hết thời gian chuẩn bị.";
     public const string SlotLocked = "CONFLICT: SLOT_LOCKED — Vị trí câu hỏi đã hết thời gian hoặc đã khóa, không thể thao tác.";
     public const string SlotNotFound = "NOT_FOUND: SLOT_NOT_FOUND — Không tìm thấy vị trí câu hỏi tương ứng trong vé thi.";
     public const string SlotNotStarted = "CONFLICT: SLOT_NOT_STARTED — Vị trí câu hỏi chưa bắt đầu, không thể đánh dấu hoàn thành.";

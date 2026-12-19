@@ -158,6 +158,13 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                 "CONFLICT: Sinh viên đã được gán vé ở một ca thi khác trong cùng kỳ thi.");
         }
 
+        if (shift.Session is not null)
+        {
+            var shortage = await ExamSetAllocationPlan.CheckDemandAsync(_context, shift.SessionId,
+                shift.Session.ExamDistributionMode, shift.Session.RequiredSetCount,
+                new Dictionary<Guid, int> { [shift.Id] = 1 }, cancellationToken);
+            if (shortage != null) return Result<ExamTicketResponse>.Failure(shortage);
+        }
         var resolvedSessionSet = await TryResolveHandedOverSessionSetAsync(_context, shift, cancellationToken);
         if (resolvedSessionSet is null && !request.AllowWithoutExamSet)
         {
@@ -254,23 +261,8 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
             return null;
         }
 
-        var activeSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
-            context,
-            shift.SessionId,
-            cancellationToken);
-        if (activeSessionSets.Count == 0)
-        {
-            return null;
-        }
-
-        var assignedSessionSetIds = (await context.StudentExamTickets
-            .AsNoTracking()
-            .Where(t => t.ShiftId == shift.Id && t.SessionSetId.HasValue)
-            .Select(t => t.SessionSetId!.Value)
-            .ToListAsync(cancellationToken))
-            .ToHashSet();
-
-        return activeSessionSets.FirstOrDefault(ss => !assignedSessionSetIds.Contains(ss.Id));
+        var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        return plan.Reserve(shift.Id, 1).SingleOrDefault();
     }
 
     internal static ExamTicketResponse ToResponse(

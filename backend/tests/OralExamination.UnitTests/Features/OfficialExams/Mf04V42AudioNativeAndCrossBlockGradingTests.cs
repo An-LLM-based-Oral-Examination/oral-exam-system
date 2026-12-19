@@ -1333,4 +1333,158 @@ public sealed class Mf04V42AudioNativeAndCrossBlockGradingTests
 
         return (provider, new OfficialExamGradingTask(job.Id, part4ASubmission.Id), part4ASubmission.Id);
     }
+
+    [Fact]
+    public void AudioNativePromptAndEchoGuard_DifferentiateClozeFromNonClozeSpeakingArchetypes()
+    {
+        var clozeReq = new AiGradingRequest
+        {
+            GradingMode = SlotGradingMode.AudioNativeRubric,
+            QuestionArchetype = QuestionArchetype.OralClozeReadAloud
+        };
+        CouncilPromptBuilder.ShouldSkipQuestionEchoGuard(clozeReq).Should().BeTrue();
+        var clozePrompt = CouncilPromptBuilder.BuildAudioNativePromptBlock(clozeReq, hasAttachedStudentAudio: true);
+        clozePrompt.Should().Contain("cloze blanks").And.Contain("pronunciation");
+
+        foreach (var nonClozeArch in new[]
+                 {
+                     QuestionArchetype.StimulusMultiOral,
+                     QuestionArchetype.AiRoleplay,
+                     QuestionArchetype.AudioPromptOral,
+                     QuestionArchetype.OralStandard
+                 })
+        {
+            var req = new AiGradingRequest
+            {
+                GradingMode = SlotGradingMode.AudioNativeRubric,
+                QuestionArchetype = nonClozeArch
+            };
+            CouncilPromptBuilder.ShouldSkipQuestionEchoGuard(req).Should().BeFalse(
+                $"echo guard must remain active on {nonClozeArch} even under AUDIO_NATIVE_RUBRIC");
+
+            var attachedPrompt = CouncilPromptBuilder.BuildAudioNativePromptBlock(req, hasAttachedStudentAudio: true);
+            attachedPrompt.Should().Contain("MULTIMODAL SPEAKING EVALUATION")
+                .And.Contain("pronunciation")
+                .And.Contain("fluency")
+                .And.NotContain("cloze blanks");
+
+            var fallbackPrompt = CouncilPromptBuilder.BuildAudioNativePromptBlock(req, hasAttachedStudentAudio: false);
+            fallbackPrompt.Should().Contain("TRANSCRIPT FALLBACK").And.NotContain("cloze blanks");
+        }
+    }
+
+    [Fact]
+    public async Task Worker_CrossBlockCheck_WithPerQuestionAudio_AttachesInlineAudioAlongWithPart3Essay()
+    {
+        var audioBytes = Encoding.UTF8.GetBytes("part4a-oral-reproduction-audio-bytes");
+        var audioHash = Convert.ToHexString(SHA256.HashData(audioBytes)).ToLowerInvariant();
+        const string audioKey = "official-exams/s1/t1/part4a_repro.webm";
+
+        var storageMock = new Mock<IStorageService>();
+        storageMock.Setup(s => s.VerifySha256Async(audioKey, audioHash, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        storageMock.Setup(s => s.OpenReadStreamAsync(audioKey, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(audioBytes, writable: false));
+
+        var sttMock = new Mock<ISpeechToTextService>();
+        sttMock.Setup(s => s.TranscribeDetailedAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SpeechTranscriptionResult(
+                "In my Part 3 essay I argued that electric buses cut noise and pollution.",
+                "In my Part 3 essay I argued that electric buses cut noise and pollution.",
+                "whisper",
+                false,
+                null,
+                0.93));
+
+        AiGradingRequest? capturedReq = null;
+        string? capturedBase64 = null;
+        string? capturedMime = null;
+        var audioGradingMock = new Mock<IAiGradingService>();
+        audioGradingMock.As<IAudioNativeGradingService>()
+            .Setup(g => g.GradeAudioNativeAsync(
+                It.IsAny<AiGradingRequest>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<AiGradingRequest, string, string, CancellationToken>((req, b64, mime, _) =>
+            {
+                capturedReq = req;
+                capturedBase64 = b64;
+                capturedMime = mime;
+            })
+            .ReturnsAsync(new AiGradingResult
+            {
+                Score = 8.8m,
+                ConfidenceScore = 0.94m,
+                Feedback = "Faithful Part 4A delivery with clear pronunciation.",
+                CotTrace = "Audio + Part 3 verified."
+            });
+
+        var dbName = $"Mf04V42CrossBlockAudio_{Guid.NewGuid():N}";
+        var services = new ServiceCollection();
+        services.AddDbContext<OralExamDbContext>(opt => opt.UseInMemoryDatabase(dbName));
+        services.AddSingleton(storageMock.Object);
+        services.AddSingleton(sttMock.Object);
+        services.AddSingleton(audioGradingMock.Object);
+
+        await using var provider = services.BuildServiceProvider();
+        Guid subId;
+        Guid jobId;
+        using (var seedScope = provider.CreateScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var student = new User { Id = Guid.NewGuid(), Email = "sv.cb.audio@fpt.edu.vn", StudentCode = "SE181099", FullName = "SV CB Audio", Role = UserRole.Student, IsActive = true };
+            var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+            var course = new Course { Id = Guid.NewGuid(), SemesterId = semester.Id, Code = "ENT303", Name = "English 3", Credits = 3, IsActive = true };
+            var writingType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ENGLISH_WRITING", Name = "Part 3 Writing", ArchetypeCode = QuestionArchetype.TextWriting, DisplayOrder = 1, IsActive = true, CreatedBy = student.Id };
+            var reproType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = course.Id, Code = "ORAL_REPRODUCTION", Name = "Part 4A", ArchetypeCode = QuestionArchetype.OralReproduction, DisplayOrder = 2, IsActive = true, CreatedBy = student.Id };
+            var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = student.Id, Name = "PEN CB Audio", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, DurationMinutes = 40, IsActive = true };
+            var sec3 = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Part 3", DurationMinutes = 30 };
+            var sec4 = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 2, Title = "Part 4", DurationMinutes = 10 };
+            var slotPart3 = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = sec3.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = writingType.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly, GradingMode = SlotGradingMode.TextRubric };
+            var slotPart4A = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = sec4.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 2, QuestionTypeId = reproType.Id, MaxPoints = 5m, InputMode = ExamInputMode.VoiceOnly, GradingMode = SlotGradingMode.CrossBlockCheck, ContextSourceSlotId = slotPart3.Id };
+            var rubric = new Rubric { Id = Guid.NewGuid(), CourseId = course.Id, Name = "ENT Speaking", TotalMaxScore = 10m };
+            var c1 = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Pronunciation", MaxScore = 5m, Weight = 0.5m, OrderIndex = 1 };
+            var c2 = new RubricCriterion { Id = Guid.NewGuid(), RubricId = rubric.Id, CriterionName = "Ideas & Content Development", MaxScore = 5m, Weight = 0.5m, OrderIndex = 2 };
+            var qPart3 = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = writingType.Id, RubricId = rubric.Id, Title = "Part 3", Content = "Write about electric buses.", SampleAnswer = new string('W', 60), ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+            var qPart4A = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, QuestionTypeId = reproType.Id, RubricId = rubric.Id, Title = "Part 4A", Content = "Reproduce one idea from Part 3.", SampleAnswer = new string('R', 60), ApprovalStatus = ApprovalStatus.Approved, IsActive = true };
+            var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = structure.Id, SetCode = "PEN-CB-AUD", Status = ExamSetStatus.Official, IsActive = true };
+            var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE ENT303", ExamDate = new DateOnly(2026, 11, 20) };
+            var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, HandedOverBy = student.Id, HandedOverAt = DateTime.UtcNow };
+            var candidate = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = student.Id };
+            var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca CB Audio", RoomLab = "Lab 3", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1), Status = ExamShiftWindow.InProgress };
+            var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = candidate.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted };
+            var part3Sub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = qPart3.Id, WrittenAnswerText = "Electric buses cut noise and urban air pollution.", GradingStatus = "ai_graded", SubmittedAt = DateTime.UtcNow.AddMinutes(-5) };
+            var part4ASub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = qPart4A.Id, AudioObjectKey = audioKey, AudioR2Url = audioKey, AudioHashSha256 = audioHash, GradingStatus = "pending" };
+            var job = new GradingJob { Id = Guid.NewGuid(), SubmissionId = part4ASub.Id, Status = "pending" };
+            subId = part4ASub.Id;
+            jobId = job.Id;
+
+            db.AddRange(
+                student, semester, course, writingType, reproType, structure, sec3, sec4, slotPart3, slotPart4A,
+                rubric, c1, c2, qPart3, qPart4A, examSet,
+                new ExamSetQuestion { ExamSetId = examSet.Id, StructureSlotId = slotPart3.Id, ExamQuestionId = qPart3.Id, OrderIndex = 1 },
+                new ExamSetQuestion { ExamSetId = examSet.Id, StructureSlotId = slotPart4A.Id, ExamQuestionId = qPart4A.Id, OrderIndex = 2 },
+                session, sessionSet, candidate, shift, ticket, part3Sub, part4ASub, job);
+            db.SaveChanges();
+        }
+
+        var worker = new OfficialExamGradingWorker(
+            Mock.Of<IOfficialExamGradingQueue>(),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<OfficialExamGradingWorker>.Instance);
+
+        await worker.ProcessAsync(new OfficialExamGradingTask(jobId, subId), CancellationToken.None);
+
+        capturedReq.Should().NotBeNull();
+        capturedReq!.GradingMode.Should().Be(SlotGradingMode.CrossBlockCheck);
+        capturedReq.CrossBlockSourceText.Should().Be("Electric buses cut noise and urban air pollution.");
+        capturedBase64.Should().Be(Convert.ToBase64String(audioBytes));
+        capturedMime.Should().Be("audio/webm");
+
+        var prompt = CouncilPromptBuilder.BuildCrossBlockPromptBlock(capturedReq, hasAttachedStudentAudio: true);
+        prompt.Should().Contain("ĐÁNH GIÁ ÂM THANH TRỰC TIẾP KÈM ĐỐI CHIẾU")
+            .And.Contain("pronunciation")
+            .And.Contain("<PART3_WRITTEN_ANSWER_DATA>");
+    }
 }

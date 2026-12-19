@@ -59,6 +59,42 @@ public sealed class AuditEvidenceItemDto
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+}
+
+public sealed class PronunciationPhonemeIssueEvidenceDto
+{
+    public string Phoneme { get; set; } = string.Empty;
+    public decimal AccuracyScore { get; set; }
+}
+
+public sealed class PronunciationWordEvidenceDto
+{
+    public string Word { get; set; } = string.Empty;
+    public int OffsetMs { get; set; }
+    public int DurationMs { get; set; }
+    public decimal AccuracyScore { get; set; }
+    public string ErrorType { get; set; } = "None";
+    public List<PronunciationPhonemeIssueEvidenceDto>? PhonemeIssues { get; set; }
+    public bool SuspectedMissingEnding { get; set; }
+}
+
+public sealed class PronunciationAssessmentEvidenceDto
+{
+    public string Provider { get; set; } = "azure_speech";
+    public string AssessmentMode { get; set; } = "UNSCRIPTED";
+    public string Locale { get; set; } = "en-US";
+    public decimal AccuracyScore { get; set; }
+    public decimal FluencyScore { get; set; }
+    public decimal? ProsodyScore { get; set; }
+    public decimal? CompletenessScore { get; set; }
+    public decimal PronunciationScore { get; set; }
+    public decimal? SpeechRateWpm { get; set; }
+    public int PauseCount { get; set; }
+    public int MispronouncedWordCount { get; set; }
+    public int OmissionCount { get; set; }
+    public List<PronunciationWordEvidenceDto> Words { get; set; } = new();
+    public DateTime AssessedAt { get; set; }
 }
 
 public sealed class DualModelGradingSummaryDto
@@ -111,6 +147,7 @@ public sealed class AuditCriterionEvidenceItemDto
 
 public sealed class AuditMainSubmissionEvidenceItemDto
 {
+    public bool RequiresPronunciationReview { get; set; }
     public string? AnswerStatus { get; set; }
     public Guid? SubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
@@ -149,6 +186,7 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -192,6 +230,7 @@ public sealed class AuditFollowUpEvidenceItemDto
     public string? CotTrace { get; set; }
     public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
 }
 
 /// <summary>
@@ -252,7 +291,8 @@ public sealed record OfficialExamSessionResponse(
     int HandedOverSetCount = 0,
     int ActiveShiftCount = 0,
     int? BlueprintDurationMinutes = null,
-    bool HasShiftDurationMismatch = false);
+    bool HasShiftDurationMismatch = false,
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
 
 public sealed record SemesterCourseAttemptSessionSummaryDto(
     Guid SessionId,
@@ -281,7 +321,8 @@ public sealed record SemesterEligibleExamCourseDto(
     string? ExistingSessionTitle,
     string? ExistingSessionStatus,
     SemesterCourseAttemptSessionSummaryDto? FeSession = null,
-    SemesterCourseAttemptSessionSummaryDto? ReSession = null);
+    SemesterCourseAttemptSessionSummaryDto? ReSession = null,
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
 
 public sealed class BatchCreateOfficialExamSessionCourseItemDto
 {
@@ -506,7 +547,9 @@ public sealed record ExamShiftResponse(
     bool EnableKeyboardLockdown = true,
     int PolicyVersion = 1,
     bool EnableFocusMonitoring = true,
-    DateTime? GradingFinalizedAt = null);
+    DateTime? GradingFinalizedAt = null,
+    DateTime? OriginalStartTime = null,
+    DateTime? OriginalEndTime = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -716,7 +759,20 @@ public sealed record WorkstationExamQuestionDto(
     IReadOnlyList<KioskQuestionItemDto>? Items = null,
     KioskWritingDraftStateDto? SavedWritingDraft = null,
     bool EnglishStt = false,
-    string? QuestionTypeCode = null);
+    string? QuestionTypeCode = null,
+    int MaxReRecordings = 0,
+    bool AllowRecordingPlayback = true,
+    IReadOnlyList<KioskRecordingStateDto>? RecordingStates = null);
+
+public sealed record KioskRecordingTakeDto(int TakeNumber, string? PlaybackUrl);
+
+public sealed record KioskRecordingStateDto(
+    Guid? QuestionItemId,
+    int RecordingCount,
+    string? PlaybackUrl,
+    int SelectedTakeNumber = 1,
+    bool IsFinalized = false,
+    IReadOnlyList<KioskRecordingTakeDto>? Takes = null);
 
 public sealed record ExamTicketResponse(
     Guid Id,
@@ -897,7 +953,8 @@ public sealed record StudentWorkstationTicketResponse(
     string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
-    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
+    string? ExamDistributionMode = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

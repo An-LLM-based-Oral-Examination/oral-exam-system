@@ -58,6 +58,11 @@ services:
       Speech__OfficialTtsOnly: "${SPEECH_OFFICIAL_TTS_ONLY:-${Speech__OfficialTtsOnly:-false}}"
       # Keep false so TTS falls back Edge -> Google Translate -> Gemini (isolating Gemini TTS quota).
       Speech__PreferGeminiTtsFallback: "${SPEECH_PREFER_GEMINI_TTS_FALLBACK:-${Speech__PreferGeminiTtsFallback:-false}}"
+      # Azure Speech Pronunciation Assessment — An toàn RAM VPS 6GB (container mem_limit=2560M, GC heap 75% ~1920M, ~640M headroom cho native Speech SDK + ffmpeg):
+      # - Gói Free F0: giữ AZURE_SPEECH_MAX_CONCURRENCY=1 (tối đa 1 kết nối đồng thời).
+      # - Gói trả phí S0 trên VPS 6GB (mem_limit 2560M): giữ AZURE_SPEECH_MAX_CONCURRENCY <= 2 để tránh OOM exit 137 khi chạy song song 12 worker Gemini.
+      AzureSpeech__MaxConcurrency: ${AZURE_SPEECH_MAX_CONCURRENCY:-1}
+      AzureSpeech__EnabledCoursePrefixes: ${AZURE_SPEECH_ENABLED_COURSE_PREFIXES:-ENT}
     logging:
       driver: "json-file"
       options:

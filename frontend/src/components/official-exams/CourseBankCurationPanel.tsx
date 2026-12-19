@@ -16,6 +16,7 @@ import { toast } from '@/components/common/toastStore'
 import { courseCloService } from '@/services/courseClo.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { preparationDate, preparationError } from '@/lib/examPreparation'
+import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 import type { ManagedCloCourse } from '@/types/courseClo.types'
 import type {
   BankCurationBand,
@@ -201,6 +202,9 @@ function CourseBankCurationPanelView({
   const requestKey = `${activeCourseId}:${band}:${revision}`
   const loading = Boolean(activeCourseId) && resultState?.key !== requestKey
   const data = resultState?.data?.courseId === activeCourseId ? resultState.data : undefined
+  const activeCourseCode =
+    data?.courseCode ?? courses.find((c) => c.id === activeCourseId)?.code ?? ''
+  const isEnglishCourse = isEnglishCourseCode(activeCourseCode)
   const error =
     coursesError || (resultState?.key === requestKey ? (resultState.error ?? '') : '')
 
@@ -517,6 +521,7 @@ function CourseBankCurationPanelView({
                   <CandidateComparisonCard
                     key={candidate.questionId}
                     candidate={candidate}
+                    isEnglishCourse={isEnglishCourse}
                     selected={selectedIds.includes(candidate.questionId)}
                     onToggle={() => toggleOne(candidate.questionId)}
                     onDecide={(decision) => openConfirm([candidate.questionId], decision)}
@@ -612,11 +617,13 @@ function CourseBankCurationPanelView({
 
 function CandidateComparisonCard({
   candidate,
+  isEnglishCourse,
   selected,
   onToggle,
   onDecide,
 }: {
   candidate: BankCurationCandidate
+  isEnglishCourse: boolean
   selected: boolean
   onToggle: () => void
   onDecide: (decision: BankCurationDecision) => void
@@ -677,9 +684,13 @@ function CandidateComparisonCard({
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold wrap-anywhere text-[#0F2854]">{candidate.title}</h3>
-            <QuestionDifficultyBadge difficulty={candidate.difficulty} />
-            {candidate.cloCode && <span className={ds.infoChip}>{candidate.cloCode}</span>}
-            <span className={ds.infoChip}>{candidate.bloomLevel}</span>
+            {!isEnglishCourse && (
+              <>
+                <QuestionDifficultyBadge difficulty={candidate.difficulty} />
+                {candidate.cloCode && <span className={ds.infoChip}>{candidate.cloCode}</span>}
+                <span className={ds.infoChip}>{candidate.bloomLevel}</span>
+              </>
+            )}
           </div>
           <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#0F2854]">
             {candidate.content}

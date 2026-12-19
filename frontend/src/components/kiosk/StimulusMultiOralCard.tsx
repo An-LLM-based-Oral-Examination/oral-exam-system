@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Send,
   Square,
-  Timer,
   Volume2,
 } from 'lucide-react'
 import {
@@ -74,6 +73,8 @@ export interface StimulusMultiOralCardProps {
   transcribingTurnKey: string | null
   retryingFollowUpKey: string | null
   recordingTurnKey: string | null
+  activeAudioCardKey?: string | null
+  onAudioPlaybackChange?: (cardKey: string | null) => void
   isConsumingAudioPlay: boolean
   isRefreshingMedia: boolean
   notepadValue: string
@@ -107,12 +108,6 @@ export interface StimulusMultiOralCardProps {
   formatDuration: (seconds: number) => string
   hasFollowUp?: boolean
   followUpSection?: ReactNode
-}
-
-function getMonotonicMs(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
 }
 
 function resolveSpeechHelpers() {
@@ -165,7 +160,7 @@ function speakWithBrowserSynthesis(text: string, lang: string): Promise<void> {
  * - Phát Audio R2 private đã tải sẵn cục bộ, gọi nguyên tử `consumeAudioPlay` trước khi phát, khóa nút khi hết lượt.
  * - Với AUDIO_PROMPT_ORAL: phát âm thanh từng câu con từ R2 Pre-Cache/Presigned URL, dự phòng TTS (`/api/v1/speech/tts` -> Web Speech),
  *   ẩn nghiêm ngặt `item.promptText` khi `keepStimulusVisible === false` và chỉ mở nút văn bản dự phòng nếu cả R2 và TTS cùng lỗi.
- * - Hỗ trợ thời gian chuẩn bị đọc ngữ liệu (`prepSeconds`), ẩn ngữ liệu (`keepStimulusVisible === false`),
+ * - Hỗ trợ ẩn ngữ liệu (`keepStimulusVisible === false`) khi bắt đầu trả lời,
  *   và Bảng nháp Notepad cục bộ (`allowNotepad === true`, không gửi lên server).
  * - Trả lời tuần tự danh sách `items[]` (mỗi câu con gửi kèm `questionItemId` độc lập).
  */
@@ -175,10 +170,6 @@ export function StimulusMultiOralCard({
   difficultyLabel,
   imageUrl,
   slotState,
-  slotStartedAt,
-  sectionStartedAt,
-  serverUtcNow,
-  serverNowMs,
   cachedAudioUrl,
   itemAudioUrls,
   archetype,
@@ -195,6 +186,8 @@ export function StimulusMultiOralCard({
   transcribingTurnKey,
   retryingFollowUpKey,
   recordingTurnKey,
+  activeAudioCardKey = null,
+  onAudioPlaybackChange,
   isConsumingAudioPlay,
   isRefreshingMedia,
   notepadValue,
@@ -206,7 +199,6 @@ export function StimulusMultiOralCard({
   onRetrySttTurn,
   onSubmitTurnAnswer,
   onChangeTranscript,
-  formatDuration,
   hasFollowUp = false,
   followUpSection = null,
 }: StimulusMultiOralCardProps) {
@@ -230,12 +222,25 @@ export function StimulusMultiOralCard({
     Record<string, boolean>
   >({})
 
+  const cardAudioKey = question.questionId
+  const isAnotherCardPlayingAudio = Boolean(activeAudioCardKey && activeAudioCardKey !== cardAudioKey)
+  const onAudioPlaybackChangeRef = useRef(onAudioPlaybackChange)
+  useEffect(() => {
+    onAudioPlaybackChangeRef.current = onAudioPlaybackChange
+  }, [onAudioPlaybackChange])
+
+  const notifyAudioStopped = useCallback(() => {
+    onAudioPlaybackChangeRef.current?.(null)
+  }, [])
+
   const effectiveIsAudioPlaying =
     isAudioPlaying && !isTurnLocked && !isSubmitted && !completingScope
   const effectivePlayingItemId =
     !isTurnLocked && !isSubmitted && !completingScope ? playingItemId : null
 
   const stopItemAudioPlayback = useCallback(() => {
+    const hadActiveItemPlayback =
+      playingItemIdRef.current !== null || isItemTtsActiveRef.current
     itemPlaybackGenRef.current += 1
     ttsTriggeredForGenRef.current = null
     playingItemIdRef.current = null
@@ -256,79 +261,10 @@ export function StimulusMultiOralCard({
     if (mountedRef.current) {
       setPlayingItemId(null)
     }
-  }, [])
-
-  const initialPrepSeconds =
-    typeof question.prepSeconds === 'number' &&
-    Number.isFinite(question.prepSeconds) &&
-    question.prepSeconds > 0
-      ? Math.trunc(question.prepSeconds)
-      : 0
-  const effectiveSlotStartedAt =
-    slotStartedAt !== undefined ? slotStartedAt : (slotState?.startedAt ?? null)
-  const prepAnchor = effectiveSlotStartedAt ?? sectionStartedAt ?? null
-  const prepStartMs = Date.parse(prepAnchor ?? '')
-  const hasServerPrepClock = Number.isFinite(prepStartMs)
-
-  const parsedServerUtcMs =
-    typeof serverUtcNow === 'string' ? Date.parse(serverUtcNow) : Number.NaN
-  const propServerNowMs =
-    typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)
-      ? serverNowMs
-      : Number.isFinite(parsedServerUtcMs)
-        ? parsedServerUtcMs
-        : null
-  const [fallbackWallNowMs, setFallbackWallNowMs] = useState<number>(() => Date.now())
-  const clockAnchorKey =
-    typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)
-      ? `ms:${serverNowMs}`
-      : Number.isFinite(parsedServerUtcMs)
-        ? `utc:${parsedServerUtcMs}`
-        : 'wall'
-  const [liveServerClock, setLiveServerClock] = useState<{
-    anchorKey: string
-    serverMs: number
-  } | null>(null)
-
-  const effectiveServerNowMs =
-    liveServerClock && liveServerClock.anchorKey === clockAnchorKey
-      ? liveServerClock.serverMs
-      : (propServerNowMs ?? fallbackWallNowMs)
-
-  const prepRemainingSeconds =
-    hasServerPrepClock && initialPrepSeconds > 0 && !isSubmitted && !isTurnLocked
-      ? Math.max(
-          0,
-          initialPrepSeconds -
-            Math.floor(Math.max(0, effectiveServerNowMs - prepStartMs) / 1000),
-        )
-      : 0
-  const isInPrepPhase =
-    hasServerPrepClock &&
-    initialPrepSeconds > 0 &&
-    !isSubmitted &&
-    !isTurnLocked &&
-    prepRemainingSeconds > 0
-
-  useEffect(() => {
-    if (!isInPrepPhase) {
-      return
+    if (hadActiveItemPlayback) {
+      notifyAudioStopped()
     }
-    const baseServerMs = propServerNowMs ?? Date.now()
-    const basePerfMs = getMonotonicMs()
-    const timer = window.setInterval(() => {
-      const elapsedMs = Math.max(0, getMonotonicMs() - basePerfMs)
-      const nextServerMs = baseServerMs + elapsedMs
-      if (propServerNowMs === null) {
-        setFallbackWallNowMs(nextServerMs)
-      }
-      setLiveServerClock({
-        anchorKey: clockAnchorKey,
-        serverMs: nextServerMs,
-      })
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [clockAnchorKey, isInPrepPhase, propServerNowMs])
+  }, [notifyAudioStopped])
 
   const sortedItems = useMemo<KioskQuestionItemDto[]>(
     () => [...(question.items ?? [])].sort((a, b) => a.orderIndex - b.orderIndex),
@@ -350,8 +286,9 @@ export function StimulusMultiOralCard({
     return () => {
       mountedRef.current = false
       stopItemAudioPlayback()
+      notifyAudioStopped()
     }
-  }, [stopItemAudioPlayback])
+  }, [notifyAudioStopped, stopItemAudioPlayback])
 
   useEffect(() => {
     if (!isTurnLocked && !isSubmitted && !completingScope) return
@@ -360,9 +297,10 @@ export function StimulusMultiOralCard({
       audioEl.pause()
     }
     stopItemAudioPlayback()
+    notifyAudioStopped()
     const timer = window.setTimeout(() => setIsAudioPlaying(false), 0)
     return () => window.clearTimeout(timer)
-  }, [completingScope, isSubmitted, isTurnLocked, stopItemAudioPlayback])
+  }, [completingScope, isSubmitted, isTurnLocked, notifyAudioStopped, stopItemAudioPlayback])
 
   useEffect(() => {
     const audioEl = audioRef.current
@@ -406,8 +344,7 @@ export function StimulusMultiOralCard({
   const hideStimulusNow =
     !isAudioPromptOral &&
     question.keepStimulusVisible === false &&
-    ((hasServerPrepClock && initialPrepSeconds > 0 && !isInPrepPhase) ||
-      anySubItemRecordedOrActive)
+    anySubItemRecordedOrActive
 
   const savedSubItemCount = hasSubItems
     ? sortedItems.filter((item) => getTurnState(item.id).isSaved).length
@@ -489,6 +426,7 @@ export function StimulusMultiOralCard({
           }))
           playingItemIdRef.current = null
           setPlayingItemId(null)
+          notifyAudioStopped()
         }
         return
       }
@@ -506,6 +444,7 @@ export function StimulusMultiOralCard({
             playingItemIdRef.current = null
             setPlayingItemId(null)
           }
+          notifyAudioStopped()
           return
         }
       }
@@ -514,9 +453,10 @@ export function StimulusMultiOralCard({
       if (gen === itemPlaybackGenRef.current && mountedRef.current) {
         playingItemIdRef.current = null
         setPlayingItemId(null)
+        notifyAudioStopped()
       }
     },
-    [audioSlotId, maxAudioPlays, onConsumeAndAuthorizeAudioPlay, playItemWithTts],
+    [audioSlotId, maxAudioPlays, notifyAudioStopped, onConsumeAndAuthorizeAudioPlay, playItemWithTts],
   )
 
   const handlePlayItemPrompt = async (
@@ -528,7 +468,6 @@ export function StimulusMultiOralCard({
       return
     }
     if (
-      isInPrepPhase ||
       audioPlayInFlightRef.current ||
       isConsumingAudioPlay ||
       isAudioQuotaExhausted ||
@@ -536,7 +475,8 @@ export function StimulusMultiOralCard({
       isSubmitted ||
       busy ||
       completingScope ||
-      effectiveIsAudioPlaying
+      effectiveIsAudioPlaying ||
+      isAnotherCardPlayingAudio
     ) {
       return
     }
@@ -545,6 +485,7 @@ export function StimulusMultiOralCard({
     const gen = itemPlaybackGenRef.current
     playingItemIdRef.current = item.id
     setPlayingItemId(item.id)
+    onAudioPlaybackChangeRef.current?.(cardAudioKey)
     setItemAudioErrorById((current) => ({ ...current, [item.id]: null }))
 
     let consumedBeforePlay = false
@@ -584,12 +525,12 @@ export function StimulusMultiOralCard({
 
   const handlePlayAudio = async () => {
     if (
-      isInPrepPhase ||
       audioPlayInFlightRef.current ||
       !resolvedAudioSrc ||
       isRefreshingMedia ||
       effectiveIsAudioPlaying ||
       effectivePlayingItemId !== null ||
+      isAnotherCardPlayingAudio ||
       isConsumingAudioPlay ||
       isAudioQuotaExhausted ||
       isTurnLocked ||
@@ -605,7 +546,9 @@ export function StimulusMultiOralCard({
       return
     }
     audioPlayInFlightRef.current = true
+    onAudioPlaybackChangeRef.current?.(cardAudioKey)
     setAudioPlaybackError(null)
+    let startedPlayback = false
     try {
       if (audioSlotId && maxAudioPlays !== null) {
         // Kiểm tra quyền autoplay ở trạng thái tắt tiếng (0ms âm thanh lọt ra ngoài) để không trừ lượt nếu trình duyệt chặn NotAllowedError.
@@ -648,6 +591,7 @@ export function StimulusMultiOralCard({
         audioEl.currentTime = 0
         setIsAudioPlaying(true)
         await audioEl.play()
+        startedPlayback = true
       } catch (playError) {
         if (mountedRef.current) {
           setIsAudioPlaying(false)
@@ -662,6 +606,9 @@ export function StimulusMultiOralCard({
       }
     } finally {
       audioPlayInFlightRef.current = false
+      if (!startedPlayback) {
+        notifyAudioStopped()
+      }
     }
   }
 
@@ -695,6 +642,7 @@ export function StimulusMultiOralCard({
     const isThisItemPlaying = Boolean(item && effectivePlayingItemId === item.id)
     const itemPlaybackError = item ? (itemAudioErrorById[item.id] ?? null) : null
     const isFallbackTextRevealed = Boolean(item && revealedFallbackTextById[item.id])
+    const isRecordingAnotherTurn = Boolean(recordingTurnKey) && recordingTurnKey !== st.turnKey
 
     return (
       <div
@@ -727,14 +675,20 @@ export function StimulusMultiOralCard({
                   <button
                     type="button"
                     disabled={
-                      isInPrepPhase ||
                       busy ||
                       completingScope ||
                       Boolean(submittingTurnKey) ||
                       Boolean(transcribingTurnKey) ||
                       Boolean(retryingFollowUpKey) ||
+                      isRecordingAnotherTurn ||
                       effectiveIsAudioPlaying ||
-                      effectivePlayingItemId !== null
+                      effectivePlayingItemId !== null ||
+                      isAnotherCardPlayingAudio
+                    }
+                    title={
+                      isRecordingAnotherTurn
+                        ? 'Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước'
+                        : undefined
                     }
                     onClick={() =>
                       onToggleTurnVoice(
@@ -746,7 +700,7 @@ export function StimulusMultiOralCard({
                       )
                     }
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white transition disabled:opacity-50',
+                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50',
                       st.isRecording
                         ? 'bg-[#b33d52] enabled:hover:bg-[#922D41]'
                         : 'bg-[#1C4D8D] enabled:hover:bg-[#0F2854]',
@@ -813,6 +767,12 @@ export function StimulusMultiOralCard({
             )}
         </div>
 
+        {isRecordingAnotherTurn && !st.isSaved && isExamSessionActive && !isSubmitted && (
+          <p className="mt-1.5 text-[11px] font-medium text-[#855209]">
+            Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước.
+          </p>
+        )}
+
         {showItemAudioPromptCard && item && (
           <div className="mt-2.5 space-y-2 rounded-xl border border-[#bcd6ef] bg-[#F4FBFD] p-3">
             {resolvedItemAudioUrl && (
@@ -827,6 +787,7 @@ export function StimulusMultiOralCard({
                   if (playingItemIdRef.current === item.id) {
                     playingItemIdRef.current = null
                     setPlayingItemId(null)
+                    notifyAudioStopped()
                   }
                 }}
                 onError={() => void handleItemAudioError(item)}
@@ -866,14 +827,19 @@ export function StimulusMultiOralCard({
                 type="button"
                 disabled={
                   !isThisItemPlaying &&
-                  (isInPrepPhase ||
-                    isTurnLocked ||
+                  (isTurnLocked ||
                     isSubmitted ||
                     busy ||
                     completingScope ||
                     effectiveIsAudioPlaying ||
+                    isAnotherCardPlayingAudio ||
                     isConsumingAudioPlay ||
                     isAudioQuotaExhausted)
+                }
+                title={
+                  !isThisItemPlaying && isAnotherCardPlayingAudio
+                    ? 'Đang phát âm thanh ở câu khác trong Phần — vui lòng chờ phát xong'
+                    : undefined
                 }
                 aria-label={
                   isThisItemPlaying
@@ -1056,34 +1022,21 @@ export function StimulusMultiOralCard({
             </span>
           </div>
 
-          {isInPrepPhase && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#bcd6ef] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold text-[#1C4D8D]"
-            >
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                <Timer className="size-4 shrink-0" aria-hidden="true" />
-                Thời gian chuẩn bị đọc ngữ liệu: {formatDuration(prepRemainingSeconds)}
-              </span>
-              <span className="text-[11px] font-medium text-[#1E3A5F]">
-                Tự động mở khóa phát âm thanh &amp; thu âm sau khi hết thời gian chuẩn bị.
-              </span>
-            </div>
-          )}
-
           {hideStimulusNow ? (
             <div
               role="status"
               className="flex items-center gap-2 rounded-xl border border-dashed border-[#9EB7D2] bg-white px-3.5 py-3 text-xs font-semibold text-[#1E3A5F]"
             >
               <EyeOff className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-              Ngữ liệu bài đọc đã được ẩn sau giai đoạn đọc chuẩn bị theo cấu hình đề thi.
+              Ngữ liệu bài đọc đã được ẩn khi bắt đầu trả lời theo cấu hình đề thi.
             </div>
-          ) : (
+          ) : question.content.trim() || imageUrl || question.imageDescription ? (
             <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-white p-3.5">
-              <h3 className="select-none text-sm font-bold leading-relaxed whitespace-pre-line text-[#0F2854]">
-                {renderTtsFormattedPrompt(question.content)}
-              </h3>
+              {question.content.trim() && (
+                <h3 className="select-none text-sm font-bold leading-relaxed whitespace-pre-line text-[#0F2854]">
+                  {renderTtsFormattedPrompt(question.content)}
+                </h3>
+              )}
               {imageUrl && (
                 <img
                   src={imageUrl}
@@ -1098,7 +1051,7 @@ export function StimulusMultiOralCard({
                 </p>
               )}
             </div>
-          )}
+          ) : null}
 
           {hasStimulusAudio && (
             <div className="space-y-2 rounded-xl border border-[#bcd6ef] bg-white p-3.5">
@@ -1131,17 +1084,22 @@ export function StimulusMultiOralCard({
                   <button
                     type="button"
                     disabled={
-                      isInPrepPhase ||
                       !resolvedAudioSrc ||
                       isRefreshingMedia ||
                       effectiveIsAudioPlaying ||
                       effectivePlayingItemId !== null ||
+                      isAnotherCardPlayingAudio ||
                       isConsumingAudioPlay ||
                       isAudioQuotaExhausted ||
                       isTurnLocked ||
                       isSubmitted ||
                       busy ||
                       completingScope
+                    }
+                    title={
+                      isAnotherCardPlayingAudio
+                        ? 'Đang phát âm thanh ở câu khác trong Phần — vui lòng chờ phát xong'
+                        : undefined
                     }
                     onClick={() => void handlePlayAudio()}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C4D8D] px-3 py-1.5 text-xs font-bold text-white transition enabled:hover:bg-[#0F2854] disabled:cursor-not-allowed disabled:opacity-50"
@@ -1189,11 +1147,23 @@ export function StimulusMultiOralCard({
                 ref={audioRef}
                 src={resolvedAudioSrc ?? undefined}
                 preload="auto"
-                onEnded={() => setIsAudioPlaying(false)}
-                onPause={() => setIsAudioPlaying(false)}
-                onAbort={() => setIsAudioPlaying(false)}
+                onEnded={() => {
+                  setIsAudioPlaying(false)
+                  notifyAudioStopped()
+                }}
+                onPause={() => {
+                  setIsAudioPlaying(false)
+                  if (!audioPlayInFlightRef.current) {
+                    notifyAudioStopped()
+                  }
+                }}
+                onAbort={() => {
+                  setIsAudioPlaying(false)
+                  notifyAudioStopped()
+                }}
                 onError={() => {
                   setIsAudioPlaying(false)
+                  notifyAudioStopped()
                   setAudioPlaybackError(
                     'Không giải mã được tệp âm thanh. Hãy bấm "Tải lại tệp nghe".',
                   )

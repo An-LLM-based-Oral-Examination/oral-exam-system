@@ -323,10 +323,10 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         var workflow = new ExamPreparationCommandHandler(db);
 
         // Cho phép đặt đề sớm trước khi tạo ca thi (0 ca thi -> Request thành công, không còn chặn 422 SHIFTS_REQUIRED_BEFORE_PREPARATION)
-        var overLimitRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
-            Request: new(51, DateTime.UtcNow.AddDays(10))), default);
-        overLimitRequest.IsSuccess.Should().BeFalse();
-        overLimitRequest.Error.Should().StartWith("VALIDATION:");
+        var invalidCountRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
+            Request: new(0, DateTime.UtcNow.AddDays(10))), default);
+        invalidCountRequest.IsSuccess.Should().BeFalse();
+        invalidCountRequest.Error.Should().StartWith("VALIDATION:");
 
         var earlyRequest = await workflow.Handle(new(sessionFeSem1.Id, officer.Id, officer.Role, PreparationAction.Request,
             Request: new(1, DateTime.UtcNow.AddDays(10))), default);

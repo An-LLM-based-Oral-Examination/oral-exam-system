@@ -1422,11 +1422,13 @@ public class P2HardeningMf01Mf02AndCoreStabilityTests
         public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
+        public DbSet<PronunciationAssessment> PronunciationAssessments => inner.PronunciationAssessments;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;
         public DbSet<OralExamination.Domain.Entities.DeadLetterQueue> DeadLetterQueues => inner.DeadLetterQueues;
+        public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => inner.PendingRecordingDeletions;
         public DbSet<GradingJob> GradingJobs => inner.GradingJobs;
         public DbSet<AuditLog> AuditLogs => inner.AuditLogs;
         public DbSet<SystemConfig> SystemConfigs => inner.SystemConfigs;

@@ -40,7 +40,7 @@ BEGIN
 
     INSERT INTO public.exam_structure_sections
       (id,structure_id,order_index,title,duration_minutes,allow_slot_carry_over,has_strict_slot_timers)
-    SELECT gen_random_uuid(),blueprint,s.ord,s.title,s.minutes,false,true
+    SELECT gen_random_uuid(),blueprint,s.ord,s.title,s.minutes,false,false
     FROM (VALUES (1,'Read aloud',5),(2,'Reading and listening',17),(3,'Writing',30),(4,'Speaking',8)) s(ord,title,minutes);
 
     INSERT INTO public.exam_structure_slots
@@ -50,18 +50,18 @@ BEGIN
        max_sub_items,min_sub_items,prep_seconds,item_groups_json,roleplay_rules_json)
     SELECT CASE WHEN t.pos=5 THEN writing ELSE gen_random_uuid() END,s.id,blueprint,t.ord,t.pos,q.id,
       t.difficulty,t.bloom,t.points,'VoiceOnly',t.pos=7,CASE WHEN t.pos=7 THEN 2 ELSE 0 END,
-      t.pos=4,CASE WHEN t.pos=6 THEN writing END,t.duration,t.grading,t.pos<>8,t.plays,t.items,t.items,t.prep,
+      t.pos=4,CASE WHEN t.pos=6 THEN writing END,t.duration,t.grading,t.pos NOT IN (6,8),t.plays,t.items,t.items,t.prep,
       CASE WHEN t.code='LISTENING_SPEAKING' THEN '[{"code":"LISTEN","label":"Listening","count":3,"weight":1},{"code":"BOTH","label":"Reading and Listening","count":2,"weight":2}]'::jsonb END,
       CASE WHEN t.code='AI_ROLEPLAY' THEN '{"minCues":2,"maxCues":5}'::jsonb END
     FROM (VALUES
-      (1,1,1,'READ_ALOUD_CLOZE','easy','Understand',1.0,150,'AUDIO_NATIVE_RUBRIC',NULL,0,30),
-      (2,1,2,'READ_ALOUD_CLOZE','easy','Understand',1.0,150,'AUDIO_NATIVE_RUBRIC',NULL,0,30),
-      (3,2,1,'READING_MULTI_ORAL','medium','Understand',1.2,420,'TRANSCRIPT_RUBRIC',NULL,3,240),
-      (4,2,2,'LISTENING_SPEAKING','medium','Apply',2.8,600,'TRANSCRIPT_RUBRIC',2,5,60),
-      (5,3,1,'ENGLISH_WRITING','hard','Evaluate',2.0,1800,'TEXT_RUBRIC',NULL,0,NULL),
-      (6,4,1,'ORAL_REPRODUCTION','medium','Apply',0.4,120,'CROSS_BLOCK_CHECK',NULL,0,30),
-      (7,4,2,'AI_ROLEPLAY','hard','Analyze',0.8,240,'TRANSCRIPT_RUBRIC',NULL,0,30),
-      (8,4,3,'AUDIO_QA','medium','Apply',0.8,120,'TRANSCRIPT_RUBRIC',2,2,NULL)
+      (1,1,1,'READ_ALOUD_CLOZE','easy',NULL::text,1.0,NULL::integer,'AUDIO_NATIVE_RUBRIC',NULL,0,NULL::integer),
+      (2,1,2,'READ_ALOUD_CLOZE','easy',NULL::text,1.0,NULL::integer,'AUDIO_NATIVE_RUBRIC',NULL,0,NULL::integer),
+      (3,2,1,'READING_MULTI_ORAL','medium',NULL::text,1.2,NULL::integer,'AUDIO_NATIVE_RUBRIC',NULL,3,NULL::integer),
+      (4,2,2,'LISTENING_SPEAKING','medium',NULL::text,2.8,NULL::integer,'AUDIO_NATIVE_RUBRIC',2,5,NULL::integer),
+      (5,3,1,'ENGLISH_WRITING','hard',NULL::text,2.0,NULL::integer,'TEXT_RUBRIC',NULL,0,NULL::integer),
+      (6,4,1,'ORAL_REPRODUCTION','medium',NULL::text,0.4,NULL::integer,'CROSS_BLOCK_CHECK',NULL,0,NULL::integer),
+      (7,4,2,'AI_ROLEPLAY','hard',NULL::text,0.8,NULL::integer,'AUDIO_NATIVE_RUBRIC',NULL,0,NULL::integer),
+      (8,4,3,'AUDIO_QA','medium',NULL::text,0.8,NULL::integer,'AUDIO_NATIVE_RUBRIC',2,2,NULL::integer)
     ) t(pos,part,ord,code,difficulty,bloom,points,duration,grading,plays,items,prep)
     JOIN public.exam_structure_sections s ON s.structure_id=blueprint AND s.order_index=t.part
     JOIN public.course_question_types q ON q.course_id=base.course_id AND q.code=t.code AND q.is_active;
@@ -98,4 +98,61 @@ BEGIN
     AND es.name = ('PEN Integrated v1 - ' || c.code)
     AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
     AND sl.roleplay_rules_json IS NULL;
+
+  UPDATE public.exam_structure_slots sl
+  SET grading_mode = 'AUDIO_NATIVE_RUBRIC',
+      input_mode = 'VoiceOnly',
+      transcript_buffer_seconds = NULL
+  FROM public.exam_structures es
+  JOIN public.courses c ON c.id = es.course_id
+  JOIN public.course_question_types qt ON qt.course_id = c.id
+  WHERE sl.structure_id = es.id
+    AND sl.question_type_id = qt.id
+    AND es.structure_kind = 'OFFICIAL'
+    AND es.is_active = FALSE
+    AND es.name = ('PEN Integrated v1 - ' || c.code)
+    AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+    AND qt.code IN ('READ_ALOUD_CLOZE', 'READING_MULTI_ORAL', 'LISTENING_SPEAKING', 'AI_ROLEPLAY', 'AUDIO_QA')
+    AND (sl.grading_mode IS DISTINCT FROM 'AUDIO_NATIVE_RUBRIC' OR sl.input_mode IS DISTINCT FROM 'VoiceOnly' OR sl.transcript_buffer_seconds IS NOT NULL);
+
+  UPDATE public.exam_structure_slots sl
+  SET keep_stimulus_visible = FALSE,
+      input_mode = 'VoiceOnly',
+      transcript_buffer_seconds = NULL
+  FROM public.exam_structures es
+  JOIN public.courses c ON c.id = es.course_id
+  JOIN public.course_question_types qt ON qt.course_id = c.id AND qt.code = 'ORAL_REPRODUCTION'
+  WHERE sl.structure_id = es.id
+    AND sl.question_type_id = qt.id
+    AND es.structure_kind = 'OFFICIAL'
+    AND es.is_active = FALSE
+    AND es.name = ('PEN Integrated v1 - ' || c.code)
+    AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+    AND (sl.keep_stimulus_visible = TRUE OR sl.input_mode IS DISTINCT FROM 'VoiceOnly' OR sl.transcript_buffer_seconds IS NOT NULL);
+
+  UPDATE public.exam_structure_sections sec
+  SET has_strict_slot_timers = FALSE,
+      allow_slot_carry_over = FALSE
+  FROM public.exam_structures es
+  JOIN public.courses c ON c.id = es.course_id
+  WHERE sec.structure_id = es.id
+    AND es.structure_kind = 'OFFICIAL'
+    AND es.is_active = FALSE
+    AND es.name = ('PEN Integrated v1 - ' || c.code)
+    AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+    AND (sec.has_strict_slot_timers = TRUE OR sec.allow_slot_carry_over = TRUE);
+
+  UPDATE public.exam_structure_slots sl
+  SET clo_id = NULL,
+      bloom_level = NULL,
+      duration_seconds = NULL,
+      prep_seconds = NULL
+  FROM public.exam_structures es
+  JOIN public.courses c ON c.id = es.course_id
+  WHERE sl.structure_id = es.id
+    AND es.structure_kind = 'OFFICIAL'
+    AND es.is_active = FALSE
+    AND es.name = ('PEN Integrated v1 - ' || c.code)
+    AND c.code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+    AND (sl.clo_id IS NOT NULL OR sl.bloom_level IS NOT NULL OR sl.duration_seconds IS NOT NULL OR sl.prep_seconds IS NOT NULL);
 END $pen$;

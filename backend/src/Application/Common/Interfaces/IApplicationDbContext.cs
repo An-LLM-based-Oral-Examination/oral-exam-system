@@ -6,7 +6,7 @@ namespace OralExamination.Application.Common.Interfaces;
 
 /// <summary>
 /// Abstraction interface cho DbContext phục vụ nguyên lý Dependency Inversion trong Clean Architecture.
-/// Định nghĩa đủ 53 DbSets và SaveChangesAsync cho tầng Application.
+/// Định nghĩa đủ 54 DbSets và SaveChangesAsync cho tầng Application.
 /// </summary>
 public interface IApplicationDbContext
 {
@@ -49,6 +49,8 @@ public interface IApplicationDbContext
     DbSet<RealExamSessionShift> RealExamSessionShifts { get; }
     DbSet<StudentExamTicket> StudentExamTickets { get; }
     DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; }
+    DbSet<PronunciationAssessment> PronunciationAssessments =>
+        throw new NotSupportedException("This context does not expose pronunciation assessments.");
     DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; }
     DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges =>
         throw new NotSupportedException("This context does not expose kiosk emergency exit challenges.");
@@ -56,6 +58,7 @@ public interface IApplicationDbContext
     DbSet<LecturerAuditDetail> LecturerAuditDetails { get; }
     DbSet<AppealRequest> AppealRequests { get; }
     DbSet<DeadLetterQueue> DeadLetterQueues { get; }
+    DbSet<PendingRecordingDeletion> PendingRecordingDeletions { get; }
     DbSet<GradingJob> GradingJobs { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<SystemConfig> SystemConfigs { get; }

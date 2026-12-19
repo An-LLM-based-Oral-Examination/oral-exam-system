@@ -49,6 +49,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             {
                 item.Id,
                 item.Code,
+                ProgramCode = item.AcademicProgram == null ? null : item.AcademicProgram.Code,
                 item.Name,
                 item.SemesterId,
                 item.HasFollowUp,
@@ -162,6 +163,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         var session = new OfficialExamSession
         {
             CourseId = request.CourseId,
+            ExamDistributionMode = ExamDistributionModes.Resolve(course.ProgramCode, course.Code),
             SemesterId = effectiveSemesterId,
             ExamAttemptType = normalizedAttemptType,
             ExamStructureId = request.ExamStructureId,
@@ -207,7 +209,8 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             course.Code,
             course.Name,
             0,
-            0));
+            0,
+            ExamDistributionMode: session.ExamDistributionMode));
     }
 
     private static bool IsSessionAttemptUniqueConflict(DbUpdateException ex)

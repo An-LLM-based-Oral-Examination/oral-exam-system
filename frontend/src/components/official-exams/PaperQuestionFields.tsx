@@ -1,5 +1,6 @@
-import {mergeWordLimits} from '@/lib/paperPresentation'
-import {PaperPresentationFields} from './PaperPresentationFields'
+import { mergeWordLimits } from '@/lib/paperPresentation'
+import { PaperPresentationFields } from './PaperPresentationFields'
+import { SlotGuidelinesBanner } from './SlotGuidelinesBanner'
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import {
   AlertCircle,
@@ -27,12 +28,14 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
+import { ReadingWordsEditor } from './ReadingWordsEditor'
 import { QuestionSubItemsEditor } from './QuestionSubItemsEditor'
 import { roundWeight } from '@/lib/questionValidation'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import {
   getArchetypeMeta,
   getGradingModeMeta,
+  isEnglishCourseCode,
   normalizeQuestionArchetype,
   parseAuthoringConfig,
 } from '@/lib/mf04V4Archetypes'
@@ -93,11 +96,13 @@ export function PaperQuestionFields({
   onUploading: (uploading: boolean) => void
 }) {
   const q = slot.question
+  const isEnglishCourse = isEnglishCourseCode(courseCode)
   const readOnly = q.origin === 'bank'
   const canEditImage = q.origin === 'manual'
   const slotConstraints = slotToConstraints(slot)
   const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
+  const isTextWriting = resolvedArchetype === 'TEXT_WRITING'
   const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
   const itemAudio =
     slot.questionTypeCode === 'AUDIO_QA' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
@@ -119,15 +124,26 @@ export function PaperQuestionFields({
       ? 20
       : 0)
   const showSubItemsEditor = slotMaxItems > 0 || (q.items?.length ?? 0) > 0
-  const showWritingConfig =
-    resolvedArchetype === 'TEXT_WRITING' || Boolean(q.authoringConfigJson?.trim() && !slot.questionTypeCode)
   const parsedWritingConfig = parseAuthoringConfig(q.authoringConfigJson)
+  const showWritingConfig =
+    isTextWriting ||
+    Boolean(
+      !slot.questionTypeCode &&
+        (parsedWritingConfig.minWords != null || parsedWritingConfig.maxWords != null),
+    )
   const minWordsValue =
     parsedWritingConfig.minWords != null ? String(parsedWritingConfig.minWords) : ''
   const maxWordsValue =
     parsedWritingConfig.maxWords != null ? String(parsedWritingConfig.maxWords) : ''
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
-  const rawValidation = questionErrors(q, clos, slot.targetCloId, slot.bloomLevel, slotConstraints)
+  const rawValidation = questionErrors(
+    q,
+    clos,
+    slot.targetCloId,
+    isEnglishCourse ? null : slot.bloomLevel,
+    slotConstraints,
+    { isEnglishCourse },
+  )
   const validation =
     requiresAudio && !q.audioObjectKey?.trim() && !q.hasAudio && !rawValidation.audioObjectKey
       ? {
@@ -263,7 +279,7 @@ export function PaperQuestionFields({
     <div className="min-w-0 space-y-[10px]">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-bold text-[#0F2854]">Câu {index + 1}</h3>
-        <QuestionDifficultyBadge difficulty={slot.difficulty} />
+        {!isEnglishCourse && <QuestionDifficultyBadge difficulty={slot.difficulty} />}
         {slot.questionTypeName && (
           <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
             {slot.questionTypeName}
@@ -275,11 +291,10 @@ export function PaperQuestionFields({
         {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
           <span className={ds.mutedChip}>{getGradingModeMeta(slot.gradingMode).shortLabel}</span>
         )}
-        {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
-          <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-        )}
-        {typeof slot.durationSeconds === 'number' && slot.durationSeconds > 0 && (
-          <span className={ds.mutedChip}>Thời lượng {slot.durationSeconds}s</span>
+        {!isTextWriting && slot.maxReRecordings != null && (
+          <span className={ds.infoChip}>
+            Ghi lại {slot.maxReRecordings} lần · {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
+          </span>
         )}
         {hasSlotMaxAudioPlays && (
           <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lượt</span>
@@ -328,6 +343,13 @@ export function PaperQuestionFields({
           </div>
         )}
       </div>
+      <SlotGuidelinesBanner
+        sectionTitle={slot.sectionTitle}
+        sectionScoringRuleNotes={slot.sectionScoringRuleNotes}
+        sectionAuthoringGuidelineNotes={slot.sectionAuthoringGuidelineNotes}
+        slotScoringRuleNotes={slot.slotScoringRuleNotes}
+        slotAuthoringGuidelineNotes={slot.slotAuthoringGuidelineNotes}
+      />
       <TwoStepProgress
         label={`Tiến độ soạn câu ${index + 1}`}
         step={slot.step}
@@ -352,6 +374,7 @@ export function PaperQuestionFields({
         )}
         {slot.step === 1 ? (
           <>
+            {!isEnglishCourse && (
             <div
               className={cn(
                 'grid min-w-0 gap-2 rounded-2xl border border-[#9EB7D2] bg-white p-[16px] sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
@@ -407,6 +430,7 @@ export function PaperQuestionFields({
                 <FieldError message={errors.bloomLevel} />
               </div>
             </div>
+            )}
             <section
               ref={pasteScopeRef}
               onPaste={handleImagePaste}
@@ -587,7 +611,19 @@ export function PaperQuestionFields({
               </div>
               <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
                onChange={json=>update({authoringConfigJson:json})}/>
-              {showSubItemsEditor && (
+              {showSubItemsEditor && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' ? (
+                <ReadingWordsEditor
+                  items={q.items ?? []}
+                  min={slotMinItems}
+                  max={slotMaxItems}
+                  disabled={busy || readOnly}
+                  errors={errors}
+                  onChange={items => {
+                    touch('items')
+                    update({ items })
+                  }}
+                />
+              ) : showSubItemsEditor && (
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
                   groups={slot.itemGroups}

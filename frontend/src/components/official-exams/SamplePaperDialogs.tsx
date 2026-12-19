@@ -35,7 +35,12 @@ import {
   preparationDate,
   preparationError,
 } from '@/lib/examPreparation'
-import { getArchetypeMeta, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
+import { slotRequiresAudio } from '@/lib/examPaperAuthoring'
+import {
+  getArchetypeMeta,
+  isEnglishCourseCode,
+  normalizeQuestionArchetype,
+} from '@/lib/mf04V4Archetypes'
 import type { CourseClo } from '@/types/courseClo.types'
 import type {
   ExamPaper,
@@ -104,6 +109,7 @@ interface SelectableSampleQuestion {
 function checkBlueprintSlotConstraints(
   q: SelectableSampleQuestion,
   slot: OfficialBlueprintSlotDto,
+  isEnglishCourse = false,
 ): string[] {
   const reasons: string[] = []
   if (slot.questionTypeId && q.questionTypeId && q.questionTypeId !== slot.questionTypeId) {
@@ -111,13 +117,13 @@ function checkBlueprintSlotConstraints(
   } else if (slot.questionTypeId && !q.questionTypeId) {
     reasons.push(`Thiếu loại câu hỏi (cần: ${slot.questionTypeName})`)
   }
-  if (slot.difficulty && normalizeToken(q.difficulty) !== normalizeToken(slot.difficulty)) {
+  if (!isEnglishCourse && slot.difficulty && normalizeToken(q.difficulty) !== normalizeToken(slot.difficulty)) {
     reasons.push(`Cần độ khó ${DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty}`)
   }
   if (slot.cloId && q.cloId !== slot.cloId) {
     reasons.push(`Cần ${slot.cloCode ?? 'đúng CLO'}`)
   }
-  if (slot.bloomLevel && normalizeToken(q.bloomLevel) !== normalizeToken(slot.bloomLevel)) {
+  if (!isEnglishCourse && slot.bloomLevel && normalizeToken(q.bloomLevel) !== normalizeToken(slot.bloomLevel)) {
     reasons.push(`Cần mức Bloom ${slot.bloomLevel}`)
   }
   const minSub = slot.minSubItems ?? 0
@@ -131,7 +137,7 @@ function checkBlueprintSlotConstraints(
   } else if (maxSub === 0 && q.itemCount > 0) {
     reasons.push('Vị trí không dùng câu hỏi con')
   }
-  if (slot.maxAudioPlays != null && !q.hasAudio) {
+  if (slotRequiresAudio(slot) && !q.hasAudio) {
     reasons.push('Cần câu hỏi có tệp âm thanh R2')
   }
   return reasons
@@ -140,13 +146,61 @@ function checkBlueprintSlotConstraints(
 function matchesBlueprintSlot(
   q: SelectableSampleQuestion,
   slot: OfficialBlueprintSlotDto,
+  isEnglishCourse = false,
 ): { ok: boolean; reasons: string[]; isLegacyMismatch: boolean } {
-  const reasons = checkBlueprintSlotConstraints(q, slot)
+  const reasons = checkBlueprintSlotConstraints(q, slot, isEnglishCourse)
   // Câu đang gắn sẵn tại đúng Slot này trong đề mẫu hiện tại vẫn hiển thị để xem/đổi, nhưng giữ lại danh sách lý do lệch để cảnh báo sớm.
   if (q.isExistingInSample && q.existingSlotId && q.existingSlotId === slot.id) {
     return { ok: true, reasons, isLegacyMismatch: reasons.length > 0 }
   }
   return { ok: reasons.length === 0, reasons, isLegacyMismatch: false }
+}
+
+type OrderedBlueprintSlotEntry = {
+  section: OfficialBlueprintDto['sections'][number]
+  slot: OfficialBlueprintSlotDto
+}
+
+function collectOrderedBlueprintSlots(
+  blueprint: OfficialBlueprintDto | null | undefined,
+): OrderedBlueprintSlotEntry[] {
+  if (!blueprint || !blueprint.sections || blueprint.sections.length === 0) {
+    return []
+  }
+  const list: OrderedBlueprintSlotEntry[] = []
+  for (const section of [...blueprint.sections].sort((a, b) => a.orderIndex - b.orderIndex)) {
+    for (const slot of [...section.slots].sort(
+      (a, b) => a.slotOrderInSection - b.slotOrderInSection,
+    )) {
+      list.push({ section, slot })
+    }
+  }
+  return list
+}
+
+function buildInitialSlotSelection(
+  orderedSlots: readonly OrderedBlueprintSlotEntry[],
+  initialPaper?: ExamPaper,
+): Record<string, string> {
+  const nextMap: Record<string, string> = {}
+  if (initialPaper && initialPaper.questions.length > 0) {
+    const sortedExisting = [...initialPaper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
+    for (const { slot } of orderedSlots) {
+      const directMatch = sortedExisting.find((q) => q.structureSlotId === slot.id)
+      if (directMatch) {
+        nextMap[slot.id] = directMatch.questionId
+      }
+    }
+    if (Object.keys(nextMap).length === 0) {
+      sortedExisting.forEach((q, idx) => {
+        const fallbackEntry = orderedSlots[idx]
+        if (fallbackEntry) {
+          nextMap[fallbackEntry.slot.id] = q.questionId
+        }
+      })
+    }
+  }
+  return nextMap
 }
 
 export function SamplePaperCreateDialog({
@@ -174,6 +228,7 @@ export function SamplePaperCreateDialog({
   onClose: () => void
   onSaved: () => void
 }) {
+  const isEnglishCourse = isEnglishCourseCode(courseCode)
   const isEditing = Boolean(initialPaper)
   const initialQuestionIds = useMemo(
     () =>
@@ -211,8 +266,24 @@ export function SamplePaperCreateDialog({
           .map((q) => q.questionId)
       : [],
   )
-  const [slotSelectionMap, setSlotSelectionMap] = useState<Record<string, string>>({})
-  const [activeSlotId, setActiveSlotId] = useState<string>('')
+  const initialOrderedSlots = useMemo(
+    () =>
+      initialBlueprint && initialBlueprint.id === structureId
+        ? collectOrderedBlueprintSlots(initialBlueprint)
+        : [],
+    [initialBlueprint, structureId],
+  )
+  const [slotSelectionMap, setSlotSelectionMap] = useState<Record<string, string>>(() =>
+    initialOrderedSlots.length > 0
+      ? buildInitialSlotSelection(initialOrderedSlots, initialPaper)
+      : {},
+  )
+  const [activeSlotId, setActiveSlotId] = useState<string>(() => {
+    if (initialOrderedSlots.length === 0) return ''
+    const initialMap = buildInitialSlotSelection(initialOrderedSlots, initialPaper)
+    const firstEmpty = initialOrderedSlots.find(({ slot }) => !initialMap[slot.id])?.slot.id
+    return firstEmpty ?? initialOrderedSlots[0]?.slot.id ?? ''
+  })
   const [retryCount, setRetryCount] = useState(0)
   const [questionTypesState, setQuestionTypesState] = useState<{
     key: string
@@ -221,7 +292,11 @@ export function SamplePaperCreateDialog({
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const pending = useRef(false)
-  const initializedSlotsKeyRef = useRef('')
+  const initializedSlotsKeyRef = useRef(
+    initialOrderedSlots.length > 0 && initialBlueprint
+      ? `${initialBlueprint.id}:${initialPaper?.id ?? 'new'}`
+      : '',
+  )
 
   const requestKey = `${courseId}:${retryCount}`
   const bpRequestKey = `${courseId}:${structureId}:${retryCount}`
@@ -272,28 +347,10 @@ export function SamplePaperCreateDialog({
     !(initialBlueprint && initialBlueprint.id === structureId) &&
     blueprintState?.key !== bpRequestKey
 
-  const orderedBlueprintSlots = useMemo(() => {
-    if (!resolvedBlueprint || !resolvedBlueprint.sections || resolvedBlueprint.sections.length === 0) {
-      return [] as Array<{
-        section: OfficialBlueprintDto['sections'][number]
-        slot: OfficialBlueprintSlotDto
-      }>
-    }
-    const list: Array<{
-      section: OfficialBlueprintDto['sections'][number]
-      slot: OfficialBlueprintSlotDto
-    }> = []
-    for (const section of [...resolvedBlueprint.sections].sort(
-      (a, b) => a.orderIndex - b.orderIndex,
-    )) {
-      for (const slot of [...section.slots].sort(
-        (a, b) => a.slotOrderInSection - b.slotOrderInSection,
-      )) {
-        list.push({ section, slot })
-      }
-    }
-    return list
-  }, [resolvedBlueprint])
+  const orderedBlueprintSlots = useMemo(
+    () => collectOrderedBlueprintSlots(resolvedBlueprint),
+    [resolvedBlueprint],
+  )
 
   const isSlottedMode = orderedBlueprintSlots.length > 0
 
@@ -303,24 +360,7 @@ export function SamplePaperCreateDialog({
     if (initializedSlotsKeyRef.current === initKey) return
     initializedSlotsKeyRef.current = initKey
 
-    const nextMap: Record<string, string> = {}
-    if (initialPaper && initialPaper.questions.length > 0) {
-      const sortedExisting = [...initialPaper.questions].sort((a, b) => a.orderIndex - b.orderIndex)
-      for (const { slot } of orderedBlueprintSlots) {
-        const directMatch = sortedExisting.find((q) => q.structureSlotId === slot.id)
-        if (directMatch) {
-          nextMap[slot.id] = directMatch.questionId
-        }
-      }
-      if (Object.keys(nextMap).length === 0) {
-        sortedExisting.forEach((q, idx) => {
-          const fallbackEntry = orderedBlueprintSlots[idx]
-          if (fallbackEntry) {
-            nextMap[fallbackEntry.slot.id] = q.questionId
-          }
-        })
-      }
-    }
+    const nextMap = buildInitialSlotSelection(orderedBlueprintSlots, initialPaper)
     setSlotSelectionMap(nextMap)
     const firstEmpty = orderedBlueprintSlots.find(({ slot }) => !nextMap[slot.id])?.slot.id
     setActiveSlotId(firstEmpty ?? orderedBlueprintSlots[0]?.slot.id ?? '')
@@ -483,14 +523,14 @@ export function SamplePaperCreateDialog({
     const query = searchText.trim().toLocaleLowerCase('vi-VN')
     return bankEligibleQuestions.filter((q) => {
       if (usedQuestionIdsByOtherSlots.has(q.id)) return false
-      if (!matchesBlueprintSlot(q, activeSlotEntry.slot).ok) return false
+      if (!matchesBlueprintSlot(q, activeSlotEntry.slot, isEnglishCourse).ok) return false
       if (!query) return true
       const matchedClo = clos.find((item) => item.id === q.cloId)?.cloCode ?? ''
       return `${q.title} ${q.bloomLevel ?? ''} ${matchedClo} ${q.questionTypeName ?? ''}`
         .toLocaleLowerCase('vi-VN')
         .includes(query)
     })
-  }, [activeSlotEntry, bankEligibleQuestions, usedQuestionIdsByOtherSlots, searchText, clos])
+  }, [activeSlotEntry, bankEligibleQuestions, usedQuestionIdsByOtherSlots, searchText, clos, isEnglishCourse])
 
   const filteredFlatQuestions = useMemo(() => {
     const query = searchText.trim().toLocaleLowerCase('vi-VN')
@@ -555,7 +595,7 @@ export function SamplePaperCreateDialog({
       if (nextMap[slot.id]) continue
       const candidate = bankEligibleQuestions.find((q) => {
         if (usedIds.has(q.id)) return false
-        const match = matchesBlueprintSlot(q, slot)
+        const match = matchesBlueprintSlot(q, slot, isEnglishCourse)
         return match.ok && !match.isLegacyMismatch
       })
       if (candidate) {
@@ -820,7 +860,7 @@ export function SamplePaperCreateDialog({
                               const pickedId = slotSelectionMap[slot.id]
                               const pickedQ = pickedId ? questionById.get(pickedId) : undefined
                               const pickedMismatchReasons = pickedQ
-                                ? checkBlueprintSlotConstraints(pickedQ, slot)
+                                ? checkBlueprintSlotConstraints(pickedQ, slot, isEnglishCourse)
                                 : []
                               const isCurrent = activeSlotEntry?.slot.id === slot.id
                               return (
@@ -850,19 +890,21 @@ export function SamplePaperCreateDialog({
                                       {slot.maxPoints.toFixed(2)} đ
                                     </span>
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-1 text-[11px] text-[#1E3A5F]">
-                                    <span>
-                                      {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty}
-                                    </span>
-                                    <span>·</span>
-                                    <span>{slot.cloCode ?? 'Bất kỳ CLO'}</span>
-                                    {slot.bloomLevel && (
-                                      <>
-                                        <span>·</span>
-                                        <span>{slot.bloomLevel}</span>
-                                      </>
-                                    )}
-                                  </div>
+                                  {!isEnglishCourse && (
+                                    <div className="flex flex-wrap items-center gap-1 text-[11px] text-[#1E3A5F]">
+                                      <span>
+                                        {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty}
+                                      </span>
+                                      <span>·</span>
+                                      <span>{slot.cloCode ?? 'Bất kỳ CLO'}</span>
+                                      {slot.bloomLevel && (
+                                        <>
+                                          <span>·</span>
+                                          <span>{slot.bloomLevel}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                   {pickedQ ? (
                                     <div
                                       className={cn(
@@ -914,14 +956,18 @@ export function SamplePaperCreateDialog({
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span className={ds.infoChip}>{activeSlotEntry.slot.questionTypeName}</span>
-                        <QuestionDifficultyBadge difficulty={activeSlotEntry.slot.difficulty} />
-                        <span className={ds.mutedChip}>
-                          {activeSlotEntry.slot.cloCode ?? 'Bất kỳ CLO'}
-                        </span>
-                        {activeSlotEntry.slot.bloomLevel && (
-                          <span className={ds.mutedChip}>
-                            Bloom: {activeSlotEntry.slot.bloomLevel}
-                          </span>
+                        {!isEnglishCourse && (
+                          <>
+                            <QuestionDifficultyBadge difficulty={activeSlotEntry.slot.difficulty} />
+                            <span className={ds.mutedChip}>
+                              {activeSlotEntry.slot.cloCode ?? 'Bất kỳ CLO'}
+                            </span>
+                            {activeSlotEntry.slot.bloomLevel && (
+                              <span className={ds.mutedChip}>
+                                Bloom: {activeSlotEntry.slot.bloomLevel}
+                              </span>
+                            )}
+                          </>
                         )}
                         {(activeSlotEntry.slot.maxSubItems ?? 0) > 0 && (
                           <span className={ds.infoChip}>
@@ -931,7 +977,7 @@ export function SamplePaperCreateDialog({
                               : `${activeSlotEntry.slot.minSubItems ?? 0}–${activeSlotEntry.slot.maxSubItems} câu con`}
                           </span>
                         )}
-                        {activeSlotEntry.slot.maxAudioPlays != null && (
+                        {slotRequiresAudio(activeSlotEntry.slot) && (
                           <span className={ds.infoChip}>
                             <Headphones className="size-3" aria-hidden="true" />
                             Bắt buộc có Audio R2
@@ -942,7 +988,7 @@ export function SamplePaperCreateDialog({
                       {slotSelectionMap[activeSlotEntry.slot.id] && (() => {
                         const selectedQ = questionById.get(slotSelectionMap[activeSlotEntry.slot.id])
                         const selectedMismatches = selectedQ
-                          ? checkBlueprintSlotConstraints(selectedQ, activeSlotEntry.slot)
+                          ? checkBlueprintSlotConstraints(selectedQ, activeSlotEntry.slot, isEnglishCourse)
                           : []
                         return (
                           <div className="space-y-1.5">
@@ -999,25 +1045,30 @@ export function SamplePaperCreateDialog({
                           {activeSlotEntry.slot.globalOrderIndex}
                         </p>
                         <p className="mt-1">
-                          Yêu cầu: Loại <strong>{activeSlotEntry.slot.questionTypeName}</strong> ·
-                          Độ khó{' '}
-                          <strong>
-                            {DIFFICULTY_LABELS[activeSlotEntry.slot.difficulty] ??
-                              activeSlotEntry.slot.difficulty}
-                          </strong>
-                          {activeSlotEntry.slot.cloCode ? (
+                          Yêu cầu: Loại <strong>{activeSlotEntry.slot.questionTypeName}</strong>
+                          {!isEnglishCourse && (
+                            <>
+                              {' '}
+                              · Độ khó{' '}
+                              <strong>
+                                {DIFFICULTY_LABELS[activeSlotEntry.slot.difficulty] ??
+                                  activeSlotEntry.slot.difficulty}
+                              </strong>
+                            </>
+                          )}
+                          {!isEnglishCourse && activeSlotEntry.slot.cloCode ? (
                             <>
                               {' '}
                               · CLO <strong>{activeSlotEntry.slot.cloCode}</strong>
                             </>
                           ) : null}
-                          {activeSlotEntry.slot.bloomLevel ? (
+                          {!isEnglishCourse && activeSlotEntry.slot.bloomLevel ? (
                             <>
                               {' '}
                               · Bloom <strong>{activeSlotEntry.slot.bloomLevel}</strong>
                             </>
                           ) : null}
-                          {activeSlotEntry.slot.maxAudioPlays != null ? (
+                          {slotRequiresAudio(activeSlotEntry.slot) ? (
                             <>
                               {' '}
                               · <strong>có tệp âm thanh R2</strong>
@@ -1031,7 +1082,7 @@ export function SamplePaperCreateDialog({
                         {activeSlotCandidates.map((q) => {
                           const isPicked = slotSelectionMap[activeSlotEntry.slot.id] === q.id
                           const questionClo = clos.find((item) => item.id === q.cloId)
-                          const candidateMatch = matchesBlueprintSlot(q, activeSlotEntry.slot)
+                          const candidateMatch = matchesBlueprintSlot(q, activeSlotEntry.slot, isEnglishCourse)
                           return (
                             <label
                               key={q.id}
@@ -1056,7 +1107,7 @@ export function SamplePaperCreateDialog({
                                   {q.title}
                                 </p>
                                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                  <QuestionDifficultyBadge difficulty={q.difficulty} />
+                                  {!isEnglishCourse && <QuestionDifficultyBadge difficulty={q.difficulty} />}
                                   {q.isExistingInSample && (
                                     <span className={ds.successChip}>Đang trong đề mẫu</span>
                                   )}
@@ -1068,10 +1119,10 @@ export function SamplePaperCreateDialog({
                                       Lệch tiêu chí mới
                                     </span>
                                   )}
-                                  {questionClo && (
+                                  {!isEnglishCourse && questionClo && (
                                     <span className={ds.infoChip}>{questionClo.cloCode}</span>
                                   )}
-                                  {q.bloomLevel && (
+                                  {!isEnglishCourse && q.bloomLevel && (
                                     <span className={ds.mutedChip}>{q.bloomLevel}</span>
                                   )}
                                   {q.itemCount > 0 && (
@@ -1106,23 +1157,27 @@ export function SamplePaperCreateDialog({
                     onChange={(e) => setSearchText(e.target.value)}
                   />
                 </div>
-                <FilterDropMenu
-                  label="Tất cả độ khó"
-                  value={difficulty}
-                  options={difficultyFilterOptions}
-                  onChange={setDifficulty}
-                  className={ds.filterRole}
-                  menuMinWidth={0}
-                />
-                <FilterDropMenu
-                  label="Tất cả CLO"
-                  value={cloId}
-                  options={cloFilterOptions}
-                  onChange={setCloId}
-                  className={ds.filterRole}
-                  wrapOptions
-                  menuMinWidth={0}
-                />
+                {!isEnglishCourse && (
+                  <>
+                    <FilterDropMenu
+                      label="Tất cả độ khó"
+                      value={difficulty}
+                      options={difficultyFilterOptions}
+                      onChange={setDifficulty}
+                      className={ds.filterRole}
+                      menuMinWidth={0}
+                    />
+                    <FilterDropMenu
+                      label="Tất cả CLO"
+                      value={cloId}
+                      options={cloFilterOptions}
+                      onChange={setCloId}
+                      className={ds.filterRole}
+                      wrapOptions
+                      menuMinWidth={0}
+                    />
+                  </>
+                )}
                 {questionTypeFilterOptions.length > 1 && (
                   <FilterDropMenu
                     label="Tất cả loại câu hỏi"
@@ -1169,17 +1224,19 @@ export function SamplePaperCreateDialog({
                             {q.title}
                           </p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            <QuestionDifficultyBadge difficulty={q.difficulty} />
+                            {!isEnglishCourse && <QuestionDifficultyBadge difficulty={q.difficulty} />}
                             {q.isExistingInSample && (
                               <span className={ds.successChip}>Đang trong đề mẫu</span>
                             )}
                             {q.questionTypeName && (
                               <span className={ds.mutedChip}>{q.questionTypeName}</span>
                             )}
-                            {questionClo && (
+                            {!isEnglishCourse && questionClo && (
                               <span className={ds.infoChip}>{questionClo.cloCode}</span>
                             )}
-                            {q.bloomLevel && <span className={ds.infoChip}>{q.bloomLevel}</span>}
+                            {!isEnglishCourse && q.bloomLevel && (
+                              <span className={ds.infoChip}>{q.bloomLevel}</span>
+                            )}
                           </div>
                         </div>
                       </label>
@@ -1216,6 +1273,7 @@ export function SamplePaperViewerDialog({
   onClose: () => void
   onDeleted?: () => void
 }) {
+  const isEnglishCourse = isEnglishCourseCode(blueprint?.courseCode)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -1419,15 +1477,19 @@ export function SamplePaperViewerDialog({
                   <span className="text-base font-bold text-[#0F2854]">
                     Câu {activeIndex + 1}: {currentQuestion.title}
                   </span>
-                  <QuestionDifficultyBadge difficulty={currentQuestion.difficulty} />
+                  {!isEnglishCourse && (
+                    <QuestionDifficultyBadge difficulty={currentQuestion.difficulty} />
+                  )}
                   {currentQuestion.questionTypeName && (
                     <span className={ds.mutedChip}>{currentQuestion.questionTypeName}</span>
                   )}
                   {currentArchetype && !currentArchetype.isSimpleStandard && (
                     <span className={ds.infoChip}>{currentArchetype.shortLabel}</span>
                   )}
-                  {currentClo && <span className={ds.infoChip}>{currentClo.cloCode}</span>}
-                  {currentQuestion.bloomLevel && (
+                  {!isEnglishCourse && currentClo && (
+                    <span className={ds.infoChip}>{currentClo.cloCode}</span>
+                  )}
+                  {!isEnglishCourse && currentQuestion.bloomLevel && (
                     <span className={ds.infoChip}>{currentQuestion.bloomLevel}</span>
                   )}
                   {(currentQuestion.hasAudio || currentQuestion.audioObjectKey) && (

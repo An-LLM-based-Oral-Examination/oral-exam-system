@@ -101,6 +101,7 @@ public sealed class ConfigureOfficialExamFollowUpCommandHandler(
             session.Course?.Code,
             session.Course?.Name,
             candidateCount,
-            allocatedCandidateCount));
+            allocatedCandidateCount,
+            ExamDistributionMode: session.ExamDistributionMode));
     }
 }

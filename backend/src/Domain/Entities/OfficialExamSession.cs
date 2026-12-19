@@ -14,6 +14,7 @@ public partial class OfficialExamSession
     public string ExamAttemptType { get; set; } = OfficialExamAttemptType.FinalExam;
     public DateOnly ExamDate { get; set; }
     public string Status { get; set; } = "scheduled";
+    public string ExamDistributionMode { get; set; } = ExamDistributionModes.UniquePerStudent;
     public int? RequiredSetCount { get; set; }
     public int ReusePercent { get; set; } = 30;
     public DateTime? PreparationDeadline { get; set; }

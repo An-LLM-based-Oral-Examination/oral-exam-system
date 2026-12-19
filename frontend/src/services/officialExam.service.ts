@@ -57,6 +57,9 @@ import type {
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
   DualModelGradingSummary,
+  PronunciationAssessmentEvidence,
+  PronunciationPhonemeIssueEvidence,
+  PronunciationWordEvidence,
   CandidateImportCommitResponse,
   CandidateImportIssue,
   CandidateImportMode,
@@ -195,6 +198,66 @@ function normalizeEvidenceTimelineMarkers(raw: unknown): EvidenceTimelineMarker[
   return markers
 }
 
+function normalizePronunciationPhoneme(
+  value: unknown,
+): PronunciationPhonemeIssueEvidence | null {
+  if (!isRecord(value)) return null
+  const phoneme = readString(value, 'phoneme')
+  if (!phoneme) return null
+  return {
+    phoneme,
+    accuracyScore: readNumber(value, 'accuracyScore') ?? 0,
+  }
+}
+
+function normalizePronunciationWord(value: unknown): PronunciationWordEvidence | null {
+  if (!isRecord(value)) return null
+  const word = readString(value, 'word')
+  if (!word) return null
+  const rawPhonemes = field(value, 'phonemeIssues', 'phonemes')
+  return {
+    word,
+    accuracyScore: readNumber(value, 'accuracyScore') ?? 0,
+    errorType: readString(value, 'errorType') ?? 'None',
+    offsetMs: readNumber(value, 'offsetMs') ?? 0,
+    durationMs: readNumber(value, 'durationMs') ?? 0,
+    suspectedMissingEnding: readBoolean(value, 'suspectedMissingEnding') ?? false,
+    phonemeIssues: Array.isArray(rawPhonemes)
+      ? rawPhonemes
+          .map(normalizePronunciationPhoneme)
+          .filter((p): p is PronunciationPhonemeIssueEvidence => p !== null)
+      : [],
+  }
+}
+
+function normalizePronunciationAssessment(value: unknown): PronunciationAssessmentEvidence | null {
+  if (!isRecord(value)) return null
+  const provider = readString(value, 'provider')
+  const assessmentMode = readString(value, 'assessmentMode')
+  if (!provider || !assessmentMode) return null
+  const rawWords = field(value, 'words')
+  return {
+    provider,
+    assessmentMode,
+    locale: readString(value, 'locale') ?? 'en-US',
+    accuracyScore: readNumber(value, 'accuracyScore') ?? 0,
+    fluencyScore: readNumber(value, 'fluencyScore') ?? 0,
+    prosodyScore: readNullableNumber(value, 'prosodyScore'),
+    completenessScore: readNullableNumber(value, 'completenessScore'),
+    pronunciationScore: readNumber(value, 'pronunciationScore') ?? 0,
+    speechRateWpm: readNullableNumber(value, 'speechRateWpm'),
+    pauseCount: readNumber(value, 'pauseCount') ?? 0,
+    mispronouncedWordCount: readNumber(value, 'mispronouncedWordCount') ?? 0,
+    omissionCount: readNumber(value, 'omissionCount') ?? 0,
+    words: Array.isArray(rawWords)
+      ? rawWords
+          .map(normalizePronunciationWord)
+          .filter((w): w is PronunciationWordEvidence => w !== null)
+      : [],
+    assessedAt: readString(value, 'assessedAt') ?? '',
+  }
+}
+
 function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
@@ -241,6 +304,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi chính không hợp lệ.')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
+    requiresPronunciationReview: readBoolean(record, 'requiresPronunciationReview') ?? false,
     answerStatus: readNullableString(record, 'answerStatus'),
     // Missing questions need a stable local navigation key, never a playback or score API id.
     submissionId: readString(record, 'answerStatus') === 'MISSING'
@@ -267,6 +331,9 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
     dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
+    pronunciationAssessment: normalizePronunciationAssessment(
+      field(record, 'pronunciationAssessment'),
+    ),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
     sectionTitle: readNullableString(record, 'sectionTitle'),
@@ -307,6 +374,9 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
     dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
+    pronunciationAssessment: normalizePronunciationAssessment(
+      field(record, 'pronunciationAssessment'),
+    ),
     timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
@@ -328,6 +398,9 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const suspiciousReason = readNullableString(record, 'suspiciousReason')
   const cotTrace = readNullableString(record, 'cotTrace', 'aiChainOfThought')
   const dualModelGrading = normalizeDualModelGrading(field(record, 'dualModelGrading'))
+  const pronunciationAssessment = normalizePronunciationAssessment(
+    field(record, 'pronunciationAssessment'),
+  )
   const finalScore = readNullableNumber(record, 'finalScore')
   const submissionId = readNullableString(record, 'submissionId')
   const questionId = readNullableString(record, 'questionId')
@@ -388,6 +461,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         finalScore,
         cotTrace,
         dualModelGrading,
+        pronunciationAssessment,
         sectionId,
         sectionOrderIndex,
         sectionTitle,
@@ -429,6 +503,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     suspiciousReason,
     cotTrace,
     dualModelGrading,
+    pronunciationAssessment,
     finalScore,
     isLocked: readBoolean(record, 'isLocked') ?? false,
     submissionId,
@@ -613,9 +688,15 @@ function normalizeAttemptType(value: unknown): ExamAttemptType {
   return typeof value === 'string' && value.trim().toUpperCase() === 'RE' ? 'RE' : 'FE'
 }
 
+function distributionMode(record: Record<string, unknown>) {
+  const mode = readString(record, 'examDistributionMode')
+  return mode === 'SHARED_PER_SHIFT' || mode === 'UNIQUE_PER_STUDENT' || mode === 'LEGACY' ? mode : undefined
+}
+
 function normalizeSession(value: unknown): OfficialExamSession {
   const record = requireRecord(value, 'Kỳ thi thật không hợp lệ.')
   return {
+    examDistributionMode: distributionMode(record),
     id: requiredString(record, 'id', 'Kỳ thi thật thiếu mã kỳ thi.'),
     courseId: requiredString(record, 'courseId', 'Kỳ thi thật thiếu mã môn học.'),
     courseCode: readNullableString(record, 'courseCode'),
@@ -656,6 +737,8 @@ function normalizeShift(value: unknown): ExamShift {
     id: requiredString(record, 'id', 'Ca thi thật thiếu mã ca thi.'),
     sessionId: requiredString(record, 'sessionId', 'Ca thi thật thiếu mã kỳ thi.'),
     shiftName: requiredString(record, 'shiftName', 'Ca thi thật thiếu tên ca.'),
+    originalStartTime: readNullableString(record, 'originalStartTime'),
+    originalEndTime: readNullableString(record, 'originalEndTime'),
     roomLab: requiredString(record, 'roomLab', 'Ca thi thật thiếu phòng thi.'),
     startTime: requiredDateString(record, 'startTime', 'Ca thi thật thiếu thời gian bắt đầu.'),
     endTime: requiredDateString(record, 'endTime', 'Ca thi thật thiếu thời gian kết thúc.'),
@@ -901,11 +984,15 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
         .map(normalizeKioskQuestionItem)
         .sort((left, right) => left.orderIndex - right.orderIndex)
     : []
+  const content = readString(record, 'content')
+  if (content === null) {
+    return invalidResponse('Câu hỏi thi thật thiếu nội dung.')
+  }
   return {
     questionId: requiredString(record, 'questionId', 'Câu hỏi thi thật thiếu mã câu hỏi.'),
     orderIndex: requiredNumber(record, 'orderIndex', 'Câu hỏi thi thật thiếu thứ tự.'),
     title: requiredString(record, 'title', 'Câu hỏi thi thật thiếu tiêu đề.'),
-    content: requiredString(record, 'content', 'Câu hỏi thi thật thiếu nội dung.'),
+    content,
     bloomLevel: requiredString(record, 'bloomLevel', 'Câu hỏi thi thật thiếu Bloom level.'),
     difficulty: requiredString(record, 'difficulty', 'Câu hỏi thi thật thiếu độ khó.'),
     imageUrl: readNullableString(record, 'imageUrl'),
@@ -929,6 +1016,8 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     maxSubItems: readNumber(record, 'maxSubItems') ?? 0,
     contextSourceSlotId: readNullableString(record, 'contextSourceSlotId'),
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
     audioObjectKey: readNullableString(record, 'audioObjectKey'),
@@ -1341,6 +1430,7 @@ function normalizeEligibleCourse(value: unknown): SemesterEligibleExamCourse {
     activeClassCount: readNumber(record, 'activeClassCount') ?? 0,
     eligibleStudentCount: readNumber(record, 'eligibleStudentCount') ?? 0,
     maxStudentsPerRoom: readNumber(record, 'maxStudentsPerRoom') ?? 24,
+    examDistributionMode: distributionMode(record),
     recommendedRoomCount: readNumber(record, 'recommendedRoomCount') ?? 0,
     activeExamStructureId: readNullableString(record, 'activeExamStructureId'),
     activeExamStructureName: readNullableString(record, 'activeExamStructureName'),

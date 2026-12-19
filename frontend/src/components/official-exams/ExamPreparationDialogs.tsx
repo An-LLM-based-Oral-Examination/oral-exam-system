@@ -1606,7 +1606,7 @@ export function ExamDeliveryDialog({
 }) {
   const handedOverIds = getHandedOverSetIds(preparation)
   const alreadyHandedOverCount = Math.max(preparation.handedOverSetCount, handedOverIds.size)
-  const remainingNeeded = Math.max(1, preparation.requiredSetCount - alreadyHandedOverCount)
+  const remainingNeeded = Math.max(0, preparation.requiredSetCount - alreadyHandedOverCount)
   const eligible = papers.filter((p) => isDeliverable(p, preparation, handedOverIds))
   const [selected, setSelected] = useState(() =>
     eligible.slice(0, remainingNeeded).map((p) => p.id),
@@ -1616,7 +1616,7 @@ export function ExamDeliveryDialog({
   const pending = useRef(false)
   async function send(event: FormEvent) {
     event.preventDefault()
-    if (pending.current || selected.length < remainingNeeded) return
+    if (pending.current || selected.length !== remainingNeeded || remainingNeeded === 0) return
     pending.current = true
     setBusy(true)
     setError('')
@@ -1646,7 +1646,7 @@ export function ExamDeliveryDialog({
           label="Xác nhận bàn giao"
           busyLabel="Đang bàn giao…"
           busy={busy}
-          disabled={selected.length < remainingNeeded}
+          disabled={selected.length !== remainingNeeded || remainingNeeded === 0}
           icon={Send}
           onCancel={onClose}
         />
@@ -1682,7 +1682,7 @@ export function ExamDeliveryDialog({
         <div>
           <h3 className="text-sm font-bold text-[#0F2854]">Bộ đề đã duyệt</h3>
           <p className="mt-1 text-sm text-[#1E3A5F]">
-            Chọn các bộ đề theo cấu trúc hiện tại để bàn giao khảo thí.
+            Chọn đúng {remainingNeeded} bộ đề theo cấu trúc hiện tại để bàn giao cho Khảo thí.
           </p>
         </div>
         {eligible.length ? (

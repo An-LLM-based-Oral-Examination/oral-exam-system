@@ -176,16 +176,15 @@ public sealed class UpdateExamTicketCommandHandlerTests
         transferToRoom2.Value.ExamSetId.Should().Be(setB.Id);
         transferToRoom2.Value.ExamSetCode.Should().Be("DE-02");
 
-        // Move room2 -> room3 where both setA & setB are taken -> clears ExamSetId to null cleanly
+        // A shortage must leave the original room, seat and assigned paper intact.
         var transferToRoom3 = await handler.Handle(
             new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, movingTicket.Id, room3.Id, 4),
             CancellationToken.None);
 
-        transferToRoom3.IsSuccess.Should().BeTrue(transferToRoom3.Error);
-        transferToRoom3.Value.ShiftId.Should().Be(room3.Id);
-        transferToRoom3.Value.SeatNumber.Should().Be(4);
-        transferToRoom3.Value.ExamSetId.Should().BeNull();
-        transferToRoom3.Value.ExamSetCode.Should().BeNull();
+        transferToRoom3.IsSuccess.Should().BeFalse();
+        movingTicket.ShiftId.Should().Be(room2.Id);
+        movingTicket.SeatNumber.Should().Be(2);
+        movingTicket.SessionSetId.Should().Be(sessionSetB.Id);
     }
 
     [Fact]

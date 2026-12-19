@@ -62,13 +62,14 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         // Step 0A: Backward-compatible passthrough for MF-01/02/05 or when flag/key is disabled.
         if (!request.EnableCrossFamilyCouncil || !_options.Enabled || !_crossFamilyJudge.IsConfigured)
         {
-            return hasAudioNativePayload
+            var singleResult = hasAudioNativePayload
                 ? await _geminiService.GradeAudioNativeAsync(request, studentAudioBase64!, studentAudioMimeType!, cancellationToken)
                 : await _geminiService.GradeAnswerAsync(request, cancellationToken);
+            return ApplyPronunciationAzureDiscrepancyGuard(singleResult, request);
         }
 
         // Step 0B: Zero-cost deterministic pre-check (0 LLM calls).
-        var preCheckZero = CouncilPromptBuilder.TryBuildPreCheckZeroResult(request);
+        var preCheckZero = CouncilPromptBuilder.TryBuildPreCheckZeroResult(request, hasAudioNativePayload);
         if (preCheckZero is not null)
         {
             return preCheckZero;
@@ -76,6 +77,33 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
 
         var sanitizedTranscript = CouncilPromptBuilder.SanitizeTranscriptForXml(request.Transcript);
         var hasNonEmptyTranscript = !string.IsNullOrWhiteSpace(sanitizedTranscript);
+
+        // Khi Whisper STT trả rỗng trên bài AUDIO_NATIVE_RUBRIC nhưng có audio gốc cho Gemini Audio-Native,
+        // không đưa chuỗi rỗng sang OpenAI Judge B (chỉ đọc text) mà chấm trực tiếp bằng Gemini Audio-Native và đánh dấu hậu kiểm.
+        if (!hasNonEmptyTranscript
+            && hasAudioNativePayload
+            && string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase))
+        {
+            var audioOnlyResult = await _geminiService.GradeAudioNativeAsync(
+                request,
+                studentAudioBase64!,
+                studentAudioMimeType!,
+                cancellationToken);
+            var guardedAudioOnly = ApplyPronunciationAzureDiscrepancyGuard(audioOnlyResult, request);
+            return new AiGradingResult
+            {
+                Score = guardedAudioOnly.Score,
+                ConfidenceScore = Math.Min(guardedAudioOnly.ConfidenceScore, 0.68m),
+                IsSuspicious = true,
+                SuspiciousReason = AppendReason(
+                    guardedAudioOnly.SuspiciousReason,
+                    "[WHISPER_EMPTY_AUDIO_NATIVE_FALLBACK] Whisper STT trả rỗng; đã chấm trực tiếp từ âm thanh gốc bằng Gemini Audio-Native và chuyển Giảng viên hậu kiểm."),
+                CotTrace = guardedAudioOnly.CotTrace,
+                Feedback = guardedAudioOnly.Feedback,
+                FollowUpPrompt = null,
+                Details = guardedAudioOnly.Details
+            };
+        }
         var isEnglishCourse = CouncilPromptBuilder.IsEnglishCourse(request);
         var attemptTimeout = _options.GetClampedAttemptTimeoutSeconds();
         var totalTimeout = _options.GetClampedTotalTimeoutSeconds();
@@ -274,12 +302,29 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         }
 
         // Step 4: Deterministic C# Score Finalization, Composite Confidence, FollowUp, 5% QA Sampling & CotTrace.
+        var geminiFellBackToText = activeEvalA.Result.CotTrace?.Contains("[AUDIO_NATIVE_FALLBACK_TO_STT]", StringComparison.Ordinal) == true;
+        var useAudioPronunciationWeight = hasAudioNativePayload
+            && !geminiFellBackToText
+            && (string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase));
+
         var weighted = AiGradingReliabilityEvaluator.ComputeGroundingWeightedDetails(
             request.Criteria,
             activeEvalA.Result.Details,
             activeEvalA.Grounding,
             activeEvalB.Result.Details,
-            activeEvalB.Grounding);
+            activeEvalB.Grounding,
+            preferAudioNativeJudgeForPronunciation: useAudioPronunciationWeight);
+
+        var (azureDiscrepant, azureDiscrepancyReason) = AiGradingReliabilityEvaluator.EvaluatePronunciationAzureDiscrepancy(
+            request.Criteria,
+            weighted.Details,
+            request.PronunciationAssessment);
+        if (azureDiscrepant && !string.IsNullOrWhiteSpace(azureDiscrepancyReason))
+        {
+            isSuspicious = true;
+            suspiciousReason = AppendReason(suspiciousReason, azureDiscrepancyReason);
+        }
 
         var finalScore = (request.Criteria is { Count: > 0 })
             ? weighted.TotalScore
@@ -433,6 +478,16 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
 
         confidence = Math.Min(confidence, 0.68m);
         var suspiciousReason = AppendReason(survivingEval.Result.SuspiciousReason, reason);
+        var (azureDiscrepant, azureReason) = AiGradingReliabilityEvaluator.EvaluatePronunciationAzureDiscrepancy(
+            request.Criteria,
+            survivingEval.Result.Details,
+            request.PronunciationAssessment);
+        if (azureDiscrepant
+            && !string.IsNullOrWhiteSpace(azureReason)
+            && (suspiciousReason is null || !suspiciousReason.Contains("[AZURE_PRONUNCIATION_DELTA]", StringComparison.Ordinal)))
+        {
+            suspiciousReason = AppendReason(suspiciousReason, azureReason);
+        }
         var finalScore = survivingEval.Result.Score;
         var degradedWeights = isGeminiDown ? "0.00/1.00" : "1.00/0.00";
         var traceHeader = FormattableString.Invariant(
@@ -458,6 +513,43 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             Feedback = feedback,
             FollowUpPrompt = null,
             Details = survivingEval.Result.Details
+        };
+    }
+
+    private static AiGradingResult ApplyPronunciationAzureDiscrepancyGuard(
+        AiGradingResult result,
+        AiGradingRequest request)
+    {
+        if (request.PronunciationAssessment is null)
+        {
+            return result;
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.SuspiciousReason)
+            && result.SuspiciousReason.Contains("[AZURE_PRONUNCIATION_DELTA]", StringComparison.Ordinal))
+        {
+            return result;
+        }
+
+        var (isDiscrepant, azureReason) = AiGradingReliabilityEvaluator.EvaluatePronunciationAzureDiscrepancy(
+            request.Criteria,
+            result.Details,
+            request.PronunciationAssessment);
+        if (!isDiscrepant || string.IsNullOrWhiteSpace(azureReason))
+        {
+            return result;
+        }
+
+        return new AiGradingResult
+        {
+            Score = result.Score,
+            ConfidenceScore = result.ConfidenceScore,
+            IsSuspicious = true,
+            SuspiciousReason = AppendReason(result.SuspiciousReason, azureReason),
+            CotTrace = result.CotTrace,
+            Feedback = result.Feedback,
+            FollowUpPrompt = null,
+            Details = result.Details
         };
     }
 

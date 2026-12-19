@@ -91,6 +91,7 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
                 .ThenInclude(a => a!.Details)
                     .ThenInclude(d => d.Criterion)
             .Include(t => t.Submissions).ThenInclude(s => s.GradingJob)
+            .Include(t => t.Submissions).ThenInclude(s => s.PronunciationAssessment)
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.QuestionItem)
             .Include(t => t.Submissions)

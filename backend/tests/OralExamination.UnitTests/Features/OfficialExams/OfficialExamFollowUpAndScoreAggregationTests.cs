@@ -258,6 +258,32 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
     }
 
     [Fact]
+    public async Task FollowUpOutcome_ClientCancellationClosesClaimAndDoesNotGenerateTwice()
+    {
+        await using var context = CreateDbContext();
+        var (_, _, student, _, ticket, question, _, _) = await SeedTwoQuestionExamAsync(context);
+        var submission = new ExamQuestionSubmission
+        {
+            TicketId = ticket.Id, ExamQuestionId = question.Id,
+            TranscriptWhisper = "CQRS separates read and write models for independent scaling."
+        };
+        context.ExamQuestionSubmissions.Add(submission);
+        await context.SaveChangesAsync();
+        using var cancellation = new CancellationTokenSource();
+        var ai = new Mock<IAiGradingService>();
+        ai.Setup(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()))
+            .Callback(() => cancellation.Cancel())
+            .ThrowsAsync(new OperationCanceledException());
+        var handler = new GenerateOfficialExamFollowUpCommandHandler(context, ai.Object);
+        var command = new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.Handle(command, cancellation.Token));
+        submission.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
+        var replay = await handler.Handle(command, default);
+        replay.Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.SystemError);
+        ai.Verify(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task FollowUpOutcome_MissingTranscriptProcessingIsNotReportedAsStudentBlank()
     {
         await using var context = CreateDbContext();
@@ -384,6 +410,8 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         finalized.Value.SubmissionCount.Should().Be(3, "Q1 main + Q1 FU1 + auto-filled empty Q2 main");
         (await context.ExamQuestionSubmissions.CountAsync(s => s.TicketId == ticket.Id && s.ExamQuestionId == q2.Id && !s.IsFollowUp))
             .Should().Be(1);
+        (await context.ExamQuestionSubmissions.SingleAsync(s => s.TicketId == ticket.Id && s.ExamQuestionId == q2.Id && !s.IsFollowUp))
+            .RecordingCount.Should().Be(0);
         (await context.GradingJobs.CountAsync()).Should().Be(3);
     }
 

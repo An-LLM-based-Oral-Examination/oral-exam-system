@@ -138,9 +138,14 @@ export function getShiftStatusBadgeMeta(shift: ExamShift, allTicketsLocked = fal
   }
 }
 
+export function pendingPronunciationCount(candidate: AuditEvidenceItem): number {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) return 0
+  return candidate.mainSubmissions?.filter(sub => sub.requiresPronunciationReview).length ?? 0
+}
+
 export function needsLecturerAttention(candidate: AuditEvidenceItem) {
   if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) return false
-  return candidate.isSuspicious || Boolean(candidate.mainSubmissions?.some(submissionNeedsAttention)) ||
+  return pendingPronunciationCount(candidate) > 0 || candidate.isSuspicious || Boolean(candidate.mainSubmissions?.some(submissionNeedsAttention)) ||
     (candidate.confidenceScore != null && candidate.confidenceScore < CONFIDENCE_THRESHOLD)
 }
 
@@ -184,7 +189,13 @@ export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenc
 export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, published: boolean): ReviewGroup | 'finalized' | null {
   if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) return null
   if (!candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
+  if (!published && !candidate.isLocked && pendingPronunciationCount(candidate)) return 'attention'
   if (candidate.isManuallyReviewed) return 'reviewed'
+  // Saving the last word must keep this ticket in the drawer until the lecturer locks it.
+  if (!published && !candidate.isLocked && ['AI_GRADED', 'AUDITED'].includes(candidate.status.toUpperCase()) &&
+    candidate.mainSubmissions?.some(sub => sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && sub.questionItemId && sub.answerStatus === 'RECORDED')) {
+    return 'attention'
+  }
   const finalized = candidate.isLocked || published
   if (isKioskAutoLocked(candidate) || needsLecturerAttention(candidate)) {
     return finalized ? 'finalized' : 'attention'

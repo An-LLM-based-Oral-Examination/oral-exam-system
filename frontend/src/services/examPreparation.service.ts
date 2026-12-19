@@ -244,6 +244,15 @@ export const examPreparationService = {
       }>(`${root}/sessions/${encodeURIComponent(sessionId)}/preparation`, input)
     ).data
   },
+  async updateCount(
+    preparation: Pick<ExamPreparation, 'sessionId' | 'deadline' | 'notes'>,
+    requiredSetCount: number,
+  ) {
+    const { sessionId, deadline, notes } = preparation
+    await apiClient.put(`${root}/sessions/${encodeURIComponent(sessionId)}/preparation`, {
+      requiredSetCount, deadline, notes,
+    })
+  },
   async papers(courseId: string, sessionId?: string | null, signal?: AbortSignal) {
     const data = (
       await apiClient.get<ExamPaper[]>(`${root}/exam-sets`, {

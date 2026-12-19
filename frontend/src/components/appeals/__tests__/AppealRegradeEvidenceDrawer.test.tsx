@@ -322,4 +322,81 @@ describe('AppealRegradeEvidenceDrawer (Single-Ticket BOLA Evidence + Follow-ups)
     expect(screen.queryByTestId('active-timeline-marker-detail')).not.toBeInTheDocument()
     expect(screen.queryByTestId('transcript-highlight')).not.toBeInTheDocument()
   })
+
+  it('renders PronunciationAssessmentCard on follow-up items with click-to-seek wired to follow-up audio', async () => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    vi.mocked(appealsService.getEvidence).mockResolvedValue({
+      ticketId: 'ticket-fu-pron',
+      studentCode: 'ENT180001',
+      fullName: 'Lê Thị B',
+      seatNumber: 3,
+      status: 'PUBLISHED',
+      audioR2Url: 'https://r2.example.com/main.webm',
+      audioHashSha256: 'd'.repeat(64),
+      transcriptWhisper: 'Main response',
+      aiScore: 7.5,
+      confidenceScore: 0.9,
+      isSuspicious: false,
+      suspiciousReason: null,
+      cotTrace: 'Main OK.',
+      finalScore: 7.5,
+      isLocked: true,
+      followUpItems: [
+        {
+          submissionId: 'sub-fu-pron-1',
+          followUpIndex: 1,
+          followUpPrompt: 'Can you elaborate on sustainable cities?',
+          transcriptWhisper: 'Cities need green parks.',
+          audioR2Url: 'https://r2.example.com/fu1.webm',
+          audioHashSha256: 'e'.repeat(64),
+          aiScore: 7.0,
+          finalScore: 7.0,
+          cotTrace: 'Good elaboration.',
+          pronunciationAssessment: {
+            provider: 'azure_speech',
+            assessmentMode: 'UNSCRIPTED',
+            locale: 'en-US',
+            accuracyScore: 75,
+            fluencyScore: 80,
+            prosodyScore: 78,
+            completenessScore: null,
+            pronunciationScore: 77.5,
+            speechRateWpm: 112,
+            pauseCount: 1,
+            mispronouncedWordCount: 0,
+            omissionCount: 0,
+            assessedAt: '2026-12-17T08:00:00Z',
+            words: [
+              {
+                word: 'parks',
+                offsetMs: 3200,
+                durationMs: 400,
+                accuracyScore: 72,
+                errorType: 'None',
+                phonemeIssues: [{ phoneme: 's', accuracyScore: 30 }],
+                suspectedMissingEnding: true,
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(<AppealRegradeEvidenceDrawer appealId="appeal-fu-pron" open onClose={vi.fn()} />)
+
+    const wordBtn = await screen.findByRole('button', { name: /parks/i })
+    expect(wordBtn.textContent).toContain('-s/-ed?')
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined)
+    try {
+      fireEvent.click(wordBtn)
+      await waitFor(() => expect(playSpy).toHaveBeenCalled())
+    } finally {
+      playSpy.mockRestore()
+    }
+  })
 })

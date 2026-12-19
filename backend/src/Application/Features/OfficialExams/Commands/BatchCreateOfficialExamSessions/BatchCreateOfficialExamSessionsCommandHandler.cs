@@ -153,6 +153,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         var requestedCourseIds = courseItems.Select(item => item.CourseId).Distinct().ToList();
         var existingCourses = await context.Courses
+            .Include(course => course.AcademicProgram)
             .AsNoTracking()
             .Where(course => requestedCourseIds.Contains(course.Id))
             .ToDictionaryAsync(course => course.Id, cancellationToken);
@@ -243,6 +244,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
             {
                 Id = Guid.NewGuid(),
                 CourseId = course.Id,
+                ExamDistributionMode = ExamDistributionModes.Resolve(existingCourses[course.Id].AcademicProgram?.Code, course.Code),
                 SemesterId = semester.Id,
                 ExamAttemptType = item.AttemptType,
                 ExamStructureId = activeStructureByCourse.TryGetValue(course.Id, out var structureId)
@@ -312,7 +314,8 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
                     course.Code,
                     course.Name,
                     0,
-                    0);
+                    0,
+                    ExamDistributionMode: session.ExamDistributionMode);
             })
             .ToList();
 

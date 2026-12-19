@@ -43,7 +43,16 @@ public sealed class DistributeShiftTicketsCommandHandler(
             return Result<DistributeShiftTicketsResponse>.Failure("Mã ca thi không được để trống.");
         }
 
-        return await context.ExecuteShiftMutationAsync(request.ShiftId, true, async ct =>
+        var sessionId = await context.RealExamSessionShifts.AsNoTracking()
+            .Where(s => s.Id == request.ShiftId).Select(s => (Guid?)s.SessionId)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!sessionId.HasValue)
+            return Result<DistributeShiftTicketsResponse>.Failure(OfficialExamErrors.ShiftNotFound);
+
+        return await context.ExecuteOfficialSessionAllocationAsync(sessionId.Value,
+            token => context.ExecuteShiftMutationAsync(request.ShiftId, true, DistributeAsync, token), cancellationToken);
+
+        async Task<Result<DistributeShiftTicketsResponse>> DistributeAsync(CancellationToken ct)
         {
             var shift = await context.RealExamSessionShifts
                 .Include(s => s.Session)
@@ -105,27 +114,16 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     Array.Empty<DistributeShiftTicketsItemDto>()));
             }
 
-            var usedSessionSetIds = tickets
-                .Where(t => t.SessionSetId.HasValue)
-                .Select(t => t.SessionSetId!.Value)
-                .ToHashSet();
+            var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, ct);
+            if (!plan.IsValid)
+                return Result<DistributeShiftTicketsResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
-            var candidateSessionSets = (await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
-                    context,
-                    shift.SessionId,
-                    ct))
-                .Where(ss => !usedSessionSetIds.Contains(ss.Id))
-                .ToList();
-
+            var candidateSessionSets = plan.Reserve(shift.Id, unsetTickets.Count,
+                request.AllowRandomShuffle || plan.Shared ? _randomGenerator : null);
             if (candidateSessionSets.Count < unsetTickets.Count)
             {
                 return Result<DistributeShiftTicketsResponse>.Failure(
-                    $"UNPROCESSABLE: Chưa đủ bộ đề đã bàn giao cho ca thi: cần cấp {unsetTickets.Count} bộ đề không trùng, hiện chỉ có {candidateSessionSets.Count} bộ đề khả dụng.");
-            }
-
-            if (request.AllowRandomShuffle)
-            {
-                OfficialExamSchedulingHelper.ShuffleInPlace(candidateSessionSets, _randomGenerator);
+                    $"UNPROCESSABLE: Chưa đủ bộ đề đã bàn giao cho ca thi: cần cấp {(plan.Shared ? 1 : unsetTickets.Count)} bộ đề, hiện chỉ có {candidateSessionSets.Count} bộ đề khả dụng.");
             }
 
             var distributedItems = new List<DistributeShiftTicketsItemDto>(unsetTickets.Count);
@@ -188,8 +186,8 @@ public sealed class DistributeShiftTicketsCommandHandler(
             return Result<DistributeShiftTicketsResponse>.Success(new DistributeShiftTicketsResponse(
                 shift.Id,
                 distributedItems.Count,
-                $"Đã phát thành công {distributedItems.Count} bộ đề không trùng lặp cho thí sinh trong ca thi.",
+                $"Đã phát đề cho {distributedItems.Count} thí sinh trong phòng.",
                 distributedItems));
-        }, cancellationToken);
+        }
     }
 }

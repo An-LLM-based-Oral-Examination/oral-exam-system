@@ -54,7 +54,7 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
   return (
     <Link
       to={`/examination-officer/appeals/courses/${encodeURIComponent(group.courseId)}?semesterId=${encodeURIComponent(group.semesterId)}`}
-      className={cn(eoUi.subCardInteractive, 'group flex min-h-48 flex-col justify-between p-4 sm:p-5')}
+      className={cn(eoUi.subCardInteractive, 'group flex min-h-48 flex-col p-4 sm:p-5')}
     >
       <div>
         <div className="flex items-start justify-between gap-3">
@@ -63,10 +63,12 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
           </span>
           <span className={cn(badge.className, 'shrink-0')}>{badge.label}</span>
         </div>
-        <h3 className="mt-3 line-clamp-2 text-base leading-snug font-bold text-[#0F2854]">
+        <h3 className="mt-3 line-clamp-2 min-h-[2.75rem] text-base leading-snug font-bold text-[#0F2854]">
           {group.courseName}
         </h3>
-        <p className="mt-2 text-xs font-medium text-[#314D70]">
+      </div>
+      <div className="mt-auto pt-3">
+        <p className="text-xs font-medium text-[#314D70]">
           {counts.activeCount === 0 ? `${counts.cancelledCount} đơn đã hủy` : `Đã phân công ${counts.assigned} / ${counts.activeCount} đơn`}
         </p>
         {counts.activeCount > 0 ? <div
@@ -82,10 +84,10 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
             style={{ width: `${progress}%` }}
           />
         </div> : null}
-      </div>
-      <div className="mt-4 flex items-center justify-between border-t border-[#D6E4F2] pt-3 text-sm font-semibold text-[#1C4D8D]">
-        <span>{counts.waitingAssignment > 0 ? 'Phân công chấm lại' : 'Xem danh sách đơn'}</span>
-        <ArrowRight className={cn('size-4', eoUi.arrowGlide)} aria-hidden="true" />
+        <div className="mt-4 flex items-center justify-between border-t border-[#D6E4F2] pt-3 text-sm font-semibold text-[#1C4D8D]">
+          <span>{counts.waitingAssignment > 0 ? 'Phân công chấm lại' : 'Xem danh sách đơn'}</span>
+          <ArrowRight className={cn('size-4', eoUi.arrowGlide)} aria-hidden="true" />
+        </div>
       </div>
     </Link>
   )

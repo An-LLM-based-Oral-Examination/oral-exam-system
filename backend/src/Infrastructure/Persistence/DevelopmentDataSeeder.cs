@@ -2152,7 +2152,8 @@ public static partial class DevelopmentDataSeeder
                 Title = "Phần 1: Phân tích ngữ liệu",
                 Description = "Nghe ngữ liệu và trả lời lần lượt ba câu hỏi con.",
                 DurationMinutes = 12,
-                HasStrictSlotTimers = true
+                HasStrictSlotTimers = false,
+                AllowSlotCarryOver = false
             };
             var writingSection = new ExamStructureSection
             {
@@ -2162,7 +2163,8 @@ public static partial class DevelopmentDataSeeder
                 Title = "Phần 2: Bài viết kỹ thuật",
                 Description = "Viết và đồng bộ bản nháp trước khi hoàn thành.",
                 DurationMinutes = 8,
-                HasStrictSlotTimers = true
+                HasStrictSlotTimers = false,
+                AllowSlotCarryOver = false
             };
             context.ExamStructureSections.AddRange(oralSection, writingSection);
             context.ExamStructureSlots.AddRange(
@@ -2177,7 +2179,8 @@ public static partial class DevelopmentDataSeeder
                     Difficulty = QuestionDifficulty.Hard,
                     BloomLevel = BloomLevel.Analyze,
                     MaxPoints = 6.00m,
-                    DurationSeconds = 720,
+                    DurationSeconds = null,
+                    PrepSeconds = null,
                     InputMode = ExamInputMode.VoiceWithTranscriptEdit,
                     TranscriptBufferSeconds = 60,
                     HasFollowUp = false,
@@ -2199,7 +2202,8 @@ public static partial class DevelopmentDataSeeder
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Evaluate,
                     MaxPoints = 4.00m,
-                    DurationSeconds = 480,
+                    DurationSeconds = null,
+                    PrepSeconds = null,
                     InputMode = ExamInputMode.VoiceWithTranscriptEdit,
                     GradingMode = SlotGradingMode.TextRubric,
                     HasFollowUp = false,

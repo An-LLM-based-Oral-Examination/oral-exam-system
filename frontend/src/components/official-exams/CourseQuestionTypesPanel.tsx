@@ -22,10 +22,10 @@ import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
 import { extractMf04ErrorCode, preparationError } from '@/lib/examPreparation'
 import {
+  ARCHETYPE_BADGE_CLASSES,
   getArchetypeMeta,
   normalizeQuestionArchetype,
   QUESTION_ARCHETYPE_OPTIONS,
-  type ArchetypeBadgeTone,
 } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
@@ -132,19 +132,6 @@ function isArchetypeInUseError(error: unknown): boolean {
   const { status, codes, detail } = getApiErrorCode(error)
   if (codes.includes('QUESTION_TYPE_ARCHETYPE_IN_USE')) return true
   return status === 409 && /QUESTION_TYPE_ARCHETYPE_IN_USE/i.test(detail)
-}
-
-const ARCHETYPE_BADGE_CLASSES: Readonly<Record<ArchetypeBadgeTone, string>> = {
-  slate: 'inline-flex items-center rounded-full border border-[#CBD8E6] bg-[#F4F7FA] px-2.5 py-0.5 text-xs font-semibold text-[#1E3A5F]',
-  blue: 'inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-semibold text-[#1C4D8D]',
-  emerald:
-    'inline-flex items-center rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 text-xs font-semibold text-[#14765e]',
-  amber:
-    'inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-semibold text-[#94600e]',
-  violet:
-    'inline-flex items-center rounded-full border border-[#cfc0ef] bg-[#f2edfc] px-2.5 py-0.5 text-xs font-semibold text-[#5b34a6]',
-  cyan: 'inline-flex items-center rounded-full border border-[#99d8e6] bg-[#ebf9fc] px-2.5 py-0.5 text-xs font-semibold text-[#0e6b7e]',
-  rose: 'inline-flex items-center rounded-full border border-[#f3bdc9] bg-[#fff1f3] px-2.5 py-0.5 text-xs font-semibold text-[#9f1239]',
 }
 
 export function CourseQuestionTypesPanel({
@@ -620,10 +607,13 @@ export function CourseQuestionTypesPanel({
             onSubmit={(e) => void handleSubmit(e)}
             className="space-y-4"
           >
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="qt-code" className={fieldLabelClass(Boolean(fieldErrors.code))}>
-                  Mã loại câu hỏi (không bắt buộc)
+            <div className="grid gap-3 sm:grid-cols-2 sm:items-start">
+              <div className="min-w-0">
+                <label
+                  htmlFor="qt-code"
+                  className={cn(fieldLabelClass(Boolean(fieldErrors.code)), 'block')}
+                >
+                  Mã loại câu hỏi
                 </label>
                 <input
                   id="qt-code"
@@ -639,10 +629,10 @@ export function CourseQuestionTypesPanel({
                 />
                 <FieldError message={fieldErrors.code} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label
                   htmlFor="qt-order"
-                  className={fieldLabelClass(Boolean(fieldErrors.displayOrder))}
+                  className={cn(fieldLabelClass(Boolean(fieldErrors.displayOrder)), 'block')}
                 >
                   Thứ tự hiển thị <span className="text-[#c2415b]">*</span>
                 </label>

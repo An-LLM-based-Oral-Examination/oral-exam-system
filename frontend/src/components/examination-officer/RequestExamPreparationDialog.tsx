@@ -1,3 +1,4 @@
+import type { ExamPreparation } from '@/types/examPreparation.types'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { FileCheck2, LoaderCircle, Send } from 'lucide-react'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -14,6 +15,7 @@ interface RequestExamPreparationDialogProps {
   sessionId: string
   sessionTitle: string
   examDate?: string
+  existing?: Pick<ExamPreparation, 'sessionId' | 'notes' | 'deadline' | 'requiredSetCount'> | null
   defaultRequiredSetCount?: number
   suggestedRequiredSetCount?: number
   activeShiftCount?: number
@@ -97,6 +99,7 @@ export function RequestExamPreparationDialog(props: RequestExamPreparationDialog
       key={props.sessionId}
       sessionId={props.sessionId}
       sessionTitle={props.sessionTitle}
+      existing={props.existing}
       examDate={props.examDate}
       effectiveSuggestedCount={effectiveSuggestedCount}
       activeShiftCount={props.activeShiftCount}
@@ -111,6 +114,7 @@ function RequestExamPreparationDialogContent({
   sessionId,
   sessionTitle,
   examDate,
+  existing,
   effectiveSuggestedCount,
   activeShiftCount,
   onGoToCreateShifts,
@@ -120,6 +124,7 @@ function RequestExamPreparationDialogContent({
   sessionId: string
   sessionTitle: string
   examDate?: string
+  existing?: Pick<ExamPreparation, 'sessionId' | 'notes' | 'deadline' | 'requiredSetCount'> | null
   effectiveSuggestedCount: number
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
@@ -138,7 +143,7 @@ function RequestExamPreparationDialogContent({
   const pendingRef = useRef(false)
 
   const defaultDeadline = useMemo(() => buildDefaultDeadlineLocal(examDate), [examDate])
-  const requiredSetCount = requiredSetCountDraft ?? String(effectiveSuggestedCount)
+  const requiredSetCount = requiredSetCountDraft ?? String(existing?.requiredSetCount ?? effectiveSuggestedCount)
   const deadline = deadlineDraft ?? defaultDeadline
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -153,14 +158,11 @@ function RequestExamPreparationDialogContent({
     if (!Number.isInteger(parsedCount) || parsedCount < 1) {
       setCountError('Số bộ đề cần chuẩn bị phải là số nguyên lớn hơn 0.')
       hasError = true
-    } else if (parsedCount > 50) {
-      setCountError('Số bộ đề cần chuẩn bị không được vượt quá 50 bộ.')
-      hasError = true
     } else {
       setCountError('')
     }
 
-    if (!deadline || Number.isNaN(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now()) {
+    if (!existing && (!deadline || Number.isNaN(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now())) {
       setDeadlineError('Hạn bàn giao bộ đề phải nằm ở thời điểm tương lai.')
       hasError = true
     } else {
@@ -181,12 +183,17 @@ function RequestExamPreparationDialogContent({
     setApiError('')
     setShiftsRequiredError(false)
     try {
-      await examPreparationService.request(sessionId, {
-        requiredSetCount: parsedCount,
-        deadline: parsedDeadline.toISOString(),
-        notes: trimmedNotes || null,
-      })
-      toast.success('Đã gửi yêu cầu chuẩn bị đề thi cho Trưởng Bộ môn.')
+      if (existing) {
+        await examPreparationService.updateCount(existing, parsedCount)
+        toast.success('Đã cập nhật số bộ đề yêu cầu.')
+      } else {
+        await examPreparationService.request(sessionId, {
+          requiredSetCount: parsedCount,
+          deadline: parsedDeadline.toISOString(),
+          notes: trimmedNotes || null,
+        })
+        toast.success('Đã gửi yêu cầu chuẩn bị đề thi cho Trưởng Bộ môn.')
+      }
       await Promise.resolve(onRequested())
       onClose()
     } catch (requestError) {
@@ -213,7 +220,7 @@ function RequestExamPreparationDialogContent({
       variant="calm"
       icon={FileCheck2}
       eyebrow="CHUẨN BỊ ĐỀ THI"
-      title="Gửi yêu cầu chuẩn bị đề thi"
+      title={existing ? 'Điều chỉnh số bộ đề' : 'Gửi yêu cầu chuẩn bị đề thi'}
       busy={busy}
       onClose={() => !busy && onClose()}
       footer={
@@ -233,7 +240,7 @@ function RequestExamPreparationDialogContent({
             disabled={busy}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}
-            {busy ? 'Đang gửi…' : 'Gửi yêu cầu cho Trưởng BM'}
+            {busy ? 'Đang gửi…' : existing ? 'Lưu số bộ đề' : 'Gửi yêu cầu cho Trưởng BM'}
           </button>
         </DialogFooter>
       }
@@ -255,7 +262,7 @@ function RequestExamPreparationDialogContent({
             <>
               Gợi ý theo cấu hình ca thi hiện tại:{' '}
               <strong className="font-semibold text-[#1C4D8D]">{effectiveSuggestedCount} bộ đề</strong>
-              {typeof activeShiftCount === 'number' ? ` (${activeShiftCount} ca thi đang mở)` : ''}
+              {typeof activeShiftCount === 'number' ? ` (${activeShiftCount} phòng thi đang mở)` : ''}
             </>
           )}
           . Sau khi gửi, yêu cầu sẽ hiển thị trên cổng Trưởng Bộ môn để chọn từ Ngân hàng Bộ Đề
@@ -317,7 +324,6 @@ function RequestExamPreparationDialogContent({
               id="prep-required-sets"
               type="number"
               min={1}
-              max={50}
               step={1}
               disabled={busy}
               aria-invalid={Boolean(countError)}
@@ -331,6 +337,7 @@ function RequestExamPreparationDialogContent({
             <FieldError message={countError} />
           </label>
 
+          {!existing && (
           <label
             htmlFor="prep-deadline"
             className={cn('grid gap-1.5', fieldLabelClass(Boolean(deadlineError)))}
@@ -350,8 +357,10 @@ function RequestExamPreparationDialogContent({
             />
             <FieldError message={deadlineError} />
           </label>
+          )}
         </div>
 
+        {!existing && (
         <label
           htmlFor="prep-notes"
           className={cn('grid gap-1.5', fieldLabelClass(Boolean(notesError)))}
@@ -364,7 +373,7 @@ function RequestExamPreparationDialogContent({
             disabled={busy}
             aria-invalid={Boolean(notesError)}
             className={cn(eoUi.textareaField, 'min-h-24 py-2', notesError && fieldInvalidClass)}
-            placeholder="Ví dụ: Cần bàn giao trước ngày thi 2 ngày, đảm bảo đủ bộ đề không trùng cho mỗi phòng 24 SV…"
+            placeholder="Ví dụ: Cần bàn giao trước ngày thi 2 ngày, bao gồm các bộ đề dự phòng…"
             value={notes}
             onChange={(event) => {
               setNotes(event.target.value)
@@ -373,6 +382,7 @@ function RequestExamPreparationDialogContent({
           />
           <FieldError message={notesError} />
         </label>
+        )}
       </form>
     </FormDialog>
   )

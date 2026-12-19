@@ -98,6 +98,9 @@ public class ShiftMutationTests
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
         var command = Update(actor, shift);
+        var rejected = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
+        rejected.Error.Should().Contain("đã cấp đề");
+        command = command with { StartTime = shift.StartTime, EndTime = shift.EndTime };
         var result = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
         result.IsSuccess.Should().BeTrue();
         shift.ShiftName.Should().Be("Updated");

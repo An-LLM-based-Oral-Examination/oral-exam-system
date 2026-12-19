@@ -101,6 +101,8 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
 
         var candidates = await context.GradingJobs
             .AsNoTracking()
+            .Where(job => job.WaitForSectionStateId == null || context.TicketSectionStates.Any(part =>
+                part.Id == job.WaitForSectionStateId && (part.Status == "COMPLETED" || part.Status == "TIMED_OUT")))
             .Where(job =>
                 (job.Status == "pending" || job.Status == "processing") &&
                 (job.NextAttemptAt == null || job.NextAttemptAt <= now) &&
@@ -177,6 +179,10 @@ public sealed class OfficialExamGradingDispatcher : BackgroundService
                     WHERE status IN ('pending', 'processing')
                       AND (next_attempt_at IS NULL OR next_attempt_at <= {nowUtc})
                       AND (locked_until IS NULL OR locked_until <= {nowUtc})
+                      AND (wait_for_section_state_id IS NULL OR EXISTS (
+                            SELECT 1 FROM ticket_section_states part
+                            WHERE part.id = grading_jobs.wait_for_section_state_id
+                              AND part.status IN ('COMPLETED', 'TIMED_OUT')))
                     ORDER BY created_at
                     LIMIT {claimLimit}
                     FOR UPDATE SKIP LOCKED

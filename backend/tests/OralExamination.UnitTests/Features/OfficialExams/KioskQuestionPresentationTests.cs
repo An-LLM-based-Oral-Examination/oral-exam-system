@@ -29,6 +29,17 @@ public sealed class KioskQuestionPresentationTests
     }
 
     [Fact]
+    public void FollowUpContext_SeparatesStudentCuesFromExaminerSpeech_OnlyForRoleplay()
+    {
+        var prompt = KioskQuestionPresentation.WithRoleplayContext("Repair", QuestionArchetype.AiRoleplay, Source);
+        prompt.Should().StartWith("Repair").And.Contain("Assistant").And.Contain("Customer")
+            .And.Contain("speak as examinerRole to studentRole").And.Contain("candidate's tasks")
+            .And.NotContain("PRIVATE");
+        KioskQuestionPresentation.WithRoleplayContext("Read", "READING_MULTI_ORAL", Source)
+            .Should().Be("Read");
+    }
+
+    [Fact]
     public void Roleplay_TicketAndPromptSharePublicRolesAndCues()
     {
         var ticket = KioskQuestionPresentation.ForTicket(Source, "AI_ROLEPLAY", QuestionArchetype.AiRoleplay, 0);

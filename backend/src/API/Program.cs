@@ -271,6 +271,7 @@ internal partial class Program
             builder.Services.AddSignalR();
             builder.Services.AddHostedService<OralExamination.API.Workers.GradingQueueWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamGradingDispatcher>();
+            builder.Services.AddHostedService<OralExamination.API.Workers.RecordingCleanupWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamGradingWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamDlqReplayWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.InClassShiftAutoCloseWorker>();

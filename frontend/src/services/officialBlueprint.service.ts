@@ -106,8 +106,12 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     contextSourceGlobalOrderIndex: readNullableNumber(record, 'contextSourceGlobalOrderIndex'),
     gradingMode,
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
+    scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
+    authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
   }
 }
 
@@ -126,6 +130,8 @@ function normalizeBlueprintSection(value: unknown): OfficialBlueprintSectionDto 
     durationMinutes: readNumber(record, 'durationMinutes') ?? 0,
     hasStrictSlotTimers,
     allowSlotCarryOver,
+    scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
+    authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
     slots: Array.isArray(rawSlots)
       ? rawSlots
           .map(normalizeBlueprintSlot)
@@ -207,7 +213,6 @@ export const officialBlueprintService = {
   ): Promise<SaveOfficialBlueprintResponse> {
     const payload: SaveOfficialBlueprintRequest = {
       name: input.name,
-      requiredSetCount: input.requiredSetCount,
       sections: input.sections.map((section) => {
         const hasStrictSlotTimers = section.hasStrictSlotTimers
         const allowSlotCarryOver =

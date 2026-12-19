@@ -28,14 +28,14 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 53 thực thể trong Model")]
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 56 thực thể trong Model")]
     public void DbContext_Must_Contain_Exactly_36_Entity_Types()
     {
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(53,
-            "53 clean 3NF entities including the single-use Kiosk emergency-exit challenge");
+        entityTypes.Should().HaveCount(56,
+            "the schema includes recording takes and pending recording deletions");
 
         var expectedEntities = new[]
         {
@@ -79,6 +79,9 @@ public class DomainEntitiesAndDbContextTests
             typeof(RealExamSessionShift),
             typeof(StudentExamTicket),
             typeof(ExamQuestionSubmission),
+            typeof(PronunciationAssessment),
+            typeof(RecordingTake),
+            typeof(PendingRecordingDeletion),
             typeof(LecturerAudit),
             typeof(LecturerAuditDetail),
             typeof(AppealRequest),
@@ -101,7 +104,7 @@ public class DomainEntitiesAndDbContextTests
         }
     }
 
-    [Fact(DisplayName = "2. 53 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
+    [Fact(DisplayName = "2. 56 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
     public void Entities_Must_Map_To_Correct_Database_Tables()
     {
         using var context = CreateDbContext();
@@ -147,6 +150,9 @@ public class DomainEntitiesAndDbContextTests
             (typeof(RealExamSessionShift), "real_exam_session_shifts"),
             (typeof(StudentExamTicket), "student_exam_tickets"),
             (typeof(ExamQuestionSubmission), "exam_question_submissions"),
+            (typeof(PronunciationAssessment), "pronunciation_assessments"),
+            (typeof(RecordingTake), "recording_takes"),
+            (typeof(PendingRecordingDeletion), "pending_recording_deletions"),
             (typeof(LecturerAudit), "lecturer_audits"),
             (typeof(LecturerAuditDetail), "lecturer_audit_details"),
             (typeof(AppealRequest), "appeal_requests"),
@@ -362,7 +368,7 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(126, "the model includes the appeal target scope constraint");
+        allCheckConstraints.Count.Should().Be(129, "the model includes the appeal target scope and pronunciation assessment constraints");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()

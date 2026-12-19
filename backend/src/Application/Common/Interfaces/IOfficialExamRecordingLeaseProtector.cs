@@ -8,7 +8,9 @@ public sealed record OfficialExamRecordingLease(
     Guid? StructureSlotId,
     string DeviceId,
     DateTime IssuedAtUtc,
-    DateTime ExpiresAtUtc);
+    DateTime ExpiresAtUtc,
+    string? RecordingKey = null,
+    int PreviousCount = 0);
 
 public interface IOfficialExamRecordingLeaseProtector
 {

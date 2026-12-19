@@ -46,7 +46,11 @@ public sealed record OfficialBlueprintSlotDto(
     bool KeepStimulusVisible = true,
     string? QuestionTypeCode = null,
     IReadOnlyList<ItemGroupRule>? ItemGroups = null,
-    RoleplayRules? RoleplayRules = null);
+    RoleplayRules? RoleplayRules = null,
+    string? ScoringRuleNotes = null,
+    string? AuthoringGuidelineNotes = null,
+    int MaxReRecordings = 1,
+    bool AllowRecordingPlayback = true);
 
 public sealed record OfficialBlueprintSectionDto(
     Guid Id,
@@ -56,7 +60,9 @@ public sealed record OfficialBlueprintSectionDto(
     int DurationMinutes,
     List<OfficialBlueprintSlotDto> Slots,
     bool HasStrictSlotTimers = false,
-    bool AllowSlotCarryOver = false);
+    bool AllowSlotCarryOver = false,
+    string? ScoringRuleNotes = null,
+    string? AuthoringGuidelineNotes = null);
 
 public sealed record OfficialBlueprintDto(
     Guid Id,
@@ -123,9 +129,13 @@ public sealed class SaveOfficialBlueprintSlotInput
     public Guid? ContextSourceSlotId { get; set; }
     public int? ContextSourceGlobalOrderIndex { get; set; }
     public string? GradingMode { get; set; }
+    public int MaxReRecordings { get; set; } = 1;
+    public bool AllowRecordingPlayback { get; set; } = true;
     public int? MaxAudioPlays { get; set; }
     public bool AllowNotepad { get; set; }
     public bool KeepStimulusVisible { get; set; } = true;
+    public string? ScoringRuleNotes { get; set; }
+    public string? AuthoringGuidelineNotes { get; set; }
 }
 
 public sealed class SaveOfficialBlueprintSectionInput
@@ -136,12 +146,15 @@ public sealed class SaveOfficialBlueprintSectionInput
     public int DurationMinutes { get; set; }
     public bool HasStrictSlotTimers { get; set; }
     public bool AllowSlotCarryOver { get; set; }
+    public string? ScoringRuleNotes { get; set; }
+    public string? AuthoringGuidelineNotes { get; set; }
     public List<SaveOfficialBlueprintSlotInput> Slots { get; set; } = [];
 }
 
 public sealed class SaveOfficialBlueprintRequest
 {
     public string Name { get; set; } = string.Empty;
+    // Accepted for legacy clients only. The examination officer owns the session quantity.
     public int RequiredSetCount { get; set; } = 1;
     public List<SaveOfficialBlueprintSectionInput> Sections { get; set; } = [];
 }
@@ -375,14 +388,20 @@ internal static class OfficialBlueprintHelpers
                             : null,
                         GradingMode: sl.GradingMode,
                         MaxAudioPlays: sl.MaxAudioPlays,
+                        MaxReRecordings: sl.MaxReRecordings,
+                        AllowRecordingPlayback: sl.AllowRecordingPlayback,
                         AllowNotepad: sl.AllowNotepad,
                         KeepStimulusVisible: sl.KeepStimulusVisible,
                         QuestionTypeCode: sl.QuestionType?.Code,
                         ItemGroups: SlotPresentationRules.ReadGroups(sl.ItemGroupsJson),
-                        RoleplayRules: SlotPresentationRules.ReadRoleplay(sl.RoleplayRulesJson)))
+                        RoleplayRules: SlotPresentationRules.ReadRoleplay(sl.RoleplayRulesJson),
+                        ScoringRuleNotes: sl.ScoringRuleNotes,
+                        AuthoringGuidelineNotes: sl.AuthoringGuidelineNotes))
                     .ToList(),
                 HasStrictSlotTimers: sec.HasStrictSlotTimers,
-                AllowSlotCarryOver: sec.AllowSlotCarryOver)).ToList());
+                AllowSlotCarryOver: sec.AllowSlotCarryOver,
+                ScoringRuleNotes: sec.ScoringRuleNotes,
+                AuthoringGuidelineNotes: sec.AuthoringGuidelineNotes)).ToList());
     }
 }
 
@@ -509,12 +528,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 $"UNPROCESSABLE: Tên Khung đề không được trống và tối đa {ExamStructureBounds.MaxNameLength} ký tự.");
         }
 
-        if (req.RequiredSetCount is < ExamStructureBounds.MinRequiredSetCount or > ExamStructureBounds.MaxRequiredSetCount)
-        {
-            return Result<SaveOfficialBlueprintResponse>.Failure(
-                $"UNPROCESSABLE: Số bộ đề mục tiêu phải từ {ExamStructureBounds.MinRequiredSetCount} đến {ExamStructureBounds.MaxRequiredSetCount}.");
-        }
-
         if (req.Sections is null || req.Sections.Count == 0)
         {
             return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: Khung đề phải có ít nhất 1 Phần (Section).");
@@ -540,6 +553,16 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             if (!string.IsNullOrWhiteSpace(sec.Description) && sec.Description.Trim().Length > 1000)
             {
                 return Result<SaveOfficialBlueprintResponse>.Failure($"UNPROCESSABLE: Mô tả Phần \"{sec.Title.Trim()}\" tối đa 1000 ký tự.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(sec.ScoringRuleNotes) && sec.ScoringRuleNotes.Trim().Length > 2000)
+            {
+                return Result<SaveOfficialBlueprintResponse>.Failure($"UNPROCESSABLE: Quy chế chấm điểm chung của Phần \"{sec.Title.Trim()}\" tối đa 2000 ký tự.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(sec.AuthoringGuidelineNotes) && sec.AuthoringGuidelineNotes.Trim().Length > 2000)
+            {
+                return Result<SaveOfficialBlueprintResponse>.Failure($"UNPROCESSABLE: Quy chuẩn soạn đề của Phần \"{sec.Title.Trim()}\" tối đa 2000 ký tự.");
             }
 
             if (sec.DurationMinutes is < 1 or > 180)
@@ -568,6 +591,16 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 if (slot.QuestionTypeId == Guid.Empty)
                 {
                     return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: Mỗi Slot bắt buộc phải chọn Loại câu hỏi (questionTypeId).");
+                }
+
+                if (!string.IsNullOrWhiteSpace(slot.ScoringRuleNotes) && slot.ScoringRuleNotes.Trim().Length > 2000)
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure($"UNPROCESSABLE: Ghi chú quy chế chấm riêng cho vị trí trong Phần \"{sec.Title.Trim()}\" tối đa 2000 ký tự.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(slot.AuthoringGuidelineNotes) && slot.AuthoringGuidelineNotes.Trim().Length > 2000)
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure($"UNPROCESSABLE: Ghi chú quy chuẩn soạn đề riêng cho vị trí trong Phần \"{sec.Title.Trim()}\" tối đa 2000 ký tự.");
                 }
 
                 requestedTypeIds.Add(slot.QuestionTypeId);
@@ -710,12 +743,25 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
                 sumPoints += slot.MaxPoints;
 
+                var isEnglishProgram = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code);
+                var questionTypeCode = activeTypesById[slot.QuestionTypeId].Code;
+                var resolvedGradingMode = string.IsNullOrWhiteSpace(slot.GradingMode)
+                    ? QuestionArchetype.GetDefaultGradingMode(archetypeCode, isEnglishProgram, questionTypeCode)
+                    : slot.GradingMode.Trim().ToUpperInvariant();
+                if (!SlotGradingMode.IsValid(resolvedGradingMode)
+                    || !QuestionArchetype.IsCompatibleWithGradingMode(archetypeCode, resolvedGradingMode))
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure(
+                        $"UNPROCESSABLE: ARCHETYPE_GRADING_MODE_MISMATCH: Chế độ chấm '{resolvedGradingMode}' không tương thích với kiểu bài '{archetypeCode}' tại vị trí #{currentGlobalOrder}.");
+                }
+
+                var requiresVoiceOnly = QuestionArchetype.RequiresVoiceOnly(archetypeCode, resolvedGradingMode);
                 var inputMode = (slot.InputMode ?? string.Empty).Trim();
                 if (string.IsNullOrEmpty(inputMode))
                 {
-                    inputMode = archetypeCode == QuestionArchetype.TextWriting && !slot.TranscriptBufferSeconds.HasValue
-                        ? ExamInputMode.VoiceOnly
-                        : ExamInputMode.VoiceWithTranscriptEdit;
+                    inputMode = !requiresVoiceOnly && slot.TranscriptBufferSeconds.HasValue
+                        ? ExamInputMode.VoiceWithTranscriptEdit
+                        : ExamInputMode.VoiceOnly;
                 }
 
                 string canonicalInputMode;
@@ -729,6 +775,11 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 }
                 else if (string.Equals(inputMode, ExamInputMode.VoiceWithTranscriptEdit, StringComparison.OrdinalIgnoreCase))
                 {
+                    if (requiresVoiceOnly)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(
+                            $"UNPROCESSABLE: VOICE_ONLY_REQUIRED_FOR_ARCHETYPE: Vị trí #{currentGlobalOrder} ({archetypeCode}/{resolvedGradingMode}) bắt buộc chế độ ghi âm trực tiếp (VoiceOnly), không cho phép sửa văn bản nhận diện.");
+                    }
                     if (!slot.TranscriptBufferSeconds.HasValue || slot.TranscriptBufferSeconds.Value is < 10 or > 300)
                     {
                         return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: Slot ở chế độ VoiceWithTranscriptEdit yêu cầu transcriptBufferSeconds từ 10 đến 300 giây.");
@@ -740,20 +791,16 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: InputMode chỉ chấp nhận 'VoiceOnly' hoặc 'VoiceWithTranscriptEdit'.");
                 }
 
-                var resolvedGradingMode = string.IsNullOrWhiteSpace(slot.GradingMode)
-                    ? QuestionArchetype.GetDefaultGradingMode(archetypeCode)
-                    : slot.GradingMode.Trim().ToUpperInvariant();
-                if (!SlotGradingMode.IsValid(resolvedGradingMode)
-                    || !QuestionArchetype.IsCompatibleWithGradingMode(archetypeCode, resolvedGradingMode))
-                {
-                    return Result<SaveOfficialBlueprintResponse>.Failure(
-                        $"UNPROCESSABLE: ARCHETYPE_GRADING_MODE_MISMATCH: Chế độ chấm '{resolvedGradingMode}' không tương thích với kiểu bài '{archetypeCode}' tại vị trí #{currentGlobalOrder}.");
-                }
-
                 if (archetypeCode == QuestionArchetype.TextWriting && (slot.HasFollowUp || slot.MaxFollowUpQuestions != 0))
                 {
                     return Result<SaveOfficialBlueprintResponse>.Failure(
                         $"UNPROCESSABLE: ARCHETYPE_GRADING_MODE_MISMATCH: Kiểu bài TEXT_WRITING tại vị trí #{currentGlobalOrder} không hỗ trợ câu hỏi phụ (bắt buộc hasFollowUp = false, maxFollowUpQuestions = 0).");
+                }
+
+                if (QuestionArchetype.ForbidsFollowUp(archetypeCode) && (slot.HasFollowUp || slot.MaxFollowUpQuestions != 0))
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure(
+                        $"UNPROCESSABLE: ARCHETYPE_FOLLOW_UP_FORBIDDEN: Kiểu bài {archetypeCode} tại vị trí #{currentGlobalOrder} không hỗ trợ câu hỏi phụ (bắt buộc hasFollowUp = false, maxFollowUpQuestions = 0).");
                 }
 
                 if (!slot.HasFollowUp)
@@ -790,6 +837,15 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                         $"UNPROCESSABLE: INVALID_PREP_SECONDS: Thời gian chuẩn bị (prepSeconds) tại vị trí #{currentGlobalOrder} phải nằm trong khoảng 0 đến 600 giây.");
                 }
 
+                if (sec.HasStrictSlotTimers
+                    && slot.DurationSeconds.HasValue
+                    && slot.PrepSeconds.HasValue
+                    && slot.PrepSeconds.Value > slot.DurationSeconds.Value - 15)
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure(
+                        $"UNPROCESSABLE: INVALID_PREP_SECONDS: Thời gian chuẩn bị ({slot.PrepSeconds.Value}s) tại vị trí #{currentGlobalOrder} phải chừa ít nhất 15 giây trả lời trong tổng {slot.DurationSeconds.Value}s của vị trí.");
+                }
+
                 var ruleError = SlotPresentationRules.Validate(activeTypesById[slot.QuestionTypeId].Code,
                     slot.MinSubItems, slot.MaxSubItems, slot.ItemGroups, slot.RoleplayRules,
                     activeTypesById[slot.QuestionTypeId].ArchetypeCode);
@@ -804,6 +860,12 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 {
                     return Result<SaveOfficialBlueprintResponse>.Failure(
                         $"UNPROCESSABLE: INVALID_SUB_ITEMS_CORRIDOR: Hành lang số câu hỏi con [{slot.MinSubItems}..{slot.MaxSubItems}] tại vị trí #{currentGlobalOrder} không hợp lệ cho kiểu bài '{archetypeCode}'.");
+                }
+
+                if (slot.MaxReRecordings < 0)
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure(
+                        $"UNPROCESSABLE: INVALID_MAX_RE_RECORDINGS: Số lần ghi âm lại tại vị trí #{currentGlobalOrder} không được âm.");
                 }
 
                 if (slot.MaxAudioPlays.HasValue)
@@ -955,7 +1017,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             targetStructure.MediumCount = mediumCount;
             targetStructure.HardCount = hardCount;
             targetStructure.DurationMinutes = totalDuration;
-            targetStructure.RequiredSetCount = req.RequiredSetCount;
         }
         else
         {
@@ -996,7 +1057,6 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 MediumCount = mediumCount,
                 HardCount = hardCount,
                 DurationMinutes = totalDuration,
-                RequiredSetCount = req.RequiredSetCount,
                 IsActive = !useTwoPhaseActivation,
                 CreatedAt = now
             };
@@ -1016,7 +1076,9 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 Description = string.IsNullOrWhiteSpace(secIn.Description) ? null : secIn.Description.Trim(),
                 DurationMinutes = secIn.DurationMinutes,
                 HasStrictSlotTimers = secIn.HasStrictSlotTimers,
-                AllowSlotCarryOver = secIn.HasStrictSlotTimers && secIn.AllowSlotCarryOver
+                AllowSlotCarryOver = secIn.HasStrictSlotTimers && secIn.AllowSlotCarryOver,
+                ScoringRuleNotes = string.IsNullOrWhiteSpace(secIn.ScoringRuleNotes) ? null : secIn.ScoringRuleNotes.Trim(),
+                AuthoringGuidelineNotes = string.IsNullOrWhiteSpace(secIn.AuthoringGuidelineNotes) ? null : secIn.AuthoringGuidelineNotes.Trim()
             };
             db.ExamStructureSections.Add(secEntity);
 
@@ -1047,7 +1109,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     HasFollowUp = slIn.HasFollowUp,
                     MaxFollowUpQuestions = slIn.HasFollowUp ? slIn.MaxFollowUpQuestions : 0,
                     DurationSeconds = secIn.HasStrictSlotTimers ? slIn.DurationSeconds : null,
-                    PrepSeconds = slIn.PrepSeconds,
+                    PrepSeconds = null,
                     ItemGroupsJson = SlotPresentationRules.Serialize(slIn.ItemGroups is { Count: > 0 } ? slIn.ItemGroups : null),
                     RoleplayRulesJson = SlotPresentationRules.Serialize(slIn.RoleplayRules),
                     MinSubItems = slIn.MinSubItems,
@@ -1056,8 +1118,12 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     ContextSourceSlot = contextSourceEntity,
                     GradingMode = slotPlan.ResolvedGradingMode,
                     MaxAudioPlays = slIn.MaxAudioPlays,
+                    MaxReRecordings = slIn.MaxReRecordings,
+                    AllowRecordingPlayback = slIn.AllowRecordingPlayback,
                     AllowNotepad = slIn.AllowNotepad,
-                    KeepStimulusVisible = slIn.KeepStimulusVisible
+                    KeepStimulusVisible = slIn.KeepStimulusVisible,
+                    ScoringRuleNotes = string.IsNullOrWhiteSpace(slIn.ScoringRuleNotes) ? null : slIn.ScoringRuleNotes.Trim(),
+                    AuthoringGuidelineNotes = string.IsNullOrWhiteSpace(slIn.AuthoringGuidelineNotes) ? null : slIn.AuthoringGuidelineNotes.Trim()
                 };
                 createdSlotByGlobalOrder[slotEntity.GlobalOrderIndex] = slotEntity;
                 db.ExamStructureSlots.Add(slotEntity);

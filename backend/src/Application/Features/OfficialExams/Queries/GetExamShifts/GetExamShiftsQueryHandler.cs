@@ -117,6 +117,8 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 sh.SessionId,
                 sh.ShiftName,
                 sh.RoomLab,
+                sh.OriginalStartTime,
+                sh.OriginalEndTime,
                 sh.StartTime,
                 sh.EndTime,
                 sh.ProctorUserId,
@@ -189,7 +191,9 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 sh.EnableKeyboardLockdown,
                 sh.PolicyVersion,
                 sh.EnableFocusMonitoring,
-                GradingFinalizedAt: sh.GradingFinalizedAt);
+                GradingFinalizedAt: sh.GradingFinalizedAt,
+                OriginalStartTime: sh.OriginalStartTime,
+                OriginalEndTime: sh.OriginalEndTime);
         }).ToList();
 
         return Result<List<ExamShiftResponse>>.Success(shifts);

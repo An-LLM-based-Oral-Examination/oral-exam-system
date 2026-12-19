@@ -7,6 +7,7 @@ export interface QuestionArchetypeMeta {
   label: string
   shortLabel: string
   description: string
+  kioskBehaviorSummary: string
   badgeTone: ArchetypeBadgeTone
   allowedGradingModes: readonly SlotGradingMode[]
   defaultGradingMode: SlotGradingMode
@@ -14,12 +15,53 @@ export interface QuestionArchetypeMeta {
   defaultMinSubItems: number
   defaultMaxSubItems: number
   maxSubItemsCeiling: number
+  supportsSubItems: boolean
+  supportsFollowUp: boolean
   requiresContextSource: boolean
   forbidsFollowUp: boolean
+  mandatoryVoiceOnly: boolean
   supportsAudioStimulus: boolean
   supportsNotepad: boolean
   supportsKeepStimulusVisible: boolean
+  defaultKeepStimulusVisible: boolean
   isSimpleStandard: boolean
+}
+
+export const ARCHETYPE_BADGE_CLASSES: Readonly<Record<ArchetypeBadgeTone, string>> = {
+  slate:
+    'inline-flex items-center rounded-full border border-[#CBD8E6] bg-[#F4F7FA] px-2.5 py-0.5 text-xs font-semibold text-[#1E3A5F]',
+  blue:
+    'inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-semibold text-[#1C4D8D]',
+  emerald:
+    'inline-flex items-center rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 text-xs font-semibold text-[#14765e]',
+  amber:
+    'inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-semibold text-[#94600e]',
+  violet:
+    'inline-flex items-center rounded-full border border-[#cfc0ef] bg-[#f2edfc] px-2.5 py-0.5 text-xs font-semibold text-[#5b34a6]',
+  cyan:
+    'inline-flex items-center rounded-full border border-[#99d8e6] bg-[#ebf9fc] px-2.5 py-0.5 text-xs font-semibold text-[#0e6b7e]',
+  rose:
+    'inline-flex items-center rounded-full border border-[#f3bdc9] bg-[#fff1f3] px-2.5 py-0.5 text-xs font-semibold text-[#9f1239]',
+}
+
+export const ARCHETYPE_ACCENT_BORDER_CLASSES: Readonly<Record<ArchetypeBadgeTone, string>> = {
+  slate: 'border-l-[#64748B]',
+  blue: 'border-l-[#1C4D8D]',
+  emerald: 'border-l-[#14765e]',
+  amber: 'border-l-[#d97706]',
+  violet: 'border-l-[#6d28d9]',
+  cyan: 'border-l-[#0e7490]',
+  rose: 'border-l-[#be123c]',
+}
+
+export const ARCHETYPE_DOT_CLASSES: Readonly<Record<ArchetypeBadgeTone, string>> = {
+  slate: 'bg-[#64748B]',
+  blue: 'bg-[#1C4D8D]',
+  emerald: 'bg-[#14765e]',
+  amber: 'bg-[#d97706]',
+  violet: 'bg-[#6d28d9]',
+  cyan: 'bg-[#0e7490]',
+  rose: 'bg-[#be123c]',
 }
 
 export interface SlotGradingModeMeta {
@@ -33,6 +75,7 @@ export interface SlotGradingModeMeta {
 export interface ParsedAuthoringConfig {
   minWords?: number | null
   maxWords?: number | null
+  prepSeconds?: number | null
 }
 
 export const QUESTION_ARCHETYPE_CODES: readonly QuestionArchetype[] = [
@@ -58,6 +101,8 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     label: 'Vấn đáp chuẩn',
     shortLabel: 'Vấn đáp chuẩn',
     description: 'Câu hỏi vấn đáp đơn chuẩn, ghi âm câu trả lời miệng và chấm theo Rubric.',
+    kioskBehaviorSummary:
+      'Ghi âm vấn đáp trực tiếp · Hỏi đáp đơn lẻ theo Rubric 10 điểm (hỗ trợ câu hỏi phụ nếu bật).',
     badgeTone: 'slate',
     allowedGradingModes: ['TRANSCRIPT_RUBRIC', 'AUDIO_NATIVE_RUBRIC'],
     defaultGradingMode: 'TRANSCRIPT_RUBRIC',
@@ -65,11 +110,15 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     defaultMinSubItems: 0,
     defaultMaxSubItems: 0,
     maxSubItemsCeiling: 20,
+    supportsSubItems: false,
+    supportsFollowUp: true,
     requiresContextSource: false,
     forbidsFollowUp: false,
+    mandatoryVoiceOnly: false,
     supportsAudioStimulus: false,
     supportsNotepad: false,
     supportsKeepStimulusVisible: false,
+    defaultKeepStimulusVisible: true,
     isSimpleStandard: true,
   },
   STIMULUS_MULTI_ORAL: {
@@ -78,18 +127,24 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     shortLabel: 'Ngữ liệu · Đa câu',
     description:
       'Bài đọc, tình huống hoặc file nghe R2 đi kèm bảng nháp và danh sách câu hỏi con trả lời miệng.',
+    kioskBehaviorSummary:
+      'Hiển thị ngữ liệu chung (bài đọc / file nghe R2) kèm chuỗi câu con trả lời miệng; khóa chế độ Chỉ ghi âm (không sửa transcript) khi chấm Audio trực tiếp.',
     badgeTone: 'blue',
-    allowedGradingModes: ['TRANSCRIPT_RUBRIC', 'AUDIO_NATIVE_RUBRIC'],
+    allowedGradingModes: ['AUDIO_NATIVE_RUBRIC', 'TRANSCRIPT_RUBRIC'],
     defaultGradingMode: 'TRANSCRIPT_RUBRIC',
     minSubItemsFloor: 1,
     defaultMinSubItems: 1,
     defaultMaxSubItems: 5,
     maxSubItemsCeiling: 20,
+    supportsSubItems: true,
+    supportsFollowUp: false,
     requiresContextSource: false,
     forbidsFollowUp: false,
+    mandatoryVoiceOnly: false,
     supportsAudioStimulus: true,
     supportsNotepad: true,
     supportsKeepStimulusVisible: true,
+    defaultKeepStimulusVisible: true,
     isSimpleStandard: false,
   },
   TEXT_WRITING: {
@@ -98,6 +153,8 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     shortLabel: 'Viết luận',
     description:
       'Thí sinh gõ bài viết trực tiếp (không cần ghi âm hay lưu audio R2), chấm trực tiếp văn bản theo Rubric.',
+    kioskBehaviorSummary:
+      'Gõ bài viết văn bản (không ghi âm, không câu hỏi phụ) · Tự động lưu nháp · Chấm thẳng theo Rubric Writing.',
     badgeTone: 'emerald',
     allowedGradingModes: ['TEXT_RUBRIC'],
     defaultGradingMode: 'TEXT_RUBRIC',
@@ -105,11 +162,15 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     defaultMinSubItems: 0,
     defaultMaxSubItems: 0,
     maxSubItemsCeiling: 20,
+    supportsSubItems: false,
+    supportsFollowUp: false,
     requiresContextSource: false,
     forbidsFollowUp: true,
+    mandatoryVoiceOnly: false,
     supportsAudioStimulus: false,
     supportsNotepad: false,
     supportsKeepStimulusVisible: false,
+    defaultKeepStimulusVisible: true,
     isSimpleStandard: false,
   },
   ORAL_CLOZE_READ_ALOUD: {
@@ -117,19 +178,25 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     label: 'Đọc to điền khuyết',
     shortLabel: 'Đọc điền khuyết',
     description:
-      'Thí sinh đọc to đoạn văn bản có từ khuyết, chấm phát âm và độ chính xác trực tiếp từ âm thanh.',
+      'Thí sinh đọc từng từ và ghi âm riêng. Đề cũ không có từ riêng vẫn dùng đoạn văn điền khuyết.',
+    kioskBehaviorSummary:
+      'Mỗi từ có một bản ghi riêng. Không sửa bản nhận dạng hoặc sinh câu hỏi phụ.',
     badgeTone: 'amber',
-    allowedGradingModes: ['AUDIO_NATIVE_RUBRIC', 'TRANSCRIPT_RUBRIC'],
+    allowedGradingModes: ['AUDIO_NATIVE_RUBRIC'],
     defaultGradingMode: 'AUDIO_NATIVE_RUBRIC',
     minSubItemsFloor: 0,
-    defaultMinSubItems: 0,
-    defaultMaxSubItems: 0,
+    defaultMinSubItems: 1,
+    defaultMaxSubItems: 1,
     maxSubItemsCeiling: 20,
+    supportsSubItems: true,
+    supportsFollowUp: false,
     requiresContextSource: false,
-    forbidsFollowUp: false,
+    forbidsFollowUp: true,
+    mandatoryVoiceOnly: true,
     supportsAudioStimulus: false,
     supportsNotepad: false,
-    supportsKeepStimulusVisible: true,
+    supportsKeepStimulusVisible: false,
+    defaultKeepStimulusVisible: true,
     isSimpleStandard: false,
   },
   ORAL_REPRODUCTION: {
@@ -138,6 +205,8 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     shortLabel: 'Đối chiếu chéo',
     description:
       'Ẩn bài làm ở vị trí nguồn phía trước và yêu cầu thí sinh trình bày miệng để AI đối chiếu chéo.',
+    kioskBehaviorSummary:
+      'Bắt buộc ghi âm trực tiếp (không sửa transcript, không câu hỏi phụ) · Tự động ẩn bài viết nguồn · AI đối chiếu liên phần kèm âm thanh gốc.',
     badgeTone: 'violet',
     allowedGradingModes: ['CROSS_BLOCK_CHECK'],
     defaultGradingMode: 'CROSS_BLOCK_CHECK',
@@ -145,11 +214,15 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     defaultMinSubItems: 0,
     defaultMaxSubItems: 0,
     maxSubItemsCeiling: 20,
+    supportsSubItems: false,
+    supportsFollowUp: false,
     requiresContextSource: true,
-    forbidsFollowUp: false,
+    forbidsFollowUp: true,
+    mandatoryVoiceOnly: true,
     supportsAudioStimulus: false,
     supportsNotepad: false,
     supportsKeepStimulusVisible: false,
+    defaultKeepStimulusVisible: false,
     isSimpleStandard: false,
   },
   AUDIO_PROMPT_ORAL: {
@@ -158,18 +231,24 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     shortLabel: 'Nghe hỏi · Trả lời',
     description:
       'Thí sinh nghe từng câu hỏi phát sẵn từ audio TTS và trả lời miệng lần lượt theo từng câu con.',
+    kioskBehaviorSummary:
+      'Bắt buộc ghi âm trực tiếp (không sửa transcript, không câu hỏi phụ) · Ẩn đề chữ, chỉ phát từng clip câu hỏi · Mặc định chấm âm thanh trực tiếp.',
     badgeTone: 'cyan',
-    allowedGradingModes: ['TRANSCRIPT_RUBRIC', 'AUDIO_NATIVE_RUBRIC'],
-    defaultGradingMode: 'TRANSCRIPT_RUBRIC',
+    allowedGradingModes: ['AUDIO_NATIVE_RUBRIC', 'TRANSCRIPT_RUBRIC'],
+    defaultGradingMode: 'AUDIO_NATIVE_RUBRIC',
     minSubItemsFloor: 1,
     defaultMinSubItems: 1,
     defaultMaxSubItems: 5,
     maxSubItemsCeiling: 20,
+    supportsSubItems: true,
+    supportsFollowUp: false,
     requiresContextSource: false,
-    forbidsFollowUp: false,
+    forbidsFollowUp: true,
+    mandatoryVoiceOnly: true,
     supportsAudioStimulus: false,
     supportsNotepad: true,
     supportsKeepStimulusVisible: false,
+    defaultKeepStimulusVisible: false,
     isSimpleStandard: false,
   },
   AI_ROLEPLAY: {
@@ -177,18 +256,24 @@ export const QUESTION_ARCHETYPE_META: Readonly<Record<QuestionArchetype, Questio
     label: 'Nhập vai đối thoại AI',
     shortLabel: 'Nhập vai AI',
     description: 'Thí sinh hội thoại nhiều lượt cùng AI theo tình huống đóng vai (Cue Card).',
+    kioskBehaviorSummary:
+      'Bắt buộc ghi âm trực tiếp (không sửa transcript) · Thẻ 2 vai & gợi ý · Hỗ trợ lượt hỏi đáp đóng vai cùng AI.',
     badgeTone: 'rose',
-    allowedGradingModes: ['TRANSCRIPT_RUBRIC', 'AUDIO_NATIVE_RUBRIC'],
-    defaultGradingMode: 'TRANSCRIPT_RUBRIC',
+    allowedGradingModes: ['AUDIO_NATIVE_RUBRIC', 'TRANSCRIPT_RUBRIC'],
+    defaultGradingMode: 'AUDIO_NATIVE_RUBRIC',
     minSubItemsFloor: 0,
     defaultMinSubItems: 0,
     defaultMaxSubItems: 0,
     maxSubItemsCeiling: 20,
+    supportsSubItems: false,
+    supportsFollowUp: true,
     requiresContextSource: false,
     forbidsFollowUp: false,
+    mandatoryVoiceOnly: true,
     supportsAudioStimulus: false,
     supportsNotepad: false,
     supportsKeepStimulusVisible: true,
+    defaultKeepStimulusVisible: true,
     isSimpleStandard: false,
   },
 } as const
@@ -206,7 +291,7 @@ export const SLOT_GRADING_MODE_META: Readonly<Record<SlotGradingMode, SlotGradin
     label: 'Nghe trực tiếp âm thanh + Rubric',
     shortLabel: 'Audio trực tiếp',
     description:
-      'Chấm trực tiếp tệp ghi âm bằng AI đa phương thức (có dự phòng Whisper nếu quá tải).',
+      'Chấm trực tiếp tệp ghi âm bằng AI đa phương thức (phát âm, trôi chảy, ngữ điệu; có dự phòng Whisper nếu quá tải).',
     badgeTone: 'amber',
   },
   TEXT_RUBRIC: {
@@ -220,7 +305,8 @@ export const SLOT_GRADING_MODE_META: Readonly<Record<SlotGradingMode, SlotGradin
     code: 'CROSS_BLOCK_CHECK',
     label: 'Đối chiếu chéo với vị trí nguồn',
     shortLabel: 'Đối chiếu chéo',
-    description: 'Nạp bài làm của thí sinh tại vị trí nguồn phía trước để AI đối chiếu khi chấm.',
+    description:
+      'Nạp bài viết nguồn phía trước và đính kèm tệp âm thanh bài nói để AI đối chiếu tính trung thực song song chấm phát âm/trôi chảy.',
     badgeTone: 'violet',
   },
 } as const
@@ -291,6 +377,47 @@ export function getDefaultGradingMode(archetype: QuestionArchetype): SlotGrading
   return getArchetypeMeta(archetype).defaultGradingMode
 }
 
+export function isEnglishCourseCode(courseCode?: string | null): boolean {
+  if (!courseCode) return false
+  return /^(ENT|PEN)/i.test(courseCode.trim())
+}
+
+const ENGLISH_AUDIO_NATIVE_STIMULUS_CODES = new Set([
+  'READING_MULTI_ORAL',
+  'LISTENING_SPEAKING',
+  'CUE_CARD_MULTI',
+])
+
+export function getDefaultGradingModeForQuestionType(
+  archetype: QuestionArchetype,
+  questionTypeCode?: string | null,
+  courseCode?: string | null,
+): SlotGradingMode {
+  if (archetype === 'TEXT_WRITING') return 'TEXT_RUBRIC'
+  if (archetype === 'ORAL_REPRODUCTION') return 'CROSS_BLOCK_CHECK'
+  if (
+    archetype === 'ORAL_CLOZE_READ_ALOUD' ||
+    archetype === 'AI_ROLEPLAY' ||
+    archetype === 'AUDIO_PROMPT_ORAL'
+  ) {
+    return 'AUDIO_NATIVE_RUBRIC'
+  }
+  if (archetype === 'STIMULUS_MULTI_ORAL') {
+    const normalizedCode = questionTypeCode?.trim().toUpperCase() ?? ''
+    if (ENGLISH_AUDIO_NATIVE_STIMULUS_CODES.has(normalizedCode) || isEnglishCourseCode(courseCode)) {
+      return 'AUDIO_NATIVE_RUBRIC'
+    }
+  }
+  return getDefaultGradingMode(archetype)
+}
+
+export function requiresMandatoryVoiceOnly(
+  archetype: QuestionArchetype,
+  gradingMode: SlotGradingMode,
+): boolean {
+  return getArchetypeMeta(archetype).mandatoryVoiceOnly || gradingMode === 'AUDIO_NATIVE_RUBRIC'
+}
+
 export function isGradingModeAllowed(
   archetype: QuestionArchetype,
   mode: SlotGradingMode,
@@ -347,9 +474,13 @@ export function parseAuthoringConfig(json?: string | null): ParsedAuthoringConfi
     const record = parsed as Record<string, unknown>
     const minWords = readOptionalPositiveInt(record.minWords ?? record.MinWords)
     const maxWords = readOptionalPositiveInt(record.maxWords ?? record.MaxWords)
+    const prepSeconds = readOptionalPositiveInt(
+      record.prepSeconds ?? record.PrepSeconds ?? record.prep_seconds,
+    )
     const result: ParsedAuthoringConfig = {}
     if (minWords !== undefined) result.minWords = minWords
     if (maxWords !== undefined) result.maxWords = maxWords
+    if (prepSeconds !== undefined) result.prepSeconds = prepSeconds
     return result
   } catch {
     return {}

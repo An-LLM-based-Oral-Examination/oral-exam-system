@@ -52,7 +52,7 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                 var session = await _context.OfficialExamSessions
                     .AsNoTracking()
                     .Where(s => s.Id == request.SessionId)
-                    .Select(s => new { s.Id, s.Status, s.ExamAttemptType, s.SemesterId, s.CourseId, s.ExamStructureId })
+                    .Select(s => new { s.Id, s.Status, s.ExamAttemptType, s.SemesterId, s.CourseId, s.ExamStructureId, s.RequiredSetCount, s.ExamDistributionMode })
                     .FirstOrDefaultAsync(ct);
                 if (session is null)
                 {
@@ -132,12 +132,23 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     return Result<ExamShiftResponse>.Failure(scheduleConflict);
                 }
 
+                if (session.RequiredSetCount is int requested && session.ExamDistributionMode == OralExamination.Domain.Enums.ExamDistributionModes.SharedPerShift)
+                {
+                    var rooms = await ExamPaperRules.ActiveRooms(_context, [session.Id]).ToListAsync(ct);
+                    var slots = rooms.Select(r => (r.OriginalStart, r.OriginalEnd)).Append((startTimeUtc, endTimeUtc)).Distinct().Count();
+                    if (slots > requested)
+                        return Result<ExamShiftResponse>.Failure(
+                            $"CONFLICT: Cần ít nhất {slots} bộ đề cho {slots} ca thi. Số bộ đề đã yêu cầu là {requested}.");
+                }
+
                 var shift = new RealExamSessionShift
                 {
                     SessionId = request.SessionId,
                     ShiftName = request.ShiftName!.Trim(),
                     RoomLab = request.RoomLab!.Trim(),
                     MaxSeats = request.MaxSeats,
+                    OriginalStartTime = startTimeUtc,
+                    OriginalEndTime = endTimeUtc,
                     StartTime = startTimeUtc,
                     EndTime = endTimeUtc,
                     ProctorUserId = proctor.Id,
@@ -201,7 +212,9 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     EnforceUniqueDevice: shift.EnforceUniqueDevice,
                     EnableKeyboardLockdown: shift.EnableKeyboardLockdown,
                     EnableFocusMonitoring: shift.EnableFocusMonitoring,
-                    PolicyVersion: shift.PolicyVersion));
+                    PolicyVersion: shift.PolicyVersion,
+                    OriginalStartTime: shift.OriginalStartTime,
+                    OriginalEndTime: shift.OriginalEndTime));
             },
             cancellationToken);
     }
