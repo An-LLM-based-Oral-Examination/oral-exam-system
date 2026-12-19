@@ -26,8 +26,31 @@ public static class SpeechCourseLanguage
 
     public const string EnglishProgramCode = "ENT";
 
-    public static bool UsesEnglishStt(string? academicProgramCode) =>
-        string.Equals(academicProgramCode, EnglishProgramCode, StringComparison.OrdinalIgnoreCase);
+    private static readonly Regex EnglishProgramCodeRegex = new(
+        @"^(ENT|PEN)[0-9]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    /// <summary>
+    /// Chương trình học tiếng Anh (ENT, ENT27, PEN, PEN27...) dùng STT tiếng Anh; khớp ExamDistributionModes.Resolve.
+    /// </summary>
+    public static bool UsesEnglishStt(string? academicProgramCode)
+    {
+        if (string.IsNullOrWhiteSpace(academicProgramCode))
+        {
+            return false;
+        }
+
+        return EnglishProgramCodeRegex.IsMatch(academicProgramCode.Trim());
+    }
+
+    /// <summary>
+    /// Kiểm tra ngôn ngữ STT tiếng Anh theo mã chương trình học; chỉ fallback sang mã môn học khi chưa gắn AcademicProgram.
+    /// </summary>
+    public static bool UsesEnglishStt(string? academicProgramCode, string? courseCode) =>
+        !string.IsNullOrWhiteSpace(academicProgramCode)
+            ? UsesEnglishStt(academicProgramCode)
+            : UsesEnglishStt(courseCode);
 
     public static bool IsEnglishHint(string? vocabularyHint) =>
         string.Equals(vocabularyHint?.Trim(), EnglishHint, StringComparison.OrdinalIgnoreCase);

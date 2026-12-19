@@ -19,7 +19,8 @@ public static partial class ClozeTargetWordsExtractor
         "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
-        "number", "blank", "blanks", "item", "question", "gap", "word", "answer", "no"
+        "number", "blank", "blanks", "item", "question", "gap", "word", "answer", "no",
+        "uh", "um", "uhm", "umm", "erm", "hmm"
     };
 
     [GeneratedRegex(@"\[\s*(?:[A-Za-z0-9_-]+\s+)?Keys?\s*:(?<body>[^\]]+)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]

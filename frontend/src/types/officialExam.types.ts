@@ -87,6 +87,14 @@ export interface PronunciationWordEvidence {
   suspectedMissingEnding?: boolean
 }
 
+/** Trạng thái chấm phát âm Azure do BE trả về (additive, tương thích ngược). */
+export type PronunciationAssessmentStatus =
+  | 'AVAILABLE'
+  | 'NOT_ENABLED'
+  | 'PENDING'
+  | 'NO_SPEECH'
+  | 'SERVICE_ERROR'
+
 export interface PronunciationAssessmentEvidence {
   provider: string
   assessmentMode: 'SCRIPTED' | 'UNSCRIPTED' | string
@@ -145,6 +153,7 @@ export interface AuditMainSubmissionItem {
   criterionDetails?: AuditCriterionEvidenceItem[]
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
+  pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -163,6 +172,7 @@ export interface AuditFollowUpEvidenceItem {
   dualModelGrading?: DualModelGradingSummary | null
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
+  pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
 }
 
 export interface AuditEvidenceItem {
@@ -212,6 +222,7 @@ export interface AuditEvidenceItem {
   followUpItems?: AuditFollowUpEvidenceItem[]
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
+  pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
 }
 
 export interface ExamAntiCheatLog {
@@ -564,6 +575,20 @@ export interface BulkExamTicketImportCommitResult {
   tickets: ExamTicket[]
 }
 
+export interface KioskRecordingTakeDto {
+  takeNumber: number
+  playbackUrl: string | null
+}
+
+export interface KioskRecordingStateDto {
+  questionItemId: string | null
+  recordingCount: number
+  playbackUrl: string | null
+  selectedTakeNumber: number
+  isFinalized: boolean
+  takes?: KioskRecordingTakeDto[] | null
+}
+
 export interface WorkstationExamQuestion {
   englishStt?: boolean
   questionId: string
@@ -602,6 +627,7 @@ export interface WorkstationExamQuestion {
   authoringConfigJson?: string | null
   items?: KioskQuestionItemDto[]
   savedWritingDraft?: KioskWritingDraftStateDto | null
+  recordingStates?: KioskRecordingStateDto[] | null
 }
 
 export interface StudentWorkstationTicket {
@@ -632,6 +658,7 @@ export interface StudentWorkstationTicket {
   directCheckInVerificationStatus?: DirectCheckInVerificationStatus
   directCheckInVerificationRequestedAtUtc?: string | null
   directCheckInVerificationConfirmedAtUtc?: string | null
+  examDistributionMode?: ExamDistributionMode
 }
 
 export interface TicketCheckInPhotoResponse {

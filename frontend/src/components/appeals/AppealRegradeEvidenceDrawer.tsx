@@ -18,7 +18,7 @@ import type {
   AuditMainSubmissionItem,
 } from '@/types/officialExam.types'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
-import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
+import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   buildRubricMarkerLookup,
@@ -141,6 +141,8 @@ export function AppealRegradeEvidenceDrawer({
     (WaveformSeekRequest & { submissionId: string }) | null
   >(null)
   const loadEpochRef = useRef(0)
+  const attemptedAppealIdRef = useRef<string | null>(null)
+  const loadedAppealIdRef = useRef<string | null>(null)
   const waveformContainerRef = useRef<HTMLDivElement>(null)
   const followUpWaveformRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const rubricTableRef = useRef<HTMLDivElement>(null)
@@ -152,15 +154,20 @@ export function AppealRegradeEvidenceDrawer({
 
   const loadEvidence = useCallback(async () => {
     if (!open || !appealId || typeof appealsService.getEvidence !== 'function') return
+    attemptedAppealIdRef.current = appealId
     const epoch = ++loadEpochRef.current
     setLoading(true)
     setError('')
     try {
       const item = await appealsService.getEvidence(appealId)
       if (epoch !== loadEpochRef.current) return
+      loadedAppealIdRef.current = appealId
       setLoadedState({ appealId, item })
     } catch (loadError) {
       if (epoch !== loadEpochRef.current) return
+      if (loadedAppealIdRef.current === appealId) {
+        loadedAppealIdRef.current = null
+      }
       setLoadedState({ appealId, item: null })
       setError(
         userMessage(
@@ -178,22 +185,24 @@ export function AppealRegradeEvidenceDrawer({
   useEffect(() => {
     if (!open) {
       loadEpochRef.current += 1
+      attemptedAppealIdRef.current = null
       return
     }
-    if (initialEvidence && loadedState.appealId !== appealId) {
+    if (initialEvidence && loadedAppealIdRef.current !== appealId) {
       return
     }
-    if (loadedState.appealId === appealId && loadedState.item) {
+    if (loadedAppealIdRef.current === appealId || attemptedAppealIdRef.current === appealId) {
       return
     }
     const timer = window.setTimeout(() => {
+      attemptedAppealIdRef.current = appealId
       void loadEvidence()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       loadEpochRef.current += 1
     }
-  }, [appealId, initialEvidence, loadEvidence, loadedState.appealId, loadedState.item, open])
+  }, [appealId, initialEvidence, loadEvidence, open])
 
   useEffect(() => {
     if (!open) return
@@ -374,6 +383,12 @@ export function AppealRegradeEvidenceDrawer({
     onClose()
   }
 
+  const rawMainPronunciationStatus =
+    activeSub?.pronunciationAssessmentStatus ??
+    (!mainSubmissions.length ? evidence?.pronunciationAssessmentStatus : null) ??
+    null
+  const shownMainPronunciationStatus =
+    rawMainPronunciationStatus === 'NOT_ENABLED' ? null : rawMainPronunciationStatus
   const ticketTotalAi = evidence ? (evidence.ticketTotalAiScore ?? evidence.aiScore) : null
   const ticketTotalFinal = evidence ? (evidence.ticketTotalFinalScore ?? evidence.finalScore) : null
   const followUps = evidence
@@ -639,9 +654,14 @@ export function AppealRegradeEvidenceDrawer({
                       onSeekHandled={handleWaveformSeekHandled}
                     />
                   </div>
-                  {(activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? evidence.pronunciationAssessment : null)) && (
-                    <PronunciationAssessmentCard
-                      assessment={(activeSub?.pronunciationAssessment ?? evidence.pronunciationAssessment)!}
+                  {!activeIsMissing && (
+                    <PronunciationAssessmentPanel
+                      assessment={
+                        activeSub?.pronunciationAssessment ??
+                        (!mainSubmissions.length ? evidence.pronunciationAssessment : null)
+                      }
+                      status={shownMainPronunciationStatus}
+                      maxWordPoints={activeMaxPoints}
                       onSeekToMs={
                         activeAudioUrl
                           ? (offsetMs) => {
@@ -960,28 +980,32 @@ export function AppealRegradeEvidenceDrawer({
                             />
                           </div>
                         ) : null}
-                        {item.pronunciationAssessment ? (
-                          <PronunciationAssessmentCard
-                            compact
-                            assessment={item.pronunciationAssessment}
-                            onSeekToMs={
-                              item.audioR2Url
-                                ? (offsetMs) => {
-                                    seekNonceRef.current += 1
-                                    setFollowUpSeekState({
-                                      submissionId: item.submissionId,
-                                      timeSec: Math.max(0, offsetMs / 1000),
-                                      nonce: seekNonceRef.current,
-                                      autoPlay: true,
-                                    })
-                                    scrollElementIntoViewNearest(
-                                      followUpWaveformRefs.current[item.submissionId],
-                                    )
-                                  }
-                                : undefined
-                            }
-                          />
-                        ) : null}
+                        <PronunciationAssessmentPanel
+                          compact
+                          assessment={item.pronunciationAssessment}
+                          status={
+                            item.pronunciationAssessmentStatus === 'NOT_ENABLED'
+                              ? null
+                              : item.pronunciationAssessmentStatus
+                          }
+                          maxWordPoints={activeMaxPoints}
+                          onSeekToMs={
+                            item.audioR2Url
+                              ? (offsetMs) => {
+                                  seekNonceRef.current += 1
+                                  setFollowUpSeekState({
+                                    submissionId: item.submissionId,
+                                    timeSec: Math.max(0, offsetMs / 1000),
+                                    nonce: seekNonceRef.current,
+                                    autoPlay: true,
+                                  })
+                                  scrollElementIntoViewNearest(
+                                    followUpWaveformRefs.current[item.submissionId],
+                                  )
+                                }
+                              : undefined
+                          }
+                        />
                       </article>
                       )
                     })}

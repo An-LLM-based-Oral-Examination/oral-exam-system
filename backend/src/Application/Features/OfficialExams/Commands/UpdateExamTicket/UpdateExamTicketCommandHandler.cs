@@ -370,6 +370,9 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         if (isRoomChange && ticket.SessionSetId.HasValue)
         {
             var plan = await ExamSetAllocationPlan.LoadAsync(_context, targetShift.SessionId, cancellationToken);
+            if (!plan.IsValid)
+                return Result<ExamTicketResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
+
             var replacement = plan.Reserve(targetShift.Id, 1, preferredSet: ticket.SessionSetId).SingleOrDefault();
             if (replacement is null)
                 return Result<ExamTicketResponse>.Failure($"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet}");

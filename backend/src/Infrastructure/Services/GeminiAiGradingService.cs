@@ -355,7 +355,8 @@ public partial class GeminiAiGradingService : IAiGradingService, IAudioNativeGra
 
         var inlineAudio = TryResolveStudentAudioInlineData(request, studentAudioBase64, studentAudioMimeType);
         var allowAudioNativeWithoutTranscript = inlineAudio.HasValue
-            && string.Equals(request.GradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase);
+            && (string.Equals(request.GradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(request.GradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase));
 
         if (string.IsNullOrWhiteSpace(sanitizedTranscript) && !allowAudioNativeWithoutTranscript)
         {
@@ -598,12 +599,14 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         object[] messageParts = BuildGeminiMessageParts(prompt, inlineImage, inlineAudio);
 
         var candidateUrls = BuildCandidateUrls(request.StrictSingleModel);
+        var initialThinkingLevel = !request.StrictSingleModel && request.IsFollowUp ? "low" : null;
         var (response, lastError, lastTransientStatusCode) = await InvokeGeminiCandidatesAsync(
             messageParts,
             temperature: 0.0,
             candidateUrls,
             cancellationToken,
-            hasInlineAudio: inlineAudio.HasValue);
+            hasInlineAudio: inlineAudio.HasValue,
+            thinkingLevelOverride: initialThinkingLevel);
 
         var usedAudioNativeFallback = false;
         if (inlineAudio.HasValue
@@ -1068,15 +1071,29 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         double temperature,
         List<string> candidateUrls,
         CancellationToken cancellationToken,
-        bool hasInlineAudio = false)
+        bool hasInlineAudio = false,
+        string? thinkingLevelOverride = null)
     {
         HttpResponseMessage? response = null;
         string lastError = "Tất cả Gemini API Key đều không hợp lệ hoặc đã bị vô hiệu hóa.";
         HttpStatusCode? lastTransientStatusCode = null;
         HttpStatusCode? lastObservedStatusCode = null;
         var hasAttemptedAnyKey = false;
+        var effectiveThinkingLevel = string.IsNullOrWhiteSpace(thinkingLevelOverride)
+            ? _councilThinkingLevel
+            : DualModelGradingOptions.NormalizeThinkingLevel(thinkingLevelOverride);
+        var shouldBypassHandlerRetry = _candidateApiKeys.Count > 1;
+        var primaryModelForCooldown = candidateUrls.Count > 0
+            ? ResolveGeminiModelName(candidateUrls[0])
+            : DefaultGeminiModel;
+        var orderedApiKeys = _candidateApiKeys.Count > 1
+            ? _candidateApiKeys
+                .Where(k => !IsDeadApiKey(k))
+                .OrderBy(k => _keyHealthTracker.IsInCooldown(GeminiProviderName, k, primaryModelForCooldown) ? 1 : 0)
+                .ToList()
+            : _candidateApiKeys.Where(k => !IsDeadApiKey(k)).ToList();
 
-        foreach (var activeApiKey in _candidateApiKeys)
+        foreach (var activeApiKey in orderedApiKeys)
         {
             if (IsDeadApiKey(activeApiKey))
             {
@@ -1112,7 +1129,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             GradingResponseSchema,
                             maxOutputTokens,
                             includeThinkingConfig,
-                            _councilThinkingLevel);
+                            effectiveThinkingLevel);
 
                         HttpResponseMessage attemptResponse;
                         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1125,6 +1142,10 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                                 Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
                             };
                             requestMessage.Headers.TryAddWithoutValidation("x-goog-api-key", activeApiKey);
+                            if (shouldBypassHandlerRetry)
+                            {
+                                requestMessage.Options.Set(ExternalDependencyHttpHandler.BypassRetryOptionKey, true);
+                            }
                             attemptResponse = await _httpClient.SendAsync(requestMessage, timeoutCts.Token);
                         }
                         finally
@@ -1147,6 +1168,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                             or HttpStatusCode.RequestTimeout
                             || (int)statusCode >= 500)
                         {
+                            _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, modelName, CouncilCooldownDuration);
                             lastTransientStatusCode = statusCode;
                             attemptResponse.Dispose();
                             break;
@@ -1220,6 +1242,7 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
+                        _keyHealthTracker.MarkCooldown(GeminiProviderName, activeApiKey, modelName, CouncilCooldownDuration);
                         lastError = $"Gemini API request timed out after {(int)_geminiDefensiveTimeout.TotalSeconds}s ({targetUrl}).";
                         lastTransientStatusCode = HttpStatusCode.RequestTimeout;
                         lastObservedStatusCode = HttpStatusCode.RequestTimeout;
@@ -2079,7 +2102,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
 
         var skipEmptyTranscriptRefusal = hasAttachedStudentAudio
             && string.IsNullOrWhiteSpace(sanitizedTranscript)
-            && string.Equals(request.GradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase);
+            && (string.Equals(request.GradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(request.GradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase));
 
         var guarded = skipEmptyTranscriptRefusal
             ? rawParsed
@@ -2133,7 +2157,6 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         {
             normalized.IsSuspicious = true;
             normalized.SuspiciousReason = AppendReason(normalized.SuspiciousReason, azureReason);
-            normalized.FollowUpPrompt = null;
         }
 
         return new EvaluatedPassResult(
@@ -2154,11 +2177,15 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
     {
         try
         {
+            var pass2ThinkingLevel = string.Equals(_councilThinkingLevel, "high", StringComparison.OrdinalIgnoreCase)
+                ? "medium"
+                : "high";
             var (pass2Response, pass2Error, _) = await InvokeGeminiCandidatesAsync(
                 messageParts,
                 temperature: 0.2,
                 primaryOnlyUrls,
-                cancellationToken);
+                cancellationToken,
+                thinkingLevelOverride: pass2ThinkingLevel);
 
             using var ownedPass2Response = pass2Response;
             if (pass2Response == null || !pass2Response.IsSuccessStatusCode)

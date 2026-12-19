@@ -17,7 +17,7 @@ RUN dotnet restore src/API/API.csproj
 COPY src/ src/
 WORKDIR /src/src/API
 RUN dotnet publish API.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false \
-    && rm -rf /app/publish/runtimes/win* /app/publish/runtimes/osx*
+    && rm -rf /app/publish/runtimes/win* /app/publish/runtimes/osx* /app/publish/runtimes/android* /app/publish/runtimes/ios* /app/publish/runtimes/linux-arm*
 
 # ==============================================================================
 # Stage 2: Runtime Environment (.NET 8 ASP.NET Debian Bookworm — glibc + ffmpeg)

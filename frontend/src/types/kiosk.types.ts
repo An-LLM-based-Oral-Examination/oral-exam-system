@@ -340,6 +340,7 @@ export interface AuthorizeQuestionAudioUploadRequest {
   followUpIndex: number
   questionItemId?: string | null
   expectedSha256Base64?: string | null
+  expectedRecordingCount?: number | null
 }
 
 export interface SubmitOfficialQuestionAnswerRequest {
@@ -356,6 +357,9 @@ export interface SubmitOfficialQuestionAnswerRequest {
   timestampsWhisper?: string | null
   timeSpentSeconds: number
   isManuallyEdited?: boolean
+  enableTakeSelection?: boolean
+  localRecordingCount?: number | null
+  confirmedTakeNumber?: number | null
 }
 
 export interface SubmitOfficialQuestionAnswerResponse {
@@ -369,6 +373,23 @@ export interface SubmitOfficialQuestionAnswerResponse {
   writtenAnswerText?: string | null
   status: string
   canRequestFollowUp: boolean
+  recordingCount?: number
+  playbackUrl?: string | null
+}
+
+export interface RecordingSelectionRequest {
+  questionId: string
+  questionItemId?: string | null
+  expectedRecordingCount: number
+  takeNumber: number
+  finalize: boolean
+}
+
+export interface RecordingSelectionResult {
+  selectedTakeNumber: number
+  isFinalized: boolean
+  recordingCount: number
+  submissionId: string
 }
 
 export interface NextOfficialFollowUpResponse {

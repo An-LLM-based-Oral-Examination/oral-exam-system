@@ -69,7 +69,7 @@ export function containsVietnameseCharacters(text?: string | null): boolean {
 export function isEnglishCourse(courseCode?: string | null, courseName?: string | null): boolean {
   const code = courseCode?.trim().toUpperCase() ?? ''
   const name = courseName?.trim().toLowerCase() ?? ''
-  return /^ENT\d{3}$/.test(code) || /\benglish\b/.test(name)
+  return /^(?:ENT|PEN|ENG)\d{3}$/.test(code) || /\benglish\b/.test(name)
 }
 
 const TTS_REQUIREMENT_MARKER_REGEX =

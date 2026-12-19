@@ -32,6 +32,7 @@ import {
   QuestionSubItemsEditor,
   type ExamQuestionItemDraft,
 } from '@/components/official-exams/QuestionSubItemsEditor'
+import { ReadingWordsEditor } from '@/components/official-exams/ReadingWordsEditor'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
 import { canonicalRole } from '@/routes/routeAccess'
@@ -387,9 +388,12 @@ export function CreatePracticeQuestionForm({
     (selectedArchetype === 'STIMULUS_MULTI_ORAL' || selectedArchetype === 'ORAL_STANDARD')
   const requiresAudioStimulus = false
   const showAudioField = supportsAudioStimulus
+  const isReadingWordsArchetype = isExamScope && selectedArchetype === 'ORAL_CLOZE_READ_ALOUD'
   const requiresSubItems =
     isExamScope &&
-    (selectedArchetype === 'STIMULUS_MULTI_ORAL' || selectedArchetype === 'AUDIO_PROMPT_ORAL')
+    (selectedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
+      selectedArchetype === 'ORAL_CLOZE_READ_ALOUD')
   const showSubItemsEditor = requiresSubItems
   const supportsWritingConfig = isExamScope && selectedArchetype === 'TEXT_WRITING'
   const showWritingConfig = supportsWritingConfig
@@ -1667,7 +1671,8 @@ export function CreatePracticeQuestionForm({
                     (nextArchetype === 'STIMULUS_MULTI_ORAL' || nextArchetype === 'ORAL_STANDARD')
                   const nextSupportsSubItems =
                     nextArchetype === 'STIMULUS_MULTI_ORAL' ||
-                    nextArchetype === 'AUDIO_PROMPT_ORAL'
+                    nextArchetype === 'AUDIO_PROMPT_ORAL' ||
+                    nextArchetype === 'ORAL_CLOZE_READ_ALOUD'
                   const nextSupportsWriting = nextArchetype === 'TEXT_WRITING'
 
                   if (!nextSupportsAudio) {
@@ -2007,28 +2012,46 @@ export function CreatePracticeQuestionForm({
 
               {showSubItemsEditor && (
                 <div className="mt-3">
-                  <QuestionSubItemsEditor
-                    items={subItems}
-                    minItems={requiresSubItems ? 1 : 0}
-                    maxItems={20}
-                    disabled={dialogBusy}
-                    supportsItemAudio={
-                      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
-                      selectedArchetype === 'STIMULUS_MULTI_ORAL'
-                    }
-                    courseId={courseId || undefined}
-                    questionId={savedQuestionId || null}
-                    onUploading={setIsUploadingAudio}
-                    errors={{
-                      ...(manualErrors.items ? { items: manualErrors.items } : {}),
-                      ...subItemErrors,
-                    }}
-                    onChange={(nextItems) => {
-                      setSubItems(nextItems)
-                      setSubItemErrors({})
-                      clearManualError('items')
-                    }}
-                  />
+                  {isReadingWordsArchetype ? (
+                    <ReadingWordsEditor
+                      items={subItems}
+                      min={1}
+                      max={20}
+                      disabled={dialogBusy}
+                      errors={{
+                        ...(manualErrors.items ? { items: manualErrors.items } : {}),
+                        ...subItemErrors,
+                      }}
+                      onChange={(nextItems) => {
+                        setSubItems(nextItems)
+                        setSubItemErrors({})
+                        clearManualError('items')
+                      }}
+                    />
+                  ) : (
+                    <QuestionSubItemsEditor
+                      items={subItems}
+                      minItems={requiresSubItems ? 1 : 0}
+                      maxItems={20}
+                      disabled={dialogBusy}
+                      supportsItemAudio={
+                        selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
+                        selectedArchetype === 'STIMULUS_MULTI_ORAL'
+                      }
+                      courseId={courseId || undefined}
+                      questionId={savedQuestionId || null}
+                      onUploading={setIsUploadingAudio}
+                      errors={{
+                        ...(manualErrors.items ? { items: manualErrors.items } : {}),
+                        ...subItemErrors,
+                      }}
+                      onChange={(nextItems) => {
+                        setSubItems(nextItems)
+                        setSubItemErrors({})
+                        clearManualError('items')
+                      }}
+                    />
+                  )}
                 </div>
               )}
 

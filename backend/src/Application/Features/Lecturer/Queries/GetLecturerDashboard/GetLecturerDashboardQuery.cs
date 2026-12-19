@@ -287,6 +287,7 @@ public sealed class GetLecturerDashboardQueryHandler
                 {
                     t.IsLocked,
                     t.Status,
+                    t.GradesPublishedAt,
                     HasAudit = t.LecturerAudit != null,
                     HasScoredSubmission = t.Submissions.Any(sub => sub.FinalScore.HasValue || sub.AiScore.HasValue),
                     IsSuspiciousTicket = t.Submissions.Any(sub => sub.IsSuspicious) ||
@@ -301,7 +302,9 @@ public sealed class GetLecturerDashboardQueryHandler
         foreach (var shift in shifts)
         {
             var tickets = shift.Tickets;
-            var isPublished = tickets.Count > 0 && tickets.All(t => t.IsLocked || t.Status is ExamTicketStatus.Published or ExamTicketStatus.Locked);
+            // Vé chỉ được coi là đã công bố khi Khảo thí thật sự chạy publish-grades (PUBLISHED hoặc có GradesPublishedAt);
+            // vé mới chốt điểm hậu kiểm (IsLocked + LOCKED) hoặc bị khóa vi phạm Kiosk (LOCKED) chưa phải là đã công bố.
+            var isPublished = tickets.Count > 0 && tickets.All(t => t.Status == ExamTicketStatus.Published || t.GradesPublishedAt.HasValue);
             var scoredTickets = tickets.Count(t => t.HasAudit || t.HasScoredSubmission);
             var suspiciousInShift = tickets.Count(t => t.IsSuspiciousTicket);
 

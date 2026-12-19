@@ -824,4 +824,137 @@ describe('RequestSemesterPreparationDialog', () => {
     expect(onCompleted).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('computes and submits distinct requiredSetCount per distribution mode for mixed ENT (SHARED_PER_SHIFT) and SE (UNIQUE_PER_STUDENT) courses', async () => {
+    const onCompleted = vi.fn()
+    const onClose = vi.fn()
+
+    vi.mocked(officialExamService.getEligibleCourses).mockResolvedValue([
+      {
+        courseId: 'course-ent',
+        courseCode: 'ENT303',
+        courseName: 'English Preparation 3',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 48,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        examDistributionMode: 'SHARED_PER_SHIFT',
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-ent-1',
+        existingSessionTitle: 'ENT303 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-ent-1',
+          title: 'ENT303 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 48,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+      {
+        courseId: 'course-se',
+        courseCode: 'SWD392',
+        courseName: 'Software Architecture',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        activeClassCount: 2,
+        eligibleStudentCount: 40,
+        maxStudentsPerRoom: 24,
+        recommendedRoomCount: 2,
+        examDistributionMode: 'UNIQUE_PER_STUDENT',
+        activeExamStructureId: null,
+        activeExamStructureName: null,
+        handedOverExamSetCount: 0,
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        existingSessionId: 'session-se-1',
+        existingSessionTitle: 'SWD392 · FA26 · Thi lần 1',
+        existingSessionStatus: 'scheduled',
+        feSession: {
+          sessionId: 'session-se-1',
+          title: 'SWD392 · FA26 · Thi lần 1',
+          status: 'scheduled',
+          candidateCount: 40,
+          allocatedCount: 0,
+        },
+        reSession: null,
+      },
+    ])
+
+    const { container } = render(
+      <RequestSemesterPreparationDialog
+        open
+        semesters={[semester]}
+        defaultSemesterId="sem-1"
+        sessions={[
+          {
+            id: 'session-ent-1',
+            courseId: 'course-ent',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'ENT303 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            examDistributionMode: 'SHARED_PER_SHIFT',
+            activeShiftCount: 2,
+          },
+          {
+            id: 'session-se-1',
+            courseId: 'course-se',
+            semesterId: 'sem-1',
+            examAttemptType: 'FE',
+            examStructureId: '',
+            title: 'SWD392 · FA26 · Thi lần 1',
+            examDate: '2099-11-20',
+            hasFollowUp: false,
+            maxFollowUpQuestions: 2,
+            examInputMode: 'VoiceOnly',
+            transcriptBufferSeconds: 60,
+            status: 'scheduled',
+            examDistributionMode: 'UNIQUE_PER_STUDENT',
+            activeShiftCount: 2,
+          },
+        ]}
+        preparations={[]}
+        onClose={onClose}
+        onCompleted={onCompleted}
+      />,
+    )
+
+    expect(await screen.findByText('ENT303')).toBeInTheDocument()
+    expect(screen.getByText('SWD392')).toBeInTheDocument()
+    // HTML5 validity: per-row set-count input label must never be nested inside outer checkbox label
+    expect(container.querySelectorAll('label label')).toHaveLength(0)
+    expect(screen.getByLabelText('Số bộ đề cho ENT303')).toHaveValue(1)
+    expect(screen.getByLabelText('Số bộ đề cho SWD392')).toHaveValue(20)
+
+    fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
+      target: { value: '2099-11-15T17:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi yêu cầu cho 2 môn/i }))
+
+    await waitFor(() => expect(examPreparationService.request).toHaveBeenCalledTimes(2))
+    expect(examPreparationService.request).toHaveBeenCalledWith(
+      'session-ent-1',
+      expect.objectContaining({ requiredSetCount: 1 }),
+    )
+    expect(examPreparationService.request).toHaveBeenCalledWith(
+      'session-se-1',
+      expect.objectContaining({ requiredSetCount: 20 }),
+    )
+    expect(onCompleted).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

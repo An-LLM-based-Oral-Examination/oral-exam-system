@@ -360,7 +360,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                 .Where(part => !string.IsNullOrWhiteSpace(part)));
             var safeCourseHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(
                 courseHint.Length > 160 ? courseHint[..160].Trim() : courseHint);
-            var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode)
+            var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode, courseCode)
                 ? SpeechCourseLanguage.EnglishHint
                 : SpeechCourseLanguage.IsEnglishHint(safeCourseHint) ? null : safeCourseHint;
             var hasRealAudioHeader = false;

@@ -710,6 +710,8 @@ function normalizeQuestionAnswerResponse(payload: unknown): SubmitOfficialQuesti
   const audioObjectKey = readNullableString(record, 'audioObjectKey')
   const questionItemId = readNullableString(record, 'questionItemId')
   const writtenAnswerText = readNullableString(record, 'writtenAnswerText')
+  const recordingCount = readNumber(record, 'recordingCount')
+  const playbackUrl = readNullableString(record, 'playbackUrl')
   return {
     submissionId: requiredString(record, 'submissionId', 'Thiếu mã bài nộp từng câu.', 'id'),
     ticketId: requiredString(record, 'ticketId', 'Thiếu mã vé thi.'),
@@ -721,6 +723,8 @@ function normalizeQuestionAnswerResponse(payload: unknown): SubmitOfficialQuesti
     ...(writtenAnswerText !== null ? { writtenAnswerText } : {}),
     status: readString(record, 'status') ?? 'RECORDED',
     canRequestFollowUp: readBoolean(record, 'canRequestFollowUp') ?? false,
+    ...(recordingCount !== null ? { recordingCount } : {}),
+    ...(playbackUrl !== null ? { playbackUrl } : {}),
   }
 }
 
@@ -1073,6 +1077,28 @@ export const kioskExamService = {
       },
     )
     return normalizeQuestionAnswerResponse(response.data)
+  },
+
+  async selectRecording(
+    ticketId: string,
+    payload: import('@/types/kiosk.types').RecordingSelectionRequest,
+    headers?: KioskRequestHeaders,
+  ): Promise<import('@/types/kiosk.types').RecordingSelectionResult> {
+    const response = await apiClient.post<unknown>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/recording-selection`,
+      payload,
+      { headers: buildKioskHeaders(headers) },
+    )
+    const record = requireRecord(
+      unwrapPayload(response.data),
+      'Phản hồi chọn lượt ghi âm không hợp lệ.',
+    )
+    return {
+      selectedTakeNumber: readNumber(record, 'selectedTakeNumber') ?? payload.takeNumber,
+      isFinalized: readBoolean(record, 'isFinalized') ?? payload.finalize,
+      recordingCount: readNumber(record, 'recordingCount') ?? payload.expectedRecordingCount,
+      submissionId: requiredString(record, 'submissionId', 'Thiếu mã bài nộp khi chọn lượt ghi âm.'),
+    }
   },
 
   async requestNextFollowUp(

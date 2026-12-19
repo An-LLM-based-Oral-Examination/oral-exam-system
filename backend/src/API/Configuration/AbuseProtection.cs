@@ -210,7 +210,10 @@ public static class AbuseProtection
         var trimmed = path.TrimEnd('/');
         return trimmed.EndsWith("/classes/join", StringComparison.Ordinal) ||
                (trimmed.Contains("/classes/", StringComparison.Ordinal) &&
-                trimmed.EndsWith("/join", StringComparison.Ordinal));
+                trimmed.EndsWith("/join", StringComparison.Ordinal)) ||
+               (trimmed.Contains("/in-class-shifts/", StringComparison.Ordinal) &&
+                (trimmed.EndsWith("/enter", StringComparison.Ordinal) ||
+                 trimmed.EndsWith("/join", StringComparison.Ordinal)));
     }
 
     internal static bool IsHubNegotiate(HttpContext context) =>

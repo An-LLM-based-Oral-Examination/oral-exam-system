@@ -356,10 +356,11 @@ public sealed class OpenAiGradingJudgeClient : ICrossFamilyJudgeClient
                 break;
             }
 
+            var moveToNextModel = false;
             var keysForModel = _keyHealthTracker.GetRoundRobinOrder(ProviderName, _candidateKeys, model);
             foreach (var apiKey in keysForModel)
             {
-                if (totalBudgetCts.IsCancellationRequested)
+                if (moveToNextModel || totalBudgetCts.IsCancellationRequested)
                 {
                     break;
                 }
@@ -443,6 +444,19 @@ public sealed class OpenAiGradingJudgeClient : ICrossFamilyJudgeClient
                                 "OpenAI returned HTTP 400 mentioning reasoning_effort on model {Model}; stripping reasoning_effort and retrying.",
                                 model);
                             continue;
+                        }
+
+                        if (statusCode == HttpStatusCode.NotFound
+                            || errorBody.Contains("model_not_found", StringComparison.OrdinalIgnoreCase)
+                            || errorBody.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
+                        {
+                            lastError = $"OpenAI HTTP {(int)statusCode} ({model}): {Truncate(ProviderKeyHealthTracker.RedactApiKeys(errorBody), 300)}";
+                            _logger.LogWarning(
+                                "OpenAI model {Model} is unavailable (HTTP {StatusCode}); advancing immediately to next fallback model.",
+                                model,
+                                (int)statusCode);
+                            moveToNextModel = true;
+                            break;
                         }
 
                         var failureDisposition = ClassifyAndTrackFailure(statusCode, errorBody, apiKey, model);

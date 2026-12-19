@@ -896,6 +896,26 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   )
 
   const distributionMode = session?.examDistributionMode ?? preparation?.examDistributionMode
+  const requiredSetsAcrossShifts = useMemo(() => {
+    const slotDemandByKey = new Map<string, number>()
+    for (const activeShift of activeShifts) {
+      const assigned = getShiftCapacityMetrics(activeShift).assignedTicketsCount
+      if (assigned <= 0) continue
+      const start = activeShift.originalStartTime ?? activeShift.startTime
+      const end = activeShift.originalEndTime ?? activeShift.endTime
+      const slotKey =
+        distributionMode && distributionMode !== 'LEGACY' && start && end
+          ? [start, end].map((t) => Date.parse(t) || t).join('/')
+          : 'shared'
+      slotDemandByKey.set(
+        slotKey,
+        distributionMode === 'SHARED_PER_SHIFT'
+          ? 1
+          : Math.max(slotDemandByKey.get(slotKey) ?? 0, assigned),
+      )
+    }
+    return [...slotDemandByKey.values()].reduce((sum, count) => sum + count, 0)
+  }, [activeShifts, distributionMode])
   const suggestedRequiredSetCount = useMemo(() => {
     if (
       typeof preparation?.suggestedRequiredSetCount === 'number' &&
@@ -910,7 +930,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       maxStudentsPerRoom: estimate?.maxStudentsPerRoom,
       recommendedRoomCount: estimate?.recommendedTotalRooms,
     })
-  }, [activeShifts, estimate, preparation?.suggestedRequiredSetCount, distributionMode])
+  }, [activeShifts, estimate, preparation, distributionMode])
 
   const handedOverCount = Math.max(
     examSets.length,
@@ -1890,14 +1910,26 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   normalizedStatus === 'scheduled' &&
                   !isPublished &&
                   !hasShiftEnded
+                const requiredSetsForUnique = Math.max(
+                  capacity.assignedTicketsCount,
+                  requiredSetsAcrossShifts,
+                )
                 const distributeDisabledReason =
                   capacity.assignedTicketsCount === 0
                     ? 'Phòng thi chưa có thí sinh nào được xếp ghế.'
                     : handedOverCount === 0
                       ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
-                      : distributionMode !== 'SHARED_PER_SHIFT' && handedOverCount < capacity.assignedTicketsCount
-                        ? `Chưa đủ bộ đề bàn giao (${handedOverCount}/${capacity.assignedTicketsCount} bộ) để phát không trùng trong phòng.`
-                        : undefined
+                      : distributionMode === 'SHARED_PER_SHIFT' &&
+                          requiredSetsAcrossShifts > 0 &&
+                          handedOverCount < requiredSetsAcrossShifts
+                        ? `Chưa đủ bộ đề bàn giao (${handedOverCount}/${requiredSetsAcrossShifts} bộ) cho ${requiredSetsAcrossShifts} khung giờ thi khác nhau.`
+                        : distributionMode === 'UNIQUE_PER_STUDENT' &&
+                            handedOverCount < requiredSetsForUnique
+                          ? `Chưa đủ bộ đề bàn giao (${handedOverCount}/${requiredSetsForUnique} bộ) để phát không trùng trong phòng và giữa các ca khác giờ.`
+                          : distributionMode !== 'SHARED_PER_SHIFT' &&
+                              handedOverCount < capacity.assignedTicketsCount
+                            ? `Chưa đủ bộ đề bàn giao (${handedOverCount}/${capacity.assignedTicketsCount} bộ) để phát không trùng trong phòng.`
+                            : undefined
                 const canPublish = !isPublished && normalizedStatus === 'scheduled'
                 const publishDisabledReason =
                   hasShiftEnded
@@ -1908,7 +1940,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         ? 'Đang chờ Trưởng Bộ môn bàn giao bộ đề (xem Bước 3).'
                         : isTooShort
                           ? `Thời lượng ca thi (${shiftDur} phút) ngắn hơn Khung đề (${blueprintDurationMinutes} phút). Hãy chỉnh giờ ở Bước 2.`
-                          : undefined
+                          : distributeDisabledReason
                 const cardBlockerNote = canPublish
                   ? (publishDisabledReason ?? distributeDisabledReason)
                   : canDistribute

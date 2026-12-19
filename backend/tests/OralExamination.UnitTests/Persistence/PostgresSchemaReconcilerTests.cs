@@ -281,7 +281,7 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().NotBeNullOrWhiteSpace();
         migrationSource.Should().NotBeNullOrWhiteSpace();
 
-        reconcilerSource.Should().Contain("54 bảng 3NF");
+        reconcilerSource.Should().Contain("56 bảng 3NF");
         reconcilerSource.Should().Contain("\"pronunciation_assessments\"");
         reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");

@@ -100,6 +100,10 @@ public interface IApplicationDbContext
     Task<T> ExecuteLivePracticeStartAsync<T>(Guid studentId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
         action(cancellationToken);
 
+    /// <summary>Serialize admin deactivation and role-demotion mutations so concurrent requests cannot eliminate the last active admin.</summary>
+    Task<T> ExecuteAdminPrivilegeMutationAsync<T>(Func<CancellationToken, Task<T>> mutation, CancellationToken cancellationToken = default) =>
+        mutation(cancellationToken);
+
     /// <summary>Atomically reap expired in-progress live_voice sessions for one student without overwriting completed/abandoned rows.</summary>
     async Task<int> ReapExpiredLiveSessionsAtomicAsync(
         Guid studentId,

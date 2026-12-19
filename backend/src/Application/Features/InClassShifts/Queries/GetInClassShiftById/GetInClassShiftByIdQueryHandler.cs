@@ -276,7 +276,7 @@ public sealed class GetInClassShiftByIdQueryHandler(
             selectedCloCodes,
             shift.Class.Course?.Code,
             shift.Class.Course?.Name,
-            SpeechCourseLanguage.UsesEnglishStt(shift.Class.Course?.AcademicProgram?.Code)
+            SpeechCourseLanguage.UsesEnglishStt(shift.Class.Course?.AcademicProgram?.Code, shift.Class.Course?.Code)
         );
         return Result<InClassShiftDetailResponse>.Success(detail);
     }

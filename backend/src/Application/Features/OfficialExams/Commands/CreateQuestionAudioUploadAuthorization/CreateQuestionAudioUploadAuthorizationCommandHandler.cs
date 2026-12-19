@@ -280,17 +280,30 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 }
 
+                var end = lockedEffectiveExamDeadline ?? trackedTicket.Shift!.EndTime;
+                var abandonedUploadDeleteAfterUtc = end.Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
                 if (saved is not null)
                 {
                     previousCount = saved.RecordingCount;
                     objectKey = $"{originalKey[..^5]}_R{previousCount + 1}_{Guid.NewGuid():N}.webm";
-                    // If the upload is abandoned, collect it only after its authorization and lease expire.
-                    var end = lockedEffectiveExamDeadline ?? trackedTicket.Shift!.EndTime;
+                }
+
+                // Cả lượt #1 lẫn lượt thay thế đều có thể bị bỏ dở sau khi cấp URL: xếp hàng đợi xóa với hạn đủ dư
+                // (sau hạn ca + URL + ân hạn). Khi nộp thành công SubmitOfficialQuestionAnswer gỡ key khỏi hàng đợi;
+                // RecordingCleanupWorker còn kiểm tra tham chiếu nên không bao giờ xóa bản đã nộp.
+                var queuedDeletion = await context.PendingRecordingDeletions
+                    .FirstOrDefaultAsync(p => p.ObjectKey == objectKey, ct);
+                if (queuedDeletion is null)
+                {
                     context.PendingRecordingDeletions.Add(new PendingRecordingDeletion
                     {
                         ObjectKey = objectKey,
-                        DeleteAfterUtc = end.Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds)
+                        DeleteAfterUtc = abandonedUploadDeleteAfterUtc
                     });
+                }
+                else if (queuedDeletion.DeleteAfterUtc < abandonedUploadDeleteAfterUtc)
+                {
+                    queuedDeletion.DeleteAfterUtc = abandonedUploadDeleteAfterUtc;
                 }
 
                 // Khóa trong ExecuteTicketDecisionAsync + ghi fencing AuditLog để SubmitOfficialQuestionAnswer

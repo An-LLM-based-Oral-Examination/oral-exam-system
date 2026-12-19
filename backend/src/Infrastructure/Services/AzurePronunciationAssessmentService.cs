@@ -43,7 +43,9 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
         "business", "fitness", "illness", "witness", "focus", "campus", "status", "bonus",
         "virus", "minus", "genius", "famous", "serious", "various", "nervous", "obvious",
         "previous", "curious", "dangerous", "basis", "crisis", "analysis", "thesis", "news",
-        "physics", "series", "species", "always", "perhaps", "besides", "towards", "afterwards"
+        "physics", "series", "species", "always", "perhaps", "besides", "towards", "afterwards",
+        "need", "speed", "hundred", "seed", "feed", "bleed", "breed", "reed", "weed",
+        "creed", "greed", "steed", "bed", "red", "shed", "sled", "wed", "shred"
     };
 
     private static readonly HashSet<string> EndingConsonantPhonemes = new(StringComparer.OrdinalIgnoreCase)
@@ -77,8 +79,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
     public bool IsEnabledForCourse(string? courseCode)
     {
         if (!_options.Enabled
-            || _options.GetCandidateSubscriptionKeys().Length == 0
-            || string.IsNullOrWhiteSpace(_options.Region)
+            || _options.GetCandidateEndpoints().Length == 0
             || string.IsNullOrWhiteSpace(courseCode))
         {
             return false;
@@ -87,7 +88,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
         var normalizedCode = courseCode.Trim();
         var prefixes = _options.EnabledCoursePrefixes is { Length: > 0 }
             ? _options.EnabledCoursePrefixes
-            : ["ENT"];
+            : ["ENT", "PEN"];
 
         return prefixes.Any(prefix =>
             !string.IsNullOrWhiteSpace(prefix)
@@ -118,14 +119,82 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
             return null;
         }
 
-        var keys = _options.GetCandidateSubscriptionKeys();
-        if (keys.Length == 0)
+        var endpoints = _options.GetCandidateEndpoints();
+        if (endpoints.Length == 0)
         {
             return null;
         }
 
         var timeoutSeconds = _options.GetClampedTimeoutSeconds();
-        var queueWaitSeconds = Math.Min(45, timeoutSeconds * 2);
+
+        byte[]? pcmBytes;
+        try
+        {
+            using var ffmpegTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            ffmpegTimeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            pcmBytes = await ConvertAudioToPcm16kMonoAsync(
+                request.AudioBytes,
+                _options.FfmpegPath,
+                ffmpegTimeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Azure Speech ffmpeg conversion timed out after {TimeoutSeconds}s for {FileName}; falling back to dual-model grading.",
+                timeoutSeconds,
+                request.FileName);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Azure Speech ffmpeg conversion failed for {FileName}; falling back to dual-model grading.",
+                request.FileName);
+            return null;
+        }
+
+        if (pcmBytes is null || pcmBytes.Length == 0)
+        {
+            return null;
+        }
+
+        var isCloze = string.Equals(
+            request.QuestionArchetype,
+            QuestionArchetype.OralClozeReadAloud,
+            StringComparison.OrdinalIgnoreCase);
+
+        string referenceText = string.Empty;
+        var assessmentMode = "UNSCRIPTED";
+        var filterClozeOrdinalFillers = false;
+
+        if (isCloze && request.IsIndividualWord && !string.IsNullOrWhiteSpace(request.ReferenceText))
+        {
+            // A standalone prompt can itself be a number or a short word such as "I".
+            referenceText = request.ReferenceText.Trim();
+            assessmentMode = "SCRIPTED";
+            // Thí sinh có thể đọc "one ... word" hoặc ngập ngừng; Azure sẽ gắn Insertion cho các âm này nên cần lọc như luồng đoạn văn.
+            filterClozeOrdinalFillers = true;
+        }
+        else if (isCloze)
+        {
+            var scriptedRef = ClozeTargetWordsExtractor.BuildScriptedReferenceText(
+                request.ReferenceText,
+                out var targetWords);
+            if (!string.IsNullOrWhiteSpace(scriptedRef))
+            {
+                referenceText = scriptedRef;
+                assessmentMode = "SCRIPTED";
+                filterClozeOrdinalFillers = targetWords.Count > 0;
+            }
+        }
+
+        var locale = string.IsNullOrWhiteSpace(_options.Locale) ? "en-US" : _options.Locale.Trim();
+        var primaryKey = endpoints[0].Key;
+        var endpointByKey = endpoints.ToDictionary(e => e.Key, e => e.Region, StringComparer.Ordinal);
+        var orderedKeys = GetOrderedCandidateKeys(endpoints.Select(e => e.Key).ToArray());
+
+        var queueWaitSeconds = Math.Min(120, Math.Max(60, timeoutSeconds * 4));
         using var queueWaitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         queueWaitCts.CancelAfter(TimeSpan.FromSeconds(queueWaitSeconds));
 
@@ -135,65 +204,50 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
             await _concurrencyGate.WaitAsync(queueWaitCts.Token);
             acquired = true;
 
-            using var recognitionTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            recognitionTimeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-            var effectiveToken = recognitionTimeoutCts.Token;
-
-            var pcmBytes = await ConvertAudioToPcm16kMonoAsync(
-                request.AudioBytes,
-                _options.FfmpegPath,
-                effectiveToken);
-            if (pcmBytes is null || pcmBytes.Length == 0)
-            {
-                return null;
-            }
-
-            var isCloze = string.Equals(
-                request.QuestionArchetype,
-                QuestionArchetype.OralClozeReadAloud,
-                StringComparison.OrdinalIgnoreCase);
-
-            string referenceText = string.Empty;
-            var assessmentMode = "UNSCRIPTED";
-            var filterClozeOrdinalFillers = false;
-
-            if (isCloze && request.IsIndividualWord && !string.IsNullOrWhiteSpace(request.ReferenceText))
-            {
-                // A standalone prompt can itself be a number or a short word such as "I".
-                referenceText = request.ReferenceText.Trim();
-                assessmentMode = "SCRIPTED";
-            }
-            else if (isCloze)
-            {
-                var scriptedRef = ClozeTargetWordsExtractor.BuildScriptedReferenceText(
-                    request.ReferenceText,
-                    out var targetWords);
-                if (!string.IsNullOrWhiteSpace(scriptedRef))
-                {
-                    referenceText = scriptedRef;
-                    assessmentMode = "SCRIPTED";
-                    filterClozeOrdinalFillers = targetWords.Count > 0;
-                }
-            }
-
-            var locale = string.IsNullOrWhiteSpace(_options.Locale) ? "en-US" : _options.Locale.Trim();
-            var region = _options.Region.Trim();
-            var primaryKey = keys[0];
-            var orderedKeys = GetOrderedCandidateKeys(keys);
-
             for (var keyIdx = 0; keyIdx < orderedKeys.Length; keyIdx++)
             {
                 var activeKey = orderedKeys[keyIdx];
-                var (segments, hadRecognitionError, retryWithSecondaryKey, authFailed) = await RecognizeContinuousWithAzureAsync(
-                    pcmBytes,
-                    activeKey,
-                    region,
-                    locale,
-                    referenceText,
-                    enableMiscue: assessmentMode == "SCRIPTED",
-                    effectiveToken);
+                var activeRegion = endpointByKey[activeKey];
+                using var attemptTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptTimeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
-                if (authFailed && string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
+                List<string> segments;
+                bool hadRecognitionError;
+                bool retryWithSecondaryKey;
+                bool authFailed;
+                try
+                {
+                    (segments, hadRecognitionError, retryWithSecondaryKey, authFailed) = await RecognizeContinuousWithAzureAsync(
+                        pcmBytes,
+                        activeKey,
+                        activeRegion,
+                        locale,
+                        referenceText,
+                        enableMiscue: assessmentMode == "SCRIPTED",
+                        attemptTimeoutCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attemptTimeoutCts.IsCancellationRequested)
+                {
+                    if (keyIdx + 1 < orderedKeys.Length)
+                    {
+                        _logger.LogWarning(
+                            "Azure Speech key attempt #{Attempt} timed out after {TimeoutSeconds}s on region {Region} for {FileName}; retrying with backup key.",
+                            keyIdx + 1,
+                            timeoutSeconds,
+                            activeRegion,
+                            request.FileName);
+                        continue;
+                    }
+
+                    _logger.LogWarning(
+                        "Azure Speech pronunciation assessment timed out after {TimeoutSeconds}s on region {Region} for {FileName}; falling back to dual-model grading.",
+                        timeoutSeconds,
+                        activeRegion,
+                        request.FileName);
+                    return null;
+                }
+
+                if ((authFailed || retryWithSecondaryKey) && string.Equals(activeKey, primaryKey, StringComparison.Ordinal))
                 {
                     MarkPrimaryKeyAuthCooldown();
                 }
@@ -206,7 +260,7 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
                             "Azure Speech key attempt #{Attempt} failed ({Reason}) on region {Region}; retrying with backup key.",
                             keyIdx + 1,
                             authFailed ? "auth" : "429/rate-limit",
-                            region);
+                            activeRegion);
                         continue;
                     }
 
@@ -450,10 +504,14 @@ public sealed class AzurePronunciationAssessmentService : IPronunciationAssessme
         }
 
         var authFailed = errorCode == CancellationErrorCode.AuthenticationFailure
-            || errorCode == CancellationErrorCode.Forbidden;
+            || errorCode == CancellationErrorCode.Forbidden
+            || (errorCode == CancellationErrorCode.ConnectionFailure
+                && !string.IsNullOrWhiteSpace(errorDetails)
+                && errorDetails.Contains("403", StringComparison.OrdinalIgnoreCase));
         var isRateLimited = !string.IsNullOrWhiteSpace(errorDetails)
             && (errorDetails.Contains("TooManyRequests", StringComparison.OrdinalIgnoreCase)
-                || errorDetails.Contains("429", StringComparison.OrdinalIgnoreCase));
+                || errorDetails.Contains("429", StringComparison.OrdinalIgnoreCase)
+                || errorDetails.Contains("Quota", StringComparison.OrdinalIgnoreCase));
 
         return (true, authFailed || isRateLimited, authFailed);
     }

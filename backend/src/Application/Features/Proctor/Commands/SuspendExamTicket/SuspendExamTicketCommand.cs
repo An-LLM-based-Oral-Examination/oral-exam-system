@@ -140,6 +140,7 @@ public sealed class SuspendExamTicketCommandHandler
         foreach (var submission in ticket.Submissions.Where(s =>
             !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
         {
+            submission.RequiresPronunciationReview = false;
             submission.FinalScore = 0.00m;
             submission.GradingStatus = "audited";
             submission.IsSuspicious = true;
@@ -179,6 +180,8 @@ public sealed class SuspendExamTicketCommandHandler
             ticket.LecturerAudit.OverrideReason = formattedReason;
             ticket.LecturerAudit.AuditedAt = now;
         }
+
+        await RecordingPolicy.SealPendingAsync(_context, ticket.Id, null, now, cancellationToken);
 
         if (ticket.SectionStates.Count > 0)
         {

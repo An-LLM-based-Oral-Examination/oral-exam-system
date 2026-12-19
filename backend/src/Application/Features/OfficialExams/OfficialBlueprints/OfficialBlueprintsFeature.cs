@@ -743,7 +743,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
                 sumPoints += slot.MaxPoints;
 
-                var isEnglishProgram = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code);
+                var isEnglishProgram = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code, course.Code);
                 var questionTypeCode = activeTypesById[slot.QuestionTypeId].Code;
                 var resolvedGradingMode = string.IsNullOrWhiteSpace(slot.GradingMode)
                     ? QuestionArchetype.GetDefaultGradingMode(archetypeCode, isEnglishProgram, questionTypeCode)
@@ -862,10 +862,10 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                         $"UNPROCESSABLE: INVALID_SUB_ITEMS_CORRIDOR: Hành lang số câu hỏi con [{slot.MinSubItems}..{slot.MaxSubItems}] tại vị trí #{currentGlobalOrder} không hợp lệ cho kiểu bài '{archetypeCode}'.");
                 }
 
-                if (slot.MaxReRecordings < 0)
+                if (slot.MaxReRecordings is < 0 or > 2)
                 {
                     return Result<SaveOfficialBlueprintResponse>.Failure(
-                        $"UNPROCESSABLE: INVALID_MAX_RE_RECORDINGS: Số lần ghi âm lại tại vị trí #{currentGlobalOrder} không được âm.");
+                        $"UNPROCESSABLE: INVALID_MAX_RE_RECORDINGS: Số lần ghi âm lại tại vị trí #{currentGlobalOrder} phải nằm trong khoảng 0 đến 2.");
                 }
 
                 if (slot.MaxAudioPlays.HasValue)

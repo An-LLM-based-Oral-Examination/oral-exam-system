@@ -2664,4 +2664,232 @@ describe('OfficialExamPage MF-04 v4.1 Multi-Domain Kiosk Runtime', () => {
     ).toBeEnabled()
     expect(screen.queryByText(/Thời gian đọc thầm chuẩn bị/i)).not.toBeInTheDocument()
   })
+
+  it('Scenario 25 (R6 + #14): hydrates rs.takes, wires selectRecording to switch/finalize server takes, and clears stale recordingStates on empty reload', async () => {
+    const baseStrict = makeStrictSlotTicket()
+    const ticketWithServerTakes = makeStrictSlotTicket({
+      questions: [
+        {
+          ...baseStrict.questions[0],
+          maxReRecordings: 2,
+          allowRecordingPlayback: true,
+          recordingStates: [
+            {
+              questionItemId: null,
+              recordingCount: 2,
+              selectedTakeNumber: 2,
+              isFinalized: false,
+              playbackUrl: 'https://r2.example.com/take-2.webm',
+              takes: [
+                { takeNumber: 1, playbackUrl: 'https://r2.example.com/take-1.webm' },
+                { takeNumber: 2, playbackUrl: 'https://r2.example.com/take-2.webm' },
+              ],
+            },
+          ],
+        },
+        ...baseStrict.questions.slice(1),
+      ],
+    })
+    const emptyReloadTicket = makeStrictSlotTicket({
+      questions: [
+        {
+          ...baseStrict.questions[0],
+          maxReRecordings: 2,
+          allowRecordingPlayback: true,
+          recordingStates: [],
+        },
+        ...baseStrict.questions.slice(1),
+      ],
+    })
+
+    const getTicketSpy = vi
+      .spyOn(kioskExamService, 'getCurrentTicket')
+      .mockResolvedValueOnce(ticketWithServerTakes)
+      .mockResolvedValueOnce(emptyReloadTicket)
+    vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(
+      makeTicketState(ticketWithServerTakes),
+    )
+    const selectRecordingSpy = vi
+      .spyOn(kioskExamService, 'selectRecording')
+      .mockResolvedValueOnce({
+        selectedTakeNumber: 1,
+        isFinalized: false,
+        recordingCount: 2,
+        submissionId: 'sub-take-1',
+      })
+      .mockResolvedValueOnce({
+        selectedTakeNumber: 1,
+        isFinalized: true,
+        recordingCount: 2,
+        submissionId: 'sub-take-1',
+      })
+
+    const { container } = render(<OfficialExamPage />)
+
+    expect(await screen.findByText(/Lượt ghi âm: 2\/3/i)).toBeInTheDocument()
+    const take1Btn = screen.getByRole('button', { name: 'Lượt 1' })
+    const take2Btn = screen.getByRole('button', { name: 'Lượt 2' })
+    expect(take2Btn).toHaveAttribute('aria-pressed', 'true')
+    expect(container.querySelector('audio')?.getAttribute('src')).toBe(
+      'https://r2.example.com/take-2.webm',
+    )
+
+    // Switch back to server Take 1 via kioskExamService.selectRecording
+    fireEvent.click(take1Btn)
+    await waitFor(() =>
+      expect(selectRecordingSpy).toHaveBeenCalledWith(
+        ticketWithServerTakes.id,
+        {
+          questionId: 'q-slot-1',
+          expectedRecordingCount: 2,
+          takeNumber: 1,
+          finalize: false,
+        },
+        expect.any(Object),
+      ),
+    )
+    expect(take1Btn).toHaveAttribute('aria-pressed', 'true')
+    expect(container.querySelector('audio')?.getAttribute('src')).toBe(
+      'https://r2.example.com/take-1.webm',
+    )
+
+    // Finalize Take 1 -> locks recording and shows Đã chốt Lượt 1
+    fireEvent.click(screen.getByRole('button', { name: 'Chốt Lượt 1' }))
+    await waitFor(() =>
+      expect(selectRecordingSpy).toHaveBeenCalledWith(
+        ticketWithServerTakes.id,
+        {
+          questionId: 'q-slot-1',
+          expectedRecordingCount: 2,
+          takeNumber: 1,
+          finalize: true,
+        },
+        expect.any(Object),
+      ),
+    )
+    expect(await screen.findByText('Đã chốt Lượt 1')).toBeInTheDocument()
+
+    // Trigger manual refresh returning empty recordingStates -> stale state cleared (🟡 #14)
+    const refreshBtn = screen.queryByRole('button', { name: /Làm mới|Đồng bộ/i })
+    if (refreshBtn) {
+      fireEvent.click(refreshBtn)
+      await waitFor(() => expect(getTicketSpy).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText(/Lượt ghi âm: 2\/3/i)).not.toBeInTheDocument()
+    }
+  })
+
+  it('Scenario 26 (R6): prevents quota drop on multi-local submit (maxReRecordings=2) and disables take buttons during STT/upload', async () => {
+    const baseStrict = makeStrictSlotTicket()
+    const multiTakeTicket = makeStrictSlotTicket({
+      questions: [
+        {
+          ...baseStrict.questions[0],
+          maxReRecordings: 2,
+          allowRecordingPlayback: true,
+        },
+        ...baseStrict.questions.slice(1),
+      ],
+    })
+    vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(multiTakeTicket)
+    vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(
+      makeTicketState(multiTakeTicket),
+    )
+    const authUploadSpy = vi
+      .spyOn(kioskExamService, 'authorizeQuestionAudioUpload')
+      .mockResolvedValue({
+        objectKey: 'exam/take-obj.webm',
+        uploadUrl: 'https://r2.example.com/upload',
+        expiresAt: EXAM_DEADLINE,
+        recordingLeaseToken: 'lease-1',
+      } as never)
+    vi.spyOn(kioskExamService, 'uploadAudio').mockResolvedValue(undefined)
+    const submitDeferred = createDeferred<{
+      submissionId: string
+      ticketId: string
+      questionId: string
+      followUpIndex: number
+      audioHashSha256: string
+      status: string
+      canRequestFollowUp: boolean
+      recordingCount: number
+      playbackUrl: string
+    }>()
+    const submitAnswerSpy = vi
+      .spyOn(kioskExamService, 'submitQuestionAnswer')
+      .mockReturnValueOnce(submitDeferred.promise)
+
+    const sttDeferred = createDeferred<Awaited<ReturnType<typeof transcribeSpeech>>>()
+    vi.mocked(transcribeSpeech)
+      .mockResolvedValueOnce({
+        transcript: 'First recorded technical answer.',
+        timestampsJson: null,
+      } as Awaited<ReturnType<typeof transcribeSpeech>>)
+      .mockReturnValueOnce(sttDeferred.promise)
+
+    render(<OfficialExamPage />)
+
+    const recordBtn = await screen.findByRole('button', { name: /Thu âm trả lời câu này/i })
+    // Take 1
+    fireEvent.click(recordBtn)
+    const stopBtn1 = await screen.findByRole('button', { name: /Dừng & Bóc băng câu này/i })
+    fireEvent.click(stopBtn1)
+    expect(await screen.findByText(/Lượt ghi âm: 1\/3/i)).toBeInTheDocument()
+
+    // Take 2 -> keep STT pending to assert Lượt 1 / Lượt 2 buttons are disabled during transcription
+    const recordBtn2 = await screen.findByRole('button', { name: /Thu âm trả lời câu này/i })
+    fireEvent.click(recordBtn2)
+    const stopBtn2 = await screen.findByRole('button', { name: /Dừng & Bóc băng câu này/i })
+    fireEvent.click(stopBtn2)
+
+    await waitFor(() => expect(screen.getByText(/Lượt ghi âm: 2\/3/i)).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Lượt 1' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Lượt 2' })).toBeDisabled()
+
+    await act(async () => {
+      sttDeferred.resolve({
+        transcript: 'Second improved technical answer.',
+        timestampsJson: null,
+      } as Awaited<ReturnType<typeof transcribeSpeech>>)
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Lượt 1' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Lượt 2' })).toBeEnabled()
+
+    // Click Save -> buttons must be disabled while submitting and payload must send localRecordingCount=2 (not enableTakeSelection)
+    fireEvent.click(screen.getByRole('button', { name: /Lưu câu trả lời/i }))
+    await waitFor(() => expect(authUploadSpy).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: 'Lượt 1' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Lượt 2' })).toBeDisabled()
+
+    await act(async () => {
+      submitDeferred.resolve({
+        submissionId: 'sub-local-2',
+        ticketId: multiTakeTicket.id,
+        questionId: 'q-slot-1',
+        followUpIndex: 0,
+        audioHashSha256: 'a'.repeat(64),
+        status: 'RECORDED',
+        canRequestFollowUp: false,
+        recordingCount: 2,
+        playbackUrl: 'https://r2.example.com/local-2.webm',
+      })
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(submitAnswerSpy).toHaveBeenCalledTimes(1))
+    expect(submitAnswerSpy).toHaveBeenCalledWith(
+      multiTakeTicket.id,
+      'q-slot-1',
+      expect.objectContaining({
+        localRecordingCount: 2,
+        confirmedTakeNumber: 2,
+      }),
+      expect.any(Object),
+    )
+    expect(submitAnswerSpy.mock.calls[0][2].enableTakeSelection).toBeUndefined()
+    // Quota must remain 2/3 (NEVER drop to 1/3) and recording is finalized
+    expect(await screen.findByText(/Lượt ghi âm: 2\/3/i)).toBeInTheDocument()
+    expect(screen.getByText('Đã chốt Lượt 2')).toBeInTheDocument()
+  })
 })

@@ -43,6 +43,20 @@ public sealed class UpdateUserStatusCommandHandler
                 "CONFLICT: Quản trị viên không được tự khóa tài khoản của chính mình.");
         }
 
+        if (!request.IsActive)
+        {
+            return await _context.ExecuteAdminPrivilegeMutationAsync(
+                ct => HandleCoreAsync(request, ct),
+                cancellationToken);
+        }
+
+        return await HandleCoreAsync(request, cancellationToken);
+    }
+
+    private async Task<Result<AdminUserItemDto>> HandleCoreAsync(
+        UpdateUserStatusCommand request,
+        CancellationToken cancellationToken)
+    {
         var user = await _context.Users
             .Include(u => u.RefreshTokens)
             .FirstOrDefaultAsync(u => u.Id == request.TargetUserId, cancellationToken);
@@ -78,6 +92,20 @@ public sealed class UpdateUserStatusCommandHandler
 
         if (!request.IsActive)
         {
+            if (string.Equals(user.Role, UserRole.Admin, StringComparison.OrdinalIgnoreCase))
+            {
+                var otherActiveAdmins = await _context.Users
+                    .AsNoTracking()
+                    .CountAsync(
+                        u => u.Role == UserRole.Admin && u.IsActive && u.Id != user.Id,
+                        cancellationToken);
+                if (otherActiveAdmins == 0)
+                {
+                    return Result<AdminUserItemDto>.Failure(
+                        "CONFLICT: Không thể khóa tài khoản Quản trị viên hoạt động cuối cùng của hệ thống.");
+                }
+            }
+
             var dependencyError = await UserOperationalDependencyGuard.CheckAsync(
                 _context,
                 user,

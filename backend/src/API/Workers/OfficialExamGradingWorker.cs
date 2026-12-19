@@ -302,7 +302,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         PronunciationAssessmentSnapshot? pronunciationSnapshot = null;
         var pronunciationAttempted = false;
         var courseCode = submission.ExamQuestion?.Course?.Code;
-        var shouldRunPronunciation = supportsAudioNativeAttachment
+        // Azure PA chạy cho AUDIO_NATIVE_RUBRIC/CROSS_BLOCK_CHECK và cả Part 1 đọc từng từ (ORAL_CLOZE_READ_ALOUD)
+        // dù gradingMode là TRANSCRIPT_RUBRIC; vẫn tôn trọng EnabledCoursePrefixes qua IsEnabledForCourse.
+        var shouldRunPronunciation = !isTextRubric
+            && PronunciationAssessmentStatuses.IsSlotEligible(slotGradingMode, slotQuestionArchetype)
             && pronunciationService?.IsEnabledForCourse(courseCode) == true;
 
         using var jobBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -438,7 +441,9 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                                     sttService,
                                     audioKey!,
                                     Path.GetFileName(audioKey!),
-                                    SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
+                                    SpeechCourseLanguage.UsesEnglishStt(
+                                            submission.ExamQuestion?.Course?.AcademicProgram?.Code,
+                                            submission.ExamQuestion?.Course?.Code)
                                         ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
                                     jobToken);
                             }
@@ -497,7 +502,9 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 else
                 {
                     SpeechTranscriptionResult sttResult;
-                    var vocabHint = SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
+                    var vocabHint = SpeechCourseLanguage.UsesEnglishStt(
+                            submission.ExamQuestion?.Course?.AcademicProgram?.Code,
+                            submission.ExamQuestion?.Course?.Code)
                         ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code;
                     var audioFileName = Path.GetFileName(audioKey!);
                     try
@@ -643,6 +650,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             if (!string.IsNullOrWhiteSpace(azureRecoveredTranscript))
             {
                 answerTextForGrading = azureRecoveredTranscript;
+                // Confidence cũ thuộc về transcript Whisper rỗng; dùng độ chính xác Azure của các từ được phục hồi.
+                sttConfidenceScore = ResolveRecoveredTranscriptConfidence(pronunciationSnapshot);
                 if (string.IsNullOrWhiteSpace(transcriptWhisper))
                 {
                     transcriptWhisper = azureRecoveredTranscript;
@@ -667,8 +676,9 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 confidenceScore: sttConfidenceScore,
                 feedback: reading.Feedback,
                 cotTrace: null,
-                isSuspicious: false,
-                suspiciousReason: null,
+                // Khi chưa đủ dữ liệu tự động, không tạo AiEvaluation nên đưa lý do vào SuspiciousReason để GV nhìn thấy trên Evidence Panel.
+                isSuspicious: !reading.ContentScore.HasValue,
+                suspiciousReason: reading.ContentScore.HasValue ? null : reading.Feedback,
                 detailSpecs: [],
                 nowUtc: DateTime.UtcNow,
                 pronunciationSnapshot: pronunciationSnapshot,
@@ -679,7 +689,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         var canFallbackToAudioNativeOnEmptyStt = string.IsNullOrWhiteSpace(answerTextForGrading)
             && !isTextRubric
-            && string.Equals(slotGradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(slotGradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase))
             && !isSharedMasterAudio
             && !audioCapExceeded
             && (capturedAudioBytes is { Length: > 0 }
@@ -2741,6 +2752,34 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             .ToArray();
 
         return words.Length > 0 ? string.Join(" ", words) : string.Empty;
+    }
+
+    /// <summary>
+    /// Độ tin cậy cho transcript được phục hồi từ Azure khi Whisper trả rỗng: trung bình AccuracyScore (0..100 -> 0..1)
+    /// của các từ Azure nhận ra. Có từ bị Azure gắn lỗi (Mispronunciation/Insertion...) thì chặn dưới ngưỡng 0.70
+    /// để WordReadingPolicy chuyển cho Giảng viên nghe lại thay vì tự chấm.
+    /// </summary>
+    internal static decimal? ResolveRecoveredTranscriptConfidence(PronunciationAssessmentSnapshot? snapshot)
+    {
+        if (snapshot?.Words is null)
+        {
+            return null;
+        }
+
+        var recognized = snapshot.Words
+            .Where(w => !string.Equals(w.ErrorType, "Omission", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(w.Word))
+            .ToList();
+        if (recognized.Count == 0)
+        {
+            return null;
+        }
+
+        var confidence = Math.Clamp(recognized.Average(w => w.AccuracyScore) / 100m, 0m, 1m);
+        var hasFlaggedWord = recognized.Any(w =>
+            !string.IsNullOrWhiteSpace(w.ErrorType)
+            && !string.Equals(w.ErrorType, "None", StringComparison.OrdinalIgnoreCase));
+        return hasFlaggedWord ? Math.Min(confidence, 0.69m) : confidence;
     }
 
     internal static string? MergeSuspiciousReasons(params string?[] reasons)

@@ -97,7 +97,7 @@ public static class SeTerminologyNormalizer
     /// và bộ từ điển SE cốt lõi, giới hạn tối đa theo khuyến nghị của Google Gemini 3.5 Transcribe (mặc định 100 từ).
     /// </summary>
     private static readonly Regex EnglishSubjectCodeRegex = new(
-        @"\bENT\d{3}\b",
+        @"\b(?:ENT|PEN)\d{3}\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(100));
 

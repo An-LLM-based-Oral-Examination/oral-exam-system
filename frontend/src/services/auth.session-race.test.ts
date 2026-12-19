@@ -298,7 +298,7 @@ describe('in-flight authentication session isolation', () => {
           : String(config.headers?.Authorization ?? '')
       authHeadersObserved.push(authHeader)
 
-      if (!config._retry) {
+      if (!config._retry && !config._retriedWithStoredToken) {
         inFlightStarted()
         await new Promise<void>((resolve) => {
           releaseInFlightRequest = resolve

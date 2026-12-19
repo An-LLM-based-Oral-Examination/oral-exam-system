@@ -199,8 +199,8 @@ public static class DatabaseReadinessCoordinator
                 // Stage 3b/4: Environment-based Initial Admin Bootstrap (Production-safe, zero hardcoded password)
                 await EnsureBootstrapAdminAsync(context, scope.ServiceProvider, configuration, logger, cancellationToken);
 
-                // Stage 3c/4: Production-safe Academic Course Bank Importer (no user passwords)
-                if (DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(configuration))
+                // Stage 3c/4: Production-safe Academic Course Bank Importer (no user passwords; default off outside Development)
+                if (DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(configuration, environment.EnvironmentName))
                 {
                     logger.LogInformation("Stage 3c/4: Running AcademicCourseBankImporter.ImportAsync...");
                     var importResult = await AcademicCourseBankImporter.ImportAsync(

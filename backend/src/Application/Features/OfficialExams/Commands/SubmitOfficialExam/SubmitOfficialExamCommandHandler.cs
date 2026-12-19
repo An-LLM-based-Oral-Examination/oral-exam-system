@@ -348,6 +348,8 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                 ticket.Status = allAlreadyGraded ? ExamTicketStatus.AiGraded : ExamTicketStatus.Submitted;
             }
             ticket.SubmittedAt ??= now;
+            // Chốt các lượt ghi âm đã chọn trước khi vé bị khóa Kiosk để bản thừa vào hàng đợi xóa R2.
+            await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, now, cancellationToken);
             TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
                 ticket.SectionStates,
                 now,

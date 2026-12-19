@@ -134,7 +134,14 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                         StartTime = effectiveStartTime, EndTime = endTime,
                         OriginalStart = effectiveStartTime, OriginalEnd = endTime
                     };
-                    var minimum = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, rooms, 0).Minimum;
+                    var candidateCount = sessionInfo.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
+                        ? await context.OfficialExamCandidates.AsNoTracking()
+                            .CountAsync(c => c.SessionId == shift.SessionId, ct)
+                        : 0;
+                    var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, rooms, candidateCount);
+                    var minimum = sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                        ? demand.Minimum
+                        : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
                     if (minimum > required)
                         return Result.Failure($"UNPROCESSABLE: Lịch thi mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
                 }

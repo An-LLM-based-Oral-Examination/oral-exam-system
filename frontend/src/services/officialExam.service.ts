@@ -58,6 +58,7 @@ import type {
   AuditMainSubmissionItem,
   DualModelGradingSummary,
   PronunciationAssessmentEvidence,
+  PronunciationAssessmentStatus,
   PronunciationPhonemeIssueEvidence,
   PronunciationWordEvidence,
   CandidateImportCommitResponse,
@@ -230,6 +231,23 @@ function normalizePronunciationWord(value: unknown): PronunciationWordEvidence |
   }
 }
 
+function normalizePronunciationAssessmentStatus(
+  value: unknown,
+): PronunciationAssessmentStatus | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toUpperCase()
+  switch (normalized) {
+    case 'AVAILABLE':
+    case 'NOT_ENABLED':
+    case 'PENDING':
+    case 'NO_SPEECH':
+    case 'SERVICE_ERROR':
+      return normalized
+    default:
+      return null
+  }
+}
+
 function normalizePronunciationAssessment(value: unknown): PronunciationAssessmentEvidence | null {
   if (!isRecord(value)) return null
   const provider = readString(value, 'provider')
@@ -334,6 +352,9 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     pronunciationAssessment: normalizePronunciationAssessment(
       field(record, 'pronunciationAssessment'),
     ),
+    pronunciationAssessmentStatus: normalizePronunciationAssessmentStatus(
+      field(record, 'pronunciationAssessmentStatus'),
+    ),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
     sectionTitle: readNullableString(record, 'sectionTitle'),
@@ -377,6 +398,9 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     pronunciationAssessment: normalizePronunciationAssessment(
       field(record, 'pronunciationAssessment'),
     ),
+    pronunciationAssessmentStatus: normalizePronunciationAssessmentStatus(
+      field(record, 'pronunciationAssessmentStatus'),
+    ),
     timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
@@ -400,6 +424,9 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const dualModelGrading = normalizeDualModelGrading(field(record, 'dualModelGrading'))
   const pronunciationAssessment = normalizePronunciationAssessment(
     field(record, 'pronunciationAssessment'),
+  )
+  const pronunciationAssessmentStatus = normalizePronunciationAssessmentStatus(
+    field(record, 'pronunciationAssessmentStatus'),
   )
   const finalScore = readNullableNumber(record, 'finalScore')
   const submissionId = readNullableString(record, 'submissionId')
@@ -462,6 +489,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         cotTrace,
         dualModelGrading,
         pronunciationAssessment,
+        pronunciationAssessmentStatus,
         sectionId,
         sectionOrderIndex,
         sectionTitle,
@@ -504,6 +532,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     cotTrace,
     dualModelGrading,
     pronunciationAssessment,
+    pronunciationAssessmentStatus,
     finalScore,
     isLocked: readBoolean(record, 'isLocked') ?? false,
     submissionId,
@@ -988,6 +1017,36 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
   if (content === null) {
     return invalidResponse('Câu hỏi thi thật thiếu nội dung.')
   }
+  const rawRecordingStates = field(record, 'recordingStates')
+  const recordingStates = Array.isArray(rawRecordingStates)
+    ? rawRecordingStates
+        .map((entry) => {
+          if (!isRecord(entry)) return null
+          const rawTakes = field(entry, 'takes')
+          const takes = Array.isArray(rawTakes)
+            ? rawTakes
+                .map((take) => {
+                  if (!isRecord(take)) return null
+                  const takeNumber = readNumber(take, 'takeNumber')
+                  if (takeNumber === null) return null
+                  return {
+                    takeNumber,
+                    playbackUrl: readNullableString(take, 'playbackUrl'),
+                  }
+                })
+                .filter((take): take is { takeNumber: number; playbackUrl: string | null } => take !== null)
+            : null
+          return {
+            questionItemId: readNullableString(entry, 'questionItemId'),
+            recordingCount: readNumber(entry, 'recordingCount') ?? 0,
+            playbackUrl: readNullableString(entry, 'playbackUrl'),
+            selectedTakeNumber: readNumber(entry, 'selectedTakeNumber') ?? 1,
+            isFinalized: readBoolean(entry, 'isFinalized') ?? false,
+            ...(takes !== null ? { takes } : {}),
+          }
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    : undefined
   return {
     questionId: requiredString(record, 'questionId', 'Câu hỏi thi thật thiếu mã câu hỏi.'),
     orderIndex: requiredNumber(record, 'orderIndex', 'Câu hỏi thi thật thiếu thứ tự.'),
@@ -1026,6 +1085,7 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     authoringConfigJson: readNullableString(record, 'authoringConfigJson'),
     items,
     savedWritingDraft: normalizeKioskWritingDraftState(field(record, 'savedWritingDraft')),
+    ...(recordingStates !== undefined ? { recordingStates } : {}),
   }
 }
 
@@ -1101,6 +1161,7 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
       record,
       'directCheckInVerificationConfirmedAtUtc',
     ),
+    examDistributionMode: distributionMode(record),
   }
 }
 
