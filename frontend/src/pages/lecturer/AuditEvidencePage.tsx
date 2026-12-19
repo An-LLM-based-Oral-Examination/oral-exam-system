@@ -137,7 +137,6 @@ function auditReasonChip(reason: string) {
   switch (reason) {
     case 'Chấm dự phòng':
     case 'Bản ghi có tiếng ồn':
-
     case 'Trả lời lạc đề':
     case 'Từ chối trả lời':
       return ds.warningChip
@@ -159,7 +158,6 @@ const warningLabels: [RegExp, string][] = [
   [/EvidenceQuote|trích dẫn.*không khớp/i, 'Trích dẫn không khớp'],
   [/dao động điểm|lệch lớn so với AI/i, 'Chênh lệch điểm'],
   [/dữ liệu bài nộp không hợp lệ/i, 'Dữ liệu không hợp lệ'],
-
   [/lạc đề|off.topic/i, 'Trả lời lạc đề'],
   [/từ chối trả lời|refusal/i, 'Từ chối trả lời'],
 ]
