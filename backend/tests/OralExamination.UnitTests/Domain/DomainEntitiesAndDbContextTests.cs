@@ -28,14 +28,14 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 56 thực thể trong Model")]
-    public void DbContext_Must_Contain_Exactly_36_Entity_Types()
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 57 thực thể trong Model")]
+    public void DbContext_Must_Contain_Exactly_57_Entity_Types()
     {
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(56,
-            "the schema includes recording takes and pending recording deletions");
+        entityTypes.Should().HaveCount(57,
+            "the schema includes recording takes, pending recording deletions and exam recovery incidents");
 
         var expectedEntities = new[]
         {
@@ -80,6 +80,7 @@ public class DomainEntitiesAndDbContextTests
             typeof(StudentExamTicket),
             typeof(ExamQuestionSubmission),
             typeof(PronunciationAssessment),
+            typeof(ExamRecoveryIncident),
             typeof(RecordingTake),
             typeof(PendingRecordingDeletion),
             typeof(LecturerAudit),
@@ -104,7 +105,7 @@ public class DomainEntitiesAndDbContextTests
         }
     }
 
-    [Fact(DisplayName = "2. 56 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
+    [Fact(DisplayName = "2. 57 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
     public void Entities_Must_Map_To_Correct_Database_Tables()
     {
         using var context = CreateDbContext();
@@ -151,6 +152,7 @@ public class DomainEntitiesAndDbContextTests
             (typeof(StudentExamTicket), "student_exam_tickets"),
             (typeof(ExamQuestionSubmission), "exam_question_submissions"),
             (typeof(PronunciationAssessment), "pronunciation_assessments"),
+            (typeof(ExamRecoveryIncident), "exam_recovery_incidents"),
             (typeof(RecordingTake), "recording_takes"),
             (typeof(PendingRecordingDeletion), "pending_recording_deletions"),
             (typeof(LecturerAudit), "lecturer_audits"),

@@ -199,7 +199,9 @@ public class PostgresSchemaReconcilerTests
             "20261217144432_RecordingPolicyAndDeferredGrading",
             "20261218084812_RequireWordPronunciationReview",
             "20261218120022_RecordingTakeChoices",
-            "20261218160050_ShiftExamDistribution");
+            "20261218160050_ShiftExamDistribution",
+            "20261219061907_ExamRecovery",
+            "20261219083237_TicketResumeApproval");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -281,7 +283,7 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().NotBeNullOrWhiteSpace();
         migrationSource.Should().NotBeNullOrWhiteSpace();
 
-        reconcilerSource.Should().Contain("56 bảng 3NF");
+        reconcilerSource.Should().Contain("57 bảng 3NF");
         reconcilerSource.Should().Contain("\"pronunciation_assessments\"");
         reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");
