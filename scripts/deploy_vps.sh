@@ -164,6 +164,66 @@ read_env_value() {
 FRONTEND_HTTP_PORT_VAL="$(read_env_value "FRONTEND_HTTP_PORT")"
 FRONTEND_HTTP_PORT_VAL="${FRONTEND_HTTP_PORT_VAL:-80}"
 
+# Xác định cú pháp compose phù hợp (nếu có compose prod thì override) ngay tại pre-flight
+if [ -f "docker-compose.prod.yml" ] && [ -f "docker-compose.yml" ]; then
+  COMPOSE_CMD=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+elif [ -f "docker-compose.prod.yml" ]; then
+  COMPOSE_CMD=(docker compose -f docker-compose.prod.yml)
+else
+  COMPOSE_CMD=(docker compose)
+fi
+
+# Tuỳ chọn: COMPOSE_DEMO_OVERRIDE=true (hoặc 1) áp thêm docker-compose.demo.yml (giới hạn tài nguyên VPS nhỏ).
+USE_DEMO_OVERRIDE=false
+COMPOSE_DEMO_OVERRIDE_ENV="${COMPOSE_DEMO_OVERRIDE:-$(read_env_value "COMPOSE_DEMO_OVERRIDE")}"
+COMPOSE_DEMO_OVERRIDE_ENV="${COMPOSE_DEMO_OVERRIDE_ENV:-false}"
+case "${COMPOSE_DEMO_OVERRIDE_ENV}" in
+  true|TRUE|1|yes|YES)
+    if [ -f "docker-compose.demo.yml" ]; then
+      COMPOSE_CMD+=(-f docker-compose.demo.yml)
+      USE_DEMO_OVERRIDE=true
+      echo "  🧪 Áp dụng docker-compose.demo.yml (COMPOSE_DEMO_OVERRIDE=${COMPOSE_DEMO_OVERRIDE_ENV})."
+    else
+      echo "  ⚠️ COMPOSE_DEMO_OVERRIDE bật nhưng không thấy docker-compose.demo.yml." >&2
+      exit 1
+    fi
+    ;;
+esac
+
+has_compose_web_api_cert_mount() {
+  local cert_path="$1"
+  local compose_cfg="$2"
+  printf '%s\n' "${compose_cfg}" | awk -v target_path="${cert_path}" '
+    /^services:/ { in_services=1; next }
+    in_services && /^[^[:space:]]/ { in_services=0; in_web_api=0; in_volumes=0 }
+    in_services && /^  web-api:/ { in_web_api=1; next }
+    in_web_api && /^  [^[:space:]]/ { in_web_api=0; in_volumes=0 }
+    in_web_api && /^    volumes:/ { in_volumes=1; next }
+    in_volumes && /^    [^[:space:]-]/ { in_volumes=0 }
+    in_volumes {
+      line = $0
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+      if (line ~ /^target:[[:space:]]*/) {
+        sub(/^target:[[:space:]]*/, "", line)
+        gsub(/^["'\'']|["'\'']$/, "", line)
+        sub(/\/+$/, "", line)
+        if (line == "/app/certs" || line == target_path) {
+          found = 1
+        }
+      } else if (line ~ /^-+[[:space:]]*[^:]+:\/app\/certs([:\/[:space:]]|$)/) {
+        sub(/^-+[[:space:]]*[^:]+:/, "", line)
+        sub(/:.*$/, "", line)
+        gsub(/^["'\'']|["'\'']$/, "", line)
+        sub(/\/+$/, "", line)
+        if (line == "/app/certs" || line == target_path) {
+          found = 1
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  '
+}
+
 # 1.7 Pre-flight chứng thư ký số PDF PKI (PAdES .pfx) cho Production
 PDF_SIGNING_REQUIRE_CERT_VAL="$(read_env_value "PDF_SIGNING_REQUIRE_CERTIFICATE")"
 PDF_SIGNING_REQUIRE_CERT_VAL="${PDF_SIGNING_REQUIRE_CERT_VAL:-${PDF_SIGNING_REQUIRE_CERTIFICATE:-true}}"
@@ -183,11 +243,21 @@ if [ "${PDF_SIGNING_REQUIRE_CERT_LOWER}" != "false" ]; then
   if [ -n "${PDF_SIGNING_CERT_B64_VAL}" ]; then
     PDF_SIGNING_CERT_OK=true
   elif [ -n "${PDF_SIGNING_CERT_PATH_VAL}" ]; then
-    if [ -f "${PDF_SIGNING_CERT_PATH_VAL}" ] && [ -r "${PDF_SIGNING_CERT_PATH_VAL}" ]; then
-      PDF_SIGNING_CERT_OK=true
-    elif [[ "${PDF_SIGNING_CERT_PATH_VAL}" == /app/certs/* ]]; then
+    if [[ "${PDF_SIGNING_CERT_PATH_VAL}" == /app/certs/* ]]; then
+      if ! COMPOSE_RESOLVED_CONFIG="$("${COMPOSE_CMD[@]}" config 2>&1)"; then
+        echo "  ❌ LỖI: Không thể phân giải cấu hình Compose (${COMPOSE_CMD[*]} config) để kiểm tra mount /app/certs!" >&2
+        printf '%s\n' "${COMPOSE_RESOLVED_CONFIG}" >&2
+        exit 1
+      fi
+      if ! has_compose_web_api_cert_mount "${PDF_SIGNING_CERT_PATH_VAL}" "${COMPOSE_RESOLVED_CONFIG}"; then
+        echo "  ❌ LỖI: PDF_SIGNING_CERTIFICATE_PATH=${PDF_SIGNING_CERT_PATH_VAL} nhưng cấu hình Compose (${COMPOSE_CMD[*]} config) chưa mount volume /app/certs cho dịch vụ web-api!" >&2
+        echo "     Container web-api sẽ lỗi khi khởi động do không thấy tệp .pfx. Hãy dùng PDF_SIGNING_CERTIFICATE_BASE64 trong .env (khuyến nghị, không cần bind-mount), hoặc mount volume vào /app/certs cho web-api trước khi triển khai." >&2
+        exit 1
+      fi
       cert_basename="$(basename "${PDF_SIGNING_CERT_PATH_VAL}")"
-      if [ -n "${cert_basename}" ] && [ "${cert_basename}" != "." ] && [ "${cert_basename}" != ".." ]; then
+      if [ -f "${PDF_SIGNING_CERT_PATH_VAL}" ] && [ -r "${PDF_SIGNING_CERT_PATH_VAL}" ]; then
+        PDF_SIGNING_CERT_OK=true
+      elif [ -n "${cert_basename}" ] && [ "${cert_basename}" != "." ] && [ "${cert_basename}" != ".." ]; then
         for candidate_cert in \
           "/opt/oralexam/certs/${cert_basename}" \
           "/etc/oralexam/certs/${cert_basename}" \
@@ -198,11 +268,13 @@ if [ "${PDF_SIGNING_REQUIRE_CERT_LOWER}" != "false" ]; then
           fi
         done
       fi
+    elif [ -f "${PDF_SIGNING_CERT_PATH_VAL}" ] && [ -r "${PDF_SIGNING_CERT_PATH_VAL}" ]; then
+      PDF_SIGNING_CERT_OK=true
     fi
   fi
   if [ "${PDF_SIGNING_CERT_OK}" != "true" ]; then
     echo "  ❌ LỖI: Thiếu chứng thư ký số PDF PKI (PDF_SIGNING_CERTIFICATE_BASE64 hoặc tệp đọc được tại PDF_SIGNING_CERTIFICATE_PATH) khi PDF_SIGNING_REQUIRE_CERTIFICATE=${PDF_SIGNING_REQUIRE_CERT_VAL}!" >&2
-    echo "     Hãy cấu hình PDF_SIGNING_CERTIFICATE_BASE64 trong .env, mount tệp .pfx tại /opt/oralexam/certs/<ten-file>.pfx hoặc /etc/oralexam/certs/<ten-file>.pfx, hoặc đặt PDF_SIGNING_REQUIRE_CERTIFICATE=false." >&2
+    echo "     Hãy cấu hình PDF_SIGNING_CERTIFICATE_BASE64 trong .env (khuyến nghị), hoặc mount volume tới /app/certs cho web-api với tệp .pfx đọc được trên host, hoặc đặt PDF_SIGNING_REQUIRE_CERTIFICATE=false." >&2
     exit 1
   fi
   echo "  ✅ Chứng thư ký số PDF PKI: Hợp lệ cho chế độ Production."
@@ -275,14 +347,64 @@ else
   echo "  🧷 Đã snapshot image rollback: ${PREV_API_IMAGE_NAME} & ${PREV_FRONTEND_IMAGE_NAME}"
 fi
 
-# Xác định cú pháp compose phù hợp (nếu có compose prod thì override)
-if [ -f "docker-compose.prod.yml" ] && [ -f "docker-compose.yml" ]; then
-  COMPOSE_CMD=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
-elif [ -f "docker-compose.prod.yml" ]; then
-  COMPOSE_CMD=(docker compose -f docker-compose.prod.yml)
-else
-  COMPOSE_CMD=(docker compose)
-fi
+sync_tls_certificates() {
+  if [[ -d /etc/letsencrypt/live && -d /etc/letsencrypt/archive ]]; then
+    echo "  🔐 Đồng bộ quyền đọc chứng chỉ SSL (/etc/letsencrypt) cho non-root Nginx (GID 101)..."
+    chgrp -R 101 /etc/letsencrypt/live /etc/letsencrypt/archive || return 1
+    chmod -R u+rwX,g+rX,o-rwx /etc/letsencrypt/live /etc/letsencrypt/archive || return 1
+  fi
+
+  if [[ "${USE_DEMO_OVERRIDE}" == "true" ]]; then
+    if [[ -d /etc/letsencrypt/live && -d /etc/letsencrypt/archive && -f /etc/letsencrypt/live/oralexam.io.vn/fullchain.pem ]]; then
+      echo "  🔐 Đồng bộ chứng chỉ SSL từ /etc/letsencrypt sang /opt/oralexam/tls (GID 101) cho COMPOSE_DEMO_OVERRIDE..."
+      install -d -m 750 -g 101 /opt/oralexam/tls || return 1
+      local stage=""
+      stage="$(mktemp -d /opt/oralexam/tls/.sync-stage.XXXXXX)" || return 1
+      if [[ -z "${stage}" || ! -d "${stage}" ]]; then
+        echo "  ❌ LỖI: Không thể tạo thư mục staging TLS dưới /opt/oralexam/tls" >&2
+        return 1
+      fi
+      chmod 700 "${stage}" || { rm -rf "${stage}"; return 1; }
+      if ! cp -a /etc/letsencrypt/live /etc/letsencrypt/archive "${stage}/"; then
+        rm -rf "${stage}"
+        echo "  ❌ LỖI: Không thể sao chép chứng chỉ Let's Encrypt sang /opt/oralexam/tls" >&2
+        return 1
+      fi
+      chgrp -R 101 "${stage}/live" "${stage}/archive" || { rm -rf "${stage}"; return 1; }
+      chmod -R u=rwX,g=rX,o= "${stage}/live" "${stage}/archive" || { rm -rf "${stage}"; return 1; }
+
+      rm -rf /opt/oralexam/tls/.prev-live /opt/oralexam/tls/.prev-archive || { rm -rf "${stage}"; return 1; }
+      if [[ -d /opt/oralexam/tls/archive ]]; then
+        mv /opt/oralexam/tls/archive /opt/oralexam/tls/.prev-archive || { rm -rf "${stage}"; return 1; }
+      fi
+      if ! mv "${stage}/archive" /opt/oralexam/tls/archive; then
+        [[ -d /opt/oralexam/tls/.prev-archive ]] && mv /opt/oralexam/tls/.prev-archive /opt/oralexam/tls/archive || true
+        rm -rf "${stage}"
+        echo "  ❌ LỖI: Không thể đưa thư mục archive TLS đã stage vào /opt/oralexam/tls" >&2
+        return 1
+      fi
+
+      if [[ -d /opt/oralexam/tls/live ]]; then
+        mv /opt/oralexam/tls/live /opt/oralexam/tls/.prev-live || { rm -rf "${stage}"; return 1; }
+      fi
+      if ! mv "${stage}/live" /opt/oralexam/tls/live; then
+        [[ -d /opt/oralexam/tls/.prev-live ]] && mv /opt/oralexam/tls/.prev-live /opt/oralexam/tls/live || true
+        rm -rf "${stage}"
+        echo "  ❌ LỖI: Không thể đưa thư mục live TLS đã stage vào /opt/oralexam/tls" >&2
+        return 1
+      fi
+
+      rm -rf /opt/oralexam/tls/.prev-live /opt/oralexam/tls/.prev-archive "${stage}" || return 1
+      chgrp 101 /opt/oralexam/tls || return 1
+      chmod 750 /opt/oralexam/tls || return 1
+    fi
+
+    if [[ ! -f /opt/oralexam/tls/live/oralexam.io.vn/fullchain.pem || ! -f /opt/oralexam/tls/live/oralexam.io.vn/privkey.pem ]]; then
+      echo "  ❌ LỖI: COMPOSE_DEMO_OVERRIDE=true yêu cầu chứng chỉ TLS hợp lệ tại /opt/oralexam/tls/live/oralexam.io.vn/" >&2
+      return 1
+    fi
+  fi
+}
 
 rollback_vps() {
   echo "  ⚠️ Triển khai không đạt healthcheck — kích hoạt rollback tự động..." >&2
@@ -317,8 +439,8 @@ git checkout "${TARGET_BRANCH}"
 echo "  🔒 Thực hiện git reset --hard origin/${TARGET_BRANCH} (Chống kẹt commit cũ)..."
 git reset --hard "origin/${TARGET_BRANCH}"
 
-echo "  🧹 Dọn dẹp tệp rác không được theo dõi (git clean -fd, bảo toàn certs/*.pfx)..."
-git clean -fd -e certs/ -e "*.pfx" -e "*.p12"
+echo "  🧹 Dọn dẹp tệp rác không được theo dõi (git clean -fd, bảo toàn certs/, tls/, .env, *.pfx)..."
+git clean -fd -e certs/ -e tls/ -e .env -e "*.pfx" -e "*.p12"
 
 CURRENT_COMMIT_HASH="$(git log -1 --format='%h')"
 CURRENT_COMMIT_MSG="$(git log -1 --format='%s')"
@@ -326,7 +448,7 @@ CURRENT_COMMIT_DATE="$(git log -1 --format='%ci')"
 echo "  📌 Mã nguồn hiện tại: [${CURRENT_COMMIT_HASH}] - \"${CURRENT_COMMIT_MSG}\" (${CURRENT_COMMIT_DATE})"
 
 # ------------------------------------------------------------------------------
-# BƯỚC 4: TÁI BIÊN DỊCH & KHỞI ĐỘNG CONTAINERS (Build & Up with No-Cache)
+# BƯỚC 4: TÁI BIÊN DỊCH & KHỞI ĐỘNG CONTAINERS (Layer Cache mặc định; --no-cache khi FORCE_NO_CACHE=true)
 # ------------------------------------------------------------------------------
 echo ""
 echo "🏗️ [Bước 4/6] Tái biên dịch hình ảnh Docker và khởi động dịch vụ..."
@@ -335,16 +457,26 @@ echo "  🧪 Kiểm tra tính hợp lệ của cấu hình: ${COMPOSE_CMD[*]} co
 "${COMPOSE_CMD[@]}" config --quiet
 echo "  ✅ Cấu hình Docker Compose hợp lệ."
 
-echo "  🔨 Tái build containers với cờ --no-cache để đảm bảo nạp mã nguồn mới nhất..."
-if ! "${COMPOSE_CMD[@]}" build --no-cache; then
+case "${FORCE_NO_CACHE:-false}" in
+  true|TRUE|1|yes|YES)
+    echo "  🔨 Tái build containers với cờ --no-cache (FORCE_NO_CACHE=${FORCE_NO_CACHE})..."
+    if ! "${COMPOSE_CMD[@]}" build --no-cache; then
+      rollback_vps
+      exit 1
+    fi
+    ;;
+  *)
+    echo "  🔨 Tái build containers dùng Docker layer cache (đặt FORCE_NO_CACHE=true nếu cần --no-cache)..."
+    if ! "${COMPOSE_CMD[@]}" build; then
+      rollback_vps
+      exit 1
+    fi
+    ;;
+esac
+
+if ! sync_tls_certificates; then
   rollback_vps
   exit 1
-fi
-
-if [ -d "/etc/letsencrypt/live" ] && [ -d "/etc/letsencrypt/archive" ]; then
-  echo "  🔐 Đồng bộ quyền đọc chứng chỉ SSL (/etc/letsencrypt) cho non-root Nginx (GID 101)..."
-  chgrp -R 101 /etc/letsencrypt/live /etc/letsencrypt/archive
-  chmod -R g+rX /etc/letsencrypt/live /etc/letsencrypt/archive
 fi
 
 echo "  🚀 Khởi động các dịch vụ ngầm với cờ up -d --remove-orphans..."
@@ -413,7 +545,7 @@ if [ "${FRONTEND_HEALTHY}" != "true" ]; then
 fi
 
 # 5.4 Kiểm tra HTTPS Domain chuẩn TLS/SNI (/healthz) khi đã có chứng chỉ SSL
-if [ -f "/etc/letsencrypt/live/oralexam.io.vn/fullchain.pem" ] || [ "${REQUIRE_HTTPS_HEALTHCHECK:-false}" = "true" ]; then
+if [ -f "/etc/letsencrypt/live/oralexam.io.vn/fullchain.pem" ] || [ -f "/opt/oralexam/tls/live/oralexam.io.vn/fullchain.pem" ] || [ "${REQUIRE_HTTPS_HEALTHCHECK:-false}" = "true" ]; then
   echo "  ⏳ Kiểm tra kết nối HTTPS chuẩn TLS (https://oralexam.io.vn/healthz)..."
   if curl -fsS --max-time 10 --resolve "oralexam.io.vn:443:127.0.0.1" "https://oralexam.io.vn/healthz" >/dev/null 2>&1; then
     echo "  ✅ Tên miền https://oralexam.io.vn/healthz phản hồi HTTP 200 thành công."

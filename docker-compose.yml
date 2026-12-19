@@ -12,7 +12,7 @@ services:
     image: postgres:16-alpine
     container_name: oralexam-postgres
     restart: unless-stopped
-    command: postgres -c max_connections=300
+    command: postgres -c max_connections=120
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -68,8 +68,9 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       DATABASE_ALLOW_IN_MEMORY_FALLBACK: "false"
       DATABASE_ENABLE_DEVELOPMENT_SEED: ${DATABASE_ENABLE_DEVELOPMENT_SEED:-false}
-      DATABASE_ENABLE_ACADEMIC_IMPORT: ${DATABASE_ENABLE_ACADEMIC_IMPORT:-true}
-      GradingQueue__MaxDegreeOfParallelism: ${GRADING_MAX_PARALLELISM:-${GRADING_QUEUE_MAX_PARALLELISM:-12}}
+      DATABASE_ENABLE_ACADEMIC_IMPORT: ${DATABASE_ENABLE_ACADEMIC_IMPORT:-false}
+      GradingQueue__MaxDegreeOfParallelism: ${GRADING_MAX_PARALLELISM:-${GRADING_QUEUE_MAX_PARALLELISM:-4}}
+      OfficialExamGradingQueue__MaxDegreeOfParallelism: ${OFFICIAL_EXAM_GRADING_MAX_DEGREE_OF_PARALLELISM:-${GRADING_MAX_PARALLELISM:-${GRADING_QUEUE_MAX_PARALLELISM:-4}}}
       # Canonical apex origin (frontend/nginx.prod.conf 301-redirects www.oralexam.io.vn -> https://oralexam.io.vn)
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://oralexam.io.vn}
       Speech__PrimarySttProvider: ${Speech__PrimarySttProvider:-Cloudflare}
@@ -79,12 +80,13 @@ services:
       AzureSpeech__SubscriptionKey: ${AZURE_SPEECH_KEY:-}
       AzureSpeech__SecondarySubscriptionKey: ${AZURE_SPEECH_KEY_2:-}
       AzureSpeech__Region: ${AZURE_SPEECH_REGION:-eastasia}
+      AzureSpeech__SecondaryRegion: ${AZURE_SPEECH_REGION_2:-}
       AzureSpeech__Locale: ${AZURE_SPEECH_LOCALE:-en-US}
       AzureSpeech__TimeoutSeconds: ${AZURE_SPEECH_TIMEOUT_SECONDS:-25}
       AzureSpeech__MaxConcurrency: ${AZURE_SPEECH_MAX_CONCURRENCY:-1}
       AzureSpeech__FfmpegPath: ${AZURE_SPEECH_FFMPEG_PATH:-ffmpeg}
-      AzureSpeech__EnabledCoursePrefixes: ${AZURE_SPEECH_ENABLED_COURSE_PREFIXES:-ENT}
-      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Maximum Pool Size=200;Minimum Pool Size=10;Timeout=30"
+      AzureSpeech__EnabledCoursePrefixes: ${AZURE_SPEECH_ENABLED_COURSE_PREFIXES:-ENT,PEN}
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Maximum Pool Size=80;Minimum Pool Size=10;Timeout=30"
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env}
       CLASS_JOIN_PASSWORD_KEY: ${CLASS_JOIN_PASSWORD_KEY:-}
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}
@@ -98,6 +100,8 @@ services:
       Gemini__Model: ${GEMINI_MODEL:-gemini-3.8-flash}
       Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
       Gemini__TtsModel: ${GEMINI_TTS_MODEL:-}
+      Gemini__LiveModel: ${GEMINI_LIVE_MODEL:-}
+      Gemini__LiveFallbackModels: ${GEMINI_LIVE_FALLBACK_MODELS:-}
       Resilience__Gemini__RetryCount: ${RESILIENCE_GEMINI_RETRY_COUNT:-3}
       Resilience__Gemini__RetryDelayMilliseconds: ${RESILIENCE_GEMINI_RETRY_DELAY_MS:-2000}
       Resilience__Gemini__AttemptTimeoutSeconds: ${RESILIENCE_GEMINI_ATTEMPT_TIMEOUT_SECONDS:-35}
@@ -119,7 +123,6 @@ services:
       AiGrading__DualModel__GeminiThinkingLevel: ${AiGrading__DualModel__GeminiThinkingLevel:-medium}
       AiGrading__DualModel__GeminiMaxOutputTokens: ${AiGrading__DualModel__GeminiMaxOutputTokens:-6144}
       AiGrading__DualModel__GeminiFallbackModels: ${AiGrading__DualModel__GeminiFallbackModels:-gemini-3.6-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest}
-      AiGrading__DualModel__FeedbackModel: ${AiGrading__DualModel__FeedbackModel:-}
       AiGrading__DualModel__SynthesizerGeminiModel: ${AiGrading__DualModel__SynthesizerGeminiModel:-gemini-3.5-flash-lite}
       AiGrading__DualModel__SynthesizerOpenAiModel: ${AiGrading__DualModel__SynthesizerOpenAiModel:-gpt-4.1-mini}
       AiGrading__DualModel__SynthesizerTimeoutSeconds: ${AiGrading__DualModel__SynthesizerTimeoutSeconds:-15}
