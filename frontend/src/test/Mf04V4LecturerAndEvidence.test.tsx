@@ -909,8 +909,8 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     expect(onSaved).toHaveBeenCalledTimes(1)
   })
 
-  it('AuditEvidencePage & AppealRegradeEvidenceDrawer hiển thị câu con (Câu X · Ý Y), đáp án chuẩn, scoringNotes và TEXT_WRITING không mount WaveformPlayer', async () => {
-    const evidenceItem: AuditEvidenceItem = {
+  function multiItemEvidence(): AuditEvidenceItem {
+    return {
       ticketId: 'ticket-v4-1',
       studentCode: 'SE190001',
       fullName: 'Nguyễn Minh Khôi',
@@ -1046,6 +1046,41 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
         },
       ],
     }
+  }
+
+  it('yêu cầu duyệt đúng từng từ trước khi khóa điểm dù đã duyệt từ khác', async () => {
+    const evidence = multiItemEvidence()
+    evidence.status = 'AUDITED'
+    evidence.isManuallyReviewed = true
+    evidence.mainSubmissions = evidence.mainSubmissions!.slice(0, 2).map((item, index) => ({
+      ...item,
+      archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+      questionItemPrompt: index ? 'weather' : 'nature',
+      requiresPronunciationReview: index === 1,
+    }))
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([evidence])
+    render(
+      <MemoryRouter initialEntries={['/lecturer/audit-evidence?shiftId=shift-v4']}>
+        <Routes>
+          <Route path="/lecturer/audit-evidence" element={<AuditEvidencePage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('tab', { name: /Câu 1 · Ý 2/i }))
+    expect(screen.queryByText(/Cần duyệt phát âm/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Xác nhận' })).toBeDisabled()
+    const reason = 'Đã nghe và xác nhận phát âm từ weather.'
+    fireEvent.change(screen.getByLabelText(/Lý do điều chỉnh/i), { target: { value: reason } })
+    fireEvent.click(screen.getByRole('button', { name: /Lưu điểm hậu kiểm/i }))
+    await waitFor(() => expect(officialExamService.overrideScore).toHaveBeenCalledWith(evidence.ticketId, {
+      submissionId: 'sub-item-2',
+      auditedScore: 8.5,
+      overrideReason: reason,
+    }))
+  })
+
+  it('AuditEvidencePage & AppealRegradeEvidenceDrawer hiển thị câu con (Câu X · Ý Y), đáp án chuẩn, scoringNotes và TEXT_WRITING không mount WaveformPlayer', async () => {
+    const evidenceItem = multiItemEvidence()
 
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([evidenceItem])
     vi.mocked(officialExamService.overrideScore).mockResolvedValue({

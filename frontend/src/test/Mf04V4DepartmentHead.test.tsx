@@ -1080,9 +1080,15 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT001" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    // Only Slot 2 (STIMULUS_MULTI_ORAL) and Slot 4 (AUDIO_PROMPT_ORAL) render Số câu con — Cloze & Roleplay hide it!
-    expect(screen.getAllByLabelText('Tối thiểu')).toHaveLength(2)
-    expect(screen.getAllByLabelText('Tối đa')).toHaveLength(2)
+    expect(screen.getAllByLabelText('Tối thiểu')).toHaveLength(3)
+    expect(screen.getAllByLabelText('Tối đa')).toHaveLength(3)
+    const recordings = screen.getByLabelText('Số lần ghi âm lại mỗi từ')
+    expect(recordings).toHaveValue(1)
+    fireEvent.change(recordings, { target: { value: '0' } })
+    const playback = screen.getAllByLabelText('Cho phép nghe lại bản ghi của mình')
+    expect(playback).toHaveLength(4)
+    expect(playback[0]).toBeChecked()
+    fireEvent.click(playback[0])
 
     // Only Slot 3 (AI_ROLEPLAY) renders Câu hỏi phụ checkbox — Cloze, Reading, AudioQA do NOT!
     expect(screen.getAllByLabelText(/Câu hỏi phụ/i)).toHaveLength(1)
@@ -1119,6 +1125,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                   hasFollowUp: false,
                   gradingMode: 'AUDIO_NATIVE_RUBRIC',
                   keepStimulusVisible: true,
+                  maxReRecordings: 0,
+                  allowRecordingPlayback: false,
                   minSubItems: 0,
                   maxSubItems: 0,
                 }),
