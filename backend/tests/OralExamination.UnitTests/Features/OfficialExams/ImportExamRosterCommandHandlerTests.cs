@@ -65,6 +65,52 @@ public sealed class ImportExamRosterCommandHandlerTests
         await context.SaveChangesAsync();
     }
 
+    [Theory]
+    [InlineData(ExamDistributionModes.SharedPerShift, 2)]
+    [InlineData(ExamDistributionModes.UniquePerStudent, 3)]
+    [InlineData(ExamDistributionModes.Legacy, 2)]
+    public async Task Commit_RespectsOriginalSlotAndRoomPolicy(string mode, int paperCount)
+    {
+        await using var db = CreateContext();
+        var (officer, first) = await SeedAsync(db, paperCount);
+        first.Session.ExamDistributionMode = mode;
+        var sibling = new RealExamSessionShift
+        {
+            Session = first.Session, ShiftName = "A", RoomLab = "L-102",
+            StartTime = first.StartTime, EndTime = first.EndTime.AddMinutes(10),
+            OriginalStartTime = first.StartTime, OriginalEndTime = first.EndTime
+        };
+        var later = new RealExamSessionShift
+        {
+            Session = first.Session, ShiftName = "B", RoomLab = "L-103",
+            StartTime = first.StartTime.AddHours(3), EndTime = first.EndTime.AddHours(3)
+        };
+        db.AddRange(sibling, later);
+        await AddStudentsAsync(db, "SE100001", "SE100002", "SE100003", "SE100004", "SE100005");
+
+        async Task<bool> Commit(Guid room, params string[] students)
+        {
+            var rows = students.Select((student, i) => new BulkExamTicketImportRow(
+                i + 2, student, i + 1, $"10.0.0.{i + 1}")).ToArray();
+            var result = await new CommitExamRosterImportCommandHandler(db)
+                .Handle(new CommitExamRosterImportCommand(officer.Id, room, rows), default);
+            return result.IsSuccess;
+        }
+
+        (await Commit(first.Id, "SE100001", "SE100002")).Should().BeTrue();
+        (await Commit(sibling.Id, "SE100003")).Should().BeTrue();
+        (await Commit(later.Id, "SE100004")).Should().BeTrue();
+        var tickets = await db.StudentExamTickets.AsNoTracking().ToListAsync();
+        var assigned = tickets.Where(t => t.ShiftId == first.Id).Select(t => t.SessionSetId).Distinct().ToList();
+        assigned.Should().HaveCount(mode == ExamDistributionModes.SharedPerShift ? 1 : 2);
+        assigned.Should().Contain(tickets.Single(t => t.ShiftId == sibling.Id).SessionSetId);
+        var last = tickets.Single(t => t.ShiftId == later.Id).SessionSetId;
+        if (mode == ExamDistributionModes.Legacy)
+            assigned.Should().Contain(last);
+        else
+            assigned.Should().NotContain(last);
+    }
+
     [Fact]
     public async Task Preview_WhenHandedOverSetsAreInsufficient_ReportsWholeBatchConflict()
     {

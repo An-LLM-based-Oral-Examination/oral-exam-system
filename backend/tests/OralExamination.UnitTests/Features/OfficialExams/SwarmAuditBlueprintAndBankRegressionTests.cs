@@ -678,6 +678,7 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         db.ExamSetQuestions.AddRange(
             new ExamSetQuestion { ExamSetId = officialSet.Id, ExamQuestionId = copyQ.Id, StructureSlotId = slot.Id, OrderIndex = 1 },
             new ExamSetQuestion { ExamSetId = draftOnCancelled.Id, ExamQuestionId = copyQ.Id, StructureSlotId = slot.Id, OrderIndex = 1 });
+        publishedShift.IsExamPublished = false;
         db.RealExamSessionShifts.Add(publishedShift);
         await db.SaveChangesAsync();
 
@@ -696,9 +697,9 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
             Delivery: new([officialSet.Id])), default);
         handoverRes.IsSuccess.Should().BeTrue(handoverRes.Error);
 
-        // Vì publishedShift.IsExamPublished == true -> CanRevoke PHẢI là false trên cả HandOver lẫn GetExamPreparation!
-        var handoverJson = JsonSerializer.Serialize(handoverRes.Value);
-        handoverJson.Should().Contain("\"CanRevoke\":false");
+        JsonSerializer.Serialize(handoverRes.Value).Should().Contain("\"CanRevoke\":true");
+        publishedShift.IsExamPublished = true;
+        await db.SaveChangesAsync();
 
         var prepRes = await new GetExamPreparationQueryHandler(db).Handle(
             new GetExamPreparationQuery(newSession.Id, head.Id, head.Role), default);
@@ -720,7 +721,7 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         var sessionRe = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = sem1.Id, ExamStructureId = bpV1.Id, ExamAttemptType = OfficialExamAttemptType.RetakeExam, Title = "FA26 RE", ExamDate = new(2026, 12, 22), Status = "scheduled" };
 
         var t0 = DateTime.UtcNow.AddDays(10);
-        // FE: 30 SV, 2 ca KHÁC khung giờ (mỗi ca 24 ghế) -> Ca 1 đầy 24 SV -> gợi ý PHẢI = 24
+        // FE: 30 SV, 2 ca KHÁC khung giờ (mỗi ca 24 ghế) -> Ca 1 cần 24, ca 2 cần 6, tổng 30
         var feShift1 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionFe.Id, ShiftName = "FE Ca 1", RoomLab = "L1", StartTime = t0, EndTime = t0.AddMinutes(45), MaxSeats = 24, Status = "scheduled" };
         var feShift2 = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = sessionFe.Id, ShiftName = "FE Ca 2", RoomLab = "L1", StartTime = t0.AddHours(2), EndTime = t0.AddHours(2).AddMinutes(45), MaxSeats = 24, Status = "scheduled" };
 
@@ -761,7 +762,7 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         var workflow = new ExamPreparationCommandHandler(db);
         var reqFe = await workflow.Handle(new(sessionFe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(1, DateTime.UtcNow.AddDays(3))), default);
         reqFe.IsSuccess.Should().BeTrue(reqFe.Error);
-        JsonSerializer.Serialize(reqFe.Value).Should().Contain("\"SuggestedRequiredSetCount\":24");
+        JsonSerializer.Serialize(reqFe.Value).Should().Contain("\"SuggestedRequiredSetCount\":30");
 
         var reqRe = await workflow.Handle(new(sessionRe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(1, DateTime.UtcNow.AddDays(3))), default);
         reqRe.IsSuccess.Should().BeTrue(reqRe.Error);
@@ -770,7 +771,7 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         var prepFe = await new GetExamPreparationQueryHandler(db).Handle(new GetExamPreparationQuery(sessionFe.Id, head.Id, head.Role), default);
         prepFe.IsSuccess.Should().BeTrue(prepFe.Error);
         var prepFeJson = JsonSerializer.Serialize(prepFe.Value);
-        prepFeJson.Should().Contain("\"SuggestedRequiredSetCount\":24");
+        prepFeJson.Should().Contain("\"SuggestedRequiredSetCount\":30");
         prepFeJson.Should().Contain("\"HasShiftDurationMismatch\":true");
 
         // Đợt RE cùng học kỳ không được tính bộ SET-V2-01 đã bàn giao cho FE -> ApprovedSetCount = 0 và Status != READY_FOR_HANDOVER

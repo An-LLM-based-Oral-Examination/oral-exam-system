@@ -22,6 +22,66 @@ public sealed class WorkflowNotificationsAndManualSeatTests
             .UseInMemoryDatabase($"WorkflowNotifManualSeat_{Guid.NewGuid():N}")
             .Options);
 
+    [Theory]
+    [InlineData(ExamDistributionModes.SharedPerShift, 2, 2)]
+    [InlineData(ExamDistributionModes.UniquePerStudent, 32, 7)]
+    [InlineData(ExamDistributionModes.Legacy, 20, 4)]
+    public async Task RequestQuantity_SeparatesEstimatedRoomsFromActualTicketsAndTracksOfficerChanges(
+        string mode, int estimated, int actual)
+    {
+        await using var db = CreateDb();
+        var officer = new User { Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var head = new User { Email = "dh@fpt.edu.vn", FullName = "DH", Role = UserRole.DepartmentHead, IsActive = true };
+        var course = new Course { Code = "TEST", Name = "Test", DepartmentHeadUserId = head.Id, IsActive = true };
+        var session = new OfficialExamSession
+        {
+            CourseId = course.Id, SemesterId = Guid.NewGuid(), Title = "FE", ExamDistributionMode = mode, Status = "scheduled"
+        };
+        db.Users.AddRange(officer, head);
+        db.Courses.Add(course);
+        db.OfficialExamSessions.Add(session);
+        var time = DateTime.UtcNow.AddDays(10);
+        var rooms = new[] { 20, 15, 12, 10 }.Select((capacity, i) => new RealExamSessionShift
+        {
+            SessionId = session.Id, ShiftName = $"Room {i}", RoomLab = $"Lab {i}", MaxSeats = capacity,
+            StartTime = time.AddHours(i / 2), EndTime = time.AddHours(i / 2 + 1),
+            OriginalEndTime = time.AddHours(i / 2 + 1), Status = "scheduled"
+        }).ToArray();
+        rooms[0].EndTime = rooms[0].EndTime.AddMinutes(5);
+        db.RealExamSessionShifts.AddRange(rooms);
+        await db.SaveChangesAsync();
+        var workflow = new ExamPreparationCommandHandler(db);
+        var deadline = time.AddDays(-1);
+        var request = new ExamPreparationCommand(session.Id, officer.Id, officer.Role, PreparationAction.Request,
+            Request: new(80, deadline, "Reserve"));
+        var initial = await workflow.Handle(request, default);
+        initial.IsSuccess.Should().BeTrue(initial.Error);
+        var estimate = System.Text.Json.JsonSerializer.SerializeToElement(initial.Value);
+        estimate.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(estimated);
+        estimate.GetProperty("IsSetCountEstimate").GetBoolean().Should().Be(mode != ExamDistributionModes.SharedPerShift);
+
+        foreach (var (room, count) in rooms.Zip(new[] { 2, 3, 4, 1 }))
+            for (var i = 0; i < count; i++)
+                db.StudentExamTickets.Add(new StudentExamTicket { ShiftId = room.Id, StudentId = Guid.NewGuid(), SeatNumber = i + 1 });
+        await db.SaveChangesAsync();
+
+        var update = request with { Action = PreparationAction.UpdateRequest, Request = new(actual, deadline.AddDays(1)) };
+        (await workflow.Handle(update with { ActorId = head.Id, ActorRole = head.Role }, default)).IsSuccess.Should().BeFalse();
+        (await workflow.Handle(update with { Request = new(actual - 1, deadline) }, default)).IsSuccess.Should().BeFalse();
+        var result = await workflow.Handle(update, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        var response = System.Text.Json.JsonSerializer.SerializeToElement(result.Value);
+        response.GetProperty("MinimumRequiredSetCount").GetInt32().Should().Be(actual);
+        response.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(actual);
+        session.PreparationDeadline.Should().Be(deadline);
+        session.PreparationNotes.Should().Be("Reserve");
+        (await db.AuditLogs.SingleAsync(a => a.Action == "UPDATE_PREPARATION_COUNT")).OldValues.Should().Be("80");
+        (await db.Notifications.CountAsync(n => n.UserId == head.Id)).Should().Be(2);
+        session.HandedOverAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        (await workflow.Handle(update with { Request = new(81, deadline) }, default)).IsSuccess.Should().BeFalse();
+    }
+
     [Fact]
     public async Task ExamPreparationLifecycle_ShouldEmitNotificationsAcrossOfficerHeadAndLecturer()
     {
