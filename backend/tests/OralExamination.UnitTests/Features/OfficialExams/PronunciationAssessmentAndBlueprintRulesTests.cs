@@ -30,6 +30,18 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public class PronunciationAssessmentAndBlueprintRulesTests
 {
+    [Fact]
+    public void IndividualWordGrading_ShouldNotExposeOrRequireOtherWords()
+    {
+        var question = new ExamQuestion { Content = "Shared passage", SampleAnswer = "customs, must, local" };
+        var word = new ExamQuestionItem { PromptText = "must", OrderIndex = 2 };
+        var context = OfficialExamGradingWorker.ComposeQuestionContextForGrading(question, word, word.PromptText);
+        context.QuestionContent.Should().Contain("must").And.NotContain("Shared passage");
+        context.SampleAnswer.Should().Be("must");
+        var legacy = OfficialExamGradingWorker.ComposeQuestionContextForGrading(question, null, null);
+        legacy.SampleAnswer.Should().Be(question.SampleAnswer);
+    }
+
     private static OralExamDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<OralExamDbContext>()
@@ -382,10 +394,20 @@ public class PronunciationAssessmentAndBlueprintRulesTests
                 }
             ]
         };
+        var slot = validReq.Sections[0].Slots[0];
+        slot.MaxReRecordings.Should().Be(1);
+        slot.AllowRecordingPlayback.Should().BeTrue();
+        slot.MaxReRecordings = -1;
+        var invalidRecording = await saveHandler.Handle(new(courseId, validReq, headId, UserRole.DepartmentHead), default);
+        invalidRecording.IsSuccess.Should().BeFalse();
+        invalidRecording.Error.Should().Contain("INVALID_MAX_RE_RECORDINGS");
+        slot.MaxReRecordings = 1;
         var savedV1 = await saveHandler.Handle(new(courseId, validReq, headId, UserRole.DepartmentHead), default);
         savedV1.IsSuccess.Should().BeTrue(savedV1.Error);
         savedV1.Value!.Blueprint.Version.Should().Be(1);
         var secDto = savedV1.Value.Blueprint.Sections.Single();
+        secDto.Slots.Single().MaxReRecordings.Should().Be(1);
+        secDto.Slots.Single().AllowRecordingPlayback.Should().BeTrue();
         secDto.ScoringRuleNotes.Should().Be("1.0 đúng từ; 0.5 thiếu âm cuối -s/-es/-ed.");
         secDto.AuthoringGuidelineNotes.Should().Be("Difficulty mix: 3 easy, 4 average, 3 challenging.");
         secDto.Slots.Single().ScoringRuleNotes.Should().Be("Chấm riêng 5 chỗ trống mục tiêu.");
@@ -404,10 +426,15 @@ public class PronunciationAssessmentAndBlueprintRulesTests
         await db.SaveChangesAsync();
 
         validReq.Sections[0].ScoringRuleNotes = "Updated PEN v2 rule.";
+        slot.MaxReRecordings = 0;
+        slot.AllowRecordingPlayback = false;
         var savedV2 = await saveHandler.Handle(new(courseId, validReq, headId, UserRole.DepartmentHead), default);
         savedV2.IsSuccess.Should().BeTrue(savedV2.Error);
         savedV2.Value!.CreatedNewVersion.Should().BeTrue();
         savedV2.Value.Blueprint.Version.Should().Be(2);
+        var updatedSlot = savedV2.Value.Blueprint.Sections.Single().Slots.Single();
+        updatedSlot.MaxReRecordings.Should().Be(0);
+        updatedSlot.AllowRecordingPlayback.Should().BeFalse();
         savedV2.Value.Blueprint.Sections.Single().ScoringRuleNotes.Should().Be("Updated PEN v2 rule.");
 
         // 4. Negative RBAC: Lecturer & ExaminationOfficer MUST be rejected with FORBIDDEN

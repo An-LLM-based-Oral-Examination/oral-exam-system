@@ -467,7 +467,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             CourseId = course.Id,
             StructureId = structure.Id,
             SetCode = "V4-SET-01",
-            Status = ExamSetStatus.HandedOver,
+            Status = ExamSetStatus.Official,
             IsActive = true,
             CreatedBy = lecturer.Id
         };
@@ -846,10 +846,16 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         preservedDraft.WrittenAnswerText.Should().Contain("Dependency Inversion");
     }
 
-    [Fact(DisplayName = "V4K-04: Lobby Media Pre-Cache (TTL 5p), Refresh Media URLs, không lộ đáp án con & SubmittedQuestionItemIds sau F5")]
-    public async Task LobbyMediaPreCache_RefreshUrls_ZeroLeak_AndSubmittedQuestionItemIdsHydration()
+    [Theory(DisplayName = "V4K-04: Lobby Media Pre-Cache (TTL 5p), Refresh Media URLs, không lộ đáp án con & SubmittedQuestionItemIds sau F5")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LobbyMediaPreCache_RefreshUrls_ZeroLeak_AndSubmittedQuestionItemIdsHydration(bool playback)
     {
-        var fx = await SeedV4FixtureAsync();
+        var fx = await SeedV4FixtureAsync(configureBeforeSave: (_, _, _, context) =>
+        {
+            var slot = context.ExamStructureSlots.Local.Single(s => s.GlobalOrderIndex == 1);
+            slot.AllowRecordingPlayback = playback;
+        });
         await using var _ = fx.Db;
 
         var clock = new MutableTimeProvider(new DateTimeOffset(fx.StartUtc, TimeSpan.Zero));
@@ -877,7 +883,8 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
                 IsFollowUp = false,
                 FollowUpIndex = 0,
                 TranscriptWhisper = "Trả lời câu con 1",
-                AudioObjectKey = "official-exams/key-item1.webm",
+                RecordingCount = 2,
+                AudioObjectKey = $"official-exams/{fx.Ticket.ShiftId:D}/{fx.Ticket.Id:D}/key-item1.webm",
                 AudioVerifiedAt = fx.StartUtc.AddSeconds(20),
                 GradingStatus = "pending",
                 SubmittedAt = fx.StartUtc.AddSeconds(20)
@@ -921,6 +928,15 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         currentTicket.Value.Sections[0].SlotIds.Should().Equal(fx.Slot1A.Id, fx.Slot1B.Id);
 
         var q1Dto = currentTicket.Value.Questions!.Single(q => q.QuestionId == fx.Q1StimulusMulti.Id);
+        q1Dto.MaxReRecordings.Should().Be(1);
+        q1Dto.AllowRecordingPlayback.Should().Be(playback);
+        var recording = q1Dto.RecordingStates!.Should().ContainSingle().Which;
+        recording.QuestionItemId.Should().Be(fx.Q1Item1.Id);
+        recording.RecordingCount.Should().Be(2);
+        if (playback)
+            recording.PlaybackUrl.Should().Contain("key-item1.webm");
+        else
+            recording.PlaybackUrl.Should().BeNull();
         q1Dto.QuestionTypeCode.Should().Be("LISTEN_SPEAK");
         q1Dto.ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
         q1Dto.MaxAudioPlays.Should().Be(2);
@@ -2359,6 +2375,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
         var fxBatch = await SeedV4FixtureAsync(shiftPublished: false, ticketStarted: false);
         await using var _3 = fxBatch.Db;
         fxBatch.Shift.Status = ExamShiftWindow.Scheduled;
+        (await fxBatch.Db.OfficialExamSessions.SingleAsync(s => s.Id == fxBatch.Shift.SessionId)).ExamDistributionMode = ExamDistributionModes.SharedPerShift;
         var student2 = new User { Id = Guid.NewGuid(), Email = "sv.lobby2.v4@fpt.edu.vn", FullName = "SV Lobby 2", StudentCode = "SE189202", Role = UserRole.Student, IsActive = true };
         var ticket2 = new StudentExamTicket
         {

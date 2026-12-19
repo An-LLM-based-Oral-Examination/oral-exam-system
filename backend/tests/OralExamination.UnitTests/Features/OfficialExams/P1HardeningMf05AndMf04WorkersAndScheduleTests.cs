@@ -1109,6 +1109,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         db.Users.AddRange(officer, proctor, examiner);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessions.Add(new OfficialExamSession { Id = sessionSet.SessionId, SemesterId = sessionSet.SemesterId, CourseId = courseId, Title = "FE" });
         db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.AddRange(shift, lockedShift);
         db.StudentExamTickets.AddRange(
@@ -1196,6 +1197,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         db.Users.AddRange(officer, proctor, examiner);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessions.Add(new OfficialExamSession { Id = sessionSet.SessionId, SemesterId = sessionSet.SemesterId, CourseId = courseId, Title = "FE" });
         db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
@@ -1313,6 +1315,9 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             var trackedJob = await prepDb.GradingJobs.SingleAsync(j => j.Id == job1.Id);
             trackedJob.LockedUntil = null;
             trackedJob.NextAttemptAt = DateTime.UtcNow.AddMinutes(-1);
+            var section = new TicketSectionState { TicketId = sub1.TicketId, Status = TicketSectionStatus.InProgress };
+            prepDb.TicketSectionStates.Add(section);
+            trackedJob.WaitForSectionStateId = section.Id;
             await prepDb.SaveChangesAsync();
         }
 
@@ -1328,6 +1333,15 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             NullLogger<OfficialExamGradingDispatcher>.Instance);
         await dispatcher.DispatchBatchAsync(CancellationToken.None);
 
+        dispatchedTask.Should().BeNull("the current section still allows replacements");
+        using (var finishScope = provider1.CreateScope())
+        {
+            var db = finishScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var gate = await db.GradingJobs.Where(j => j.Id == job1.Id).Select(j => j.WaitForSectionStateId).SingleAsync();
+            (await db.TicketSectionStates.SingleAsync(section => section.Id == gate)).Status = TicketSectionStatus.Completed;
+            await db.SaveChangesAsync();
+        }
+        await dispatcher.DispatchBatchAsync(CancellationToken.None);
         dispatchedTask.Should().NotBeNull();
         dispatchedTask!.JobId.Should().Be(job1.Id);
         dispatchedTask.SubmissionId.Should().Be(sub1.Id);
@@ -1712,6 +1726,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         db.Users.AddRange(officer, proctorB5, examinerB5);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessions.Add(new OfficialExamSession { Id = sessionSet.SessionId, SemesterId = sessionSet.SemesterId, CourseId = courseId, Title = "FE" });
         db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.AddRange(shift1, shift2Unpublished);
         db.StudentExamTickets.Add(ticketWithoutSet);
@@ -2067,6 +2082,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;
         public DbSet<OralExamination.Domain.Entities.DeadLetterQueue> DeadLetterQueues => inner.DeadLetterQueues;
+        public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => inner.PendingRecordingDeletions;
         public DbSet<GradingJob> GradingJobs => inner.GradingJobs;
         public DbSet<AuditLog> AuditLogs => inner.AuditLogs;
         public DbSet<SystemConfig> SystemConfigs => inner.SystemConfigs;
