@@ -359,26 +359,24 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         Guid? resolvedExamSetId = ticket.SessionSet?.ExamSetId;
         string? resolvedExamSetCode = ticket.SessionSet?.ExamSet?.SetCode;
 
+        if (isRoomChange)
+        {
+            var shortage = await ExamSetAllocationPlan.CheckDemandAsync(_context, session.Id,
+                session.ExamDistributionMode, session.RequiredSetCount,
+                new Dictionary<Guid, int> { [sourceShift.Id] = -1, [targetShift.Id] = 1 }, cancellationToken);
+            if (shortage != null) return Result<ExamTicketResponse>.Failure(shortage);
+        }
+
         if (isRoomChange && ticket.SessionSetId.HasValue)
         {
-            var sessionSetConflictsInTarget = await _context.StudentExamTickets
-                .AsNoTracking()
-                .AnyAsync(
-                    t => t.ShiftId == targetShift.Id
-                        && t.Id != ticket.Id
-                        && t.SessionSetId == ticket.SessionSetId.Value,
-                    cancellationToken);
+            var plan = await ExamSetAllocationPlan.LoadAsync(_context, targetShift.SessionId, cancellationToken);
+            var replacement = plan.Reserve(targetShift.Id, 1, preferredSet: ticket.SessionSetId).SingleOrDefault();
+            if (replacement is null)
+                return Result<ExamTicketResponse>.Failure($"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet}");
 
-            if (sessionSetConflictsInTarget)
-            {
-                var replacement = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
-                    _context,
-                    targetShift,
-                    cancellationToken);
-                resolvedSessionSetId = replacement?.Id;
-                resolvedExamSetId = replacement?.ExamSetId;
-                resolvedExamSetCode = replacement?.ExamSet?.SetCode;
-            }
+            resolvedSessionSetId = replacement.Id;
+            resolvedExamSetId = replacement.ExamSetId;
+            resolvedExamSetCode = replacement.ExamSet.SetCode;
         }
 
         ticket.ShiftId = targetShift.Id;

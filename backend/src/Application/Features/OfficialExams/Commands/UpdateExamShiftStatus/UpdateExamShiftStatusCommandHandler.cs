@@ -135,6 +135,10 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                     return Result<ExamShiftResponse>.Failure("CONFLICT: Còn thí sinh chưa được phân bổ bộ đề thi. Vui lòng chạy phát đề trước khi mở ca thi.");
                 }
 
+                var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, ct);
+                if (!plan.IsValid)
+                    return Result<ExamShiftResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
+
                 var maxBlueprintDuration = await context.StudentExamTickets
                     .AsNoTracking()
                     .Where(t => t.ShiftId == shift.Id && t.SessionSetId.HasValue)
@@ -483,6 +487,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             shift.EnableKeyboardLockdown,
             shift.PolicyVersion,
             shift.EnableFocusMonitoring,
-            GradingFinalizedAt: shift.GradingFinalizedAt);
+            GradingFinalizedAt: shift.GradingFinalizedAt,
+            OriginalStartTime: shift.OriginalStartTime,
+            OriginalEndTime: shift.OriginalEndTime);
     }
 }

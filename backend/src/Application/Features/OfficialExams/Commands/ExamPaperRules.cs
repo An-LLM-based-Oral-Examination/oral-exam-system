@@ -1056,83 +1056,51 @@ public static class ExamPaperRules
             .ToList();
     }
 
-    /// <summary>
-    /// Tính số bộ đề tối thiểu gợi ý khớp chính xác thuật toán phân bổ phòng theo nhóm khung giờ (StartTime, EndTime)
-    /// của AutoAllocateSessionStudents (lấp đầy ca giờ sớm, cân bằng Water-Filling ở ca giờ cuối):
-    /// bằng sĩ số tối đa của một phòng đơn lẻ vì mỗi thí sinh cùng phòng phải dùng bộ đề khác nhau.
-    /// </summary>
-    internal static int ComputeSuggestedRequiredSetCount(
-        IEnumerable<(DateTime StartTime, DateTime EndTime, int MaxSeats)> activeShifts,
-        int candidateCount)
+    internal sealed record RoomDemand(Guid SessionId, int MaxSeats, DateTime StartTime, DateTime EndTime,
+        bool IsExamPublished, DateTime OriginalStart, DateTime OriginalEnd, int Assigned, Guid ShiftId = default);
+
+    internal static IQueryable<RoomDemand> ActiveRooms(IApplicationDbContext db, List<Guid> sessionIds) =>
+        db.RealExamSessionShifts.AsNoTracking()
+            .Where(s => sessionIds.Contains(s.SessionId) && s.Status != "cancelled")
+            .Select(s => new RoomDemand(s.SessionId, s.MaxSeats, s.StartTime, s.EndTime, s.IsExamPublished,
+                s.OriginalStartTime ?? s.StartTime, s.OriginalEndTime ?? s.EndTime, s.StudentExamTickets.Count, s.Id));
+
+    internal static (int Minimum, int Suggested, bool IsEstimate) SetDemand(
+        string mode, List<RoomDemand> rooms, int candidateCount)
     {
-        var shifts = activeShifts
-            .Select(s => (
-                s.StartTime,
-                s.EndTime,
-                EffectiveCapacity: Math.Clamp(s.MaxSeats, 1, OfficialExamRules.MaxSeat)))
-            .ToList();
-        if (shifts.Count == 0)
+        var groups = rooms.GroupBy(r => (r.OriginalStart, r.OriginalEnd))
+            .OrderBy(g => g.Key.OriginalStart).ThenBy(g => g.Key.OriginalEnd).ToList();
+        if (mode == ExamDistributionModes.SharedPerShift) return (groups.Count, groups.Count, false);
+
+        var assigned = rooms.Sum(r => r.Assigned);
+        var remaining = Math.Max(0, candidateCount - assigned);
+        var useCapacity = candidateCount == 0 && assigned == 0;
+        var minimum = 0;
+        var suggested = 0;
+        foreach (var group in groups)
         {
-            return 0;
-        }
-
-        var maxShiftSeats = shifts.Max(s => s.EffectiveCapacity);
-        if (candidateCount <= 0)
-        {
-            return Math.Max(1, maxShiftSeats);
-        }
-
-        var groupedShifts = shifts
-            .GroupBy(s => (s.StartTime, s.EndTime))
-            .OrderBy(g => g.Key.StartTime)
-            .ThenBy(g => g.Key.EndTime);
-
-        var remaining = candidateCount;
-        var maxRoomHeadcount = 0;
-
-        foreach (var group in groupedShifts)
-        {
-            if (remaining <= 0)
+            var peak = group.Max(r => r.Assigned);
+            var planned = peak;
+            var capacities = group.Select(r => Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat))).ToArray();
+            if (useCapacity) planned = capacities.Max();
+            else if (remaining > 0)
             {
-                break;
-            }
-
-            var capacities = group.Select(x => x.EffectiveCapacity).ToList();
-            var groupCapacity = capacities.Sum();
-            if (remaining >= groupCapacity)
-            {
-                maxRoomHeadcount = Math.Max(maxRoomHeadcount, capacities.Max());
-                remaining -= groupCapacity;
-                continue;
-            }
-
-            var assigned = new int[capacities.Count];
-            for (var step = 0; step < remaining; step++)
-            {
-                var bestIdx = -1;
-                for (var idx = 0; idx < capacities.Count; idx++)
+                // Fill earlier groups first, balancing new seats without moving existing tickets.
+                var occupied = group.Sum(r => r.Assigned);
+                var extra = Math.Min(remaining, capacities.Sum() - occupied);
+                remaining -= extra;
+                var high = capacities.Max();
+                while (planned < high)
                 {
-                    if (assigned[idx] >= capacities[idx])
-                    {
-                        continue;
-                    }
-
-                    if (bestIdx < 0 || assigned[idx] < assigned[bestIdx])
-                    {
-                        bestIdx = idx;
-                    }
-                }
-
-                if (bestIdx >= 0)
-                {
-                    assigned[bestIdx]++;
+                    var mid = (planned + high) / 2;
+                    if (capacities.Sum(cap => Math.Min(cap, mid)) >= occupied + extra) high = mid;
+                    else planned = mid + 1;
                 }
             }
 
-            maxRoomHeadcount = Math.Max(maxRoomHeadcount, assigned.Max());
-            remaining = 0;
+            minimum = mode == ExamDistributionModes.Legacy ? Math.Max(minimum, peak) : minimum + peak;
+            suggested = mode == ExamDistributionModes.Legacy ? Math.Max(suggested, planned) : suggested + planned;
         }
-
-        return Math.Max(1, maxRoomHeadcount);
+        return (minimum, suggested, rooms.Count == 0 || useCapacity || candidateCount > assigned);
     }
 }

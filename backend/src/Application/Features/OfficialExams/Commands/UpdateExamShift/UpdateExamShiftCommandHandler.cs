@@ -45,7 +45,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             var sessionInfo = await context.OfficialExamSessions
                 .AsNoTracking()
                 .Where(s => s.Id == shift.SessionId)
-                .Select(s => new { s.SemesterId, s.CourseId, s.ExamStructureId })
+                .Select(s => new { s.SemesterId, s.CourseId, s.ExamStructureId, s.RequiredSetCount, s.ExamDistributionMode })
                 .FirstOrDefaultAsync(ct);
             if (sessionInfo is not null)
             {
@@ -100,6 +100,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 .Select(group => new
                 {
                     Count = group.Count(),
+                    HasPapers = group.Any(ticket => ticket.SessionSetId.HasValue),
                     HighestSeat = group.Max(ticket => ticket.SeatNumber)
                 })
                 .FirstOrDefaultAsync(ct);
@@ -117,6 +118,33 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             };
             var oldStartUtc = existingStartUtc;
             var oldEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime);
+            if (!isStartTimeUnchanged || !IsUnchangedStartTime(endTime, oldEndUtc))
+            {
+                if (existingAllocation?.HasPapers == true)
+                    return Result.Failure("CONFLICT: Phòng đã cấp đề, không thể thay đổi khung giờ thi.");
+                if (sessionInfo?.RequiredSetCount is int required)
+                {
+                    var rooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId]).ToListAsync(ct);
+                    var index = rooms.FindIndex(room => room.ShiftId == shift.Id);
+                    if (index < 0)
+                        return Result.Failure(OfficialExamErrors.ShiftNotFound);
+                    rooms[index] = rooms[index] with
+                    {
+                        MaxSeats = maxSeats,
+                        StartTime = effectiveStartTime, EndTime = endTime,
+                        OriginalStart = effectiveStartTime, OriginalEnd = endTime
+                    };
+                    var minimum = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, rooms, 0).Minimum;
+                    if (minimum > required)
+                        return Result.Failure($"UNPROCESSABLE: Lịch thi mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
+                }
+                shift.OriginalStartTime = effectiveStartTime;
+                shift.OriginalEndTime = endTime;
+            }
+            else
+            {
+                endTime = oldEndUtc;
+            }
             shift.ShiftName = request.ShiftName!.Trim();
             shift.RoomLab = request.RoomLab!.Trim();
             shift.MaxSeats = maxSeats;

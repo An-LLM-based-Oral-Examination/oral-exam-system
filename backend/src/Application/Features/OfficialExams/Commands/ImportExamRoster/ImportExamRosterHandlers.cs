@@ -333,17 +333,17 @@ internal static class BulkExamRosterImport
             }
         }
 
-        var candidateSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
-            context,
-            shift.SessionId,
-            cancellationToken);
-        var assignedSessionSetIds = existingTickets.Where(ticket => ticket.SessionSetId.HasValue)
-            .Select(ticket => ticket.SessionSetId!.Value).ToHashSet();
-        var availableSets = candidateSessionSets.Where(ss => !assignedSessionSetIds.Contains(ss.Id)).ToList();
-        if (issues.Count == 0 && availableSets.Count < validRows.Count)
-            issues.Add(new(null, $"Thiếu bộ đề HANDED_OVER chưa gán: cần {validRows.Count}, hiện có {availableSets.Count}. Không tạo vé một phần."));
+        var shortage = await ExamSetAllocationPlan.CheckDemandAsync(context, shift.SessionId,
+            shift.Session.ExamDistributionMode, shift.Session.RequiredSetCount,
+            new Dictionary<Guid, int> { [shiftId] = validRows.Count }, cancellationToken);
+        if (shortage != null) issues.Add(new(null, shortage));
 
-        var plannedSets = availableSets.Take(validRows.Count).ToList();
+        var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        var plannedSets = plan.Reserve(shiftId, validRows.Count);
+        if (!plan.IsValid)
+            issues.Add(new(null, ExamSetAllocationPlan.InvalidDistribution));
+        else if (issues.Count == 0 && plannedSets.Count < validRows.Count)
+            issues.Add(new(null, $"Thiếu bộ đề HANDED_OVER chưa gán: cần {(plan.Shared ? 1 : validRows.Count)}, hiện có {plannedSets.Count}. Không tạo vé một phần."));
 
         var orderedIssues = issues.OrderBy(issue => issue.SourceRow ?? 0).ToList();
         var previewRows = normalized.Select(row => new BulkExamTicketImportPreviewRow(
@@ -354,7 +354,7 @@ internal static class BulkExamRosterImport
             row.IpAddress ?? string.Empty,
             orderedIssues.Where(issue => issue.SourceRow == row.SourceRow)
                 .Select(issue => issue.Message).ToList())).ToList();
-        var preview = new BulkExamTicketImportPreview(shiftId, validRows.Count, availableSets.Count,
+        var preview = new BulkExamTicketImportPreview(shiftId, validRows.Count, plannedSets.DistinctBy(s => s.ExamSetId).Count(),
             orderedIssues,
             plannedSets.Select(ss => ss.ExamSet.SetCode).ToList(),
             previewRows)

@@ -38,6 +38,11 @@ public sealed class ExamPreparationsController(ISender sender) : ControllerBase
     public async Task<IActionResult> RequestPreparation(Guid sessionId, RequestExamPreparation body, CancellationToken ct) =>
         Respond(await sender.Send(new ExamPreparationCommand(sessionId, Actor, Role, PreparationAction.Request, Request: body), ct));
 
+    [HttpPut("sessions/{sessionId:guid}/preparation")]
+    [Authorize(Roles = "examination_officer")]
+    public async Task<IActionResult> UpdatePreparation(Guid sessionId, RequestExamPreparation body, CancellationToken ct) =>
+        Respond(await sender.Send(new ExamPreparationCommand(sessionId, Actor, Role, PreparationAction.UpdateRequest, Request: body), ct));
+
     [HttpPost("sessions/{sessionId:guid}/preparation/blueprints")]
     [Authorize(Roles = "department_head")]
     public async Task<IActionResult> Configure(Guid sessionId, ConfigureExamBlueprint body, CancellationToken ct) =>
