@@ -75,6 +75,7 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     itemGroups: Array.isArray(record.itemGroups)
       ? record.itemGroups.map((group) => ({
           code: String(group.code),
+          passageCount: group.passageCount == null ? undefined : Number(group.passageCount),
           label: String(group.label),
           count: Number(group.count),
           weight: Number(group.weight),

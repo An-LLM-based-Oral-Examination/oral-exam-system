@@ -47,6 +47,7 @@ export function mergePresentation(raw: string | null | undefined, changes: Prese
 }
 export function paperConfig(raw: string | null | undefined, groups?: ItemGroupRule[] | null) {
   const card = readPresentation(raw)
+  if (groups?.[0]?.passageCount) return raw?.trim() || null
   if (!groups?.length && !card.cues) return raw?.trim() || null
   return mergePresentation(raw, {
     ...(groups?.length ? { groups: groups.map(({ label, count }) => ({ label, count })) } : {}),
@@ -70,6 +71,11 @@ export function groupRows(groups?: ItemGroupRule[] | null) {
 }
 
 export function rulesError(groups: ItemGroupRule[], roles?: RoleplayRules | null) {
+  if (groups[0]?.passageCount != null) {
+    const { passageCount, count } = groups[0]
+    if (!Number.isInteger(passageCount) || passageCount < 1 || passageCount > count)
+      return 'Số đoạn phải từ 1 đến tổng số từ.'
+  }
   if (
     roles &&
     (!Number.isInteger(roles.minCues) ||

@@ -28,6 +28,7 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
+import { ClozePassagesEditor } from './ClozePassagesEditor'
 import { ReadingWordsEditor } from './ReadingWordsEditor'
 import { QuestionSubItemsEditor } from './QuestionSubItemsEditor'
 import { roundWeight } from '@/lib/questionValidation'
@@ -96,6 +97,7 @@ export function PaperQuestionFields({
   onUploading: (uploading: boolean) => void
 }) {
   const q = slot.question
+  const cloze = slot.itemGroups?.[0]?.passageCount
   const isEnglishCourse = isEnglishCourseCode(courseCode)
   const readOnly = q.origin === 'bank'
   const canEditImage = q.origin === 'manual'
@@ -456,6 +458,9 @@ export function PaperQuestionFields({
                 />
                 <FieldError message={errors.title} />
               </label>
+              {cloze ? <ClozePassagesEditor passages={cloze} total={slotMinItems} content={q.content} items={q.items ?? []}
+                disabled={busy || readOnly} error={errors.content ?? errors.items}
+                onChange={(content, items) => { touch('content'); touch('items'); update({content,items}) }} /> : <>
               <TextareaField
                 label={slot.questionTypeCode === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
                   : slot.questionTypeCode === 'LISTENING_SPEAKING' ? 'Thông báo hiển thị cho sinh viên'
@@ -498,6 +503,7 @@ export function PaperQuestionFields({
                   để ngắt nhịp ngắn
                 </p>
               </div>
+              </>}
               <div className="grid min-w-0 gap-y-[10px] [&>*]:min-w-0">
               {(canEditImage || q.imageUrl || !readOnly) && (
               <div className={cn('space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3.5',
@@ -611,7 +617,7 @@ export function PaperQuestionFields({
               </div>
               <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
                onChange={json=>update({authoringConfigJson:json})}/>
-              {showSubItemsEditor && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' ? (
+              {cloze ? null : showSubItemsEditor && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' ? (
                 <ReadingWordsEditor
                   items={q.items ?? []}
                   min={slotMinItems}

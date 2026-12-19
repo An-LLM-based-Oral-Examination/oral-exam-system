@@ -138,6 +138,7 @@ export interface UpdateCourseQuestionTypeRequest {
 }
 
 export interface ItemGroupRule {
+  passageCount?: number
   code: string
   label: string
   count: number

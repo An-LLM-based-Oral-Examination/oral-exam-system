@@ -1080,8 +1080,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT001" />)
     expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    expect(screen.getAllByLabelText('Tối thiểu')).toHaveLength(3)
-    expect(screen.getAllByLabelText('Tối đa')).toHaveLength(3)
+    expect(screen.getAllByLabelText('Tối thiểu')).toHaveLength(2)
+    expect(screen.getAllByLabelText('Tối đa')).toHaveLength(2)
+    fireEvent.change(screen.getByLabelText('Tổng số từ khuyết'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('Số đoạn văn'), { target: { value: '2' } })
     const recordings = screen.getByLabelText('Số lần ghi âm lại mỗi từ')
     expect(recordings).toHaveValue(1)
     fireEvent.change(recordings, { target: { value: '0' } })
@@ -1127,8 +1129,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                   keepStimulusVisible: true,
                   maxReRecordings: 0,
                   allowRecordingPlayback: false,
-                  minSubItems: 0,
-                  maxSubItems: 0,
+                  minSubItems: 5,
+                  maxSubItems: 5,
+                  itemGroups: [expect.objectContaining({ code: 'CLOZE', count: 5, passageCount: 2 })],
                 }),
                 expect.objectContaining({
                   slotOrderInSection: 2,
