@@ -13,6 +13,7 @@ import {
 declare module 'axios' {
   interface AxiosRequestConfig {
     _retry?: boolean
+    _retriedWithStoredToken?: boolean
     _skipAuthRefresh?: boolean
     _silentAuthFailure?: boolean
     suppressNetworkToast?: boolean
@@ -22,6 +23,7 @@ declare module 'axios' {
 type JsonRecord = Record<string, unknown>
 type RetryConfig = InternalAxiosRequestConfig & {
   _retry?: boolean
+  _retriedWithStoredToken?: boolean
   _skipAuthRefresh?: boolean
   _silentAuthFailure?: boolean
   _sessionEpoch?: string
@@ -79,6 +81,27 @@ function readString(record: JsonRecord, ...keys: string[]) {
   for (const key of keys) {
     const value = record[key]
     if (typeof value === 'string' && value.trim()) return value
+  }
+  return undefined
+}
+
+function extractFirstValidationError(record: JsonRecord): string | undefined {
+  const rawErrors = record.errors ?? record.Errors
+  if (Array.isArray(rawErrors)) {
+    for (const item of rawErrors) {
+      if (typeof item === 'string' && item.trim()) return item.trim()
+    }
+    return undefined
+  }
+  if (!isRecord(rawErrors)) return undefined
+  for (const value of Object.values(rawErrors)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && item.trim()) return item.trim()
+      }
+    } else if (typeof value === 'string' && value.trim()) {
+      return value.trim()
+    }
   }
   return undefined
 }
@@ -212,7 +235,7 @@ async function refreshAccessToken(): Promise<string> {
     apiClient.post<{ accessToken: string }>(
       '/auth/refresh-token',
       {},
-      { _skipAuthRefresh: true, withCredentials: true },
+      { _skipAuthRefresh: true, suppressNetworkToast: true, withCredentials: true },
     ),
   )
   if (!response.data.accessToken) {
@@ -346,7 +369,9 @@ apiClient.interceptors.response.use(
 
     const payloadErrorCode = readString(payload, 'errorCode', 'ErrorCode', 'code', 'Code') ?? ''
     const payloadDetail =
-      readString(payload, 'detail', 'Detail', 'error', 'Error', 'message', 'Message') ?? ''
+      readString(payload, 'detail', 'Detail', 'error', 'Error', 'message', 'Message') ??
+      extractFirstValidationError(payload) ??
+      ''
     const isShiftTotpEndpoint = /\/in-class-shifts\/[^/]+\/(enter|join)(?:[/?#]|$)/i.test(url)
     const isJwtBearerChallenge = /access token|bearer|token.*(hết hạn|không hợp lệ)|phiên đăng nhập/i.test(
       payloadDetail,
@@ -368,13 +393,20 @@ apiClient.interceptors.response.use(
       typeof config._sessionEpoch === 'string' &&
       safeIsSessionEpochCurrent(config._sessionEpoch)
     ) {
-      config._retry = true
       try {
         const currentStoredToken = safeSessionGet('access_token')
-        const token =
-          currentStoredToken && sentAuthHeader !== `Bearer ${currentStoredToken}`
-            ? currentStoredToken
-            : await runSingleFlightRefresh()
+        const canRetryWithStoredToken =
+          !config._retriedWithStoredToken &&
+          Boolean(currentStoredToken) &&
+          sentAuthHeader !== `Bearer ${currentStoredToken}`
+        let token: string
+        if (canRetryWithStoredToken && currentStoredToken) {
+          config._retriedWithStoredToken = true
+          token = currentStoredToken
+        } else {
+          config._retry = true
+          token = await runSingleFlightRefresh()
+        }
         if (config.signal?.aborted) {
           return Promise.reject(error)
         }

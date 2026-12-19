@@ -154,7 +154,10 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           maxSeats: 24,
         },
       ])
-    vi.mocked(officialExamService.getExamSets).mockResolvedValue([handedOverExamSet as never])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([
+      handedOverExamSet as never,
+      { ...handedOverExamSet, id: 'set-2', code: 'PRN231-02' } as never,
+    ])
     vi.mocked(officialExamService.publishShift).mockResolvedValue({
       success: true,
       shiftId: 'shift-1',

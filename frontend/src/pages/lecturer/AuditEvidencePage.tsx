@@ -134,6 +134,7 @@ function getSubDisplayedScore(sub: AuditMainSubmissionItem) {
 
 
 function auditReasonChip(reason: string) {
+  if (reason.endsWith('từ chờ duyệt')) return ds.warningChip
   switch (reason) {
     case 'Chấm dự phòng':
     case 'Bản ghi có tiếng ồn':
@@ -165,6 +166,8 @@ const warningLabels: [RegExp, string][] = [
 function auditReasons(candidate: AuditEvidenceItem, lowConfidence: boolean) {
   const reasons = new Set<string>()
   if (isKioskAutoLocked(candidate)) reasons.add('Khóa tự động')
+  const pendingWordCount = pendingPronunciationCount(candidate)
+  if (pendingWordCount > 0) reasons.add(`${pendingWordCount} từ chờ duyệt`)
   if (lowConfidence) reasons.add('Độ tin cậy thấp')
   for (const item of [candidate, ...(candidate.mainSubmissions ?? [])]) {
     if (!item.isSuspicious) continue
@@ -353,7 +356,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     const loadEvidence = async () => {
       setIsLoading(true)
       setError('')
-      setNotice('')
+      if (lastLoadedShiftIdRef.current !== routeShiftId) {
+        setNotice('')
+      }
       try {
         const result = await officialExamService.getAuditEvidence(routeShiftId)
         if (!isActive) return
@@ -528,7 +533,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
     }
     if (!embedded && unmarkedScheduledCount > 0) return 'Hãy chốt vắng thi trước khi hoàn tất hậu kiểm.'
-    if (pendingWords) return 'Hãy hoàn tất hậu kiểm bài làm trước khi chốt ca.'
+    if (pendingWords) return `Còn ${pendingWords} từ đọc chờ giảng viên duyệt phát âm trước khi chốt ca.`
     if (embedded && pendingAuditCount > 0) {
       return `Còn ${pendingAuditCount} bài cần hậu kiểm trước khi hoàn tất hậu kiểm.`
     }
@@ -1193,7 +1198,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       <div className="h-full rounded-full bg-[#4988C4]" style={{ width: `${reviewPercent}%` }} />
                     </div>
                   </div>
-                  {showFinalizeControl && !gradingFinalized && !pendingWords && finalizeBlockedReason && (
+                  {showFinalizeControl && !gradingFinalized && finalizeBlockedReason && (
                     <p className="text-xs font-medium text-[#795014]">{finalizeBlockedReason}</p>
                   )}
                 </div>

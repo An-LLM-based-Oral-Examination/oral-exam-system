@@ -202,4 +202,111 @@ describe('ProblemDetails consumer', () => {
 
     expect(calledUrls).toEqual(['/student/in-class-shifts/11111111-1111-1111-1111-111111111111/enter'])
   })
+
+  it('extracts ValidationProblemDetails.errors into detail when detail is omitted', async () => {
+    await expect(
+      apiClient.post(
+        '/official-exams/sessions',
+        {},
+        {
+          adapter: rejectingAdapter(400, {
+            title: 'One or more validation errors occurred.',
+            status: 400,
+            errors: {
+              RequiredSetCount: ['Số bộ đề phải lớn hơn 0.'],
+            },
+          }),
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      detail: 'Số bộ đề phải lớn hơn 0.',
+    })
+  })
+
+  it('does not show a duplicate toast when caller re-toasts generic network failure detail', async () => {
+    const adapter: AxiosAdapter = async (config) => {
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+    }
+    const { toast } = await import('@/components/common/toastStore')
+    try {
+      await apiClient.get('/offline-check', { adapter })
+    } catch (err: unknown) {
+      const detail = (err as { detail?: string }).detail ?? ''
+      toast.error(detail)
+    }
+    expect(getToasts()).toHaveLength(1)
+    expect(getToasts()[0]).toMatchObject({ tone: 'error', message: NETWORK_ERROR_TOAST })
+  })
+
+  it('retries 401 with newer stored token first and still runs single-flight refresh if that token also returns 401', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    sessionStorage.setItem('access_token', 'stale-token-1')
+    const authHeadersSent: string[] = []
+    let refreshCalls = 0
+
+    const adapter: AxiosAdapter = async (config) => {
+      if (config.url === '/auth/refresh-token') {
+        refreshCalls += 1
+        return {
+          data: { accessToken: 'fresh-token-3' },
+          status: 200,
+          statusText: 'OK',
+          headers: new AxiosHeaders(),
+          config,
+        }
+      }
+
+      const authHeader =
+        typeof config.headers?.get === 'function'
+          ? String(config.headers.get('Authorization') ?? '')
+          : String(config.headers?.Authorization ?? '')
+      authHeadersSent.push(authHeader)
+
+      if (authHeader === 'Bearer stale-token-1') {
+        // Simulate another tab/flow writing a newer (but already expired) token before response returns
+        sessionStorage.setItem('access_token', 'newer-expired-token-2')
+        throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+          data: { status: 401, detail: 'Token expired' },
+          status: 401,
+          statusText: 'Unauthorized',
+          config,
+          headers: new AxiosHeaders(),
+        })
+      }
+
+      if (authHeader === 'Bearer newer-expired-token-2') {
+        throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+          data: { status: 401, detail: 'Stored token also expired' },
+          status: 401,
+          statusText: 'Unauthorized',
+          config,
+          headers: new AxiosHeaders(),
+        })
+      }
+
+      return {
+        data: { ok: true },
+        status: 200,
+        statusText: 'OK',
+        headers: new AxiosHeaders(),
+        config,
+      }
+    }
+
+    const originalDefaultAdapter = apiClient.defaults.adapter
+    apiClient.defaults.adapter = adapter
+    try {
+      const response = await apiClient.get<{ ok: boolean }>('/protected-resource')
+      expect(response.data).toEqual({ ok: true })
+      expect(authHeadersSent).toEqual([
+        'Bearer stale-token-1',
+        'Bearer newer-expired-token-2',
+        'Bearer fresh-token-3',
+      ])
+      expect(refreshCalls).toBe(1)
+    } finally {
+      apiClient.defaults.adapter = originalDefaultAdapter
+    }
+  })
 })

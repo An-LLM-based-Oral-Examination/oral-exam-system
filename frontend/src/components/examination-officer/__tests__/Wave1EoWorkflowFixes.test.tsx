@@ -397,4 +397,108 @@ describe('Wave 1 EO workflow fixes', () => {
     const deleteSessionBtn = await screen.findByRole('button', { name: /Xóa đợt thi/i })
     expect(deleteSessionBtn).toBeDisabled()
   })
+
+  it('disables Mở đề thi in Step 4 when handedOverCount is below requiredSetsAcrossShifts across distinct shift windows', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-shared-shortage',
+        courseId: 'course-ent',
+        courseCode: 'ENT401',
+        courseName: 'English 4',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        title: 'ENT401 · Thi lần 1',
+        examAttemptType: 'FE',
+        examDate: '2099-12-20',
+        status: 'scheduled',
+        candidateCount: 20,
+        examDistributionMode: 'SHARED_PER_SHIFT',
+      } as never,
+    ])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue({
+      sessionId: 'session-shared-shortage',
+      courseId: 'course-ent',
+      semesterId: 'sem-1',
+      semesterEnrolledCount: 20,
+      eligibleStudentCount: 20,
+      importedCandidateCount: 20,
+      allocatedStudentCount: 20,
+      unallocatedStudentCount: 0,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 2,
+      hasImportedCandidates: true,
+      candidateSource: 'IMPORTED_CANDIDATES',
+    } as never)
+    vi.mocked(examPreparationService.list).mockResolvedValue([
+      {
+        sessionId: 'session-shared-shortage',
+        requiredSetCount: 2,
+        handedOverSetCount: 1,
+        deadline: '2099-12-19T10:00:00Z',
+        assignments: [],
+      } as never,
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-slot-1',
+        sessionId: 'session-shared-shortage',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 201',
+        startTime: '2099-12-20T08:00:00Z',
+        endTime: '2099-12-20T09:00:00Z',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'scheduled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 10,
+        remainingSeats: 14,
+      },
+      {
+        id: 'shift-slot-2',
+        sessionId: 'session-shared-shortage',
+        shiftName: 'Ca 2',
+        roomLab: 'Phòng 202',
+        startTime: '2099-12-20T10:00:00Z',
+        endTime: '2099-12-20T11:00:00Z',
+        proctorUserId: 'proc-2',
+        examinerUserId: 'exam-2',
+        proctorName: 'Giám thị 2',
+        examinerName: 'Giám khảo 2',
+        status: 'scheduled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 10,
+        remainingSeats: 14,
+      },
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([
+      {
+        id: 'set-1',
+        sessionId: 'session-shared-shortage',
+        code: 'ENT401-01',
+        status: 'HANDED_OVER',
+      } as never,
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-shared-shortage?step=4']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const publishButtons = await screen.findAllByRole('button', { name: /Mở đề thi/i })
+    expect(publishButtons).toHaveLength(2)
+    for (const button of publishButtons) {
+      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('title', expect.stringContaining('1/2 bộ'))
+    }
+  })
 })

@@ -45,6 +45,20 @@ export interface StimulusTurnRuntimeState {
   bufferRemainingSeconds: number
   revisionError: string | null
   editPercent: number
+  canRecordMore?: boolean
+  canReRecordAfterSave?: boolean
+  allowRecordingPlayback?: boolean
+  totalTakesUsed?: number
+  maxTakes?: number
+  localTakeNumbers?: number[]
+  serverTakeNumbers?: number[]
+  canSelectServerTakes?: boolean
+  canFinalizeServerTake?: boolean
+  isFinalizedRecording?: boolean
+  hasPendingLocalAfterServer?: boolean
+  isSelectingTake?: boolean
+  selectedTakeNumber?: number
+  playbackUrl?: string | null
 }
 
 export interface StimulusMultiOralCardProps {
@@ -73,6 +87,7 @@ export interface StimulusMultiOralCardProps {
   transcribingTurnKey: string | null
   retryingFollowUpKey: string | null
   recordingTurnKey: string | null
+  selectingTakeTurnKey?: string | null
   activeAudioCardKey?: string | null
   onAudioPlaybackChange?: (cardKey: string | null) => void
   isConsumingAudioPlay: boolean
@@ -88,6 +103,13 @@ export interface StimulusMultiOralCardProps {
     followUpIndex: number,
     questionItemId: string | null,
     subItemOrderIndex?: number | null,
+  ) => void
+  onSelectLocalTake?: (turnKey: string, takeNumber: number) => void
+  onSelectServerTake?: (
+    questionId: string,
+    questionItemId: string | null,
+    takeNumber: number,
+    finalize: boolean,
   ) => void
   onRetrySttTurn: (
     questionId: string,
@@ -186,6 +208,7 @@ export function StimulusMultiOralCard({
   transcribingTurnKey,
   retryingFollowUpKey,
   recordingTurnKey,
+  selectingTakeTurnKey = null,
   activeAudioCardKey = null,
   onAudioPlaybackChange,
   isConsumingAudioPlay,
@@ -196,6 +219,8 @@ export function StimulusMultiOralCard({
   onRefreshMediaUrls,
   getTurnState,
   onToggleTurnVoice,
+  onSelectLocalTake,
+  onSelectServerTake,
   onRetrySttTurn,
   onSubmitTurnAnswer,
   onChangeTranscript,
@@ -671,7 +696,8 @@ export function StimulusMultiOralCard({
             !isSubmitted &&
             (!isTurnLocked || isInGraceWindow) && (
               <div className="flex flex-wrap gap-2">
-                {!st.isSaved && (!isTurnLocked || recordingTurnKey === st.turnKey) && (
+                {(!st.isSaved || st.canReRecordAfterSave || st.isRecording) &&
+                  (!isTurnLocked || recordingTurnKey === st.turnKey) && (
                   <button
                     type="button"
                     disabled={
@@ -680,15 +706,21 @@ export function StimulusMultiOralCard({
                       Boolean(submittingTurnKey) ||
                       Boolean(transcribingTurnKey) ||
                       Boolean(retryingFollowUpKey) ||
+                      Boolean(selectingTakeTurnKey) ||
                       isRecordingAnotherTurn ||
                       effectiveIsAudioPlaying ||
                       effectivePlayingItemId !== null ||
-                      isAnotherCardPlayingAudio
+                      isAnotherCardPlayingAudio ||
+                      (!st.isRecording && st.canRecordMore === false)
                     }
                     title={
                       isRecordingAnotherTurn
                         ? 'Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước'
-                        : undefined
+                        : st.canRecordMore === false
+                          ? st.hasPendingLocalAfterServer
+                            ? 'Vui lòng lưu lượt ghi âm hiện tại trước khi thu thêm lượt mới'
+                            : `Đã dùng hết ${st.totalTakesUsed ?? 1}/${st.maxTakes ?? 1} lượt ghi âm`
+                          : undefined
                     }
                     onClick={() =>
                       onToggleTurnVoice(
@@ -711,7 +743,9 @@ export function StimulusMultiOralCard({
                       ? 'Đang bóc băng...'
                       : st.isRecording
                         ? `Dừng & Bóc băng ${turnLabel}`
-                        : `Thu âm trả lời ${turnLabel}`}
+                        : st.isSaved && st.canReRecordAfterSave
+                          ? `Thu âm lại ${turnLabel}`
+                          : `Thu âm trả lời ${turnLabel}`}
                   </button>
                 )}
 
@@ -735,7 +769,9 @@ export function StimulusMultiOralCard({
                   </button>
                 )}
 
-                {!st.isSaved && st.baselineTranscript.trim() && st.hasLocalAudio && (
+                {(!st.isSaved || st.hasLocalAudio) &&
+                  st.baselineTranscript.trim() &&
+                  st.hasLocalAudio && (
                   <button
                     type="button"
                     disabled={
@@ -766,6 +802,123 @@ export function StimulusMultiOralCard({
               </div>
             )}
         </div>
+
+        {(st.totalTakesUsed ?? 0) > 0 && isExamSessionActive && !isSubmitted && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1.5 text-xs text-[#1E3A5F]">
+            <span className="font-semibold tabular-nums">
+              Lượt ghi âm: {st.totalTakesUsed}/{st.maxTakes ?? st.totalTakesUsed}
+            </span>
+            {st.localTakeNumbers && st.localTakeNumbers.length > 1 && onSelectLocalTake && (
+              <div className="flex flex-wrap items-center gap-1">
+                {st.localTakeNumbers.map((takeNumber) => (
+                  <button
+                    key={takeNumber}
+                    type="button"
+                    disabled={
+                      busy ||
+                      completingScope ||
+                      Boolean(recordingTurnKey) ||
+                      Boolean(transcribingTurnKey) ||
+                      Boolean(submittingTurnKey) ||
+                      Boolean(selectingTakeTurnKey) ||
+                      Boolean(st.isSelectingTake)
+                    }
+                    aria-pressed={st.selectedTakeNumber === takeNumber}
+                    onClick={() => onSelectLocalTake(st.turnKey, takeNumber)}
+                    className={cn(
+                      'rounded-md border px-2 py-0.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50',
+                      st.selectedTakeNumber === takeNumber
+                        ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                        : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D] enabled:hover:bg-[#E7F3FB]',
+                    )}
+                  >
+                    Lượt {takeNumber}
+                  </button>
+                ))}
+              </div>
+            )}
+            {st.canSelectServerTakes &&
+              st.serverTakeNumbers &&
+              st.serverTakeNumbers.length > 1 &&
+              onSelectServerTake && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {st.serverTakeNumbers.map((takeNumber) => (
+                    <button
+                      key={takeNumber}
+                      type="button"
+                      disabled={
+                        busy ||
+                        completingScope ||
+                        isTurnLocked ||
+                        Boolean(recordingTurnKey) ||
+                        Boolean(transcribingTurnKey) ||
+                        Boolean(submittingTurnKey) ||
+                        Boolean(selectingTakeTurnKey) ||
+                        Boolean(st.isSelectingTake)
+                      }
+                      aria-pressed={st.selectedTakeNumber === takeNumber}
+                      onClick={() =>
+                        onSelectServerTake(question.questionId, itemId, takeNumber, false)
+                      }
+                      className={cn(
+                        'rounded-md border px-2 py-0.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50',
+                        st.selectedTakeNumber === takeNumber
+                          ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                          : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D] enabled:hover:bg-[#E7F3FB]',
+                      )}
+                    >
+                      Lượt {takeNumber}
+                    </button>
+                  ))}
+                </div>
+              )}
+            {st.canFinalizeServerTake && onSelectServerTake && (
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  completingScope ||
+                  isTurnLocked ||
+                  Boolean(recordingTurnKey) ||
+                  Boolean(transcribingTurnKey) ||
+                  Boolean(submittingTurnKey) ||
+                  Boolean(selectingTakeTurnKey) ||
+                  Boolean(st.isSelectingTake)
+                }
+                onClick={() =>
+                  onSelectServerTake(
+                    question.questionId,
+                    itemId,
+                    st.selectedTakeNumber ?? 1,
+                    true,
+                  )
+                }
+                className="rounded-md border border-[#16836a] bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-bold text-[#14765e] transition enabled:hover:bg-[#d8f3e5] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {st.isSelectingTake
+                  ? 'Đang chốt...'
+                  : `Chốt Lượt ${st.selectedTakeNumber ?? 1}`}
+              </button>
+            )}
+            {st.isFinalizedRecording && (st.maxTakes ?? 1) > 1 && (
+              <span className="rounded-full bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-bold text-[#14765e]">
+                Đã chốt Lượt {st.selectedTakeNumber ?? 1}
+              </span>
+            )}
+            {st.allowRecordingPlayback !== false && st.playbackUrl ? (
+              <audio
+                controls
+                src={st.playbackUrl}
+                aria-label={`Nghe lại bản ghi âm ${turnLabel}`}
+                className="h-8 max-w-full"
+              />
+            ) : st.allowRecordingPlayback === false ? (
+              <span className="text-[11px] text-[#526D8F]">
+                Không cho phép nghe lại bản ghi âm.
+              </span>
+            ) : null}
+          </div>
+        )}
 
         {isRecordingAnotherTurn && !st.isSaved && isExamSessionActive && !isSubmitted && (
           <p className="mt-1.5 text-[11px] font-medium text-[#855209]">

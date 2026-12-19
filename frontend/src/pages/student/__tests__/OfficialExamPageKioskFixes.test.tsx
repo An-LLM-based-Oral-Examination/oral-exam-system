@@ -1081,5 +1081,103 @@ describe('Web Kiosk MF-04 Fixes (#278/#281)', () => {
         expect(enabledPlayButtons[1]).toBeEnabled()
       })
     })
+
+    it('restores baselineTranscript, editedTranscript, and timestampsJson when re-selecting an earlier local take', async () => {
+      const ticket = makeBaseSectionTicket({
+        examInputMode: 'VoiceWithTranscriptEdit',
+        transcriptBufferSeconds: 60,
+        questions: [
+          {
+            questionId: 'q-take-sync',
+            orderIndex: 1,
+            title: 'Câu hỏi chọn lượt',
+            content: 'Trình bày ưu điểm của Clean Architecture.',
+            bloomLevel: 'Understand',
+            difficulty: 'medium',
+            imageUrl: null,
+            imageDescription: null,
+            sectionId: 'sec-1',
+            sectionOrderIndex: 1,
+            slotOrderInSection: 1,
+            structureSlotId: 'slot-take-1',
+            archetypeCode: 'ORAL_STANDARD',
+            gradingMode: 'TRANSCRIPT_RUBRIC',
+            inputMode: 'VoiceWithTranscriptEdit',
+            transcriptBufferSeconds: 60,
+            maxPoints: 10,
+            maxReRecordings: 1,
+            allowRecordingPlayback: true,
+          },
+        ],
+      })
+      vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValueOnce(ticket)
+      vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValueOnce(makeTicketState(ticket))
+      vi.mocked(transcribeSpeech)
+        .mockResolvedValueOnce({
+          transcript: 'Clean Architecture tách biệt tầng Domain khỏi hạ tầng.',
+          timestampsJson: '[{"w":"Clean","s":0,"e":0.5}]',
+        } as Awaited<ReturnType<typeof transcribeSpeech>>)
+        .mockResolvedValueOnce({
+          transcript: 'Hệ thống phân tầng giúp kiểm thử độc lập từng thành phần.',
+          timestampsJson: '[{"w":"He","s":0,"e":0.4}]',
+        } as Awaited<ReturnType<typeof transcribeSpeech>>)
+      vi.spyOn(kioskExamService, 'authorizeQuestionAudioUpload').mockResolvedValueOnce({
+        objectKey: 'official-exams/shift-fix-1/ticket-fix-1/01_SE180001_Q01.webm',
+        fileName: '01_SE180001_Q01.webm',
+        uploadUrl: 'https://r2.example.test/upload-take',
+        expiresAt: EXAM_DEADLINE,
+        requiredHeaders: { 'Content-Type': 'audio/webm' },
+      })
+      vi.spyOn(kioskExamService, 'uploadAudio').mockResolvedValueOnce(undefined)
+      const submitSpy = vi.spyOn(kioskExamService, 'submitQuestionAnswer').mockResolvedValueOnce({
+        submissionId: 'sub-take-1',
+        ticketId: ticket.id,
+        questionId: 'q-take-sync',
+        followUpIndex: 0,
+        audioHashSha256: 'a'.repeat(64),
+        status: 'RECORDED',
+        canRequestFollowUp: false,
+        recordingCount: 2,
+      })
+
+      render(<OfficialExamPage />)
+      const recordBtn = await screen.findByRole('button', { name: 'Thu âm trả lời câu này' })
+
+      // Take 1 -> STT A
+      fireEvent.click(recordBtn)
+      fireEvent.click(await screen.findByRole('button', { name: 'Dừng & Bóc băng câu này' }))
+      const answerBox = (await screen.findByLabelText('Nội dung trả lời câu 1')) as HTMLTextAreaElement
+      await waitFor(() =>
+        expect(answerBox.value).toBe('Clean Architecture tách biệt tầng Domain khỏi hạ tầng.'),
+      )
+
+      // Take 2 -> STT B (maxTakes = 2 -> record button disables after Take 2)
+      fireEvent.click(screen.getByRole('button', { name: 'Thu âm trả lời câu này' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Dừng & Bóc băng câu này' }))
+      await waitFor(() =>
+        expect(answerBox.value).toBe('Hệ thống phân tầng giúp kiểm thử độc lập từng thành phần.'),
+      )
+      expect(screen.getByRole('button', { name: 'Thu âm trả lời câu này' })).toBeDisabled()
+
+      // Switch back to Take 1 -> transcript & timestamps restore to Take 1
+      fireEvent.click(screen.getByRole('button', { name: 'Lượt 1' }))
+      expect(answerBox.value).toBe('Clean Architecture tách biệt tầng Domain khỏi hạ tầng.')
+
+      // Save -> submits Take 1 transcript + timestamps with localRecordingCount=2, confirmedTakeNumber=1
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu câu trả lời' }))
+      await waitFor(() => expect(submitSpy).toHaveBeenCalledTimes(1))
+      expect(submitSpy).toHaveBeenCalledWith(
+        ticket.id,
+        'q-take-sync',
+        expect.objectContaining({
+          localRecordingCount: 2,
+          confirmedTakeNumber: 1,
+          initialVoiceTranscript: 'Clean Architecture tách biệt tầng Domain khỏi hạ tầng.',
+          transcriptWhisper: 'Clean Architecture tách biệt tầng Domain khỏi hạ tầng.',
+          timestampsWhisper: '[{"w":"Clean","s":0,"e":0.5}]',
+        }),
+        expect.any(Object),
+      )
+    })
   })
 })

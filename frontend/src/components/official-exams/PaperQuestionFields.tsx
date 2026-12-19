@@ -104,8 +104,7 @@ export function PaperQuestionFields({
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
   const isTextWriting = resolvedArchetype === 'TEXT_WRITING'
   const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
-  const itemAudio =
-    slot.questionTypeCode === 'AUDIO_QA' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+  const itemAudio = resolvedArchetype === 'AUDIO_PROMPT_ORAL'
   const requiresAudio = !itemAudio && hasSlotMaxAudioPlays
   const showAudioField =
     !itemAudio &&
@@ -457,9 +456,9 @@ export function PaperQuestionFields({
                 <FieldError message={errors.title} />
               </label>
               <TextareaField
-                label={slot.questionTypeCode === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
-                  : slot.questionTypeCode === 'LISTENING_SPEAKING' ? 'Thông báo hiển thị cho sinh viên'
-                  : slot.questionTypeCode === 'READING_MULTI_ORAL' ? 'Nội dung bài đọc'
+                label={resolvedArchetype === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
+                  : resolvedArchetype === 'STIMULUS_MULTI_ORAL' && hasSlotMaxAudioPlays ? 'Thông báo hiển thị cho sinh viên'
+                  : resolvedArchetype === 'STIMULUS_MULTI_ORAL' ? 'Nội dung bài đọc'
                   : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}
                 labelAction={(
                   <button

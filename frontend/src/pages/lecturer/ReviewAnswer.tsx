@@ -27,7 +27,7 @@ import type {
   AuditFollowUpEvidenceItem,
 } from '@/types/officialExam.types'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
-import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
+import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   buildRubricMarkerLookup,
@@ -275,7 +275,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   const { activeSub, mainSubmissions, embedded, onEditPart, targetId, showFinal } = props
   const words = questionParts(activeSub, mainSubmissions)
   if (embedded && !targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length) {
-    return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub}
+    return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub} parentQuestion={props.parentQuestion}
       onSelect={props.onPartChange} onEdit={onEditPart} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
   }
   const parts = embedded ? words.filter(part => !targetId || part.submissionId === targetId) : []
@@ -339,7 +339,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
             <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt}</p>
           )}
           <CompactScore {...answerScore(item, maximum, showFinal)} />
-          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && item.answerStatus !== 'PROCESSING' && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
             className={cn(ds.outlineButton, ds.listRowAction, 'ml-auto shrink-0')}
             onClick={() => onEditPart(item.submissionId)}>
             <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm
@@ -504,6 +504,9 @@ function SubmissionAnswer({
         mainSubmissions.length,
       )
     : []
+  const activePronunciation = activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? activeCandidate.pronunciationAssessment : null) ?? null
+  const activePronunciationStatus = activeSub ? activeSub.pronunciationAssessmentStatus : activeCandidate.pronunciationAssessmentStatus
+  const shownPronunciationStatus = activePronunciationStatus === 'NOT_ENABLED' || unrecorded || activeIsTextWriting ? null : activePronunciationStatus ?? null
   if (embedded && activeSub?.answerStatus === 'UNRECORDED' && !activeFollowUps.length && !activeAudioUrl) {
     return <div className="space-y-3">
       {!grouped && activeQuestionContent && <p className="whitespace-pre-wrap">{activeQuestionContent}</p>}
@@ -532,7 +535,7 @@ function SubmissionAnswer({
               <QuestionImage imageUrl={activeQuestionImageUrl} imageAlt={activeQuestionImageDescription}
                 triggerLabel="Xem ảnh" />
             )}
-            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0')}
+            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED' && activeSub.answerStatus !== 'PROCESSING' && <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0')}
               onClick={() => onEditPart(activeSub.submissionId)}><Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm</button>}
             </div>}
           </div>
@@ -691,10 +694,11 @@ function SubmissionAnswer({
                 }}
                 onSeekHandled={handleWaveformSeekHandled}
               />
-              {(activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? activeCandidate.pronunciationAssessment : null)) && (
-                <PronunciationAssessmentCard
+              {(activePronunciation || (shownPronunciationStatus && shownPronunciationStatus !== 'AVAILABLE')) && (
+                <PronunciationAssessmentPanel
                   compact={embedded}
-                  assessment={(activeSub?.pronunciationAssessment ?? activeCandidate.pronunciationAssessment)!}
+                  assessment={activePronunciation}
+                  status={shownPronunciationStatus}
                   onSeekToMs={
                     activeAudioUrl
                       ? (offsetMs) => {
@@ -967,10 +971,11 @@ function SubmissionAnswer({
                       />
                     </div>
                   )}
-                  {fu.pronunciationAssessment && (
-                    <PronunciationAssessmentCard
+                  {(fu.pronunciationAssessment || (fu.audioR2Url && fu.pronunciationAssessmentStatus && fu.pronunciationAssessmentStatus !== 'NOT_ENABLED' && fu.pronunciationAssessmentStatus !== 'AVAILABLE')) && (
+                    <PronunciationAssessmentPanel
                       compact={embedded}
                       assessment={fu.pronunciationAssessment}
+                      status={fu.pronunciationAssessmentStatus}
                       onSeekToMs={
                         fu.audioR2Url
                           ? (offsetMs) => {

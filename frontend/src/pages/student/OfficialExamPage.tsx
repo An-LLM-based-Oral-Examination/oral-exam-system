@@ -68,6 +68,7 @@ import { ds } from '@/design/system'
 import { kioskExamService } from '@/services/kioskExam.service'
 import { ENGLISH_STT_HINT } from '@/lib/speechCourseLanguage'
 import { transcribeSpeech } from '@/services/speech.service'
+import type { KioskRecordingTakeDto } from '@/types/officialExam.types'
 import type {
   KioskRequestHeaders,
   KioskSlotStateDto,
@@ -582,6 +583,17 @@ const DEFAULT_WRITING_SAVE_STATUS: WritingAutoSaveStatus = {
 const WRITING_LOCAL_DEBOUNCE_MS = 3_000
 const WRITING_SERVER_SYNC_INTERVAL_MS = 45_000
 
+interface LocalRecordingTake {
+  takeNumber: number
+  storageKey: string
+  blob: Blob
+  durationSeconds: number
+  objectUrl: string
+  baselineTranscript: string
+  editedTranscript: string
+  timestampsJson: string | null
+}
+
 function resolveQuestionRuntimeConfig(
   question: WorkstationExamQuestion | undefined,
   ticket: KioskWorkstationTicket | null,
@@ -602,11 +614,17 @@ function resolveQuestionRuntimeConfig(
     typeof question?.maxFollowUpQuestions === 'number'
       ? question.maxFollowUpQuestions
       : (ticket?.maxFollowUpQuestions ?? 2)
+  const isRoleplay = question?.archetypeCode === 'AI_ROLEPLAY'
+  const maxReRecordings = isRoleplay ? 0 : Math.max(0, question?.maxReRecordings ?? 1)
+  const allowRecordingPlayback = question?.allowRecordingPlayback !== false
   return {
     isVoiceOnly,
     transcriptBufferSeconds,
     hasFollowUp,
     maxFollowUpQuestions,
+    maxReRecordings,
+    allowRecordingPlayback,
+    isRoleplay,
   }
 }
 
@@ -728,6 +746,66 @@ function OfficialExamLivePage() {
   const [confirmEarlySlotNextOpen, setConfirmEarlySlotNextOpen] = useState(false)
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false)
   const [hasLocalAudioByKey, setHasLocalAudioByKey] = useState<Record<string, boolean>>({})
+  const [localTakesByKey, setLocalTakesByKey] = useState<Record<string, LocalRecordingTake[]>>({})
+  const [serverTakesByKey, setServerTakesByKey] = useState<Record<string, KioskRecordingTakeDto[]>>(
+    {},
+  )
+  const [selectedTakeByKey, setSelectedTakeByKey] = useState<Record<string, number>>({})
+  const [serverRecordingCountByKey, setServerRecordingCountByKey] = useState<
+    Record<string, number>
+  >({})
+  const [recordingFinalizedByKey, setRecordingFinalizedByKey] = useState<Record<string, boolean>>(
+    {},
+  )
+  const [serverPlaybackUrlByKey, setServerPlaybackUrlByKey] = useState<
+    Record<string, string | null>
+  >({})
+  const [selectingTakeTurnKey, setSelectingTakeTurnKey] = useState<string | null>(null)
+  const localTakesByKeyRef = useRef<Record<string, LocalRecordingTake[]>>({})
+  const serverTakesByKeyRef = useRef<Record<string, KioskRecordingTakeDto[]>>({})
+  const selectedTakeByKeyRef = useRef<Record<string, number>>({})
+  const serverRecordingCountByKeyRef = useRef<Record<string, number>>({})
+  const hydratedTicketIdRef = useRef<string | null>(null)
+  const localTakeObjectUrlsRef = useRef<Set<string>>(new Set())
+
+  const clearLocalTakesForKey = useCallback((key: string) => {
+    const existing = localTakesByKeyRef.current[key]
+    if (existing?.length) {
+      for (const take of existing) {
+        if (take.objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(take.objectUrl)
+        }
+        localTakeObjectUrlsRef.current.delete(take.objectUrl)
+      }
+    }
+    const next = { ...localTakesByKeyRef.current }
+    delete next[key]
+    localTakesByKeyRef.current = next
+    setLocalTakesByKey(next)
+  }, [])
+
+  const clearAllLocalTakes = useCallback(() => {
+    for (const url of localTakeObjectUrlsRef.current) {
+      if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url)
+      }
+    }
+    localTakeObjectUrlsRef.current.clear()
+    localTakesByKeyRef.current = {}
+    setLocalTakesByKey({})
+  }, [])
+
+  useEffect(() => {
+    const urlsRef = localTakeObjectUrlsRef
+    return () => {
+      for (const url of urlsRef.current) {
+        if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(url)
+        }
+      }
+      urlsRef.current.clear()
+    }
+  }, [])
   const [sttFailedTurnKeys, setSttFailedTurnKeys] = useState<Record<string, boolean>>({})
   const [followUpCheckFailedByKey, setFollowUpCheckFailedByKey] = useState<
     Record<string, { submissionId: string; questionId: string; questionNumber: number }>
@@ -890,7 +968,9 @@ function OfficialExamLivePage() {
         isSuspended),
   )
   const isExamSessionActive = Boolean(audioRecorder.isRecording || examSessionStarted)
-  const isTurnBusy = Boolean(transcribingTurnKey || submittingTurnKey || retryingFollowUpKey)
+  const isTurnBusy = Boolean(
+    transcribingTurnKey || submittingTurnKey || retryingFollowUpKey || selectingTakeTurnKey,
+  )
   const isRecordingQuestionTurn = Boolean(recordingTurnKey) && questionRecorder.isRecording
   const isWebmUnsupportedBrowser = useMemo(() => {
     if (
@@ -1826,9 +1906,72 @@ function OfficialExamLivePage() {
         }
       }
 
+      const ticketChanged =
+        hydratedTicketIdRef.current !== null && hydratedTicketIdRef.current !== hydrated.id
+      hydratedTicketIdRef.current = hydrated.id
+      if (ticketChanged) {
+        clearAllLocalTakes()
+      }
+
+      const nextServerCounts: Record<string, number> = {}
+      const nextFinalized: Record<string, boolean> = {}
+      const nextSelectedTakes: Record<string, number> = {}
+      const nextPlaybackUrls: Record<string, string | null> = {}
+      const nextServerTakes: Record<string, KioskRecordingTakeDto[]> = {}
+      const nextRecordedFromStates: Record<string, boolean> = {}
+      for (const q of hydrated.questions) {
+        for (const rs of q.recordingStates ?? []) {
+          const k = turnKey(q.questionId, 0, rs.questionItemId ?? null)
+          nextServerCounts[k] = rs.recordingCount
+          nextFinalized[k] = Boolean(rs.isFinalized)
+          nextSelectedTakes[k] = rs.selectedTakeNumber || rs.recordingCount || 1
+          nextPlaybackUrls[k] = rs.playbackUrl ?? null
+          const normalizedTakes = Array.isArray(rs.takes)
+            ? rs.takes
+                .filter((take) => typeof take.takeNumber === 'number' && take.takeNumber >= 1)
+                .map((take) => ({
+                  takeNumber: take.takeNumber,
+                  playbackUrl: take.playbackUrl ?? null,
+                }))
+                .sort((left, right) => left.takeNumber - right.takeNumber)
+            : []
+          if (normalizedTakes.length > 0) {
+            nextServerTakes[k] = normalizedTakes
+          } else if (rs.recordingCount > 0) {
+            nextServerTakes[k] = Array.from({ length: rs.recordingCount }, (_, idx) => {
+              const takeNumber = idx + 1
+              return {
+                takeNumber,
+                playbackUrl: takeNumber === nextSelectedTakes[k] ? (rs.playbackUrl ?? null) : null,
+              }
+            })
+          }
+          if (rs.recordingCount > 0) nextRecordedFromStates[k] = true
+        }
+      }
+      serverRecordingCountByKeyRef.current = nextServerCounts
+      setServerRecordingCountByKey(nextServerCounts)
+      setRecordingFinalizedByKey(nextFinalized)
+      serverTakesByKeyRef.current = nextServerTakes
+      setServerTakesByKey(nextServerTakes)
+      setServerPlaybackUrlByKey(nextPlaybackUrls)
+      const mergedSelectedTakes: Record<string, number> = { ...nextSelectedTakes }
+      if (!ticketChanged) {
+        for (const [k, takes] of Object.entries(localTakesByKeyRef.current)) {
+          if (takes.length > 0 && selectedTakeByKeyRef.current[k] != null) {
+            mergedSelectedTakes[k] = selectedTakeByKeyRef.current[k]
+          }
+        }
+      }
+      selectedTakeByKeyRef.current = mergedSelectedTakes
+      setSelectedTakeByKey(mergedSelectedTakes)
+      if (Object.keys(nextRecordedFromStates).length > 0) {
+        setRecordedTurnKeys((current) => ({ ...current, ...nextRecordedFromStates }))
+      }
+
       return hydrated
     },
-    [bridge, currentUserId, syncFromServer, syncServerClock],
+    [bridge, clearAllLocalTakes, currentUserId, syncFromServer, syncServerClock],
   )
 
   useEffect(() => {
@@ -4550,6 +4693,24 @@ function OfficialExamLivePage() {
 
     setSttFailedTurnKeys((current) => ({ ...current, [key]: false }))
     const storageKey = turnStorageKey(questionId, followUpIndex, questionItemId)
+    const currentTakes = localTakesByKeyRef.current[key]
+    if (currentTakes?.length) {
+      const activeTakeNumber =
+        selectedTakeByKeyRef.current[key] ?? currentTakes[currentTakes.length - 1].takeNumber
+      const updatedTakes = currentTakes.map((take) =>
+        take.takeNumber === activeTakeNumber
+          ? {
+              ...take,
+              storageKey,
+              baselineTranscript: text,
+              editedTranscript: text,
+              timestampsJson,
+            }
+          : take,
+      )
+      localTakesByKeyRef.current = { ...localTakesByKeyRef.current, [key]: updatedTakes }
+      setLocalTakesByKey(localTakesByKeyRef.current)
+    }
     setVoiceBaselinesByQuestion((current) => ({ ...current, [storageKey]: text }))
     setAnswers((current) => ({ ...current, [storageKey]: text }))
     setRevisionErrorsByQuestion((current) => ({ ...current, [storageKey]: null }))
@@ -4635,6 +4796,219 @@ function OfficialExamLivePage() {
     }
   }
 
+  const getTurnRecordingPolicy = (
+    questionId: string,
+    followUpIndex: number,
+    key: string,
+  ) => {
+    const targetQ = questions.find((q) => q.questionId === questionId)
+    const cfg = resolveQuestionRuntimeConfig(targetQ, ticket)
+    const maxReRecordings = followUpIndex > 0 ? 0 : cfg.maxReRecordings
+    const maxTakes = 1 + maxReRecordings
+    const serverCount = serverRecordingCountByKey[key] ?? 0
+    const localTakes = localTakesByKey[key] ?? []
+    const serverTakes = serverTakesByKey[key] ?? []
+    const totalTakesUsed = serverCount + localTakes.length
+    const isFinalized = Boolean(recordingFinalizedByKey[key])
+    const hasPendingLocalAfterServer = serverCount > 0 && localTakes.length > 0
+    const canRecordMore = !isFinalized && totalTakesUsed < maxTakes && !hasPendingLocalAfterServer
+    const canReRecordAfterSave =
+      Boolean(recordedTurnKeys[key]) &&
+      !isFinalized &&
+      followUpIndex === 0 &&
+      !cfg.isRoleplay &&
+      !cfg.hasFollowUp &&
+      hasSections &&
+      totalTakesUsed < maxTakes &&
+      !hasPendingLocalAfterServer
+    const canSelectServerTakes =
+      !isFinalized &&
+      localTakes.length === 0 &&
+      serverCount > 0 &&
+      serverTakes.length > 1 &&
+      followUpIndex === 0 &&
+      hasSections &&
+      !cfg.isRoleplay &&
+      !cfg.hasFollowUp
+    const canFinalizeServerTake =
+      !isFinalized &&
+      localTakes.length === 0 &&
+      serverCount > 0 &&
+      maxTakes > 1 &&
+      followUpIndex === 0 &&
+      hasSections &&
+      !cfg.isRoleplay &&
+      !cfg.hasFollowUp
+    const selectedTakeNumber =
+      selectedTakeByKey[key] ??
+      localTakes[localTakes.length - 1]?.takeNumber ??
+      serverTakes[serverTakes.length - 1]?.takeNumber ??
+      (serverCount > 0 ? serverCount : 1)
+    const selectedLocalTake =
+      localTakes.find((take) => take.takeNumber === selectedTakeNumber) ?? null
+    const selectedServerTake =
+      serverTakes.find((take) => take.takeNumber === selectedTakeNumber) ?? null
+    const playbackUrl = cfg.allowRecordingPlayback
+      ? (selectedLocalTake?.objectUrl ||
+          selectedServerTake?.playbackUrl ||
+          (localTakes.length > 0 ? localTakes[localTakes.length - 1]?.objectUrl : null) ||
+          serverPlaybackUrlByKey[key] ||
+          null)
+      : null
+    return {
+      maxReRecordings,
+      maxTakes,
+      serverCount,
+      localTakes,
+      serverTakes,
+      totalTakesUsed,
+      isFinalized,
+      hasPendingLocalAfterServer,
+      canRecordMore,
+      canReRecordAfterSave,
+      canSelectServerTakes,
+      canFinalizeServerTake,
+      allowRecordingPlayback: cfg.allowRecordingPlayback,
+      selectedTakeNumber,
+      playbackUrl,
+    }
+  }
+
+  const syncEditedTranscriptOnActiveTake = (key: string, nextValue: string) => {
+    const takes = localTakesByKeyRef.current[key]
+    if (!takes?.length) return
+    const activeTakeNumber =
+      selectedTakeByKeyRef.current[key] ?? takes[takes.length - 1].takeNumber
+    const updatedTakes = takes.map((take) =>
+      take.takeNumber === activeTakeNumber ? { ...take, editedTranscript: nextValue } : take,
+    )
+    localTakesByKeyRef.current = { ...localTakesByKeyRef.current, [key]: updatedTakes }
+    setLocalTakesByKey(localTakesByKeyRef.current)
+  }
+
+  const handleSelectLocalTake = (key: string, takeNumber: number) => {
+    if (
+      Boolean(recordingTurnKey) ||
+      Boolean(transcribingTurnKey) ||
+      Boolean(submittingTurnKey) ||
+      Boolean(selectingTakeTurnKey)
+    ) {
+      return
+    }
+    const takes = localTakesByKeyRef.current[key] ?? []
+    const matched = takes.find((take) => take.takeNumber === takeNumber)
+    if (!matched) return
+    selectedTakeByKeyRef.current = { ...selectedTakeByKeyRef.current, [key]: takeNumber }
+    setSelectedTakeByKey(selectedTakeByKeyRef.current)
+    recordedTurnBlobsRef.current.set(key, matched.blob)
+    setTurnDurationsByKey((current) => ({ ...current, [key]: matched.durationSeconds }))
+    setVoiceBaselinesByQuestion((current) => ({
+      ...current,
+      [matched.storageKey]: matched.baselineTranscript,
+    }))
+    setAnswers((current) => ({
+      ...current,
+      [matched.storageKey]: matched.editedTranscript,
+    }))
+    setTimestampsByQuestion((current) => ({
+      ...current,
+      [matched.storageKey]: matched.timestampsJson,
+    }))
+    const check = matched.baselineTranscript.trim()
+      ? checkTranscriptRevision(matched.baselineTranscript, matched.editedTranscript)
+      : { isAllowed: true, wordChangeRatio: 0, reason: null }
+    setRevisionPercentByQuestion((current) => ({
+      ...current,
+      [matched.storageKey]: Math.round(check.wordChangeRatio * 100),
+    }))
+    setRevisionErrorsByQuestion((current) => ({
+      ...current,
+      [matched.storageKey]: check.isAllowed ? null : check.reason,
+    }))
+  }
+
+  const handleSelectServerTake = async (
+    questionId: string,
+    questionItemId: string | null,
+    takeNumber: number,
+    finalize: boolean,
+  ) => {
+    if (
+      !ticket ||
+      !isInProgress ||
+      !isExamSessionActive ||
+      isSubmitted ||
+      busy ||
+      completingSection ||
+      completingSectionRef.current ||
+      completingSlot ||
+      completingSlotRef.current ||
+      Boolean(recordingTurnKey) ||
+      Boolean(transcribingTurnKey) ||
+      Boolean(submittingTurnKey) ||
+      Boolean(selectingTakeTurnKey)
+    ) {
+      return
+    }
+    const key = turnKey(questionId, 0, questionItemId)
+    const expectedRecordingCount = serverRecordingCountByKeyRef.current[key] ?? 0
+    if (expectedRecordingCount <= 0 || recordingFinalizedByKey[key]) {
+      return
+    }
+
+    setSelectingTakeTurnKey(key)
+    setError(null)
+    try {
+      const result = await kioskExamService.selectRecording(
+        ticket.id,
+        {
+          questionId,
+          ...(questionItemId ? { questionItemId } : {}),
+          expectedRecordingCount,
+          takeNumber,
+          finalize,
+        },
+        bridge.getKioskHeaders(ticket.id),
+      )
+      serverRecordingCountByKeyRef.current = {
+        ...serverRecordingCountByKeyRef.current,
+        [key]: result.recordingCount,
+      }
+      setServerRecordingCountByKey(serverRecordingCountByKeyRef.current)
+      selectedTakeByKeyRef.current = {
+        ...selectedTakeByKeyRef.current,
+        [key]: result.selectedTakeNumber,
+      }
+      setSelectedTakeByKey(selectedTakeByKeyRef.current)
+      const matchedServerTake = (serverTakesByKeyRef.current[key] ?? []).find(
+        (take) => take.takeNumber === result.selectedTakeNumber,
+      )
+      if (matchedServerTake) {
+        setServerPlaybackUrlByKey((current) => ({
+          ...current,
+          [key]: matchedServerTake.playbackUrl ?? null,
+        }))
+      }
+      if (result.isFinalized) {
+        setRecordingFinalizedByKey((current) => ({ ...current, [key]: true }))
+        setNotice(`Đã chốt Lượt ${result.selectedTakeNumber} để gửi chấm điểm.`)
+      } else {
+        setNotice(`Đã chọn Lượt ${result.selectedTakeNumber} làm bản ghi âm hiện tại.`)
+      }
+    } catch (selectError) {
+      const code = extractErrorCode(selectError)
+      if (code === 'AUDIO_ALREADY_SEALED') {
+        setRecordingFinalizedByKey((current) => ({ ...current, [key]: true }))
+        void refreshTicket({ preserveError: false })
+      } else if (code === 'SLOT_LOCKED' || code === 'SECTION_LOCKED' || code === 'CONFLICT') {
+        void refreshTicket({ preserveError: true })
+      }
+      setError(mf04ErrorMessage(selectError))
+    } finally {
+      setSelectingTakeTurnKey(null)
+    }
+  }
+
   const handleToggleTurnVoice = async (
     questionId: string,
     questionNumber: number,
@@ -4653,7 +5027,8 @@ function OfficialExamLivePage() {
       completingSlot ||
       completingSlotRef.current ||
       Boolean(submittingTurnKey) ||
-      Boolean(retryingFollowUpKey)
+      Boolean(retryingFollowUpKey) ||
+      Boolean(selectingTakeTurnKey)
     ) {
       return
     }
@@ -4680,6 +5055,31 @@ function OfficialExamLivePage() {
           : 1
         setRecordingTurnKey(null)
         recordedTurnBlobsRef.current.set(key, questionAudio)
+        const prevLocalTakes = localTakesByKeyRef.current[key] ?? []
+        const baseServerCount = serverRecordingCountByKeyRef.current[key] ?? 0
+        const nextTakeNumber = baseServerCount + prevLocalTakes.length + 1
+        const objectUrl =
+          typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(questionAudio)
+            : ''
+        if (objectUrl) localTakeObjectUrlsRef.current.add(objectUrl)
+        const updatedTakes: LocalRecordingTake[] = [
+          ...prevLocalTakes,
+          {
+            takeNumber: nextTakeNumber,
+            storageKey: turnStorageKey(questionId, followUpIndex, questionItemId),
+            blob: questionAudio,
+            durationSeconds: questionRecSeconds,
+            objectUrl,
+            baselineTranscript: '',
+            editedTranscript: '',
+            timestampsJson: null,
+          },
+        ]
+        localTakesByKeyRef.current = { ...localTakesByKeyRef.current, [key]: updatedTakes }
+        setLocalTakesByKey(localTakesByKeyRef.current)
+        selectedTakeByKeyRef.current = { ...selectedTakeByKeyRef.current, [key]: nextTakeNumber }
+        setSelectedTakeByKey(selectedTakeByKeyRef.current)
         setHasLocalAudioByKey((current) => ({ ...current, [key]: true }))
         setTurnDurationsByKey((current) => ({ ...current, [key]: questionRecSeconds }))
 
@@ -4724,6 +5124,15 @@ function OfficialExamLivePage() {
       setError('Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước.')
       return
     }
+    const recPolicy = getTurnRecordingPolicy(questionId, followUpIndex, key)
+    if (!recPolicy.canRecordMore) {
+      setError(
+        recPolicy.hasPendingLocalAfterServer
+          ? `Vui lòng lưu lượt ghi âm hiện tại cho ${label} trước khi thu thêm lượt mới.`
+          : `Bạn đã dùng hết số lượt ghi âm cho phép (${recPolicy.totalTakesUsed}/${recPolicy.maxTakes}) cho ${label}.`,
+      )
+      return
+    }
     questionSegmentPromisesRef.current = []
     questionSegmentHadErrorRef.current = false
     recordingVocabularyHintRef.current = buildQuestionVocabularyHint(questionId)
@@ -4757,7 +5166,8 @@ function OfficialExamLivePage() {
       completingSlot ||
       completingSlotRef.current ||
       Boolean(submittingTurnKey) ||
-      Boolean(transcribingTurnKey)
+      Boolean(transcribingTurnKey) ||
+      Boolean(selectingTakeTurnKey)
     ) {
       return
     }
@@ -4799,6 +5209,30 @@ function OfficialExamLivePage() {
     setError(null)
     const headers = bridge.getKioskHeaders(ticket.id)
     let isUploadingAudioToStorage = false
+    const serverCountBeforeSubmit = serverRecordingCountByKeyRef.current[key] ?? 0
+    const localTakesForSubmit = localTakesByKeyRef.current[key] ?? []
+    const maxTakesForTurn = 1 + (followUpIndex > 0 ? 0 : qConfig.maxReRecordings)
+    const useServerTakeSelection =
+      followUpIndex === 0 &&
+      hasSections &&
+      !qConfig.isRoleplay &&
+      !qConfig.hasFollowUp &&
+      qConfig.maxReRecordings > 0 &&
+      localTakesForSubmit.length <= 1 &&
+      (serverCountBeforeSubmit > 0 || localTakesForSubmit.length < maxTakesForTurn)
+    const clampedLocalCount = Math.min(
+      Math.max(1, localTakesForSubmit.length),
+      maxTakesForTurn,
+    )
+    const rawSelectedTake = selectedTakeByKeyRef.current[key] ?? clampedLocalCount
+    const confirmedTakeNumber = Math.max(1, Math.min(clampedLocalCount, rawSelectedTake))
+    const sendLocalSelection =
+      !useServerTakeSelection &&
+      followUpIndex === 0 &&
+      !qConfig.isRoleplay &&
+      serverCountBeforeSubmit === 0 &&
+      localTakesForSubmit.length > 0
+
     try {
       const { hex, base64 } = await calculateSha256Hashes(turnAudio)
       const authorization = await kioskExamService.authorizeQuestionAudioUpload(
@@ -4808,6 +5242,9 @@ function OfficialExamLivePage() {
           followUpIndex,
           ...(questionItemId ? { questionItemId } : {}),
           expectedSha256Base64: base64 || null,
+          ...(serverCountBeforeSubmit > 0
+            ? { expectedRecordingCount: serverCountBeforeSubmit }
+            : {}),
         },
         headers,
       )
@@ -4835,12 +5272,75 @@ function OfficialExamLivePage() {
           timestampsWhisper: timestampsByQuestion[storageKey] ?? null,
           timeSpentSeconds: turnDurationsByKey[key] ?? 1,
           isManuallyEdited,
+          ...(useServerTakeSelection ? { enableTakeSelection: true } : {}),
+          ...(sendLocalSelection
+            ? {
+                localRecordingCount: clampedLocalCount,
+                confirmedTakeNumber,
+              }
+            : {}),
         },
         headers,
       )
       recordingLeaseTokensRef.current.delete(key)
 
       recordedTurnBlobsRef.current.delete(key)
+      clearLocalTakesForKey(key)
+      const monotonicMinCount = serverCountBeforeSubmit + Math.max(1, localTakesForSubmit.length)
+      const nextServerCount =
+        typeof saved.recordingCount === 'number' && saved.recordingCount > 0
+          ? Math.max(saved.recordingCount, monotonicMinCount)
+          : monotonicMinCount
+      serverRecordingCountByKeyRef.current = {
+        ...serverRecordingCountByKeyRef.current,
+        [key]: nextServerCount,
+      }
+      setServerRecordingCountByKey(serverRecordingCountByKeyRef.current)
+      if (saved.playbackUrl !== undefined) {
+        setServerPlaybackUrlByKey((current) => ({ ...current, [key]: saved.playbackUrl ?? null }))
+      }
+      if (useServerTakeSelection) {
+        const prevServerTakes = serverTakesByKeyRef.current[key] ?? []
+        const takeMap = new Map<number, KioskRecordingTakeDto>()
+        for (const existingTake of prevServerTakes) {
+          takeMap.set(existingTake.takeNumber, existingTake)
+        }
+        takeMap.set(nextServerCount, {
+          takeNumber: nextServerCount,
+          playbackUrl: saved.playbackUrl ?? null,
+        })
+        const updatedServerTakes = Array.from(takeMap.values()).sort(
+          (left, right) => left.takeNumber - right.takeNumber,
+        )
+        serverTakesByKeyRef.current = {
+          ...serverTakesByKeyRef.current,
+          [key]: updatedServerTakes,
+        }
+        setServerTakesByKey(serverTakesByKeyRef.current)
+        selectedTakeByKeyRef.current = {
+          ...selectedTakeByKeyRef.current,
+          [key]: nextServerCount,
+        }
+        setSelectedTakeByKey(selectedTakeByKeyRef.current)
+      } else {
+        setRecordingFinalizedByKey((current) => ({ ...current, [key]: true }))
+        const finalizedTakeNumber = sendLocalSelection ? confirmedTakeNumber : nextServerCount
+        serverTakesByKeyRef.current = {
+          ...serverTakesByKeyRef.current,
+          [key]: [
+            {
+              takeNumber: finalizedTakeNumber,
+              playbackUrl: saved.playbackUrl ?? null,
+            },
+          ],
+        }
+        setServerTakesByKey(serverTakesByKeyRef.current)
+        selectedTakeByKeyRef.current = {
+          ...selectedTakeByKeyRef.current,
+          [key]: finalizedTakeNumber,
+        }
+        setSelectedTakeByKey(selectedTakeByKeyRef.current)
+      }
       setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
       setSttFailedTurnKeys((current) => ({ ...current, [key]: false }))
       setRecordedTurnKeys((current) => ({ ...current, [key]: true }))
@@ -4951,6 +5451,8 @@ function OfficialExamLivePage() {
       } else if (code === 'AUDIO_ALREADY_SEALED' || code === 'SUBMISSION_ALREADY_EXISTS') {
         recordingLeaseTokensRef.current.delete(key)
         recordedTurnBlobsRef.current.delete(key)
+        clearLocalTakesForKey(key)
+        setRecordingFinalizedByKey((current) => ({ ...current, [key]: true }))
         setHasLocalAudioByKey((current) => ({ ...current, [key]: false }))
         setSttFailedTurnKeys((current) => ({ ...current, [key]: false }))
         setRecordedTurnKeys((current) => ({ ...current, [key]: true }))
@@ -5478,6 +5980,7 @@ function OfficialExamLivePage() {
         setConfirmSubmitOpen(false)
         recordedExamAudioRef.current = null
         recordedTurnBlobsRef.current.clear()
+        clearAllLocalTakes()
         setHasLocalAudioByKey({})
         setHasRecordedAudioBlob(false)
         if (currentUserId) {
@@ -5553,6 +6056,7 @@ function OfficialExamLivePage() {
     bridge,
     buildQuestionVocabularyHint,
     busy,
+    clearAllLocalTakes,
     completingSection,
     completingSlot,
     currentUserId,
@@ -5590,7 +6094,8 @@ function OfficialExamLivePage() {
       isDisciplinaryLocked ||
       Boolean(transcribingTurnKey) ||
       Boolean(submittingTurnKey) ||
-      Boolean(retryingFollowUpKey)
+      Boolean(retryingFollowUpKey) ||
+      Boolean(selectingTakeTurnKey)
     ) {
       return
     }
@@ -5608,6 +6113,7 @@ function OfficialExamLivePage() {
     isSubmitted,
     pendingAutoSubmit,
     retryingFollowUpKey,
+    selectingTakeTurnKey,
     submittingTurnKey,
     transcribingTurnKey,
   ])
@@ -5922,6 +6428,11 @@ function OfficialExamLivePage() {
                 : isVoiceOnly
                   ? `Chế độ ${inputModeLabel}`
                   : `Chế độ ${inputModeLabel} · đệm hiệu đính ${ticket.transcriptBufferSeconds} giây`}
+              {ticket.examDistributionMode === 'SHARED_PER_SHIFT'
+                ? ' · Đề dùng chung theo ca'
+                : ticket.examDistributionMode === 'UNIQUE_PER_STUDENT'
+                  ? ' · Đề riêng từng thí sinh'
+                  : ''}
             </p>
           </div>
           {!isSubmitted && !isDisciplinaryLocked && (
@@ -6596,6 +7107,7 @@ function OfficialExamLivePage() {
                             : 0
                         const isSaved = Boolean(recordedTurnKeys[tKey])
                         const hasLocal = Boolean(hasLocalAudioByKey[tKey])
+                        const recPolicy = getTurnRecordingPolicy(question.questionId, 0, tKey)
                         return {
                           turnKey: tKey,
                           storageKey: sKey,
@@ -6615,6 +7127,20 @@ function OfficialExamLivePage() {
                           bufferRemainingSeconds: remaining,
                           revisionError: revisionErrorsByQuestion[sKey] ?? null,
                           editPercent: revisionPercentByQuestion[sKey] ?? 0,
+                          canRecordMore: recPolicy.canRecordMore,
+                          canReRecordAfterSave: recPolicy.canReRecordAfterSave,
+                          allowRecordingPlayback: recPolicy.allowRecordingPlayback,
+                          totalTakesUsed: recPolicy.totalTakesUsed,
+                          maxTakes: recPolicy.maxTakes,
+                          localTakeNumbers: recPolicy.localTakes.map((take) => take.takeNumber),
+                          serverTakeNumbers: recPolicy.serverTakes.map((take) => take.takeNumber),
+                          canSelectServerTakes: recPolicy.canSelectServerTakes,
+                          canFinalizeServerTake: recPolicy.canFinalizeServerTake,
+                          isFinalizedRecording: recPolicy.isFinalized,
+                          hasPendingLocalAfterServer: recPolicy.hasPendingLocalAfterServer,
+                          isSelectingTake: selectingTakeTurnKey === tKey,
+                          selectedTakeNumber: recPolicy.selectedTakeNumber,
+                          playbackUrl: recPolicy.playbackUrl,
                         }
                       }
 
@@ -6650,6 +7176,7 @@ function OfficialExamLivePage() {
                           transcribingTurnKey={transcribingTurnKey}
                           retryingFollowUpKey={retryingFollowUpKey}
                           recordingTurnKey={recordingTurnKey}
+                          selectingTakeTurnKey={selectingTakeTurnKey}
                           activeAudioCardKey={activeAudioCardKey}
                           onAudioPlaybackChange={(nextCardKey) =>
                             setActiveAudioCardKey((current) => {
@@ -6673,6 +7200,10 @@ function OfficialExamLivePage() {
                           onToggleTurnVoice={(qId, num, fuIdx, itemId, itemOrder) =>
                             void handleToggleTurnVoice(qId, num, fuIdx, itemId, itemOrder)
                           }
+                          onSelectLocalTake={handleSelectLocalTake}
+                          onSelectServerTake={(qId, itemId, takeNumber, finalize) =>
+                            void handleSelectServerTake(qId, itemId, takeNumber, finalize)
+                          }
                           onRetrySttTurn={(qId, num, fuIdx, itemId, itemOrder) =>
                             void handleRetrySttTurn(qId, num, fuIdx, itemId, itemOrder)
                           }
@@ -6688,6 +7219,11 @@ function OfficialExamLivePage() {
                           }
                           onChangeTranscript={(sKey, baseline, nextVal) => {
                             setAnswers((current) => ({ ...current, [sKey]: nextVal }))
+                            const matchedTurnKey =
+                              sKey === question.questionId
+                                ? turnKey(question.questionId, 0, null)
+                                : sKey
+                            syncEditedTranscriptOnActiveTake(matchedTurnKey, nextVal)
                             const check = checkTranscriptRevision(baseline, nextVal)
                             setRevisionPercentByQuestion((current) => ({
                               ...current,
@@ -6715,6 +7251,12 @@ function OfficialExamLivePage() {
                         : 0
                     const isMainSaved = Boolean(recordedTurnKeys[mainTurnKey])
                     const hasMainLocalAudio = Boolean(hasLocalAudioByKey[mainTurnKey])
+                    const mainRecPolicy = getTurnRecordingPolicy(question.questionId, 0, mainTurnKey)
+                    const showMainRecordButton =
+                      (!isMainSaved ||
+                        mainRecPolicy.canReRecordAfterSave ||
+                        recordingTurnKey === mainTurnKey) &&
+                      (!isEffectiveTurnLocked || recordingTurnKey === mainTurnKey)
                     const isMainDraftMissingAudio = Boolean(
                       (qHasFollowUp || hasSections) &&
                         !isMainSaved &&
@@ -6769,9 +7311,7 @@ function OfficialExamLivePage() {
                                 !isSubmitted &&
                                 (!isEffectiveTurnLocked || isInEffectiveGraceWindow) && (
                                   <div className="flex flex-wrap gap-2">
-                                    {!isMainSaved &&
-                                      (!isEffectiveTurnLocked ||
-                                        recordingTurnKey === mainTurnKey) && (
+                                    {showMainRecordButton && (
                                         <button
                                           type="button"
                                           disabled={
@@ -6781,13 +7321,20 @@ function OfficialExamLivePage() {
                                             Boolean(submittingTurnKey) ||
                                             Boolean(transcribingTurnKey) ||
                                             Boolean(retryingFollowUpKey) ||
+                                            Boolean(selectingTakeTurnKey) ||
                                             isRecordingAnotherMainTurn ||
-                                            Boolean(activeAudioCardKey)
+                                            Boolean(activeAudioCardKey) ||
+                                            (recordingTurnKey !== mainTurnKey &&
+                                              !mainRecPolicy.canRecordMore)
                                           }
                                           title={
                                             isRecordingAnotherMainTurn
                                               ? 'Đang ghi âm ở câu khác — vui lòng dừng và lưu câu hiện tại trước'
-                                              : undefined
+                                              : !mainRecPolicy.canRecordMore
+                                                ? mainRecPolicy.hasPendingLocalAfterServer
+                                                  ? 'Vui lòng lưu lượt ghi âm hiện tại trước khi thu thêm lượt mới'
+                                                  : `Đã dùng hết ${mainRecPolicy.totalTakesUsed}/${mainRecPolicy.maxTakes} lượt ghi âm`
+                                                : undefined
                                           }
                                           onClick={() =>
                                             void handleToggleTurnVoice(
@@ -6808,7 +7355,9 @@ function OfficialExamLivePage() {
                                             ? 'Đang bóc băng...'
                                             : recordingTurnKey === mainTurnKey
                                               ? 'Dừng & Bóc băng câu này'
-                                              : 'Thu âm trả lời câu này'}
+                                              : isMainSaved && mainRecPolicy.canReRecordAfterSave
+                                                ? 'Thu âm lại câu này'
+                                                : 'Thu âm trả lời câu này'}
                                         </button>
                                       )}
                                     {isMainSttFailed && (
@@ -6830,7 +7379,7 @@ function OfficialExamLivePage() {
                                         Thử bóc băng lại
                                       </button>
                                     )}
-                                    {!isMainSaved &&
+                                    {(!isMainSaved || hasMainLocalAudio) &&
                                       (qHasFollowUp || hasSections) &&
                                       hasVoiceBaseline &&
                                       hasMainLocalAudio && (
@@ -6883,6 +7432,130 @@ function OfficialExamLivePage() {
                                   </div>
                                 )}
                             </div>
+                            {mainRecPolicy.totalTakesUsed > 0 && isExamSessionActive && !isSubmitted && (
+                              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2 text-xs text-[#1E3A5F]">
+                                <span className="font-semibold tabular-nums">
+                                  Lượt ghi âm: {mainRecPolicy.totalTakesUsed}/{mainRecPolicy.maxTakes}
+                                </span>
+                                {mainRecPolicy.localTakes.length > 1 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {mainRecPolicy.localTakes.map((take) => (
+                                      <button
+                                        key={take.takeNumber}
+                                        type="button"
+                                        disabled={
+                                          busy ||
+                                          completingSection ||
+                                          completingSlot ||
+                                          Boolean(recordingTurnKey) ||
+                                          Boolean(transcribingTurnKey) ||
+                                          Boolean(submittingTurnKey) ||
+                                          Boolean(selectingTakeTurnKey)
+                                        }
+                                        aria-pressed={
+                                          mainRecPolicy.selectedTakeNumber === take.takeNumber
+                                        }
+                                        onClick={() =>
+                                          handleSelectLocalTake(mainTurnKey, take.takeNumber)
+                                        }
+                                        className={cn(
+                                          'rounded-md border px-2 py-0.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50',
+                                          mainRecPolicy.selectedTakeNumber === take.takeNumber
+                                            ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                                            : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D] enabled:hover:bg-[#E7F3FB]',
+                                        )}
+                                      >
+                                        Lượt {take.takeNumber}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                                {mainRecPolicy.canSelectServerTakes && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {mainRecPolicy.serverTakes.map((take) => (
+                                      <button
+                                        key={take.takeNumber}
+                                        type="button"
+                                        disabled={
+                                          busy ||
+                                          completingSection ||
+                                          completingSlot ||
+                                          isEffectiveTurnLocked ||
+                                          Boolean(recordingTurnKey) ||
+                                          Boolean(transcribingTurnKey) ||
+                                          Boolean(submittingTurnKey) ||
+                                          Boolean(selectingTakeTurnKey)
+                                        }
+                                        aria-pressed={
+                                          mainRecPolicy.selectedTakeNumber === take.takeNumber
+                                        }
+                                        onClick={() =>
+                                          void handleSelectServerTake(
+                                            question.questionId,
+                                            null,
+                                            take.takeNumber,
+                                            false,
+                                          )
+                                        }
+                                        className={cn(
+                                          'rounded-md border px-2 py-0.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50',
+                                          mainRecPolicy.selectedTakeNumber === take.takeNumber
+                                            ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                                            : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D] enabled:hover:bg-[#E7F3FB]',
+                                        )}
+                                      >
+                                        Lượt {take.takeNumber}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                                {mainRecPolicy.canFinalizeServerTake && (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busy ||
+                                      completingSection ||
+                                      completingSlot ||
+                                      isEffectiveTurnLocked ||
+                                      Boolean(recordingTurnKey) ||
+                                      Boolean(transcribingTurnKey) ||
+                                      Boolean(submittingTurnKey) ||
+                                      Boolean(selectingTakeTurnKey)
+                                    }
+                                    onClick={() =>
+                                      void handleSelectServerTake(
+                                        question.questionId,
+                                        null,
+                                        mainRecPolicy.selectedTakeNumber,
+                                        true,
+                                      )
+                                    }
+                                    className="rounded-md border border-[#16836a] bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-bold text-[#14765e] transition enabled:hover:bg-[#d8f3e5] disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {selectingTakeTurnKey === mainTurnKey
+                                      ? 'Đang chốt...'
+                                      : `Chốt Lượt ${mainRecPolicy.selectedTakeNumber}`}
+                                  </button>
+                                )}
+                                {mainRecPolicy.isFinalized && mainRecPolicy.maxTakes > 1 && (
+                                  <span className="rounded-full bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-bold text-[#14765e]">
+                                    Đã chốt Lượt {mainRecPolicy.selectedTakeNumber}
+                                  </span>
+                                )}
+                                {mainRecPolicy.allowRecordingPlayback && mainRecPolicy.playbackUrl ? (
+                                  <audio
+                                    controls
+                                    src={mainRecPolicy.playbackUrl}
+                                    aria-label={`Nghe lại bản ghi âm Câu ${displayNumber}`}
+                                    className="h-8 max-w-full"
+                                  />
+                                ) : !mainRecPolicy.allowRecordingPlayback ? (
+                                  <span className="text-[11px] text-[#526D8F]">
+                                    Không cho phép nghe lại bản ghi âm.
+                                  </span>
+                                ) : null}
+                              </div>
+                            )}
                             {isRecordingAnotherMainTurn &&
                               !isMainSaved &&
                               isExamSessionActive &&
@@ -6965,6 +7638,7 @@ function OfficialExamLivePage() {
                                   ...current,
                                   [question.questionId]: nextValue,
                                 }))
+                                syncEditedTranscriptOnActiveTake(mainTurnKey, nextValue)
                                 const check = checkTranscriptRevision(baselineTranscript, nextValue)
                                 setRevisionPercentByQuestion((current) => ({
                                   ...current,
