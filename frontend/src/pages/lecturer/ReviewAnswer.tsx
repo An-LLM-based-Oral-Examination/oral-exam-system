@@ -1,3 +1,4 @@
+import { WordReadingReview } from './WordReadingReview'
 import {
   formatConfidence,
   formatSubmissionTabLabel,
@@ -183,8 +184,10 @@ export function ReviewTabs({
           label: (
             <>
               {items.length > 1 ? 'Câu ' + (items[0].orderIndex || index + 1) : formatSubmissionTabLabel(sub, index)}
-              <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">·</span>
-              <ConfidenceBadge score={lowest} />
+              {sub.archetypeCode !== 'ORAL_CLOZE_READ_ALOUD' && sub.answerStatus !== 'UNRECORDED' && <>
+                <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">·</span>
+                <ConfidenceBadge score={lowest} />
+              </>}
 
               {target && (
                 <span className="ml-1.5 text-xs font-semibold text-amber-800">Phúc khảo</span>
@@ -270,7 +273,12 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   showFinal?: boolean
 }) {
   const { activeSub, mainSubmissions, embedded, onEditPart, targetId, showFinal } = props
-  const parts = embedded ? questionParts(activeSub, mainSubmissions).filter(part => !targetId || part.submissionId === targetId) : []
+  const words = questionParts(activeSub, mainSubmissions)
+  if (embedded && !targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length) {
+    return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub}
+      onSelect={props.onPartChange} onEdit={onEditPart} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
+  }
+  const parts = embedded ? words.filter(part => !targetId || part.submissionId === targetId) : []
   if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
   const item = parts.includes(activeSub) ? activeSub : parts[0]
   const number = item.questionItemOrderIndex ?? parts.indexOf(item) + 1
@@ -313,7 +321,8 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
               label: (
                 <>
                   Ý {part.questionItemOrderIndex ?? index + 1}
-                  <ConfidenceBadge score={part.confidenceScore} />
+
+                  {part.answerStatus !== 'UNRECORDED' && <ConfidenceBadge score={part.confidenceScore} />}
                   {part.submissionId === targetId && 'Phúc khảo'}
                 </>
               ),
@@ -330,7 +339,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
             <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt}</p>
           )}
           <CompactScore {...answerScore(item, maximum, showFinal)} />
-          {onEditPart && item.answerStatus !== 'MISSING' && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
             className={cn(ds.outlineButton, ds.listRowAction, 'ml-auto shrink-0')}
             onClick={() => onEditPart(item.submissionId)}>
             <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm
@@ -495,6 +504,12 @@ function SubmissionAnswer({
         mainSubmissions.length,
       )
     : []
+  if (embedded && activeSub?.answerStatus === 'UNRECORDED' && !activeFollowUps.length && !activeAudioUrl) {
+    return <div className="space-y-3">
+      {!grouped && activeQuestionContent && <p className="whitespace-pre-wrap">{activeQuestionContent}</p>}
+      <p className="text-sm font-semibold text-[#526D8F]">Bỏ trống</p>
+    </div>
+  }
   return (
     <>
       {!grouped && ((!embedded && activeQuestionTitle) ||
