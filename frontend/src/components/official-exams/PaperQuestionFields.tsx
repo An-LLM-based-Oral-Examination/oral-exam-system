@@ -28,6 +28,7 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
+import { ReadingWordsEditor } from './ReadingWordsEditor'
 import { QuestionSubItemsEditor } from './QuestionSubItemsEditor'
 import { roundWeight } from '@/lib/questionValidation'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
@@ -289,6 +290,11 @@ export function PaperQuestionFields({
         )}
         {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
           <span className={ds.mutedChip}>{getGradingModeMeta(slot.gradingMode).shortLabel}</span>
+        )}
+        {!isTextWriting && slot.maxReRecordings != null && (
+          <span className={ds.infoChip}>
+            Ghi lại {slot.maxReRecordings} lần · {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
+          </span>
         )}
         {hasSlotMaxAudioPlays && (
           <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lượt</span>
@@ -605,7 +611,19 @@ export function PaperQuestionFields({
               </div>
               <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
                onChange={json=>update({authoringConfigJson:json})}/>
-              {showSubItemsEditor && (
+              {showSubItemsEditor && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' ? (
+                <ReadingWordsEditor
+                  items={q.items ?? []}
+                  min={slotMinItems}
+                  max={slotMaxItems}
+                  disabled={busy || readOnly}
+                  errors={errors}
+                  onChange={items => {
+                    touch('items')
+                    update({ items })
+                  }}
+                />
+              ) : showSubItemsEditor && (
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
                   groups={slot.itemGroups}
