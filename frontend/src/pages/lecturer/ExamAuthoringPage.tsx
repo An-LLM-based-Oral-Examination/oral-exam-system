@@ -460,7 +460,7 @@ export function ExamAuthoringPage() {
   const showRequestPagination = requestsExpanded && requestPages > 1
   const visibleRequests = requestsExpanded
     ? orderedRequests.slice((currentRequestPage - 1) * SECTION_LIST_PAGE_SIZE, currentRequestPage * SECTION_LIST_PAGE_SIZE)
-    : orderedRequests.filter(({ label }) => label === 'Sắp đến hạn').slice(0, 2)
+    : orderedRequests.slice(0, 2)
 
   async function openRequest(a: CourseAuthoringAssignmentDto) {
     const epoch = ++requestEpochRef.current
@@ -655,8 +655,8 @@ export function ExamAuthoringPage() {
                   </span>
                 )}
               </div>
-              {!loading && !error && !resource?.bankLoadError && !todo.length && (
-                <p className="mt-1 text-xs text-[#1E3A5F]">Không có yêu cầu cần xử lý.</p>
+              {!loading && !error && !resource?.bankLoadError && !requests.length && (
+                <p className="mt-1 text-xs text-[#1E3A5F]">Chưa có yêu cầu soạn đề.</p>
               )}
             </div>
             {!loading && requests.length > 0 && (
