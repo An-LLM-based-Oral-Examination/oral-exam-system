@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Lock, Trash2, Upload, Volume2 } from 'lucide-react'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { FieldError } from '@/components/common/formField'
+import { RequiredMark } from '@/components/common/RequiredMark'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { ds } from '@/design/system'
 import { sanitizeSafeMediaUrl } from '@/lib/mf04V4Archetypes'
@@ -230,8 +231,7 @@ export function QuestionAudioStimulusField({
         <div className="flex flex-wrap items-center gap-1.5">
           <Volume2 className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
           <span className={fieldLabelClass(Boolean(displayError))}>
-            Tệp âm thanh
-            {required && <span className="ml-1 text-[#c2415b]">*</span>}
+            Tệp âm thanh{required && <RequiredMark />}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

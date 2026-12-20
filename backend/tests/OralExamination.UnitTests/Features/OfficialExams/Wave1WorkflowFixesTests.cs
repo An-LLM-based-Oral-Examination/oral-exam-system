@@ -295,7 +295,7 @@ public class Wave1WorkflowFixesTests
     }
 
     [Fact]
-    public async Task SampleSet_WithSlottedOfficialBlueprint_EnforcesSlotCoverageAndConstraints()
+    public async Task SampleSet_IsRetired_EvenWithCompleteSlotCoverage()
     {
         await using var db = CreateContext();
         var head = new User { Email = "head@test.local", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
@@ -372,7 +372,7 @@ public class Wave1WorkflowFixesTests
             ]), default);
         wrongType.IsSuccess.Should().BeFalse();
 
-        // Exact matching slots -> succeeds
+        // Even exact coverage cannot create a retired sample set.
         var ok = await handler.Handle(new CreateExamSetCommand(
             structure.Id, course.Id, null, "SAMPLE-OK", [q1.Id, q2.Id], head.Id, UserRole.DepartmentHead,
             AssignmentId: null, IsSampleSet: true,
@@ -381,8 +381,8 @@ public class Wave1WorkflowFixesTests
                 new ExamSetSlotAssignmentInput(slot1.Id, q1.Id),
                 new ExamSetSlotAssignmentInput(slot2.Id, q2.Id)
             ]), default);
-        ok.IsSuccess.Should().BeTrue(ok.Error);
-        ok.Value!.Questions.Should().HaveCount(2);
+        ok.IsSuccess.Should().BeFalse();
+        ok.Error.Should().StartWith("FORBIDDEN:");
     }
 
     [Fact]

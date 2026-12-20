@@ -1066,7 +1066,7 @@ export function ExamPaperAuthoringDialog({
       )}
       {(confirmClose || clearIndex !== undefined) && (
         <FormDialog
-          title={confirmClose ? 'Bỏ thay đổi chưa lưu?' : 'Bỏ câu khỏi đề?'}
+          title={confirmClose ? 'Bỏ thay đổi chưa lưu?' : 'Xóa nội dung câu hỏi?'}
           icon={Trash2}
           size="sm"
           nested
@@ -1127,7 +1127,7 @@ export function ExamPaperAuthoringDialog({
                   }
                 }}
               >
-                {confirmClose ? 'Bỏ thay đổi' : 'Bỏ câu'}
+                {confirmClose ? 'Bỏ thay đổi' : 'Xóa nội dung'}
               </button>
             </DialogFooter>
           }
@@ -1135,7 +1135,7 @@ export function ExamPaperAuthoringDialog({
           <p className="text-sm text-[#1E3A5F]">
             {confirmClose
               ? 'Nội dung vừa chỉnh sửa sẽ không được lưu.'
-              : 'Vị trí câu hỏi sẽ trở về trống và giữ nguyên độ khó theo cấu trúc.'}
+              : 'Toàn bộ nội dung bạn đã soạn cho câu này sẽ bị xóa, bao gồm cả đáp án, tiêu chí chấm và tệp đính kèm. Vị trí và độ khó của câu trong đề vẫn được giữ nguyên.'}
           </p>
         </FormDialog>
       )}

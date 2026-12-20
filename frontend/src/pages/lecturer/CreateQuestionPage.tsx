@@ -1,3 +1,4 @@
+import { RequiredMark } from '@/components/common/RequiredMark'
 import { TwoStepProgress } from '@/design/TwoStepProgress'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -18,10 +19,9 @@ import {
   Sparkles,
   Square,
   Trash2,
-  ImageIcon,
+  ImagePlus,
   Volume2,
   WandSparkles,
-  X,
 } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
@@ -66,7 +66,7 @@ import {
 import { cn } from '@/lib/utils'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { userMessage } from '@/lib/userMessage'
-import { resolvePublicAssetUrl } from '@/utils/mediaUrl'
+import { TextareaField } from '@/components/common/TextareaField'
 import {
   hasValidScorePrecision,
   isSafeQuestionImageUrl,
@@ -206,7 +206,7 @@ export function CreatePracticeQuestionForm({
   const [step, setStep] = useState<1 | 2>(1)
   const [courseId, setCourseId] = useState('')
   const [usageScope, setUsageScope] = useState<UsageScope>(isDepartmentHead ? 'practice' : initialUsageScope)
-  const effectiveUsageScope: UsageScope = isDepartmentHead ? 'practice' : usageScope
+  const effectiveUsageScope: UsageScope = isDialog || isDepartmentHead ? 'practice' : usageScope
   const isExamScope = effectiveUsageScope === 'exam' || effectiveUsageScope === 'official_exam'
   const [availableCourses, setAvailableCourses] = useState<Array<{ id: string; code: string; name: string }>>([])
   const [availableClos, setAvailableClos] = useState<CourseClo[]>([])
@@ -752,16 +752,17 @@ export function CreatePracticeQuestionForm({
     })
   }
 
+  const selectedCourseCode =
+    availableCourses.find((course) => course.id === courseId)?.code ?? ''
+  const allowMissingClo =
+    isEnglishCourseCode(selectedCourseCode) && availableClos.length === 0
+
   const validateManualForm = () => {
     const errors: ManualFieldErrors = {}
     const nextCriterionErrors: CriterionFieldErrors = {}
     const nextSubItemErrors: Record<string, string> = {}
 
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
-    const selectedCourseCode =
-      availableCourses.find((course) => course.id === courseId)?.code ?? ''
-    const allowMissingClo =
-      isEnglishCourseCode(selectedCourseCode) && availableClos.length === 0
     if (!allowMissingClo && !availableClos.some((clo) => clo.id === selectedCloId)) {
       errors.cloId = 'Chọn CLO đang hoạt động của môn học trước khi lưu câu hỏi.'
     }
@@ -1373,7 +1374,7 @@ export function CreatePracticeQuestionForm({
   const flowName = mode === 'manual' ? 'Soạn câu hỏi thủ công' : 'Tạo bộ câu hỏi bằng AI'
   const stepNames =
     mode === 'manual'
-      ? ['Nội dung', isDepartmentHead ? 'Barem và lưu kho' : 'Barem và gửi duyệt']
+      ? ['Nội dung', 'Barem rubric']
       : ['Thiết lập', 'Rà soát']
 
   const chooseFlow = (flow: StudioMode) => {
@@ -1383,7 +1384,7 @@ export function CreatePracticeQuestionForm({
 
   const flowPicker = (
     <section className="mx-auto w-full max-w-3xl" aria-label="Chọn cách tạo câu hỏi">
-      <div className="grid grid-cols-2 gap-2 sm:gap-3">
+      <div className="grid gap-2.5">
         {([
           { id: 'manual', label: 'Soạn câu hỏi thủ công', hint: 'Tạo một câu, có thể đính kèm ảnh.', icon: FilePenLine },
           { id: 'ai', label: 'Tạo bộ câu hỏi bằng AI', hint: 'Tạo nhiều câu, rà soát trước khi lưu.', icon: WandSparkles },
@@ -1392,7 +1393,7 @@ export function CreatePracticeQuestionForm({
             key={id}
             type="button"
             onClick={() => chooseFlow(id)}
-            className="group flex flex-col items-start gap-2 rounded-xl border border-[#7290B0] bg-white p-2.5 sm:flex-row sm:gap-3 sm:p-4 text-left shadow-sm transition hover:border-[#4988C4] hover:bg-[#f4faff] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+            className="group flex items-center gap-3 rounded-xl border border-[#9EB7D2] bg-white p-3.5 text-left shadow-sm transition hover:border-[#4988C4] hover:bg-[#f4faff] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
           >
             <span className={cn(
               'grid size-8 shrink-0 place-items-center rounded-xl',
@@ -1400,7 +1401,7 @@ export function CreatePracticeQuestionForm({
             )}>
               <Icon className="size-4" aria-hidden="true" />
             </span>
-            <span className="flex w-full items-start gap-3">
+            <span className="flex min-w-0 flex-1 items-center gap-3">
               <span className="flex-1">
                 <span className="block text-sm font-bold text-[#0F2854]">{label}</span>
                 <span className="mt-1 block text-xs leading-snug text-[#1E3A5F]">{hint}</span>
@@ -1457,7 +1458,7 @@ export function CreatePracticeQuestionForm({
   )
 
   const dialogFooter = (
-    <DialogFooter className="flex-row flex-nowrap items-center justify-between overflow-x-auto bg-white [&_button]:shrink-0 [&_button]:whitespace-nowrap sm:flex-nowrap sm:justify-between">
+    <DialogFooter className="flex-row flex-wrap items-center justify-between gap-2 sm:justify-between">
       {mode && (
         <button
           type="button"
@@ -1481,7 +1482,7 @@ export function CreatePracticeQuestionForm({
       )}
       {mode === 'manual' ? (
         <>
-          <div className="ml-auto flex min-w-max flex-1 flex-nowrap items-center justify-end gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {manualNotice && (
               <p
                 className="mr-auto max-w-28 truncate text-xs font-semibold text-[#176f58]"
@@ -1557,7 +1558,7 @@ export function CreatePracticeQuestionForm({
 
   const pageChrome = !isDialog ? (
     <>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           to={
             isDepartmentHead
@@ -1574,32 +1575,32 @@ export function CreatePracticeQuestionForm({
   ) : null
 
   const formFields = mode === null ? flowPicker : (
-    <div className="mx-auto w-full max-w-6xl space-y-3">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-[10px]">
       {!isDialog && progress}
       {!isDialog && stepNavigation}
       {step === 1 && <section
         className={cn(
-          'rounded-2xl border border-[#9EB7D2] p-4',
+          'min-w-0 rounded-2xl border border-[#9EB7D2] p-4',
           ds.panelShadow,
           isDialog ? 'bg-white' : 'bg-[#F4FBFD]',
         )}
       >
         <div
           className={cn(
-            'grid gap-3',
-            mode === 'manual' && 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]',
+            'grid min-w-0 gap-2 [&>*]:min-w-0',
+            mode === 'manual' && 'sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
           )}
         >
           <div className="block">
             <span
               className={cn(
-                'flex items-center gap-2 text-xs font-bold tracking-[0.07em] uppercase',
+                'block text-xs font-bold tracking-[0.07em] uppercase',
                 (mode === 'manual' ? manualErrors.courseId : aiErrors.courseId)
                   ? 'text-[#9f1239]'
                   : 'text-[#1E3A5F]',
               )}
             >
-              Môn học
+              Môn học<RequiredMark />
             </span>
             <FilterDropMenu
               label="Chọn môn học"
@@ -1615,35 +1616,37 @@ export function CreatePracticeQuestionForm({
             />
             <FieldError message={mode === 'manual' ? manualErrors.courseId : aiErrors.courseId} />
           </div>
-          <div className="min-w-0 sm:col-span-full">
-            <span className={fieldLabelClass(false)}>Kho lưu câu hỏi</span>
-            <FilterDropMenu
-              label="Kho lưu câu hỏi"
-              value={isExamScope ? 'exam' : 'practice'}
-              onChange={(value) => {
-                const nextScope = (value === 'exam' ? 'exam' : 'practice') as UsageScope
-                setUsageScope(nextScope)
-                if (nextScope === 'practice') {
-                  setSelectedQuestionTypeId('')
-                  setAudioObjectKey(null)
-                  setAudioPreviewUrl(null)
-                  setSubItems([])
-                  setSubItemErrors({})
-                  setMinWordsInput('')
-                  setMaxWordsInput('')
-                  clearManualError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
-                  setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
-                }
-              }}
-              options={[
-                { value: 'practice', label: 'Kho Luyện tập & Thi thử' },
-                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật' }] : []),
-              ]}
-              disabled={dialogBusy || Boolean(editingGeneratedTempId)}
-              className="mt-1.5 w-full"
-              menuMinWidth={0}
-            />
-          </div>
+          {!isDialog && (
+            <div className="min-w-0 sm:col-span-full">
+              <span className={fieldLabelClass(false)}>Kho lưu câu hỏi</span>
+              <FilterDropMenu
+                label="Kho lưu câu hỏi"
+                value={isExamScope ? 'exam' : 'practice'}
+                onChange={(value) => {
+                  const nextScope = (value === 'exam' ? 'exam' : 'practice') as UsageScope
+                  setUsageScope(nextScope)
+                  if (nextScope === 'practice') {
+                    setSelectedQuestionTypeId('')
+                    setAudioObjectKey(null)
+                    setAudioPreviewUrl(null)
+                    setSubItems([])
+                    setSubItemErrors({})
+                    setMinWordsInput('')
+                    setMaxWordsInput('')
+                    clearManualError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
+                    setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
+                  }
+                }}
+                options={[
+                  { value: 'practice', label: 'Kho Luyện tập & Thi thử' },
+                  ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật' }] : []),
+                ]}
+                disabled={dialogBusy || Boolean(editingGeneratedTempId)}
+                className="mt-1.5 w-full"
+                menuMinWidth={0}
+              />
+            </div>
+          )}
           {isExamScope && (
             <div className="min-w-0 sm:col-span-full">
               <span
@@ -1653,7 +1656,7 @@ export function CreatePracticeQuestionForm({
                   ),
                 )}
               >
-                Loại câu hỏi thi thật <span className="text-[#c2415b]">*</span>
+                Loại câu hỏi thi thật<RequiredMark />
               </span>
               <FilterDropMenu
                 label="Chọn Loại câu hỏi thi thật"
@@ -1719,18 +1722,19 @@ export function CreatePracticeQuestionForm({
           {mode === 'manual' && (
             <>
               <div className="block">
-                <span className="flex items-center text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">Độ khó</span>
+                <span className="block text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">Độ khó<RequiredMark /></span>
                 <FilterDropMenu
                   label="Chọn độ khó"
                   value={difficulty}
                   onChange={(value) => setDifficulty(value as QuestionDifficulty)}
+                  menuMinWidth={0}
                   options={DIFFICULTIES}
                   className="mt-1.5 w-full"
                 />
               </div>
-              <div className="min-w-0 sm:col-span-full">
+              <div className="min-w-0">
                 <span className={fieldLabelClass(Boolean(manualErrors.cloId))}>
-                  Chuẩn đầu ra (CLO)
+                  Chuẩn đầu ra (CLO){!allowMissingClo && <RequiredMark />}
                 </span>
                 <FilterDropMenu
                   label="Chọn CLO cho câu hỏi"
@@ -1748,18 +1752,9 @@ export function CreatePracticeQuestionForm({
                   className="mt-1.5 w-full"
                 />
                 <FieldError message={manualErrors.cloId || cloLoadError} />
-                {availableClos.find((clo) => clo.id === selectedCloId) && (
-                  <p className="mt-1.5 text-xs text-[#1E3A5F]">
-                    Bloom mục tiêu của CLO:{' '}
-                    <span className="font-semibold text-[#1C4D8D]">
-                      {availableClos.find((clo) => clo.id === selectedCloId)?.bloomLevel}
-                    </span>{' '}
-                    · Thông tin tham khảo
-                  </p>
-                )}
               </div>
-              <div className="min-w-0 sm:col-span-full">
-                <span className={fieldLabelClass(false)}>Bloom của câu hỏi</span>
+              <div className="min-w-0">
+                <span className={fieldLabelClass(false)}>Bloom của câu hỏi<RequiredMark /></span>
                 <FilterDropMenu
                   label="Bloom của câu hỏi"
                   value={bloomLevel}
@@ -1793,7 +1788,7 @@ export function CreatePracticeQuestionForm({
             step === 2 && !isDialog && 'lg:grid-cols-[minmax(0,1fr)_270px]',
           )}
         >
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-[10px]">
             {step === 2 && (
               <details className="group overflow-hidden rounded-xl border border-[#c4d8ec] bg-white">
                 <summary className="flex cursor-pointer list-none items-center gap-2.5 px-3 py-2 text-sm font-semibold text-[#0F2854] hover:bg-[#f4faff] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1C4D8D] [&::-webkit-details-marker]:hidden">
@@ -1820,15 +1815,10 @@ export function CreatePracticeQuestionForm({
               <section
                 ref={pasteScopeRef}
                 onPaste={handleImagePaste}
-                className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}
+                className={cn('min-w-0 space-y-[10px] rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}
               >
-              <div
-                className={cn(
-                  'grid gap-3',
-                )}
-              >
-                <label className="block">
-                  <span className={fieldLabelClass(Boolean(manualErrors.title))}>Tiêu đề</span>
+                <label className="block min-w-0">
+                  <span className={fieldLabelClass(Boolean(manualErrors.title))}>Tiêu đề<RequiredMark /></span>
                   <input
                     value={title}
                     onChange={(event) => {
@@ -1845,30 +1835,34 @@ export function CreatePracticeQuestionForm({
                   />
                   <FieldError message={manualErrors.title} />
                 </label>
-              </div>
-
-              <label className="mt-3 block">
-                <span className={fieldLabelClass(Boolean(manualErrors.content))}>
-                  Nội dung câu hỏi
-                </span>
-                <textarea
-                  rows={4}
-                  value={content}
-                  onChange={(event) => {
-                    setContent(event.target.value)
-                    clearManualError('content')
-                  }}
-                  placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
-                  aria-invalid={Boolean(manualErrors.content)}
-                  className={cn(
-                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
-                    manualErrors.content && fieldInvalidClass,
-                  )}
-                />
-                <FieldError message={manualErrors.content} />
-              </label>
-
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+              <TextareaField
+                label={<>Nội dung câu hỏi<RequiredMark /></>}
+                labelAction={(
+                  <button
+                    type="button"
+                    onClick={() => void handlePreviewTts()}
+                    disabled={!isTestingTts && (!content.trim() || dialogBusy)}
+                    className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {isTestingTts ? (
+                      <Square className="size-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="size-3.5" aria-hidden="true" />
+                    )}
+                    {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                  </button>
+                )}
+                className="h-[calc(3lh+1.25rem+2px)] min-h-0 resize-none overflow-y-auto"
+                value={content}
+                rows={3}
+                placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
+                onChange={(event) => {
+                  setContent(event.target.value)
+                  clearManualError('content')
+                }}
+                error={manualErrors.content}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#1E3A5F]">
                   Mẹo đọc TTS: bọc{' '}
                   <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
@@ -1880,93 +1874,70 @@ export function CreatePracticeQuestionForm({
                   </code>{' '}
                   để ngắt nhịp ngắn
                 </p>
-                <button
-                  type="button"
-                  onClick={() => void handlePreviewTts()}
-                  disabled={!isTestingTts && (!content.trim() || dialogBusy)}
-                  className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {isTestingTts ? (
-                    <Square className="size-3.5 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="size-3.5" aria-hidden="true" />
-                  )}
-                  {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
-                </button>
               </div>
-
               {manualSource === 'manual' ? (
-                <div className="mt-3 space-y-2">
+                <div className={cn(
+                  'min-w-0 space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3.5',
+                  manualErrors.imageUrl && fieldInvalidClass,
+                )}>
+                  <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-b border-[#DCE8F2] pb-2">
+                    <div className="flex items-center gap-1.5">
+                      <ImagePlus className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                      <span className={fieldLabelClass(Boolean(manualErrors.imageUrl))}>Tệp hình ảnh</span>
+                    </div>
+                    <span className={ds.mutedChip}>Tùy chọn</span>
+                  </div>
+                  {imageUrl && <QuestionImage previewOnly imageUrl={imageUrl} imageAlt={imageDescription || 'Ảnh câu hỏi'} />}
                   <input
                     type="file"
                     ref={fileInputRef}
                     onChange={handleImageFileChange}
                     accept="image/png,image/jpeg,image/webp"
                     className="hidden"
+                    aria-label="Chọn tệp hình ảnh"
                   />
-                  {(() => {
-                    const safePreviewImageUrl = resolvePublicAssetUrl(imageUrl)
-                    return safePreviewImageUrl ? (
-                      <div className="relative w-full">
-                        <img
-                          src={safePreviewImageUrl}
-                          alt={imageDescription || 'Ảnh đính kèm'}
-                          className="h-auto w-full rounded-lg border border-slate-200 object-contain"
-                        />
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isUploadingImage}
+                        onClick={() => fileInputRef.current?.click()}
+                        className={cn(ds.outlineButton, 'h-8 rounded-lg px-2.5 text-xs')}
+                      >
+                        {isUploadingImage ? <LoaderCircle className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
+                        {isUploadingImage ? 'Đang tải…' : imageUrl ? 'Đổi ảnh' : 'Thêm ảnh'}
+                      </button>
+                      {imageUrl && (
                         <button
                           type="button"
-                          aria-label="Xóa ảnh đính kèm"
-                          title="Xóa ảnh đính kèm"
-                          onClick={handleRemoveImage}
                           disabled={isUploadingImage}
-                          className="absolute top-2 right-2 grid size-7 place-items-center rounded-full border border-rose-500 bg-red-50 text-red-700 enabled:hover:border-red-500 enabled:hover:bg-red-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50"
+                          onClick={handleRemoveImage}
+                          className={cn(ds.dangerOutlineButton, 'h-8 rounded-lg px-2.5 text-xs')}
                         >
-                          <X className="size-3.5" aria-hidden="true" />
+                          Bỏ ảnh
                         </button>
-                      </div>
-                    ) : null
-                  })()}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isUploadingImage}
-                      onClick={() => fileInputRef.current?.click()}
-                      className={cn(
-                        ds.outlineButton,
-                        'enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB]',
                       )}
-                    >
-                      {isUploadingImage ? (
-                        <LoaderCircle className="size-4 animate-spin" />
-                      ) : (
-                        <ImageIcon className="size-4" />
-                      )}
-                      {isUploadingImage ? 'Đang tải…' : imageUrl ? 'Thay ảnh' : 'Thêm ảnh'}
-                    </button>
-                    {imageUrl ? (
-                      <input
-                        aria-label="Mô tả ảnh"
-                        maxLength={2000}
-                        value={imageDescription}
-                        onChange={(event) => {
-                          setImageDescription(event.target.value)
-                          clearManualError('imageDescription')
-                        }}
-                        placeholder="Mô tả ảnh"
-                        aria-invalid={Boolean(manualErrors.imageDescription)}
-                        className={cn(
-                          ds.field,
-                          'min-w-40 flex-1',
-                          manualErrors.imageDescription && fieldInvalidClass,
-                        )}
-                      />
-                    ) : (
-                      <span className="text-xs text-[#1E3A5F]">
-                        PNG, JPG, WebP · tối đa 5 MB · Dán ảnh bằng Ctrl+V
-                      </span>
-                    )}
+                    </div>
+                    <span className="break-words text-xs text-[#1E3A5F]">
+                      {imageUrl ? 'Đã đính kèm ảnh' : 'PNG, JPG, WebP · Tối đa 5 MB · Có thể dán ảnh'}
+                    </span>
                   </div>
-                  <FieldError message={manualErrors.imageUrl || manualErrors.imageDescription} />
+                  <FieldError message={manualErrors.imageUrl} />
+                  {imageUrl && (
+                    <TextareaField
+                      label="Mô tả ảnh"
+                      rows={2}
+                      maxLength={2000}
+                      value={imageDescription}
+                      placeholder="Mô tả nội dung trong ảnh"
+                      className="h-[calc(2lh+1.25rem+2px)] min-h-0 resize-none overflow-y-auto"
+                      error={manualErrors.imageDescription}
+                      onChange={(event) => {
+                        setImageDescription(event.target.value)
+                        clearManualError('imageDescription')
+                      }}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="mt-3 space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3 py-2.5">
@@ -2097,14 +2068,14 @@ export function CreatePracticeQuestionForm({
                 </div>
               )}
 
-              <label className="mt-3 block">
+              <label className="block min-w-0">
                 <span
                   className={cn(
                     'flex items-center justify-between gap-3',
                     fieldLabelClass(Boolean(manualErrors.sampleAnswer)),
                   )}
                 >
-                  Đáp án mẫu
+                  <span>Đáp án mẫu<RequiredMark /></span>
                   <span
                     className={cn(
                       'normal-case',
@@ -2115,7 +2086,8 @@ export function CreatePracticeQuestionForm({
                   </span>
                 </span>
                 <textarea
-                  rows={4}
+                  rows={3}
+                  aria-label="Đáp án mẫu"
                   value={sampleAnswer}
                   onChange={(event) => {
                     setSampleAnswer(event.target.value)
@@ -2124,23 +2096,24 @@ export function CreatePracticeQuestionForm({
                   placeholder="Câu trả lời chuẩn mực dùng làm mốc chấm..."
                   aria-invalid={Boolean(manualErrors.sampleAnswer)}
                   className={cn(
-                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                    'mt-1.5 h-[calc(3lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-none overflow-y-auto rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
                     manualErrors.sampleAnswer && fieldInvalidClass,
                   )}
                 />
                 <FieldError message={manualErrors.sampleAnswer} />
               </label>
 
-              <details className="mt-3">
+              <details className="min-w-0">
                 <summary className="cursor-pointer text-sm font-semibold text-[#0F2854]">
                   Ý chính (tùy chọn)
                 </summary>
                 <textarea
                   aria-label="Ý chính, mỗi dòng một ý"
+                  rows={3}
                   value={keyPointsInput}
                   onChange={(event) => setKeyPointsInput(event.target.value)}
                   placeholder={'Khái niệm trọng tâm\nLập luận cần có\nVí dụ hoặc tình huống'}
-                  className="mt-1.5 min-h-24 w-full min-w-0 max-w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
+                  className="mt-1.5 h-[calc(3lh+1.25rem+2px)] w-full min-w-0 max-w-full resize-none overflow-y-auto rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                 />
               </details>
 
@@ -2158,8 +2131,8 @@ export function CreatePracticeQuestionForm({
               )
               const rubricHealthy = rubricIsValid && allCriteriaScoresValid
               return (
-            <section className={cn('rounded-2xl border-2 bg-white p-3 sm:p-4', rubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]', ds.panelShadow)}>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <section className={cn('min-w-0 space-y-[10px] rounded-2xl border-2 bg-white p-3.5', rubricHealthy ? 'border-[#8bd6bd]' : 'border-[#c2415b]', ds.panelShadow)}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-[#0F2854] sm:text-base">Tiêu chí chấm điểm</h2>
@@ -2168,7 +2141,7 @@ export function CreatePracticeQuestionForm({
                     </p>
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold tabular-nums',
@@ -2226,9 +2199,9 @@ export function CreatePracticeQuestionForm({
                 </div>
               )}
 
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className={fieldLabelClass(Boolean(manualErrors.rubricName))}>Tên rubric</span>
+                  <span className={fieldLabelClass(Boolean(manualErrors.rubricName))}>Tên rubric<RequiredMark /></span>
                   <input
                     value={rubricName}
                     onChange={(event) => {
@@ -2300,7 +2273,7 @@ export function CreatePracticeQuestionForm({
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_100px]">
                         <label className="block min-w-0">
                           <span className={fieldLabelClass(Boolean(criterionErrors[criterion.localId]?.name))}>
-                            Tiêu chí {index + 1}
+                            Tiêu chí {index + 1}<RequiredMark />
                           </span>
                           <input
                             value={criterion.criterionName}
@@ -2319,7 +2292,7 @@ export function CreatePracticeQuestionForm({
                         </label>
                         <label className="block">
                           <span className={fieldLabelClass(scoreInvalid)}>
-                            Điểm
+                            Điểm<RequiredMark />
                           </span>
                           <input
                             type="number"
@@ -2484,7 +2457,7 @@ export function CreatePracticeQuestionForm({
           >
             <section className={cn('min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}>
               <div className="min-w-0">
-                <span className={fieldLabelClass(Boolean(aiErrors.clo))}>CLO của môn học</span>
+                <span className={fieldLabelClass(Boolean(aiErrors.clo))}>CLO của môn học<RequiredMark /></span>
                 <FilterDropMenu
                   label="Chọn CLO"
                   value={selectedCloIds}
@@ -2507,7 +2480,7 @@ export function CreatePracticeQuestionForm({
 
               <div className="mt-3">
                 <span className="text-xs font-bold text-[#1E3A5F] uppercase">
-                  Bậc Bloom mục tiêu
+                  Bậc Bloom mục tiêu<RequiredMark />
                 </span>
                 <div className="mt-2 grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-3">
                   {BLOOM_LEVELS.map((level) => {
@@ -2536,19 +2509,18 @@ export function CreatePracticeQuestionForm({
               <div className="mt-3 border-t border-slate-200 pt-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#1E3A5F] uppercase">
-                    Phân bổ độ khó
+                    Phân bổ độ khó<RequiredMark />
                   </span>
                   <span className="text-xs font-semibold tabular-nums text-[#1E3A5F]">{numberOfQuestions} câu</span>
                 </div>
-                <div className="mt-2 grid w-full grid-cols-3 gap-x-3 sm:gap-x-8">
+                <div className="mt-2 grid w-full grid-cols-3 items-end gap-2 sm:gap-3">
                   {[
                     { label: 'Dễ', value: easyCountInput, setValue: setEasyCountInput },
                     { label: 'Trung bình', value: mediumCountInput, setValue: setMediumCountInput },
                     { label: 'Khó', value: hardCountInput, setValue: setHardCountInput },
                   ].map(({ label, value, setValue }) => (
-                    <label key={label} className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-1.5 first:justify-self-start last:justify-self-end nth-2:justify-self-center">
-                      <span aria-hidden="true" className="invisible col-start-1 row-start-1 text-sm font-bold">Trung bình:</span>
-                      <span className="col-start-1 row-start-1 text-sm font-bold text-[#0F2854]">{label}:</span>
+                    <label key={label} className="block min-w-0">
+                      <span className="text-sm font-semibold text-[#1E3A5F]">{label}</span>
                       <input
                         type="number"
                         min={0}
@@ -2559,7 +2531,7 @@ export function CreatePracticeQuestionForm({
                           clearAiError('numberOfQuestions')
                         }}
                         aria-invalid={Boolean(aiErrors.numberOfQuestions)}
-                        className={cn(ds.field, 'min-h-9 min-w-0 w-10 shrink px-1 text-center tabular-nums sm:w-16', aiErrors.numberOfQuestions && fieldInvalidClass)}
+                        className={cn(ds.field, 'mt-1.5 min-w-0 w-full px-2 text-center tabular-nums', aiErrors.numberOfQuestions && fieldInvalidClass)}
                       />
                     </label>
                   ))}
@@ -2794,13 +2766,13 @@ export function CreatePracticeQuestionForm({
     return (
       <FormDialog
         titleId="create-practice-question-title"
-        eyebrow={isExamScope ? 'Câu hỏi thi thật' : 'Câu hỏi luyện tập'}
+        eyebrow="Ngân hàng câu hỏi luyện tập"
         title={mode ? flowName : 'Chọn cách tạo câu hỏi'}
         icon={Sparkles}
         onClose={() => onClose?.()}
         busy={dialogBusy}
-        size={mode ? '3xl' : 'lg'}
-        maxHeight="max-h-[min(94dvh,920px)]"
+        size={mode ? 'xl' : 'sm'}
+        maxHeight="max-h-[min(94dvh,800px)]"
         beforeBody={progress}
         footer={mode ? dialogFooter : undefined}
       >
@@ -2819,12 +2791,10 @@ export function CreatePracticeQuestionForm({
 
 export function CreatePracticeQuestionDialog({
   open,
-  initialUsageScope,
   onClose,
   onCreated,
 }: {
   open: boolean
-  initialUsageScope?: UsageScope
   onClose: () => void
   onCreated?: (questionId?: string) => void
 }) {
@@ -2832,7 +2802,6 @@ export function CreatePracticeQuestionDialog({
   return (
     <CreatePracticeQuestionForm
       presentation="dialog"
-      initialUsageScope={initialUsageScope}
       onClose={onClose}
       onCreated={onCreated}
     />

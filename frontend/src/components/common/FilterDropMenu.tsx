@@ -12,6 +12,7 @@ export interface FilterDropMenuOption {
 }
 
 interface FilterDropMenuProps {
+  id?: string
   label: string
   value: string | readonly string[]
   options: FilterDropMenuOption[]
@@ -45,6 +46,7 @@ interface MenuBox {
  * không bị lệch/cắt bởi overflow của section.
  */
 export function FilterDropMenu({
+  id,
   label,
   value,
   options,
@@ -180,6 +182,7 @@ export function FilterDropMenu({
     >
       <button
         ref={buttonRef}
+        id={id}
         type="button"
         aria-label={label}
         aria-describedby={selected ? valueId : undefined}

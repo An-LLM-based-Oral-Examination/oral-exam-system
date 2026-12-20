@@ -1,6 +1,8 @@
+import { useWorkspaceNavigation } from './WorkspaceNavigation'
+import { useWorkBadges } from './useWorkBadges'
 import { PortalSidebar, PortalSidebarBrand, PortalSidebarFooter } from '@/components/layout/PortalChrome'
 import { useEffect, useState } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import {
   Activity,
   AlertTriangle,
@@ -17,6 +19,7 @@ import {
   FileBarChart2,
   FileCheck2,
   FilePenLine,
+  PenLine,
   FileText,
   LayoutDashboard,
   PanelLeftClose,
@@ -45,58 +48,67 @@ interface InstructorNavigationItem {
   label: string
   path: string
   icon: LucideIcon
+  group?: string
   end?: boolean
 }
 
 const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
   Student: [
-  {
-    label: 'Tổng quan',
-    path: '/student/overview',
-    icon: LayoutDashboard,
-    end: true,
-  },
-  {
-    label: 'Lớp học của tôi',
-    path: '/classes',
-    icon: UsersRound,
-  },
-  {
-    label: 'Luyện tập',
-    path: '/practice',
-    icon: Mic2,
-    end: true,
-  },
-  {
-    label: 'Trợ giảng AI Live',
-    path: '/practice/live',
-    icon: AudioLines,
-    end: true,
-  },
-  {
-    label: 'Thi thử',
-    path: '/mock-exam',
-    icon: TimerReset,
-  },
-  {
-    label: 'Thi chính thức',
-    path: '/exam',
-    icon: CalendarDays,
-  },
+    {
+      label: 'Tổng quan',
+      path: '/student/overview',
+      icon: LayoutDashboard,
+      end: true,
+    },
+    {
+      label: 'Lớp học của tôi',
+      path: '/classes',
+      icon: UsersRound,
+    },
+    {
+      group: 'Luyện tập',
+      label: 'Luyện tập',
+      path: '/practice',
+      icon: Mic2,
+      end: true,
+    },
+    {
+      group: 'Luyện tập',
+      label: 'Trợ giảng AI Live',
+      path: '/practice/live',
+      icon: AudioLines,
+      end: true,
+    },
+    {
+      group: 'Thi cử',
+      label: 'Thi thử',
+      path: '/mock-exam',
+      icon: TimerReset,
+    },
+    {
+      group: 'Thi cử',
+      label: 'Thi chính thức',
+      path: '/exam',
+      icon: CalendarDays,
+    },
   ],
   Instructor: [
     { label: 'Tổng quan', path: ROUTE_PATHS.lecturer.dashboard, icon: LayoutDashboard, end: true },
+    { label: 'Môn được phân công', path: ROUTE_PATHS.lecturer.dashboard + '#assigned-courses', icon: BookOpen },
     { label: 'Quản lý lớp học', path: ROUTE_PATHS.lecturer.classes, icon: UsersRound },
-    { label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank, icon: BookOpenCheck, end: true },
+    { group: 'Quản lý câu hỏi', label: 'Câu hỏi của tôi', path: ROUTE_PATHS.lecturer.questionBank, icon: PenLine },
+    { group: 'Quản lý câu hỏi', label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank + '?view=bank', icon: BookOpenCheck },
     { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
-    { label: 'Công tác chấm thi', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
+    { group: 'Công tác chấm thi', label: 'Hậu kiểm theo ca', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
+    { group: 'Công tác chấm thi', label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
   ],
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },
     { label: 'Quản lý môn học', path: ROUTE_PATHS.departmentHead.courses, icon: BookOpen },
-    { label: 'Phân công GV', path: '/department-head/lecturer-assignments', icon: UsersRound },
-    { label: 'Quản lý câu hỏi', path: ROUTE_PATHS.departmentHead.questionReview, icon: BookOpenCheck },
-    { label: 'Chuẩn bị đề thi', path: '/department-head/exam-structures', icon: ClipboardList },
+    { group: 'Quản lý câu hỏi', label: 'Yêu cầu duyệt', path: ROUTE_PATHS.departmentHead.questionReview, icon: FileCheck2 },
+    { group: 'Quản lý câu hỏi', label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.departmentHead.questionBank, icon: BookOpenCheck },
+    { group: 'Quản lý đề thi', label: 'Chuẩn bị đề', path: '/department-head/exam-structures', icon: ClipboardList },
+    { group: 'Quản lý đề thi', label: 'Ngân hàng đề', path: '/department-head/exam-structures?view=bank', icon: BookOpen },
     { label: 'Hiệu chuẩn điểm AI', path: ROUTE_PATHS.departmentHead.aiCalibration, icon: Activity },
   ],
   ExaminationOfficer: [
@@ -161,6 +173,10 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
       : true,
   )
   const portalRole = user ? canonicalRole(user.role) : null
+  const navigation = useWorkspaceNavigation()
+  const badges = useWorkBadges(portalRole, user?.id, location.pathname)
+  const params = new URLSearchParams(location.search)
+  const bank = ['curation', 'bank'].includes(params.get('view') ?? '')
   const visibleNavigation = portalRole ? PORTAL_NAVIGATION[portalRole] : []
   const portalTitle =
     portalRole === 'Student' ? 'Cổng sinh viên' : portalRole === 'DepartmentHead'
@@ -323,6 +339,69 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                     </div>
                   )
                 })
+              : portalRole === 'Student' || portalRole === 'Instructor' || portalRole === 'DepartmentHead'
+              ? visibleNavigation.map(({ group, label, path, icon: Icon, end }, index) => {
+                  const [base, query] = path.split('?')
+                  const hasViews = base === ROUTE_PATHS.lecturer.questionBank || base === '/department-head/exam-structures'
+                  const active = location.pathname === ROUTE_PATHS.lecturer.dashboard
+                    ? path === location.pathname + (location.hash === '#assigned-courses' ? location.hash : '')
+                    : (base === '/practice' && location.pathname === '/practice/session') ||
+                      (base === '/classes' && location.pathname === '/in-class-exam') ||
+                      (location.pathname === base || (!end && location.pathname.startsWith(base + '/'))) &&
+                    (!hasViews || Boolean(query) === bank)
+                  let to = path
+                  if (hasViews && location.pathname === base) {
+                    const next = new URLSearchParams(params)
+                    if (query) next.set('view', 'bank')
+                    else next.delete('view')
+                    to = base + (next.size ? '?' + next.toString() : '')
+                  }
+                  if (path === ROUTE_PATHS.departmentHead.questionReview && location.pathname === ROUTE_PATHS.departmentHead.questionBank)
+                    to += navigation?.reviewSearch ?? ''
+                  const count = query ? 0 : badges[path] ?? 0
+                  const startsSection = index > 0 && group !== visibleNavigation[index - 1].group
+                  const needsReview = path === ROUTE_PATHS.lecturer.audit ||
+                    path === ROUTE_PATHS.lecturer.appeals ||
+                    path === ROUTE_PATHS.departmentHead.questionReview
+                  return (
+                    <div key={path}>
+                      {startsSection && (
+                        <div aria-hidden="true" className="pt-1.5 pb-3">
+                          <div className="h-px bg-[#4988C4]/35" />
+                        </div>
+                      )}
+                      {group && (startsSection || index === 0) && (
+                        <h2 className={cn(
+                          'flex items-center gap-2 px-2.5 pt-1 pb-2 text-[11px] font-bold tracking-[0.06em] text-[#385878] uppercase',
+                          collapsed && 'md:sr-only',
+                        )}>
+                          <span aria-hidden="true" className="h-3 w-1 rounded-full bg-[#4988C4]" />
+                          {group}
+                        </h2>
+                      )}
+                      <Link to={to} aria-current={active ? 'page' : undefined} onClick={onMobileClose}
+                        title={count > 0 ? `${label} · ${count}` : collapsed ? label : undefined}
+                        className={cn('relative flex min-h-11 items-center gap-2 rounded-xl px-2.5 text-[13.5px] font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
+                          active ? 'bg-[#1C4D8D] text-white shadow-[0_4px_10px_rgba(28,77,141,0.18)]' : 'text-[#133A6D] hover:bg-white/75 hover:text-[#0F2854]',
+                          group && !(collapsed && isDesktop) && 'pl-4',
+                          collapsed && 'md:justify-center md:px-0')}>
+                        <Icon className="size-[17px] shrink-0" strokeWidth={active ? 2.1 : 1.85} aria-hidden="true" />
+                        <span className={cn('min-w-0 flex-1 leading-snug', collapsed && 'md:sr-only')}>{label}</span>
+                        {count > 0 && (
+                          <span className={cn(
+                            'inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border px-1.5 text-[11px] leading-none font-bold tabular-nums',
+                            active ? 'border-white/30 bg-white/20 text-white'
+                              : needsReview ? 'border-amber-300 bg-amber-50 text-amber-800'
+                              : 'border-[#9EB7D2] bg-white/90 text-[#1C4D8D]',
+                            collapsed && 'md:absolute md:top-0 md:right-0 md:h-4 md:min-w-4 md:px-1 md:text-[10px]',
+                          )}>
+                            {count > 99 ? '99+' : count}
+                          </span>
+                        )}
+                      </Link>
+                    </div>
+                  )
+                })
               : visibleNavigation.map(({ label, path, icon: Icon, end }) => (
                   <NavLink
                     key={path}
@@ -333,11 +412,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                     className={({ isActive }) =>
                       cn(
                         'group relative flex min-h-11 items-center gap-3 overflow-hidden rounded-xl px-3 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
-                        (isActive ||
-                          (path === ROUTE_PATHS.lecturer.audit && location.pathname.startsWith(ROUTE_PATHS.lecturer.appeals)) ||
-                          (path === '/practice' && location.pathname.startsWith('/practice/session')) ||
-                          (path === ROUTE_PATHS.departmentHead.questionReview &&
-                            location.pathname === ROUTE_PATHS.departmentHead.questionBank))
+                        isActive
                           ? 'bg-[#1C4D8D] text-white'
                           : 'bg-[#D7F1F8] text-[#1C4D8D] hover:bg-[#c5e8f3] hover:text-[#0F2854]',
                         collapsed && 'md:justify-center md:px-0',

@@ -105,7 +105,8 @@ public sealed record OfficialBlueprintVersionSummaryDto(
     int RequiredSetCount,
     bool IsActive,
     bool IsReferenced,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    Guid BlueprintGroupId = default);
 
 public sealed class SaveOfficialBlueprintSlotInput
 {
@@ -153,6 +154,8 @@ public sealed class SaveOfficialBlueprintSectionInput
 
 public sealed class SaveOfficialBlueprintRequest
 {
+    public Guid? StructureId { get; set; }
+    public bool CreateIndependent { get; set; }
     public string Name { get; set; } = string.Empty;
     // Accepted for legacy clients only. The examination officer owns the session quantity.
     public int RequiredSetCount { get; set; } = 1;
@@ -185,7 +188,7 @@ public sealed record ActivateOfficialBlueprintVersionCommand(
     Guid CourseId,
     Guid StructureId,
     Guid ActorUserId,
-    string? ActorRole) : IRequest<Result<OfficialBlueprintDto>>;
+    string? ActorRole, bool Disable = false) : IRequest<Result<OfficialBlueprintDto>>;
 
 internal static class OfficialBlueprintHelpers
 {
@@ -413,10 +416,10 @@ public sealed class GetActiveOfficialBlueprintQueryHandler(IApplicationDbContext
         var auth = await OfficialBlueprintHelpers.AuthorizeReadCourseAsync(db, request.CourseId, request.ActorUserId, request.ActorRole, ct);
         if (!auth.IsSuccess) return Result<ActiveOfficialBlueprintResponse>.Failure(auth.Error);
 
-        var active = await db.ExamStructures.AsNoTracking()
+        var candidates = await db.ExamStructures.AsNoTracking()
             .Where(s => s.CourseId == auth.Value!.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
-            .OrderByDescending(s => s.Version)
-            .FirstOrDefaultAsync(ct);
+            .Take(2).ToListAsync(ct);
+        var active = candidates.Count == 1 ? candidates[0] : null;
 
         if (active is null)
         {
@@ -466,7 +469,7 @@ public sealed class GetOfficialBlueprintVersionsQueryHandler(IApplicationDbConte
                 s.RequiredSetCount,
                 s.IsActive,
                 referencedIds.Contains(s.Id),
-                s.CreatedAt));
+                s.CreatedAt, s.BlueprintGroupId));
         }
 
         return Result<List<OfficialBlueprintVersionSummaryDto>>.Success(result);
@@ -619,11 +622,14 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: Một hoặc nhiều Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
         }
 
-        var currentActive = await db.ExamStructures
-            .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
-            .OrderByDescending(s => s.Version)
-            .FirstOrDefaultAsync(ct);
+        var candidates = await db.ExamStructures
+            .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive
+                && (!req.StructureId.HasValue || s.Id == req.StructureId))
+            .Take(2).ToListAsync(ct);
+        if (!req.CreateIndependent && (candidates.Count > 1 || (req.StructureId.HasValue && candidates.Count == 0)))
+            return Result<SaveOfficialBlueprintResponse>.Failure("CONFLICT: Vui lòng chọn lại khung đề đang sử dụng.");
 
+        var currentActive = req.CreateIndependent ? null : candidates.SingleOrDefault();
         var existingSlotById = currentActive is null
             ? new Dictionary<Guid, (int GlobalOrderIndex, Guid QuestionTypeId)>()
             : await db.ExamStructureSlots.AsNoTracking()
@@ -1020,7 +1026,8 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         }
         else
         {
-            var latestExisting = await db.ExamStructures.AsNoTracking()
+            var groupId = currentActive?.BlueprintGroupId ?? Guid.NewGuid();
+            var latestExisting = await db.ExamStructures.AsNoTracking().Where(s => s.BlueprintGroupId == groupId)
                 .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official)
                 .OrderByDescending(s => s.Version)
                 .Select(s => new { s.Id, s.Version })
@@ -1045,6 +1052,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
             targetStructure = new ExamStructure
             {
+                BlueprintGroupId = groupId,
                 Id = Guid.NewGuid(),
                 CourseId = course.Id,
                 CreatedBy = command.ActorUserId,
@@ -1202,6 +1210,12 @@ public sealed class ActivateOfficialBlueprintVersionCommandHandler(IApplicationD
         if (target is null)
         {
             return Result<OfficialBlueprintDto>.Failure("NOT_FOUND: BLUEPRINT_NOT_FOUND: Không tìm thấy phiên bản Khung đề thi thật.");
+        }
+
+        if (command.Disable)
+        {
+            await db.DisableOfficialBlueprintAsync(target.Id, ct);
+            return Result<OfficialBlueprintDto>.Success(await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct));
         }
 
         if (target.IsActive)

@@ -396,11 +396,11 @@ public partial class OralExamDbContext
             var addedSuccessorsByParent = addedOfficialStructures
                 .Where(s => s.ParentStructureId.HasValue && s.IsActive)
                 .GroupBy(s => s.ParentStructureId!.Value)
-                .ToDictionary(g => g.Key, g => g.Select(x => (x.CourseId, x.Version)).ToList());
+                .ToDictionary(g => g.Key, g => g.Select(x => (x.CourseId, x.BlueprintGroupId, x.Version)).ToList());
 
-            var addedActiveOfficialCountByCourse = addedOfficialStructures
+            var addedActiveOfficialCountByGroup = addedOfficialStructures
                 .Where(s => s.IsActive)
-                .GroupBy(s => s.CourseId)
+                .GroupBy(s => (s.CourseId, s.BlueprintGroupId))
                 .ToDictionary(g => g.Key, g => g.Count());
 
             var mutatedStructureEntries = ChangeTracker.Entries<ExamStructure>()
@@ -462,7 +462,7 @@ public partial class OralExamDbContext
 
                 var isDirectSuccessorSupersede = addedSuccessorsByParent.TryGetValue(entry.Entity.Id, out var nextVersions)
                     && nextVersions.Count == 1
-                    && nextVersions[0].CourseId == origCourseId
+                    && nextVersions[0].CourseId == origCourseId && nextVersions[0].BlueprintGroupId == entry.Entity.BlueprintGroupId
                     && nextVersions[0].Version == origVersion + 1;
 
                 var isHeadContinuationSupersede = false;
@@ -470,14 +470,14 @@ public partial class OralExamDbContext
                     && modifiedProps.Count == 1
                     && modifiedProps[0] == nameof(ExamStructure.IsActive)
                     && !currIsActive
-                    && addedActiveOfficialCountByCourse.TryGetValue(origCourseId, out var headAddedCount)
+                    && addedActiveOfficialCountByGroup.TryGetValue((origCourseId, entry.Entity.BlueprintGroupId), out var headAddedCount)
                     && headAddedCount == 1)
                 {
-                    var addedHead = addedOfficialStructures.Single(s => s.CourseId == origCourseId && s.IsActive);
+                    var addedHead = addedOfficialStructures.Single(s => s.CourseId == origCourseId && s.BlueprintGroupId == entry.Entity.BlueprintGroupId && s.IsActive);
                     if (addedHead.ParentStructureId.HasValue)
                     {
                         var latestExisting = await ExamStructures.AsNoTracking()
-                            .Where(s => s.CourseId == origCourseId && s.StructureKind == ExamStructureKind.Official)
+                            .Where(s => s.CourseId == origCourseId && s.BlueprintGroupId == entry.Entity.BlueprintGroupId && s.StructureKind == ExamStructureKind.Official)
                             .OrderByDescending(s => s.Version)
                             .Select(s => new { s.Id, s.Version })
                             .FirstOrDefaultAsync(ct);
@@ -491,7 +491,7 @@ public partial class OralExamDbContext
                     && modifiedProps[0] == nameof(ExamStructure.IsActive)
                     && !currIsActive
                     && (!entry.Property(nameof(ExamStructure.CourseId)).IsModified || entry.Entity.CourseId == origCourseId)
-                    && addedActiveOfficialCountByCourse.TryGetValue(origCourseId, out var addedActiveForCourse)
+                    && addedActiveOfficialCountByGroup.TryGetValue((origCourseId, entry.Entity.BlueprintGroupId), out var addedActiveForCourse)
                     && addedActiveForCourse == 1
                     && (isDirectSuccessorSupersede || isHeadContinuationSupersede);
                 if (isAuthorizedVersionSupersede)

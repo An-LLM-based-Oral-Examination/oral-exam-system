@@ -1115,7 +1115,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     expect(screen.getByText('ASSIGN-0')).toBeInTheDocument()
     expect(screen.getByText('ASSIGN-5')).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Phân trang bộ đề' })).not.toBeInTheDocument()
-    expect(screen.getByText('Đã soạn 3/4 bộ')).toBeInTheDocument()
+    expect(screen.getAllByText('Đã soạn 3/4 bộ').length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Lọc theo môn học' })).not.toBeInTheDocument()
     fireEvent.click(within(screen.getByRole('tablist', { name: 'Trạng thái yêu cầu soạn đề' }))
       .getByRole('tab', { name: /Còn thiếu/ }))

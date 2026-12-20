@@ -11,7 +11,7 @@ import { QuestionDrawer } from '@/components/question/QuestionDrawer'
 import { DividedList } from '@/components/common/DividedList'
 import { ProgressBar } from '@/components/common/ProgressBar'
 import { BackLink } from '@/components/common/BackLink'
-import { QuestionManagementTabs } from './QuestionManagementTabs'
+import { useWorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -24,7 +24,7 @@ import {
   Send,
   X,
 } from 'lucide-react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -96,6 +96,13 @@ function DecisionChip({ value }: { value: keyof typeof decisionLabels }) {
 export default function QuestionReviewRequestsPage() {
   const navigate = useNavigate()
   const { requestId } = useParams()
+  const { state, search: routeSearch } = useLocation()
+  const navigation = useWorkspaceNavigation()
+  const saveSearch = navigation?.setReviewSearch
+  const refreshBadge = navigation?.setRevision
+  useEffect(() => {
+    if (!requestId) saveSearch?.(routeSearch)
+  }, [requestId, routeSearch, saveSearch])
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? 'PENDING'
   const courseId = params.get('course') ?? ''
@@ -104,7 +111,7 @@ export default function QuestionReviewRequestsPage() {
     const next = new URLSearchParams(params)
     next.set(key, value)
     next.set('page', '1')
-    setParams(next, { replace: true })
+    setParams(next, { replace: true, state })
   }
 
   const search = useSearchInput(
@@ -118,6 +125,9 @@ export default function QuestionReviewRequestsPage() {
   const [error, setError] = useState('')
   const [endpointUnavailable, setEndpointUnavailable] = useState(false)
   const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    if (revision) refreshBadge?.(value => value + 1)
+  }, [revision, refreshBadge])
   const [selected, setSelected] = useState<string[]>([])
   const [questionFilter, setQuestionFilter] = useState<ReviewRequestItem['decision'] | 'ALL'>('ALL')
   const [viewing, setViewing] = useState<ReviewRequestItem>()
@@ -173,7 +183,7 @@ export default function QuestionReviewRequestsPage() {
                 next.set('page', String(maxPage))
                 return next
               },
-              { replace: true },
+              { replace: true, state },
             )
             return
           }
@@ -201,7 +211,7 @@ export default function QuestionReviewRequestsPage() {
       cancel()
       controller.abort()
     }
-  }, [requestId, courseId, status, search.query, page, revision, setParams])
+  }, [requestId, courseId, status, search.query, page, revision, setParams, state])
 
   const beginDecision = (ids: string[], decision: ReviewDecision) => {
     setNotes('')
@@ -255,7 +265,7 @@ export default function QuestionReviewRequestsPage() {
 
   return (
     <DialogScope name={requestId && detail ? `Yêu cầu của ${detail.summary.lecturerName}` : 'Yêu cầu duyệt'}>
-      <div lang="vi" className={cn(ds.page, requestId && '[&>a:first-child]:mb-3')}>
+      <div lang="vi" className={cn(requestId ? ds.page : 'space-y-4', requestId && '[&>a:first-child]:mb-3')}>
       {requestId && (
         <BackLink to={`${ROUTE_PATHS.departmentHead.questionReview}${filterQuery}`}>
           Về danh sách
@@ -320,8 +330,7 @@ export default function QuestionReviewRequestsPage() {
         </section>
       )}
       <section className={ds.section}>
-        <div className={cn(ds.sectionHeader, 'space-y-3')}>
-          {!requestId && <QuestionManagementTabs revision={revision} />}
+        <div className={ds.sectionHeader}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className={ds.sectionTitleRow}>
@@ -552,7 +561,7 @@ export default function QuestionReviewRequestsPage() {
                   onPageChange={(value) => {
                     const next = new URLSearchParams(params)
                     next.set('page', String(value))
-                    setParams(next)
+                    setParams(next, { state })
                   }}
                 />
               </>

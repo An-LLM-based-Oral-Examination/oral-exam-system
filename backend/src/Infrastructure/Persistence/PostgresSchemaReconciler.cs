@@ -716,8 +716,8 @@ $reconcile_post$;
             var requiredIndexes = new (string Table, string Index, bool MustBeUnique)[]
             {
                 ("course_question_types", "uq_course_question_types_course_name_ci", true),
-                ("exam_structures", "uq_exam_structures_active_official_course", true),
-                ("exam_structures", "uq_exam_structures_official_course_version", true),
+                ("exam_structures", "uq_exam_structures_active_official_group", true),
+                ("exam_structures", "uq_exam_structures_official_group_version", true),
                 ("exam_structures", "uq_exam_structures_parent_linear", true),
                 ("exam_structure_sections", "uq_exam_structure_sections_order", true),
                 ("exam_structure_slots", "uq_exam_structure_slots_section_order", true),

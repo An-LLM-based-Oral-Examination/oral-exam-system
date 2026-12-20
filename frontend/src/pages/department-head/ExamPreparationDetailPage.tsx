@@ -9,7 +9,6 @@ import {
   CalendarDays,
   Clock3,
   ExternalLink,
-  Eye,
   FileCheck2,
   Layers,
   Library,
@@ -45,10 +44,6 @@ import {
   ExamAssignmentEditDialog,
   ExamDeliveryDialog,
 } from '@/components/official-exams/ExamPreparationDialogs'
-import {
-  SamplePaperCreateDialog,
-  SamplePaperViewerDialog,
-} from '@/components/official-exams/SamplePaperDialogs'
 import { ExamPaperRows, ExamAssignmentRows } from '@/components/official-exams/ExamPreparationLists'
 import {
   ExamLoadError,
@@ -137,9 +132,6 @@ export function ExamPreparationDetailPage() {
     | 'assignment'
     | 'delivery'
     | 'bank-delivery'
-    | 'sample-create'
-    | 'sample-edit'
-    | 'sample-view'
   >()
   const [revokeTarget, setRevokeTarget] = useState<{ examSetId: string; setCode: string } | null>(
     null,
@@ -205,14 +197,14 @@ export function ExamPreparationDetailPage() {
   }, [allowed, blueprintCourseId, blueprintStructureId, v3BlueprintKey])
 
   useEffect(() => {
-    if (!allowed || !blueprintCourseId || dialog !== 'blueprint') return
+    if (!allowed || !blueprintCourseId || (blueprintStructureId && dialog !== 'blueprint')) return
     const controller = new AbortController()
     void Promise.resolve(
       officialBlueprintService.listVersions?.(blueprintCourseId, controller.signal),
     )
       .then((list) => {
         if (!controller.signal.aborted) {
-          setBlueprintVersions(Array.isArray(list) ? list : [])
+          setBlueprintVersions(Array.isArray(list) ? list.filter(v => v.isActive || v.id === blueprintStructureId) : [])
         }
       })
       .catch(() => {
@@ -223,7 +215,7 @@ export function ExamPreparationDetailPage() {
     return () => {
       controller.abort()
     }
-  }, [allowed, blueprintCourseId, dialog, blueprintRetry])
+  }, [allowed, blueprintCourseId, blueprintStructureId, dialog, blueprintRetry])
 
   const effectiveInspectedVersionId = inspectedVersionId || blueprintStructureId
   const inspectedKey =
@@ -311,20 +303,6 @@ export function ExamPreparationDetailPage() {
   }
 
   const allPapers = data?.papers ?? []
-  const samplePaper = allPapers.find(
-    (p) =>
-      Boolean(p.isSampleSet) &&
-      p.structureId === preparation?.examStructureId &&
-      p.isActive &&
-      p.status !== 'REJECTED',
-  )
-  const excludedSampleQuestionIds = allPapers
-    .filter((p) => !p.isSampleSet && p.status !== 'REJECTED')
-    .flatMap((p) =>
-      p.questions.flatMap((q) =>
-        [q.questionId, q.sourceQuestionId].filter((id): id is string => Boolean(id)),
-      ),
-    )
   const authors = preparation?.assignments ?? []
   const papers = allPapers.filter((p) => !p.isSampleSet && p.status !== 'DRAFT')
   const handedOverIds = useMemo(() => getHandedOverSetIds(preparation), [preparation])
@@ -337,6 +315,7 @@ export function ExamPreparationDetailPage() {
       : preparation.status === 'HANDED_OVER' || preparation.handedOverSetCount > 0
     : false
   const assignmentLocked = locked || hasActiveHandover
+  const canSelectBlueprint = !blueprintStructureId && blueprintVersions.some(v => v.isActive)
   const hasBlueprint = Boolean(
     (v3Blueprint && v3Blueprint.totalQuestions > 0) ||
       (blueprint &&
@@ -484,11 +463,6 @@ export function ExamPreparationDetailPage() {
       !isPaperHandedOver(p, handedOverIds) &&
       p.structureId !== preparation.examStructureId,
   ).length
-  const selectedClos = blueprint
-    ? blueprint.cloIds.length > 0
-      ? data.clos.filter((c) => blueprint.cloIds.includes(c.id))
-      : data.clos.filter((c) => c.isActive)
-    : []
   const courseBlueprintPath = `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(preparation.courseId)}?tab=blueprint&sessionId=${encodeURIComponent(sessionId)}`
   const suggestedMeta = [
     preparation.activeShiftCount != null ? `${preparation.activeShiftCount} ca` : null,
@@ -522,28 +496,7 @@ export function ExamPreparationDetailPage() {
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                  {samplePaper ? (
-                    <button
-                      type="button"
-                      className={ds.outlineButton}
-                      disabled={loading}
-                      onClick={() => setDialog('sample-view')}
-                    >
-                      <Eye className="size-4" aria-hidden="true" />
-                      Xem đề mẫu
-                    </button>
-                  ) : hasBlueprint && !locked ? (
-                    <button
-                      type="button"
-                      className={ds.outlineButton}
-                      disabled={loading}
-                      onClick={() => setDialog('sample-create')}
-                    >
-                      <FileCheck2 className="size-4" aria-hidden="true" />
-                      Tạo đề mẫu
-                    </button>
-                  ) : null}
-                  {preparation.examStructureId || blueprint ? (
+                  {preparation.examStructureId || blueprint || blueprintVersions.length > 0 ? (
                     <button
                       type="button"
                       className={ds.outlineButton}
@@ -551,7 +504,7 @@ export function ExamPreparationDetailPage() {
                       onClick={() => setDialog('blueprint')}
                     >
                       <Settings2 className="size-4" aria-hidden="true" />
-                      Xem khung đề
+                      {preparation.examStructureId ? 'Xem khung đề' : 'Chọn khung đề'}
                     </button>
                   ) : !locked ? (
                     <Link to={courseBlueprintPath} className={ds.primaryButton}>
@@ -602,11 +555,6 @@ export function ExamPreparationDetailPage() {
                       )}
                   </p>
                   <p className="text-xs">{distributionDescription(preparation.examDistributionMode)}</p>
-                  {samplePaper && (
-                    <p className="mt-0.5 truncate text-xs font-semibold text-[#1C4D8D]">
-                      Đề mẫu: {samplePaper.setCode} ({samplePaper.questions.length} câu)
-                    </p>
-                  )}
                 </div>
 
                 <div className="rounded-xl border border-[#7FA7D1] bg-white px-3.5 py-2.5 shadow-[0_2px_6px_rgba(15,40,84,0.06)]">
@@ -640,7 +588,7 @@ export function ExamPreparationDetailPage() {
                     </>
                   ) : (
                     <p className="mt-1 text-xs font-medium text-[#1E3A5F]">
-                      Chưa thiết lập Khung đề
+                      {canSelectBlueprint ? 'Chưa chọn khung đề cho đợt thi' : 'Chưa thiết lập Khung đề'}
                     </p>
                   )}
                 </div>
@@ -951,7 +899,7 @@ export function ExamPreparationDetailPage() {
                       papers.length
                         ? 'Thử đổi trạng thái hoặc nội dung tìm kiếm.'
                         : !hasBlueprint
-                          ? 'Thiết lập khung đề trước khi phân công.'
+                          ? (canSelectBlueprint ? 'Chọn khung đề trước khi phân công.' : 'Thiết lập khung đề trước khi phân công.')
                           : authors.length
                             ? 'Chờ giảng viên gửi duyệt bộ đề.'
                             : 'Phân công giảng viên để bắt đầu soạn đề.'
@@ -1025,7 +973,8 @@ export function ExamPreparationDetailPage() {
                     description={
                       hasBlueprint
                         ? 'Chọn giảng viên được phân công môn học để giao soạn đề.'
-                        : 'Thiết lập Khung đề thi thật của môn học trước khi phân công.'
+                        : canSelectBlueprint ? 'Chọn khung đề cho đợt thi trước khi phân công.'
+                          : 'Thiết lập Khung đề thi thật của môn học trước khi phân công.'
                     }
                     action={
                       !locked ? (
@@ -1037,6 +986,10 @@ export function ExamPreparationDetailPage() {
                           >
                             <Plus className="size-4" aria-hidden="true" />
                             Phân công soạn đề
+                          </button>
+                        ) : canSelectBlueprint ? (
+                          <button type="button" className={ds.primaryButton} onClick={() => setDialog('blueprint')}>
+                            <Layers className="size-4" /> Chọn khung đề cho đợt thi
                           </button>
                         ) : (
                           <Link to={courseBlueprintPath} className={ds.primaryButton}>
@@ -1124,29 +1077,23 @@ export function ExamPreparationDetailPage() {
               {blueprintVersions.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CBD8E6] bg-[#F4F9FD] px-3.5 py-2.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <label
-                      htmlFor="prep-blueprint-version-select"
-                      className="text-xs font-bold text-[#0F2854]"
-                    >
-                      Phiên bản Khung đề:
-                    </label>
-                    <select
-                      id="prep-blueprint-version-select"
+                    <FilterDropMenu
+                      label="Chọn khung đề"
                       value={effectiveInspectedVersionId}
-                      onChange={(e) => {
+                      options={blueprintVersions.map(ver => ({
+                        value: ver.id,
+                        label: ver.name + ' · v' + ver.version,
+                        description: [ver.id === preparation.examStructureId ? 'Đang áp dụng' : '',
+                          ver.sectionCount + ' phần', ver.totalQuestions + ' câu', ver.durationMinutes + ' phút'
+                        ].filter(Boolean).join(' · '),
+                      }))}
+                      onChange={value => {
                         setSwitchBlueprintError('')
-                        setInspectedVersionId(e.target.value)
+                        setInspectedVersionId(value)
                       }}
-                      className={cn(ds.field, 'h-8 min-w-[240px] text-xs')}
-                    >
-                      {blueprintVersions.map((ver) => (
-                        <option key={ver.id} value={ver.id}>
-                          v{ver.version} · {ver.name}
-                          {ver.id === preparation.examStructureId ? ' (Đang áp dụng cho đợt thi)' : ''}
-                          {ver.isActive ? ' [Bản hoạt động]' : ''}
-                        </option>
-                      ))}
-                    </select>
+                      wrapOptions
+                      className="w-full sm:w-96"
+                    />
                   </div>
                   {hasActiveHandover && (
                     <span className="text-[11px] font-medium text-[#855209]">
@@ -1156,12 +1103,12 @@ export function ExamPreparationDetailPage() {
                 </div>
               )}
               {switchBlueprintError && <ExamLoadError message={switchBlueprintError} />}
-              {!preparation.examStructureId && !displayedModalBlueprint ? (
+              {!preparation.examStructureId && !displayedModalBlueprint && !inspectedLoading ? (
                 <EmptyState
                   compact
                   icon={Layers}
                   title="Chưa gắn Khung đề thi thật"
-                  description="Hãy thiết lập Khung đề trong trang chi tiết môn học."
+                  description={canSelectBlueprint ? 'Chọn một khung ở trên để xem cấu trúc và áp dụng cho đợt thi.' : 'Hãy thiết lập Khung đề trong trang chi tiết môn học.'}
                 />
               ) : v3BlueprintLoading || inspectedLoading ? (
                 <LoadingState label="Đang tải Khung đề…" />
@@ -1457,35 +1404,6 @@ export function ExamPreparationDetailPage() {
           />
         )}
 
-        {(dialog === 'sample-create' || (dialog === 'sample-edit' && samplePaper)) &&
-          preparation.examStructureId && (
-            <SamplePaperCreateDialog
-              key={dialog === 'sample-edit' ? `edit-${samplePaper?.id}` : 'sample-create'}
-              courseId={preparation.courseId}
-              courseCode={preparation.courseCode}
-              structureId={preparation.examStructureId}
-              sessionId={preparation.sessionId}
-              blueprint={v3Blueprint}
-              clos={selectedClos.length > 0 ? selectedClos : data.clos}
-              excludedQuestionIds={excludedSampleQuestionIds}
-              initialPaper={dialog === 'sample-edit' ? samplePaper : undefined}
-              onClose={() => setDialog(undefined)}
-              onSaved={refresh}
-            />
-          )}
-
-        {dialog === 'sample-view' && samplePaper && (
-          <SamplePaperViewerDialog
-            paper={samplePaper}
-            blueprint={v3Blueprint}
-            clos={data.clos}
-            canEdit={!locked}
-            canDelete={!locked}
-            onEdit={() => setDialog('sample-edit')}
-            onClose={() => setDialog(undefined)}
-            onDeleted={refresh}
-          />
-        )}
 
         {selected && (
           <ExamPaperReviewDrawer

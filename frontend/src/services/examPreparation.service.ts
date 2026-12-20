@@ -478,40 +478,6 @@ export const examPreparationService = {
     const data = (await apiClient.post<ExamPaper>(`${root}/exam-sets`, input)).data
     return normalizeExamPaper(data)
   },
-  async createSamplePaper(input: {
-    structureId: string
-    courseId: string
-    sessionId?: string | null
-    setCode: string
-    questionIds: string[]
-    slotAssignments?: ExamPaperSlotAssignmentInput[]
-    inlineManualQuestions?: InlineExamQuestionInput[]
-  }) {
-    const data = (
-      await apiClient.post<ExamPaper>(`${root}/exam-sets`, {
-        ...input,
-        isSampleSet: true,
-      })
-    ).data
-    return normalizeExamPaper(data)
-  },
-  async updateSamplePaper(
-    id: string,
-    input: {
-      setCode: string
-      questionIds: string[]
-      slotAssignments?: ExamPaperSlotAssignmentInput[]
-      inlineManualQuestions?: InlineExamQuestionInput[]
-    },
-  ) {
-    const data = (
-      await apiClient.put<ExamPaper>(`${root}/exam-sets/${encodeURIComponent(id)}`, input)
-    ).data
-    return normalizeExamPaper(data)
-  },
-  async deleteSamplePaper(id: string) {
-    await apiClient.delete(`${root}/exam-sets/${encodeURIComponent(id)}`)
-  },
   async archiveDraftPaper(id: string): Promise<Record<string, unknown>> {
     return (
       await apiClient.delete<Record<string, unknown>>(

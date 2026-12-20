@@ -1885,17 +1885,19 @@ public static partial class DevelopmentDataSeeder
         var existingStructures = await context.ExamStructures.ToListAsync(cancellationToken);
         foreach (var structure in structures)
         {
+            // Development fixtures belong only to the legacy chain, never to user-created groups.
+            structure.BlueprintGroupId = structure.CourseId;
             var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id);
             if (existing == null && structure.Id != StructurePrn231V41Id)
             {
-                existing = existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId
+                existing = existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId && s.BlueprintGroupId == structure.BlueprintGroupId
                     && s.StructureKind == ExamStructureKind.Official
                     && s.IsActive);
             }
             if (existing == null && structure.Id == StructurePrn231V41Id)
             {
                 var activeParents = existingStructures
-                    .Where(s => s.CourseId == structure.CourseId
+                    .Where(s => s.CourseId == structure.CourseId && s.BlueprintGroupId == structure.BlueprintGroupId
                         && s.StructureKind == ExamStructureKind.Official
                         && s.IsActive)
                     .OrderByDescending(s => s.Version)
@@ -1913,7 +1915,7 @@ public static partial class DevelopmentDataSeeder
                 else
                 {
                     var latestParent = existingStructures
-                        .Where(s => s.CourseId == structure.CourseId
+                        .Where(s => s.CourseId == structure.CourseId && s.BlueprintGroupId == structure.BlueprintGroupId
                             && s.StructureKind == ExamStructureKind.Official)
                         .OrderByDescending(s => s.Version)
                         .FirstOrDefault();
@@ -2080,7 +2082,7 @@ public static partial class DevelopmentDataSeeder
             .OrderByDescending(s => s.Id == StructurePrn231Id)
             .FirstAsync(s => s.CourseId == prnCourse.Id
                 && s.StructureKind == ExamStructureKind.Official
-                && s.Id != StructurePrn231V41Id,
+                && s.BlueprintGroupId == s.CourseId && s.Id != StructurePrn231V41Id,
                 cancellationToken);
         var actualPrnV41Struct = await context.ExamStructures
             .FirstAsync(s => s.Id == StructurePrn231V41Id, cancellationToken);
@@ -2212,12 +2214,12 @@ public static partial class DevelopmentDataSeeder
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        var actualEnt001Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt001Id).FirstAsync(s => s.CourseId == ent001Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
-        var actualEnt104Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt104Id).FirstAsync(s => s.CourseId == ent104Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
-        var actualEnt203Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt203Id).FirstAsync(s => s.CourseId == ent203Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
-        var actualEnt303Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt303Id).FirstAsync(s => s.CourseId == ent303Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
-        var actualEnt403Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt403Id).FirstAsync(s => s.CourseId == ent403Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
-        var actualEnt503Struct = await context.ExamStructures.OrderByDescending(s => s.Id == StructureEnt503Id).FirstAsync(s => s.CourseId == ent503Course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+        var actualEnt001Struct = await context.ExamStructures.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructureEnt001Id).FirstAsync(s => s.CourseId == ent001Course.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
+        var actualEnt104Struct = await context.ExamStructures.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructureEnt104Id).FirstAsync(s => s.CourseId == ent104Course.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
+        var actualEnt203Struct = await context.ExamStructures.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructureEnt203Id).FirstAsync(s => s.CourseId == ent203Course.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
+        var actualEnt303Struct = await context.ExamStructures.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructureEnt303Id).FirstAsync(s => s.CourseId == ent303Course.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
+        var actualEnt403Struct = await context.ExamStructures.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructureEnt403Id).FirstAsync(s => s.CourseId == ent403Course.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
+        var actualEnt503Struct = await context.ExamStructures.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructureEnt503Id).FirstAsync(s => s.CourseId == ent503Course.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
 
         // Seed 2 Phần + 5 Slot (tổng 10.00 điểm, khớp DurationMinutes) cho 6 khung đề OFFICIAL ENT001..ENT503
         var entBlueprintTargets = new (int Index, Course Course, ExamStructure Structure)[]
@@ -4828,8 +4830,8 @@ public static partial class DevelopmentDataSeeder
 
         var actualPrnStruct = await context.ExamStructures
             .AsNoTracking()
-            .OrderByDescending(s => s.Id == StructurePrn231Id)
-            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+            .OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructurePrn231Id)
+            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
 
         var prnSets = await context.ExamSets
             .AsNoTracking()
@@ -5033,8 +5035,8 @@ public static partial class DevelopmentDataSeeder
     {
         var prnCourse = await context.Courses.FirstAsync(c => c.Code == "PRN231", cancellationToken);
         var prnStructure = await context.ExamStructures
-            .OrderByDescending(s => s.Id == StructurePrn231Id)
-            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive, cancellationToken);
+            .OrderByDescending(s => s.IsActive).ThenByDescending(s => s.Id == StructurePrn231Id)
+            .FirstAsync(s => s.CourseId == prnCourse.Id && s.StructureKind == ExamStructureKind.Official && s.BlueprintGroupId == s.CourseId, cancellationToken);
 
         var prnSet01 = await context.ExamSets.FirstAsync(s => s.CourseId == prnCourse.Id && s.SetCode == "PRN231-SET01", cancellationToken);
         var prnSet02 = await context.ExamSets.FirstOrDefaultAsync(s => s.CourseId == prnCourse.Id && s.SetCode == "PRN231-SET02", cancellationToken);

@@ -117,7 +117,7 @@ describe('Question review requests', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Về danh sách' }))
     await screen.findByText('Nguyễn An')
     expect(screen.getByRole('searchbox', { name: 'Tìm yêu cầu' })).toHaveValue('An')
-    expect(screen.getByRole('navigation', { name: 'Quản lý câu hỏi' })).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Quản lý câu hỏi' })).toBeNull()
   })
 
   it('requires confirmation for approving the selected pending questions', async () => {

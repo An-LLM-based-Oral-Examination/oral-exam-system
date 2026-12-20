@@ -53,7 +53,7 @@ public sealed class AutoBankSetCodeTests
     }
 
     [Fact]
-    public async Task DepartmentHeadSample_RetainsRequestedCode()
+    public async Task DepartmentHeadSample_IsRejected()
     {
         await using var db = CreateDb();
         var (courseId, structureId, _, questionIds) = await SeedAsync(db);
@@ -74,8 +74,8 @@ public sealed class AutoBankSetCodeTests
             structureId, courseId, null, " sample-01 ", questionIds.GetRange(0, 2),
             headId, UserRole.DepartmentHead, IsSampleSet: true), default);
 
-        created.IsSuccess.Should().BeTrue(created.Error);
-        created.Value!.SetCode.Should().Be("SAMPLE-01");
+        created.IsSuccess.Should().BeFalse();
+        created.Error.Should().StartWith("FORBIDDEN:");
     }
 
     private static OralExamDbContext CreateDb() => new(

@@ -1,3 +1,4 @@
+import { RequiredMark } from '@/components/common/RequiredMark'
 import { readPresentation, mergePresentation } from '@/lib/paperPresentation'
 import type { QuestionSlot } from '@/lib/examPaperAuthoring'
 
@@ -41,7 +42,7 @@ export function PaperPresentationFields({ slot, disabled, error, onChange }: Pro
       <legend className="px-2">Thẻ tình huống · Hiển thị cho sinh viên</legend>
       <div className="grid gap-3 sm:grid-cols-2">
         <label>
-          Vai sinh viên
+          Vai sinh viên{roles && <RequiredMark />}
           <input
             className={field}
             maxLength={150}
@@ -51,7 +52,7 @@ export function PaperPresentationFields({ slot, disabled, error, onChange }: Pro
           />
         </label>
         <label>
-          Vai giám khảo AI
+          Vai giám khảo AI{roles && <RequiredMark />}
           <input
             className={field}
             maxLength={150}
@@ -62,7 +63,7 @@ export function PaperPresentationFields({ slot, disabled, error, onChange }: Pro
         </label>
       </div>
       <label className="block">
-        Gợi ý hội thoại · Mỗi dòng một ý{' '}
+        Gợi ý hội thoại{roles && roles.minCues > 0 && <RequiredMark />} · Mỗi dòng một ý{' '}
         {roles && '(' + roles.minCues + '–' + roles.maxCues + ' ý)'}
         <textarea
           className={field}

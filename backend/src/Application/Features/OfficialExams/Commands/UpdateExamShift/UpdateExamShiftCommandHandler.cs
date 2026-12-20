@@ -67,7 +67,9 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                         .Where(es => es.CourseId == sessionInfo.CourseId
                             && es.StructureKind == ExamStructureKind.Official
                             && es.IsActive)
-                        .Select(es => (int?)es.DurationMinutes)
+                        .GroupBy(es => es.CourseId)
+                        .Where(g => g.Count() == 1)
+                        .Select(g => (int?)g.Max(es => es.DurationMinutes))
                         .FirstOrDefaultAsync(ct);
                 var shiftDurationMinutes = (endTime - effectiveStartTime).TotalMinutes;
                 if (blueprintDurationMinutes.HasValue

@@ -86,7 +86,9 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                         .Where(es => es.CourseId == session.CourseId
                             && es.StructureKind == ExamStructureKind.Official
                             && es.IsActive)
-                        .Select(es => (int?)es.DurationMinutes)
+                        .GroupBy(es => es.CourseId)
+                        .Where(g => g.Count() == 1)
+                        .Select(g => (int?)g.Max(es => es.DurationMinutes))
                         .FirstOrDefaultAsync(ct);
                 var shiftDurationMinutes = (endTimeUtc - startTimeUtc).TotalMinutes;
                 if (blueprintDurationMinutes.HasValue

@@ -1,3 +1,4 @@
+import { RequiredMark } from '@/components/common/RequiredMark'
 import { mergeWordLimits } from '@/lib/paperPresentation'
 import { PaperPresentationFields } from './PaperPresentationFields'
 import { SlotGuidelinesBanner } from './SlotGuidelinesBanner'
@@ -383,7 +384,7 @@ export function PaperQuestionFields({
             >
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.cloId))}>
-                  Chuẩn đầu ra (CLO)
+                  Chuẩn đầu ra (CLO){!readOnly && <RequiredMark />}
                   {slot.targetCloId && requiredCloLabel ? ` · Khóa ${requiredCloLabel}` : ''}
                 </p>
                 <FilterDropMenu
@@ -404,7 +405,7 @@ export function PaperQuestionFields({
               </div>
               <div className="min-w-0">
                 <p className={fieldLabelClass(Boolean(errors.bloomLevel))}>
-                  Bloom của câu hỏi
+                  Bloom của câu hỏi{!readOnly && <RequiredMark />}
                 </p>
                 {bloomFixed ? (
                   <div
@@ -440,7 +441,7 @@ export function PaperQuestionFields({
               )}
             >
               <label className="block min-w-0">
-                <span className={fieldLabelClass(Boolean(errors.title))}>Tiêu đề</span>
+                <span className={fieldLabelClass(Boolean(errors.title))}>Tiêu đề{!readOnly && <RequiredMark />}</span>
                 <input
                   className={cn(
                     'mt-1.5 min-h-11 w-full max-w-full min-w-0 rounded-xl border border-[#4988C4] bg-white px-3 text-sm text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
@@ -457,10 +458,10 @@ export function PaperQuestionFields({
                 <FieldError message={errors.title} />
               </label>
               <TextareaField
-                label={slot.questionTypeCode === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
+                label={<>{slot.questionTypeCode === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
                   : slot.questionTypeCode === 'LISTENING_SPEAKING' ? 'Thông báo hiển thị cho sinh viên'
                   : slot.questionTypeCode === 'READING_MULTI_ORAL' ? 'Nội dung bài đọc'
-                  : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}
+                  : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}{!readOnly && <RequiredMark />}</>}
                 labelAction={(
                   <button
                     type="button"
@@ -511,6 +512,7 @@ export function PaperQuestionFields({
                 </div>
               {q.imageUrl && (
                 <QuestionImage
+                  previewOnly
                   imageUrl={q.imageUrl}
                   imageAlt={q.imageDescription || 'Ảnh câu hỏi'}
                 />
@@ -721,7 +723,7 @@ export function PaperQuestionFields({
                     fieldLabelClass(Boolean(errors.sampleAnswer)),
                   )}
                 >
-                  Đáp án mẫu
+                  <span>Đáp án mẫu{!readOnly && <RequiredMark />}</span>
                   <span
                     className={cn(
                       'normal-case',
@@ -902,7 +904,7 @@ export function PaperQuestionFields({
               )}
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <label className="block min-w-0">
-                  <span className={fieldLabelClass(Boolean(errors.rubricName))}>Tên rubric</span>
+                  <span className={fieldLabelClass(Boolean(errors.rubricName))}>Tên rubric{!readOnly && <RequiredMark />}</span>
                   <input
                     className={cn(ds.field, 'mt-1.5 h-10', errors.rubricName && fieldInvalidClass)}
                     value={q.rubric.name}
@@ -963,7 +965,7 @@ export function PaperQuestionFields({
                     <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_100px]">
                       <label className="block min-w-0">
                         <span className={fieldLabelClass(Boolean(errors[`criterion-${i}-name`]))}>
-                          Tiêu chí {i + 1}
+                          Tiêu chí {i + 1}{!readOnly && <RequiredMark />}
                         </span>
                         <input
                           className={cn(
@@ -991,7 +993,7 @@ export function PaperQuestionFields({
                       </label>
                       <label className="block min-w-0">
                         <span className={fieldLabelClass(scoreHighlighted)}>
-                          Điểm
+                          Điểm{!readOnly && <RequiredMark />}
                         </span>
                         <input
                           type="number"

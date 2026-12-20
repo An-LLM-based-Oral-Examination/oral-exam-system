@@ -54,7 +54,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
         var examSet = await context.ExamSets
             .AsNoTracking()
             .AsSplitQuery()
-            .Where(es => es.Id == request.ExamSetId)
+            .Where(es => !es.IsSampleSet && es.Id == request.ExamSetId)
             .Select(es => new ExamSetDto
             {
                 Id = es.Id,

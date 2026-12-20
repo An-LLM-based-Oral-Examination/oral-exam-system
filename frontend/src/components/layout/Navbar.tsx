@@ -56,22 +56,22 @@ const PAGE_META: Record<string, { label: string; icon: LucideIcon }> = {
   '/dashboard': { label: 'Tổng quan', icon: LayoutDashboard },
   [ROUTE_PATHS.lecturer.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
   '/lecturer/classes': { label: 'Quản lý lớp học', icon: UsersRound },
-  [ROUTE_PATHS.lecturer.questionBank]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  '/question-bank': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  '/question-bank/create': { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
-  [ROUTE_PATHS.lecturer.audit]: { label: 'Công tác chấm thi', icon: FileCheck2 },
-  [ROUTE_PATHS.lecturer.appeals]: { label: 'Công tác chấm thi', icon: FileCheck2 },
+  [ROUTE_PATHS.lecturer.questionBank]: { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  [ROUTE_PATHS.lecturer.createQuestion]: { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  '/question-bank': { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  '/question-bank/create': { label: 'Câu hỏi của tôi', icon: BookOpenCheck },
+  [ROUTE_PATHS.lecturer.audit]: { label: 'Hậu kiểm theo ca', icon: FileCheck2 },
+  [ROUTE_PATHS.lecturer.appeals]: { label: 'Chấm phúc khảo', icon: FileCheck2 },
   [ROUTE_PATHS.departmentHead.dashboard]: { label: 'Tổng quan', icon: LayoutDashboard },
-  [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
-  [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Quản lý câu hỏi', icon: BookOpenCheck },
+  [ROUTE_PATHS.departmentHead.questionReview]: { label: 'Yêu cầu duyệt', icon: BookOpenCheck },
+  [ROUTE_PATHS.departmentHead.questionBank]: { label: 'Ngân hàng câu hỏi', icon: BookOpenCheck },
   [ROUTE_PATHS.departmentHead.appeals]: { label: 'Quản lý phúc khảo', icon: ClipboardCheck },
   [ROUTE_PATHS.departmentHead.courses]: { label: 'Quản lý môn học', icon: BookOpen },
   [ROUTE_PATHS.departmentHead.aiCalibration]: { label: 'Hiệu chuẩn điểm AI', icon: Activity },
   '/department-head/lecturer-assignments': { label: 'Phân công giảng viên', icon: UsersRound },
   '/department-head/clos': { label: 'Chuẩn đầu ra (CLO)', icon: BookOpenCheck },
   '/lecturer/exam-authoring': { label: 'Soạn đề thi', icon: FilePenLine },
-  '/department-head/exam-structures': { label: 'Chuẩn bị đề thi', icon: ClipboardList },
+  '/department-head/exam-structures': { label: 'Chuẩn bị đề', icon: ClipboardList },
   '/official-exams/manage': { label: 'Kỳ thi chính thức', icon: TicketCheck },
   '/appeals': { label: 'Phúc khảo', icon: ClipboardCheck },
   '/proctor': { label: 'Ca coi thi', icon: UsersRound },
@@ -117,6 +117,13 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
     user?.id ?? null,
   )
   const page =
+    (location.pathname === ROUTE_PATHS.lecturer.dashboard && location.hash === '#assigned-courses'
+      ? { label: 'Môn được phân công', icon: BookOpen } : undefined) ??
+    (location.pathname === ROUTE_PATHS.lecturer.questionBank && new URLSearchParams(location.search).get('view') === 'bank'
+      ? PAGE_META[ROUTE_PATHS.departmentHead.questionBank] : undefined) ??
+    (location.pathname === '/department-head/exam-structures' && ['bank', 'curation'].includes(new URLSearchParams(location.search).get('view') ?? '')
+      ? { label: 'Ngân hàng đề', icon: BookOpen } : undefined) ??
+    (location.pathname.startsWith(ROUTE_PATHS.lecturer.audit + '/') ? PAGE_META[ROUTE_PATHS.lecturer.audit] : undefined) ??
     PAGE_META[location.pathname] ??
     (location.pathname.startsWith('/lecturer/exam-authoring/')
       ? PAGE_META['/lecturer/exam-authoring']

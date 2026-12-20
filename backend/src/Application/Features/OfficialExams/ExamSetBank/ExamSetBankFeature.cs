@@ -509,7 +509,7 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
         }
 
         var query = db.ExamSets.AsNoTracking()
-            .Where(es => es.CourseId == request.CourseId && es.IsActive);
+            .Where(es => es.CourseId == request.CourseId && es.IsActive && !es.IsSampleSet);
 
         if (request.StructureId.HasValue && request.StructureId.Value != Guid.Empty)
         {

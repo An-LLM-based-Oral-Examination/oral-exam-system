@@ -432,8 +432,8 @@ describe('Task 09 publish controls', () => {
 describe('Task 09 sidebar portal boundaries', () => {
   it.each([
     ['Instructor', 'Quản lý lớp học', 'Ngân hàng câu hỏi', ['Lỗi chấm ca lớp', 'Phúc khảo được giao', 'Hậu kiểm điểm']],
-    ['Instructor', 'Công tác chấm thi', null, ['Chấm phúc khảo', 'Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
-    ['DepartmentHead', 'Quản lý câu hỏi', 'Chuẩn bị đề thi', ['Quản lý phúc khảo']],
+    ['Instructor', 'Hậu kiểm theo ca', 'Chấm phúc khảo', [ 'Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
+    ['DepartmentHead', 'Yêu cầu duyệt', 'Chuẩn bị đề', ['Quản lý phúc khảo']],
     ['Admin', 'Bài chấm cần xử lý', null, ['Quản lý phúc khảo']],
   ] as Array<[string, string, string | null, string[]]>)('%s sees only its permitted portals in the shared sidebar', (role, primaryLink, secondaryLink, hiddenLinks) => {
     mocks.role = role

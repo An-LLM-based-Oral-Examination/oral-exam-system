@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BookOpen, CalendarClock, Check, ChevronDown, CircleCheck, ClipboardList, Eye, FilePenLine, Hourglass, Library, LockKeyhole, PencilLine, Plus, Send, Trash2, TriangleAlert, X } from 'lucide-react'
 import { FormDialog } from '@/design/overlays'
 import { useAuth } from '@/hooks/useAuth'
+import { useWorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { ds, SECTION_LIST_PAGE_SIZE } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
@@ -13,8 +14,8 @@ import { courseService } from '@/services/course.service'
 import { examPreparationService as service } from '@/services/examPreparation.service'
 import { examSetBankService } from '@/services/examSetBank.service'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
-import { DIFFICULTY_LABELS, PAPER_LABELS, preparationDate, preparationError } from '@/lib/examPreparation'
-import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
+import { PAPER_LABELS, preparationDate, preparationError } from '@/lib/examPreparation'
+import { BlueprintSections } from '@/components/official-exams/BlueprintSections'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -124,6 +125,7 @@ function toBankExamAuthoringAssignment(
 }
 
 export function ExamAuthoringPage() {
+  const navigation = useWorkspaceNavigation()
   const { user } = useAuth()
   const { sessionId, assignmentId } = useParams()
   const navigate = useNavigate()
@@ -153,7 +155,7 @@ export function ExamAuthoringPage() {
   const [proactiveLoading, setProactiveLoading] = useState(false)
   const [proactiveLoadFailed, setProactiveLoadFailed] = useState(false)
   const [proactiveError, setProactiveError] = useState('')
-  const [courseBlueprints, setCourseBlueprints] = useState<Record<string, OfficialBlueprintDto | null>>({})
+  const [courseBlueprints, setCourseBlueprints] = useState<Record<string, Pick<OfficialBlueprintDto, 'id' | 'name' | 'version' | 'totalQuestions' | 'isActive'>[]>>({})
   const [proactiveClos, setProactiveClos] = useState<CourseClo[]>([])
   const [proactiveQuestionTypes, setProactiveQuestionTypes] = useState<CourseQuestionTypeDto[]>([])
   const [proactiveItems, setProactiveItems] = useState<ExamSetBankItemDto[]>([])
@@ -243,7 +245,9 @@ export function ExamAuthoringPage() {
       try {
         const results = await Promise.all(courses.map(async ({ id }) => {
           const [active, first] = await Promise.all([
-            officialBlueprintService.getActive(id, signal).catch(() => null),
+            officialBlueprintService.listVersions
+              ? officialBlueprintService.listVersions(id, signal)
+              : officialBlueprintService.getActive(id, signal).then(r => r.blueprint ? [r.blueprint] : []),
             examSetBankService.list(id, { pageNumber: 1, pageSize: 100 }, signal),
           ])
           const items = [...first.items]
@@ -251,7 +255,7 @@ export function ExamAuthoringPage() {
             const result = await examSetBankService.list(id, { pageNumber: page, pageSize: 100 }, signal)
             items.push(...result.items)
           }
-          return { id, blueprint: active?.hasBlueprint ? active.blueprint : null, items }
+          return { id, blueprint: active, items }
         }))
         if (signal?.aborted) return
         setCourseBlueprints(Object.fromEntries(results.map(({ id, blueprint }) => [id, blueprint])))
@@ -340,9 +344,8 @@ export function ExamAuthoringPage() {
         setProactiveViewingPaper(detail)
         return
       }
-      const active = courseBlueprints[item.courseId]
       const [blueprint, clos, types] = await Promise.all([
-        active?.id === detail.structureId ? active : officialBlueprintService.getVersion(item.courseId, detail.structureId),
+        officialBlueprintService.getVersion(item.courseId, detail.structureId),
         courseCloService.list(item.courseId),
         courseQuestionTypeService.list(item.courseId, false),
       ])
@@ -450,6 +453,9 @@ export function ExamAuthoringPage() {
       !acceptsPapers(request) && !(Date.parse(request.deadline) <= now)) },
   ]
   const orderedRequests = requestGroups.flatMap(({ label, tone, Icon, items }) => items.map((request) => ({ request, label, tone, Icon })))
+  useEffect(() => {
+    navigation?.setAuthoring(todo.length + overdueRequests.length)
+  }, [navigation?.setAuthoring, todo.length, overdueRequests.length])
   const requestTitle = (a: CourseAuthoringAssignmentDto) => a.sessionTitle || a.structureName || 'Bổ sung Kho môn'
   const requestOptions = (courseId: string, structureIds: Set<string>) => [
     { value: '', label: 'Không theo yêu cầu' },
@@ -493,7 +499,8 @@ export function ExamAuthoringPage() {
   }, [hasResource, sessionId, assignmentId])
 
   const selectedProactiveCourse = (resource?.courses ?? []).find((c) => c.id === proactiveCourseId)
-  const proactiveBlueprint = courseBlueprints[proactiveCourseId]
+  const availableBlueprints = (courseBlueprints[proactiveCourseId] ?? []).filter(v => v.isActive)
+  const proactiveBlueprint = availableBlueprints.find(v => v.id === createBlueprintId)
   const effectiveEditingCourse = proactiveEditingCourse
   const effectiveEditingBlueprint = proactiveEditingBlueprint
   const displayPaperStatus = (item: ExamSetBankItemDto) =>
@@ -531,7 +538,7 @@ export function ExamAuthoringPage() {
     item.createdBy === user?.id && item.status === 'DRAFT'
   const expectedQuestions = (item: ExamSetBankItemDto) => {
     if (item.expectedQuestionCount !== undefined) return item.expectedQuestionCount
-    const blueprint = courseBlueprints[item.courseId]
+    const blueprint = courseBlueprints[item.courseId]?.find(v => v.id === item.structureId)
     return blueprint?.id === item.structureId ? blueprint?.totalQuestions ?? null : null
   }
   const hasCompleteQuestionCount = (item: ExamSetBankItemDto) => {
@@ -972,7 +979,7 @@ export function ExamAuthoringPage() {
                             <li>
                               <span className={ds.infoChip}>{courses?.find((course) => course.id === item.courseId)?.code ?? 'Môn học'}</span>
                             </li>
-                            <li className="whitespace-nowrap">Khung v{item.structureVersion}</li>
+                    <li>{courseBlueprints[item.courseId]?.find(v => v.id === item.structureId)?.name ?? 'Khung'} · v{item.structureVersion}</li>
                             <li className="whitespace-nowrap border-l border-[#C5D6E7] pl-2">
                               <span className="font-semibold tabular-nums">
                                 {expectedTotalQuestions === null ? item.questionCount : `${item.questionCount} / ${expectedTotalQuestions}`}
@@ -1125,72 +1132,9 @@ export function ExamAuthoringPage() {
             </div>
             {requestBlueprintState === 'loading' ? <SectionListLoading label="Đang tải khung đề…" /> :
               requestBlueprintState === 'error' ? <SectionListError /> :
-              !requestBlueprint ? <EmptyState compact icon={BookOpen} title="Chưa có khung đề" /> : (() => {
-                const isRequestBlueprintEnglish = isEnglishCourseCode(
-                  requestBlueprint.courseCode || courseCodes.get(detailRequest.courseId),
-                )
-                return (
-                <section aria-label="Cấu trúc khung đề" className="space-y-2">
-                  {[...requestBlueprint.sections].sort((a, b) => a.orderIndex - b.orderIndex).map((section, index) => (
-                    <details key={section.id} open={index === 0} className="group overflow-hidden rounded-xl border border-[#B7CCE1] bg-white open:border-[#90B1D3]">
-                      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 bg-[#EDF4FB] px-4 py-2.5 transition-colors hover:bg-[#DCEAF8] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#1C4D8D] group-open:border-b group-open:border-[#B7CCE1] group-open:bg-[#DCEBF9] [&::-webkit-details-marker]:hidden">
-                        <h4 className="min-w-0 wrap-anywhere text-sm font-bold text-[#0F2854]">{section.title}</h4>
-                        <span className="flex shrink-0 items-center gap-2 text-xs font-semibold text-[#1C4D8D]">
-                          {section.slots.length} câu · {section.durationMinutes} phút
-                          <ChevronDown className="size-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
-                        </span>
-                      </summary>
-                      {section.description && <p className="px-4 pt-2 text-xs leading-relaxed text-[#1E3A5F]">{section.description}</p>}
-                      {section.scoringRuleNotes?.trim() && (
-                        <p className="mx-4 mt-2 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
-                          <strong className="text-[#0F2854]">Quy chế chấm: </strong>
-                          {section.scoringRuleNotes}
-                        </p>
-                      )}
-                      {section.authoringGuidelineNotes?.trim() && (
-                        <p className="mx-4 mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
-                          <strong className="text-[#0F2854]">Quy chuẩn soạn đề: </strong>
-                          {section.authoringGuidelineNotes}
-                        </p>
-                      )}
-                      <ul className="divide-y divide-[#D6E4F0] px-4">
-                        {[...section.slots].sort((a, b) => a.globalOrderIndex - b.globalOrderIndex).map((slot) => {
-                          const slotMetaParts = [
-                            ...(isRequestBlueprintEnglish
-                              ? []
-                              : [DIFFICULTY_LABELS[slot.difficulty], slot.bloomLevel, slot.cloCode]),
-                            slot.maxAudioPlays ? 'Audio tối đa ' + slot.maxAudioPlays + ' lượt' : null,
-                            slot.maxSubItems ? (slot.minSubItems ?? 0) + '–' + slot.maxSubItems + ' câu con' : null,
-                          ].filter(Boolean)
-                          return (
-                          <li key={slot.id} className="flex items-start gap-2.5 py-2.5 text-xs text-[#1E3A5F]">
-                            <span className="shrink-0 rounded-lg bg-[#DDEDFC] px-2 py-1 font-bold text-[#174379]">Câu {slot.globalOrderIndex}</span>
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <p className="wrap-anywhere text-sm font-semibold text-[#0F2854]">{slot.questionTypeName}</p>
-                              {slotMetaParts.length > 0 && <p>{slotMetaParts.join(' · ')}</p>}
-                              {slot.scoringRuleNotes?.trim() && (
-                                <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
-                                  <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>
-                                  {slot.scoringRuleNotes}
-                                </p>
-                              )}
-                              {slot.authoringGuidelineNotes?.trim() && (
-                                <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
-                                  <strong className="text-[#0F2854]">Quy chuẩn soạn đề riêng: </strong>
-                                  {slot.authoringGuidelineNotes}
-                                </p>
-                              )}
-                            </div>
-                            <span className={cn(ds.successChip, 'shrink-0 border-[#9ACBB7] bg-[#DFF3E9] text-[#155946]')}>{slot.maxPoints.toFixed(2)} đ</span>
-                          </li>
-                          )
-                        })}
-                      </ul>
-                    </details>
-                  ))}
-                </section>
-                )
-              })()}
+              !requestBlueprint ? <EmptyState compact icon={BookOpen} title="Chưa có khung đề" /> : (
+                <BlueprintSections key={requestBlueprint.id} blueprint={requestBlueprint} courseCode={courseCodes.get(detailRequest.courseId)} />
+              )}
           </div>
         </FormDialog>
       )}
@@ -1209,12 +1153,12 @@ export function ExamAuthoringPage() {
                 if (bankAssignBusyId) return
                 if (selectedCreateRequest) { void openAssignedAuthoring(selectedCreateRequest); return }
                 if (createRequestId !== '' || !proactiveBlueprint || createBlueprintId !== proactiveBlueprint.id || !selectedProactiveCourse) return
-                const blueprint = proactiveBlueprint
                 const course = selectedProactiveCourse
                 setBankAssignBusyId(course.id)
                 setAssignmentActionError('')
-                void Promise.all([courseCloService.list(course.id), courseQuestionTypeService.list(course.id, false)])
-                  .then(([clos, types]) => {
+                void Promise.all([courseCloService.list(course.id), courseQuestionTypeService.list(course.id, false),
+                  officialBlueprintService.getVersion(course.id, proactiveBlueprint.id)])
+                  .then(([clos, types, blueprint]) => {
                     setProactiveClos(clos.filter((clo) => clo.isActive))
                     setProactiveQuestionTypes(types.filter((type) => type.isActive))
                     setProactiveEditingAssignment(null)
@@ -1257,7 +1201,7 @@ export function ExamAuthoringPage() {
                 <div className="min-w-0 space-y-1.5">
                   <span className={fieldLabelClass(false)}>Khung đề</span>
                   <FilterDropMenu label="Chọn khung đề" value={createBlueprintId}
-                    options={proactiveBlueprint ? [{ value: proactiveBlueprint.id, label: `${proactiveBlueprint.name} · v${proactiveBlueprint.version}` }] : []}
+                      options={availableBlueprints.map(v => ({ value: v.id, label: v.name + ' · v' + v.version }))}
                     onChange={setCreateBlueprintId} wrapOptions className="w-full" disabled={Boolean(bankAssignBusyId)}
                     emptyText={proactiveCourseId ? 'Không có khung đề đang hoạt động' : 'Chọn môn học trước'} />
                 </div>

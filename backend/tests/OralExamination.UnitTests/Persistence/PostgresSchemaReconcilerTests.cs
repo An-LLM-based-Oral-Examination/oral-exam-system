@@ -199,7 +199,8 @@ public class PostgresSchemaReconcilerTests
             "20261217144432_RecordingPolicyAndDeferredGrading",
             "20261218084812_RequireWordPronunciationReview",
             "20261218120022_RecordingTakeChoices",
-            "20261218160050_ShiftExamDistribution");
+            "20261218160050_ShiftExamDistribution",
+            "20261219063721_IndependentOfficialBlueprints");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

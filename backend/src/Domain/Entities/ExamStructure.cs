@@ -7,6 +7,7 @@ namespace OralExamination.Domain.Entities;
 public partial class ExamStructure
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BlueprintGroupId { get; set; }
     public Guid CourseId { get; set; }
     public Guid CreatedBy { get; set; }
     public string Name { get; set; } = null!;

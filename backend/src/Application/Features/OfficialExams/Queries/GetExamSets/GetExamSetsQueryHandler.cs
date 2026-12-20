@@ -114,7 +114,7 @@ public sealed class GetExamSetsQueryHandler(IApplicationDbContext context)
 
         var query = context.ExamSets
             .AsNoTracking()
-            .Where(es => es.CourseId == effectiveCourseId);
+            .Where(es => !es.IsSampleSet && es.CourseId == effectiveCourseId);
 
         if (hasStructureId)
         {

@@ -1,3 +1,4 @@
+import { participationDone, canJoinStudentShift } from '@/lib/studentExamSchedule'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { HubConnectionState } from '@microsoft/signalr'
 import { DialogScope } from '@/design/DialogContext'
@@ -135,19 +136,6 @@ function questionLabel(shift: InClassShift) {
 
 function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không xử lý được ca thi trên lớp. Vui lòng thử lại.')
-}
-
-function participationDone(status?: string | null) {
-  const normalized = (status ?? '').toUpperCase()
-  return (
-    normalized === 'SUBMITTED' ||
-    normalized === 'GRADING' ||
-    normalized === 'AI_GRADED' ||
-    normalized === 'GRADED' ||
-    normalized === 'AUDITED' ||
-    normalized === 'FINALIZED' ||
-    normalized === 'COMPLETED'
-  )
 }
 
 function canViewPublishedResults(shift: InClassShift) {
@@ -1036,7 +1024,7 @@ export function StudentInClassExamPage() {
                 const inProgress = myStatusKey === 'JOINED' || myStatusKey === 'IN_PROGRESS'
                 const canSeeScores = canViewPublishedResults(shift)
                 const canOpenResults = alreadyDone && canSeeScores
-                const canOpenJoin = !alreadyDone && myStatusKey !== 'ABSENT' && shift.status === 'ACTIVE'
+                const canOpenJoin = canJoinStudentShift(shift)
                 const isInteractive = canOpenResults || canOpenJoin
                 const factClass = 'inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3A5F]'
                 return (

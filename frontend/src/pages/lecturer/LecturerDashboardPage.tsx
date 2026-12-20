@@ -1,6 +1,6 @@
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import {
   AlertCircle,
@@ -75,6 +75,14 @@ function getGreeting(hour: number) {
 }
 
 export function LecturerDashboardPage() {
+  const { hash, key } = useLocation()
+  useEffect(() => {
+    if (hash === '#assigned-courses') {
+      document.getElementById('assigned-courses')?.scrollIntoView?.({ block: 'start' })
+    } else if (!hash) {
+      document.getElementById('portal-main-content')?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [hash, key])
   const { user } = useAuth()
   const [questions, setQuestions] = useState<QuestionSummary[]>([])
   const [offerings, setOfferings] = useState<LecturerCourseOffering[]>([])
@@ -338,7 +346,7 @@ export function LecturerDashboardPage() {
         ))}
       </section>
 
-      <section className={ds.section}>
+      <section id="assigned-courses" className={cn(ds.section, 'scroll-mt-24')}>
         <div className={cn(ds.sectionHeader, 'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between')}>
           <div className={ds.sectionHeading}>
             <div className={ds.sectionTitleRow}>

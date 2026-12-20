@@ -1,3 +1,4 @@
+import { Sidebar } from '@/components/layout/Sidebar'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -407,7 +408,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.queryByText('Chưa tải được số giảng viên')).toBeNull()
   })
 
-  it('ExamPreparationPage falls back to current semester on invalid URL param and supports keyboard tab navigation', async () => {
+  it('ExamPreparationPage falls back to current semester on invalid URL param and opens the bank from the sidebar', async () => {
     vi.mocked(examPreparationService.list).mockResolvedValue([
       {
         id: 'prep-1',
@@ -460,6 +461,7 @@ describe('Production Hardening — TBM Slice', () => {
 
     render(
       <MemoryRouter initialEntries={['/department-head/exam-structures?semester=invalid-sem']}>
+        <Sidebar collapsed={false} mobileOpen={false} onCollapse={vi.fn()} onMobileClose={vi.fn()} />
         <Routes>
           <Route path="/department-head/exam-structures" element={<ExamPreparationPage />} />
         </Routes>
@@ -470,18 +472,15 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.getByRole('button', { name: 'Học kỳ' })).toHaveTextContent('Fall 2026')
     expect(officialExamService.getSessions).toHaveBeenCalledWith({}, expect.any(AbortSignal))
 
-    const prepTab = screen.getByRole('tab', { name: 'Chuẩn bị đề thi' })
-    const curationTab = screen.getByRole('tab', { name: 'Lọc kho kỳ sau' })
-    expect(prepTab).toHaveAttribute('aria-selected', 'true')
-    expect(prepTab).toHaveAttribute('tabindex', '0')
-    expect(curationTab).toHaveAttribute('tabindex', '-1')
-
-    fireEvent.keyDown(prepTab, { key: 'ArrowRight' })
-    expect(curationTab).toHaveAttribute('aria-selected', 'true')
-    expect(curationTab).toHaveAttribute('tabindex', '0')
-
-    fireEvent.keyDown(curationTab, { key: 'ArrowLeft' })
-    expect(prepTab).toHaveAttribute('aria-selected', 'true')
+    vi.mocked(lecturerAssignmentService.offerings).mockResolvedValue([])
+    const prep = screen.getByRole('link', { name: 'Chuẩn bị đề' })
+    const bank = screen.getByRole('link', { name: 'Ngân hàng đề' })
+    expect(prep).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(bank)
+    expect(bank).toHaveAttribute('aria-current', 'page')
+    expect(prep).not.toHaveAttribute('aria-current')
+    fireEvent.click(prep)
+    expect(prep).toHaveAttribute('aria-current', 'page')
   })
 
   it('useExamPreparationDetail passes AbortSignal to officialExamService.getSessions and aborts on unmount', async () => {

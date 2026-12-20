@@ -10,7 +10,6 @@ import {
   Compass,
   Database,
   Library,
-  UsersRound,
   type LucideIcon,
 } from 'lucide-react'
 import { PageBanner, SectionHeader } from '@/design/ui'
@@ -56,7 +55,7 @@ const WORKSPACE_ACTIONS: readonly WorkspaceActionItem[] = [
       'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] text-white shadow-[0_4px_10px_-3px_rgba(5,150,105,0.36)]',
   },
   {
-    title: 'Chuẩn bị đề thi',
+    title: 'Quản lý đề',
     description: 'Phân công soạn và bàn giao bộ đề thi thật cho Khảo thí.',
     to: EXAM_PREPARATION_PATH,
     icon: ClipboardList,
@@ -64,17 +63,17 @@ const WORKSPACE_ACTIONS: readonly WorkspaceActionItem[] = [
       'bg-[linear-gradient(135deg,#6D28D9_0%,#8B5CF6_100%)] text-white shadow-[0_4px_10px_-3px_rgba(109,40,217,0.36)]',
   },
   {
-    title: 'Quản lý môn học & Phân công giảng viên',
-    description: 'Cấu hình CLO, loại câu hỏi, khung đề 2 tầng và bộ đề.',
+    title: 'Quản lý môn học',
+    description: 'Phân công giảng viên, quản lý CLO, loại câu hỏi và khung đề.',
     to: ROUTE_PATHS.departmentHead.courses,
     icon: BookOpen,
     iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
   },
   {
-    title: 'Phân công giảng viên theo học kỳ',
-    description: 'Gán giảng viên phụ trách dạy và soạn đề theo từng kỳ.',
-    to: '/department-head/lecturer-assignments',
-    icon: UsersRound,
+    title: 'Ngân hàng đề',
+    description: 'Tra cứu, phân công soạn kho và duyệt bộ đề theo môn.',
+    to: EXAM_PREPARATION_PATH + '?view=bank',
+    icon: ClipboardList,
     iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
   },
   {

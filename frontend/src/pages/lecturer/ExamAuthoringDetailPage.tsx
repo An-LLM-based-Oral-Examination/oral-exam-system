@@ -5,7 +5,6 @@ import {
   BookOpenCheck,
   Check,
   Clock3,
-  FileCheck2,
   FilePenLine,
   Layers,
   Plus,
@@ -34,7 +33,6 @@ import { ExamPaperRows } from '@/components/official-exams/ExamPreparationLists'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
 import { ExamPaperAuthoringDialog } from '@/components/official-exams/ExamPaperAuthoringDialog'
 import { ExamBlueprintDialog } from '@/components/official-exams/ExamPreparationDialogs'
-import { SamplePaperViewerDialog } from '@/components/official-exams/SamplePaperDialogs'
 import {
   DIFFICULTY_LABELS,
   getHandedOverSetIds,
@@ -69,7 +67,6 @@ export function ExamAuthoringDetailPage() {
   const [selectedId, setSelectedId] = useState<string>()
   const [editing, setEditing] = useState<string | null>()
   const [showBlueprint, setShowBlueprint] = useState(false)
-  const [showSample, setShowSample] = useState(false)
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [submitIds, setSubmitIds] = useState<string[]>()
   const [submitError, setSubmitError] = useState('')
@@ -221,13 +218,6 @@ export function ExamAuthoringDetailPage() {
   const locked =
     data.session?.status !== 'scheduled' ||
     (prep.status === 'HANDED_OVER' && approved >= assignment.setCount)
-  const samplePaper = data.papers.find(
-    (p) =>
-      Boolean(p.isSampleSet) &&
-      p.structureId === assignment.structureId &&
-      p.isActive &&
-      p.status !== 'REJECTED',
-  )
   const committed = papers.filter(
     (p) =>
       ['OFFICIAL', 'SUBMITTED_FOR_REVIEW'].includes(p.status) ||
@@ -387,16 +377,6 @@ export function ExamAuthoringDetailPage() {
             </div>
             <div className="flex w-full max-w-xs flex-col gap-3 lg:w-56">
               <div className="flex flex-wrap justify-end gap-2">
-                {samplePaper && (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    onClick={() => setShowSample(true)}
-                  >
-                    <FileCheck2 className="size-4" />
-                    Xem đề mẫu tham khảo
-                  </button>
-                )}
                 <button
                   type="button"
                   className={ds.outlineButton}
@@ -1077,13 +1057,6 @@ export function ExamAuthoringDetailPage() {
             </div>
           )}
         </FormDialog>
-      )}
-      {showSample && samplePaper && (
-        <SamplePaperViewerDialog
-          paper={samplePaper}
-          clos={data.clos}
-          onClose={() => setShowSample(false)}
-        />
       )}
       {deletingPaper && (
         <FormDialog

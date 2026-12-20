@@ -16,6 +16,7 @@ interface QuestionImageProps {
   showCaption?: boolean
   /** Draw own border/background. Turn off when nested inside a shared frame. */
   framed?: boolean
+  previewOnly?: boolean
   triggerLabel?: string
 }
 
@@ -26,6 +27,7 @@ export function QuestionImage({
   fillHeight = false,
   showCaption = true,
   framed = true,
+  previewOnly = false,
   triggerLabel,
 }: QuestionImageProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
@@ -65,7 +67,22 @@ export function QuestionImage({
 
   return (
     <>
-      {triggerLabel ? (
+      {previewOnly ? (
+        <button
+          type="button"
+          aria-label="Phóng to hình ảnh câu hỏi"
+          aria-haspopup="dialog"
+          onClick={() => setIsExpanded(true)}
+          className={cn('mx-auto block w-fit max-w-full cursor-zoom-in overflow-hidden rounded-lg transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]', className)}
+        >
+          <img
+            src={resolvedImageUrl}
+            alt={altText}
+            onError={() => setFailedUrl(resolvedImageUrl)}
+            className="max-h-[min(20rem,40dvh)] max-w-full object-contain transition duration-200 hover:brightness-95 motion-safe:hover:scale-[1.02]"
+          />
+        </button>
+      ) : triggerLabel ? (
         <button
           type="button"
           onClick={() => setIsExpanded(true)}

@@ -293,7 +293,7 @@ export function ExamPaperReviewDrawer({
             </div>
           </div>
         }
-        footer={sidePanel ? (sidePanelActions && (
+        footer={sidePanel && !canReview ? (sidePanelActions && (
           <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-[#9EB7D2] bg-white px-5 py-3">
             {sidePanelActions}
           </div>

@@ -194,6 +194,8 @@ export interface OfficialBlueprintSectionInput {
 }
 
 export interface SaveOfficialBlueprintRequest {
+  structureId?: string
+  createIndependent?: boolean
   name: string
   sections: OfficialBlueprintSectionInput[]
 }
@@ -278,6 +280,7 @@ export interface SaveOfficialBlueprintResponse {
 }
 
 export interface OfficialBlueprintVersionSummaryDto {
+  blueprintGroupId?: string
   id: string
   courseId: string
   name: string

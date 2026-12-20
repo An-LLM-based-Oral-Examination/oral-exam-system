@@ -220,6 +220,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         var activeStructureByCourse = activeStructures
             .GroupBy(structure => structure.CourseId)
+            .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.First().Id);
 
         var createdEntities = new List<OfficialExamSession>();

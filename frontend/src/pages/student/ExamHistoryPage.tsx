@@ -25,6 +25,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { isPublishedOfficialTicket } from '@/lib/officialExamStatus'
+import { officialTicketStatus, readOfficialTickets, SUBMITTED_OR_FINISHED_TICKET_STATUSES, type LiveOfficialExamSummary } from '@/lib/studentExamSchedule'
 import {
   resolveSubItemMaxPointsFromGroup,
 } from '@/lib/mf04V4Archetypes'
@@ -44,44 +45,6 @@ import type {
   StudentOfficialExamGrade,
   StudentOfficialExamQuestionScorecard,
 } from '@/types/officialExam.types'
-
-interface LiveOfficialExamSummary {
-  ticketId: string
-  shiftId: string
-  courseCode: string
-  courseName: string
-  sessionTitle: string
-  shiftName: string
-  roomLab: string
-  examDate: string
-  startTime: string
-  endTime: string
-  seatNumber: number
-  status: string
-  shiftStatus?: string
-  submittedAt?: string | null
-  isAbsent?: boolean
-  isSuspended?: boolean
-  suspensionReason?: string | null
-  hasNoAnswers?: boolean
-  finalScore: number | null
-  isLocked: boolean
-  isGradesPublished?: boolean
-  gradesPublishedAt?: string | null
-  studentAcknowledgementStatus: string
-}
-
-/**
- * The official-grade endpoint deliberately rejects every state before publication.
- * Keep those tickets in the exam workspace, not in this published-results view.
- */
-function unwrapDashboardPayload<T>(payload: unknown): T {
-  if (payload && typeof payload === 'object') {
-    const record = payload as Record<string, unknown>
-    return (record.value ?? record.Value ?? record.data ?? record.Data ?? payload) as T
-  }
-  return payload as T
-}
 
 function extractErrorMessage(error: unknown, fallback = 'Không thể tải dữ liệu lịch sử.') {
   return userMessage(error, fallback)
@@ -1043,31 +1006,7 @@ function OfficialExamLists({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
-  const SUBMITTED_OR_FINISHED_TICKET_STATUSES = new Set([
-    'SUBMITTED',
-    'AI_GRADED',
-    'AUDITED',
-    'LOCKED',
-    'PUBLISHED',
-  ])
-  const statusOf = (ticket: LiveOfficialExamSummary) => {
-    if (isPublishedOfficialTicket(ticket.status, ticket)) return 'published'
-    const shiftStatus = (ticket.shiftStatus ?? '').trim().toLowerCase()
-    const ticketStatus = ticket.status.trim().toUpperCase()
-    if (shiftStatus === 'cancelled') {
-      return 'cancelled'
-    }
-    if (shiftStatus === 'completed' || shiftStatus === 'closed') {
-      return 'awaiting'
-    }
-    if (Boolean(ticket.submittedAt) || SUBMITTED_OR_FINISHED_TICKET_STATUSES.has(ticketStatus)) {
-      return 'awaiting'
-    }
-    if (Date.parse(ticket.endTime) <= now) return 'awaiting'
-    if (shiftStatus === 'in_progress' || ticketStatus === 'IN_PROGRESS') return 'live'
-    if (shiftStatus === 'scheduled') return 'upcoming'
-    return Date.parse(ticket.startTime) <= now ? 'live' : 'upcoming'
-  }
+  const statusOf = (ticket: LiveOfficialExamSummary) => officialTicketStatus(ticket, now)
   const filters = [
     { value: 'all', label: 'Tất cả', count: tickets.length },
     { value: 'upcoming', label: 'Sắp tới', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
@@ -1297,58 +1236,7 @@ export function StudentOfficialExamsPage() {
     if (historyEpochRef.current !== requestEpoch) return
 
     if (dashboardRes.status === 'fulfilled') {
-      const dashboard = unwrapDashboardPayload<Record<string, unknown>>(dashboardRes.value.data)
-      const raw = dashboard.officialExamTickets ?? dashboard.OfficialExamTickets
-      const list = Array.isArray(raw) ? raw : []
-      setOfficialItems(
-        list
-          .map((value) => {
-            const record = value as Record<string, unknown>
-            const read = (key: string) =>
-              record[key] ?? record[key.charAt(0).toUpperCase() + key.slice(1)]
-            const rawIsGradesPublished = read('isGradesPublished')
-            const rawGradesPublishedAt = read('gradesPublishedAt')
-            return {
-              ticketId: String(read('ticketId') ?? ''),
-              shiftId: String(read('shiftId') ?? ''),
-              courseCode: String(read('courseCode') ?? ''),
-              courseName: String(read('courseName') ?? ''),
-              sessionTitle: String(read('sessionTitle') ?? ''),
-              shiftName: String(read('shiftName') ?? ''),
-              roomLab: String(read('roomLab') ?? ''),
-              examDate: String(read('examDate') ?? ''),
-              startTime: String(read('startTime') ?? ''),
-              endTime: String(read('endTime') ?? ''),
-              seatNumber: Number(read('seatNumber') ?? 0),
-              status: String(read('status') ?? ''),
-              shiftStatus: typeof read('shiftStatus') === 'string' ? String(read('shiftStatus')) : undefined,
-              submittedAt: typeof read('submittedAt') === 'string' ? String(read('submittedAt')) : null,
-              isAbsent: read('isAbsent') === true,
-              isSuspended: read('isSuspended') === true,
-              suspensionReason:
-                typeof read('suspensionReason') === 'string'
-                  ? String(read('suspensionReason'))
-                  : null,
-              hasNoAnswers:
-                typeof read('hasNoAnswers') === 'boolean' ? Boolean(read('hasNoAnswers')) : undefined,
-              finalScore:
-                typeof read('finalScore') === 'number' ? Number(read('finalScore')) : null,
-              isLocked: Boolean(read('isLocked')),
-              isGradesPublished:
-                typeof rawIsGradesPublished === 'boolean' ? rawIsGradesPublished : undefined,
-              gradesPublishedAt:
-                typeof rawGradesPublishedAt === 'string'
-                  ? rawGradesPublishedAt
-                  : rawGradesPublishedAt === null
-                    ? null
-                    : undefined,
-              studentAcknowledgementStatus: String(
-                read('studentAcknowledgementStatus') ?? 'PENDING',
-              ),
-            }
-          })
-          .filter((item) => item.ticketId),
-      )
+      setOfficialItems(readOfficialTickets(dashboardRes.value.data))
     } else {
       setOfficialItems([])
     }

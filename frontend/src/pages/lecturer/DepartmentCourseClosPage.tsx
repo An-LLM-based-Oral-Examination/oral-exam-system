@@ -1,8 +1,10 @@
+import { FilterSwitch } from '@/components/common/FilterSwitch'
+import { useCourseList } from '@/components/official-exams/useCourseList'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { TextareaField } from '@/components/common/TextareaField'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { BookOpenCheck, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { BookOpenCheck, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -25,8 +27,8 @@ const freshForm = (orderIndex = 1): UpdateCourseCloInput => ({ cloCode: '', desc
 
 export default function DepartmentCourseClosPage({
   managedCourse,
-  onClosChanged,
-}: { managedCourse?: ManagedCloCourse; onClosChanged?: () => void } = {}) {
+  onClosChanged, onSummaryChange,
+}: { managedCourse?: ManagedCloCourse; onClosChanged?: () => void; onSummaryChange?: (active: number, total: number) => void } = {}) {
   const [courses, setCourses] = useState<ManagedCloCourse[]>([])
   const [selectedCourseId, setCourseId] = useState('')
   const courseId = managedCourse?.id ?? selectedCourseId
@@ -172,6 +174,11 @@ export default function DepartmentCourseClosPage({
     }
   }
 
+  useEffect(() => {
+    if (!loading && !loadError) onSummaryChange?.(clos.filter(row => row.isActive).length, clos.length)
+  }, [clos, loading, loadError, onSummaryChange])
+
+  const catalog = useCourseList(clos, 'Tìm mã, nội dung CLO...', row => [row.cloCode, row.description].join(' '), row => row.isActive)
   return <div className={managedCourse ? 'space-y-4' : ds.page}>
     {!managedCourse && <header className={cn(ds.section, ds.sectionHeader)}>
       <div className={ds.sectionTitleRow}>
@@ -190,7 +197,7 @@ export default function DepartmentCourseClosPage({
             <h2 className={ds.sectionTitle}>Danh sách CLO</h2>
             {!loading && !loadError && <span className={ds.sectionBadge}>{clos.length} CLO</span>}
           </div>
-          {!managedCourse && <p className={ds.sectionHint}>Chuẩn đầu ra của môn học</p>}
+          <p className={ds.sectionHint}>Quản lý chuẩn đầu ra và mức Bloom mục tiêu của môn học.</p>
         </div>
         {(managedCourse || courses.length > 0) && <div className="flex min-w-0 flex-wrap items-center gap-2">
       {!managedCourse && (
@@ -210,6 +217,8 @@ export default function DepartmentCourseClosPage({
           />
         </div>
       )}
+          {catalog.visibilitySwitch}
+          {catalog.search}
       <RefreshButton
         onClick={() => { prepareLoad(); setRevision(value => value + 1) }}
         disabled={loading || busy}
@@ -219,7 +228,7 @@ export default function DepartmentCourseClosPage({
       </button>
         </div>}
       </div>
-      <div className={cn(ds.sectionBody, !loading && !loadError && clos.length > 0 && 'py-0 sm:py-0')}>
+        <div className={loading || loadError || !catalog.rows.length ? ds.sectionBody : undefined}>
     {loading ? <p role="status">Đang tải CLO...</p> : loadError
       ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f5c2c7] bg-[#fff0f1] p-3.5 text-sm text-[#9f1239]">
           <span>{loadError}</span>
@@ -242,8 +251,9 @@ export default function DepartmentCourseClosPage({
             action={<button type="button" className={ds.primaryButton} disabled={busy} onClick={() => startEdit()}>
               <Plus className="size-4" aria-hidden="true" /> Thêm CLO
             </button>} />
-        : <ul aria-label="Danh sách CLO" className="divide-y divide-[#CBD8E6]">
-            {clos.map((clo) => {
+          : !catalog.rows.length ? <EmptyState icon={BookOpenCheck} title="Không tìm thấy CLO phù hợp" />
+          : <ul aria-label="Danh sách CLO" className="divide-y divide-[#B5D0EA]">
+            {catalog.rows.map((clo) => {
               const createdAt = new Date(clo.createdAt)
 
               return (
@@ -254,14 +264,14 @@ export default function DepartmentCourseClosPage({
                   startEdit(clo)
                 }}
                 className={cn(
-                  'flex flex-wrap items-center gap-3 py-4 transition-colors lg:grid lg:grid-cols-[minmax(0,1fr)_140px_auto]',
+                  'flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5 transition-colors lg:grid lg:grid-cols-[minmax(0,1fr)_140px_auto]',
                   !busy && 'cursor-pointer hover:bg-[#EBF5FC]',
                 )}
               >
                 <div className="min-w-0 basis-full [overflow-wrap:anywhere] lg:pr-12">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D]">{clo.cloCode}</span>
-                    <span className={cn('rounded-full border border-[#9EB7D2] px-2 py-1 text-xs font-bold whitespace-nowrap', clo.isActive ? 'bg-[#eaf9f4] text-[#17745b]' : 'bg-[#EEF3F8] text-[#1E3A5F]')}>
+                  <span className={clo.isActive ? ds.successChip : ds.mutedChip}>
                       {clo.isActive ? 'Hoạt động' : 'Ngừng sử dụng'}
                     </span>
                   </div>
@@ -285,7 +295,7 @@ export default function DepartmentCourseClosPage({
                   </button>
                   <button
                     type="button"
-                    className={cn(button, 'h-9 border-rose-500 bg-[#fff7f8] px-3 text-xs text-[#b8344b] enabled:hover:border-[#b8344b] enabled:hover:bg-[#ffe9ed]')}
+                    className={cn(ds.dangerOutlineButton, 'h-9 px-3 text-xs')}
                     aria-label={`Xóa ${clo.cloCode}`}
                     disabled={busy}
                     onClick={() => { setDeleting(clo); setError(''); setNotice('') }}
@@ -298,65 +308,93 @@ export default function DepartmentCourseClosPage({
             })}
           </ul>)}
       </div>
+        {!loading && !loadError && catalog.pagination}
     </section>
     {editing && <FormDialog
-      eyebrow="Chi tiết môn học"
+      eyebrow={managedCourse?.code ?? courses.find(course => course.id === courseId)?.code}
       title={editing === 'new' ? 'Thêm chuẩn đầu ra' : `Sửa ${editing.cloCode}`}
       icon={BookOpenCheck}
       size="sm"
       busy={busy}
       onClose={() => setEditing(null)}
-      footer={<SubmitDialogFooter
-              form="department-clo-form"
-              label="Lưu CLO"
-              busyLabel="Đang lưu…"
-              busy={busy}
-              icon={Save}
-              onCancel={() => setEditing(null)}
-            />}
+      footer={
+        <SubmitDialogFooter
+          form="department-clo-form"
+          label="Lưu CLO"
+          busyLabel="Đang lưu…"
+          busy={busy}
+          onCancel={() => setEditing(null)}
+        />
+      }
     >
-      <form id="department-clo-form" noValidate onSubmit={event => void save(event)} className="grid gap-3 sm:grid-cols-2">
-        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800 sm:col-span-2">{error}</p>}
-        <label className="block min-w-0">
-          <span className={fieldLabelClass(Boolean(fieldErrors.cloCode))}>Mã CLO</span>
-          <input className={cn(control, 'mt-1.5', fieldErrors.cloCode && fieldInvalidClass)} aria-invalid={Boolean(fieldErrors.cloCode)} aria-describedby={fieldErrors.cloCode ? 'clo-code-error' : undefined} placeholder="Ví dụ: CLO1" value={form.cloCode} maxLength={30} required disabled={busy} onChange={event => updateForm('cloCode', event.target.value)} />
-          {fieldErrors.cloCode && <div id="clo-code-error" role="alert"><FieldError message={fieldErrors.cloCode} /></div>}
-        </label>
-        <div className="min-w-0">
-          <span className={fieldLabelClass(Boolean(fieldErrors.bloomLevel))}>Bloom mục tiêu</span>
-          <FilterDropMenu
-            label="Bloom mục tiêu"
-            className="mt-1.5"
-            disabled={busy}
-            invalid={Boolean(fieldErrors.bloomLevel)}
-            value={form.bloomLevel}
-            menuMinWidth={0}
-            options={CLO_BLOOM_LEVELS.map((level) => ({ value: level, label: level }))}
-            onChange={(value) => updateForm('bloomLevel', value as CloBloomLevel)}
-          />
-          <p className="mt-1.5 text-xs leading-relaxed text-[#1E3A5F]">Mức tư duy mà sinh viên cần đạt</p>
-          {fieldErrors.bloomLevel && <div role="alert"><FieldError message={fieldErrors.bloomLevel} /></div>}
+      <form id="department-clo-form" noValidate onSubmit={event => void save(event)} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:items-start">
+          <div className="min-w-0">
+            <label htmlFor="clo-code" className={cn(fieldLabelClass(Boolean(fieldErrors.cloCode)), 'block', "after:text-[#c2415b] after:content-['_*']")}>
+              Mã CLO
+            </label>
+            <input
+              id="clo-code"
+              className={cn(control, 'mt-1.5 font-mono uppercase', fieldErrors.cloCode && fieldInvalidClass)}
+              aria-invalid={Boolean(fieldErrors.cloCode)}
+              aria-describedby={fieldErrors.cloCode ? 'clo-code-error' : undefined}
+              placeholder="VD: CLO1"
+              value={form.cloCode}
+              maxLength={30}
+              required
+              disabled={busy}
+              onChange={event => updateForm('cloCode', event.target.value)}
+            />
+            {fieldErrors.cloCode && <div id="clo-code-error" role="alert"><FieldError message={fieldErrors.cloCode} /></div>}
+          </div>
+          <div className="min-w-0">
+            <span className={cn(fieldLabelClass(Boolean(fieldErrors.bloomLevel)), 'block')}>
+              Bloom mục tiêu <span className="text-[#c2415b]">*</span>
+            </span>
+            <FilterDropMenu
+              label="Bloom mục tiêu"
+              className="mt-1.5"
+              disabled={busy}
+              invalid={Boolean(fieldErrors.bloomLevel)}
+              value={form.bloomLevel}
+              menuMinWidth={0}
+              wrapOptions
+              options={CLO_BLOOM_LEVELS.map(level => ({ value: level, label: level }))}
+              onChange={value => updateForm('bloomLevel', value as CloBloomLevel)}
+            />
+            {fieldErrors.bloomLevel && <div role="alert"><FieldError message={fieldErrors.bloomLevel} /></div>}
+          </div>
         </div>
-        <TextareaField label="Tên / mô tả chuẩn đầu ra" error={fieldErrors.description} wrapperClassName="sm:col-span-2"    placeholder="Nhập kiến thức hoặc năng lực sinh viên cần đạt" rows={3} maxLength={1000} required disabled={busy} value={form.description} onChange={event => updateForm('description', event.target.value)} />
-
+        <TextareaField
+          label={<span className="after:text-[#c2415b] after:content-['_*']">Tên / mô tả chuẩn đầu ra</span>}
+          placeholder="Nhập kiến thức hoặc năng lực sinh viên cần đạt"
+          className="h-auto min-h-0 resize-none overflow-y-auto leading-5"
+          error={fieldErrors.description}
+          rows={3}
+          maxLength={1000}
+          required
+          disabled={busy}
+          value={form.description}
+          onChange={event => updateForm('description', event.target.value)}
+        />
         {editing !== 'new' && (
-          <button
-            type="button"
-            role="switch"
-            aria-label="Hoạt động"
-            aria-checked={form.isActive}
-            disabled={busy}
-            onClick={() => setForm({ ...form, isActive: !form.isActive })}
-            className="flex w-full items-center justify-between gap-3 rounded-xl border border-[#7290B0] bg-white px-3 py-3 text-left transition enabled:hover:border-[#4988C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:opacity-50 sm:col-span-2"
-          >
-            <span>
-              <span className="block text-sm font-bold text-[#0F2854]">Hoạt động</span>
-              <span className="mt-0.5 block text-xs leading-relaxed text-[#1E3A5F]">Cho phép chọn CLO khi tạo câu hỏi.</span>
-            </span>
-            <span aria-hidden="true" className={cn('relative h-6 w-11 shrink-0 rounded-full transition-colors', form.isActive ? 'bg-[#16836a]' : 'bg-[#64748b]')}>
-              <span className={cn('absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow-sm transition-transform motion-reduce:transition-none', form.isActive && 'translate-x-5')} />
-            </span>
-          </button>
+          <fieldset disabled={busy} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-[#CBD8E6] pt-3 disabled:opacity-60">
+            <div className="min-w-0 flex-1 basis-52">
+              <p className="text-sm font-bold text-[#0F2854]">Trạng thái sử dụng</p>
+              <p className="mt-1 text-xs text-[#365579]">
+                {form.isActive ? 'Có thể chọn CLO khi tạo câu hỏi mới.' : 'Ẩn CLO khỏi danh sách chọn khi tạo câu hỏi mới.'}
+              </p>
+            </div>
+            <FilterSwitch
+              checked={form.isActive}
+              onChange={value => updateForm('isActive', value)}
+              label={form.isActive ? 'Hoạt động' : 'Ngừng sử dụng'}
+              title="Cho phép sử dụng chuẩn đầu ra này"
+            />
+          </fieldset>
+        )}
+        {error && (
+          <p role="alert" className="rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]">{error}</p>
         )}
       </form>
     </FormDialog>}

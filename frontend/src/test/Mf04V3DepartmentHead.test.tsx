@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CourseExamSetBankPanel } from '@/components/official-exams/CourseExamSetBankPanel'
 import { CourseQuestionTypesPanel } from '@/components/official-exams/CourseQuestionTypesPanel'
 import { ExamBankDeliverySelector } from '@/components/official-exams/ExamBankDeliverySelector'
-import { OfficialBlueprintEditorPanel } from '@/components/official-exams/OfficialBlueprintEditorPanel'
+import {
+  CourseBlueprintList,
+  OfficialBlueprintEditorPanel,
+} from '@/components/official-exams/OfficialBlueprintEditorPanel'
 import { ExamPreparationDetailPage } from '@/pages/department-head/ExamPreparationDetailPage'
 import { classService } from '@/services/class.service'
 import { courseCloService } from '@/services/courseClo.service'
@@ -45,6 +48,8 @@ vi.mock('@/services/officialBlueprint.service', () => ({
     save: vi.fn(),
     listVersions: vi.fn(),
     getVersion: vi.fn(),
+    activateVersion: vi.fn(),
+    deactivateVersion: vi.fn(),
   },
 }))
 
@@ -172,10 +177,7 @@ function makeBlueprint(overrides: Partial<OfficialBlueprintDto> = {}): OfficialB
   }
 }
 
-function makeBankItem(
-  id: string,
-  overrides: Partial<ExamSetBankItemDto> = {},
-): ExamSetBankItemDto {
+function makeBankItem(id: string, overrides: Partial<ExamSetBankItemDto> = {}): ExamSetBankItemDto {
   return {
     id,
     courseId: 'course-1',
@@ -343,7 +345,10 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(await screen.findByText('Phân tích tình huống mở')).toBeInTheDocument()
 
     // Toggle active on code: null item does not throw TypeError and preserves code: null
-    fireEvent.click(screen.getByRole('button', { name: 'Tắt' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }))
+    const statusDialog = screen.getByRole('dialog', { name: 'Cập nhật loại câu hỏi' })
+    fireEvent.click(within(statusDialog).getByRole('switch', { name: 'Hoạt động' }))
+    fireEvent.click(within(statusDialog).getByRole('button', { name: 'Lưu thay đổi' }))
     await waitFor(() =>
       expect(courseQuestionTypeService.update).toHaveBeenCalledWith(
         'course-1',
@@ -380,6 +385,185 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(within(deleteDialog).queryByText(/isActive = false/i)).toBeNull()
   })
 
+  it('lists independent v1 blueprints, keeping old versions and disabled groups out of the default rows', async () => {
+    const summary = { ...makeBlueprint(), sectionCount: 1, requiredSetCount: 1, isActive: true }
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      { ...summary, id: 'old', name: 'Lịch sử', isActive: false, blueprintGroupId: 'mid' },
+      { ...summary, id: 'mid', name: 'Giữa kỳ', version: 2, blueprintGroupId: 'mid' },
+      { ...summary, id: 'final', name: 'Cuối kỳ', blueprintGroupId: 'final' },
+      { ...summary, id: 'retake', name: 'Thi lại', blueprintGroupId: 'retake' },
+      { ...summary, id: 'disabled', name: 'Đã tắt', blueprintGroupId: 'disabled', isActive: false },
+    ])
+    render(<CourseBlueprintList courseId="course-1" courseCode="SWP391" />)
+    expect(await screen.findByText('Giữa kỳ')).toBeVisible()
+    expect(screen.getByText('Cuối kỳ')).toBeVisible()
+    expect(screen.getByText('Thi lại')).toBeVisible()
+    expect(screen.queryByText('Lịch sử')).toBeNull()
+    expect(screen.queryByText('Đã tắt')).toBeNull()
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByText('Đã tắt')).toBeVisible()
+    expect(screen.queryByText('Lịch sử')).toBeNull()
+    expect(screen.queryByRole('button', { name: /đề mẫu/i })).toBeNull()
+  })
+
+  it('keeps five blueprints per page and resets navigation when searching', async () => {
+    const items = Array.from({ length: 6 }, (_, index) => ({
+      ...makeBlueprint(),
+      id: String(index),
+      blueprintGroupId: String(index),
+      sectionCount: 1,
+      name: 'Khung ' + (index + 1),
+    }))
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue(items)
+    vi.mocked(officialBlueprintService.getVersion).mockImplementation(
+      async (_, id) => items[Number(id)],
+    )
+    render(<CourseBlueprintList courseId="course-1" courseCode="SWP391" />)
+    const list = within(await screen.findByRole('list', { name: 'Danh sách khung đề' }))
+    expect(list.getAllByRole('listitem')).toHaveLength(5)
+    fireEvent.click(list.getByText('Khung 5'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Khung đề sau' }))
+    expect(list.getByText('Khung 6')).toBeVisible()
+    expect(list.getAllByRole('listitem')).toHaveLength(1)
+    const search = screen.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'khung 2' } })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(list.getByText('Khung 2')).toBeVisible()
+    fireEvent.change(search, { target: { value: '' } })
+    expect(list.getByText('Khung 1')).toBeVisible()
+  })
+
+  it('switches versions within a blueprint, navigates by group and confirms deactivation', async () => {
+    const summary = { ...makeBlueprint(), sectionCount: 1, blueprintGroupId: 'a' }
+    const active = { ...summary, id: 'a2', name: 'A', version: 2 }
+    const base = summary.sections[0]
+    const old = {
+      ...summary,
+      id: 'a1',
+      name: 'A cũ',
+      isActive: false,
+      sectionCount: 2,
+      sections: [
+        {
+          ...base,
+          id: 'sec-2',
+          title: 'Phần 2: Ứng dụng',
+          durationMinutes: 12,
+          orderIndex: 2,
+          slots: [makeBlueprintSlot(2, { sectionId: 'sec-2', maxPoints: 6 })],
+        },
+        { ...base, durationMinutes: 8, slots: [makeBlueprintSlot(1, { maxPoints: 4 })] },
+      ],
+    }
+    const next = { ...summary, id: 'b', name: 'B', blueprintGroupId: 'b' }
+    const items = [active, old, next]
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue(items)
+    vi.mocked(officialBlueprintService.getVersion).mockImplementation(async (_, id) =>
+      items.find((item) => item.id === id)!,
+    )
+    vi.mocked(officialBlueprintService.deactivateVersion).mockResolvedValue(undefined)
+    render(<CourseBlueprintList courseId="course-1" courseCode="SWP391" />)
+    fireEvent.click(await screen.findByText('A'))
+    const drawer = await screen.findByRole('dialog', { name: 'A' })
+    expect(drawer).not.toHaveAttribute('aria-modal', 'true')
+    const structure = await within(drawer).findByRole('region', { name: 'Cấu trúc khung đề' })
+    expect(within(structure).getByText('Câu 1')).toBeVisible()
+    expect(within(structure).getByText('10.00 đ')).toBeVisible()
+    expect(within(structure).getAllByText('5.00 đ')).toHaveLength(2)
+    expect(structure.querySelector('details')).toBeNull()
+    expect(within(structure).queryByRole('tablist')).toBeNull()
+    expect(within(structure).queryByText('Quy định chi tiết')).toBeNull()
+    expect(within(structure).getAllByText('Trả lời')).toHaveLength(2)
+    expect(within(structure).getAllByText('Phương thức chấm')).toHaveLength(2)
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Xem phiên bản' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Phiên bản 1' }))
+    expect(await screen.findByRole('dialog', { name: 'A cũ' })).toBeVisible()
+    const tabs = within(
+      await within(drawer).findByRole('tablist', { name: 'Các phần trong khung đề' }),
+    )
+    const first = tabs.getByRole('tab', { name: /Phần 1.*4.00 đ/ })
+    expect(first).toHaveAttribute('aria-selected', 'true')
+    expect(within(drawer).getByRole('heading', { name: 'Nền tảng' })).toBeVisible()
+    expect(within(drawer).queryByText('Câu 2')).toBeNull()
+    fireEvent.click(tabs.getByRole('tab', { name: /Phần 2.*6.00 đ/ }))
+    expect(within(drawer).getByText('Câu 2')).toBeVisible()
+    expect(within(drawer).queryByText('Câu 1')).toBeNull()
+    expect(within(drawer).getByRole('heading', { name: 'Ứng dụng' })).toBeVisible()
+    expect(within(drawer).queryByRole('button', { name: 'Chỉnh sửa' })).toBeNull()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Khung đề sau' }))
+    expect(await screen.findByRole('dialog', { name: 'B' })).toBeVisible()
+    expect(within(drawer).queryByRole('button', { name: 'Xem phiên bản' })).toBeNull()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Ngừng sử dụng' }))
+    expect(officialBlueprintService.deactivateVersion).not.toHaveBeenCalled()
+    const confirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Ngừng sử dụng' }))
+    await waitFor(() =>
+      expect(officialBlueprintService.deactivateVersion).toHaveBeenCalledWith('course-1', 'b'),
+    )
+  })
+
+  it('opens the course editor without a second header and protects unsaved questions', async () => {
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
+    render(<CourseBlueprintList courseId="course-1" courseCode="SWP391" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo khung đề' }))
+    const form = within(await screen.findByRole('dialog', { name: 'Tạo khung đề' }))
+    const title = await form.findByLabelText('Tên Phần 1')
+    expect(form.getByLabelText('Tên khung đề *')).toHaveAttribute(
+      'placeholder',
+      'Ví dụ: Khung đề vấn đáp cuối kỳ',
+    )
+    expect(form.queryByText('Khung đề thi')).toBeNull()
+    expect(form.queryByText(/Lịch sử phiên bản/)).toBeNull()
+    fireEvent.click(form.getByRole('button', { name: 'Tiếp tục' }))
+    expect(form.getByRole('alert')).toHaveTextContent(/Nhập tên phần/)
+    expect(title).toHaveAccessibleDescription('Nhập tên phần, tối đa 150 ký tự.')
+    expect(form.queryByRole('button', { name: 'Sửa ngay' })).toBeNull()
+    expect(title).toBeVisible()
+    fireEvent.change(title, { target: { value: 'Kiến thức cơ bản' } })
+    expect(title).toBeVisible()
+    expect(form.getByLabelText('Điểm *')).not.toBeVisible()
+    fireEvent.click(form.getByRole('button', { name: 'Tiếp tục' }))
+    expect(title).not.toBeVisible()
+    expect(form.getByLabelText('Điểm *')).toBeVisible()
+    expect(form.queryByText('Thiết lập nâng cao')).toBeNull()
+    fireEvent.click(form.getByRole('button', { name: 'Thu gọn phần 1' }))
+    expect(form.getByLabelText('Điểm *')).toBeVisible()
+    fireEvent.click(form.getByRole('button', { name: 'Mở rộng phần 1' }))
+    fireEvent.click(form.getByRole('button', { name: 'Về phần 1' }))
+    expect(title).toBeVisible()
+    expect(title).toHaveValue('Kiến thức cơ bản')
+    fireEvent.click(form.getByRole('button', { name: 'Tiếp tục' }))
+    fireEvent.click(form.getByRole('button', { name: 'Thêm câu 2' }))
+    expect(form.getAllByLabelText('Điểm *')).toHaveLength(2)
+    const [first, second] = form.getAllByLabelText('Điểm *')
+    expect(first).not.toBeVisible()
+    expect(second).toBeVisible()
+    fireEvent.change(second, { target: { value: '0' } })
+    fireEvent.click(form.getByRole('button', { name: 'Thêm câu 3' }))
+    expect(form.getByRole('alert')).toHaveTextContent(/Nhập từ 0.01 đến 10 điểm/)
+    expect(form.getAllByLabelText('Điểm *')).toHaveLength(2)
+    fireEvent.click(form.getByRole('button', { name: /Thông tin phần/ }))
+    expect(second).toBeVisible()
+    fireEvent.change(second, { target: { value: '4.5' } })
+    fireEvent.click(form.getByRole('button', { name: 'Câu 1' }))
+    expect(first).toBeVisible()
+    expect(second).not.toBeVisible()
+    fireEvent.click(form.getByRole('button', { name: 'Câu 2' }))
+    expect(second).toBeVisible()
+    expect(second).toHaveValue(4.5)
+    fireEvent.click(form.getByRole('button', { name: 'Xóa vị trí 2 của Phần 1' }))
+    const confirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Hủy' }))
+    expect(form.getAllByLabelText('Điểm *')).toHaveLength(2)
+    fireEvent.click(form.getByRole('button', { name: 'Hủy' }))
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Tiếp tục sửa' }),
+    )
+    expect(title).toHaveValue('Kiến thức cơ bản')
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+  })
+
   it('OfficialBlueprintEditorPanel enforces BE bounds (section title<=150, totalSlots<=20, totalDuration<=180)', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
     vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
@@ -410,18 +594,16 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     const { unmount } = render(
       <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />,
     )
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    const saveBtn = screen.getByRole('button', { name: /Lưu Khung đề thi thật/i })
+    const saveBtn = screen.getByRole('button', { name: /Lưu khung đề/i })
 
     expect(screen.queryByLabelText(/Số bộ đề mục tiêu/i)).not.toBeInTheDocument()
-    const sec1Title = screen.getByLabelText(/Tiêu đề Phần 1/i) as HTMLInputElement
+    const sec1Title = screen.getByLabelText(/Tên Phần 1/i) as HTMLInputElement
     expect(sec1Title.maxLength).toBe(150)
     fireEvent.change(sec1Title, { target: { value: 'P'.repeat(151) } })
     fireEvent.click(saveBtn)
-    expect(
-      await screen.findByText('Phần 1: Vui lòng nhập tiêu đề Phần (tối đa 150 ký tự).'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('Nhập tên phần, tối đa 150 ký tự.')).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
     // Restore valid title -> 3. sum of section durations = 190 > 180
@@ -442,11 +624,13 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       title: `Phần ${idx + 1}`,
       description: null,
       durationMinutes: 1,
-      slots: [makeBlueprintSlot(idx + 1, {
-        sectionId: `sec-${idx + 1}`,
-        slotOrderInSection: 1,
-        maxPoints: idx < 19 ? 0.5 : 0.25,
-      })],
+      slots: [
+        makeBlueprintSlot(idx + 1, {
+          sectionId: `sec-${idx + 1}`,
+          slotOrderInSection: 1,
+          maxPoints: idx < 19 ? 0.5 : 0.25,
+        }),
+      ],
     }))
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
@@ -458,7 +642,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
     expect(await screen.findByText(/21\/20 câu/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     expect(
       await screen.findByText(
         'Tổng số câu hỏi toàn Khung đề phải từ 1 đến 20 câu (hiện tại: 21 câu).',
@@ -504,7 +688,9 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
             title: 'Phần cũ',
             description: 'Ghi chú phần cũ',
             durationMinutes: 20,
-            slots: [makeBlueprintSlot(1, { bloomLevel: null, cloId: null, cloCode: null, maxPoints: 10 })],
+            slots: [
+              makeBlueprintSlot(1, { bloomLevel: null, cloId: null, cloCode: null, maxPoints: 10 }),
+            ],
           },
         ],
       }),
@@ -523,8 +709,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     const previewDialog = await screen.findByRole('dialog', {
       name: /Khung đề v1: Khung đề kỳ trước/,
     })
-    expect(within(previewDialog).getByText(/Mức Bloom linh hoạt/)).toBeInTheDocument()
-    expect(within(previewDialog).getByText(/Bất kỳ CLO/)).toBeInTheDocument()
+    expect(within(previewDialog).queryByText(/Mức Bloom linh hoạt/)).toBeNull()
+    expect(within(previewDialog).queryByText(/Bất kỳ CLO/)).toBeNull()
     expect(within(previewDialog).getByText('Chỉ ghi âm')).toBeInTheDocument()
     unmount()
 
@@ -533,14 +719,30 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
       hasBlueprint: true,
       blueprint: makeBlueprint({
+        isReferenced: true,
         sections: [
           {
-            id: 'sec-1', orderIndex: 1, title: 'Phần 1', description: null, durationMinutes: 10,
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 10,
             slots: [makeBlueprintSlot(1, { bloomLevel: null, maxPoints: 5 })],
           },
           {
-            id: 'sec-2', orderIndex: 2, title: 'Phần 2', description: null, durationMinutes: 10,
-            slots: [makeBlueprintSlot(2, { sectionId: 'sec-2', slotOrderInSection: 1, bloomLevel: 'Analyze', maxPoints: 5 })],
+            id: 'sec-2',
+            orderIndex: 2,
+            title: 'Phần 2',
+            description: null,
+            durationMinutes: 10,
+            slots: [
+              makeBlueprintSlot(2, {
+                sectionId: 'sec-2',
+                slotOrderInSection: 1,
+                bloomLevel: 'Analyze',
+                maxPoints: 5,
+              }),
+            ],
           },
         ],
       }),
@@ -552,20 +754,31 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    const bloomSelects = screen.getAllByLabelText('Mức Bloom') as HTMLSelectElement[]
-    expect(bloomSelects[0].value).toBe('')
-    expect(bloomSelects[1].value).toBe('Analyze')
+    const bloomSelects = screen.getAllByLabelText('Mức Bloom')
+    expect(bloomSelects[0]).toHaveTextContent('Không cố định')
+    expect(bloomSelects[1]).toHaveTextContent('Analyze')
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    const saveButton = screen.getByRole('button', { name: /Lưu khung đề/i })
+    expect(screen.queryByText(/Khung đề này đã được sử dụng/)).toBeNull()
+    fireEvent.click(saveButton)
+    const warning = await screen.findByRole('alertdialog', { name: 'Tạo phiên bản mới?' })
+    fireEvent.click(within(warning).getByRole('button', { name: 'Hủy' }))
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+    fireEvent.click(saveButton)
+    fireEvent.click(await screen.findByRole('button', { name: 'Lưu phiên bản mới' }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
         expect.objectContaining({
           sections: [
-            expect.objectContaining({ slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null })] }),
-            expect.objectContaining({ slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: 'Analyze' })] }),
+            expect.objectContaining({
+              slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: null })],
+            }),
+            expect.objectContaining({
+              slots: [expect.objectContaining({ slotOrderInSection: 1, bloomLevel: 'Analyze' })],
+            }),
           ],
         }),
       ),
@@ -645,9 +858,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Bàn giao 0 bộ đề đã chọn' })).toBeDisabled(),
     )
-    expect(
-      screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-01/ }),
-    ).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-01/ })).toBeDisabled()
 
     // Go to page 2 when totalPages shrinks to 1 -> auto-clamps and reloads page 1
     fireEvent.click(screen.getByRole('button', { name: 'Trang 2' }))
@@ -819,16 +1030,8 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     vi.mocked(examPreparationService.paperById).mockResolvedValue(samplePaper)
 
     render(<CourseExamSetBankPanel courseId="course-1" courseCode="SWP391" />)
-    expect(await screen.findByText('MAU-SWP391-99')).toBeInTheDocument()
-    // Sample set chip should not also display "Soạn chủ động"
-    expect(screen.queryByText('Soạn chủ động')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: /Xem/i }))
-    const drawer = await screen.findByRole('dialog', { name: 'Xem bộ đề' })
-    expect(within(drawer).getByText(/Phần 1: Lý thuyết nền tảng/)).toBeInTheDocument()
-    expect(within(drawer).getByText('Trọng số 5.00 đ')).toBeInTheDocument()
-    expect(within(drawer).queryByText('Bất kỳ CLO')).not.toBeInTheDocument()
-    expect(within(drawer).queryByRole('button', { name: 'Duyệt bộ đề' })).toBeNull()
+    await waitFor(() => expect(examSetBankService.list).toHaveBeenCalled())
+    expect(screen.queryByText('MAU-SWP391-99')).toBeNull()
     expect(examPreparationService.similarity).not.toHaveBeenCalled()
   })
 
@@ -1022,11 +1225,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     })
     fireEvent.click(within(bankDialog).getAllByRole('button', { name: 'Đóng' })[0])
 
-    // Sample paper with status=OFFICIAL exposes "Chỉnh sửa đề mẫu"
-    fireEvent.click(screen.getByRole('button', { name: 'Xem đề mẫu' }))
-    const sampleDialog = await screen.findByRole('dialog', { name: 'Đề mẫu: MAU-SWP391' })
-    expect(within(sampleDialog).getByRole('button', { name: 'Chỉnh sửa đề mẫu' })).toBeEnabled()
-    fireEvent.click(within(sampleDialog).getAllByRole('button', { name: 'Đóng' })[0])
+    expect(screen.queryByRole('button', { name: /đề mẫu/i })).toBeNull()
 
     // Blueprint dialog avoids "Phần 1: Phần 1: Nền tảng"
     fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
@@ -1039,14 +1238,15 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     const blockedQt: CourseQuestionTypeDto = { ...sampleQuestionType, canDelete: false }
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([blockedQt])
 
-    const { unmount } = render(
-      <CourseQuestionTypesPanel courseId="course-1" courseCode="SWP391" />,
-    )
+    const { unmount } = render(<CourseQuestionTypesPanel courseId="course-1" courseCode="SWP391" />)
     const deleteBtn = await screen.findByRole('button', {
       name: 'Xóa loại câu hỏi Lý thuyết nền tảng',
     })
     expect(deleteBtn).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Tắt' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa' }))
+    expect(
+      within(screen.getByRole('dialog')).getByRole('switch', { name: 'Hoạt động' }),
+    ).toBeEnabled()
     unmount()
 
     // Legacy blueprint with sections: [] shows upgrade banner and helper next to Save when sum != 10.00
@@ -1063,13 +1263,9 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(
       await screen.findByText(/Khung đề cũ chưa có cấu trúc theo từng Phần/i),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
-    ).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Trọng số điểm *'), { target: { value: '9' } })
-    expect(
-      screen.getByText(/Cần tổng trọng số bằng đúng 10\.00 đ để lưu/i),
-    ).toBeInTheDocument()
+    expect(screen.getAllByTitle(/Thời gian dư không được chuyển/)[0]).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Điểm *'), { target: { value: '9' } })
+    expect(screen.getByText(/Thiếu 1\.00 đ/i)).toBeInTheDocument()
     unmount2()
 
     // The cap is based on the total number of slots across sections.
@@ -1080,20 +1276,22 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       hasBlueprint: true,
       blueprint: makeBlueprint({
         totalQuestions: 20,
-        sections: [{
-          id: 'sec-1',
-          orderIndex: 1,
-          title: 'Phần 1',
-          description: null,
-          durationMinutes: 20,
-          slots,
-        }],
+        sections: [
+          {
+            id: 'sec-1',
+            orderIndex: 1,
+            title: 'Phần 1',
+            description: null,
+            durationMinutes: 20,
+            slots,
+          },
+        ],
       }),
     })
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
     expect(await screen.findByText(/20\/20 câu/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Thêm vị trí câu hỏi vào Phần 1$/i })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Thêm Phần thi mới/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Thêm phần/i })).toBeDisabled()
   }, 30_000)
 
   it('ExamBankDeliverySelector disables and badges sets whose structureId mismatches the preparation blueprint', async () => {
@@ -1127,9 +1325,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(
       await screen.findByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V1/ }),
     ).toBeEnabled()
-    expect(
-      screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ }),
-    ).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Chọn bàn giao bộ đề SWP391-V2/ })).toBeDisabled()
     expect(screen.getByText('Lệch khung đề')).toBeInTheDocument()
   })
 
@@ -1160,7 +1356,11 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
 
     render(
       <ExamBankDeliverySelector
-        preparation={makePreparation({ examStructureId: 'bp-v1', requiredSetCount: 2, handedOverSetCount: 0 })}
+        preparation={makePreparation({
+          examStructureId: 'bp-v1',
+          requiredSetCount: 2,
+          handedOverSetCount: 0,
+        })}
         onClose={vi.fn()}
         onDelivered={vi.fn()}
       />,
@@ -1200,7 +1400,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(reused).not.toBeChecked()
   })
 
-  it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports 1-click Chia đều 10.00 đ', async () => {
+  it('OfficialBlueprintEditorPanel highlights mismatched point inputs in red, shows delta, and supports confirmed Chia đều điểm', async () => {
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
     vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
     vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
@@ -1228,9 +1428,9 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
+    const pointInputs = screen.getAllByLabelText('Điểm *') as HTMLInputElement[]
     expect(pointInputs).toHaveLength(2)
     expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'false')
     expect(pointInputs[1]).toHaveAttribute('aria-invalid', 'false')
@@ -1242,14 +1442,15 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(screen.getAllByText(/Thiếu 1\.00 đ/i).length).toBeGreaterThan(0)
 
     // Clicking Save when mismatched triggers validation alert & does not call save API
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/bắt buộc bằng đúng 10\.00 điểm/i)
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
-    // 1-click Chia đều 10.00 đ rebalances to 5.00 + 5.00 and clears red state
-    const splitButtons = screen.getAllByRole('button', { name: 'Chia đều 10.00 đ' })
+    // confirmed Chia đều điểm rebalances to 5.00 + 5.00 and clears red state
+    const splitButtons = screen.getAllByRole('button', { name: 'Chia đều điểm' })
     fireEvent.click(splitButtons[0])
-    expect(screen.getByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Chia đều' }))
+    expect(screen.getByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
     expect(pointInputs[0].value).toBe('5.00')
     expect(pointInputs[1].value).toBe('5.00')
     expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'false')
@@ -1267,14 +1468,14 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     const first = await screen.findByLabelText('Tên Phần 1')
     expect(first).toHaveValue('')
     fireEvent.change(first, { target: { value: '   ' } })
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
-    expect(await screen.findAllByText(/Vui lòng nhập tiêu đề Phần/i)).not.toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    expect(await screen.findAllByText(/Nhập tên phần/i)).not.toHaveLength(0)
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
     fireEvent.change(first, { target: { value: 'Listening' } })
-    expect(screen.getByLabelText(/Tiêu đề Phần 1/i)).toHaveValue('Listening')
-    fireEvent.click(screen.getByRole('button', { name: 'Thêm Phần thi mới' }))
+    expect(screen.getByLabelText(/Tên Phần 1/i)).toHaveValue('Listening')
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phần' }))
     expect(screen.getByLabelText('Tên Phần 2')).toHaveValue('')
-    fireEvent.change(screen.getByLabelText(/Tiêu đề Phần 2/i), { target: { value: 'Writing' } })
+    fireEvent.change(screen.getByLabelText(/Tên Phần 2/i), { target: { value: 'Writing' } })
     expect(screen.getByLabelText('Tên Phần 2')).toHaveValue('Writing')
     fireEvent.click(screen.getByRole('button', { name: 'Đưa Phần 2 lên' }))
     expect(screen.getByLabelText('Tên Phần 1')).toHaveValue('Writing')
@@ -1295,18 +1496,18 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWT301" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Tên Phần 1'), { target: { value: '  Kiểm thử  ' } })
 
     // Add a second slot into Phần 1 -> auto-rebalances 5.00 + 5.00 = 10.00
     fireEvent.click(screen.getByRole('button', { name: 'Thêm vị trí câu hỏi vào Phần 1' }))
-    const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
+    const pointInputs = screen.getAllByLabelText('Điểm *') as HTMLInputElement[]
     expect(pointInputs).toHaveLength(2)
     expect(pointInputs[0].value).toBe('5.00')
     expect(pointInputs[1].value).toBe('5.00')
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -1354,14 +1555,15 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
         <OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />
       </StrictMode>,
     )
-    expect(await screen.findByText(/Tổng trọng số: 9\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 9\.00 \/ 10\.00 đ/)).toBeInTheDocument()
 
-    const splitButtons = screen.getAllByRole('button', { name: 'Chia đều 10.00 đ' })
+    const splitButtons = screen.getAllByRole('button', { name: 'Chia đều điểm' })
     fireEvent.click(splitButtons[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Chia đều' }))
 
-    const pointInputs = screen.getAllByLabelText('Trọng số điểm *') as HTMLInputElement[]
+    const pointInputs = screen.getAllByLabelText('Điểm *') as HTMLInputElement[]
     expect(pointInputs).toHaveLength(3)
     expect(pointInputs.map((i) => i.value)).toEqual(['3.34', '3.33', '3.33'])
-    expect(screen.getByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(screen.getByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
   })
 })

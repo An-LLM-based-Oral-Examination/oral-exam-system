@@ -1,3 +1,5 @@
+import { Sidebar } from '@/components/layout/Sidebar'
+import { WorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -170,14 +172,16 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
 
     render(
       <MemoryRouter initialEntries={['/lecturer/appeals/appeal-assigned-2']}>
+        <WorkspaceNavigation>
+        <Sidebar collapsed={false} mobileOpen={false} onCollapse={vi.fn()} onMobileClose={vi.fn()} />
         <Routes>
           <Route path="/lecturer/audit/:shiftId?" element={<LecturerExamReviewPage />} />
           <Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} />
         </Routes>
+        </WorkspaceNavigation>
       </MemoryRouter>,
     )
 
-    const workTabs = screen.getByRole('tablist', { name: 'Hậu kiểm và phúc khảo' })
     const appealDrawer = await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' })
     expect(within(appealDrawer).getByRole('button', { name: 'Nhập kết quả chấm lại' })).toBeInTheDocument()
     expect(within(appealDrawer).getByText('Điểm gốc toàn bài')).toBeInTheDocument()
@@ -185,8 +189,8 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await within(appealDrawer).findByText('Nhận xét của AI')).toBeInTheDocument()
     expect(within(appealDrawer).getByText('Câu trả lời')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Chờ chấm lại/ })).toHaveAttribute('aria-selected', 'true')
-    expect(await within(workTabs).findByRole('tab', { name: /Chấm phúc khảo\s*1/ })).toHaveAttribute('aria-selected', 'true')
-    const auditTab = await within(workTabs).findByRole('tab', { name: /Hậu kiểm theo ca\s*1/ })
+    expect(await screen.findByRole('link', { name: /Chấm phúc khảo\s*1/ })).toHaveAttribute('aria-current', 'page')
+    const auditTab = await screen.findByRole('link', { name: /Hậu kiểm theo ca\s*1/ })
     fireEvent.click(within(appealDrawer).getByRole('button', { name: 'Đóng' }))
     expect(screen.queryByRole('dialog', { name: 'SE170002 - Tran Thi B' })).not.toBeInTheDocument()
     fireEvent.click(auditTab)

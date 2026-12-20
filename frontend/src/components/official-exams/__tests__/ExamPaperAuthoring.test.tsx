@@ -684,7 +684,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
     )
   })
 
-  it('shows read-only sample paper viewer and archives draft paper with confirmation in ExamAuthoringDetailPage', async () => {
+  it('hides archived sample papers and archives draft paper with confirmation in ExamAuthoringDetailPage', async () => {
     const refresh = vi.fn()
     const samplePaper: ExamPaper = {
       ...paper('sample-1', [item('s-one')]),
@@ -714,10 +714,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
       </MemoryRouter>,
     )
     expect(screen.queryByRole('button', { name: 'Xem bộ đề MAU-PRN231' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Xem đề mẫu tham khảo' }))
-    const sampleDialog = await screen.findByRole('dialog', { name: /Đề mẫu: MAU-PRN231/ })
-    expect(within(sampleDialog).queryByRole('button', { name: 'Xóa đề mẫu' })).toBeNull()
-    fireEvent.click(within(sampleDialog).getAllByRole('button', { name: 'Đóng' }).at(-1)!)
+    expect(screen.queryByRole('button', { name: 'Xem đề mẫu tham khảo' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Xóa nháp' }))
     const dialog = await screen.findByRole('dialog', { name: 'Xóa bản nháp bộ đề' })
@@ -1316,8 +1313,9 @@ describe('Soạn bộ đề với các tab cố định', () => {
       target: { value: 'Nội dung tạm thời để hiện nút xóa' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Xóa' }))
-    const confirmDialog = await screen.findByRole('dialog', { name: 'Bỏ câu khỏi đề?' })
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Bỏ câu' }))
+    const confirmDialog = await screen.findByRole('dialog', { name: 'Xóa nội dung câu hỏi?' })
+    expect(confirmDialog).toHaveTextContent('Toàn bộ nội dung bạn đã soạn cho câu này sẽ bị xóa')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xóa nội dung' }))
 
     await waitFor(() => expect(screen.getByLabelText('Tiêu đề')).toHaveValue(''))
     expect(screen.queryByText('Nhập tiêu đề, tối đa 300 ký tự.')).toBeNull()

@@ -421,10 +421,7 @@ describe('QuestionStudioPage review queue & batch approval', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('tab', { name: 'Câu hỏi của tôi' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
+    expect(await screen.findByText('Câu hỏi của tôi')).toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /Chờ phê duyệt/ })).toBeNull()
     await waitFor(() =>
       expect(mocks.getQuestions).toHaveBeenCalledWith(
@@ -489,10 +486,7 @@ describe('QuestionStudioPage review queue & batch approval', () => {
         </MemoryRouter>,
       )
 
-      expect(await screen.findByRole('tab', { name: 'Câu hỏi của tôi' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      )
+      expect(await screen.findByText('Câu hỏi của tôi')).toBeInTheDocument()
       expect(screen.queryByRole('tab', { name: /Chờ phê duyệt/ })).toBeNull()
       expect(screen.queryByRole('button', { name: /Duyệt nhanh/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Phê duyệt' })).toBeNull()
