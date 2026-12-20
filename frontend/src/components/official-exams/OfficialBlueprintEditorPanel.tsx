@@ -974,8 +974,9 @@ export function OfficialBlueprintEditorPanel({
           }
 
           if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
-            next.minSubItems = next.maxSubItems = '1'
-            next.itemGroups = [clozeGroup(1, 1)]
+            const defaultCount = Math.max(1, meta.defaultMinSubItems)
+            next.minSubItems = next.maxSubItems = String(defaultCount)
+            next.itemGroups = [clozeGroup(1, defaultCount)]
           } else if (qtCode === 'READING_MULTI_ORAL') {
             next.minSubItems = '3'
             next.maxSubItems = '3'
@@ -1195,7 +1196,15 @@ export function OfficialBlueprintEditorPanel({
 
         const ruleError = rulesError(slot.itemGroups??[],slot.roleplayRules)
         if(ruleError) {
-          reportValidationIssue({message: ruleError, sectionId:sec.localId, slotId:slot.localId,fieldId:'slot-min-sub-'+slot.localId})
+          reportValidationIssue({
+            message: ruleError,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId:
+              archetype === 'ORAL_CLOZE_READ_ALOUD'
+                ? `slot-cloze-passageCount-${slot.localId}`
+                : `slot-min-sub-${slot.localId}`,
+          })
           return
         }
         const parsedMinSub = Number(slot.minSubItems.trim() || '0')
@@ -2740,17 +2749,66 @@ export function OfficialBlueprintEditorPanel({
                               onRoles={v=>updateSlot(section.localId,slot.localId,'roleplayRules',v)} />
                             {archetype === 'ORAL_CLOZE_READ_ALOUD' && (
                               <div className="mt-3 flex flex-wrap gap-4 rounded-xl bg-blue-50 p-3">
-                                {(['passageCount','count'] as const).map(key => (
-                                  <label key={key} className="grid gap-1 text-xs font-semibold text-blue-950">
-                                    {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
-                                    <input type="number" min={1} max={20} className="w-32 rounded-lg border bg-white p-2"
-                                      value={slot.itemGroups?.[0]?.[key] ?? (key === 'count' ? slot.minSubItems : '')}
-                                      placeholder="Đề cũ"
-                                      onChange={event => updateSlot(section.localId,slot.localId,'itemGroups',[
-                                        {...clozeGroup(slot.itemGroups?.[0]?.passageCount ?? 1,Number(slot.minSubItems)||1),[key]:Number(event.target.value)}
-                                      ])}/>
-                                  </label>
-                                ))}
+                                {(['passageCount', 'count'] as const).map((key) => {
+                                  const currentGroup = slot.itemGroups?.[0]
+                                  const currentPassages = Math.max(1, currentGroup?.passageCount ?? 1)
+                                  const currentCount = Math.max(
+                                    currentPassages,
+                                    currentGroup?.count ?? (Number(slot.minSubItems) || currentPassages),
+                                  )
+                                  return (
+                                    <label
+                                      key={key}
+                                      className="grid gap-1 text-xs font-semibold text-blue-950"
+                                    >
+                                      {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
+                                      <input
+                                        id={`slot-cloze-${key}-${slot.localId}`}
+                                        type="number"
+                                        min={key === 'count' ? currentPassages : 1}
+                                        max={20}
+                                        className="w-32 rounded-lg border bg-white p-2"
+                                        value={
+                                          currentGroup?.[key] ??
+                                          (key === 'count' ? slot.minSubItems : '')
+                                        }
+                                        placeholder="Đề cũ"
+                                        onChange={(event) => {
+                                          const parsed = Math.trunc(Number(event.target.value))
+                                          if (key === 'passageCount') {
+                                            const nextPassageCount = Math.max(
+                                              1,
+                                              Math.min(
+                                                20,
+                                                Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
+                                              ),
+                                            )
+                                            const nextCount = Math.max(
+                                              nextPassageCount,
+                                              Math.min(20, currentCount),
+                                            )
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(nextPassageCount, nextCount),
+                                            ])
+                                          } else {
+                                            const nextCount = Math.max(
+                                              currentPassages,
+                                              Math.min(
+                                                20,
+                                                Number.isFinite(parsed) && parsed > 0
+                                                  ? parsed
+                                                  : currentPassages,
+                                              ),
+                                            )
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(currentPassages, nextCount),
+                                            ])
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  )
+                                })}
                               </div>
                             )}
                             {showSubItemsBox && archetype !== 'ORAL_CLOZE_READ_ALOUD' && (
@@ -3451,7 +3509,11 @@ export function OfficialBlueprintEditorPanel({
                               {slotMeta.shortLabel}
                             </span>
                             {slot.itemGroups?.map(group => (
-                              <span key={group.code} className={ds.infoChip}>{group.label} · {group.count} câu × {group.weight}</span>
+                              <span key={group.code} className={ds.infoChip}>
+                                {group.passageCount != null
+                                  ? `${group.label} · ${group.passageCount} đoạn · ${group.count} từ`
+                                  : `${group.label} · ${group.count} câu × ${group.weight}`}
+                              </span>
                             ))}
                             {slot.roleplayRules && <span className={ds.infoChip}>Hai vai · {slot.roleplayRules.minCues}–{slot.roleplayRules.maxCues} gợi ý</span>}
                             {maxSub > 0 && (

@@ -34,7 +34,7 @@ const incident = z.object({
 const ticket = z.object({
   ticketId: z.string(),
   examDeadlineUtc: z.string().nullish(),
-  resumeState: z.enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY','SYNC_ONLY']).nullish(),
+  resumeState: z.enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY']).nullish(),
   seatNumber: z.number().nullable(),
   studentId: z.string(),
   status: z.string(),
@@ -45,7 +45,13 @@ const ticket = z.object({
 
 export type RecoveryIncident = z.infer<typeof incident>
 export type RecoveryTicket = z.infer<typeof ticket>
-export type Decision = 'FORWARD' | 'APPROVE_RESUME' | 'DENY_RESUME' | 'ALLOW_LATE' | 'RESOLVE'
+export type Decision =
+  | 'FORWARD'
+  | 'APPROVE_RESUME'
+  | 'DENY_RESUME'
+  | 'GRANT_RECORDING'
+  | 'ALLOW_LATE'
+  | 'RESOLVE'
 
 export async function readRecovery(shiftId: string, signal: AbortSignal) {
   const result = await apiClient.get<unknown>(

@@ -36,28 +36,36 @@ const actions = {
   FORWARD: 'Chuyển Khảo thí',
   APPROVE_RESUME: 'Cho thi tiếp',
   DENY_RESUME: 'Từ chối và giữ khóa',
+  GRANT_RECORDING: 'Cấp một lượt ghi âm',
   ALLOW_LATE: 'Cho phép gửi trễ',
   RESOLVE: 'Đánh dấu đã xử lý',
 }
 const formatTime = (value: string) => new Date(value).toLocaleString('vi-VN')
 function outstanding(row: RecoveryTicket) {
   return (
-    Boolean(row.resumeState && row.resumeState !== 'ACTIVE' && row.resumeState !== 'SYNC_ONLY') ||
-    row.incidents.some((i) =>
-      ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED', 'DENIED'].includes(i.status),
-    )
+    Boolean(
+      row.resumeState &&
+        row.resumeState !== 'ACTIVE' &&
+        row.resumeState !== 'SYNC_ONLY' &&
+        row.resumeState !== 'BLOCKED',
+    ) ||
+    row.incidents.some((i) => ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED'].includes(i.status))
   )
 }
 function blocked(row: RecoveryTicket) {
   return (
     (row.resumeState === 'SYNC_ONLY' && row.status === 'IN_PROGRESS') ||
-    row.pendingCount > 0 ||
+    (row.pendingCount > 0 && row.status === 'IN_PROGRESS' && row.resumeState !== 'BLOCKED') ||
     outstanding(row) ||
     (row.lastSyncAt !== null && row.status === 'IN_PROGRESS')
   )
 }
 function received(row: RecoveryTicket) {
-  return !blocked(row) && ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
+  return (
+    !blocked(row) &&
+    row.pendingCount === 0 &&
+    ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
+  )
 }
 
 // Kiosk normally reports every 15 seconds. Three missed reports need attention.
@@ -89,11 +97,15 @@ function delivery(row: RecoveryTicket) {
 function Incident({
   item,
   officer,
+  canGrantRecording,
+  canDenyApproved,
   disabled,
   refresh,
 }: {
   item: RecoveryIncident
   officer: boolean
+  canGrantRecording: boolean
+  canDenyApproved: boolean
   disabled: boolean
   refresh: () => void
 }) {
@@ -101,9 +113,20 @@ function Incident({
   const interrupted = item.kind === 'SESSION_INTERRUPTED'
   if (interrupted) {
     if (officer && item.status === 'FORWARDED') options.push('APPROVE_RESUME', 'DENY_RESUME')
-  } else if (officer && item.status === 'OPEN') {
-    if (item.kind === 'SYNC_TIMEOUT') options.push('ALLOW_LATE')
-    options.push('RESOLVE')
+    else if (officer && item.status === 'APPROVED' && canDenyApproved) {
+      options.push('DENY_RESUME')
+    }
+  } else if (item.status === 'OPEN') {
+    if (
+      (item.kind === 'RECORDING_INTERRUPTED' || item.kind === 'RECORDING_REFUND') &&
+      canGrantRecording
+    ) {
+      options.push('GRANT_RECORDING')
+    }
+    if (officer) {
+      if (item.kind === 'SYNC_TIMEOUT') options.push('ALLOW_LATE')
+      options.push('RESOLVE')
+    }
   } else if (officer && item.status === 'LATE_ALLOWED') {
     options.push('RESOLVE')
   }
@@ -311,6 +334,7 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
               .filter(
                 (row) =>
                   row.resumeState === 'SYNC_ONLY' ||
+                  row.resumeState === 'BLOCKED' ||
                   received(row) ||
                   outstanding(row) ||
                   row.pendingCount ||
@@ -322,10 +346,12 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
             data
               .filter(
                 (row) =>
-                  stale(row) ||
                   row.pendingCount > 0 ||
                   outstanding(row) ||
-                  row.incidents.some((i) => i.status === 'RECORDING_GRANTED' && !i.consumedAt),
+                  row.resumeState === 'BLOCKED' ||
+                  row.incidents.some(
+                    (i) => i.status === 'DENIED' || (i.status === 'RECORDING_GRANTED' && !i.consumedAt),
+                  ),
               )
               .map((row) => row.ticketId),
           ),
@@ -536,7 +562,7 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                   {canReport && (
                     <DecisionForm
                       options={['FORWARD']}
-                      disabled={Boolean(error) || busy}
+                      disabled={Boolean(error) || busy || !live}
                       refresh={refresh}
                       submit={(_, reason) =>
                         detected
@@ -552,7 +578,9 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                         key={item.id}
                         item={item}
                         officer={officer}
-                        disabled={Boolean(error) || busy}
+                        canGrantRecording={!row.resumeState || row.resumeState === 'ACTIVE'}
+                        canDenyApproved={row.resumeState === 'RESUME_READY'}
+                        disabled={Boolean(error) || busy || !live}
                         refresh={refresh}
                       />
                     ))}

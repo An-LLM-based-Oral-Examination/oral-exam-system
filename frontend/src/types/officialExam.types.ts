@@ -892,6 +892,7 @@ export interface SemesterEligibleExamCourse {
   recommendedRoomCount: number
   activeExamStructureId: string | null
   activeExamStructureName: string | null
+  activeExamStructureDurationMinutes?: number | null
   handedOverExamSetCount: number
   hasFollowUp: boolean
   maxFollowUpQuestions: number

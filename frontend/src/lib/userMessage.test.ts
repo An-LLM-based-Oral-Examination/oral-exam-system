@@ -25,4 +25,22 @@ describe('user-facing API errors', () => {
     expect(userMessage({ detail }, 'Không tải được dữ liệu.')).toBe('Không tải được dữ liệu.')
     expect(clarifyToastText(detail)).toBe('Không thực hiện được thao tác. Vui lòng thử lại.')
   })
+
+  it.each([
+    ['REASON_REQUIRED', 'lý do'],
+    ['INVALID_DECISION', 'Quyết định'],
+    ['INVALID_REQUEST', 'yêu cầu'],
+    ['INCIDENT_CONFLICT', 'xung đột'],
+    ['TICKET_NOT_IN_PROGRESS', 'đang làm bài'],
+    ['EXAM_NOT_STARTED', 'chưa bắt đầu'],
+    ['SESSION_NOT_HELD', 'tạm giữ'],
+    ['INVALID_INCIDENT', 'sự cố'],
+    ['INVALID_HASH', 'SHA-256'],
+    ['INVALID_QUESTION', 'bộ đề'],
+    ['INVALID_ITEM', 'Ý câu hỏi'],
+    ['INVALID_COUNT', 'đồng bộ'],
+  ])('maps raw BE recovery error code %s to Vietnamese', (code, expectedSnippet) => {
+    expect(userMessage({ detail: code }, 'Lỗi mặc định.')).toContain(expectedSnippet)
+    expect(clarifyToastText(code)).toContain(expectedSnippet)
+  })
 })
