@@ -1190,6 +1190,40 @@ function CreateShiftWizardContent({
     setStep(2)
   }
 
+  const activeBlueprintDurationMinutes = useMemo(() => {
+    if (
+      typeof existingPreparation?.blueprintDurationMinutes === 'number' &&
+      existingPreparation.blueprintDurationMinutes > 0
+    ) {
+      return existingPreparation.blueprintDurationMinutes
+    }
+    const targetAttempt = (shiftForm.examAttemptType ?? 'FE').trim().toUpperCase()
+    const matchedSession = selectedCourseSessions.find(
+      (s) =>
+        (selectedAttemptSessionId && s.id === selectedAttemptSessionId) ||
+        (!selectedAttemptSessionId && (s.examAttemptType ?? 'FE').trim().toUpperCase() === targetAttempt),
+    )
+    if (
+      typeof matchedSession?.blueprintDurationMinutes === 'number' &&
+      matchedSession.blueprintDurationMinutes > 0
+    ) {
+      return matchedSession.blueprintDurationMinutes
+    }
+    if (
+      typeof selectedEligibleCourse?.activeExamStructureDurationMinutes === 'number' &&
+      selectedEligibleCourse.activeExamStructureDurationMinutes > 0
+    ) {
+      return selectedEligibleCourse.activeExamStructureDurationMinutes
+    }
+    return null
+  }, [
+    existingPreparation?.blueprintDurationMinutes,
+    selectedAttemptSessionId,
+    selectedCourseSessions,
+    selectedEligibleCourse?.activeExamStructureDurationMinutes,
+    shiftForm.examAttemptType,
+  ])
+
   const goFromStep2ToStep3 = () => {
     setStepError('')
     for (let sIdx = 0; sIdx < shifts.length; sIdx += 1) {
@@ -1207,6 +1241,14 @@ function CreateShiftWizardContent({
       if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
         onChangeField('activeShiftId', group.id)
         setStepError(`${prefix}Giờ kết thúc phải sau giờ bắt đầu.`)
+        return
+      }
+      const shiftDurationMinutes = Math.floor((endMs - startMs) / 60_000)
+      if (shiftDurationMinutes < 45) {
+        onChangeField('activeShiftId', group.id)
+        setStepError(
+          `${prefix}Độ dài ca thi (${shiftDurationMinutes} phút) phải tối thiểu 45 phút.`,
+        )
         return
       }
       if (selectedSemester) {
@@ -2248,6 +2290,8 @@ function CreateShiftWizardContent({
                 startTime={activeShift.startTime}
                 endTime={activeShift.endTime}
                 mode="create"
+                minDurationMinutes={45}
+                recommendedDurationMinutes={activeBlueprintDurationMinutes}
                 semesterBounds={
                   selectedSemester
                     ? {

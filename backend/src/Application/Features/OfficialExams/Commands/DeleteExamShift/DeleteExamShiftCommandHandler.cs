@@ -5,6 +5,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -29,6 +30,48 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                 allowRevokeUnusedTickets: request.RevokeUnusedTickets,
                 allowPastStartWhenUnopened: request.AllowPastStartIfUnopened);
             if (conflict is not null) return Result.Failure(conflict);
+
+            var sessionInfo = await context.OfficialExamSessions
+                .AsNoTracking()
+                .Where(s => s.Id == shift.SessionId)
+                .Select(s => new { s.RequiredSetCount, s.HandedOverAt, s.ExamDistributionMode })
+                .FirstOrDefaultAsync(ct);
+            if (sessionInfo is not null && (sessionInfo.HandedOverAt.HasValue || sessionInfo.RequiredSetCount.HasValue))
+            {
+                var remainingRooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId])
+                    .Where(r => r.ShiftId != shift.Id)
+                    .ToListAsync(ct);
+
+                if (sessionInfo.RequiredSetCount is int required)
+                {
+                    var candidateCount = sessionInfo.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
+                        ? await context.OfficialExamCandidates.AsNoTracking().CountAsync(c => c.SessionId == shift.SessionId, ct)
+                        : 0;
+                    if (remainingRooms.Count > 0)
+                    {
+                        var maxAllowed = ExamPaperRules.MaxAllowedSets(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
+                        if (maxAllowed.HasValue && required > maxAllowed.Value)
+                        {
+                            return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                ? $"UNPROCESSABLE: Xóa ca thi làm số ca còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required})."
+                                : $"UNPROCESSABLE: Xóa ca thi làm trần sức chứa bộ đề còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required}).");
+                        }
+
+                        var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
+                        var requiredMinimum = sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                            ? demand.Minimum
+                            : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
+                        if (requiredMinimum > required)
+                        {
+                            return Result.Failure($"UNPROCESSABLE: Xóa ca thi làm số bộ đề tối thiểu cần thiết ({requiredMinimum}) vượt quá số bộ đề đã yêu cầu ({required}).");
+                        }
+                    }
+                    else if (sessionInfo.HandedOverAt.HasValue)
+                    {
+                        return Result.Failure("CONFLICT: Không thể xóa ca thi cuối cùng khi kỳ thi đã bàn giao bộ đề.");
+                    }
+                }
+            }
 
             var revokedTicketCount = 0;
             if (request.RevokeUnusedTickets)

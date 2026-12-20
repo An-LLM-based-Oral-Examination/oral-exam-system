@@ -72,6 +72,7 @@ import { ExamRoomSelect } from '@/components/examination-officer/ExamRoomSelect'
 import { ShiftTimeRangePicker } from '@/components/examination-officer/ShiftTimeRangePicker'
 import {
   computeDefaultRequiredExamSets,
+  computeMaxAllowedExamSets,
   formatAttemptTypeLabel,
   formatEoDate,
   formatEoDateTime,
@@ -818,6 +819,14 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       setEditError(message)
       return
     }
+    const scheduleChanged = editStartTime !== originalStartLocal || editEndTime !== originalEndLocal
+    if (scheduleChanged) {
+      const shiftDurationMinutes = Math.floor((endDate.getTime() - startDate.getTime()) / 60_000)
+      if (shiftDurationMinutes < 45) {
+        setEditError(`Độ dài ca thi (${shiftDurationMinutes} phút) phải tối thiểu 45 phút.`)
+        return
+      }
+    }
     editSubmitPendingRef.current = true
     setEditBusy(true)
     setEditError('')
@@ -923,14 +932,79 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     ) {
       return preparation.suggestedRequiredSetCount
     }
+    const effectiveStudentCount =
+      (session?.candidateCount ?? 0) > 0
+        ? session!.candidateCount
+        : stepStats.candidateCount > 0
+          ? stepStats.candidateCount
+          : estimate?.eligibleStudentCount
     return computeDefaultRequiredExamSets({
       mode: distributionMode,
       shifts: activeShifts,
-      eligibleStudentCount: estimate?.eligibleStudentCount,
+      eligibleStudentCount: effectiveStudentCount,
       maxStudentsPerRoom: estimate?.maxStudentsPerRoom,
       recommendedRoomCount: estimate?.recommendedTotalRooms,
     })
-  }, [activeShifts, estimate, preparation, distributionMode])
+  }, [activeShifts, estimate, preparation, distributionMode, session, stepStats.candidateCount])
+
+  const importedOrSessionCandidateCount =
+    session?.candidateCount && session.candidateCount > 0
+      ? session.candidateCount
+      : (estimate?.importedCandidateCount ?? 0)
+
+  const minRequiredSetCount = useMemo(() => {
+    if (typeof preparation?.minimumRequiredSetCount === 'number') {
+      return preparation.minimumRequiredSetCount
+    }
+    if (activeShifts.length === 0) return null
+    if (distributionMode === 'SHARED_PER_SHIFT') {
+      return computeDefaultRequiredExamSets({
+        mode: distributionMode,
+        shifts: activeShifts,
+      })
+    }
+    if (distributionMode === 'UNIQUE_PER_STUDENT') {
+      if (importedOrSessionCandidateCount > 0) {
+        const demandSuggested = computeDefaultRequiredExamSets({
+          mode: distributionMode,
+          shifts: activeShifts,
+          eligibleStudentCount: importedOrSessionCandidateCount,
+          maxStudentsPerRoom: estimate?.maxStudentsPerRoom,
+          recommendedRoomCount: estimate?.recommendedTotalRooms,
+        })
+        return Math.max(requiredSetsAcrossShifts, demandSuggested)
+      }
+      return requiredSetsAcrossShifts
+    }
+    return requiredSetsAcrossShifts > 0 ? requiredSetsAcrossShifts : null
+  }, [
+    activeShifts,
+    distributionMode,
+    estimate?.maxStudentsPerRoom,
+    estimate?.recommendedTotalRooms,
+    importedOrSessionCandidateCount,
+    preparation,
+    requiredSetsAcrossShifts,
+  ])
+
+  const maxAllowedSetCount = useMemo(() => {
+    if (
+      typeof preparation?.maximumRequiredSetCount === 'number' &&
+      preparation.maximumRequiredSetCount > 0
+    ) {
+      return preparation.maximumRequiredSetCount
+    }
+    return computeMaxAllowedExamSets({
+      mode: distributionMode,
+      shifts: activeShifts,
+      eligibleStudentCount: importedOrSessionCandidateCount,
+    })
+  }, [
+    activeShifts,
+    distributionMode,
+    importedOrSessionCandidateCount,
+    preparation,
+  ])
 
   const handedOverCount = Math.max(
     examSets.length,
@@ -2929,7 +3003,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 startTime={editStartTime}
                 endTime={editEndTime}
                 originalStartTime={editingShift.startTime}
+                originalEndTime={editingShift.endTime}
                 mode="edit"
+                minDurationMinutes={45}
+                recommendedDurationMinutes={blueprintDurationMinutes}
                 disabled={editBusy}
                 onChange={(nextStart, nextEnd) => {
                   setEditStartTime(nextStart)
@@ -3038,6 +3115,13 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   <span role="alert" className="text-[11px] font-semibold text-[#B8344B]">
                     {editCapacityValidation.error}
                   </span>
+                ) : editCapacityValidation.value !== null &&
+                  editCapacityValidation.value > DEFAULT_SHIFT_CAPACITY ? (
+                  <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
+                    <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                    Vượt chuẩn {DEFAULT_SHIFT_CAPACITY} SV/phòng — kiểm tra lại số ghế thực tế
+                    {distributionMode === 'SHARED_PER_SHIFT' ? '.' : ' và nhu cầu bộ đề SE.'}
+                  </span>
                 ) : null}
               </label>
               <label
@@ -3097,6 +3181,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             existing={preparation}
             defaultRequiredSetCount={suggestedRequiredSetCount}
             suggestedRequiredSetCount={suggestedRequiredSetCount}
+            minRequiredSetCount={minRequiredSetCount}
+            maxRequiredSetCount={maxAllowedSetCount}
+            distributionMode={distributionMode}
             activeShiftCount={activeShifts.length}
             onGoToCreateShifts={() => setActiveStep(2)}
             onClose={() => setShowRequestPrepModal(false)}

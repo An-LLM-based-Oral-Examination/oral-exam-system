@@ -1731,4 +1731,101 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.click(screen.getByRole('button', { name: 'Đổi trạng thái' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
+
+  it('allows staff/name edits on an existing <45m legacy shift when keeping original schedule, but blocks submitting <45m when schedule changes', async () => {
+    const { courseService } = await import('@/services/course.service')
+    vi.mocked(courseService.getShiftStaffCandidates).mockResolvedValue({
+      proctors: [
+        { userId: 'proctor-uuid-1', fullName: 'Giám thị A', detail: 'gt.a@fe.edu.vn' },
+      ],
+      examiners: [
+        { userId: 'examiner-uuid-1', fullName: 'Giám khảo B', detail: 'gk.b@fe.edu.vn' },
+      ],
+      departmentHeadIds: [],
+    })
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-legacy-1',
+        courseId: 'course-1',
+        title: 'PRN231 · FE',
+        examDate: '2099-11-20',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 2,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+      },
+    ])
+    const legacyShift = {
+      id: 'shift-legacy-30m',
+      sessionId: 'session-legacy-1',
+      shiftName: 'Ca cũ 30p',
+      roomLab: 'LAB-301',
+      startTime: '2099-11-20T08:00:00.000Z',
+      endTime: '2099-11-20T08:30:00.000Z',
+      proctorUserId: 'proctor-uuid-1',
+      examinerUserId: 'examiner-uuid-1',
+      proctorName: 'Giám thị A',
+      examinerName: 'Giám khảo B',
+      status: 'scheduled',
+      isExamPublished: false,
+      maxSeats: 24,
+    }
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([legacyShift])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.updateShift).mockResolvedValue(undefined)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-legacy-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cập nhật ca' }, { timeout: 3000 }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút\./i),
+    ).not.toBeInTheDocument()
+
+    // Keeping original 30m schedule allows saving name/staff updates
+    fireEvent.change(screen.getByLabelText('Tên ca *'), {
+      target: { value: 'Ca cũ 30p - Đổi tên' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+
+    await waitFor(() =>
+      expect(officialExamService.updateShift).toHaveBeenCalledWith(
+        'shift-legacy-30m',
+        expect.objectContaining({
+          shiftName: 'Ca cũ 30p - Đổi tên',
+          startTime: '2099-11-20T08:00:00.000Z',
+          endTime: '2099-11-20T08:30:00.000Z',
+        }),
+      ),
+    )
+
+    // Re-open edit dialog and modify schedule to 20 minutes -> blocked client-side
+    fireEvent.click(await screen.findByRole('button', { name: 'Cập nhật ca' }, { timeout: 3000 }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    const startInput = screen.getByLabelText('Bắt đầu *') as HTMLInputElement
+    const startMs = new Date(startInput.value).getTime()
+    const end20 = new Date(startMs + 20 * 60_000)
+    const pad2 = (n: number) => String(n).padStart(2, '0')
+    const end20Local = `${end20.getFullYear()}-${pad2(end20.getMonth() + 1)}-${pad2(end20.getDate())}T${pad2(end20.getHours())}:${pad2(end20.getMinutes())}`
+
+    fireEvent.change(screen.getByLabelText('Kết thúc *'), {
+      target: { value: end20Local },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Độ dài ca thi (20 phút) phải tối thiểu 45 phút.',
+    )
+    expect(officialExamService.updateShift).toHaveBeenCalledTimes(1)
+  })
 })

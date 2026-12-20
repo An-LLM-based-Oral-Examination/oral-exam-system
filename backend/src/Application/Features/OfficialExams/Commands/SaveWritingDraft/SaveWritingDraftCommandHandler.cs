@@ -91,7 +91,8 @@ public sealed class SaveWritingDraftCommandHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
-            requireBoundDevice: true);
+            requireBoundDevice: true,
+            requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<SaveWritingDraftResponse>.Failure(deviceError);

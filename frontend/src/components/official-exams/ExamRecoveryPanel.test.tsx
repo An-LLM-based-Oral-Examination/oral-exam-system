@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import apiClient from '@/services/api.client'
 import { ExamRecoveryPanel } from './ExamRecoveryPanel'
@@ -23,13 +23,13 @@ const row = {
   incidents: [incident],
 }
 
-function show(officer = false, started = false) {
+function show(officer = false, started = false, live = true) {
   const onBlock = vi.fn()
   render(
     <ExamRecoveryPanel
       shiftId="shift"
       officer={officer}
-      live={false}
+      live={live}
       seats={
         started
           ? [
@@ -51,17 +51,84 @@ describe('Đối soát bài nộp', () => {
   beforeEach(() => {
     vi.resetAllMocks()
   })
-  it.each([true, false])(
-    'never offers a direct grant even for old tickets (%s)',
-    async (officer) => {
-      vi.mocked(apiClient.get).mockResolvedValue({
-        data: [{ ...row, incidents: [{ ...incident, kind: 'RECORDING_REFUND' }] }],
-      })
+  it.each([
+    { officer: false, kind: 'RECORDING_INTERRUPTED', resumeState: null },
+    { officer: false, kind: 'RECORDING_REFUND', resumeState: 'ACTIVE' },
+    { officer: true, kind: 'RECORDING_INTERRUPTED', resumeState: 'ACTIVE' },
+    { officer: true, kind: 'RECORDING_REFUND', resumeState: null },
+  ] as const)(
+    'allows GRANT_RECORDING when officer=$officer, kind=$kind, resumeState=$resumeState',
+    async ({ officer, kind, resumeState }) => {
+      vi.mocked(apiClient.get)
+        .mockResolvedValueOnce({
+          data: [{ ...row, resumeState, incidents: [{ ...incident, kind }] }],
+        })
+        .mockResolvedValue({
+          data: [
+            {
+              ...row,
+              resumeState,
+              incidents: [{ ...incident, kind, status: 'RECORDING_GRANTED' }],
+            },
+          ],
+        })
+      vi.mocked(apiClient.post).mockResolvedValue({ data: undefined })
       show(officer)
-      await screen.findByText(/Xin hoàn lượt/)
-      expect(screen.queryByText('Cấp một lượt ghi âm')).toBeNull()
+      const grantButton = await screen.findByText('Cấp một lượt ghi âm')
+      expect(Boolean(screen.queryByText('Đánh dấu đã xử lý'))).toBe(officer)
+      fireEvent.click(grantButton)
+      expect(screen.getByText('Xác nhận')).toBeDisabled()
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: '  Lỗi micro rõ ràng  ' } })
+      fireEvent.click(screen.getByText('Xác nhận'))
+      expect(apiClient.post).toHaveBeenCalledWith('/official-exams/recovery/incident/decision', {
+        action: 'GRANT_RECORDING',
+        reason: 'Lỗi micro rõ ràng',
+      })
+      await screen.findByText(/Đã cấp lượt ghi âm/)
     },
   )
+  it.each([
+    ['HOLD', 'RECORDING_INTERRUPTED', false],
+    ['RESUME_READY', 'RECORDING_REFUND', true],
+    ['BLOCKED', 'RECORDING_INTERRUPTED', false],
+    ['SYNC_ONLY', 'RECORDING_REFUND', true],
+  ] as const)(
+    'hides GRANT_RECORDING when resumeState=%s (kind=%s, officer=%s)',
+    async (resumeState, kind, officer) => {
+      vi.mocked(apiClient.get).mockResolvedValue({
+        data: [{ ...row, resumeState, incidents: [{ ...incident, kind }] }],
+      })
+      show(officer)
+      await screen.findByText(/Chờ xử lý/)
+      expect(screen.queryByText('Cấp một lượt ghi âm')).toBeNull()
+      expect(Boolean(screen.queryByText('Đánh dấu đã xử lý'))).toBe(officer)
+    },
+  )
+  it('displays 422 quota error cleanly inside DecisionForm', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        {
+          ...row,
+          resumeState: 'ACTIVE',
+          incidents: [{ ...incident, kind: 'RECORDING_INTERRUPTED' }],
+        },
+      ],
+    })
+    vi.mocked(apiClient.post).mockRejectedValue({
+      status: 422,
+      title: 'Không thể xử lý yêu cầu',
+      detail:
+        'RECORDING_GRANT_LIMIT_EXCEEDED: Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
+    })
+    show(false)
+    fireEvent.click(await screen.findByText('Cấp một lượt ghi âm'))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Xin cấp thêm' } })
+    fireEvent.click(screen.getByText('Xác nhận'))
+    await screen.findByText(
+      'Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
+    )
+    expect(screen.queryByText(/RECORDING_GRANT_LIMIT_EXCEEDED/)).toBeNull()
+  })
   it.each([true, false])(
     'forwards interrupted sessions from the room with a reason, existing report %s',
     async (existing) => {
@@ -222,6 +289,125 @@ describe('Đối soát bài nộp', () => {
         blockedDevices: null,
       }),
     )
+  })
+  it('unblocks shift closure after DENY_RESUME even with pendingCount > 0 while keeping blocked device lock and delivery status', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        {
+          ...row,
+          status: 'LOCKED',
+          resumeState: 'BLOCKED',
+          pendingCount: 2,
+          incidents: [{ ...incident, status: 'DENIED' }],
+        },
+      ],
+    })
+    const onBlock = show(true)
+    await screen.findByText('Đã từ chối vào lại')
+    expect(onBlock).toHaveBeenLastCalledWith({
+      shiftId: 'shift',
+      reason: '',
+      blockedDevices: new Set(['ticket']),
+      receivedCount: 0,
+      delivery: new Map([['ticket', 'Đã từ chối vào lại']]),
+    })
+  })
+  it('allows officer to DENY_RESUME on an APPROVED incident when resumeState is RESUME_READY', async () => {
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({
+        data: [
+          {
+            ...row,
+            resumeState: 'RESUME_READY',
+            incidents: [{ ...incident, status: 'APPROVED' }],
+          },
+        ],
+      })
+      .mockResolvedValue({
+        data: [
+          {
+            ...row,
+            status: 'LOCKED',
+            resumeState: 'BLOCKED',
+            incidents: [{ ...incident, status: 'DENIED' }],
+          },
+        ],
+      })
+    vi.mocked(apiClient.post).mockResolvedValue({ data: undefined })
+    show(true)
+    const denyButton = await screen.findByText('Từ chối và giữ khóa')
+    expect(screen.queryByText('Cho thi tiếp')).toBeNull()
+    fireEvent.click(denyButton)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hết thời gian vào lại' } })
+    fireEvent.click(screen.getByText('Xác nhận'))
+    expect(apiClient.post).toHaveBeenCalledWith('/official-exams/recovery/incident/decision', {
+      action: 'DENY_RESUME',
+      reason: 'Hết thời gian vào lại',
+    })
+    await screen.findByText('Đã từ chối vào lại')
+  })
+  it('does not include stale ACTIVE tickets in blockedDevices so device unlock stays enabled', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        {
+          ...row,
+          resumeState: 'ACTIVE',
+          lastSyncAt: '2020-01-01T00:00:00Z',
+          incidents: [],
+        },
+      ],
+    })
+    const onBlock = show(true)
+    await screen.findByText('Mất cập nhật')
+    expect(onBlock).toHaveBeenLastCalledWith({
+      shiftId: 'shift',
+      reason: expect.stringContaining('Chưa thể kết thúc ca'),
+      blockedDevices: new Set(),
+      receivedCount: 0,
+      delivery: new Map([['ticket', 'Mất cập nhật']]),
+    })
+  })
+  it('disables all DecisionForm action buttons when shift is not live', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        {
+          ...row,
+          resumeState: 'ACTIVE',
+          incidents: [
+            { ...incident, id: 'i-open', kind: 'SESSION_INTERRUPTED', status: 'OPEN' },
+            { ...incident, id: 'i-rec', kind: 'RECORDING_INTERRUPTED', status: 'OPEN' },
+            { ...incident, id: 'i-fwd', kind: 'SESSION_INTERRUPTED', status: 'FORWARDED' },
+            { ...incident, id: 'i-sync', kind: 'SYNC_TIMEOUT', status: 'OPEN' },
+          ],
+        },
+      ],
+    })
+    show(true, false, false)
+    await screen.findByText('Cấp một lượt ghi âm')
+    for (const label of [
+      'Cấp một lượt ghi âm',
+      'Cho thi tiếp',
+      'Từ chối và giữ khóa',
+      'Cho phép gửi trễ',
+    ]) {
+      expect(screen.getByText(label)).toBeDisabled()
+    }
+    for (const resolveBtn of screen.getAllByText('Đánh dấu đã xử lý')) {
+      expect(resolveBtn).toBeDisabled()
+    }
+
+    cleanup()
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        {
+          ...row,
+          resumeState: 'ACTIVE',
+          incidents: [{ ...incident, id: 'i-open', kind: 'SESSION_INTERRUPTED', status: 'OPEN' }],
+        },
+      ],
+    })
+    show(false, true, false)
+    expect(await screen.findByText('Chuyển Khảo thí')).toBeDisabled()
   })
 })
 

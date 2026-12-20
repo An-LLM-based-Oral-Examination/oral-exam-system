@@ -669,15 +669,31 @@ export function questionErrors(
       errors.items = 'Mỗi câu cần một tệp âm thanh riêng.'
   }
   const cloze = slotRules?.itemGroups?.[0]
-  if (cloze?.passageCount) {
+  if (cloze && cloze.passageCount != null) {
+    const blankPattern = /\[([1-9]\d?):([A-Za-z'-]*_+)\]/
     const parts = q.content.trim().split(/\r?\n[ \t]*\r?\n/)
     const blanks = [...q.content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
-    if (parts.length !== cloze.passageCount || parts.some(p => !/\[\d+:/.test(p)) ||
-      blanks.length !== cloze.count || blanks.some(([,number,hint],i) => {
+    if (
+      cloze.passageCount < 1 ||
+      cloze.count < cloze.passageCount ||
+      parts.length !== cloze.passageCount ||
+      parts.some((p) => !blankPattern.test(p)) ||
+      items.length !== cloze.count ||
+      blanks.length !== cloze.count ||
+      blanks.some(([, number, hint], i) => {
         const target = items[i]?.promptText.trim()
-        return Number(number) !== i+1 || !target || !target.startsWith(hint.replace(/_+$/, '')) ||
-          target.length !== hint.length || target !== items[i]?.expectedAnswer.trim()
-      })) errors.content = 'Mỗi đoạn cần ít nhất một chỗ khuyết. Kiểm tra tổng số từ và thứ tự gợi ý.'
+        return (
+          Number(number) !== i + 1 ||
+          !target ||
+          !/^[A-Za-z'-]+$/.test(target) ||
+          !target.startsWith(hint.replace(/_+$/, '')) ||
+          target.length !== hint.length ||
+          target !== items[i]?.expectedAnswer.trim()
+        )
+      })
+    ) {
+      errors.content = 'Mỗi đoạn cần ít nhất một chỗ khuyết. Kiểm tra tổng số từ và thứ tự gợi ý.'
+    }
   }
   const configError =
     validateAuthoringConfigJson(paperConfig(q.authoringConfigJson, slotRules?.itemGroups)) ??

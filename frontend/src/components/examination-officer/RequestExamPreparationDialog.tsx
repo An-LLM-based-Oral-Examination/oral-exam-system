@@ -1,4 +1,5 @@
 import type { ExamPreparation } from '@/types/examPreparation.types'
+import type { ExamDistributionMode } from '@/types/officialExam.types'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { FileCheck2, LoaderCircle, Send } from 'lucide-react'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -18,6 +19,9 @@ interface RequestExamPreparationDialogProps {
   existing?: Pick<ExamPreparation, 'sessionId' | 'notes' | 'deadline' | 'requiredSetCount'> | null
   defaultRequiredSetCount?: number
   suggestedRequiredSetCount?: number
+  minRequiredSetCount?: number | null
+  maxRequiredSetCount?: number | null
+  distributionMode?: ExamDistributionMode
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
@@ -102,6 +106,9 @@ export function RequestExamPreparationDialog(props: RequestExamPreparationDialog
       existing={props.existing}
       examDate={props.examDate}
       effectiveSuggestedCount={effectiveSuggestedCount}
+      minRequiredSetCount={props.minRequiredSetCount}
+      maxRequiredSetCount={props.maxRequiredSetCount}
+      distributionMode={props.distributionMode}
       activeShiftCount={props.activeShiftCount}
       onGoToCreateShifts={props.onGoToCreateShifts}
       onClose={props.onClose}
@@ -116,6 +123,9 @@ function RequestExamPreparationDialogContent({
   examDate,
   existing,
   effectiveSuggestedCount,
+  minRequiredSetCount,
+  maxRequiredSetCount,
+  distributionMode,
   activeShiftCount,
   onGoToCreateShifts,
   onClose,
@@ -126,6 +136,9 @@ function RequestExamPreparationDialogContent({
   examDate?: string
   existing?: Pick<ExamPreparation, 'sessionId' | 'notes' | 'deadline' | 'requiredSetCount'> | null
   effectiveSuggestedCount: number
+  minRequiredSetCount?: number | null
+  maxRequiredSetCount?: number | null
+  distributionMode?: ExamDistributionMode
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
@@ -142,21 +155,51 @@ function RequestExamPreparationDialogContent({
   const [busy, setBusy] = useState(false)
   const pendingRef = useRef(false)
 
+  const isSharedCountLocked =
+    distributionMode === 'SHARED_PER_SHIFT' &&
+    typeof maxRequiredSetCount === 'number' &&
+    maxRequiredSetCount > 0 &&
+    (activeShiftCount ?? 0) > 0
+  const effectiveMinCount = Math.max(
+    1,
+    isSharedCountLocked
+      ? maxRequiredSetCount
+      : typeof minRequiredSetCount === 'number' && minRequiredSetCount > 0
+        ? minRequiredSetCount
+        : 1,
+  )
+  const effectiveMaxCount =
+    typeof maxRequiredSetCount === 'number' && maxRequiredSetCount > 0
+      ? Math.max(effectiveMinCount, maxRequiredSetCount)
+      : undefined
   const defaultDeadline = useMemo(() => buildDefaultDeadlineLocal(examDate), [examDate])
-  const requiredSetCount = requiredSetCountDraft ?? String(existing?.requiredSetCount ?? effectiveSuggestedCount)
+  const requiredSetCount = isSharedCountLocked
+    ? String(maxRequiredSetCount)
+    : (requiredSetCountDraft ?? String(existing?.requiredSetCount ?? effectiveSuggestedCount))
   const deadline = deadlineDraft ?? defaultDeadline
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (pendingRef.current) return
 
-    const parsedCount = Number(requiredSetCount)
+    const parsedCount = isSharedCountLocked ? maxRequiredSetCount : Number(requiredSetCount)
     const parsedDeadline = new Date(deadline)
     const trimmedNotes = notes.trim()
 
     let hasError = false
-    if (!Number.isInteger(parsedCount) || parsedCount < 1) {
-      setCountError('Số bộ đề cần chuẩn bị phải là số nguyên lớn hơn 0.')
+    if (!Number.isInteger(parsedCount) || parsedCount < effectiveMinCount) {
+      setCountError(
+        effectiveMinCount > 1
+          ? `Số bộ đề cần chuẩn bị phải tối thiểu ${effectiveMinCount} bộ theo các ca và thí sinh hiện tại.`
+          : 'Số bộ đề cần chuẩn bị phải là số nguyên lớn hơn 0.',
+      )
+      hasError = true
+    } else if (effectiveMaxCount !== undefined && parsedCount > effectiveMaxCount) {
+      setCountError(
+        distributionMode === 'SHARED_PER_SHIFT'
+          ? `Môn Tiếng Anh chỉ dùng đúng ${effectiveMaxCount} bộ đề cho ${effectiveMaxCount} ca thi (muốn thêm bộ đề hãy tạo thêm ca thi khác khung giờ).`
+          : `Số bộ đề không được vượt trần ${effectiveMaxCount} bộ theo sức chứa các ca thi hiện tại.`,
+      )
       hasError = true
     } else {
       setCountError('')
@@ -323,17 +366,35 @@ function RequestExamPreparationDialogContent({
             <input
               id="prep-required-sets"
               type="number"
-              min={1}
+              min={effectiveMinCount}
+              max={effectiveMaxCount}
               step={1}
-              disabled={busy}
+              readOnly={isSharedCountLocked}
+              disabled={busy || isSharedCountLocked}
               aria-invalid={Boolean(countError)}
-              className={cn(eoUi.inputField, countError && fieldInvalidClass)}
+              className={cn(
+                eoUi.inputField,
+                isSharedCountLocked && 'cursor-not-allowed bg-slate-100 text-[#0F2854]',
+                countError && fieldInvalidClass,
+              )}
               value={requiredSetCount}
               onChange={(event) => {
+                if (isSharedCountLocked) return
                 setRequiredSetCountDraft(event.target.value)
                 if (countError) setCountError('')
               }}
             />
+            {isSharedCountLocked ? (
+              <span className="text-[11px] font-medium text-[#526781]">
+                {existing && existing.requiredSetCount !== maxRequiredSetCount
+                  ? `Hiện đang lưu ${existing.requiredSetCount} bộ đề — bấm "Lưu số bộ đề" để đồng bộ về đúng ${maxRequiredSetCount} bộ theo số ca hiện tại (1 ca = 1 bộ đề).`
+                  : 'Môn Tiếng Anh (SHARED_PER_SHIFT) dùng chung đúng 1 bộ đề cho mỗi ca thi — muốn tăng số bộ đề hãy tạo thêm ca thi ở khung giờ khác.'}
+              </span>
+            ) : effectiveMaxCount !== undefined ? (
+              <span className="text-[11px] font-medium text-[#526781]">
+                Phạm vi hợp lệ theo các ca hiện tại: {effectiveMinCount}–{effectiveMaxCount} bộ đề.
+              </span>
+            ) : null}
             <FieldError message={countError} />
           </label>
 

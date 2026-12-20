@@ -1468,4 +1468,198 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(notesTextarea.value).toBe('')
     expect(detailsEl?.open).toBe(true)
   })
+
+  it('OfficialBlueprintEditorPanel previews Cloze passageCount, initializes defaultMinSubItems on switch, and focuses visible Cloze input on invalid rules', async () => {
+    const qtOral = makeQuestionType('qt-oral', 'Vấn đáp chuẩn', 'ORAL_STANDARD', {
+      displayOrder: 1,
+    })
+    const qtCloze = makeQuestionType('qt-cloze', 'Đọc to điền khuyết', 'ORAL_CLOZE_READ_ALOUD', {
+      code: 'READ_ALOUD_CLOZE',
+      displayOrder: 2,
+    })
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([qtOral, qtCloze])
+
+    const clozePreviewBp = makeBlueprint({
+      id: 'bp-cloze-preview',
+      courseCode: 'PEN401',
+      name: 'Khung đề Cloze Preview',
+      totalQuestions: 1,
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Phần 1',
+          description: null,
+          durationMinutes: 10,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          slots: [
+            makeSlot(1, {
+              id: 'slot-cloze-preview',
+              questionTypeId: 'qt-cloze',
+              questionTypeName: qtCloze.name,
+              archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+              gradingMode: 'AUDIO_NATIVE_RUBRIC',
+              maxPoints: 10,
+              minSubItems: 5,
+              maxSubItems: 5,
+              itemGroups: [
+                {
+                  code: 'CLOZE',
+                  label: 'Đọc từ khuyết',
+                  count: 5,
+                  weight: 1,
+                  passageCount: 2,
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    })
+
+    const initialStandardBp = makeBlueprint({
+      id: 'bp-switch-1',
+      courseCode: 'PEN401',
+      name: 'Khung đề chuyển đổi',
+      totalQuestions: 1,
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Phần 1',
+          description: null,
+          durationMinutes: 10,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          slots: [makeSlot(1, { maxPoints: 10 })],
+        },
+      ],
+    })
+
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      {
+        id: 'bp-cloze-preview',
+        version: 1,
+        name: 'Khung đề Cloze Preview',
+        courseId: 'course-1',
+        parentStructureId: null,
+        sectionCount: 1,
+        totalQuestions: 1,
+        durationMinutes: 10,
+        requiredSetCount: 5,
+        isActive: true,
+        isReferenced: false,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(officialBlueprintService.getVersion).mockResolvedValue(clozePreviewBp)
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: initialStandardBp,
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      blueprint: initialStandardBp,
+      createdNewVersion: false,
+      previousStructureId: null,
+    })
+
+    const { unmount } = render(
+      <OfficialBlueprintEditorPanel courseId="course-1" courseCode="PEN401" />,
+    )
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+
+    // 1. Preview version dialog renders Cloze passageCount chip cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Lịch sử phiên bản \(1\)/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Xem chi tiết/i }))
+    const previewDialog = await screen.findByRole('dialog', {
+      name: /Khung đề v1: Khung đề Cloze Preview/i,
+    })
+    expect(within(previewDialog).getByText('Đọc từ khuyết · 2 đoạn · 5 từ')).toBeInTheDocument()
+    fireEvent.click(within(previewDialog).getByRole('button', { name: 'Đóng' }))
+
+    // 2. Switching slot to ORAL_CLOZE_READ_ALOUD initializes from meta.defaultMinSubItems (1)
+    fireEvent.change(screen.getByLabelText('Loại câu hỏi *'), {
+      target: { value: 'qt-cloze' },
+    })
+    expect(screen.getByLabelText('Số đoạn văn')).toHaveValue(1)
+    expect(screen.getByLabelText('Tổng số từ khuyết')).toHaveValue(1)
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    await waitFor(() =>
+      expect(officialBlueprintService.save).toHaveBeenCalledWith(
+        'course-1',
+        expect.objectContaining({
+          sections: [
+            expect.objectContaining({
+              slots: [
+                expect.objectContaining({
+                  minSubItems: 1,
+                  maxSubItems: 1,
+                  itemGroups: [expect.objectContaining({ code: 'CLOZE', count: 1, passageCount: 1 })],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ),
+    )
+
+    // 3. Invalid Cloze group focuses visible #slot-cloze-passageCount-... instead of missing #slot-min-sub-...
+    unmount()
+    const invalidClozeBp = makeBlueprint({
+      id: 'bp-cloze-invalid',
+      courseCode: 'PEN401',
+      name: 'Khung đề Cloze lỗi',
+      totalQuestions: 1,
+      sections: [
+        {
+          id: 'sec-1',
+          orderIndex: 1,
+          title: 'Phần 1',
+          description: null,
+          durationMinutes: 10,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          slots: [
+            makeSlot(1, {
+              id: 'slot-cloze-bad',
+              questionTypeId: 'qt-cloze',
+              questionTypeName: qtCloze.name,
+              archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
+              gradingMode: 'AUDIO_NATIVE_RUBRIC',
+              maxPoints: 10,
+              minSubItems: 2,
+              maxSubItems: 2,
+              itemGroups: [
+                {
+                  code: 'CLOZE',
+                  label: 'Đọc từ khuyết',
+                  count: 2,
+                  weight: 1,
+                  passageCount: 3,
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    })
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: invalidClozeBp,
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="PEN401" />)
+    expect(await screen.findByLabelText('Số đoạn văn')).toHaveValue(3)
+    expect(document.querySelector('[id^="slot-min-sub-"]')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Số đoạn phải từ 1 đến tổng số từ.',
+    )
+    await waitFor(() => {
+      expect(document.activeElement?.id).toMatch(/^slot-cloze-passageCount-/)
+    })
+    expect(officialBlueprintService.save).toHaveBeenCalledTimes(1)
+  })
 })

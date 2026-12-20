@@ -64,7 +64,7 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 }
 
                 var currentUtc = _clock.GetUtcNow().UtcDateTime;
-                if (!ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc))
+                if (!ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc, ExamShiftWindow.EndFor(ticket)))
                 {
                     return Result<UnlockExamTicketDeviceResponse>.Failure(
                         "CONFLICT: Ca thi không còn trong khung giờ mở hoặc đã quá 2 phút ân hạn, không thể mở khóa thiết bị BYOD.");

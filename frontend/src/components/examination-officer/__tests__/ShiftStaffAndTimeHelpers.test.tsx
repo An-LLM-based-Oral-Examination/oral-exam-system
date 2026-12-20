@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ShiftTimeRangePicker } from '../ShiftTimeRangePicker'
 import { CreateSingleShiftDialog } from '../SingleShiftDialog'
-import { computeDefaultRequiredExamSets } from '../eoFormatters'
+import { RequestExamPreparationDialog } from '../RequestExamPreparationDialog'
+import { computeDefaultRequiredExamSets, computeMaxAllowedExamSets } from '../eoFormatters'
+import { examPreparationService } from '@/services/examPreparation.service'
 import {
   createInitialShiftForm,
   createShiftRoomRow,
@@ -194,6 +196,73 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     const [nextStart, nextEnd] = onChange.mock.calls.at(-1) as [string, string]
     expect(new Date(nextStart).getTime()).toBeGreaterThan(Date.now())
     expect(new Date(nextEnd).getTime() - new Date(nextStart).getTime()).toBe(60 * 60_000)
+  })
+
+  it('ShiftTimeRangePicker edit mode hides <45m danger warning only while keeping exact original start and end times', () => {
+    const originalStartLocal = '2099-11-28T08:00'
+    const originalEndLocal = '2099-11-28T08:30'
+    const originalStartIso = new Date(originalStartLocal).toISOString()
+    const originalEndIso = new Date(originalEndLocal).toISOString()
+
+    const { rerender } = render(
+      <ShiftTimeRangePicker
+        startId="edit-legacy-start"
+        endId="edit-legacy-end"
+        startTime={originalStartLocal}
+        endTime={originalEndLocal}
+        originalStartTime={originalStartIso}
+        originalEndTime={originalEndIso}
+        mode="edit"
+        minDurationMinutes={45}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(
+      screen.queryByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút\./i),
+    ).not.toBeInTheDocument()
+
+    // Editing endTime while remaining < 45m surfaces the red danger warning
+    rerender(
+      <ShiftTimeRangePicker
+        startId="edit-legacy-start"
+        endId="edit-legacy-end"
+        startTime={originalStartLocal}
+        endTime="2099-11-28T08:25"
+        originalStartTime={originalStartIso}
+        originalEndTime={originalEndIso}
+        mode="edit"
+        minDurationMinutes={45}
+        onChange={vi.fn()}
+      />,
+    )
+
+    const endChangedWarning = screen.getByText(
+      'Độ dài ca thi (25 phút) phải tối thiểu 45 phút.',
+    )
+    expect(endChangedWarning).toBeInTheDocument()
+    expect(endChangedWarning.closest('[role="status"]')).toHaveClass('border-rose-200')
+
+    // Editing startTime while keeping original endTime (< 45m) also surfaces the danger warning
+    rerender(
+      <ShiftTimeRangePicker
+        startId="edit-legacy-start"
+        endId="edit-legacy-end"
+        startTime="2099-11-28T08:05"
+        endTime={originalEndLocal}
+        originalStartTime={originalStartIso}
+        originalEndTime={originalEndIso}
+        mode="edit"
+        minDurationMinutes={45}
+        onChange={vi.fn()}
+      />,
+    )
+
+    const startChangedWarning = screen.getByText(
+      'Độ dài ca thi (25 phút) phải tối thiểu 45 phút.',
+    )
+    expect(startChangedWarning).toBeInTheDocument()
+    expect(startChangedWarning.closest('[role="status"]')).toHaveClass('border-rose-200')
   })
 
   it('SingleShiftDialog blocks duplicate examiner across parallel rooms in the same shift', () => {
@@ -899,6 +968,176 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         eligibleStudentCount: 31,
       }),
     ).toBe(16)
+  })
+
+  it('balances UNIQUE_PER_STUDENT demand across active shifts when eligibleStudentCount is known (matching BE SetDemand)', () => {
+    const slot1 = {
+      startTime: '2027-01-12T08:00:00Z',
+      endTime: '2027-01-12T09:00:00Z',
+      status: 'scheduled',
+    }
+    const slot2 = {
+      startTime: '2027-01-12T10:00:00Z',
+      endTime: '2027-01-12T11:00:00Z',
+      status: 'scheduled',
+    }
+    // 2 rooms x 24 seats in 1 slot with 10 students -> balanced 5 + 5 -> 5 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 10,
+      }),
+    ).toBe(5)
+    // 1 room x 24 seats with 10 students -> 10 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [{ ...slot1, maxSeats: 24 }],
+        eligibleStudentCount: 10,
+      }),
+    ).toBe(10)
+    // 1 room x 25 seats with 25 students -> 25 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [{ ...slot1, maxSeats: 25 }],
+        eligibleStudentCount: 25,
+      }),
+    ).toBe(25)
+    // 2 separate slots (24 + 24 seats) with 30 students -> slot1 fills 24 + slot2 fills 6 -> 30 sets
+    expect(
+      computeDefaultRequiredExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot2, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(30)
+  })
+
+  it('computes upper-bound exam set caps matching BE MaxAllowedSets', () => {
+    const slot1 = { startTime: '2027-01-12T08:00:00Z', endTime: '2027-01-12T09:00:00Z', status: 'scheduled' }
+    const slot2 = { startTime: '2027-01-12T10:00:00Z', endTime: '2027-01-12T11:00:00Z', status: 'scheduled' }
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'SHARED_PER_SHIFT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+      }),
+    ).toBe(1)
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'SHARED_PER_SHIFT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot2, maxSeats: 24 },
+        ],
+      }),
+    ).toBe(2)
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot1, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(24)
+    expect(
+      computeMaxAllowedExamSets({
+        mode: 'UNIQUE_PER_STUDENT',
+        shifts: [
+          { ...slot1, maxSeats: 24 },
+          { ...slot2, maxSeats: 24 },
+        ],
+        eligibleStudentCount: 30,
+      }),
+    ).toBe(48)
+  })
+
+  it('ShiftTimeRangePicker enforces minDurationMinutes=45 and shows advisory warning for longer blueprint duration', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <ShiftTimeRangePicker
+        startId="bp-start"
+        endId="bp-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T08:30"
+        mode="create"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        onChange={onChange}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: '30p' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '45p' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '60p' })).toBeEnabled()
+    expect(
+      screen.getByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút/i),
+    ).toBeInTheDocument()
+
+    rerender(
+      <ShiftTimeRangePicker
+        startId="bp-start"
+        endId="bp-end"
+        startTime="2026-12-20T08:00"
+        endTime="2026-12-20T08:45"
+        mode="create"
+        minDurationMinutes={45}
+        recommendedDurationMinutes={60}
+        onChange={onChange}
+      />,
+    )
+
+    expect(
+      screen.getByText(/Khung đề hiện tại của môn là 60 phút — bạn vẫn có thể tạo ca 45 phút/i),
+    ).toBeInTheDocument()
+  })
+
+  it('RequestExamPreparationDialog locks SHARED_PER_SHIFT set count to shift count and submits exact value', async () => {
+    const updateSpy = vi.spyOn(examPreparationService, 'updateCount').mockResolvedValueOnce({} as never)
+    const onRequested = vi.fn()
+    const onClose = vi.fn()
+
+    render(
+      <RequestExamPreparationDialog
+        open
+        sessionId="sess-ent104"
+        sessionTitle="ENT104 · FA26 · Thi thật 2026-12-19"
+        existing={{
+          sessionId: 'sess-ent104',
+          requiredSetCount: 25,
+          deadline: '2026-12-25T10:00:00Z',
+          notes: null,
+        }}
+        suggestedRequiredSetCount={1}
+        maxRequiredSetCount={1}
+        distributionMode="SHARED_PER_SHIFT"
+        activeShiftCount={1}
+        onClose={onClose}
+        onRequested={onRequested}
+      />,
+    )
+
+    const input = screen.getByLabelText(/Số bộ đề cần chuẩn bị/i) as HTMLInputElement
+    expect(input.value).toBe('1')
+    expect(input).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu số bộ đề/i }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-ent104' }), 1)
+    })
+    updateSpy.mockRestore()
   })
 
   it('Package D + E1 + E5: SingleShiftDialog sorts semesters newest-first, auto-selects first offering, uses ExamRoomSelect, and auto-fills non-busy staff', async () => {
