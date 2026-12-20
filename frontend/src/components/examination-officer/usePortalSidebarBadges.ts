@@ -98,7 +98,10 @@ export function useOfficerSidebarBadges(
         : 0
       const awaitingPublishCount = shifts
         ? shifts.filter(
-            (s) => (s.status ?? '').trim().toLowerCase() === 'completed' && !s.isGradesPublished,
+            (s) =>
+              (s.status ?? '').trim().toLowerCase() === 'completed' &&
+              Boolean(s.gradingFinalizedAt) &&
+              !s.isGradesPublished,
           ).length
         : 0
       const awaitingAppealsCount = appeals

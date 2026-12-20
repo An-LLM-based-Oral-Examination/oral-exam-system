@@ -244,6 +244,7 @@ export function PracticePage() {
   const [selectedScorecardId, setSelectedScorecardId] = useState<string | null>(null)
   const [scorecardMap, setScorecardMap] = useState<Record<string, PracticeSessionDetail>>({})
   const [isLoadingScorecard, setIsLoadingScorecard] = useState(false)
+  const [scorecardError, setScorecardError] = useState('')
   const [isLoadingData, setIsLoadingData] = useState(true)
   const [isStarting, setIsStarting] = useState(false)
   const recentPracticeHistory = practiceHistory.slice(0, 6)
@@ -268,6 +269,7 @@ export function PracticePage() {
   const openPracticeScorecard = useCallback(
     async (sessionId: string) => {
       setSelectedScorecardId(sessionId)
+      setScorecardError('')
       if (scorecardMap[sessionId]) return
 
       setIsLoadingScorecard(true)
@@ -275,7 +277,9 @@ export function PracticePage() {
         const detail = await practiceService.getSession(sessionId)
         setScorecardMap((prev) => ({ ...prev, [sessionId]: detail }))
       } catch (err) {
-        toast.error(userMessage(err, 'Không tải được chi tiết câu hỏi và nhận xét phiên luyện tập.'))
+        const message = userMessage(err, 'Không tải được chi tiết câu hỏi và nhận xét phiên luyện tập.')
+        setScorecardError(message)
+        toast.error(message)
       } finally {
         setIsLoadingScorecard(false)
       }
@@ -1152,13 +1156,27 @@ export function PracticePage() {
           eyebrow="Luyện tập"
           title="Chi tiết phiên luyện tập"
           icon={Award}
-          onClose={() => setSelectedScorecardId(null)}
+          onClose={() => {
+            setSelectedScorecardId(null)
+            setScorecardError('')
+          }}
           size="2xl"
           align="center"
           maxHeight="max-h-[min(90vh,820px)]"
         >
           {isLoadingScorecard ? (
             <LoadingState label="Đang tải chi tiết phiên luyện tập…" />
+          ) : scorecardError ? (
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-5 py-6 text-center">
+              <p className="text-sm font-semibold text-[#a43c47]">{scorecardError}</p>
+              <button
+                type="button"
+                onClick={() => void openPracticeScorecard(selectedScorecardId)}
+                className={ds.outlineButton}
+              >
+                Thử lại
+              </button>
+            </div>
           ) : scorecardMap[selectedScorecardId] ? (
             <PracticeSessionScorecard session={scorecardMap[selectedScorecardId]} />
           ) : null}

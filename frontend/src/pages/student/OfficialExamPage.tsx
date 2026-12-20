@@ -17,6 +17,7 @@ import {
   UploadCloud,
   Volume2,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useKioskLockdown, type KioskViolationEvent } from '@/hooks/useKioskLockdown'
 import { useAudioRecorder } from '@/hooks/useAudioRecorder'
@@ -6183,9 +6184,10 @@ function OfficialExamLivePage() {
         >
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p>
-            <strong>Chế độ thi trên trình duyệt (dự phòng):</strong> Màn hình này phục vụ kiểm thử và
-            dự phòng. Kỳ thi chính thức trên máy tính dự thi sử dụng{' '}
-            <strong>Ứng dụng thi chính thức trên máy tính</strong> có Giám thị trực tiếp giám sát.
+            <strong>Chế độ thi trên trình duyệt (dự phòng):</strong> Màn hình này là cổng Web Kiosk
+            dự phòng cho kiểm thử hoặc xử lý sự cố. Kỳ thi chính thức trên máy tính dự thi ưu tiên
+            sử dụng <strong>Ứng dụng Desktop Kiosk chính thức</strong> có Giám thị trực tiếp giám
+            sát.
           </p>
         </div>
         <EmptyState
@@ -6202,13 +6204,18 @@ function OfficialExamLivePage() {
                   {error}
                 </div>
               ) : null}
-              <button
-                type="button"
-                onClick={() => void refreshTicket()}
-                className={ds.primaryButton}
-              >
-                Tải lại vé thi
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void refreshTicket()}
+                  className={ds.primaryButton}
+                >
+                  Tải lại vé thi
+                </button>
+                <Link to="/exam" className={ds.outlineButton}>
+                  Quay lại Lịch thi chính thức
+                </Link>
+              </div>
             </div>
           }
         />
@@ -6238,14 +6245,21 @@ function OfficialExamLivePage() {
     <div className={cn(ds.page, 'pb-8')}>
       <div
         role="note"
-        className="flex items-start gap-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#245997]"
+        className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#245997]"
       >
-        <Laptop className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <p>
-          <strong>Chế độ thi trên trình duyệt (dự phòng):</strong> Vé thi được khóa theo máy tính dự
-          thi (1 thiết bị · 1 phiên hoạt động). Nếu cần đổi máy, vui lòng báo Giám thị hoặc Cán bộ
-          Khảo thí.
-        </p>
+        <div className="flex items-start gap-2.5">
+          <Laptop className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>
+            <strong>Chế độ thi trên trình duyệt (dự phòng):</strong> Màn hình Web Kiosk dự phòng.
+            Kỳ thi chính thức ưu tiên sử dụng <strong>Ứng dụng Desktop Kiosk</strong> (khóa 1 thiết
+            bị · 1 phiên hoạt động). Nếu cần đổi máy, vui lòng báo Giám thị hoặc Cán bộ Khảo thí.
+          </p>
+        </div>
+        {!isInProgress && !isSubmitted ? (
+          <Link to="/exam" className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}>
+            Quay lại Lịch thi chính thức
+          </Link>
+        ) : null}
       </div>
 
       <PageBanner

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OfficialExamPage } from '../OfficialExamPage'
 import { kioskExamService } from '@/services/kioskExam.service'
@@ -32,6 +33,11 @@ vi.mock('@/hooks/useAuth', () => ({
 vi.mock('@/hooks/useAudioRecorder', () => ({
   useAudioRecorder: vi.fn(),
 }))
+
+const render = (
+  ui: Parameters<typeof rtlRender>[0],
+  options?: Parameters<typeof rtlRender>[1],
+) => rtlRender(ui, { wrapper: MemoryRouter, ...options })
 
 function createMockAudioResponse(
   content: string,

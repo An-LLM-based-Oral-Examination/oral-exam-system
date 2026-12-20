@@ -80,6 +80,7 @@ interface OfficialBlueprintEditorPanelProps {
   courseCode: string
   onOpenQuestionTypesTab?: () => void
   onChanged?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 interface EditableSlot {
@@ -411,6 +412,7 @@ export function OfficialBlueprintEditorPanel({
   courseCode,
   onOpenQuestionTypesTab,
   onChanged,
+  onDirtyChange,
 }: OfficialBlueprintEditorPanelProps) {
   const isEnglishCourse = isEnglishCourseCode(courseCode)
   const [loading, setLoading] = useState(true)
@@ -431,6 +433,11 @@ export function OfficialBlueprintEditorPanel({
   const [showAllSections, setShowAllSections] = useState(false)
   const [saveNotice, setSaveNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  const [baselineSnapshot, setBaselineSnapshot] = useState('')
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<(() => void) | null>(null)
+  const [clozeDrafts, setClozeDrafts] = useState<
+    Record<string, { passageCount?: string; count?: string }>
+  >({})
   const savePendingRef = useRef(false)
   const sectionNodeRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const focusTimerRef = useRef<number | null>(null)
@@ -489,6 +496,7 @@ export function OfficialBlueprintEditorPanel({
         setVersions(versionList)
         setActiveBlueprint(bpRes.hasBlueprint ? bpRes.blueprint : null)
         setPercentDrafts({})
+        setClozeDrafts({})
         setHasEditedPoints(false)
         setValidationError('')
         setValidationIssue(null)
@@ -498,6 +506,9 @@ export function OfficialBlueprintEditorPanel({
           const mappedSections = mapBlueprintToSections(bpRes.blueprint, qtLookup)
           setName(bpRes.blueprint.name)
           setSections(mappedSections)
+          setBaselineSnapshot(
+            JSON.stringify({ name: bpRes.blueprint.name, sections: mappedSections }),
+          )
           setActiveSectionId((prev) =>
             mappedSections.some((sec) => sec.localId === prev)
               ? prev
@@ -513,8 +524,10 @@ export function OfficialBlueprintEditorPanel({
             activeQts[0]?.code,
             courseCode,
           )
-          setName(`Khung đề thi vấn đáp chính thức ${courseCode}`)
+          const defaultName = `Khung đề thi vấn đáp chính thức ${courseCode}`
+          setName(defaultName)
           setSections([initialSec])
+          setBaselineSnapshot(JSON.stringify({ name: defaultName, sections: [initialSec] }))
           setActiveSectionId(initialSec.localId)
         }
       } catch (err) {
@@ -530,6 +543,38 @@ export function OfficialBlueprintEditorPanel({
     },
     [courseCode, courseId],
   )
+
+  const currentSnapshot = useMemo(() => JSON.stringify({ name, sections }), [name, sections])
+  const isDirty = Boolean(baselineSnapshot) && currentSnapshot !== baselineSnapshot
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  useEffect(
+    () => () => {
+      onDirtyChange?.(false)
+    },
+    [onDirtyChange],
+  )
+
+  useEffect(() => {
+    if (!isDirty) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [isDirty])
+
+  function runWithDirtyGuard(action: () => void) {
+    if (!isDirty) {
+      action()
+      return
+    }
+    setPendingDiscardAction(() => action)
+  }
 
   useEffect(() => {
     isMountedRef.current = true
@@ -819,16 +864,17 @@ export function OfficialBlueprintEditorPanel({
   function removeSection(secId: string) {
     clearValidation()
     setSaveNotice('')
-    setSections((current) => {
-      if (current.length <= 1) return current
-      const idx = current.findIndex((sec) => sec.localId === secId)
-      const filtered = current.filter((sec) => sec.localId !== secId)
-      if (secId === resolvedActiveSectionId && filtered.length > 0) {
-        const fallback = filtered[Math.min(idx, filtered.length - 1)]
-        setActiveSectionId(fallback.localId)
-      }
-      return rebalanceNewDraftPoints(pruneInvalidContextSources(filtered))
-    })
+    if (sections.length <= 1) return
+    const idx = sections.findIndex((sec) => sec.localId === secId)
+    const filtered = sections.filter((sec) => sec.localId !== secId)
+    const nextActive =
+      secId === resolvedActiveSectionId && filtered.length > 0
+        ? filtered[Math.min(idx, filtered.length - 1)].localId
+        : null
+    setSections(rebalanceNewDraftPoints(pruneInvalidContextSources(filtered)))
+    if (nextActive) {
+      setActiveSectionId(nextActive)
+    }
   }
 
   function addSlot(secId: string) {
@@ -1230,9 +1276,9 @@ export function OfficialBlueprintEditorPanel({
 
         const maxReRecordings = archetype === 'TEXT_WRITING' ? 0 : Number(slot.maxReRecordings)
         if (archetype !== 'TEXT_WRITING' && (!slot.maxReRecordings.trim() ||
-          !Number.isInteger(maxReRecordings) || maxReRecordings < 0 || maxReRecordings > 2147483647)) {
+          !Number.isInteger(maxReRecordings) || maxReRecordings < 0 || maxReRecordings > 2)) {
           reportValidationIssue({
-            message: 'Số lần ghi âm lại phải là số nguyên không âm.',
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Số lần ghi âm lại phải là số nguyên từ 0 đến 2.`,
             sectionId: sec.localId,
             slotId: slot.localId,
             fieldId: 'slot-re-recordings-' + slot.localId,
@@ -1435,6 +1481,7 @@ export function OfficialBlueprintEditorPanel({
     setSections(mappedSections)
     setActiveSectionId(mappedSections[0]?.localId ?? '')
     setPercentDrafts({})
+    setClozeDrafts({})
     setHasEditedPoints(false)
     clearValidation()
     setPreviewVersion(null)
@@ -1548,6 +1595,11 @@ export function OfficialBlueprintEditorPanel({
         badge={activeBlueprint ? `Phiên bản v${activeBlueprint.version}` : 'Chưa cấu hình'}
         action={
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {isDirty && (
+              <span className="inline-flex items-center rounded-full border border-[#e7c48a] bg-[#fff8eb] px-2.5 py-1 text-xs font-semibold text-[#8d5712]">
+                Có thay đổi chưa lưu
+              </span>
+            )}
             {activeBlueprint && activeBlueprint.sections.length > 0 && (
               activeSamplePaper ? (
                 <button
@@ -1577,7 +1629,7 @@ export function OfficialBlueprintEditorPanel({
               <History className="size-4 shrink-0" aria-hidden="true" />
               Lịch sử phiên bản ({versions.length})
             </button>
-            <RefreshButton onClick={() => void load()} busy={loading} />
+            <RefreshButton onClick={() => runWithDirtyGuard(() => void load())} busy={loading} />
           </div>
         }
       />
@@ -1644,7 +1696,9 @@ export function OfficialBlueprintEditorPanel({
                           type="button"
                           disabled={activatingVersionId !== null || saving}
                           className={cn(ds.primaryButton, 'h-8 px-3 text-xs')}
-                          onClick={() => void handleActivateVersion(ver.id, ver.version)}
+                          onClick={() =>
+                            runWithDirtyGuard(() => void handleActivateVersion(ver.id, ver.version))
+                          }
                         >
                           <CheckCircle2 className="size-3.5" aria-hidden="true" />
                           {activatingVersionId === ver.id
@@ -1656,7 +1710,7 @@ export function OfficialBlueprintEditorPanel({
                         type="button"
                         disabled={loadingIntoEditorId !== null || activatingVersionId !== null}
                         className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                        onClick={() => void handleLoadVersionIntoEditor(ver.id)}
+                        onClick={() => runWithDirtyGuard(() => void handleLoadVersionIntoEditor(ver.id))}
                       >
                         <Copy className="size-3.5" aria-hidden="true" />
                         {loadingIntoEditorId === ver.id ? 'Đang nạp…' : 'Nạp vào trình sửa'}
@@ -2730,7 +2784,7 @@ export function OfficialBlueprintEditorPanel({
                                   <input
                                     id={`slot-re-recordings-${slot.localId}`}
                                     className="w-20 rounded-lg border border-[#9EB7D2] px-2 py-1.5"
-                                    type="number" min={0} step={1} value={slot.maxReRecordings}
+                                    type="number" min={0} max={2} step={1} value={slot.maxReRecordings}
                                     onChange={event => updateSlot(section.localId, slot.localId, 'maxReRecordings', event.target.value)}
                                   />
                                 </label>
@@ -2756,6 +2810,14 @@ export function OfficialBlueprintEditorPanel({
                                     currentPassages,
                                     currentGroup?.count ?? (Number(slot.minSubItems) || currentPassages),
                                   )
+                                  const draftValue = clozeDrafts[slot.localId]?.[key]
+                                  const inputValue =
+                                    draftValue !== undefined
+                                      ? draftValue
+                                      : String(
+                                          currentGroup?.[key] ??
+                                            (key === 'count' ? slot.minSubItems : ''),
+                                        )
                                   return (
                                     <label
                                       key={key}
@@ -2768,13 +2830,42 @@ export function OfficialBlueprintEditorPanel({
                                         min={key === 'count' ? currentPassages : 1}
                                         max={20}
                                         className="w-32 rounded-lg border bg-white p-2"
-                                        value={
-                                          currentGroup?.[key] ??
-                                          (key === 'count' ? slot.minSubItems : '')
-                                        }
+                                        value={inputValue}
                                         placeholder="Đề cũ"
                                         onChange={(event) => {
-                                          const parsed = Math.trunc(Number(event.target.value))
+                                          const raw = event.target.value
+                                          setClozeDrafts((prev) => ({
+                                            ...prev,
+                                            [slot.localId]: { ...prev[slot.localId], [key]: raw },
+                                          }))
+                                          if (!raw.trim()) return
+                                          const parsed = Number(raw)
+                                          if (!Number.isInteger(parsed)) return
+                                          if (key === 'passageCount') {
+                                            if (parsed < 1 || parsed > 20) return
+                                            const nextCount = Math.max(
+                                              parsed,
+                                              Math.min(20, currentCount),
+                                            )
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(parsed, nextCount),
+                                            ])
+                                          } else {
+                                            if (parsed < currentPassages || parsed > 20) return
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(currentPassages, parsed),
+                                            ])
+                                          }
+                                        }}
+                                        onBlur={() => {
+                                          const raw = clozeDrafts[slot.localId]?.[key]
+                                          setClozeDrafts((prev) => {
+                                            const nextSlot = { ...prev[slot.localId] }
+                                            delete nextSlot[key]
+                                            return { ...prev, [slot.localId]: nextSlot }
+                                          })
+                                          if (raw === undefined) return
+                                          const parsed = Math.trunc(Number(raw))
                                           if (key === 'passageCount') {
                                             const nextPassageCount = Math.max(
                                               1,
@@ -3402,7 +3493,7 @@ export function OfficialBlueprintEditorPanel({
               <button
                 type="button"
                 className={ds.outlineButton}
-                onClick={() => applyVersionToEditor(previewVersion)}
+                onClick={() => runWithDirtyGuard(() => applyVersionToEditor(previewVersion))}
               >
                 <Copy className="size-4" aria-hidden="true" />
                 Nạp vào trình sửa
@@ -3413,7 +3504,9 @@ export function OfficialBlueprintEditorPanel({
                   disabled={activatingVersionId !== null || saving}
                   className={ds.primaryButton}
                   onClick={() =>
-                    void handleActivateVersion(previewVersion.id, previewVersion.version)
+                    runWithDirtyGuard(
+                      () => void handleActivateVersion(previewVersion.id, previewVersion.version),
+                    )
                   }
                 >
                   <CheckCircle2 className="size-4" aria-hidden="true" />
@@ -3622,6 +3715,43 @@ export function OfficialBlueprintEditorPanel({
             onChanged?.()
           }}
         />
+      )}
+      {pendingDiscardAction && (
+        <FormDialog
+          title="Bỏ các thay đổi chưa lưu?"
+          eyebrow="Cảnh báo mất dữ liệu"
+          icon={AlertTriangle}
+          size="md"
+          nested={Boolean(previewVersion)}
+          onClose={() => setPendingDiscardAction(null)}
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                className={ds.outlineButton}
+                onClick={() => setPendingDiscardAction(null)}
+              >
+                Tiếp tục chỉnh sửa
+              </button>
+              <button
+                type="button"
+                className={ds.primaryButton}
+                onClick={() => {
+                  const action = pendingDiscardAction
+                  setPendingDiscardAction(null)
+                  action()
+                }}
+              >
+                Bỏ thay đổi
+              </button>
+            </div>
+          }
+        >
+          <p className="text-sm text-[#1E3A5F]">
+            Khung đề hiện tại đang có chỉnh sửa chưa lưu. Nếu tiếp tục, các thay đổi vừa nhập sẽ bị
+            xóa.
+          </p>
+        </FormDialog>
       )}
     </section>
   )

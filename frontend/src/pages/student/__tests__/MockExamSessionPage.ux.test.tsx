@@ -603,4 +603,70 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(await screen.findByText(/Phòng chờ thi thử/i)).toBeInTheDocument()
     expect(warnSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('preserves queuedFollowUp and answerError when skipping follow-up fails transcript revision check', async () => {
+    const baseSession = buildSession()
+    const followUpSession: StoredMockExamSession = {
+      ...baseSession,
+      hasFollowUp: true,
+    }
+    saveMockExamSession(followUpSession)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...followUpSession,
+      answers: [],
+      activeFollowUp: null,
+    })
+    vi.mocked(mockExamService.submitAnswer).mockResolvedValue({
+      answerId: 'ans-main-fu-1',
+      questionId: 'mq-1',
+      transcript: 'Boundary Value Analysis tests minimum and maximum edge values cleanly.',
+      status: 'SUBMITTED',
+      answeredAt: new Date().toISOString(),
+      isFollowUp: false,
+      parentAnswerId: null,
+      needsFollowUp: true,
+      followUpPrompt: 'Hãy nêu ví dụ cụ thể cho Boundary Value Analysis.',
+      followUpAnswerId: 'fu-queued-1',
+      followUpIndex: 1,
+      maxFollowUps: 2,
+    })
+    vi.mocked(transcribeSpeech).mockResolvedValue({
+      transcript: 'Boundary Value Analysis tests minimum and maximum edge values cleanly.',
+    })
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+
+    const transcriptBox = (await screen.findByLabelText(/Câu trả lời chính/i)) as HTMLTextAreaElement
+    expect(await screen.findByRole('button', { name: /Bỏ qua câu phụ/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Câu hỏi phụ/i })).toBeInTheDocument()
+
+    // Exceed transcript revision threshold on main draft
+    fireEvent.change(transcriptBox, {
+      target: {
+        value:
+          'Kubernetes orchestrates distributed container workloads and ingress controllers across production clusters.',
+      },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /Bỏ qua câu phụ/i }))
+
+    await waitFor(() =>
+      expect(screen.getByText(/Chỉ được hiệu đính nhỏ/i)).toBeInTheDocument(),
+    )
+    expect(screen.getByRole('button', { name: /Câu hỏi phụ/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Bỏ qua câu phụ/i })).toBeInTheDocument()
+    expect(screen.getByText(/Giải thích kỹ thuật Boundary Value Analysis/i)).toBeInTheDocument()
+  })
 })

@@ -3,7 +3,7 @@ import type { ExamPreparation } from '@/types/examPreparation.types'
 import { distributionDescription } from '@/lib/examDistribution'
 import { DialogScope } from '@/design/DialogContext'
 import { BackLink } from '@/components/common/BackLink'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import {
   BookOpen,
   BookOpenCheck,
@@ -16,7 +16,13 @@ import {
   Tag,
   UsersRound,
 } from 'lucide-react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import {
+  UNSAFE_DataRouterContext,
+  useBlocker,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { CourseExamSetBankPanel } from '@/components/official-exams/CourseExamSetBankPanel'
@@ -48,10 +54,78 @@ function resolveCourseTab(value: string | null): DepartmentCourseTabId {
   return tabs.some((item) => item.id === value) ? (value as DepartmentCourseTabId) : 'lecturers'
 }
 
+function BlueprintLeaveBlocker({
+  when,
+  bypassRef,
+  onLeaveConfirmed,
+}: {
+  when: boolean
+  bypassRef: MutableRefObject<boolean>
+  onLeaveConfirmed: () => void
+}) {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (bypassRef.current) {
+      bypassRef.current = false
+      return false
+    }
+    return (
+      when &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search)
+    )
+  })
+
+  if (blocker.state !== 'blocked') return null
+
+  return (
+    <ConfirmDialog
+      variant="calm"
+      tone="warning"
+      eyebrow="Cảnh báo thay đổi chưa lưu"
+      title="Rời khỏi trình sửa Khung đề?"
+      message="Khung đề có thay đổi chưa lưu. Bạn có chắc muốn chuyển trang và bỏ các thay đổi này?"
+      confirmLabel="Bỏ thay đổi"
+      cancelLabel="Ở lại chỉnh sửa"
+      onConfirm={() => {
+        onLeaveConfirmed()
+        blocker.proceed()
+      }}
+      onCancel={() => blocker.reset()}
+    />
+  )
+}
+
 export default function DepartmentCourseDetailPage() {
   const { courseId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
+  const hasDataRouter = Boolean(useContext(UNSAFE_DataRouterContext))
   const tab = resolveCourseTab(searchParams.get('tab'))
+  const [blueprintDirty, setBlueprintDirty] = useState(false)
+  const bypassLeaveBlockRef = useRef(false)
+  const [pendingTab, setPendingTab] = useState<{
+    id: DepartmentCourseTabId
+    focusTab?: boolean
+  } | null>(null)
+
+  function applyTabChange(nextId: DepartmentCourseTabId, focusTab = false) {
+    bypassLeaveBlockRef.current = true
+    const params = new URLSearchParams(searchParams)
+    params.set('tab', nextId)
+    setSearchParams(params, { replace: true })
+    if (focusTab) {
+      document.getElementById(`course-tab-${nextId}`)?.focus()
+    }
+  }
+
+  function requestTabChange(nextId: DepartmentCourseTabId, focusTab = false) {
+    if (nextId === tab) return
+    if (tab === 'blueprint' && blueprintDirty) {
+      setPendingTab({ id: nextId, focusTab })
+      return
+    }
+    applyTabChange(nextId, focusTab)
+  }
+
   const sessionId = tab === 'blueprint' ? searchParams.get('sessionId') : null
   const [request, setRequest] = useState<ExamPreparation>()
   useEffect(() => {
@@ -260,11 +334,7 @@ export default function DepartmentCourseDetailPage() {
                   aria-selected={tab === id}
                   aria-controls="course-tab-panel"
                   tabIndex={tab === id ? 0 : -1}
-                  onClick={() => {
-                    const params = new URLSearchParams(searchParams)
-                    params.set('tab', id)
-                    setSearchParams(params, { replace: true })
-                  }}
+                  onClick={() => requestTabChange(id)}
                   onKeyDown={(e) => {
                     let nextIndex: number | null = null
                     if (e.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length
@@ -273,11 +343,7 @@ export default function DepartmentCourseDetailPage() {
                     else if (e.key === 'End') nextIndex = tabs.length - 1
                     if (nextIndex === null) return
                     e.preventDefault()
-                    const nextId = tabs[nextIndex].id
-                    const params = new URLSearchParams(searchParams)
-                    params.set('tab', nextId)
-                    setSearchParams(params, { replace: true })
-                    document.getElementById(`course-tab-${nextId}`)?.focus()
+                    requestTabChange(tabs[nextIndex].id, true)
                   }}
                   className={cn(
                     'group inline-flex min-h-10 items-center justify-center gap-1.5 rounded-[14px] border px-2.5 py-2 text-center text-xs leading-tight font-bold transition xl:text-sm',
@@ -330,11 +396,8 @@ export default function DepartmentCourseDetailPage() {
               key={courseId}
               courseId={detail.course.id}
               courseCode={detail.course.code}
-              onOpenQuestionTypesTab={() => {
-                const params = new URLSearchParams(searchParams)
-                params.set('tab', 'question-types')
-                setSearchParams(params, { replace: true })
-              }}
+              onDirtyChange={setBlueprintDirty}
+              onOpenQuestionTypesTab={() => requestTabChange('question-types')}
             />
             </>
           ) : (
@@ -352,6 +415,31 @@ export default function DepartmentCourseDetailPage() {
       )}
       {configurationOpen && detail?.course && (
         <CourseConfigurationDialog key={courseId} courseId={courseId} onClose={() => setConfigurationOpen(false)} />
+      )}
+      {pendingTab !== null && (
+        <ConfirmDialog
+          variant="calm"
+          tone="warning"
+          eyebrow="Cảnh báo thay đổi chưa lưu"
+          title="Rời khỏi trình sửa Khung đề?"
+          message="Khung đề có thay đổi chưa lưu. Bạn có chắc muốn chuyển tab và bỏ các thay đổi này?"
+          confirmLabel="Bỏ thay đổi"
+          cancelLabel="Ở lại chỉnh sửa"
+          onConfirm={() => {
+            const target = pendingTab
+            setPendingTab(null)
+            setBlueprintDirty(false)
+            applyTabChange(target.id, target.focusTab)
+          }}
+          onCancel={() => setPendingTab(null)}
+        />
+      )}
+      {hasDataRouter && (
+        <BlueprintLeaveBlocker
+          when={tab === 'blueprint' && blueprintDirty}
+          bypassRef={bypassLeaveBlockRef}
+          onLeaveConfirmed={() => setBlueprintDirty(false)}
+        />
       )}
     </div>
     </DialogScope>

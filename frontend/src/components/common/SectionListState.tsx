@@ -13,10 +13,28 @@ export function SectionListLoading({ label }: { label: string }) {
   )
 }
 
-export function SectionListError() {
+export function SectionListError({
+  onRetry,
+  retryLabel = 'Thử lại',
+  title = 'Không tải được dữ liệu',
+}: {
+  onRetry?: () => void
+  retryLabel?: string
+  title?: string
+}) {
   return (
     <div className={ds.listState}>
-      <EmptyState icon={AlertCircle} title="Không tải được dữ liệu" />
+      <EmptyState
+        icon={AlertCircle}
+        title={title}
+        action={
+          onRetry ? (
+            <button type="button" onClick={onRetry} className={ds.outlineButton}>
+              {retryLabel}
+            </button>
+          ) : undefined
+        }
+      />
     </div>
   )
 }

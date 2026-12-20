@@ -2,11 +2,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditQuestionDraftDialog } from '../EditQuestionDraftDialog'
 import { courseCloService } from '@/services/courseClo.service'
+import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
 import type { QuestionDetail } from '@/types/rubric.types'
 
 vi.mock('@/services/courseClo.service', () => ({
   courseCloService: {
+    list: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/courseQuestionType.service', () => ({
+  courseQuestionTypeService: {
     list: vi.fn(),
   },
 }))
@@ -102,6 +109,7 @@ const activeClos = [
 describe('EditQuestionDraftDialog — MF-05 SELECTED_CLOS CLO guard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([])
     vi.mocked(questionService.updateDraft).mockResolvedValue({
       questionId: 'question-1',
       rubricId: 'rubric-1',
@@ -667,5 +675,73 @@ describe('EditQuestionDraftDialog — MF-05 SELECTED_CLOS CLO guard', () => {
 
     expect(questionService.updateDraft).not.toHaveBeenCalled()
     expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('clears stale authoringConfigJson when switching exam question from TEXT_WRITING to ORAL_STANDARD', async () => {
+    vi.mocked(courseCloService.list).mockResolvedValue(activeClos)
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      {
+        id: 'qt-writing',
+        courseId: COURSE_UUID,
+        code: 'WRITING',
+        name: 'Viết luận',
+        archetypeCode: 'TEXT_WRITING',
+        description: null,
+        displayOrder: 1,
+        isActive: true,
+        usageCount: 1,
+        createdBy: 'head-1',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: 'qt-oral',
+        courseId: COURSE_UUID,
+        code: 'ORAL',
+        name: 'Vấn đáp chuẩn',
+        archetypeCode: 'ORAL_STANDARD',
+        description: null,
+        displayOrder: 2,
+        isActive: true,
+        usageCount: 1,
+        createdBy: 'head-1',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    const onSaved = vi.fn()
+
+    render(
+      <EditQuestionDraftDialog
+        open
+        question={makeQuestion({
+          usageScope: 'exam',
+          questionTypeId: 'qt-writing',
+          questionTypeName: 'Viết luận',
+          authoringConfigJson: JSON.stringify({ minWords: 120, maxWords: 200 }),
+        })}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    )
+
+    const qtTrigger = await screen.findByRole('button', { name: 'Chọn Loại câu hỏi thi thật' })
+    await waitFor(() => expect(qtTrigger).toBeEnabled())
+
+    fireEvent.click(qtTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: /Vấn đáp chuẩn/i }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bản nháp' }))
+
+    await waitFor(() =>
+      expect(questionService.updateDraft).toHaveBeenCalledWith(
+        'question-1',
+        expect.objectContaining({
+          questionTypeId: 'qt-oral',
+          authoringConfigJson: '',
+        }),
+      ),
+    )
+    expect(onSaved).toHaveBeenCalledWith('question-1')
   })
 })

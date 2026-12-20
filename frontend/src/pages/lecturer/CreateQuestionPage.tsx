@@ -32,7 +32,9 @@ import {
   QuestionSubItemsEditor,
   type ExamQuestionItemDraft,
 } from '@/components/official-exams/QuestionSubItemsEditor'
-import { ReadingWordsEditor } from '@/components/official-exams/ReadingWordsEditor'
+import { ClozePassagesEditor } from '@/components/official-exams/ClozePassagesEditor'
+import { PaperPresentationFields } from '@/components/official-exams/PaperPresentationFields'
+import { mergeWordLimits, roleError } from '@/lib/paperPresentation'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
 import { canonicalRole } from '@/routes/routeAccess'
@@ -367,10 +369,14 @@ export function CreatePracticeQuestionForm({
   const [isUploadingAudio, setIsUploadingAudio] = useState(false)
   const [isTestingTts, setIsTestingTts] = useState(false)
   const isTestingTtsRef = useRef(false)
+  const selectedCourseCode =
+    availableCourses.find((course) => course.id === courseId)?.code ?? ''
+  const isEnglishCourse = isEnglishCourseCode(selectedCourseCode)
   const [subItems, setSubItems] = useState<ExamQuestionItemDraft[]>([])
   const [subItemErrors, setSubItemErrors] = useState<Record<string, string>>({})
   const [minWordsInput, setMinWordsInput] = useState('')
   const [maxWordsInput, setMaxWordsInput] = useState('')
+  const [authoringConfigJson, setAuthoringConfigJson] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
@@ -397,6 +403,9 @@ export function CreatePracticeQuestionForm({
   const showSubItemsEditor = requiresSubItems
   const supportsWritingConfig = isExamScope && selectedArchetype === 'TEXT_WRITING'
   const showWritingConfig = supportsWritingConfig
+  const showPresentationFields =
+    isExamScope &&
+    (selectedArchetype === 'AI_ROLEPLAY' || selectedArchetype === 'STIMULUS_MULTI_ORAL')
 
   useEffect(() => {
     return () => {
@@ -517,9 +526,11 @@ export function CreatePracticeQuestionForm({
   const [easyCountInput, setEasyCountInput] = useState('1')
   const [mediumCountInput, setMediumCountInput] = useState('1')
   const [hardCountInput, setHardCountInput] = useState('1')
+  const [englishAiCountInput, setEnglishAiCountInput] = useState('3')
   const easyCount = parseDifficultyCountInput(easyCountInput)
   const mediumCount = parseDifficultyCountInput(mediumCountInput)
   const hardCount = parseDifficultyCountInput(hardCountInput)
+  const englishAiCount = parseDifficultyCountInput(englishAiCountInput)
   const [targetBloomLevels, setTargetBloomLevels] = useState<BloomLevel[]>([
     'Understand',
     'Apply',
@@ -578,6 +589,7 @@ export function CreatePracticeQuestionForm({
     setSubItemErrors({})
     setMinWordsInput('')
     setMaxWordsInput('')
+    setAuthoringConfigJson('')
     setSelectedCloIds(undefined)
     setGeneration(null)
     setSelectedGenerated(new Set())
@@ -698,6 +710,7 @@ export function CreatePracticeQuestionForm({
     setSubItemErrors({})
     setMinWordsInput('')
     setMaxWordsInput('')
+    setAuthoringConfigJson('')
     if (fileInputRef.current) fileInputRef.current.value = ''
     setManualErrors({})
     setCriterionErrors({})
@@ -762,11 +775,8 @@ export function CreatePracticeQuestionForm({
     const nextSubItemErrors: Record<string, string> = {}
 
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
-    const selectedCourseCode =
-      availableCourses.find((course) => course.id === courseId)?.code ?? ''
-    const allowMissingClo =
-      isEnglishCourseCode(selectedCourseCode) && availableClos.length === 0
-    if (!allowMissingClo && !availableClos.some((clo) => clo.id === selectedCloId)) {
+    const allowMissingClo = isEnglishCourse && availableClos.length === 0
+    if (!isEnglishCourse && !allowMissingClo && !availableClos.some((clo) => clo.id === selectedCloId)) {
       errors.cloId = 'Chọn CLO đang hoạt động của môn học trước khi lưu câu hỏi.'
     }
     if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
@@ -826,10 +836,25 @@ export function CreatePracticeQuestionForm({
           errors.items = 'Mỗi câu hỏi con cần một tệp âm thanh riêng biệt.'
         }
       }
+      if (isReadingWordsArchetype) {
+        const blanks = [...content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
+        if (blanks.length === 0 || blanks.length !== subItems.length) {
+          errors.items = 'Vui lòng bôi đen tạo ít nhất 1 chỗ khuyết trong đoạn văn.'
+        } else if (subItems.some((item) => !/^[A-Za-z'-]+$/.test(item.promptText.trim()))) {
+          errors.items =
+            'Mỗi chỗ khuyết chỉ được ẩn đúng 1 từ đơn tiếng Anh (không chứa khoảng trắng).'
+        }
+      }
     }
-    if (showWritingConfig) {
-      const configJson = buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
-      const configError = validateAuthoringConfigJson(configJson)
+    const nextConfigJson = supportsWritingConfig
+      ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+      : showPresentationFields
+        ? authoringConfigJson.trim() || null
+        : null
+    if (showWritingConfig || showPresentationFields) {
+      const configError =
+        validateAuthoringConfigJson(nextConfigJson) ??
+        (selectedArchetype === 'AI_ROLEPLAY' ? roleError(nextConfigJson, null) : undefined)
       if (configError) errors.authoringConfig = configError
     }
     if (!sampleAnswerIsValid) errors.sampleAnswer = 'Đáp án mẫu bắt buộc có ít nhất 50 ký tự.'
@@ -927,23 +952,27 @@ export function CreatePracticeQuestionForm({
     const safeAudioObjectKey =
       showAudioField && audioObjectKey?.trim() ? audioObjectKey.trim() : null
     const safeAuthoringConfigJson = supportsWritingConfig
-      ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
-      : null
+      ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+      : showPresentationFields
+        ? authoringConfigJson.trim() || null
+        : null
     const serializedItems = requiresSubItems ? serializeQuestionItems(subItems) : []
+    const effectiveDifficulty: QuestionDifficulty = isEnglishCourse ? 'medium' : difficulty
+    const effectiveBloomLevel: BloomLevel = isEnglishCourse ? 'Understand' : bloomLevel
 
     setManualNotice('')
     setIsSaving(true)
     try {
       const requestPayload = {
         courseId: courseId.trim(),
-        cloId: selectedCloId.trim() || null,
+        cloId: isEnglishCourse ? null : selectedCloId.trim() || null,
         ...(isExamScope ? { questionTypeId: selectedQuestionTypeId } : {}),
         title: title.trim(),
         content: content.trim(),
         sampleAnswer: sampleAnswer.trim(),
         keyPoints: splitTerms(keyPointsInput),
-        difficulty,
-        bloomLevel,
+        difficulty: effectiveDifficulty,
+        bloomLevel: effectiveBloomLevel,
         source: manualSource,
         usageScope: effectiveUsageScope,
         hasFollowUp: false,
@@ -961,7 +990,7 @@ export function CreatePracticeQuestionForm({
           criteria: criteria.map((criterion, index) => ({
             criterionName: criterion.criterionName.trim(),
             maxScore: roundScore(criterion.maxScore),
-            bloomLevel,
+            bloomLevel: effectiveBloomLevel,
             description: criterion.description.trim(),
             weight: roundWeight(criterion.maxScore),
             orderIndex: index + 1,
@@ -978,8 +1007,8 @@ export function CreatePracticeQuestionForm({
             {
               title: title.trim(),
               content: content.trim(),
-              difficulty,
-              bloomLevel,
+              difficulty: effectiveDifficulty,
+              bloomLevel: effectiveBloomLevel,
               usageScope: 'practice',
               source: manualSource,
               modelAnswer: sampleAnswer.trim(),
@@ -1076,15 +1105,28 @@ export function CreatePracticeQuestionForm({
   const generateQuestions = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (isGenerating || isLoadingClos || (isExamScope && isLoadingQuestionTypes)) return
-    const selectedClos = availableClos.filter((clo) => selectedCloIds.includes(clo.id))
+    const selectedClos = isEnglishCourse
+      ? availableClos
+      : availableClos.filter((clo) => selectedCloIds.includes(clo.id))
     const errors: AiFieldErrors = {}
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
-    if (selectedClos.length === 0) errors.clo = 'Chọn ít nhất một CLO của môn học.'
+    if (!isEnglishCourse && selectedClos.length === 0) {
+      errors.clo = 'Chọn ít nhất một CLO của môn học.'
+    } else if (isEnglishCourse && availableClos.length === 0) {
+      errors.clo = 'Môn tiếng Anh chưa có CLO để sinh tự động — vui lòng dùng tab Tạo thủ công.'
+    }
     if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
       errors.questionTypeId =
         'Vui lòng chọn Loại câu hỏi thi thật đang hoạt động trước khi tạo bằng AI.'
     }
-    if ([easyCount, mediumCount, hardCount].some((count) => !Number.isInteger(count) || count < 0) || numberOfQuestions < 1 || numberOfQuestions > 10) {
+    const aiTotalCount = isEnglishCourse ? englishAiCount : numberOfQuestions
+    if (
+      isEnglishCourse
+        ? !Number.isInteger(englishAiCount) || englishAiCount < 1 || englishAiCount > 10
+        : [easyCount, mediumCount, hardCount].some((count) => !Number.isInteger(count) || count < 0) ||
+          numberOfQuestions < 1 ||
+          numberOfQuestions > 10
+    ) {
       errors.numberOfQuestions = 'Số câu cần sinh phải từ 1 đến 10.'
     }
     setAiErrors(errors)
@@ -1105,14 +1147,12 @@ export function CreatePracticeQuestionForm({
         courseId: courseId.trim(),
         selectedCloCodes: selectedClos.map((clo) => clo.cloCode),
         topics: [],
-        numberOfQuestions,
+        numberOfQuestions: aiTotalCount,
         usageScope: effectiveUsageScope,
-        targetBloomLevels,
-        difficultyDistribution: {
-          easy: easyCount,
-          medium: mediumCount,
-          hard: hardCount,
-        },
+        targetBloomLevels: isEnglishCourse ? ['Understand'] : targetBloomLevels,
+        difficultyDistribution: isEnglishCourse
+          ? { easy: 0, medium: aiTotalCount, hard: 0 }
+          : { easy: easyCount, medium: mediumCount, hard: hardCount },
         requesterUserId: isUuid(user?.id ?? '') ? user?.id : undefined,
       })
       setGeneration(result)
@@ -1195,7 +1235,7 @@ export function CreatePracticeQuestionForm({
             keyPoints: string[]
             hasFollowUp: boolean
             followUpPrompt: null
-            cloId: string
+            cloId?: string | null
             rubric: {
               name: string
               description?: string | null
@@ -1219,7 +1259,7 @@ export function CreatePracticeQuestionForm({
               (item) =>
                 item.cloCode.toLocaleLowerCase() === (question.cloCode ?? '').trim().toLocaleLowerCase(),
             )
-          if (!clo) {
+          if (!clo && !isEnglishCourse) {
             failedCount += 1
             failures.push(`${question.title}: CLO chưa khớp. Mở bản nháp để chọn CLO trước khi lưu.`)
             continue
@@ -1229,15 +1269,15 @@ export function CreatePracticeQuestionForm({
             payload: {
               title: question.title,
               content: question.content,
-              difficulty: question.difficulty,
-              bloomLevel: question.bloomLevel,
+              difficulty: isEnglishCourse ? 'medium' : question.difficulty,
+              bloomLevel: isEnglishCourse ? 'Understand' : question.bloomLevel,
               usageScope: 'practice',
               source: 'flm_api',
               modelAnswer: question.modelAnswer,
               keyPoints: question.keyPoints,
               hasFollowUp: false,
               followUpPrompt: null,
-              cloId: clo.id,
+              cloId: clo?.id ?? (isEnglishCourse ? (availableClos[0]?.id ?? null) : null),
               rubric: {
                 ...question.rubric,
                 totalMaxScore: 10,
@@ -1281,7 +1321,9 @@ export function CreatePracticeQuestionForm({
                   item.cloCode.toLocaleLowerCase() ===
                   (question.cloCode ?? '').trim().toLocaleLowerCase(),
               )
-            if (!clo) throw new Error('CLO chưa khớp. Mở bản nháp để chọn CLO trước khi lưu.')
+            if (!clo && !isEnglishCourse) {
+              throw new Error('CLO chưa khớp. Mở bản nháp để chọn CLO trước khi lưu.')
+            }
             if (
               isExamScope &&
               !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)
@@ -1299,17 +1341,20 @@ export function CreatePracticeQuestionForm({
                 orderIndex: index + 1,
               })),
             }
+            const resolvedCloId = isEnglishCourse ? null : clo?.id ?? null
+            const resolvedDiff = isEnglishCourse ? 'medium' : question.difficulty
+            const resolvedBloom = isEnglishCourse ? 'Understand' : question.bloomLevel
             if (isExamScope) {
               await questionService.createDraft({
                 courseId: generation.courseId,
-                cloId: clo.id,
+                cloId: resolvedCloId,
                 questionTypeId: selectedQuestionTypeId.trim(),
                 title: question.title,
                 content: question.content,
                 sampleAnswer: question.modelAnswer,
                 keyPoints: question.keyPoints,
-                difficulty: question.difficulty,
-                bloomLevel: question.bloomLevel,
+                difficulty: resolvedDiff,
+                bloomLevel: resolvedBloom,
                 source: 'flm_api',
                 usageScope: 'exam',
                 hasFollowUp: false,
@@ -1319,13 +1364,13 @@ export function CreatePracticeQuestionForm({
             } else {
               await questionService.createPracticeQuestion({
                 courseId: generation.courseId,
-                cloId: clo.id,
+                cloId: resolvedCloId,
                 title: question.title,
                 content: question.content,
                 sampleAnswer: question.modelAnswer,
                 keyPoints: question.keyPoints,
-                difficulty: question.difficulty,
-                bloomLevel: question.bloomLevel,
+                difficulty: resolvedDiff,
+                bloomLevel: resolvedBloom,
                 source: 'flm_api',
                 usageScope: 'practice',
                 hasFollowUp: false,
@@ -1635,6 +1680,7 @@ export function CreatePracticeQuestionForm({
                   setSubItemErrors({})
                   setMinWordsInput('')
                   setMaxWordsInput('')
+                  setAuthoringConfigJson('')
                   clearManualError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
                   setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
                 }
@@ -1690,6 +1736,7 @@ export function CreatePracticeQuestionForm({
                     setMinWordsInput('')
                     setMaxWordsInput('')
                   }
+                  setAuthoringConfigJson('')
                   setSubItemErrors({})
                   clearManualError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
                   setAiErrors((current) => ({ ...current, questionTypeId: undefined }))
@@ -1721,7 +1768,7 @@ export function CreatePracticeQuestionForm({
               />
             </div>
           )}
-          {mode === 'manual' && (
+          {mode === 'manual' && !isEnglishCourse && (
             <>
               <div className="block">
                 <span className="flex items-center text-xs font-bold tracking-[0.07em] text-[#1E3A5F] uppercase">Độ khó</span>
@@ -1852,53 +1899,59 @@ export function CreatePracticeQuestionForm({
                 </label>
               </div>
 
-              <label className="mt-3 block">
-                <span className={fieldLabelClass(Boolean(manualErrors.content))}>
-                  Nội dung câu hỏi
-                </span>
-                <textarea
-                  rows={4}
-                  value={content}
-                  onChange={(event) => {
-                    setContent(event.target.value)
-                    clearManualError('content')
-                  }}
-                  placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
-                  aria-invalid={Boolean(manualErrors.content)}
-                  className={cn(
-                    'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
-                    manualErrors.content && fieldInvalidClass,
-                  )}
-                />
-                <FieldError message={manualErrors.content} />
-              </label>
+              {!isReadingWordsArchetype && (
+                <>
+                  <label className="mt-3 block">
+                    <span className={fieldLabelClass(Boolean(manualErrors.content))}>
+                      Nội dung câu hỏi
+                    </span>
+                    <textarea
+                      rows={4}
+                      value={content}
+                      onChange={(event) => {
+                        setContent(event.target.value)
+                        clearManualError('content')
+                      }}
+                      placeholder="Viết đầy đủ yêu cầu mà sinh viên cần trình bày..."
+                      aria-invalid={Boolean(manualErrors.content)}
+                      className={cn(
+                        'mt-1.5 min-h-28 w-full min-w-0 max-w-full resize-y [field-sizing:content] rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] placeholder:text-[#27476E] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30',
+                        manualErrors.content && fieldInvalidClass,
+                      )}
+                    />
+                    <FieldError message={manualErrors.content} />
+                  </label>
 
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-[#1E3A5F]">
-                  Mẹo đọc TTS: bọc{' '}
-                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
-                    **từ khóa**
-                  </code>{' '}
-                  để AI nhấn giọng, dùng{' '}
-                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
-                    ||
-                  </code>{' '}
-                  để ngắt nhịp ngắn
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void handlePreviewTts()}
-                  disabled={!isTestingTts && (!content.trim() || dialogBusy)}
-                  className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {isTestingTts ? (
-                    <Square className="size-3.5 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Volume2 className="size-3.5" aria-hidden="true" />
+                  {!supportsWritingConfig && (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-[#1E3A5F]">
+                        Mẹo đọc TTS: bọc{' '}
+                        <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                          **từ khóa**
+                        </code>{' '}
+                        để AI nhấn giọng, dùng{' '}
+                        <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                          ||
+                        </code>{' '}
+                        để ngắt nhịp ngắn
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handlePreviewTts()}
+                        disabled={!isTestingTts && (!content.trim() || dialogBusy)}
+                        className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {isTestingTts ? (
+                          <Square className="size-3.5 fill-current" aria-hidden="true" />
+                        ) : (
+                          <Volume2 className="size-3.5" aria-hidden="true" />
+                        )}
+                        {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                      </button>
+                    </div>
                   )}
-                  {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
-                </button>
-              </div>
+                </>
+              )}
 
               {manualSource === 'manual' ? (
                 <div className="mt-3 space-y-2">
@@ -2013,19 +2066,19 @@ export function CreatePracticeQuestionForm({
               {showSubItemsEditor && (
                 <div className="mt-3">
                   {isReadingWordsArchetype ? (
-                    <ReadingWordsEditor
+                    <ClozePassagesEditor
+                      freeform
+                      passages={1}
+                      total={Math.max(subItems.length, 1)}
+                      content={content}
                       items={subItems}
-                      min={1}
-                      max={20}
                       disabled={dialogBusy}
-                      errors={{
-                        ...(manualErrors.items ? { items: manualErrors.items } : {}),
-                        ...subItemErrors,
-                      }}
-                      onChange={(nextItems) => {
+                      error={manualErrors.items || manualErrors.content}
+                      onChange={(nextContent, nextItems) => {
+                        setContent(nextContent)
                         setSubItems(nextItems)
                         setSubItemErrors({})
-                        clearManualError('items')
+                        clearManualError('items', 'content')
                       }}
                     />
                   ) : (
@@ -2052,6 +2105,22 @@ export function CreatePracticeQuestionForm({
                       }}
                     />
                   )}
+                </div>
+              )}
+
+              {showPresentationFields && (
+                <div className="mt-3">
+                  <PaperPresentationFields
+                    archetypeCode={selectedArchetype}
+                    authoringConfigJson={authoringConfigJson}
+                    requiresAudio={Boolean(audioObjectKey?.trim())}
+                    disabled={dialogBusy}
+                    error={manualErrors.authoringConfig}
+                    onChange={(nextJson) => {
+                      setAuthoringConfigJson(nextJson)
+                      clearManualError('authoringConfig')
+                    }}
+                  />
                 </div>
               )}
 
@@ -2506,89 +2575,129 @@ export function CreatePracticeQuestionForm({
             )}
           >
             <section className={cn('min-w-0 rounded-2xl border border-[#9EB7D2] bg-white p-3 sm:p-4', ds.panelShadow)}>
-              <div className="min-w-0">
-                <span className={fieldLabelClass(Boolean(aiErrors.clo))}>CLO của môn học</span>
-                <FilterDropMenu
-                  label="Chọn CLO"
-                  value={selectedCloIds}
-                  options={cloOptions}
-                  menuMinWidth={0}
-                  wrapOptions
-                  onChange={(value) => {
-                    setSelectedCloIds(selectedCloIds.includes(value)
-                      ? selectedCloIds.filter((id) => id !== value)
-                      : [...selectedCloIds, value])
-                    clearAiError('clo')
-                  }}
-                  disabled={isGenerating || isLoadingClos}
-                  invalid={Boolean(aiErrors.clo)}
-                  emptyText={cloStatus}
-                  className="mt-1.5 w-full"
-                />
-                <FieldError message={aiErrors.clo || cloLoadError} />
-              </div>
+              {isEnglishCourse ? (
+                <div className="space-y-3">
+                  <label className="block">
+                    <span className={fieldLabelClass(Boolean(aiErrors.numberOfQuestions))}>
+                      Số lượng câu hỏi cần tạo (1–10)
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={englishAiCountInput}
+                      onChange={(event) => {
+                        setEnglishAiCountInput(event.target.value)
+                        clearAiError('numberOfQuestions')
+                      }}
+                      aria-invalid={Boolean(aiErrors.numberOfQuestions)}
+                      className={cn(
+                        ds.field,
+                        'mt-1.5 w-32 text-center tabular-nums',
+                        aiErrors.numberOfQuestions && fieldInvalidClass,
+                      )}
+                    />
+                    <FieldError message={aiErrors.numberOfQuestions} />
+                  </label>
+                  {availableClos.length === 0 ? (
+                    <div className="rounded-xl border border-[#e7c48a] bg-[#fff8eb] px-3 py-2 text-xs text-[#8d5712]">
+                      Môn tiếng Anh này chưa có CLO để sinh tự động bằng AI — vui lòng chuyển sang
+                      tab <strong>Tạo thủ công</strong>.
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#1E3A5F]">
+                      Môn tiếng Anh không yêu cầu chọn CLO, Bloom hay phân bổ độ khó thủ công.
+                    </p>
+                  )}
+                  <FieldError message={aiErrors.clo} />
+                </div>
+              ) : (
+                <>
+                  <div className="min-w-0">
+                    <span className={fieldLabelClass(Boolean(aiErrors.clo))}>CLO của môn học</span>
+                    <FilterDropMenu
+                      label="Chọn CLO"
+                      value={selectedCloIds}
+                      options={cloOptions}
+                      menuMinWidth={0}
+                      wrapOptions
+                      onChange={(value) => {
+                        setSelectedCloIds(selectedCloIds.includes(value)
+                          ? selectedCloIds.filter((id) => id !== value)
+                          : [...selectedCloIds, value])
+                        clearAiError('clo')
+                      }}
+                      disabled={isGenerating || isLoadingClos}
+                      invalid={Boolean(aiErrors.clo)}
+                      emptyText={cloStatus}
+                      className="mt-1.5 w-full"
+                    />
+                    <FieldError message={aiErrors.clo || cloLoadError} />
+                  </div>
 
-              <div className="mt-3">
-                <span className="text-xs font-bold text-[#1E3A5F] uppercase">
-                  Bậc Bloom mục tiêu
-                </span>
-                <div className="mt-2 grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-3">
-                  {BLOOM_LEVELS.map((level) => {
-                    const selected = targetBloomLevels.includes(level)
-                    return (
-                      <button
-                        key={level}
-                        type="button"
-                        onClick={() => toggleBloomLevel(level)}
-                        className={cn(
-                          'inline-flex min-h-8 items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
-                          selected
-                            ? 'border-emerald-600 bg-emerald-100 text-emerald-900 hover:border-emerald-700 hover:bg-emerald-200'
-                            : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#f3f6fa]',
-                        )}
-                        aria-pressed={selected}
-                      >
-                        {selected && <Check className="size-3" />}
-                        {level}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
+                  <div className="mt-3">
+                    <span className="text-xs font-bold text-[#1E3A5F] uppercase">
+                      Bậc Bloom mục tiêu
+                    </span>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-3">
+                      {BLOOM_LEVELS.map((level) => {
+                        const selected = targetBloomLevels.includes(level)
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            onClick={() => toggleBloomLevel(level)}
+                            className={cn(
+                              'inline-flex min-h-8 items-center justify-center gap-1 rounded-lg border px-1 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                              selected
+                                ? 'border-emerald-600 bg-emerald-100 text-emerald-900 hover:border-emerald-700 hover:bg-emerald-200'
+                                : 'border-[#7290B0] bg-white text-[#1E3A5F] hover:border-[#4988C4] hover:bg-[#f3f6fa]',
+                            )}
+                            aria-pressed={selected}
+                          >
+                            {selected && <Check className="size-3" />}
+                            {level}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
 
-              <div className="mt-3 border-t border-slate-200 pt-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#1E3A5F] uppercase">
-                    Phân bổ độ khó
-                  </span>
-                  <span className="text-xs font-semibold tabular-nums text-[#1E3A5F]">{numberOfQuestions} câu</span>
-                </div>
-                <div className="mt-2 grid w-full grid-cols-3 gap-x-3 sm:gap-x-8">
-                  {[
-                    { label: 'Dễ', value: easyCountInput, setValue: setEasyCountInput },
-                    { label: 'Trung bình', value: mediumCountInput, setValue: setMediumCountInput },
-                    { label: 'Khó', value: hardCountInput, setValue: setHardCountInput },
-                  ].map(({ label, value, setValue }) => (
-                    <label key={label} className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-1.5 first:justify-self-start last:justify-self-end nth-2:justify-self-center">
-                      <span aria-hidden="true" className="invisible col-start-1 row-start-1 text-sm font-bold">Trung bình:</span>
-                      <span className="col-start-1 row-start-1 text-sm font-bold text-[#0F2854]">{label}:</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={10}
-                        value={value}
-                        onChange={(event) => {
-                          setValue(event.target.value)
-                          clearAiError('numberOfQuestions')
-                        }}
-                        aria-invalid={Boolean(aiErrors.numberOfQuestions)}
-                        className={cn(ds.field, 'min-h-9 min-w-0 w-10 shrink px-1 text-center tabular-nums sm:w-16', aiErrors.numberOfQuestions && fieldInvalidClass)}
-                      />
-                    </label>
-                  ))}
-                  <FieldError message={aiErrors.numberOfQuestions} />
-                </div>
-              </div>
+                  <div className="mt-3 border-t border-slate-200 pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#1E3A5F] uppercase">
+                        Phân bổ độ khó
+                      </span>
+                      <span className="text-xs font-semibold tabular-nums text-[#1E3A5F]">{numberOfQuestions} câu</span>
+                    </div>
+                    <div className="mt-2 grid w-full grid-cols-3 gap-x-3 sm:gap-x-8">
+                      {[
+                        { label: 'Dễ', value: easyCountInput, setValue: setEasyCountInput },
+                        { label: 'Trung bình', value: mediumCountInput, setValue: setMediumCountInput },
+                        { label: 'Khó', value: hardCountInput, setValue: setHardCountInput },
+                      ].map(({ label, value, setValue }) => (
+                        <label key={label} className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-1.5 first:justify-self-start last:justify-self-end nth-2:justify-self-center">
+                          <span aria-hidden="true" className="invisible col-start-1 row-start-1 text-sm font-bold">Trung bình:</span>
+                          <span className="col-start-1 row-start-1 text-sm font-bold text-[#0F2854]">{label}:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10}
+                            value={value}
+                            onChange={(event) => {
+                              setValue(event.target.value)
+                              clearAiError('numberOfQuestions')
+                            }}
+                            aria-invalid={Boolean(aiErrors.numberOfQuestions)}
+                            className={cn(ds.field, 'min-h-9 min-w-0 w-10 shrink px-1 text-center tabular-nums sm:w-16', aiErrors.numberOfQuestions && fieldInvalidClass)}
+                          />
+                        </label>
+                      ))}
+                      <FieldError message={aiErrors.numberOfQuestions} />
+                    </div>
+                  </div>
+                </>
+              )}
             </section>
 
             {!isDialog && (
@@ -2691,15 +2800,19 @@ export function CreatePracticeQuestionForm({
                           />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
-                                {findGeneratedClo(question)?.cloCode ?? 'Cần chọn CLO'}
-                              </span>
-                              <span className="rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
-                                {question.bloomLevel}
-                              </span>
-                              <span className="rounded-full border border-[#9EB7D2] bg-white px-2 py-1 text-xs font-bold text-[#1E3A5F] shadow-sm">
-                                {getDifficultyLabel(question.difficulty)}
-                              </span>
+                              {!isEnglishCourse && (
+                                <>
+                                  <span className="rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
+                                    {findGeneratedClo(question)?.cloCode ?? 'Cần chọn CLO'}
+                                  </span>
+                                  <span className="rounded-full border border-[#9EB7D2] bg-[#4988C4]/16 px-2 py-1 text-xs font-bold text-[#1C4D8D]">
+                                    {question.bloomLevel}
+                                  </span>
+                                  <span className="rounded-full border border-[#9EB7D2] bg-white px-2 py-1 text-xs font-bold text-[#1E3A5F] shadow-sm">
+                                    {getDifficultyLabel(question.difficulty)}
+                                  </span>
+                                </>
+                              )}
                               {alreadySaved && (
                                 <span className="rounded-full border border-[#b7e4cf] bg-[#eaf9f4] px-2 py-1 text-xs font-bold text-[#17745b]">
                                   Đã lưu

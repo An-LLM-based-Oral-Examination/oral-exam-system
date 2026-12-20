@@ -28,6 +28,7 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { EmptyState } from '@/components/common/EmptyState'
+import { SectionListError } from '@/components/common/SectionListState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner } from '@/design/ui'
@@ -802,7 +803,10 @@ export function MockExamPage() {
                 Đang tải môn học…
               </div>
             ) : coursesError ? (
-              <EmptyState icon={GraduationCap} title="Không tải được danh sách môn học" />
+              <SectionListError
+                title="Không tải được danh sách môn học"
+                onRetry={() => void loadCourses()}
+              />
             ) : courses.length === 0 ? (
               <EmptyState
                 icon={GraduationCap}
@@ -950,7 +954,12 @@ export function MockExamPage() {
                 Đang tải lịch sử…
               </div>
             ) : historyError && historyItems.length === 0 ? (
-              <EmptyState className="flex-1 justify-center" icon={History} title="Không tải được lịch sử thi thử" />
+              <div className="flex flex-1 flex-col justify-center">
+                <SectionListError
+                  title="Không tải được lịch sử thi thử"
+                  onRetry={() => void loadHistory()}
+                />
+              </div>
             ) : historyItems.length === 0 ? (
               <EmptyState
                 className="flex-1 justify-center"

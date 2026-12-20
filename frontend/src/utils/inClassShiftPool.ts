@@ -247,6 +247,12 @@ export function evaluateInClassPoolSelection(params: {
     }
   }
 
+  if (targetCount >= 1 && chosenClos.length > targetCount) {
+    errors.push(
+      `Số CLO đã chọn (${chosenClos.length}) không được vượt quá tổng số câu hỏi mỗi sinh viên (${targetCount}).`,
+    )
+  }
+
   const aggregatedByDiff: InClassDifficultyCounts = {
     easy: 0,
     medium: 0,

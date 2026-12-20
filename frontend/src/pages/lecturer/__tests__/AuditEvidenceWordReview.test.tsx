@@ -202,4 +202,97 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
       ).toBe(false),
     )
   })
+
+  it('does not expose whole-ticket override on the MISSING tab when ticket also has a RECORDED submission, and allows it for 0-submission tickets', async () => {
+    const mixedCandidate = normalizeAuditEvidence({
+      ticketId: 't-mixed-1',
+      studentCode: 'SE180777',
+      fullName: 'Lê Minh Hỗn Hợp',
+      seatNumber: 1,
+      status: 'AI_GRADED',
+      isLocked: false,
+      ticketTotalAiScore: 4.0,
+      ticketTotalFinalScore: null,
+      mainSubmissions: [
+        {
+          submissionId: 'sub-rec-1',
+          examQuestionId: 'q-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1',
+          questionContent: 'Giải thích SOLID.',
+          archetypeCode: 'ORAL_STANDARD',
+          maxPoints: 5,
+          aiScore: 8.0,
+          finalScore: null,
+          confidenceScore: 0.55,
+          answerStatus: 'RECORDED',
+          transcriptWhisper: 'Single Responsibility Principle.',
+        },
+        {
+          submissionId: 'missing:q-2',
+          examQuestionId: 'q-2',
+          orderIndex: 2,
+          questionTitle: 'Câu 2',
+          questionContent: 'Giải thích CQRS.',
+          archetypeCode: 'ORAL_STANDARD',
+          maxPoints: 5,
+          aiScore: 0,
+          finalScore: null,
+          answerStatus: 'MISSING',
+          transcriptWhisper: null,
+        },
+      ],
+    })
+    const zeroSubCandidate = normalizeAuditEvidence({
+      ticketId: 't-empty-1',
+      studentCode: 'SE180778',
+      fullName: 'Phạm Trống Bài',
+      seatNumber: 2,
+      status: 'LOCKED',
+      isLocked: false,
+      ticketTotalAiScore: 0,
+      ticketTotalFinalScore: null,
+      mainSubmissions: [
+        {
+          submissionId: 'missing:q-1',
+          examQuestionId: 'q-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1',
+          questionContent: 'Giải thích SOLID.',
+          archetypeCode: 'ORAL_STANDARD',
+          maxPoints: 10,
+          aiScore: 0,
+          finalScore: null,
+          answerStatus: 'MISSING',
+          transcriptWhisper: null,
+        },
+      ],
+    })
+
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([
+      mixedCandidate,
+      zeroSubCandidate,
+    ])
+
+    render(
+      <MemoryRouter>
+        <AuditEvidencePage detailShiftId="shift-mixed-1" />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByText(/Lê Minh Hỗn Hợp/i))
+    const missingTab = await screen.findByRole('tab', { name: /Câu 2/i })
+    fireEvent.click(missingTab)
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Chấm điểm toàn vé/i })).not.toBeInTheDocument(),
+    )
+
+    // Switch to the 0-submission ticket via next navigation
+    fireEvent.click(screen.getByRole('button', { name: 'Mục tiếp theo' }))
+    const wholeTicketButtons = await screen.findAllByRole('button', {
+      name: /Chấm điểm toàn vé/i,
+    })
+    expect(wholeTicketButtons.length).toBeGreaterThan(0)
+  })
 })

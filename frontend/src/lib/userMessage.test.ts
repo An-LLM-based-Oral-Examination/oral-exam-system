@@ -39,8 +39,11 @@ describe('user-facing API errors', () => {
     ['INVALID_QUESTION', 'bộ đề'],
     ['INVALID_ITEM', 'Ý câu hỏi'],
     ['INVALID_COUNT', 'đồng bộ'],
+    ['FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này.'],
+    ['NOT_FOUND', 'Không tìm thấy vé thi hoặc dữ liệu yêu cầu.'],
   ])('maps raw BE recovery error code %s to Vietnamese', (code, expectedSnippet) => {
     expect(userMessage({ detail: code }, 'Lỗi mặc định.')).toContain(expectedSnippet)
+    expect(userMessage({ code }, 'Lỗi mặc định.')).toContain(expectedSnippet)
     expect(clarifyToastText(code)).toContain(expectedSnippet)
   })
 })

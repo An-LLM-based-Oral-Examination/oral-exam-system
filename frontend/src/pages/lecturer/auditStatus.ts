@@ -186,9 +186,28 @@ export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenc
     evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
 }
 
+export function hasCandidateSubmissions(
+  candidate: Pick<AuditEvidenceItem, 'submissionId' | 'mainSubmissions'>,
+): boolean {
+  return Boolean(candidate.submissionId) || Boolean(candidate.mainSubmissions?.length)
+}
+
+export function isZeroSubmissionKioskAutoLocked(
+  candidate: Pick<
+    AuditEvidenceItem,
+    'status' | 'isLocked' | 'overrideReason' | 'submissionId' | 'mainSubmissions' | 'audioR2Url'
+  >,
+): boolean {
+  return (
+    isKioskAutoLocked(candidate) &&
+    !hasCandidateSubmissions(candidate) &&
+    !candidate.audioR2Url?.trim()
+  )
+}
+
 export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, published: boolean): ReviewGroup | 'finalized' | null {
   if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) return null
-  if (!candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
+  if (!isKioskAutoLocked(candidate) && !candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
   if (!published && !candidate.isLocked && pendingPronunciationCount(candidate)) return 'attention'
   if (candidate.isManuallyReviewed) return 'reviewed'
   // Saving the last word must keep this ticket in the drawer until the lecturer locks it.
@@ -208,6 +227,12 @@ export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, p
 export function countPendingAuditTickets(evidence: AuditEvidenceItem[], shift: ExamShift | null) {
   if (isPublishedShift(shift, evidence)) return 0
   const ended = isShiftEndedForAudit(shift)
-  return new Set(evidence.filter((candidate) => reviewGroup(candidate, ended, false) === 'attention')
-    .map((candidate) => candidate.ticketId)).size
+  return new Set(
+    evidence
+      .filter((candidate) => {
+        if (ended && isZeroSubmissionKioskAutoLocked(candidate)) return false
+        return reviewGroup(candidate, ended, false) === 'attention'
+      })
+      .map((candidate) => candidate.ticketId),
+  ).size
 }

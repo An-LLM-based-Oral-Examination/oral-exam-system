@@ -326,8 +326,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             sessionId: 'session-1',
             shiftName: 'Ca 1',
             roomLab: 'Lab 301',
-            startTime: '2026-11-20T08:00:00.000Z',
-            endTime: '2026-11-20T09:30:00.000Z',
+            startTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            endTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
             proctorUserId: 'p1',
             examinerUserId: 'e1',
             proctorName: 'Giám thị 1',
@@ -484,8 +484,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             sessionId: 'session-1',
             shiftName: 'Ca 1',
             roomLab: 'Lab 301',
-            startTime: '2026-11-20T08:00:00.000Z',
-            endTime: '2026-11-20T09:30:00.000Z',
+            startTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            endTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
             proctorUserId: 'p1',
             examinerUserId: 'e1',
             proctorName: 'Giám thị 1',
@@ -665,8 +665,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             sessionId: 'session-1',
             shiftName: 'Ca 1',
             roomLab: 'Phòng 201',
-            startTime: '2026-11-20T08:00:00.000Z',
-            endTime: '2026-11-20T09:30:00.000Z',
+            startTime: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+            endTime: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
             proctorUserId: 'p1',
             examinerUserId: 'e1',
             proctorName: 'Giám thị 1',
@@ -677,7 +677,11 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
             isExamPublished: false,
           },
         ]}
-        estimate={null}
+        estimate={
+          {
+            handedOverExamSetCount: 2,
+          } as unknown as NonNullable<Parameters<typeof AutoAllocateWizardDialog>[0]['estimate']>
+        }
         onClose={vi.fn()}
         onAllocated={vi.fn()}
       />,

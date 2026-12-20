@@ -254,6 +254,9 @@ interface ReviewAnswerProps {
   embedded: boolean
   enableKeyboardShortcuts: boolean
   onEditPart?: (id: string) => void
+  onEditWholeTicket?: () => void
+  onQuickScore?: (submissionId: string, rawScoreOutOf10: number, reason: string) => Promise<void> | void
+  isSavingQuickScore?: boolean
   showFinal?: boolean
 }
 
@@ -272,11 +275,11 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   targetId?: string | null
   showFinal?: boolean
 }) {
-  const { activeSub, mainSubmissions, embedded, onEditPart, targetId, showFinal } = props
+  const { activeSub, mainSubmissions, embedded, onEditPart, onEditWholeTicket, onQuickScore, isSavingQuickScore, targetId, showFinal } = props
   const words = questionParts(activeSub, mainSubmissions)
   if (embedded && !targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length) {
     return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub} parentQuestion={props.parentQuestion}
-      onSelect={props.onPartChange} onEdit={onEditPart} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
+      onSelect={props.onPartChange} onEdit={onEditPart} onQuickScore={onQuickScore} isSavingQuickScore={isSavingQuickScore} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
   }
   const parts = embedded ? words.filter(part => !targetId || part.submissionId === targetId) : []
   if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
@@ -339,11 +342,15 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
             <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt}</p>
           )}
           <CompactScore {...answerScore(item, maximum, showFinal)} />
-          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && item.answerStatus !== 'PROCESSING' && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && item.answerStatus !== 'PROCESSING' ? <button type="button" aria-label={'Chỉnh điểm ý ' + number}
             className={cn(ds.outlineButton, ds.listRowAction, 'ml-auto shrink-0')}
             onClick={() => onEditPart(item.submissionId)}>
             <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm
-          </button>}
+          </button> : onEditWholeTicket && (item.answerStatus === 'MISSING' || item.answerStatus === 'UNRECORDED') ? <button type="button"
+            className={cn(ds.outlineButton, ds.listRowAction, 'ml-auto shrink-0')}
+            onClick={onEditWholeTicket}>
+            <Pencil className="size-3.5" aria-hidden="true" /> Chấm điểm toàn vé
+          </button> : null}
         </div>
         {item.questionItemScoringNotes?.trim() && (
           <p className="rounded-lg bg-[#EFF7FF] px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere text-[#1E3A5F]">
@@ -361,7 +368,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
 }
 
 function SubmissionAnswer({
-  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, showFinal, onReloadEvidence,
+  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, onEditWholeTicket, showFinal, onReloadEvidence,
 }: ReviewAnswerProps & { grouped?: boolean }) {
   const [timelineSelection, setTimelineSelection] = useState<{
     scopeKey: string
@@ -535,8 +542,10 @@ function SubmissionAnswer({
               <QuestionImage imageUrl={activeQuestionImageUrl} imageAlt={activeQuestionImageDescription}
                 triggerLabel="Xem ảnh" />
             )}
-            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED' && activeSub.answerStatus !== 'PROCESSING' && <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0')}
-              onClick={() => onEditPart(activeSub.submissionId)}><Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm</button>}
+            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED' && activeSub.answerStatus !== 'PROCESSING' ? <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0')}
+              onClick={() => onEditPart(activeSub.submissionId)}><Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm</button>
+              : onEditWholeTicket && (!activeSub || activeSub.answerStatus === 'MISSING' || activeSub.answerStatus === 'UNRECORDED') ? <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0')}
+              onClick={onEditWholeTicket}><Pencil className="size-3.5" aria-hidden="true" /> Chấm điểm toàn vé</button> : null}
             </div>}
           </div>
           {!embedded &&
@@ -699,6 +708,7 @@ function SubmissionAnswer({
                   compact={embedded}
                   assessment={activePronunciation}
                   status={shownPronunciationStatus}
+                  maxWordPoints={activeMaxPoints}
                   onSeekToMs={
                     activeAudioUrl
                       ? (offsetMs) => {
@@ -976,6 +986,7 @@ function SubmissionAnswer({
                       compact={embedded}
                       assessment={fu.pronunciationAssessment}
                       status={fu.pronunciationAssessmentStatus}
+                      maxWordPoints={activeMaxPoints}
                       onSeekToMs={
                         fu.audioR2Url
                           ? (offsetMs) => {

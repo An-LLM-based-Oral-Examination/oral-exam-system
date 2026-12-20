@@ -561,19 +561,17 @@ export function SamplePaperCreateDialog({
 
   function selectQuestionForSlot(slotId: string, questionId: string) {
     setSubmitError('')
-    setSlotSelectionMap((current) => {
-      const next = { ...current, [slotId]: questionId }
-      // Tự động chuyển sang vị trí trống tiếp theo để TBM chọn đề mẫu cực nhanh
-      const currentIdx = orderedBlueprintSlots.findIndex(({ slot }) => slot.id === slotId)
-      const nextEmpty = [
-        ...orderedBlueprintSlots.slice(currentIdx + 1),
-        ...orderedBlueprintSlots.slice(0, currentIdx),
-      ].find(({ slot }) => !next[slot.id])
-      if (nextEmpty) {
-        setActiveSlotId(nextEmpty.slot.id)
-      }
-      return next
-    })
+    const next = { ...slotSelectionMap, [slotId]: questionId }
+    setSlotSelectionMap(next)
+    // Tự động chuyển sang vị trí trống tiếp theo để TBM chọn đề mẫu cực nhanh
+    const currentIdx = orderedBlueprintSlots.findIndex(({ slot }) => slot.id === slotId)
+    const nextEmpty = [
+      ...orderedBlueprintSlots.slice(currentIdx + 1),
+      ...orderedBlueprintSlots.slice(0, currentIdx),
+    ].find(({ slot }) => !next[slot.id])
+    if (nextEmpty) {
+      setActiveSlotId(nextEmpty.slot.id)
+    }
   }
 
   function clearSlotSelection(slotId: string) {

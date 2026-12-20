@@ -87,6 +87,12 @@ const SUBMISSION_TABS: Array<{
     dotClass: 'bg-[#7a8aa0]',
   },
   {
+    value: 'LOCKED',
+    label: 'Đã chốt',
+    countIdleClass: 'bg-[#eef3f8] text-[#42556f]',
+    dotClass: 'bg-[#1C4D8D]',
+  },
+  {
     value: 'ABSENT',
     label: 'Vắng mặt',
     countIdleClass: 'bg-[#fdecec] text-[#a43c47]',
@@ -1711,7 +1717,7 @@ export function InClassShiftResultsPage() {
         <ConfirmDialog
           tone="warning"
           icon={Lock}
-          title="Chốt One-Way Lock?"
+          title="Khóa bảng điểm vĩnh viễn?"
           message="Sau khi chốt, bảng điểm thành phần của ca này không thể chỉnh sửa. Hành động không hoàn tác."
           confirmLabel="Xác nhận chốt"
           cancelLabel="Hủy"
