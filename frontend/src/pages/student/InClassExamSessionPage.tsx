@@ -144,10 +144,10 @@ function getErrorMessage(error: unknown) {
 function getRecorderErrorMessage(error: unknown) {
   if (error instanceof DOMException) {
     if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-      return 'Trình duyệt chưa được cấp quyền micro. Bạn có thể cấp quyền hoặc nhập câu trả lời trực tiếp vào ô văn bản bên dưới.'
+      return 'Trình duyệt chưa được cấp quyền micro. Vui lòng cấp quyền micro cho trình duyệt rồi bấm Ghi âm để trả lời.'
     }
     if (error.name === 'NotFoundError') {
-      return 'Không tìm thấy micro trên thiết bị. Bạn có thể nhập câu trả lời trực tiếp vào ô văn bản bên dưới.'
+      return 'Không tìm thấy micro trên thiết bị. Vui lòng kiểm tra kết nối micro rồi bấm Ghi âm lại để trả lời.'
     }
   }
   return getErrorMessage(error)
@@ -390,7 +390,6 @@ export function InClassExamSessionPage() {
 
   const collectPendingAnswers = useCallback(() => {
     const pendingDrafts = { ...draftsRef.current }
-    const currentQuestion = questionsRef.current[questionIndexRef.current]
     draftsRef.current = pendingDrafts
 
     const pendingMainAnswers: PendingAnswer[] = questionsRef.current
@@ -405,19 +404,19 @@ export function InClassExamSessionPage() {
       }))
       .filter((item) => item.transcript.length > 0)
 
-    if (currentQuestion) {
-      const currentTurn = followUpTurnsRef.current[currentQuestion.questionId]
-      if (currentTurn?.followUpIndex > 0) {
-        const currentTurnKey = getTurnKey(currentQuestion.questionId, currentTurn.followUpIndex)
-        const currentTranscript = (pendingDrafts[currentTurnKey] ?? '').trim()
-        if (currentTranscript && !submittedRef.current[currentTurnKey]) {
+    for (const [questionId, turn] of Object.entries(followUpTurnsRef.current)) {
+      if (!turn || turn.followUpIndex <= 0) continue
+      for (let idx = 1; idx <= turn.followUpIndex; idx += 1) {
+        const turnKey = getTurnKey(questionId, idx)
+        const turnTranscript = (pendingDrafts[turnKey] ?? '').trim()
+        if (turnTranscript && !submittedRef.current[turnKey]) {
           pendingMainAnswers.push({
-            turnKey: currentTurnKey,
-            questionId: currentQuestion.questionId,
-            transcript: currentTranscript,
+            turnKey,
+            questionId,
+            transcript: turnTranscript,
             isFollowUp: true,
-            parentSubmissionId: currentTurn.parentSubmissionId,
-            followUpIndex: currentTurn.followUpIndex,
+            parentSubmissionId: idx === turn.followUpIndex ? turn.parentSubmissionId : null,
+            followUpIndex: idx,
           })
         }
       }
@@ -634,7 +633,7 @@ export function InClassExamSessionPage() {
         ) {
           if (isMountedRef.current) {
             setAnswerError(
-              'Không nhận diện được giọng nói rõ ràng. Hãy nói gần micro hơn, ghi âm lại hoặc nhập/chỉnh sửa trực tiếp bên dưới.',
+              'Không nhận diện được giọng nói rõ ràng. Hãy nói gần micro hơn hoặc bấm Ghi âm lại để trả lời.',
             )
             setReRecording(false)
           }
@@ -738,6 +737,7 @@ export function InClassExamSessionPage() {
         saveInClassExamDrafts(activeShift.id, {
           drafts: draftsRef.current,
           questionIndex: questionIndexRef.current,
+          submittedKeys: submittedRef.current,
         })
         setAnswerError(getErrorMessage(submitError))
         return false
@@ -1087,6 +1087,7 @@ export function InClassExamSessionPage() {
     (message: string) => {
       if (!shift || endedRef.current) return
       endedRef.current = true
+      setBusy(true)
       void (async () => {
         const finishedOk = await submitExamForGrading()
         if (finishedOk) {

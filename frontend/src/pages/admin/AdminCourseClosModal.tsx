@@ -55,6 +55,7 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
   const [confirmDelete, setConfirmDelete] = useState<CourseClo | null>(null)
   const [conflictedClo, setConflictedClo] = useState<CourseClo | null>(null)
   const [form, setForm] = useState<UpdateCourseCloInput>(() => makeDefaultForm(1))
+  const [orderIndexInput, setOrderIndexInput] = useState('1')
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<CloField, string>>>({})
   const requestIdRef = useRef(0)
   const actionPendingRef = useRef(false)
@@ -118,10 +119,13 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
         orderIndex: clo.orderIndex,
         isActive: clo.isActive,
       })
+      setOrderIndexInput(String(clo.orderIndex))
     } else {
       const maxOrder = clos.reduce((max, item) => Math.max(max, item.orderIndex), 0)
+      const nextOrder = maxOrder + 1
       setEditing('new')
-      setForm(makeDefaultForm(maxOrder + 1))
+      setForm(makeDefaultForm(nextOrder))
+      setOrderIndexInput(String(nextOrder))
     }
   }
 
@@ -139,7 +143,9 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
     if (!normalizedDesc || normalizedDesc.length > 1000) {
       nextErrors.description = 'Mô tả chuẩn đầu ra bắt buộc từ 1 đến 1000 ký tự.'
     }
-    if (!Number.isInteger(form.orderIndex) || form.orderIndex < 1) {
+    const trimmedOrder = orderIndexInput.trim()
+    const parsedOrder = /^\d+$/.test(trimmedOrder) ? Number(trimmedOrder) : Number.NaN
+    if (!Number.isInteger(parsedOrder) || parsedOrder < 1) {
       nextErrors.orderIndex = 'Thứ tự hiển thị phải là số nguyên dương (>= 1).'
     }
 
@@ -169,13 +175,13 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
               cloCode: normalizedCode,
               description: normalizedDesc,
               bloomLevel: form.bloomLevel,
-              orderIndex: form.orderIndex,
+              orderIndex: parsedOrder,
             })
           : await courseCloService.update(course.id, editing.id, {
               cloCode: normalizedCode,
               description: normalizedDesc,
               bloomLevel: form.bloomLevel,
-              orderIndex: form.orderIndex,
+              orderIndex: parsedOrder,
               isActive: form.isActive,
             })
 
@@ -413,9 +419,14 @@ export function AdminCourseClosModal({ course, onClose }: AdminCourseClosModalPr
                     type="number"
                     min={1}
                     step={1}
-                    value={form.orderIndex}
+                    value={orderIndexInput}
                     onChange={(e) => {
-                      setForm({ ...form, orderIndex: Number(e.target.value) })
+                      const rawValue = e.target.value
+                      setOrderIndexInput(rawValue)
+                      const trimmed = rawValue.trim()
+                      if (/^\d+$/.test(trimmed)) {
+                        setForm({ ...form, orderIndex: Number(trimmed) })
+                      }
                       setFieldErrors((prev) => ({ ...prev, orderIndex: undefined }))
                     }}
                     aria-invalid={Boolean(fieldErrors.orderIndex)}

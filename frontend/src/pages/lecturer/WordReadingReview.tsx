@@ -9,20 +9,37 @@ import { cn } from '@/lib/utils'
 import type { AuditEvidenceItem, AuditMainSubmissionItem } from '@/types/officialExam.types'
 import { answerScore } from './reviewWeights'
 
+const QUICK_SCORE_REASONS = [
+  'Đọc đúng rõ ràng',
+  'Phát âm sai / không nhận diện được',
+  'Không ghi nhận giọng nói',
+] as const
+
 interface WordReviewProps {
   candidate: AuditEvidenceItem
   words: AuditMainSubmissionItem[]
   selected: AuditMainSubmissionItem
   onSelect: (id: string) => void
   onEdit?: (id: string) => void
+  onQuickScore?: (submissionId: string, rawScoreOutOf10: number, reason: string) => Promise<void> | void
+  isSavingQuickScore?: boolean
   enableKeyboardShortcuts: boolean
   parentQuestion?: AuditMainSubmissionItem | null
 }
 
 export function WordReadingReview({
-  candidate, words, selected, onSelect, onEdit, enableKeyboardShortcuts, parentQuestion,
+  candidate,
+  words,
+  selected,
+  onSelect,
+  onEdit,
+  onQuickScore,
+  isSavingQuickScore = false,
+  enableKeyboardShortcuts,
+  parentQuestion,
 }: WordReviewProps) {
   const [seekState, setSeekState] = useState<(WaveformSeekRequest & { submissionId: string }) | null>(null)
+  const [quickPresets, setQuickPresets] = useState<Record<string, { rawScore: number; reason: string }>>({})
   const seekNonceRef = useRef(0)
   const image = parentQuestion?.questionImageUrl ? parentQuestion : words.find(word => word.questionImageUrl)
   const pendingCount = words.filter(word => word.requiresPronunciationReview).length
@@ -55,6 +72,18 @@ export function WordReadingReview({
             ? { timeSec: seekState.timeSec, nonce: seekState.nonce, autoPlay: seekState.autoPlay }
             : null
           const canEdit = Boolean(onEdit) && !blank && !processing
+          const quickDraft = quickPresets[word.submissionId]
+          const quickOptions = [
+            { label: '0đ', rawScore: 0 },
+            {
+              label: max != null ? `50% (${(max / 2).toFixed(2)}đ)` : '50%',
+              rawScore: 5,
+            },
+            {
+              label: max != null ? `100% (${max.toFixed(2)}đ)` : '100%',
+              rawScore: 10,
+            },
+          ]
           return (
             <div key={word.submissionId} className={cn(active && !blank && 'bg-[#F2F7FF]')}>
               <div className="flex flex-wrap items-center gap-2 px-3 py-3">
@@ -99,6 +128,98 @@ export function WordReadingReview({
                     submissionId={word.submissionId} enableKeyboardShortcuts={enableKeyboardShortcuts}
                     seekRequest={activeSeek}
                     onSeekHandled={handledNonce => setSeekState(prev => (prev?.nonce === handledNonce ? null : prev))} />
+                  {canEdit && onQuickScore && (
+                    <div className="space-y-2 rounded-xl border border-[#CBD8E6] bg-white p-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold text-[#0F2854]">Chấm nhanh:</span>
+                        {quickOptions.map((option) => {
+                          const isSelectedScore = quickDraft?.rawScore === option.rawScore
+                          return (
+                            <button
+                              key={option.label}
+                              type="button"
+                              disabled={isSavingQuickScore}
+                              aria-pressed={isSelectedScore}
+                              onClick={() => {
+                                const defaultReason =
+                                  option.rawScore === 10
+                                    ? QUICK_SCORE_REASONS[0]
+                                    : QUICK_SCORE_REASONS[1]
+                                setQuickPresets((prev) => ({
+                                  ...prev,
+                                  [word.submissionId]: {
+                                    rawScore: option.rawScore,
+                                    reason: prev[word.submissionId]?.reason || defaultReason,
+                                  },
+                                }))
+                              }}
+                              className={cn(
+                                'inline-flex min-h-7 items-center rounded-lg border px-2.5 text-xs font-bold transition tabular-nums disabled:opacity-50',
+                                isSelectedScore
+                                  ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                                  : 'border-[#9EB7D2] bg-[#F4FBFD] text-[#0F2854] hover:border-[#1C4D8D]',
+                              )}
+                            >
+                              {option.label}
+                            </button>
+                          )
+                        })}
+                        <button
+                          type="button"
+                          disabled={
+                            isSavingQuickScore ||
+                            quickDraft == null ||
+                            !quickDraft.reason.trim()
+                          }
+                          onClick={() => {
+                            if (!quickDraft) return
+                            void onQuickScore(
+                              word.submissionId,
+                              quickDraft.rawScore,
+                              quickDraft.reason,
+                            )
+                          }}
+                          className={cn(ds.primaryButton, 'ml-auto h-7 min-h-7 px-3 text-xs')}
+                        >
+                          <Check className="size-3.5" aria-hidden="true" />
+                          {isSavingQuickScore ? 'Đang lưu…' : 'Lưu nhanh'}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-[#526D8F]">Lý do mẫu:</span>
+                        {QUICK_SCORE_REASONS.map((presetReason) => {
+                          const isSelectedReason = quickDraft?.reason === presetReason
+                          return (
+                            <button
+                              key={presetReason}
+                              type="button"
+                              disabled={isSavingQuickScore}
+                              aria-pressed={isSelectedReason}
+                              onClick={() => {
+                                setQuickPresets((prev) => ({
+                                  ...prev,
+                                  [word.submissionId]: {
+                                    rawScore:
+                                      prev[word.submissionId]?.rawScore ??
+                                      (presetReason === QUICK_SCORE_REASONS[0] ? 10 : 0),
+                                    reason: presetReason,
+                                  },
+                                }))
+                              }}
+                              className={cn(
+                                'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition disabled:opacity-50',
+                                isSelectedReason
+                                  ? 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854]'
+                                  : 'border-[#CBD8E6] bg-[#F8FBFD] text-[#1E3A5F] hover:border-[#4988C4]',
+                              )}
+                            >
+                              {presetReason}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                   {!processing && (
                     <PronunciationAssessmentPanel compact assessment={word.pronunciationAssessment}
                       status={word.pronunciationAssessmentStatus === 'NOT_ENABLED' ? null : word.pronunciationAssessmentStatus}

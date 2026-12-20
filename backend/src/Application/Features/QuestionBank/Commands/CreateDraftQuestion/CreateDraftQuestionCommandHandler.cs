@@ -85,12 +85,30 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             }
         }
 
-        if (!request.CloId.HasValue || request.CloId.Value == Guid.Empty)
-            return Result<Guid>.Failure("VALIDATION: Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
+            || (!string.IsNullOrWhiteSpace(course.Code)
+                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
+                    || course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
+                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
 
-        if (!await _context.CourseClos.AsNoTracking()
-            .AnyAsync(c => c.Id == request.CloId.Value && c.CourseId == request.CourseId && c.IsActive, cancellationToken))
-            return Result<Guid>.Failure("VALIDATION: CLO không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
+        Guid? resolvedCloId = null;
+        if (!request.CloId.HasValue || request.CloId.Value == Guid.Empty)
+        {
+            if (!isEnglishCourse)
+            {
+                return Result<Guid>.Failure("VALIDATION: Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+            }
+        }
+        else
+        {
+            if (!await _context.CourseClos.AsNoTracking()
+                .AnyAsync(c => c.Id == request.CloId.Value && c.CourseId == request.CourseId && c.IsActive, cancellationToken))
+            {
+                return Result<Guid>.Failure("VALIDATION: CLO không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
+            }
+
+            resolvedCloId = request.CloId.Value;
+        }
 
         if (request.StructureId == Guid.Empty)
             return Result<Guid>.Failure("VALIDATION: StructureId không được là Guid.Empty.");
@@ -126,15 +144,18 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         var trimmedContent = request.Content.Trim();
 
         var canonicalDifficulty = string.IsNullOrWhiteSpace(request.Difficulty)
-            ? string.Empty
+            ? (isEnglishCourse ? QuestionDifficulty.Medium : string.Empty)
             : request.Difficulty.Trim().ToLowerInvariant();
         if (canonicalDifficulty is not (QuestionDifficulty.Easy or QuestionDifficulty.Medium or QuestionDifficulty.Hard))
         {
             return Result<Guid>.Failure("VALIDATION: Độ khó phải là 'easy', 'medium', hoặc 'hard'.");
         }
 
+        var rawQuestionBloom = string.IsNullOrWhiteSpace(request.BloomLevel)
+            ? (isEnglishCourse ? BloomLevel.Understand : string.Empty)
+            : request.BloomLevel.Trim();
         var canonicalBloom = BloomLevel.All.FirstOrDefault(b =>
-            string.Equals(b, (request.BloomLevel ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase));
+            string.Equals(b, rawQuestionBloom, StringComparison.OrdinalIgnoreCase));
         if (canonicalBloom is null)
         {
             return Result<Guid>.Failure("VALIDATION: Bậc Bloom không hợp lệ.");
@@ -341,7 +362,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             {
                 Id = questionId,
                 CourseId = request.CourseId,
-                CloId = request.CloId,
+                CloId = resolvedCloId,
                 QuestionTypeId = resolvedQuestionTypeId!.Value,
                 StructureId = request.StructureId,
                 RubricId = rubric.Id,
@@ -377,7 +398,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             {
                 Id = questionId,
                 CourseId = request.CourseId,
-                CloId = request.CloId,
+                CloId = resolvedCloId,
                 RubricId = rubric.Id,
                 Rubric = rubric,
                 Title = trimmedTitle,

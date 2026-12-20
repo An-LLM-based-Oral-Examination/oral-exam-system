@@ -1405,7 +1405,7 @@ export function QuestionStudioPage() {
                   : workspace === 'mine'
                     ? canCreateInSelectedScope
                       ? 'Tạo bản nháp đầu tiên cho môn học bạn phụ trách.'
-                      : 'Câu hỏi thi thật do gảng vgichyiên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
+                      : 'Câu hỏi thi thật do giảng viên soạn; Trưởng bộ môn xem và duyệt câu hỏi đã gửi.'
                     : 'Chưa có câu hỏi đã duyệt cho môn được phân công với bộ lọc hiện tại.'
               }
               action={

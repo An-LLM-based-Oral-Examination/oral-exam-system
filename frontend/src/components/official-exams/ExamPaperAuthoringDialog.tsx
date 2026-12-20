@@ -579,7 +579,7 @@ export function ExamPaperAuthoringDialog({
                   disabled={blocked || !aiEligibleRemaining.length || !activeClos.length}
                   title={aiDisabledReason}
                   aria-describedby={
-                    remaining.length > 0 && aiEligibleRemaining.length === 0
+                    aiDisabledReason && (!activeClos.length || (remaining.length > 0 && aiEligibleRemaining.length === 0))
                       ? 'authoring-ai-disabled-hint'
                       : undefined
                   }
@@ -593,7 +593,7 @@ export function ExamPaperAuthoringDialog({
                 </button>
               </div>
             </div>
-            {remaining.length > 0 && aiEligibleRemaining.length === 0 && aiDisabledReason && (
+            {aiDisabledReason && (!activeClos.length || (remaining.length > 0 && aiEligibleRemaining.length === 0)) && (
               <p
                 id="authoring-ai-disabled-hint"
                 className="mt-1.5 text-xs font-medium text-[#1E3A5F]"
@@ -1091,6 +1091,7 @@ export function ExamPaperAuthoringDialog({
                 className={ds.dangerButton}
                 onClick={() => {
                   if (confirmClose) {
+                    if (draftId && !paper?.id) onSaved()
                     onClose()
                   } else if (clearIndex !== undefined) {
                     const clearedTarget = clearIndex
@@ -1110,7 +1111,9 @@ export function ExamPaperAuthoringDialog({
                                   (s.minSubItems ?? 0) > 0
                                     ? initialSlotItems(s)
                                     : [],
-                                bloomLevel: resolveSlotBloomLevel(s.bloomLevel),
+                                bloomLevel: isEnglishCourse
+                                  ? 'Understand'
+                                  : resolveSlotBloomLevel(s.bloomLevel),
                               },
                               step: 1,
                             }

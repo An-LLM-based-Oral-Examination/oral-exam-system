@@ -567,7 +567,11 @@ export function QuestionSubItemsEditor({
                 )}
                 <details
                   className="group"
-                  open={promptErr || expectedErr || notesErr || weightErr ? true : undefined}
+                  open={
+                    promptErr || expectedErr || notesErr || weightErr || Boolean(rowAudioError)
+                      ? true
+                      : undefined
+                  }
                 >
                   <summary
                     className={cn(
@@ -582,6 +586,11 @@ export function QuestionSubItemsEditor({
                     <span className="text-sm font-bold text-[#0F2854]">
                       {rows[idx] ? `${rows[idx].label} · ` : ''}Câu con {idx + 1}
                     </span>
+                    {item.promptText.trim() && (
+                      <span className="max-w-[260px] truncate text-xs font-normal text-[#486281]">
+                        — {item.promptText.trim()}
+                      </span>
+                    )}
                     {hasSlotMaxPoints && typeof scaled === 'number' && (
                       <span className="inline-flex items-center rounded-full border border-[#83ABD1] bg-[#DCECF8] px-2 py-0.5 text-xs font-bold text-[#174678] tabular-nums">
                         → {scaled.toFixed(2)} đ
@@ -672,7 +681,7 @@ export function QuestionSubItemsEditor({
                         <input
                           type="number"
                           min="0.01"
-                          step="0.5"
+                          step="0.01"
                           value={weightDisplay}
                           readOnly={readOnly || Boolean(rows[idx])}
                           disabled={disabled || readOnly}

@@ -2238,7 +2238,7 @@ describe('MF-04 v4.1 — GV Authoring & Evidence Panel', () => {
     expect(screen.queryByText('Trọng số câu: 6.00 đ')).not.toBeInTheDocument()
     expect(screen.getByText('Phúc khảo riêng Câu 1 · Ý 2 — thang 10')).toBeInTheDocument()
     expect(
-      screen.getByLabelText(/Điểm đề xuất \/ chấm lại \(Câu 1 · Ý 2 — thang 10\)/i),
+      screen.getByLabelText(/Điểm chấm lại \(Câu 1 · Ý 2 — thang 10\)/i),
     ).toBeInTheDocument()
   })
 

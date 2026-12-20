@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OfficialExamPage } from '../OfficialExamPage'
 import { kioskExamService } from '@/services/kioskExam.service'
@@ -80,6 +81,11 @@ const baseTicket = {
     },
   ],
 }
+
+const render = (
+  ui: Parameters<typeof rtlRender>[0],
+  options?: Parameters<typeof rtlRender>[1],
+) => rtlRender(ui, { wrapper: MemoryRouter, ...options })
 
 describe('OfficialExamPage — FE-3 & FE-4 Kiosk BYOD, VoiceOnly/35% & Per-Turn Follow-up', () => {
   const cancelRecording = vi.fn()

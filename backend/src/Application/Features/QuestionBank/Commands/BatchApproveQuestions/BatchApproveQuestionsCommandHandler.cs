@@ -39,14 +39,22 @@ public sealed class BatchApproveQuestionsCommandHandler
                 "FORBIDDEN: Chỉ Trưởng Bộ Môn ('department_head') mới có quyền phê duyệt lưu hàng loạt câu hỏi.");
         }
 
-        var courseExists = await _context.Courses
-            .AnyAsync(c => c.Id == request.CourseId && c.IsActive, cancellationToken);
+        var course = await _context.Courses
+            .AsNoTracking()
+            .Include(c => c.AcademicProgram)
+            .FirstOrDefaultAsync(c => c.Id == request.CourseId && c.IsActive, cancellationToken);
 
-        if (!courseExists)
+        if (course is null)
         {
             return Result<BatchApproveQuestionsResponseDto>.Failure(
                 "NOT_FOUND: Môn học không tồn tại trong hệ thống.");
         }
+
+        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
+            || (!string.IsNullOrWhiteSpace(course.Code)
+                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
+                    || course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
+                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
         if (!await QuestionCourseAccess.AllowedCourseIds(_context, approver.Role, approver.Id)
                 .ContainsAsync(request.CourseId, cancellationToken))
             return Result<BatchApproveQuestionsResponseDto>.Failure("FORBIDDEN: Người duyệt không phụ trách môn học này.");
@@ -107,6 +115,7 @@ public sealed class BatchApproveQuestionsCommandHandler
             .FirstOrDefault(qt => string.Equals(qt.ArchetypeCode, QuestionArchetype.OralStandard, StringComparison.Ordinal))?.Id
             ?? (activeQuestionTypes.Count > 0 ? activeQuestionTypes[0].Id : (Guid?)null);
         var resolvedQuestionTypeIds = new Guid?[request.Questions.Count];
+        var resolvedCloIds = new Guid?[request.Questions.Count];
 
         var canonicalTitles = new string[request.Questions.Count];
         var canonicalContents = new string[request.Questions.Count];
@@ -170,14 +179,23 @@ public sealed class BatchApproveQuestionsCommandHandler
 
             if (!item.CloId.HasValue || item.CloId.Value == Guid.Empty)
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
-            }
+                if (!isEnglishCourse)
+                {
+                    return Result<BatchApproveQuestionsResponseDto>.Failure(
+                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') bắt buộc phải gắn với một CLO đang hoạt động của môn học.");
+                }
 
-            if (!validCloIds.Contains(item.CloId.Value))
+                resolvedCloIds[i] = null;
+            }
+            else
             {
-                return Result<BatchApproveQuestionsResponseDto>.Failure(
-                    $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu CLO không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                if (!validCloIds.Contains(item.CloId.Value))
+                {
+                    return Result<BatchApproveQuestionsResponseDto>.Failure(
+                        $"INVARIANT: Câu hỏi tại vị trí index [{i}] ('{trimmedTitle}') tham chiếu CLO không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
+                }
+
+                resolvedCloIds[i] = item.CloId.Value;
             }
 
             if (item.StructureId == Guid.Empty)
@@ -384,7 +402,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                 {
                     Id = questionId,
                     CourseId = request.CourseId,
-                    CloId = item.CloId,
+                    CloId = resolvedCloIds[i],
                     QuestionTypeId = resolvedQuestionTypeIds[i]!.Value,
                     StructureId = item.StructureId,
                     RubricId = rubric.Id,
@@ -421,7 +439,7 @@ public sealed class BatchApproveQuestionsCommandHandler
                 {
                     Id = questionId,
                     CourseId = request.CourseId,
-                    CloId = item.CloId,
+                    CloId = resolvedCloIds[i],
                     RubricId = rubric.Id,
                     Rubric = rubric,
                     Title = canonicalTitles[i],

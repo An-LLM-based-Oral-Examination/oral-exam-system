@@ -525,6 +525,7 @@ export const PracticeSessionPage: React.FC = () => {
     stopRecording,
     cancelRecording,
     reconnectMicrophone,
+    getLastTailBlob,
     clearError: clearRecorderError,
   } = useAudioRecorder({
     segmentDurationMs: 20_000,
@@ -1489,10 +1490,11 @@ export const PracticeSessionPage: React.FC = () => {
       let firstSegmentErrorDetail: string | undefined
 
       if (preTranscribedPromises.length > 0) {
+        const tailBlob = getLastTailBlob ? getLastTailBlob() : audio
         const tailPromise: Promise<SttSegmentOutcome> =
-          audio.size >= 2_048
+          tailBlob && tailBlob.size >= 2_048
             ? storageService
-                .uploadPracticeAudio(audio, {
+                .uploadPracticeAudio(tailBlob, {
                   clientTranscript: undefined,
                   vocabularyHint: practiceVocabularyHint,
                   sessionId: runtime.sessionId,

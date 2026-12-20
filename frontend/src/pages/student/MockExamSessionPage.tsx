@@ -1722,7 +1722,8 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         if (nextTranscript !== savedFollowUpAnswer.transcript.trim()) {
           setIsSendingAnswer(true)
           try {
-            await persistFollowUpTranscript(activeFollowUp.answerId)
+            const savedOk = await persistFollowUpTranscript(activeFollowUp.answerId)
+            if (!savedOk) return
           } catch (error) {
             if (getMockExamErrorStatus(error) === 410) {
               void finalizeExam('timeout')
@@ -1747,8 +1748,6 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         })
         if (!confirmed) return
       }
-      persistActiveFollowUp(null)
-      updateQueuedFollowUp(null)
     }
     if (question && savedAnswer) {
       const mainDraft = (draftsRef.current[question.id] ?? '').trim()
@@ -1759,7 +1758,8 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       if (mainDraft !== savedAnswer.transcript.trim()) {
         setIsSendingAnswer(true)
         try {
-          await persistQuestionTranscript(question.id)
+          const savedOk = await persistQuestionTranscript(question.id)
+          if (!savedOk) return
         } catch (error) {
           if (getMockExamErrorStatus(error) === 410) {
             void finalizeExam('timeout')
@@ -1785,6 +1785,10 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       })
       if (!confirmed) return
     }
+    if (activeFollowUp) {
+      persistActiveFollowUp(null)
+      updateQueuedFollowUp(null)
+    }
     const nextQuestion = session.questions[nextIndex]
     if (nextQuestion) runtimeRef.current.questionId = nextQuestion.id
     if (queuedFollowUpRef.current && queuedFollowUpRef.current.questionId !== nextQuestion?.id) {
@@ -1808,15 +1812,41 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   }
 
   const advanceToNextMainQuestion = async () => {
+    if (question && savedAnswer) {
+      const mainDraft = (draftsRef.current[question.id] ?? '').trim()
+      if (!mainDraft) {
+        setAnswerError('Nội dung trả lời không được để trống. Hãy giữ nội dung hoặc nói lại.')
+        return
+      }
+      if (mainDraft !== savedAnswer.transcript.trim()) {
+        setIsSendingAnswer(true)
+        try {
+          const savedOk = await persistQuestionTranscript(question.id)
+          if (!savedOk) return
+        } catch (error) {
+          if (getMockExamErrorStatus(error) === 410) {
+            void finalizeExam('timeout')
+            return
+          }
+          setAnswerError(
+            getMockExamErrorDetail(error, 'Không thể lưu nội dung trả lời trước khi chuyển câu.'),
+          )
+          return
+        } finally {
+          setIsSendingAnswer(false)
+        }
+      }
+    }
+    if (!isLastQuestion) {
+      await moveToQuestion(questionIndex + 1, { skipFollowUpWarning: true })
+      return
+    }
     persistActiveFollowUp(null)
     updateQueuedFollowUp(null)
     replacePlayback(null)
     setAnswerError('')
     setSegmentWarning('')
     setRecordedSeconds(0)
-    if (!isLastQuestion) {
-      await moveToQuestion(questionIndex + 1, { skipFollowUpWarning: true })
-    }
   }
 
   /** Sau khi chỉnh transcript câu chính → mở câu phụ đang xếp hàng. */
@@ -1831,7 +1861,8 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       if (mainDraft !== savedAnswer.transcript.trim()) {
         setIsSendingAnswer(true)
         try {
-          await persistQuestionTranscript(question.id)
+          const savedOk = await persistQuestionTranscript(question.id)
+          if (!savedOk) return
         } catch (error) {
           if (getMockExamErrorStatus(error) === 410) {
             void finalizeExam('timeout')
@@ -1867,7 +1898,8 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       if (nextTranscript !== savedFollowUpAnswer.transcript.trim()) {
         setIsSendingAnswer(true)
         try {
-          await persistFollowUpTranscript(activeFollowUp.answerId)
+          const savedOk = await persistFollowUpTranscript(activeFollowUp.answerId)
+          if (!savedOk) return
         } catch (error) {
           if (getMockExamErrorStatus(error) === 410) {
             void finalizeExam('timeout')
@@ -1885,6 +1917,31 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
 
     const nextQueued = queuedFollowUpRef.current ?? queuedFollowUp
     if (nextQueued) {
+      if (question && savedAnswer) {
+        const mainDraft = (draftsRef.current[question.id] ?? '').trim()
+        if (!mainDraft) {
+          setAnswerError('Nội dung trả lời không được để trống. Hãy giữ nội dung hoặc nói lại.')
+          return
+        }
+        if (mainDraft !== savedAnswer.transcript.trim()) {
+          setIsSendingAnswer(true)
+          try {
+            const savedOk = await persistQuestionTranscript(question.id)
+            if (!savedOk) return
+          } catch (error) {
+            if (getMockExamErrorStatus(error) === 410) {
+              void finalizeExam('timeout')
+              return
+            }
+            setAnswerError(
+              getMockExamErrorDetail(error, 'Không thể lưu nội dung trả lời trước khi tiếp tục.'),
+            )
+            return
+          } finally {
+            setIsSendingAnswer(false)
+          }
+        }
+      }
       persistActiveFollowUp(nextQueued)
       updateQueuedFollowUp(null)
       replacePlayback(null)
@@ -1957,28 +2014,46 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     if (!isExpiredOrFatal) {
       setIsLeaving(true)
       try {
-        const pausedRemainingSeconds = await mockExamService.pauseSession(session.sessionId)
-        const latestStoredSession = readMockExamSessionById(session.sessionId) ?? session
-        saveMockExamSession({ ...latestStoredSession, pausedRemainingSeconds })
-      } catch (error) {
-        const pauseStatus = getMockExamErrorStatus(error)
-        if (pauseStatus === 404 || pauseStatus === 409 || pauseStatus === 410) {
+        await flushDirtyTranscripts()
+      } catch (flushError) {
+        if (getMockExamErrorStatus(flushError) === 410) {
           shouldClearLocalSession = true
-          toast.warning(
-            getMockExamErrorDetail(
-              error,
-              'Phiên thi thử đã đạt giới hạn tạm dừng hoặc đã kết thúc — đang quay về phòng chờ.',
-            ),
-          )
         } else {
-          toast.error(
-            getMockExamErrorDetail(
-              error,
-              'Không thể tạm dừng thời gian làm bài. Vui lòng thử lại trước khi rời phòng.',
-            ),
+          const detail = getMockExamErrorDetail(
+            flushError,
+            'Không thể lưu nội dung trả lời trước khi tạm dừng phiên thi thử.',
           )
+          setAnswerError(detail)
+          toast.error(detail)
           setIsLeaving(false)
           return
+        }
+      }
+      if (!shouldClearLocalSession) {
+        try {
+          const pausedRemainingSeconds = await mockExamService.pauseSession(session.sessionId)
+          const latestStoredSession = readMockExamSessionById(session.sessionId) ?? session
+          saveMockExamSession({ ...latestStoredSession, pausedRemainingSeconds })
+        } catch (error) {
+          const pauseStatus = getMockExamErrorStatus(error)
+          if (pauseStatus === 404 || pauseStatus === 409 || pauseStatus === 410) {
+            shouldClearLocalSession = true
+            toast.warning(
+              getMockExamErrorDetail(
+                error,
+                'Phiên thi thử đã đạt giới hạn tạm dừng hoặc đã kết thúc — đang quay về phòng chờ.',
+              ),
+            )
+          } else {
+            toast.error(
+              getMockExamErrorDetail(
+                error,
+                'Không thể tạm dừng thời gian làm bài. Vui lòng thử lại trước khi rời phòng.',
+              ),
+            )
+            setIsLeaving(false)
+            return
+          }
         }
       }
     }

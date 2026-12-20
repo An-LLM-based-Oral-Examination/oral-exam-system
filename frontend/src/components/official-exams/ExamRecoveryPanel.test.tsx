@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import apiClient from '@/services/api.client'
 import { ExamRecoveryPanel } from './ExamRecoveryPanel'
 
@@ -50,6 +50,11 @@ function show(officer = false, started = false, live = true) {
 describe('Đối soát bài nộp', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T10:31:15Z'))
+  })
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
   })
   it.each([
     { officer: false, kind: 'RECORDING_INTERRUPTED', resumeState: null },

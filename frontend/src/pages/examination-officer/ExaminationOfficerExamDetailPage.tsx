@@ -26,6 +26,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { officialExamService } from '@/services/officialExam.service'
+import { proctorService } from '@/services/proctor.service'
 import { examPreparationService } from '@/services/examPreparation.service'
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type { ShiftStaffCandidate } from '@/services/course.service'
@@ -310,7 +311,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [editEnableFocusMonitoring, setEditEnableFocusMonitoring] = useState(true)
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState('')
+  const [editHasPapers, setEditHasPapers] = useState(false)
   const editErrorRef = useRef<HTMLDivElement>(null)
+  const editPapersCheckEpochRef = useRef(0)
 
   useEffect(() => {
     if (!editError) return
@@ -698,6 +701,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   }
 
   const openEditShift = (shift: ExamShift) => {
+    const epoch = ++editPapersCheckEpochRef.current
     setEditingShift(shift)
     setEditShiftName(shift.shiftName || '')
     setEditRoomLab(shift.roomLab || '')
@@ -712,6 +716,24 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     setEditEnableFocusMonitoring(shift.enableFocusMonitoring ?? true)
     setEditMaxSeats(String(shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY))
     setEditError('')
+    setEditHasPapers(false)
+    if (
+      (shift.assignedTicketsCount ?? 0) > 0 &&
+      typeof proctorService.getShiftAttendance === 'function'
+    ) {
+      void proctorService
+        .getShiftAttendance(shift.id)
+        .then((attendance) => {
+          if (epoch !== editPapersCheckEpochRef.current) return
+          const hasAnyPaper = (attendance?.seats ?? []).some((seat) =>
+            Boolean(seat.examSetId || seat.setCode),
+          )
+          setEditHasPapers(hasAnyPaper)
+        })
+        .catch(() => {
+          // Giữ false nếu không tải được trạng thái vé; BE vẫn kiểm soát nguyên tử khi lưu.
+        })
+    }
   }
 
   const editProctorOptions = useMemo(() => {
@@ -819,7 +841,27 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       setEditError(message)
       return
     }
-    const scheduleChanged = editStartTime !== originalStartLocal || editEndTime !== originalEndLocal
+    const nowMs = Date.now()
+    if (endDate.getTime() <= nowMs) {
+      setEditError('Giờ kết thúc ca thi phải ở trong tương lai.')
+      return
+    }
+    const startChanged = editStartTime !== originalStartLocal
+    const endChanged = editEndTime !== originalEndLocal
+    const scheduleChanged = startChanged || endChanged
+    if (startChanged && startDate.getTime() <= nowMs) {
+      setEditError('Giờ bắt đầu mới phải ở trong tương lai. Hãy chọn khung giờ sau thời điểm hiện tại.')
+      return
+    }
+    if (editHasPapers && scheduleChanged) {
+      const originalEndMs = new Date(editingShift.endTime).getTime()
+      if (startChanged || endDate.getTime() < originalEndMs) {
+        setEditError(
+          'Phòng đã cấp đề: chỉ có thể giữ nguyên giờ bắt đầu và gia hạn giờ kết thúc về sau.',
+        )
+        return
+      }
+    }
     if (scheduleChanged) {
       const shiftDurationMinutes = Math.floor((endDate.getTime() - startDate.getTime()) / 60_000)
       if (shiftDurationMinutes < 45) {
@@ -3005,6 +3047,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 originalStartTime={editingShift.startTime}
                 originalEndTime={editingShift.endTime}
                 mode="edit"
+                hasPapers={editHasPapers}
                 minDurationMinutes={45}
                 recommendedDurationMinutes={blueprintDurationMinutes}
                 disabled={editBusy}
@@ -3120,7 +3163,11 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   <span className="flex items-center gap-1 text-[11px] font-medium text-amber-800">
                     <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                     Vượt chuẩn {DEFAULT_SHIFT_CAPACITY} SV/phòng — kiểm tra lại số ghế thực tế
-                    {distributionMode === 'SHARED_PER_SHIFT' ? '.' : ' và nhu cầu bộ đề SE.'}
+                    {distributionMode === 'SHARED_PER_SHIFT'
+                      ? '.'
+                      : distributionMode === 'UNIQUE_PER_STUDENT'
+                        ? ' và nhu cầu bộ đề SE.'
+                        : ' và nhu cầu bộ đề.'}
                   </span>
                 ) : null}
               </label>

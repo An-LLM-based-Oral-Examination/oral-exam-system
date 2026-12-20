@@ -20,6 +20,8 @@ export const SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE =
   'Không thể giảm sức chứa thấp hơn số vé hoặc số ghế cao nhất đã cấp.'
 
 export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
+  NOT_FOUND: 'Không tìm thấy vé thi hoặc dữ liệu yêu cầu.',
   INCIDENT_NOT_OPEN: 'Sự cố này đã được xử lý hoặc không còn ở trạng thái mở.',
   RECORDING_GRANT_LIMIT_EXCEEDED:
     'Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
@@ -70,8 +72,9 @@ export function extractProblemErrorCode(error: unknown): string | null {
 
 function mapKnownErrorCode(code: string | null): string | null {
   if (!code) return null
-  if (code === 'SHIFT_CAPACITY_BELOW_ALLOCATION') return SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE
-  return RECOVERY_AND_LOCK_ERROR_MESSAGES[code] ?? null
+  const normalized = code.trim().toUpperCase()
+  if (normalized === 'SHIFT_CAPACITY_BELOW_ALLOCATION') return SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE
+  return RECOVERY_AND_LOCK_ERROR_MESSAGES[normalized] ?? RECOVERY_AND_LOCK_ERROR_MESSAGES[code] ?? null
 }
 
 function readDetail(error: unknown) {

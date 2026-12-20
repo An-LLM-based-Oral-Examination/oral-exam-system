@@ -33,6 +33,7 @@ import { BackLink } from '@/components/common/BackLink'
 import { Button } from '@/components/common/Button'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { EmptyState } from '@/components/common/EmptyState'
+import { SearchField } from '@/components/common/SearchField'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
 import { LoadingState } from '@/components/common/LoadingState'
 import { TextareaField } from '@/components/common/TextareaField'
@@ -43,6 +44,10 @@ import {
   type TicketCheckInPhotoTarget,
 } from '@/components/official-exams/TicketCheckInPhotoDialog'
 import { ds } from '@/design/system'
+import {
+  formatAntiCheatEventLabel,
+  formatSuspensionReason,
+} from '@/components/examination-officer/eoFormatters'
 import { attendanceRoles } from '@/lib/task09Permissions'
 import { userMessage } from '@/lib/userMessage'
 
@@ -74,26 +79,6 @@ function SeatIdentity({ seat, heading = false }: { seat: ProctorSeatItem; headin
       </div>
     </div>
   )
-}
-
-const ANTI_CHEAT_EVENT_LABELS: Record<string, string> = {
-  TAB_SWITCH: 'Chuyển tab trình duyệt',
-  WINDOW_BLUR: 'Rời màn hình thi',
-  FULLSCREEN_EXIT: 'Thoát toàn màn hình',
-  MULTIPLE_FACES: 'Phát hiện nhiều khuôn mặt',
-  VOICE_DETECTED: 'Phát hiện giọng nói lạ',
-  DEVICE_DISCONNECTION: 'Ngắt kết nối thiết bị',
-  DISALLOWED_PROCESS: 'Phát hiện ứng dụng bị cấm',
-  MULTI_MONITOR: 'Phát hiện nhiều màn hình',
-  VM_DETECTED: 'Phát hiện máy ảo',
-  REMOTE_CONTROL: 'Phát hiện điều khiển từ xa',
-  AUDIO_TAMPER: 'Nghi vấn can thiệp âm thanh',
-  HEARTBEAT_TIMEOUT: 'Mất tín hiệu kết nối thiết bị',
-  PROCTOR_REPORTED_VIOLATION: 'Vi phạm quy chế',
-  TAB_SWITCH_OR_BLUR: 'Chuyển cửa sổ / rời màn hình',
-  UNAUTHORIZED_DEVICE: 'Thiết bị / tài liệu cấm',
-  IDENTITY_MISMATCH: 'Sai lệch giấy tờ',
-  CAMERA_UNAVAILABLE_AT_CHECKIN: 'Thiếu camera khi vào thi (cần đối chiếu thẻ SV)',
 }
 
 const WIDE_ROOM_QUERY = '(min-width: 64rem)'
@@ -166,8 +151,7 @@ function formatSeverityLabel(severity?: string | null) {
 }
 
 function formatEventTypeLabel(eventType?: string | null) {
-  const normalized = (eventType ?? '').trim().toUpperCase()
-  return ANTI_CHEAT_EVENT_LABELS[normalized] ?? (eventType || 'Cảnh báo giám sát')
+  return formatAntiCheatEventLabel(eventType)
 }
 
 function alertKey(alert: ExamAntiCheatLog) {
@@ -199,7 +183,7 @@ const SEAT_CARD_SURFACE = 'border-[#9EB7D2] bg-white'
 function attendanceStatusMeta(seat: ProctorSeatItem, recovery?: RecoveryBlock) {
   if (seat.isSuspended) {
     return {
-      label: 'Tạm dừng',
+      label: 'Đình chỉ',
       chip: 'border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]',
       card: SEAT_CARD_SURFACE,
     }
@@ -359,6 +343,7 @@ export function ProctorAttendancePage() {
   const [historicalLogs, setHistoricalLogs] = useState<ExamAntiCheatLog[]>([])
   const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
   const [seatSheetOpen, setSeatSheetOpen] = useState(false)
+  const [seatQuery, setSeatQuery] = useState('')
   /** ticketId → alert key đã xem; cảnh báo mới hơn sẽ hiện lại trên thẻ. */
   const [acknowledgedAlertByTicket, setAcknowledgedAlertByTicket] = useState<
     Record<string, string>
@@ -385,6 +370,13 @@ export function ProctorAttendancePage() {
   const canView = Boolean(user && attendanceRoles.includes(user.role))
   const canRecordAttendance = userRole === 'Proctor'
 
+  const resetViolationDraft = useCallback(() => {
+    setViolationEventType('PROCTOR_REPORTED_VIOLATION')
+    setViolationSeverity('HIGH')
+    setViolationDetails('')
+    setViolationDetailsError('')
+  }, [])
+
   const loadAttendanceFor = useCallback(
     async (targetShiftId: string, options?: { force?: boolean }) => {
       if (!canView) return
@@ -409,10 +401,10 @@ export function ProctorAttendancePage() {
             setAcknowledgedAlertByTicket({})
             setSelectedSeatNumber(null)
             setSeatSheetOpen(false)
+            setSeatQuery('')
             setPhotoTarget(null)
             setViolationDialogOpen(false)
-            setViolationDetails('')
-            setViolationDetailsError('')
+            resetViolationDraft()
           }
           setMonitor(attendanceResult.value)
           monitorShiftIdRef.current = attendanceResult.value.shiftId
@@ -430,7 +422,7 @@ export function ProctorAttendancePage() {
         }
       }
     },
-    [canView],
+    [canView, resetViolationDraft],
   )
 
   const refreshAttendanceQuietly = useCallback(async (targetShiftId: string) => {
@@ -448,14 +440,22 @@ export function ProctorAttendancePage() {
     }
   }, [])
 
+  const activeMonitorStatusUpper = (monitor?.shiftStatus ?? '').trim().toUpperCase()
+  const isMonitorShiftClosed =
+    activeMonitorStatusUpper === 'COMPLETED' ||
+    activeMonitorStatusUpper === 'CLOSED' ||
+    activeMonitorStatusUpper === 'CANCELLED' ||
+    activeMonitorStatusUpper === 'PUBLISHED'
+
   useEffect(() => {
     const activeShiftId = monitor?.shiftId
-    if (!canView || !activeShiftId) return
+    if (!canView || !activeShiftId || isMonitorShiftClosed) return
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       void refreshAttendanceQuietly(activeShiftId)
     }, 5_000)
     return () => window.clearInterval(timer)
-  }, [canView, monitor?.shiftId, refreshAttendanceQuietly])
+  }, [canView, isMonitorShiftClosed, monitor?.shiftId, refreshAttendanceQuietly])
 
   const antiCheatHub = useAntiCheatHub(monitor?.shiftId ?? null, {
     enabled: Boolean(canView && monitor?.shiftId),
@@ -592,6 +592,17 @@ export function ProctorAttendancePage() {
     () => (monitor ? buildRoomSeats(monitor) : []),
     [monitor],
   )
+  const filteredRenderedSeats = useMemo(() => {
+    const term = seatQuery.trim().toLowerCase()
+    if (!term) return renderedSeats
+    const normalizedSeatTerm = term.replace(/^#/, '')
+    return renderedSeats.filter((seat) => {
+      const seatLabel = String(seat.seatNumber).padStart(2, '0')
+      return [seatLabel, String(seat.seatNumber), seat.studentCode, seat.fullName].some((val) =>
+        String(val ?? '').toLowerCase().includes(normalizedSeatTerm),
+      )
+    })
+  }, [renderedSeats, seatQuery])
 
   const selectedSeat =
     renderedSeats.find((seat) => seat.seatNumber === selectedSeatNumber && isAssignedSeat(seat)) ??
@@ -685,8 +696,7 @@ export function ProctorAttendancePage() {
       toast.success(
         `Đã ghi nhận biên bản vi phạm tại ghế #${selectedSeat.seatNumber} vào nhật ký giám sát phòng thi.`,
       )
-      setViolationDetails('')
-      setViolationDetailsError('')
+      resetViolationDraft()
       setViolationDialogOpen(false)
       await loadAttendanceFor(monitor.shiftId || shiftId, { force: true })
     } catch (actionError) {
@@ -705,7 +715,7 @@ export function ProctorAttendancePage() {
   const closeViolationDialog = () => {
     if (busy) return
     setViolationDialogOpen(false)
-    setViolationDetailsError('')
+    resetViolationDraft()
   }
 
   if (!canView) {
@@ -749,12 +759,13 @@ export function ProctorAttendancePage() {
             shiftHeaderStatusUpper === 'CLOSED' ||
             shiftHeaderStatusUpper === 'CANCELLED' ||
             shiftHeaderStatusUpper === 'PUBLISHED'
+          const isSeatHardLocked = Boolean((selectedSeat as { isLocked?: boolean }).isLocked)
           const isViolationActionLocked =
+            isSeatHardLocked ||
             seatStatusUpper === 'LOCKED' ||
             seatStatusUpper === 'PUBLISHED' ||
             shiftHeaderStatusUpper === 'CANCELLED' ||
             shiftHeaderStatusUpper === 'PUBLISHED'
-          const isSeatHardLocked = Boolean((selectedSeat as { isLocked?: boolean }).isLocked)
           const isDirectVerificationLocked =
             isShiftAttendanceClosed ||
             selectedSeat.isSuspended ||
@@ -907,11 +918,17 @@ export function ProctorAttendancePage() {
                   </div>
                 </dl>
 
-                {selectedSeat.suspensionReason ? (
-                  <p className="shrink-0 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-2 text-xs font-semibold text-[#a43c47]">
-                    Tạm dừng: {selectedSeat.suspensionReason}
-                  </p>
-                ) : null}
+                {selectedSeat.suspensionReason ? (() => {
+                  const formattedSuspension = formatSuspensionReason(selectedSeat.suspensionReason)
+                  return (
+                    <p className="shrink-0 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-2 text-xs font-semibold text-[#a43c47]">
+                      {formattedSuspension.startsWith('Đình chỉ') ||
+                      formattedSuspension.startsWith('Đã đình chỉ')
+                        ? formattedSuspension
+                        : `Đình chỉ: ${formattedSuspension}`}
+                    </p>
+                  )
+                })() : null}
 
                 {canRecordAttendance && selectedSeat.ticketId && !selectedSeat.isCheckedIn ? (
                   <div className="shrink-0 space-y-1.5">
@@ -1214,6 +1231,7 @@ export function ProctorAttendancePage() {
           shiftId={shiftId}
           seats={monitor.seats}
           onBlock={setSync}
+          onMutated={() => void loadAttendanceFor(shiftId, { force: true })}
           officer={userRole === 'ExaminationOfficer'}
           live={monitor.shiftStatus.toLowerCase() === 'in_progress'}
         />
@@ -1250,9 +1268,31 @@ export function ProctorAttendancePage() {
               compact
             />
           ) : (
-            <section className="@container/seats min-w-0" aria-label="Sơ đồ phòng thi">
+            <section className="@container/seats min-w-0 space-y-2.5" aria-label="Sơ đồ phòng thi">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SearchField
+                  aria-label="Tìm ghế hoặc thí sinh"
+                  value={seatQuery}
+                  onChange={(event) => setSeatQuery(event.target.value)}
+                  placeholder="Tìm số ghế, MSSV hoặc họ tên…"
+                  className="h-9 min-h-9 w-full rounded-xl border border-[#9EB7D2] bg-white pl-9 pr-3 text-xs text-[#0F2854] sm:max-w-xs"
+                />
+                {seatQuery.trim() ? (
+                  <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
+                    Hiển thị {filteredRenderedSeats.length}/{renderedSeats.length} ghế
+                  </span>
+                ) : null}
+              </div>
+              {filteredRenderedSeats.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={Armchair}
+                  title="Không tìm thấy ghế phù hợp"
+                  description="Thử tìm theo số ghế, MSSV hoặc họ tên khác."
+                />
+              ) : (
               <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 @min-[27rem]/seats:grid-cols-3 @min-[38rem]/seats:grid-cols-4">
-                {renderedSeats.map((seat) => {
+                {filteredRenderedSeats.map((seat) => {
                   const seatLabel = `#${String(seat.seatNumber).padStart(2, '0')}`
                   if (!isAssignedSeat(seat)) {
                     return (
@@ -1293,6 +1333,9 @@ export function ProctorAttendancePage() {
                       title={hasUnreadAlert ? alertTitle : undefined}
                       aria-pressed={isSelected}
                       onClick={() => {
+                        if (selectedSeatNumber !== seat.seatNumber) {
+                          resetViolationDraft()
+                        }
                         setSelectedSeatNumber(seat.seatNumber)
                         setViolationDetailsError('')
                         acknowledgeSeatAlerts(seat.ticketId)
@@ -1367,6 +1410,7 @@ export function ProctorAttendancePage() {
                   )
                 })}
               </div>
+              )}
             </section>
           )}
 

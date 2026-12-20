@@ -6,6 +6,7 @@ const names: Record<string, string> = {
   '/practice/live': 'Trợ giảng AI Live',
   '/mock-exam': 'Thi thử',
   '/exam': 'Thi chính thức',
+  '/exam/kiosk': 'Phòng thi chính thức (Dự phòng)',
 
   '/in-class-exam': 'Làm kiểm tra',
   '/profile': 'Hồ sơ cá nhân',

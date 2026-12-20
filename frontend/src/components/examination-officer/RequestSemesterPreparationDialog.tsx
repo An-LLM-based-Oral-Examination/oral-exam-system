@@ -8,6 +8,7 @@ import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
   ExamAttemptType,
   ExamDistributionMode,
+  ExamShift,
   OfficialExamSession,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
@@ -31,6 +32,7 @@ interface RequestSemesterPreparationDialogProps {
   semesters: SemesterOption[]
   defaultSemesterId?: string
   sessions: OfficialExamSession[]
+  shifts?: ExamShift[]
   activeShiftCountBySessionId?: Record<string, number>
   preparations: ExamPreparation[]
   onClose: () => void
@@ -72,6 +74,7 @@ export function RequestSemesterPreparationDialog(props: RequestSemesterPreparati
       semesters={sortedSemesters}
       initialSemesterId={initialSemesterId}
       sessions={props.sessions}
+      shifts={props.shifts}
       activeShiftCountBySessionId={props.activeShiftCountBySessionId}
       preparations={props.preparations}
       onClose={props.onClose}
@@ -84,6 +87,7 @@ function RequestSemesterPreparationContent({
   semesters,
   initialSemesterId,
   sessions,
+  shifts,
   activeShiftCountBySessionId,
   preparations,
   onClose,
@@ -92,6 +96,7 @@ function RequestSemesterPreparationContent({
   semesters: SemesterOption[]
   initialSemesterId: string
   sessions: OfficialExamSession[]
+  shifts?: ExamShift[]
   activeShiftCountBySessionId?: Record<string, number>
   preparations: ExamPreparation[]
   onClose: () => void
@@ -226,8 +231,16 @@ function RequestSemesterPreparationContent({
           ? course.reSession.candidateCount
           : course.eligibleStudentCount
       const resolvedMode = matchedSession?.examDistributionMode ?? course.examDistributionMode
+      const sessionShifts = sessionId
+        ? shifts?.filter(
+            (s) =>
+              s.sessionId === sessionId &&
+              (s.status ?? '').trim().toLowerCase() !== 'cancelled',
+          )
+        : undefined
       const recommendedSets = computeDefaultRequiredExamSets({
         mode: resolvedMode,
+        shifts: sessionShifts,
         eligibleStudentCount: attemptStudentCount,
         maxStudentsPerRoom: course.maxStudentsPerRoom,
         recommendedRoomCount: attemptType === 'RE' ? undefined : course.recommendedRoomCount,
@@ -244,7 +257,7 @@ function RequestSemesterPreparationContent({
         existingPreparation,
       }
     })
-  }, [activeShiftCountBySessionId, attemptType, courses, preparations, semesterId, sessions])
+  }, [activeShiftCountBySessionId, attemptType, courses, preparations, semesterId, sessions, shifts])
 
   const requestableRows = useMemo(
     () => rows.filter((row) => !row.existingPreparation && !row.isNonScheduled),

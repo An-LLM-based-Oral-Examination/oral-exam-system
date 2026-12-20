@@ -22,8 +22,9 @@ function formatShiftStatusLabel(status?: string | null) {
   if (normalized === 'SCHEDULED') return 'Sắp tới'
   if (normalized === 'IN_PROGRESS' || normalized === 'ACTIVE') return 'Đang diễn ra'
   if (normalized === 'COMPLETED' || normalized === 'CLOSED') return 'Đã kết thúc'
+  if (normalized === 'CANCELLED') return 'Đã hủy'
   if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
-  return status || 'Chưa xác định'
+  return 'Chưa xác định'
 }
 
 function isActiveStatus(status?: string | null) {
@@ -94,6 +95,9 @@ function statusChip(status?: string | null) {
   }
   if (isDoneStatus(status)) {
     return <span className={ds.successChip}>{formatShiftStatusLabel(status)}</span>
+  }
+  if (normalizeStatus(status) === 'CANCELLED') {
+    return <span className={ds.dangerChip}>{formatShiftStatusLabel(status)}</span>
   }
   return <span className={ds.mutedChip}>{formatShiftStatusLabel(status)}</span>
 }

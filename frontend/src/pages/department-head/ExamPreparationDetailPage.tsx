@@ -1273,11 +1273,32 @@ export function ExamPreparationDetailPage() {
                                     <span className={ARCHETYPE_BADGE_CLASSES[slotMeta.badgeTone]}>
                                       {slotMeta.shortLabel}
                                     </span>
+                                    {slot.itemGroups?.map((group) => (
+                                      <span key={group.code} className={ds.infoChip}>
+                                        {group.passageCount != null
+                                          ? `${group.label} · ${group.passageCount} đoạn · ${group.count} từ`
+                                          : `${group.label} · ${group.count} câu × ${group.weight}`}
+                                      </span>
+                                    ))}
+                                    {slot.roleplayRules && (
+                                      <span className={ds.infoChip}>
+                                        Hai vai · {slot.roleplayRules.minCues}–
+                                        {slot.roleplayRules.maxCues} gợi ý
+                                      </span>
+                                    )}
                                     {maxSub > 0 && (
                                       <span className={ds.infoChip}>
                                         {minSub === maxSub
                                           ? `${minSub} câu con`
                                           : `${minSub}–${maxSub} câu con`}
+                                      </span>
+                                    )}
+                                    {slotArch !== 'TEXT_WRITING' && (
+                                      <span className={ds.mutedChip}>
+                                        Ghi lại {slot.maxReRecordings ?? 1} lần ·{' '}
+                                        {slot.allowRecordingPlayback === false
+                                          ? 'Không nghe lại'
+                                          : 'Được nghe lại'}
                                       </span>
                                     )}
                                     {slot.maxAudioPlays != null && (
