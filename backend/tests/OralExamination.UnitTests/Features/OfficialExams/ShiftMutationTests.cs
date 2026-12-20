@@ -488,4 +488,121 @@ public class ShiftMutationTests
         blockedChallenge.Error.Should().StartWith("CONFLICT:");
         shift.Status.Should().Be(ExamShiftWindow.Scheduled);
     }
+
+    [Fact]
+    public async Task Delete_UniquePerStudentWithUnallocatedCandidates_EnforcesMinimumDemandBeforeAndAfterHandover()
+    {
+        await using var context = Context();
+        var actor = new User { Email = "eo-del-se@test.local", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var proctor1 = new User { Email = "p1-del-se@test.local", FullName = "P1", Role = UserRole.Proctor, IsActive = true };
+        var proctor2 = new User { Email = "p2-del-se@test.local", FullName = "P2", Role = UserRole.Proctor, IsActive = true };
+        var examiner1 = new User { Email = "e1-del-se@test.local", FullName = "E1", Role = UserRole.Lecturer, IsActive = true };
+        var examiner2 = new User { Email = "e2-del-se@test.local", FullName = "E2", Role = UserRole.Lecturer, IsActive = true };
+
+        var course = new Course { Code = "SWD392", Name = "Architecture", IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 60, IsActive = true };
+        var session = new OfficialExamSession
+        {
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            ExamStructureId = structure.Id,
+            Title = "SE Session",
+            ExamAttemptType = OfficialExamAttemptType.FinalExam,
+            ExamDate = new DateOnly(2026, 12, 25),
+            Status = "scheduled",
+            ExamDistributionMode = ExamDistributionModes.UniquePerStudent,
+            RequiredSetCount = 12,
+            HandedOverAt = DateTime.UtcNow.AddMinutes(-5)
+        };
+
+        var start = DateTime.UtcNow.AddDays(2);
+        var end = start.AddHours(1);
+        var room1 = new RealExamSessionShift
+        {
+            SessionId = session.Id,
+            ShiftName = "Ca 1 - Phòng A",
+            RoomLab = "Lab 101",
+            MaxSeats = 24,
+            StartTime = start,
+            EndTime = end,
+            OriginalStartTime = start,
+            OriginalEndTime = end,
+            ProctorUserId = proctor1.Id,
+            ExaminerUserId = examiner1.Id,
+            Status = ExamShiftWindow.Scheduled
+        };
+        var room2 = new RealExamSessionShift
+        {
+            SessionId = session.Id,
+            ShiftName = "Ca 1 - Phòng B",
+            RoomLab = "Lab 102",
+            MaxSeats = 24,
+            StartTime = start,
+            EndTime = end,
+            OriginalStartTime = start,
+            OriginalEndTime = end,
+            ProctorUserId = proctor2.Id,
+            ExaminerUserId = examiner2.Id,
+            Status = ExamShiftWindow.Scheduled
+        };
+
+        context.Users.AddRange(actor, proctor1, proctor2, examiner1, examiner2);
+        context.Semesters.Add(semester);
+        context.Courses.Add(course);
+        context.ExamStructures.Add(structure);
+        context.OfficialExamSessions.Add(session);
+        context.RealExamSessionShifts.AddRange(room1, room2);
+        for (var i = 1; i <= 24; i++)
+        {
+            var sv = new User
+            {
+                Email = $"sv-del-{i}@test.local",
+                FullName = $"SV {i}",
+                StudentCode = $"SE190{i:D3}",
+                Role = UserRole.Student,
+                IsActive = true
+            };
+            context.Users.Add(sv);
+            context.OfficialExamCandidates.Add(new OfficialExamCandidate
+            {
+                SessionId = session.Id,
+                StudentId = sv.Id,
+                ImportedBy = actor.Id
+            });
+        }
+        await context.SaveChangesAsync();
+
+        var handler = new DeleteExamShiftCommandHandler(context);
+
+        // 1. Khi đã bàn giao (HandedOverAt != null), xóa phòng 2 khiến 24 thí sinh dồn vào 1 phòng (requiredMinimum = 24 > 12) -> UNPROCESSABLE
+        var blockedAfterHandover = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room2.Id), default);
+        blockedAfterHandover.IsSuccess.Should().BeFalse();
+        blockedAfterHandover.Error.Should().StartWith("UNPROCESSABLE:");
+        (await context.RealExamSessionShifts.CountAsync(s => s.SessionId == session.Id)).Should().Be(2);
+
+        // 2. Khi chưa bàn giao (HandedOverAt == null) nhưng đã có RequiredSetCount = 12 -> vẫn phải chặn UNPROCESSABLE
+        session.HandedOverAt = null;
+        await context.SaveChangesAsync();
+
+        var blockedBeforeHandover = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room2.Id), default);
+        blockedBeforeHandover.IsSuccess.Should().BeFalse();
+        blockedBeforeHandover.Error.Should().StartWith("UNPROCESSABLE:");
+        (await context.RealExamSessionShifts.CountAsync(s => s.SessionId == session.Id)).Should().Be(2);
+
+        // 3. Khi RequiredSetCount = 24 đủ sức chứa cho 24 thí sinh trên 1 phòng -> xóa phòng 2 thành công
+        session.RequiredSetCount = 24;
+        session.HandedOverAt = DateTime.UtcNow.AddMinutes(-5);
+        await context.SaveChangesAsync();
+
+        var allowedDeleteRoom2 = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room2.Id), default);
+        allowedDeleteRoom2.IsSuccess.Should().BeTrue(allowedDeleteRoom2.Error);
+        (await context.RealExamSessionShifts.Select(s => s.Id).ToListAsync()).Should().Equal(room1.Id);
+
+        // 4. Xóa phòng cuối cùng sau khi đã bàn giao -> vẫn trả CONFLICT
+        var blockedLastRoom = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room1.Id), default);
+        blockedLastRoom.IsSuccess.Should().BeFalse();
+        blockedLastRoom.Error.Should().StartWith("CONFLICT:");
+        (await context.RealExamSessionShifts.CountAsync(s => s.SessionId == session.Id)).Should().Be(1);
+    }
 }

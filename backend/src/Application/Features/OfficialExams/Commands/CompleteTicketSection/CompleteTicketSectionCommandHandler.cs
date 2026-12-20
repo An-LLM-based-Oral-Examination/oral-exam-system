@@ -81,7 +81,8 @@ public sealed class CompleteTicketSectionCommandHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
-            requireBoundDevice: true);
+            requireBoundDevice: true,
+            requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<CompleteTicketSectionResponse>.Failure(deviceError);

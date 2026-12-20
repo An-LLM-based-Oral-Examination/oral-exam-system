@@ -14,10 +14,10 @@ public static class SlotPresentationRules
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
     public static IReadOnlyList<ItemGroupRule>? ReadGroups(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<ItemGroupRule[]>(json, Options);
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<ItemGroupRule[]>(json, Options);
 
     public static RoleplayRules? ReadRoleplay(string? json) =>
-        json is null ? null : JsonSerializer.Deserialize<RoleplayRules>(json, Options);
+        string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<RoleplayRules>(json, Options);
 
     public static string? Serialize(object? value) =>
         value is null ? null : JsonSerializer.Serialize(value, Options);

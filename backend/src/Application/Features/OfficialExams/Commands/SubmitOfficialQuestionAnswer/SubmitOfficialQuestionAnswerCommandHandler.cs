@@ -74,7 +74,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         var preDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            preTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            preTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (preDeviceError is not null)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preDeviceError);
@@ -289,7 +289,14 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     QuestionItemId: preExisting.QuestionItemId, RecordingCount: preExisting.RecordingCount));
             }
 
-            if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, preExisting, lease?.PreviousCount, preTicket.ShiftId))
+            var preHasUnconsumedGrant = await context.ExamRecoveryIncidents
+                .AsNoTracking()
+                .AnyAsync(i => i.TicketId == preTicket.Id
+                    && i.QuestionId == request.QuestionId
+                    && i.QuestionItemId == request.QuestionItemId
+                    && i.Status == "RECORDING_GRANTED"
+                    && i.ConsumedAt == null, cancellationToken);
+            if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, preExisting, lease?.PreviousCount, preTicket.ShiftId, preHasUnconsumedGrant))
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
         }
 
@@ -403,7 +410,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
                 if (deviceError is not null)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(deviceError);
@@ -487,7 +494,14 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             QuestionItemId: existing.QuestionItemId, RecordingCount: existing.RecordingCount));
                     }
 
-                    if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId)
+                    var lockedHasUnconsumedGrant = await context.ExamRecoveryIncidents
+                        .AsNoTracking()
+                        .AnyAsync(i => i.TicketId == ticket.Id
+                            && i.QuestionId == request.QuestionId
+                            && i.QuestionItemId == request.QuestionItemId
+                            && i.Status == "RECORDING_GRANTED"
+                            && i.ConsumedAt == null, ct);
+                    if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId, lockedHasUnconsumedGrant)
                         || existing.GradingJob is not { Status: "pending", WaitForSectionStateId: not null })
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
@@ -764,7 +778,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
                 if (deviceError is not null)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(deviceError);

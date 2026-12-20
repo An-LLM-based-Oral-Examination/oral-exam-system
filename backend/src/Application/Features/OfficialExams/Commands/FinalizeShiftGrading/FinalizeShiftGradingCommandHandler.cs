@@ -74,15 +74,22 @@ public sealed class FinalizeShiftGradingCommandHandler(
                 }
 
                 var now = _clock.GetUtcNow().UtcDateTime;
+                var maxEnd = await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct);
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
                     || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                         && shift.EndTime != default
-                        && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                        && now >= maxEnd.Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded)
                 {
                     return Result<FinalizeShiftGradingResponseDto>.Failure(
                         "CONFLICT: Không thể chốt điểm khi ca thi chưa kết thúc.");
+                }
+
+                if (await RecoveryGate.BlocksClose(context, shift.Id, ct))
+                {
+                    return Result<FinalizeShiftGradingResponseDto>.Failure(
+                        "CONFLICT: Ca thi vẫn còn sự cố khôi phục hoặc bài thi đang đồng bộ chưa xử lý xong.");
                 }
 
                 // Khi ca vẫn đang in_progress nhưng đã qua EndTime + ân hạn, bắt buộc chạy bước đóng ca

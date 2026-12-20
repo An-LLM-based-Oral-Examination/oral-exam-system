@@ -219,12 +219,6 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
 
-        var previouslyRevoked = (await db.OfficialExamSessionSets.AsNoTracking()
-            .Where(ss => visibleIds.Contains(ss.SessionId) && ss.RevokedAt != null)
-            .Select(ss => ss.SessionId)
-            .Distinct()
-            .ToListAsync(ct)).ToHashSet();
-
         var handedOverRawBySession = (await db.OfficialExamSessionSets.AsNoTracking()
             .Where(ss => visibleIds.Contains(ss.SessionId) && ss.RevokedAt == null)
             .OrderBy(ss => ss.HandedOverAt)
@@ -289,6 +283,10 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             var maxShiftSeats = shifts.Count > 0 ? shifts.Max(s => s.MaxSeats) : 0;
             var candCount = candidateCountBySession.GetValueOrDefault(x.Id);
             var demand = ExamPaperRules.SetDemand(x.ExamDistributionMode, shifts, candCount);
+            var requiredMinimum = x.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
+            var maxAllowed = ExamPaperRules.MaxAllowedSets(x.ExamDistributionMode, shifts, candCount);
 
             var sessionIsRevocable = string.Equals(x.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
                 && !shifts.Any(sh => sh.IsExamPublished);
@@ -368,9 +366,9 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 RequiredSetCount = requiredSetCount,
                 x.ExamDistributionMode,
                 CanUpdateRequiredSetCount = r.ActorRole == UserRole.ExaminationOfficer && sessionIsRevocable
-                    && x.PreparationRequestedAt.HasValue && !x.HandedOverAt.HasValue && handedOverCount == 0
-                    && !previouslyRevoked.Contains(x.Id),
-                MinimumRequiredSetCount = demand.Minimum,
+                    && x.PreparationRequestedAt.HasValue && !x.HandedOverAt.HasValue && handedOverCount == 0,
+                MinimumRequiredSetCount = requiredMinimum,
+                MaximumRequiredSetCount = maxAllowed,
                 SuggestedRequiredSetCount = demand.Suggested,
                 IsSetCountEstimate = demand.IsEstimate,
                 ActiveShiftCount = activeShiftCount,

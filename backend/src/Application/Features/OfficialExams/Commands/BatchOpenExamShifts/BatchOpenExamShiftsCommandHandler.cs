@@ -173,24 +173,11 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             return Result<BatchOpenExamShiftsResponse>.Failure(semesterWindowError);
         }
 
-        var blueprintDurationMinutes = session.ExamStructureId.HasValue
-            ? await context.ExamStructures.AsNoTracking()
-                .Where(es => es.Id == session.ExamStructureId.Value)
-                .Select(es => (int?)es.DurationMinutes)
-                .FirstOrDefaultAsync(cancellationToken)
-            : await context.ExamStructures.AsNoTracking()
-                .Where(es => es.CourseId == session.CourseId
-                    && es.StructureKind == ExamStructureKind.Official
-                    && es.IsActive)
-                .Select(es => (int?)es.DurationMinutes)
-                .FirstOrDefaultAsync(cancellationToken);
         var shiftDurationMinutes = (endTimeUtc - startTimeUtc).TotalMinutes;
-        if (blueprintDurationMinutes.HasValue
-            && blueprintDurationMinutes.Value > 0
-            && shiftDurationMinutes < blueprintDurationMinutes.Value)
+        if (shiftDurationMinutes < OfficialExamRules.MinShiftDurationMinutes)
         {
             return Result<BatchOpenExamShiftsResponse>.Failure(
-                $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({blueprintDurationMinutes.Value} phút). Vui lòng kéo dài khung giờ ca thi.");
+                $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
         }
 
         var proctorIds = request.Rooms!
@@ -293,13 +280,37 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         }
 
         var nowUtc = DateTime.UtcNow;
-        if (session.RequiredSetCount is int requested && session.ExamDistributionMode == OralExamination.Domain.Enums.ExamDistributionModes.SharedPerShift)
+        if (session.RequiredSetCount is int requested
+            && session.ExamDistributionMode is ExamDistributionModes.SharedPerShift or ExamDistributionModes.UniquePerStudent)
         {
             var rooms = await ExamPaperRules.ActiveRooms(context, [session.Id]).ToListAsync(cancellationToken);
-            var slots = rooms.Select(r => (r.OriginalStart, r.OriginalEnd)).Append((startTimeUtc, endTimeUtc)).Distinct().Count();
-            if (slots > requested)
-                return Result<BatchOpenExamShiftsResponse>.Failure(
-                    $"CONFLICT: Cần ít nhất {slots} bộ đề cho {slots} ca thi. Số bộ đề đã yêu cầu là {requested}.");
+            foreach (var room in request.Rooms!)
+            {
+                rooms.Add(new ExamPaperRules.RoomDemand(
+                    session.Id,
+                    room.MaxSeats,
+                    startTimeUtc,
+                    endTimeUtc,
+                    IsExamPublished: false,
+                    startTimeUtc,
+                    endTimeUtc,
+                    Assigned: 0));
+            }
+            var candidateCount = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
+                ? await context.OfficialExamCandidates.AsNoTracking()
+                    .CountAsync(c => c.SessionId == session.Id, cancellationToken)
+                : 0;
+            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
+            var requiredForNewShifts = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                ? demand.Minimum
+                : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
+            if (requiredForNewShifts > requested)
+            {
+                var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                    ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
+                    : $"CONFLICT: Cần ít nhất {requiredForNewShifts} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
+                return Result<BatchOpenExamShiftsResponse>.Failure(message);
+            }
         }
 
         var createdShifts = new List<RealExamSessionShift>(request.Rooms.Count);

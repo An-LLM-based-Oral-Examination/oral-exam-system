@@ -108,7 +108,7 @@ public sealed class StartExamTicketCommandHandler(
                 }
 
                 // Protect the ticket even if connectivity is lost before the first recovery poll.
-                if (request.RequireApproval && !ticket.ExamStartedAt.HasValue) ticket.ResumeState = "ACTIVE";
+                if (request.RequireApproval && ticket.ResumeState is null) ticket.ResumeState = "ACTIVE";
                 if ((request.SupportsRecovery || request.RequireApproval) && ticket.LastSyncAt is null)
                 {
                     ticket.LastSyncAt = nowUtc;

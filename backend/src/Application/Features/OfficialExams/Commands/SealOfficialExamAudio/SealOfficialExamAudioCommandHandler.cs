@@ -37,7 +37,7 @@ public sealed class SealOfficialExamAudioCommandHandler(
         }
 
         var preDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            preTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            preTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (preDeviceError is not null)
         {
             return Result<OfficialExamAudioSealResponse>.Failure(preDeviceError);
@@ -161,7 +161,7 @@ public sealed class SealOfficialExamAudioCommandHandler(
                 }
 
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
                 if (deviceError is not null)
                 {
                     return Result<OfficialExamAudioSealResponse>.Failure(deviceError);

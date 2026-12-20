@@ -210,7 +210,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             });
 
                             if (ticket.ExamStartedAt.HasValue && ticket.ResumeState == "ACTIVE")
-                                ticket.ResumeState = request.SealedRetry ? "SYNC_ONLY" : "HOLD";
+                            {
+                                var canEnterSyncOnly = request.SealedRetry
+                                    && await CanEnterSyncOnlyAsync(ticket, ct);
+                                ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : "HOLD";
+                            }
                             await SaveTicketWithExamCodeAsync(ticket, ct);
 
                             // Reconnect chỉ được đồng bộ lại clock khi sinh viên đã bấm Bắt đầu.
@@ -286,7 +290,11 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         });
 
                         if (ticket.ExamStartedAt.HasValue && ticket.ResumeState == "ACTIVE")
-                            ticket.ResumeState = request.SealedRetry ? "SYNC_ONLY" : "HOLD";
+                        {
+                            var canEnterSyncOnly = request.SealedRetry
+                                && await CanEnterSyncOnlyAsync(ticket, ct);
+                            ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : "HOLD";
+                        }
                         await SaveTicketWithExamCodeAsync(ticket, ct);
 
                         var reboundSync = ticket.ExamStartedAt.HasValue && ticket.ResumeState is null
@@ -491,6 +499,59 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
             DirectCheckInVerificationRequestedAtUtc = ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc = ticket.DirectCheckInVerificationConfirmedAt
         };
+    }
+
+    private async Task<bool> CanEnterSyncOnlyAsync(StudentExamTicket ticket, CancellationToken ct)
+    {
+        if (ticket.PendingAnswerCount != 0)
+        {
+            return false;
+        }
+
+        var sectionStatuses = await _context.TicketSectionStates
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id)
+            .Select(s => s.Status)
+            .ToListAsync(ct);
+
+        if (sectionStatuses.Count > 0)
+        {
+            return sectionStatuses.All(status => status == TicketSectionStatus.Completed);
+        }
+
+        if (ticket.AudioVerifiedAt.HasValue)
+        {
+            return true;
+        }
+
+        if (ticket.SessionSet is null)
+        {
+            return false;
+        }
+
+        var examSetQuestionIds = await _context.ExamSetQuestions
+            .AsNoTracking()
+            .Where(q => q.ExamSetId == ticket.SessionSet.ExamSetId)
+            .Select(q => q.ExamQuestionId)
+            .ToListAsync(ct);
+
+        if (examSetQuestionIds.Count == 0)
+        {
+            return false;
+        }
+
+        var submissions = await _context.ExamQuestionSubmissions
+            .AsNoTracking()
+            .Where(s => s.TicketId == ticket.Id && !s.IsFollowUp && s.FollowUpIndex == 0)
+            .Select(s => new { s.ExamQuestionId, s.GradingStatus })
+            .ToListAsync(ct);
+
+        var submittedQuestionIds = submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .Select(s => s.ExamQuestionId)
+            .ToHashSet();
+
+        return examSetQuestionIds.All(submittedQuestionIds.Contains);
     }
 
     private static TicketSectionClockOutcome EmptyClockOutcome() =>

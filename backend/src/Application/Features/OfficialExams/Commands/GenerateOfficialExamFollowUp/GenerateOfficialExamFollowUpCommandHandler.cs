@@ -412,6 +412,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         t.Status,
                         t.IsLocked,
                         t.ExamDeadlineUtc,
+                        t.CompensatedSeconds,
                         ShiftEndTime = t.Shift != null ? (DateTime?)t.Shift.EndTime : null
                     })
                     .FirstOrDefaultAsync(cancellationToken);
@@ -455,7 +456,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         .Where(s => s.TicketId == request.TicketId)
                         .ToListAsync(cancellationToken);
                     DateTime? pollEffectiveDeadline = ticketSnap.ExamDeadlineUtc.HasValue
-                        ? (ticketSnap.ShiftEndTime.HasValue && ticketSnap.ShiftEndTime.Value != default
+                        ? (ticketSnap.CompensatedSeconds <= 0 && ticketSnap.ShiftEndTime.HasValue && ticketSnap.ShiftEndTime.Value != default
                             ? TicketSectionClockHelper.MinUtc(ticketSnap.ExamDeadlineUtc.Value, ticketSnap.ShiftEndTime.Value)
                             : TicketSectionClockHelper.AsUtc(ticketSnap.ExamDeadlineUtc.Value))
                         : null;

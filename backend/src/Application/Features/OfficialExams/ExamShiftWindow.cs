@@ -1,3 +1,7 @@
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using OralExamination.Domain.Entities;
 
 namespace OralExamination.Application.Features.OfficialExams;
@@ -46,7 +50,53 @@ public static class ExamShiftWindow
 
     public static bool CanReconnect(StudentExamTicket ticket, DateTime atUtc) =>
         ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" ||
+        (ticket.ResumeState == "ACTIVE" && ticket.ExamStartedAt.HasValue && IsOpenStatus(ticket.Shift.Status)) ||
         ContainsWithSubmissionGrace(ticket.Shift, atUtc, EndFor(ticket));
+
+    public static DateTime MaxEndForShift(RealExamSessionShift shift, IEnumerable<StudentExamTicket> tickets)
+    {
+        var maxEnd = AsUtc(shift.EndTime);
+        foreach (var ticket in tickets)
+        {
+            if (ticket.CompensatedSeconds <= 0 || !ticket.ExamDeadlineUtc.HasValue)
+            {
+                continue;
+            }
+
+            var ticketEnd = AsUtc(EndFor(ticket, shift));
+            if (ticketEnd > maxEnd)
+            {
+                maxEnd = ticketEnd;
+            }
+        }
+
+        return maxEnd;
+    }
+
+    public static async Task<DateTime> MaxEndForShiftAsync(
+        OralExamination.Application.Common.Interfaces.IApplicationDbContext context,
+        RealExamSessionShift shift,
+        CancellationToken ct)
+    {
+        var compensatedDeadlines = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+            context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => t.ShiftId == shift.Id && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+                .Select(t => t.ExamDeadlineUtc!.Value),
+            ct);
+
+        var maxEnd = AsUtc(shift.EndTime);
+        foreach (var deadline in compensatedDeadlines)
+        {
+            var utcDeadline = AsUtc(deadline);
+            if (utcDeadline > maxEnd)
+            {
+                maxEnd = utcDeadline;
+            }
+        }
+
+        return maxEnd;
+    }
 
     public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc, DateTime? effectiveEnd = null)
     {

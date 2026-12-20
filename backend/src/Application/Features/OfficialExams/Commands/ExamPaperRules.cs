@@ -1103,4 +1103,25 @@ public static class ExamPaperRules
         }
         return (minimum, suggested, rooms.Count == 0 || useCapacity || candidateCount > assigned);
     }
+
+    internal static int? MaxAllowedSets(string mode, List<RoomDemand> rooms, int candidateCount)
+    {
+        if (mode == ExamDistributionModes.Legacy)
+            return null;
+
+        var groups = rooms.GroupBy(r => (r.OriginalStart, r.OriginalEnd)).ToList();
+        if (mode == ExamDistributionModes.SharedPerShift)
+            return groups.Count > 0 ? groups.Count : 20;
+
+        if (groups.Count == 0)
+            return Math.Max(OfficialExamRules.MaxSeat, candidateCount);
+
+        var slotPeakCapacitySum = groups.Sum(g =>
+            g.Max(r => Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat))));
+        var totalRoomSeats = rooms.Sum(r =>
+            Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat)));
+        return candidateCount > totalRoomSeats
+            ? slotPeakCapacitySum + (candidateCount - totalRoomSeats)
+            : slotPeakCapacitySum;
+    }
 }

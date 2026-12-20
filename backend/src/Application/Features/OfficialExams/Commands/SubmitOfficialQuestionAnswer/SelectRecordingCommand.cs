@@ -26,7 +26,7 @@ public sealed class SelectRecordingCommandHandler(IApplicationDbContext context,
             if (ticket.StudentId != request.ActorId || ticket.Student.Role != UserRole.Student || !ticket.Student.IsActive)
                 return Fail(OfficialExamErrors.Forbidden);
             var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(ticket,
-                request.DeviceId, request.SessionToken, requireSessionToken: true, requireBoundDevice: true);
+                request.DeviceId, request.SessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
             if (deviceError != null) return Fail(deviceError);
             if (ticket.IsLocked || ticket.Status == ExamTicketStatus.Locked) return Fail(OfficialExamErrors.TicketLocked);
             if (ticket.Status != ExamTicketStatus.InProgress || ticket.Shift == null || ticket.SessionSet == null)
