@@ -149,6 +149,38 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     context.LecturerAudits.Add(ticket.LecturerAudit);
                 }
 
+                // Vé bị Kiosk tự khóa (Status == LOCKED && !IsLocked) nhưng không có bài nộp non-draft,
+                // không có master audio và chưa bị đình chỉ: tự động chốt 0đ [KIOSK_LOCKED] sau khi ca thi kết thúc
+                // để tránh kẹt khóa vé và hoàn tất hậu kiểm; giữ nguyên CONFLICT cho vé đã có bài nộp hoặc audio.
+                var kioskLockedZeroTickets = tickets
+                    .Where(t =>
+                        t.Status == ExamTicketStatus.Locked
+                        && !t.IsLocked
+                        && t.LecturerAudit is null
+                        && !OfficialExamTicketScoreHelper.IsSuspended(t)
+                        && !t.Submissions.Any(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                        && string.IsNullOrWhiteSpace(t.AudioObjectKey)
+                        && string.IsNullOrWhiteSpace(t.AudioR2Url)
+                        && !t.AudioVerifiedAt.HasValue)
+                    .ToList();
+
+                foreach (var ticket in kioskLockedZeroTickets)
+                {
+                    ticket.Status = ExamTicketStatus.Audited;
+                    ticket.LecturerAudit = new LecturerAudit
+                    {
+                        Id = Guid.NewGuid(),
+                        TicketId = ticket.Id,
+                        LecturerId = actor.Id,
+                        OriginalAiScore = 0m,
+                        AuditedScore = 0m,
+                        OverrideReason = "[KIOSK_LOCKED] Vé thi bị Kiosk tự khóa và chưa có câu trả lời khi ca thi kết thúc.",
+                        IsLocked = false,
+                        AuditedAt = now
+                    };
+                    context.LecturerAudits.Add(ticket.LecturerAudit);
+                }
+
                 var incompleteCount = tickets.Count(t => !t.IsLocked && !OfficialExamTicketScoreHelper.HasCompleteScore(t));
                 if (incompleteCount > 0)
                 {
@@ -219,6 +251,7 @@ public sealed class FinalizeShiftGradingCommandHandler(
                             finalizedCount,
                             alreadyFinalizedCount,
                             absentCount = absentTickets.Count,
+                            kioskLockedZeroCount = kioskLockedZeroTickets.Count,
                             totalTickets = tickets.Count
                         }),
                         CreatedAt = now
@@ -226,6 +259,7 @@ public sealed class FinalizeShiftGradingCommandHandler(
                 }
 
                 if (statusUpdatedToCompleted || needsHandoffRecord || finalizedCount > 0 || absentTickets.Count > 0
+                    || kioskLockedZeroTickets.Count > 0
                     || closeResult.AutoSubmittedCount > 0 || closeResult.DemotedToScheduledCount > 0)
                 {
                     await context.SaveChangesAsync(ct);

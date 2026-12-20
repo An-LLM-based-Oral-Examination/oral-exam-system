@@ -466,7 +466,7 @@ public class ResumeAndClozeTests
     public async Task Phase2_CheckInSealedRetry_BlocksMidExamBypass_AndSyncOnlyBlocksAllExamOpsExceptFinalSubmit()
     {
         await using var db = CreateDb();
-        var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
+        var startUtc = DateTime.UtcNow.AddMinutes(-15);
         var seed = await SeedSessionTicketAsync(db, startUtc, startUtc.AddMinutes(30), startUtc.AddMinutes(30), resumeState: "ACTIVE");
         var sec = new TicketSectionState
         {
@@ -769,7 +769,7 @@ public class ResumeAndClozeTests
     public async Task Gate2_SectionlessTicket_WithZeroOrDraftSubmissions_CannotBypassHoldViaSealedRetry()
     {
         await using var db = CreateDb();
-        var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
+        var startUtc = DateTime.UtcNow.AddMinutes(-15);
         var seed = await SeedSessionTicketAsync(db, startUtc, startUtc.AddMinutes(30), startUtc.AddMinutes(30), resumeState: "ACTIVE");
         seed.Ticket.PendingAnswerCount = 0;
         await db.SaveChangesAsync();
