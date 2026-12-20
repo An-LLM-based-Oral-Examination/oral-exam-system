@@ -4,6 +4,8 @@ import { CONFIDENCE_THRESHOLD, submissionNeedsAttention } from './reviewSections
 
 export type ReviewGroup = 'attention' | 'ai-graded' | 'waiting' | 'reviewed'
 
+export const SUBMISSION_GRACE_PERIOD_MS = 2 * 60 * 1000
+
 export function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'overrideReason'>) {
   return (
     candidate.status.toUpperCase() === 'LOCKED' &&
@@ -27,7 +29,7 @@ export function isShiftEndedForAudit(shift: ExamShift | null): boolean {
     return true
   }
   const endMs = Date.parse(shift.endTime)
-  return Number.isFinite(endMs) && endMs <= Date.now()
+  return Number.isFinite(endMs) && endMs + SUBMISSION_GRACE_PERIOD_MS <= Date.now()
 }
 
 export function isSuspendedCandidate(candidate: Pick<AuditEvidenceItem, 'overrideReason'>): boolean {
@@ -95,12 +97,15 @@ function getShiftStatusLabel(status: string): string {
   }
 }
 
-export function getShiftStatusBadgeMeta(shift: ExamShift, completed = false): { label: string; className: string } {
+export function getShiftStatusBadgeMeta(shift: ExamShift, allTicketsLocked = false): { label: string; className: string } {
   if (shift.isGradesPublished || shift.status.toLowerCase() === 'published') {
     return { label: 'Đã công bố điểm', className: 'border-[#b7e4cf] bg-[#e8f8f1] text-[#14765e]' }
   }
-  if (completed || shift.status.toLowerCase() === 'finalized') {
+  if (shift.gradingFinalizedAt) {
     return { label: 'Đã hoàn tất hậu kiểm', className: 'border-[#9EB7D2] bg-[#E7F3FB] text-[#1C4D8D]' }
+  }
+  if (allTicketsLocked) {
+    return { label: 'Chờ hoàn tất', className: 'border-[#D6C6F8] bg-[#F2ECFF] text-[#6541A1]' }
   }
   const priority = getShiftAuditPriority(shift)
   if (priority === 0) {
@@ -133,9 +138,14 @@ export function getShiftStatusBadgeMeta(shift: ExamShift, completed = false): { 
   }
 }
 
+export function pendingPronunciationCount(candidate: AuditEvidenceItem): number {
+  if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) return 0
+  return candidate.mainSubmissions?.filter(sub => sub.requiresPronunciationReview).length ?? 0
+}
+
 export function needsLecturerAttention(candidate: AuditEvidenceItem) {
   if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) return false
-  return candidate.isSuspicious || Boolean(candidate.mainSubmissions?.some(submissionNeedsAttention)) ||
+  return pendingPronunciationCount(candidate) > 0 || candidate.isSuspicious || Boolean(candidate.mainSubmissions?.some(submissionNeedsAttention)) ||
     (candidate.confidenceScore != null && candidate.confidenceScore < CONFIDENCE_THRESHOLD)
 }
 
@@ -155,10 +165,13 @@ export function isPendingEvaluation(candidate: AuditEvidenceItem) {
   if (isSuspendedCandidate(candidate) || isAbsentOverrideReason(candidate.overrideReason)) {
     return false
   }
+  const normalizedStatus = candidate.status.trim().toUpperCase()
   const isReviewed =
     candidate.isLocked ||
-    candidate.status === 'AUDITED' ||
-    candidate.status === 'PUBLISHED'
+    candidate.isManuallyReviewed ||
+    normalizedStatus === 'PUBLISHED' ||
+    normalizedStatus === 'AUDITED' ||
+    Boolean(candidate.overrideReason?.trim())
   if (candidate.mainSubmissions && candidate.mainSubmissions.length > 0) {
     return (
       !hasCompleteScore(candidate) ||
@@ -175,13 +188,19 @@ export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenc
 
 export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, published: boolean): ReviewGroup | 'finalized' | null {
   if (isSuspendedCandidate(candidate) || isAbsentCandidate(candidate, shiftEnded)) return null
-  if (!candidate.submissionId && !candidate.mainSubmissions?.length) return null
-  const status = candidate.status.toUpperCase()
-  if (candidate.isManuallyReviewed || status === 'AUDITED' || candidate.auditedByName) return 'reviewed'
+  if (!candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
+  if (!published && !candidate.isLocked && pendingPronunciationCount(candidate)) return 'attention'
+  if (candidate.isManuallyReviewed) return 'reviewed'
+  // Saving the last word must keep this ticket in the drawer until the lecturer locks it.
+  if (!published && !candidate.isLocked && ['AI_GRADED', 'AUDITED'].includes(candidate.status.toUpperCase()) &&
+    candidate.mainSubmissions?.some(sub => sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && sub.questionItemId && sub.answerStatus === 'RECORDED')) {
+    return 'attention'
+  }
   const finalized = candidate.isLocked || published
   if (isKioskAutoLocked(candidate) || needsLecturerAttention(candidate)) {
     return finalized ? 'finalized' : 'attention'
   }
+  if (candidate.hasNoAnswers && hasCompleteScore(candidate)) return 'ai-graded'
   if (isPendingEvaluation(candidate)) return finalized ? 'finalized' : 'waiting'
   return 'ai-graded'
 }

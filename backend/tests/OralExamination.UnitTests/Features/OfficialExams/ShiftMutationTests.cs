@@ -3,7 +3,10 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.DeleteExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.DeleteOfficialExamSession;
+using OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShift;
+using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamShiftStatus;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Persistence;
@@ -95,6 +98,9 @@ public class ShiftMutationTests
         context.StudentExamTickets.Add(ticket);
         await context.SaveChangesAsync();
         var command = Update(actor, shift);
+        var rejected = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
+        rejected.Error.Should().Contain("đã cấp đề");
+        command = command with { StartTime = shift.StartTime, EndTime = shift.EndTime };
         var result = await new UpdateExamShiftCommandHandler(context).Handle(command, default);
         result.IsSuccess.Should().BeTrue();
         shift.ShiftName.Should().Be("Updated");
@@ -189,7 +195,8 @@ public class ShiftMutationTests
             result.Error.Should().Be(ShiftMutationErrors.HasUsedTickets);
             shift.ShiftName.Should().Be("Morning");
         }
-        (await context.AuditLogs.CountAsync()).Should().Be(1);
+        (await context.AuditLogs.CountAsync(log => log.Action == "PROCTOR_ATTENDANCE_UPDATED")).Should().Be(1);
+        (await context.AuditLogs.CountAsync(log => log.Action == "UPDATE_OFFICIAL_EXAM_SHIFT_SCHEDULE")).Should().Be(allowed ? 1 : 0);
     }
 
     [Theory]
@@ -258,5 +265,227 @@ public class ShiftMutationTests
         (await handler.Handle(Update(actor, shift) with { ExaminerUserId = shift.ProctorUserId!.Value }, default)).IsSuccess.Should().BeFalse();
         (await handler.Handle(Update(actor, shift) with { ProctorUserId = Guid.NewGuid() }, default)).IsSuccess.Should().BeFalse();
         shift.ShiftName.Should().Be("Morning");
+    }
+
+    [Fact]
+    public async Task Update_UnopenedPastStartShift_AllowsKeepingExistingStartTime_ButBlocksMovingToDifferentPastTime()
+    {
+        await using var context = Context();
+        var (actor, shift) = await Seed(context);
+        var basePast = DateTime.UtcNow.AddMinutes(-15);
+        var pastStart = new DateTime(basePast.Year, basePast.Month, basePast.Day, basePast.Hour, basePast.Minute, 37, 412, DateTimeKind.Utc);
+        var minuteTruncatedStart = new DateTime(pastStart.Year, pastStart.Month, pastStart.Day, pastStart.Hour, pastStart.Minute, 0, 0, DateTimeKind.Utc);
+        shift.StartTime = pastStart;
+        shift.EndTime = pastStart.AddHours(1);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateExamShiftCommandHandler(context);
+
+        // Giữ nguyên giờ bắt đầu (kể cả khi HTML datetime-local cắt giây về :00) để sửa tên ca / sức chứa trên ca chưa mở -> được phép & giữ nguyên giây gốc
+        var keepTruncatedResult = await handler.Handle(
+            new UpdateExamShiftCommand(
+                actor.Id,
+                UserRole.ExaminationOfficer,
+                shift.Id,
+                "Ca 2 (Đã cập nhật)",
+                "Phòng 102",
+                minuteTruncatedStart,
+                pastStart.AddMinutes(90),
+                shift.ProctorUserId!.Value,
+                shift.ExaminerUserId!.Value,
+                15),
+            default);
+        keepTruncatedResult.IsSuccess.Should().BeTrue(keepTruncatedResult.Error);
+        shift.ShiftName.Should().Be("Ca 2 (Đã cập nhật)");
+        shift.MaxSeats.Should().Be(15);
+        shift.StartTime.Should().Be(pastStart);
+
+        // Chủ động đổi sang một giờ bắt đầu mới nằm trong quá khứ (khác phút) -> vẫn bị chặn
+        var movePastResult = await handler.Handle(
+            new UpdateExamShiftCommand(
+                actor.Id,
+                UserRole.ExaminationOfficer,
+                shift.Id,
+                "Ca 2 Sai Giờ",
+                "Phòng 102",
+                pastStart.AddMinutes(-30),
+                pastStart.AddMinutes(60),
+                shift.ProctorUserId!.Value,
+                shift.ExaminerUserId!.Value,
+                15),
+            default);
+        movePastResult.IsSuccess.Should().BeFalse();
+        shift.ShiftName.Should().Be("Ca 2 (Đã cập nhật)");
+        shift.StartTime.Should().Be(pastStart);
+    }
+
+    [Fact]
+    public async Task DeleteSession_WithPreparationRequestedAndZeroAssignments_SupportsClearingUnallocatedCandidates()
+    {
+        await using var context = Context();
+        var officer = new User { Email = "eo-del@test.local", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var head = new User { Email = "head-del@test.local", FullName = "Head", Role = UserRole.DepartmentHead, IsActive = true };
+        var lecturer = new User { Email = "lec-del@test.local", FullName = "Lec", Role = UserRole.Lecturer, IsActive = true };
+        var s1 = new User { Email = "sv1-del@test.local", FullName = "SV1", StudentCode = "SE990001", Role = UserRole.Student, IsActive = true };
+        var s2 = new User { Email = "sv2-del@test.local", FullName = "SV2", StudentCode = "SE990002", Role = UserRole.Student, IsActive = true };
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", StartDate = new(2026, 9, 1), EndDate = new(2026, 12, 31), IsActive = true };
+        var course = new Course { Code = "ENT001", Name = "English 1", SemesterId = semester.Id, DepartmentHeadUserId = head.Id, IsActive = true };
+        var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 60, IsActive = true };
+        var session = new OfficialExamSession
+        {
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            ExamStructureId = structure.Id,
+            Title = "ENT001 Empty Session",
+            ExamAttemptType = OfficialExamAttemptType.FinalExam,
+            ExamDate = new DateOnly(2026, 12, 20),
+            Status = "scheduled",
+            RequiredSetCount = 3,
+            PreparationRequestedBy = officer.Id,
+            PreparationRequestedAt = DateTime.UtcNow.AddMinutes(-10),
+            PreparationDeadline = DateTime.UtcNow.AddDays(5)
+        };
+        context.Users.AddRange(officer, head, lecturer, s1, s2);
+        context.Semesters.Add(semester);
+        context.Courses.Add(course);
+        context.ExamStructures.Add(structure);
+        context.OfficialExamSessions.Add(session);
+        context.OfficialExamCandidates.AddRange(
+            new OfficialExamCandidate { SessionId = session.Id, StudentId = s1.Id, ImportedBy = officer.Id },
+            new OfficialExamCandidate { SessionId = session.Id, StudentId = s2.Id, ImportedBy = officer.Id });
+        await context.SaveChangesAsync();
+
+        var handler = new DeleteOfficialExamSessionCommandHandler(context);
+
+        // Mặc định (ClearUnallocatedCandidates = false) giữ nguyên hợp đồng cũ: chặn 409 khi còn DSSV
+        var blockedDefault = await handler.Handle(
+            new DeleteOfficialExamSessionCommand(officer.Id, UserRole.ExaminationOfficer, session.Id),
+            default);
+        blockedDefault.IsSuccess.Should().BeFalse();
+        blockedDefault.Error.Should().StartWith("CONFLICT:");
+
+        // Nếu TBM đã tạo phân công soạn đề -> vẫn chặn kể cả khi bật ClearUnallocatedCandidates = true
+        var assignment = new ExamAuthoringAssignment
+        {
+            CourseId = course.Id,
+            SessionId = session.Id,
+            StructureId = structure.Id,
+            LecturerId = lecturer.Id,
+            AssignedBy = head.Id,
+            SetCount = 1,
+            Deadline = DateTime.UtcNow.AddDays(3)
+        };
+        context.ExamAuthoringAssignments.Add(assignment);
+        await context.SaveChangesAsync();
+
+        var blockedByAssignment = await handler.Handle(
+            new DeleteOfficialExamSessionCommand(officer.Id, UserRole.ExaminationOfficer, session.Id, ClearUnallocatedCandidates: true),
+            default);
+        blockedByAssignment.IsSuccess.Should().BeFalse();
+        blockedByAssignment.Error.Should().StartWith("CONFLICT:");
+
+        // Không còn phân công soạn đề (dù vẫn có PreparationRequestedAt) -> xóa đợt thi + dọn 2 thí sinh chưa xếp phòng thành công
+        context.ExamAuthoringAssignments.Remove(assignment);
+        await context.SaveChangesAsync();
+
+        var deleted = await handler.Handle(
+            new DeleteOfficialExamSessionCommand(officer.Id, UserRole.ExaminationOfficer, session.Id, ClearUnallocatedCandidates: true),
+            default);
+        deleted.IsSuccess.Should().BeTrue(deleted.Error);
+        (await context.OfficialExamSessions.AnyAsync(s => s.Id == session.Id)).Should().BeFalse();
+        (await context.OfficialExamCandidates.AnyAsync(c => c.SessionId == session.Id)).Should().BeFalse();
+        (await context.AuditLogs.AnyAsync(a => a.Action == "OFFICIAL_EXAM_SESSION_DELETED" && a.EntityId == session.Id)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PublishShift_WhenEndTimeAlreadyPassed_ReturnsConflict()
+    {
+        await using var context = Context();
+        var (actor, shift) = await Seed(context);
+        shift.StartTime = DateTime.UtcNow.AddHours(-2);
+        shift.EndTime = DateTime.UtcNow.AddHours(-1);
+
+        var student = new User { Email = "sv-pub@test.local", FullName = "SV", StudentCode = "SE880001", Role = UserRole.Student, IsActive = true };
+        var course = new Course { Code = "ENT002", Name = "English 2", IsActive = true };
+        var structure = new ExamStructure { CourseId = course.Id, Name = "BP", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
+        var examSet = new ExamSet { CourseId = course.Id, StructureId = structure.Id, SetCode = "SET-1", Status = ExamSetStatus.Official, IsActive = true };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            SessionId = shift.SessionId,
+            SemesterId = Guid.NewGuid(),
+            CourseId = course.Id,
+            ExamSetId = examSet.Id,
+            StructureId = structure.Id,
+            HandedOverBy = actor.Id
+        };
+        context.Users.Add(student);
+        context.Courses.Add(course);
+        context.ExamStructures.Add(structure);
+        context.ExamSets.Add(examSet);
+        context.OfficialExamSessionSets.Add(sessionSet);
+        context.StudentExamTickets.Add(new StudentExamTicket
+        {
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SessionSetId = sessionSet.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Scheduled
+        });
+        await context.SaveChangesAsync();
+
+        var result = await new PublishExamShiftCommandHandler(context).Handle(
+            new PublishExamShiftCommand(shift.Id, actor.Id, UserRole.ExaminationOfficer),
+            default);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("CONFLICT:");
+        shift.IsExamPublished.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CancelShift_BlocksWhenTicketHasPendingDirectCheckInOrEmergencyExitChallenge()
+    {
+        await using var context = Context();
+        var (actor, shift) = await Seed(context);
+        var student = new User { Email = "sv-cancel@test.local", FullName = "SV", StudentCode = "SE770001", Role = UserRole.Student, IsActive = true };
+        var ticket = new StudentExamTicket
+        {
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.Scheduled,
+            DirectCheckInVerificationStatus = "PENDING",
+            DirectCheckInVerificationRequestedAt = DateTime.UtcNow
+        };
+        context.Users.Add(student);
+        context.StudentExamTickets.Add(ticket);
+        await context.SaveChangesAsync();
+
+        var handler = new UpdateExamShiftStatusCommandHandler(context);
+        var blockedPending = await handler.Handle(
+            new UpdateExamShiftStatusCommand(actor.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled),
+            default);
+        blockedPending.IsSuccess.Should().BeFalse();
+        blockedPending.Error.Should().StartWith("CONFLICT:");
+
+        ticket.DirectCheckInVerificationStatus = "NONE";
+        ticket.DirectCheckInVerificationRequestedAt = null;
+        context.KioskEmergencyExitChallenges.Add(new KioskEmergencyExitChallenge
+        {
+            TicketId = ticket.Id,
+            IssuedBy = actor.Id,
+            DeviceId = "DEV-CANCEL-1",
+            KioskSessionTokenHash = "hash-s",
+            ChallengeHash = "hash-c",
+            Reason = "Emergency",
+            ExpiresAt = DateTime.UtcNow.AddMinutes(2)
+        });
+        await context.SaveChangesAsync();
+
+        var blockedChallenge = await handler.Handle(
+            new UpdateExamShiftStatusCommand(actor.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled),
+            default);
+        blockedChallenge.IsSuccess.Should().BeFalse();
+        blockedChallenge.Error.Should().StartWith("CONFLICT:");
+        shift.Status.Should().Be(ExamShiftWindow.Scheduled);
     }
 }

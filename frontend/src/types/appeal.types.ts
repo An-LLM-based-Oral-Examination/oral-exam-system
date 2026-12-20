@@ -8,6 +8,7 @@ export type AppealStatus =
   | string
 
 export interface Appeal {
+  paperStatus?: string | null
   id: string
   ticketId: string
   studentId: string
@@ -15,6 +16,8 @@ export interface Appeal {
   studentName: string
   sessionId: string
   sessionTitle: string
+  targetQuestionId?: string | null
+  targetItemId?: string | null
   courseId?: string | null
   courseCode?: string | null
   courseName?: string | null
@@ -42,6 +45,8 @@ export interface Appeal {
 export interface CreateAppealRequest {
   ticketId: string
   studentId?: string | null
+  targetQuestionId?: string | null
+  targetItemId?: string | null
   submissionId?: string | null
   reason: string
 }

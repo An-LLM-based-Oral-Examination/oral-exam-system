@@ -299,7 +299,7 @@ public class DuplicateQuestionAndExamSetTests
     }
 
     [Fact]
-    public async Task FullWorkflow_PreservesDraftsRevisionsAndBatches()
+    public async Task FullWorkflow_PreservesDraftsRevisionsAndRequiresExactHandover()
     {
         await using var s = new Scenario(); await s.Initialize(2);
         var one = await s.Create(); var two = await s.Create("SET02", [await s.NewSource()]);
@@ -312,15 +312,16 @@ public class DuplicateQuestionAndExamSetTests
         (await s.Workflow.Handle(new(one.Id, s.Author.Id, s.Author.Role, PreparationAction.SaveDraft, Draft: new([s.Source.Id])), default)).IsSuccess.Should().BeTrue();
         one.Status.Should().Be(ExamSetStatus.Draft); one.ReviewNotes.Should().BeNull();
         await s.Approve(one);
-        // v3: bàn giao theo từng đợt (incremental) từ Ngân hàng môn, giữ ExamSet.Status == OFFICIAL và chặn bàn giao trùng trong cùng học kỳ
-        var firstHandOver = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
-        firstHandOver.IsSuccess.Should().BeTrue(firstHandOver.Error);
-        one.Status.Should().Be(ExamSetStatus.Official);
+        var partial = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
+        partial.IsSuccess.Should().BeFalse();
+        partial.Error.Should().Contain("đúng 2 bộ đề");
+        (await s.Db.OfficialExamSessionSets.CountAsync()).Should().Be(0);
+        await s.Approve(two);
+        var complete = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id, two.Id])), default);
+        complete.IsSuccess.Should().BeTrue(complete.Error);
         var duplicateHandOver = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([one.Id])), default);
         duplicateHandOver.IsSuccess.Should().BeFalse();
         duplicateHandOver.Error.Should().Contain("EXAM_SET_ALREADY_USED_IN_SEMESTER");
-        await s.Approve(two);
-        (await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([two.Id])), default)).IsSuccess.Should().BeTrue();
         one.Status.Should().Be(ExamSetStatus.Official); two.Status.Should().Be(ExamSetStatus.Official);
         (await s.Db.OfficialExamSessionSets.CountAsync(x => x.SessionId == s.Session.Id && x.RevokedAt == null)).Should().Be(2);
         (await s.Db.OfficialExamSessions.SingleAsync(x => x.Id == s.Session.Id)).HandedOverAt.Should().NotBeNull();
@@ -524,10 +525,28 @@ public class DuplicateQuestionAndExamSetTests
         (await s.Db.ExamAuthoringAssignments.SingleAsync()).StructureId.Should().Be(original);
         var set = await s.Create(); (await s.Submit(set)).IsSuccess.Should().BeTrue();
         (await new ApproveExamSetCommandHandler(s.Db).Handle(new(set.Id, null, s.Head.Id, s.Head.Role), default)).IsSuccess.Should().BeTrue();
-        // v3: hỗ trợ bàn giao đa phiên bản — bộ đề OFFICIAL theo v1 vẫn bàn giao được vào kỳ thi đang trỏ v2 và ghi nhận StructureId == v1
-        var delivered = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+        // M3 strict blueprint matching: kỳ thi đã cấu hình sang v2 chặn bàn giao bộ đề v1 (MIXED_BLUEPRINT_SETS),
+        // nhưng phân công v1 cũ vẫn giữ nguyên StructureId == v1 và bộ đề v1 vẫn bàn giao được vào kỳ thi chưa gắn khung hoặc gắn đúng v1.
+        var mismatchedDelivery = await s.Workflow.Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
+        mismatchedDelivery.IsSuccess.Should().BeFalse();
+        mismatchedDelivery.Error.Should().Contain("MIXED_BLUEPRINT_SETS");
+
+        var matchingSession = new OfficialExamSession
+        {
+            CourseId = s.Course.Id,
+            SemesterId = s.Session.SemesterId,
+            Title = "Unconfigured Session Accepting v1",
+            ExamDate = new(2026, 12, 22),
+            PreparationRequestedAt = DateTime.UtcNow,
+            RequiredSetCount = 1,
+            PreparationDeadline = DateTime.UtcNow.AddDays(10)
+        };
+        s.Db.OfficialExamSessions.Add(matchingSession);
+        await s.Db.SaveChangesAsync();
+
+        var delivered = await s.Workflow.Handle(new(matchingSession.Id, s.Head.Id, s.Head.Role, PreparationAction.HandOver, Delivery: new([set.Id])), default);
         delivered.IsSuccess.Should().BeTrue(delivered.Error);
-        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == s.Session.Id && x.ExamSetId == set.Id)).StructureId.Should().Be(original);
+        (await s.Db.OfficialExamSessionSets.AsNoTracking().SingleAsync(x => x.SessionId == matchingSession.Id && x.ExamSetId == set.Id)).StructureId.Should().Be(original);
     }
 
     [Fact]

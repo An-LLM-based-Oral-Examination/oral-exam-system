@@ -38,6 +38,7 @@ interface WaveformPlayerProps {
   ticketId?: string | null
   submissionId?: string | null
   onRefreshAudioUrl?: () => Promise<string | null>
+  onRetryMissing?: () => void
   timelineMarkers?: EvidenceTimelineMarker[]
   selectedMarkerIndex?: number | null
   seekRequest?: WaveformSeekRequest | null
@@ -49,6 +50,37 @@ interface WaveformPlayerProps {
 type WaveformState = 'idle' | 'loading' | 'ready' | 'unavailable'
 
 const BAR_COUNT = 96
+function AudioStatusNotice({
+  message,
+  busy,
+  onRetry,
+}: {
+  message: string
+  busy: boolean
+  onRetry?: () => void
+}) {
+  return (
+    <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#526D8F]">
+      <span className="inline-flex items-center gap-1.5">
+        <VolumeX className="size-4" aria-hidden="true" /> {message}
+      </span>
+      {onRetry && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onRetry}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
+        >
+          <RefreshCw
+            aria-hidden="true"
+            className={cn('size-3.5', busy && 'animate-spin motion-reduce:animate-none')}
+          />
+          {busy ? 'Đang tải…' : 'Tải lại'}
+        </button>
+      )}
+    </div>
+  )
+}
 const SEEK_STEP_SECONDS = 5
 const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 2].map(rate => ({
   value: String(rate), label: `${rate}×`,
@@ -145,6 +177,10 @@ function resolveSafeAudioUrl(raw?: string | null): string | null {
   const trimmed = raw?.trim()
   if (!trimmed || trimmed.startsWith('//')) return null
   if (/^(javascript|data|vbscript|file|ftp):/i.test(trimmed)) return null
+  // The local Docker demo and Vite serve the same bundled MP3 on different ports.
+  if (import.meta.env.DEV && trimmed === 'http://localhost/demo-audit-901.mp3') {
+    return '/demo-audit-901.mp3'
+  }
   if (/^blob:/i.test(trimmed)) return trimmed
   if (/^https?:\/\//i.test(trimmed)) return trimmed
   if (!trimmed.startsWith('/')) return null
@@ -152,6 +188,16 @@ function resolveSafeAudioUrl(raw?: string | null): string | null {
   if (!resolved || resolved.startsWith('//')) return null
   if (/^(javascript|data|vbscript|file|ftp):/i.test(resolved)) return null
   return resolved
+}
+
+function isR2Download(url: string) {
+  if (!url.startsWith('https://')) return false
+  try {
+    const { hostname } = new URL(url)
+    return hostname.endsWith('.r2.cloudflarestorage.com') || hostname.endsWith('.r2.dev')
+  } catch {
+    return false
+  }
 }
 
 function getAudioFileName(seatNumber: number, studentCode: string) {
@@ -299,6 +345,7 @@ export function WaveformPlayer({
   ticketId,
   submissionId,
   onRefreshAudioUrl,
+  onRetryMissing,
   timelineMarkers = [],
   selectedMarkerIndex,
   seekRequest = null,
@@ -313,8 +360,18 @@ export function WaveformPlayer({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const mountedRef = useRef(true)
   const autoRefreshAttemptedKeyRef = useRef<string | null>(null)
+  const streamFallbackAttemptedKeyRef = useRef<string | null>(null)
+  const streamDecodedKeyRef = useRef<string | null>(null)
+  const streamBytesRef = useRef<{ sourceKey: string; bytes: ArrayBuffer } | null>(null)
+  const sourceKeyRef = useRef<string>('')
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null)
+  const streamFallbackInFlightRef = useRef<{
+    runId: symbol
+    sourceKey: string
+    promise: Promise<ArrayBuffer | null>
+  } | null>(null)
   const pendingResumeTimeRef = useRef<number | null>(null)
+  const pendingAutoPlayRef = useRef(false)
   const lastHandledSeekNonceRef = useRef<number | null>(null)
   const anomalyCursorRef = useRef(-1)
   const [waveform, setWaveform] = useState<number[] | null>(null)
@@ -334,19 +391,32 @@ export function WaveformPlayer({
     url: string
     hashSha256?: string | null
   } | null>(null)
+  const [streamBlob, setStreamBlob] = useState<{
+    sourceKey: string
+    url: string
+  } | null>(null)
   const [refreshingUrl, setRefreshingUrl] = useState(false)
   const [refreshError, setRefreshError] = useState('')
   const [playbackErrorKey, setPlaybackErrorKey] = useState<string | null>(null)
 
   const fileName = getAudioFileName(seatNumber, studentCode)
   const sourceKey = `${ticketId ?? ''}|${submissionId ?? ''}|${audioUrl ?? ''}`
+  useEffect(() => {
+    sourceKeyRef.current = sourceKey
+  }, [sourceKey])
   const [audioUnreachableKey, setAudioUnreachableKey] = useState<string | null>(() => {
     const safeInitial = resolveSafeAudioUrl(audioUrl)
     return safeInitial && isRecentlyFailedAudioUrl(safeInitial) ? sourceKey : null
   })
   const [retryNonce, setRetryNonce] = useState(0)
-  const rawActiveAudioUrl = refreshed?.sourceKey === sourceKey ? refreshed.url : (audioUrl ?? null)
+  const rawActiveAudioUrl =
+    streamBlob?.sourceKey === sourceKey
+      ? streamBlob.url
+      : refreshed?.sourceKey === sourceKey
+        ? refreshed.url
+        : (audioUrl ?? null)
   const activeAudioUrl = resolveSafeAudioUrl(rawActiveAudioUrl)
+  const isUsingStreamBlob = streamBlob?.sourceKey === sourceKey && Boolean(streamBlob.url)
   const effectiveHash =
     refreshed?.sourceKey === sourceKey && refreshed.hashSha256
       ? refreshed.hashSha256
@@ -407,6 +477,22 @@ export function WaveformPlayer({
     onRefreshAudioUrl ||
       (ticketId && typeof officialExamService.getAudioPlaybackUrl === 'function'),
   )
+  const canStreamFallback = Boolean(
+    ticketId &&
+      typeof officialExamService.getAudioStreamBlob === 'function' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function',
+  )
+
+  useEffect(() => {
+    const objectUrl = streamBlob?.url
+    if (!objectUrl || !objectUrl.startsWith('blob:')) return
+    return () => {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [streamBlob?.url])
 
   const seekTo = useCallback(
     (rawTargetSec: number, autoPlay = false) => {
@@ -420,8 +506,13 @@ export function WaveformPlayer({
         if (audioDur > 0) {
           audio.currentTime = Math.min(clamped, audioDur)
           pendingResumeTimeRef.current = null
+          pendingAutoPlayRef.current = false
+          if (autoPlay) {
+            void Promise.resolve(audio.play()).catch(() => undefined)
+          }
         } else {
           pendingResumeTimeRef.current = clamped
+          pendingAutoPlayRef.current = autoPlay
           try {
             audio.currentTime = clamped
             if (audio.readyState >= 1) {
@@ -430,12 +521,21 @@ export function WaveformPlayer({
           } catch {
             // Trình duyệt có thể chưa tải metadata, sẽ tự seek trong onLoadedMetadata
           }
-        }
-        if (autoPlay) {
-          void Promise.resolve(audio.play()).catch(() => undefined)
+          if (autoPlay) {
+            void Promise.resolve(audio.play())
+              .then(() => {
+                if (audio.readyState >= 1) {
+                  pendingAutoPlayRef.current = false
+                }
+              })
+              .catch(() => {
+                // Giữ pendingAutoPlayRef = true để handleLoadedMetadata phát lại sau khi nạp metadata
+              })
+          }
         }
       } else {
         pendingResumeTimeRef.current = clamped
+        pendingAutoPlayRef.current = autoPlay
       }
 
       setCurrentTimeSec(clamped)
@@ -596,6 +696,11 @@ export function WaveformPlayer({
             return null
           }
 
+          if (options?.manual) {
+            streamFallbackAttemptedKeyRef.current = null
+            streamDecodedKeyRef.current = null
+            setStreamBlob(null)
+          }
           clearFailedAudioUrl(safeNextUrl)
           pendingResumeTimeRef.current =
             savedTime > 0 ? savedTime : pendingResumeTimeRef.current
@@ -625,15 +730,110 @@ export function WaveformPlayer({
     [activeAudioUrl, canRefresh, onRefreshAudioUrl, sourceKey, submissionId, ticketId],
   )
 
+  const loadViaAuthenticatedStream = useCallback(
+    async (signal?: AbortSignal): Promise<ArrayBuffer | null> => {
+      if (!canStreamFallback || !ticketId) return null
+      const capturedSourceKey = sourceKey
+      if (
+        streamFallbackInFlightRef.current &&
+        streamFallbackInFlightRef.current.sourceKey === capturedSourceKey
+      ) {
+        return streamFallbackInFlightRef.current.promise
+      }
+
+      const runId = Symbol('stream-fallback')
+      const task = (async (): Promise<ArrayBuffer | null> => {
+        try {
+          const blob = await officialExamService.getAudioStreamBlob(ticketId, submissionId, signal)
+          if (!mountedRef.current || signal?.aborted || sourceKeyRef.current !== capturedSourceKey) {
+            return null
+          }
+          const bytes = typeof blob.arrayBuffer === 'function' ? await blob.arrayBuffer() : null
+          if (!mountedRef.current || signal?.aborted || sourceKeyRef.current !== capturedSourceKey) {
+            return null
+          }
+          const blobUrl = URL.createObjectURL(blob)
+          streamBytesRef.current = bytes ? { sourceKey: capturedSourceKey, bytes } : null
+          setStreamBlob({ sourceKey: capturedSourceKey, url: blobUrl })
+          setPlaybackErrorKey(null)
+          setAudioUnreachableKey(null)
+          setRefreshError('')
+          return bytes
+        } catch {
+          return null
+        } finally {
+          if (streamFallbackInFlightRef.current?.runId === runId) {
+            streamFallbackInFlightRef.current = null
+          }
+        }
+      })()
+
+      streamFallbackInFlightRef.current = { runId, sourceKey: capturedSourceKey, promise: task }
+      return task
+    },
+    [canStreamFallback, sourceKey, submissionId, ticketId],
+  )
+
   useEffect(() => {
     if (!activeAudioUrl) return
+    if (isUsingStreamBlob && streamDecodedKeyRef.current === sourceKey) return
 
     let cancelled = false
     const controller = new AbortController()
     let audioContext: AudioContext | null = null
 
+    const decodeBytesToWaveform = async (bytes: ArrayBuffer) => {
+      if (cancelled || controller.signal.aborted) return
+      const AudioContextConstructor =
+        window.AudioContext ??
+        (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!AudioContextConstructor) throw new Error('AudioContext is unavailable')
+
+      audioContext = new AudioContextConstructor()
+      const decoded = await audioContext.decodeAudioData(bytes)
+      if (cancelled || controller.signal.aborted) return
+
+      const finiteDecodedDuration =
+        Number.isFinite(decoded.duration) && decoded.duration > 0 ? decoded.duration : 0
+      setDecodedDuration(finiteDecodedDuration)
+      setWaveform(extractAmplitudes(decoded, compact))
+      setWaveformState('ready')
+    }
+
+    const tryAuthenticatedStreamFallback = async (): Promise<boolean> => {
+      if (!canStreamFallback || isUsingStreamBlob || streamFallbackAttemptedKeyRef.current === sourceKey) {
+        return false
+      }
+      streamFallbackAttemptedKeyRef.current = sourceKey
+      const streamBytes = await loadViaAuthenticatedStream(controller.signal)
+      return Boolean(streamBytes)
+    }
+
     const loadWaveform = async () => {
+      if (isUsingStreamBlob) {
+        const cachedBytes =
+          streamBytesRef.current?.sourceKey === sourceKey ? streamBytesRef.current.bytes : null
+        streamBytesRef.current = null
+        streamDecodedKeyRef.current = sourceKey
+        if (cachedBytes) {
+          setWaveformState('loading')
+          try {
+            await decodeBytesToWaveform(cachedBytes)
+          } catch {
+            if (!cancelled && mountedRef.current) {
+              setWaveform(null)
+              setWaveformState('unavailable')
+            }
+          }
+        } else if (!cancelled && mountedRef.current) {
+          setWaveform(null)
+          setWaveformState('unavailable')
+        }
+        return
+      }
+
       if (isRecentlyFailedAudioUrl(activeAudioUrl)) {
+        if (await tryAuthenticatedStreamFallback()) return
         if (!cancelled && mountedRef.current) {
           setWaveform(null)
           setDecodedDuration(0)
@@ -648,13 +848,36 @@ export function WaveformPlayer({
       let fetchCompleted = false
       let responseOk = false
       try {
-        const response = await fetch(activeAudioUrl, {
-          credentials: 'omit',
-          signal: controller.signal,
-        })
-        fetchCompleted = true
-        if (cancelled || controller.signal.aborted) return
-        if (!response.ok) {
+        // Native playback can still work while CORS prevents Web Audio from reading the bytes.
+        // Retry only the failed R2 download via the authenticated API, never a decode error.
+        const signal = controller.signal
+        const useProxy = Boolean(
+          ticketId &&
+            isR2Download(activeAudioUrl) &&
+            typeof officialExamService.getAudioStream === 'function',
+        )
+        let bytes: ArrayBuffer | undefined
+        try {
+          const response = await fetch(activeAudioUrl, {
+            credentials: 'omit',
+            signal,
+          })
+          fetchCompleted = true
+          if (response.ok) {
+            responseOk = true
+            bytes = await response.arrayBuffer()
+          }
+        } catch (error) {
+          if (cancelled || signal.aborted) return
+          if (!useProxy) throw error
+        }
+        if (cancelled || signal.aborted) return
+        if (!bytes && useProxy && ticketId) {
+          bytes = await officialExamService.getAudioStream(ticketId, submissionId, signal)
+          if (cancelled || signal.aborted) return
+          responseOk = true
+        }
+        if (!bytes) {
           if (compact) throw new Error('Waveform unavailable')
           if (canRefresh && autoRefreshAttemptedKeyRef.current !== sourceKey) {
             autoRefreshAttemptedKeyRef.current = sourceKey
@@ -664,47 +887,29 @@ export function WaveformPlayer({
               return
             }
           }
+          if (await tryAuthenticatedStreamFallback()) {
+            markAudioUrlFailed(activeAudioUrl)
+            return
+          }
           markAudioUrlFailed(activeAudioUrl)
           if (!cancelled && mountedRef.current) {
             setAudioUnreachableKey(sourceKey)
           }
           throw new Error('Audio request failed')
         }
-        responseOk = true
         clearFailedAudioUrl(activeAudioUrl)
         if (!cancelled && mountedRef.current) {
           setAudioUnreachableKey(null)
         }
 
-        const bytes = await response.arrayBuffer()
-        if (cancelled || controller.signal.aborted) return
-
-        const AudioContextConstructor =
-          window.AudioContext ??
-          (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-        if (!AudioContextConstructor) throw new Error('AudioContext is unavailable')
-
-        audioContext = new AudioContextConstructor()
-        const decoded = await audioContext.decodeAudioData(bytes.slice(0))
-        if (cancelled || controller.signal.aborted) return
-
-        const finiteDecodedDuration =
-          Number.isFinite(decoded.duration) && decoded.duration > 0 ? decoded.duration : 0
-        setDecodedDuration(finiteDecodedDuration)
-        setWaveform(extractAmplitudes(decoded, compact))
-        setWaveformState('ready')
+        await decodeBytesToWaveform(bytes)
       } catch (loadError) {
         if (cancelled || controller.signal.aborted) return
-        // Native playback may still work when the waveform fetch is blocked by CORS.
-        if (compact) {
-          setWaveform(null)
-          setWaveformState('unavailable')
-          return
-        }
-        // R2 presigned 403 without CORS headers surfaces as TypeError on fetch -> retry refresh once
+        // R2 presigned 403 without CORS headers surfaces as TypeError on fetch -> retry refresh once, then stream proxy
         if (
           !fetchCompleted &&
           loadError instanceof TypeError &&
+          !compact &&
           canRefresh &&
           autoRefreshAttemptedKeyRef.current !== sourceKey
         ) {
@@ -714,6 +919,16 @@ export function WaveformPlayer({
             markAudioUrlFailed(activeAudioUrl)
             return
           }
+        }
+        if (!compact && !responseOk && (await tryAuthenticatedStreamFallback())) {
+          markAudioUrlFailed(activeAudioUrl)
+          return
+        }
+        // Native playback may still work when the waveform fetch is blocked by CORS.
+        if (compact) {
+          setWaveform(null)
+          setWaveformState('unavailable')
+          return
         }
         if (!responseOk) {
           markAudioUrlFailed(activeAudioUrl)
@@ -736,7 +951,19 @@ export function WaveformPlayer({
       controller.abort()
       void audioContext?.close().catch(() => undefined)
     }
-  }, [activeAudioUrl, canRefresh, compact, refreshAudioUrl, retryNonce, sourceKey])
+  }, [
+    activeAudioUrl,
+    canRefresh,
+    canStreamFallback,
+    compact,
+    isUsingStreamBlob,
+    loadViaAuthenticatedStream,
+    refreshAudioUrl,
+    retryNonce,
+    sourceKey,
+    submissionId,
+    ticketId,
+  ])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -765,6 +992,7 @@ export function WaveformPlayer({
 
   useEffect(() => {
     pendingResumeTimeRef.current = null
+    pendingAutoPlayRef.current = false
   }, [sourceKey])
 
   useEffect(() => {
@@ -785,9 +1013,14 @@ export function WaveformPlayer({
       pendingResumeTimeRef.current = null
       audio.currentTime = finiteAudioDuration > 0 ? Math.min(targetTime, finiteAudioDuration) : targetTime
     }
+    const shouldAutoPlay = pendingAutoPlayRef.current
+    pendingAutoPlayRef.current = false
     setDuration(finiteAudioDuration)
     setCurrentTimeSec(audio.currentTime)
     setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
+    if (shouldAutoPlay && audio.paused) {
+      void Promise.resolve(audio.play()).catch(() => undefined)
+    }
   }
 
   const updateProgress = () => {
@@ -796,12 +1029,15 @@ export function WaveformPlayer({
     const finiteAudioDuration =
       Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0
     if (finiteAudioDuration > 0) setDuration(finiteAudioDuration)
-    const denom = Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
+    const denom = compact
+      ? finiteAudioDuration || decodedDuration
+      : Math.max(finiteAudioDuration, decodedDuration, maxMarkerEnd)
     setCurrentTimeSec(audio.currentTime)
     setProgress(denom > 0 ? Math.min(1, audio.currentTime / denom) : 0)
   }
 
   const handleAudioPlay = () => {
+    pendingAutoPlayRef.current = false
     setPlaying(true)
     window.dispatchEvent(new CustomEvent(WAVEFORM_PLAY_EVENT, { detail: { playerId } }))
   }
@@ -810,11 +1046,42 @@ export function WaveformPlayer({
     if (canRefresh && autoRefreshAttemptedKeyRef.current !== sourceKey) {
       autoRefreshAttemptedKeyRef.current = sourceKey
       void refreshAudioUrl({ preservePlaybackTime: true }).then((renewedUrl) => {
-        if (!renewedUrl && mountedRef.current) setPlaybackErrorKey(sourceKey)
+        if (renewedUrl && !(compact && renewedUrl === activeAudioUrl)) return
+        if (canStreamFallback && !isUsingStreamBlob && streamFallbackAttemptedKeyRef.current !== sourceKey) {
+          streamFallbackAttemptedKeyRef.current = sourceKey
+          void loadViaAuthenticatedStream().then((streamBytes) => {
+            if (!streamBytes && mountedRef.current) setPlaybackErrorKey(sourceKey)
+          })
+          return
+        }
+        if (mountedRef.current) setPlaybackErrorKey(sourceKey)
+      })
+      return
+    }
+    if (canStreamFallback && !isUsingStreamBlob && streamFallbackAttemptedKeyRef.current !== sourceKey) {
+      streamFallbackAttemptedKeyRef.current = sourceKey
+      void loadViaAuthenticatedStream().then((streamBytes) => {
+        if (!streamBytes && mountedRef.current) setPlaybackErrorKey(sourceKey)
       })
       return
     }
     setPlaybackErrorKey(sourceKey)
+  }
+
+  const retryRecording = async () => {
+    if (!activeAudioUrl && onRetryMissing) {
+      onRetryMissing()
+      return
+    }
+    if (canRefresh) {
+      const renewed = await refreshAudioUrl({ preservePlaybackTime: true, manual: true })
+      if (renewed || !mountedRef.current) return
+    }
+    if (!activeAudioUrl) return
+    clearFailedAudioUrl(activeAudioUrl)
+    setAudioUnreachableKey(null)
+    setPlaybackErrorKey(null)
+    setRetryNonce((n) => n + 1)
   }
 
   const handleSelectMarker = (marker: EvidenceTimelineMarker, index: number, autoPlay = true) => {
@@ -880,7 +1147,7 @@ export function WaveformPlayer({
     <section
       ref={playerRootRef}
       aria-labelledby={titleId}
-      className={compact ? 'mt-3 border-t border-[#CBD8E6] pt-3' : 'overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]'}
+      className={compact ? 'mt-4 border-t border-[#9EB7D2] pt-4' : 'overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-[0_8px_22px_rgba(31,61,105,0.06)]'}
     >
       <div className={compact ? 'sr-only' : 'flex flex-col gap-3 border-b border-[#CBD8E6] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5'}>
         <div className="flex min-w-0 items-center gap-3">
@@ -910,7 +1177,13 @@ export function WaveformPlayer({
       </div>
 
       <div className={compact ? '' : 'space-y-4 p-4 sm:p-5'}>
-        {activeAudioUrl ? (
+        {compact && (!activeAudioUrl || isAudioUnreachable || hasPlaybackError) ? (
+          <AudioStatusNotice
+            message={activeAudioUrl ? 'Không tải được bản ghi âm.' : 'Chưa có bản ghi âm.'}
+            busy={refreshingUrl}
+            onRetry={activeAudioUrl || canRefresh || onRetryMissing ? retryRecording : undefined}
+          />
+        ) : activeAudioUrl ? (
           <div className={compact ? '' : 'rounded-2xl border border-[#9EB7D2] bg-[linear-gradient(135deg,#BDE8F5,#edf5ff)] p-4'}>
             <div className={cn('flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-[#1E3A5F]', compact ? 'mb-1.5' : 'mb-3')}>
               {compact && enableKeyboardShortcuts && !hasPlaybackError && !isAudioUnreachable ? (
@@ -932,8 +1205,9 @@ export function WaveformPlayer({
                     Mốc bất thường tiếp theo ({anomalyIndices.length})
                   </button>
                 ) : null}
-                {canRefresh &&
-                ((!compact && waveformState === 'unavailable') ||
+                {!compact &&
+                canRefresh &&
+                (waveformState === 'unavailable' ||
                   isAudioUnreachable ||
                   hasPlaybackError ||
                   Boolean(refreshError)) ? (
@@ -943,7 +1217,7 @@ export function WaveformPlayer({
                     className="size-8"
                     onClick={() => void refreshAudioUrl({ preservePlaybackTime: true, manual: true })}
                   />
-                ) : !canRefresh && (isAudioUnreachable || hasPlaybackError) ? (
+                ) : !compact && !canRefresh && (isAudioUnreachable || hasPlaybackError) ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -1003,14 +1277,18 @@ export function WaveformPlayer({
                   }}>
                   {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
                 </button>
-                <div className="relative min-w-0 flex-1 rounded-lg focus-within:ring-2 focus-within:ring-[#4988C4]">
+                <div className="relative min-w-0 flex-1 rounded-lg has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-[#4988C4]">
                   <canvas ref={canvasRef} aria-hidden="true"
                     className={waveformState === 'ready' ? 'block h-11 w-full' : 'hidden'} />
-                  {waveformState === 'ready' ? (
+                  {waveformState === 'ready' || waveformState === 'unavailable' || timelineDuration > 0 ? (
                     <input type="range" min={0} max={timelineDuration} step={0.1}
                       value={Math.min(currentTimeSec, timelineDuration)}
-                      aria-label="Tua trên sóng âm" aria-valuetext={formatTimelineTime(currentTimeSec)}
-                      className="absolute inset-0 size-full cursor-pointer opacity-0"
+                      disabled={timelineDuration <= 0}
+                      aria-label={waveformState === 'ready' ? 'Tua trên sóng âm' : 'Tua bản ghi âm'}
+                      aria-valuetext={formatTimelineTime(currentTimeSec)}
+                      className={waveformState === 'ready'
+                        ? 'absolute inset-0 size-full cursor-pointer opacity-0'
+                        : 'block h-9 w-full cursor-pointer accent-[#1C4D8D] disabled:cursor-default'}
                       onChange={event => seekTo(event.currentTarget.valueAsNumber, false)}
                       onKeyDown={event => {
                         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -1020,9 +1298,6 @@ export function WaveformPlayer({
                   ) : (
                     <div className="flex h-9 items-center justify-center gap-2 text-[#1C4D8D]">
                       {waveformState === 'loading' && <LoaderCircle className="size-4 animate-spin" />}
-                      {waveformState === 'unavailable' && (
-                        <span className="text-center text-xs font-normal text-[#526D8F]">Không tải được âm thanh</span>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1034,6 +1309,7 @@ export function WaveformPlayer({
             {!isAudioUnreachable && !hasPlaybackError && (
               <audio
                 ref={audioRef}
+                key={compact ? retryNonce : undefined}
                 aria-label="Nghe lại câu trả lời của sinh viên"
                 className={compact ? 'hidden' : 'mb-3 h-10 w-full'}
                 controls={!compact}
@@ -1234,7 +1510,7 @@ export function WaveformPlayer({
               ) : null}
             </div>}
 
-            {isAudioUnreachable || hasPlaybackError || refreshError ? (
+            {!compact && (isAudioUnreachable || hasPlaybackError || refreshError) ? (
               <p
                 role="alert"
                 className="mt-2.5 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-3 py-2 text-xs font-semibold text-[#a43d4b]"
@@ -1247,19 +1523,6 @@ export function WaveformPlayer({
                     : 'Tệp ghi âm hiện không khả dụng hoặc liên kết nghe lại đã hết hạn — bạn vẫn có thể xem bản gỡ băng (transcript) và chấm hậu kiểm. Nhấn “Làm mới liên kết âm thanh” để thử lại.')}
               </p>
             ) : null}
-          </div>
-        ) : compact ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#526D8F]">
-            <span className="inline-flex items-center gap-1.5">
-              <VolumeX className="size-4" aria-hidden="true" /> Chưa có bản ghi âm.
-            </span>
-            {canRefresh && (
-              <button type="button" disabled={refreshingUrl} onClick={() => void refreshAudioUrl({ manual: true })}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold text-[#1C4D8D] transition-colors enabled:hover:bg-[#E7F3FB] disabled:opacity-50">
-                <RefreshCw aria-hidden="true" className={refreshingUrl ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'} />
-                {refreshingUrl ? 'Đang tải…' : 'Tải lại'}
-              </button>
-            )}
           </div>
         ) : (
           <EmptyState

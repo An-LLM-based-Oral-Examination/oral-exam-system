@@ -59,6 +59,17 @@ function push(message: string, tone: ToastTone, durationMs?: number) {
   const text = clarifyToastText(message)
   if (!text) return
   if (text === NETWORK_ERROR_TOAST && toasts.some((item) => item.message === text)) return
+  if (
+    tone === 'error' &&
+    toasts.some(
+      (item) =>
+        item.tone === 'error' &&
+        (item.message === text ||
+          (item.message === NETWORK_ERROR_TOAST && text === 'Không thể hoàn tất yêu cầu.')),
+    )
+  ) {
+    return
+  }
 
   const duration = durationMs ?? DURATION_MS[tone]
   const id = `toast-${Date.now()}-${seed++}`

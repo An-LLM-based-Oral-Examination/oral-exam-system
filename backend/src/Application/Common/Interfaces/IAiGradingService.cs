@@ -39,6 +39,12 @@ public class AiGradingRequest
     public bool EnableCrossFamilyCouncil { get; set; } = false;
     public decimal? SttConfidenceScore { get; set; }
     public decimal? TranscriptEditRatio { get; set; }
+    public string? GradingMode { get; set; }
+    public string? QuestionArchetype { get; set; }
+    public string? CrossBlockSourceText { get; set; }
+    public string? CrossBlockSourcePrompt { get; set; }
+    public string? SlotScoringRuleNotes { get; set; }
+    public PronunciationAssessmentSnapshot? PronunciationAssessment { get; set; }
 }
 
 public class AiGradingResult
@@ -66,6 +72,15 @@ public class GradingDetailDto
 public interface IAiGradingService
 {
     Task<AiGradingResult> GradeAnswerAsync(AiGradingRequest request, CancellationToken cancellationToken);
+}
+
+public interface IAudioNativeGradingService
+{
+    Task<AiGradingResult> GradeAudioNativeAsync(
+        AiGradingRequest request,
+        string audioBase64,
+        string audioMimeType,
+        CancellationToken cancellationToken);
 }
 
 public static class FollowUpPromptBuilder
@@ -128,7 +143,9 @@ public static class FollowUpPromptBuilder
         if (!string.IsNullOrWhiteSpace(courseCode))
         {
             var code = courseCode.Trim().ToUpperInvariant();
-            return code.StartsWith("ENT", StringComparison.Ordinal) || code.StartsWith("ENG", StringComparison.Ordinal);
+            return code.StartsWith("ENT", StringComparison.Ordinal)
+                || code.StartsWith("PEN", StringComparison.Ordinal)
+                || code.StartsWith("ENG", StringComparison.Ordinal);
         }
 
         if (criterionNames != null)
@@ -251,6 +268,13 @@ public static class FollowUpPromptBuilder
         "transaction"
     ];
 
+    private static readonly Regex NaturalContinuationMarkerRegex = new(
+        @"\b(?:but|however|though|although|if|whether|maybe|perhaps|probably|because|so|could|can\s+you|would\s+you|what\s+about|actually|instead)\b|(?:\bnhưng\b|\btuy\s+nhiên\b|\bcó\s+lẽ\b|\bcó\s+thể\b|\bnếu\b|\bcho\s+em\s+hỏi\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
+    private const int MaxShortRefusalWordCount = 8;
+
     public static bool IsStudentRefusalOrBlank(string? transcript)
     {
         return string.IsNullOrWhiteSpace(transcript) || IsRefusalClause(transcript);
@@ -274,11 +298,20 @@ public static class FollowUpPromptBuilder
                 return true;
             }
 
+            if (wordCount > MaxShortRefusalWordCount)
+            {
+                continue;
+            }
+
+            if (NaturalContinuationMarkerRegex.IsMatch(normalizedSpacing))
+            {
+                continue;
+            }
+
             if (phrase.Equals("skip", StringComparison.OrdinalIgnoreCase) ||
                 phrase.Equals("pass", StringComparison.OrdinalIgnoreCase))
             {
-                if (Regex.IsMatch(normalizedSpacing, $@"\b{Regex.Escape(phrase)}\b", RegexOptions.IgnoreCase) &&
-                    wordCount <= 8)
+                if (Regex.IsMatch(normalizedSpacing, $@"\b{Regex.Escape(phrase)}\b", RegexOptions.IgnoreCase))
                 {
                     return true;
                 }
@@ -290,10 +323,7 @@ public static class FollowUpPromptBuilder
                     continue;
                 }
 
-                if (wordCount <= 20)
-                {
-                    return true;
-                }
+                return true;
             }
         }
 

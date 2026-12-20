@@ -38,7 +38,9 @@ public sealed class GetShiftOverviewQueryHandler(
         "UNLOCK_TICKET_DEVICE",
         "PROCTOR_ATTENDANCE_UPDATED",
         "EMERGENCY_EXIT_CHALLENGE_ISSUED",
-        "EMERGENCY_EXIT_CHALLENGE_CONSUMED"
+        "EMERGENCY_EXIT_CHALLENGE_CONSUMED",
+        "KIOSK_EMERGENCY_EXIT_CHALLENGE_ISSUED",
+        "KIOSK_EMERGENCY_EXIT_CHALLENGE_CONSUMED"
     };
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -263,7 +265,9 @@ public sealed class GetShiftOverviewQueryHandler(
                 HasDeviceLocked: !string.IsNullOrWhiteSpace(ticket.DeviceId),
                 DeviceId: ticket.DeviceId,
                 DeviceUnlockCount: ticket.DeviceUnlockCount,
-                CheckedInAt: ticket.CheckedInAt,
+                CheckedInAt: string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : ticket.CheckedInAt,
                 SubmittedAt: ticket.SubmittedAt,
                 GradesPublishedAt: ticket.GradesPublishedAt,
                 ViolationCount: violationCountByTicket.GetValueOrDefault(ticket.Id, 0),
@@ -286,9 +290,13 @@ public sealed class GetShiftOverviewQueryHandler(
             .Select(t => t.GradesPublishedAt)
             .Max();
         var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-            || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase) && now >= shift.EndTime);
+            || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                && shift.EndTime != default
+                && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
 
         var allTicketsHaveCompleteScore = tickets.Count > 0 && tickets.All(OfficialExamTicketScoreHelper.HasCompleteScore);
+        var allTicketsReadyToFinalize = tickets.Count > 0 && tickets.All(t =>
+            OfficialExamTicketScoreHelper.HasCompleteScore(t) || OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking(t));
 
         var summary = new ShiftOverviewSummaryDto(
             TotalTickets: tickets.Count,
@@ -304,8 +312,8 @@ public sealed class GetShiftOverviewQueryHandler(
             SuspendedCount: studentDtos.Count(s => s.IsSuspended),
             CanReassignStaff: !isCancelled && !isGradesPublished,
             CanMarkAbsent: isEnded && !isCancelled && !isGradesPublished && tickets.Any(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking),
-            CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.Any(t => !t.IsLocked),
-            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
+            CanFinalizeGrading: isEnded && !isCancelled && !isGradesPublished && allTicketsReadyToFinalize && !shift.GradingFinalizedAt.HasValue,
+            CanPublishGrades: isEnded && !isCancelled && !isGradesPublished && shift.GradingFinalizedAt.HasValue && allTicketsHaveCompleteScore && tickets.All(t => t.IsLocked),
             NoAnswerCount: isProctor ? 0 : studentDtos.Count(s => s.HasNoAnswers));
 
         var auditLogDtos = recentAuditLogsRaw
@@ -354,7 +362,7 @@ public sealed class GetShiftOverviewQueryHandler(
             PublishedAt: shift.PublishedAt,
             IsGradesPublished: isGradesPublished,
             GradesPublishedAt: gradesPublishedAt,
-            CertificateHash: shift.CertificateHash,
+            CertificateHash: isProctor ? null : shift.CertificateHash,
             ProctorUserId: shift.ProctorUserId,
             ProctorName: shift.ProctorUser?.FullName,
             ProctorEmail: shift.ProctorUser?.Email,
@@ -364,7 +372,8 @@ public sealed class GetShiftOverviewQueryHandler(
             ExamOfficerName: examOfficerName,
             Summary: summary,
             Students: studentDtos,
-            RecentAuditLogs: auditLogDtos));
+            RecentAuditLogs: auditLogDtos,
+            GradingFinalizedAt: shift.GradingFinalizedAt));
     }
 
     private static string? FormatAuditLogDetail(string? newValues, string? oldValues)

@@ -34,7 +34,8 @@ public sealed record ShiftOverviewDto(
     string? ExamOfficerName,
     ShiftOverviewSummaryDto Summary,
     IReadOnlyList<ShiftOverviewStudentDto> Students,
-    IReadOnlyList<ShiftAuditLogItemDto> RecentAuditLogs);
+    IReadOnlyList<ShiftAuditLogItemDto> RecentAuditLogs,
+    DateTime? GradingFinalizedAt = null);
 
 public sealed record ShiftOverviewSummaryDto(
     int TotalTickets,
@@ -71,7 +72,7 @@ public sealed record ShiftOverviewStudentDto(
     bool HasDeviceLocked,
     string? DeviceId,
     int DeviceUnlockCount,
-    DateTime CheckedInAt,
+    DateTime? CheckedInAt,
     DateTime? SubmittedAt,
     DateTime? GradesPublishedAt,
     int ViolationCount,

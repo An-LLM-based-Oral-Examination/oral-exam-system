@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.AcademicCatalog.Commands.SyncSemesterCourseOfferings;
 using OralExamination.Application.Features.AcademicCatalog.Queries.GetSemesterCourseCatalog;
 using OralExamination.Application.Features.Semesters.Commands.CreateSemester;
@@ -176,7 +178,8 @@ public class SemestersController(ISender sender) : ControllerBase
             _ => StatusCodes.Status400BadRequest
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = statusCode switch
@@ -186,9 +189,11 @@ public class SemestersController(ISender sender) : ControllerBase
                 StatusCodes.Status409Conflict => "Trùng mã học kỳ.",
                 _ => "Dữ liệu học kỳ không hợp lệ."
             },
-            Detail = error,
+            Detail = cleanDetail,
             Type = $"https://oralexam.fpt.edu.vn/errors/semester-{statusCode}"
-        });
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(statusCode);
+        return StatusCode(statusCode, problem);
     }
 }
 

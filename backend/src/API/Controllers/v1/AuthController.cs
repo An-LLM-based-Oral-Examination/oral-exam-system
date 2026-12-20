@@ -1,8 +1,10 @@
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using OralExamination.API.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using OralExamination.Application.Common.Auth;
@@ -165,7 +167,8 @@ public class AuthController : ControllerBase
                 DeleteRefreshSessionCookie();
             }
 
-            return StatusCode(statusCode, new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var refreshProblem = new ProblemDetails
             {
                 Status = statusCode,
                 Title = statusCode switch
@@ -174,9 +177,16 @@ public class AuthController : ControllerBase
                     StatusCodes.Status409Conflict => "Xung đột token đồng thời.",
                     _ => "Token không hợp lệ."
                 },
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7231"
-            });
+            };
+            refreshProblem.Extensions["errorCode"] = extractedCode ?? statusCode switch
+            {
+                StatusCodes.Status403Forbidden => "ACCOUNT_LOCKED",
+                StatusCodes.Status409Conflict => "REFRESH_TOKEN_CONFLICT",
+                _ => "INVALID_REFRESH_TOKEN"
+            };
+            return StatusCode(statusCode, refreshProblem);
         }
 
         SetRefreshSessionCookie(result.Value.RefreshToken);
@@ -212,25 +222,30 @@ public class AuthController : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error.StartsWith("CONFLICT", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status409Conflict, new ProblemDetails
+                var conflictProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status409Conflict,
                     Title = "Xung đột đăng xuất đồng thời.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7231"
-                });
+                };
+                conflictProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status409Conflict);
+                return StatusCode(StatusCodes.Status409Conflict, conflictProblem);
             }
 
             DeleteRefreshSessionCookie();
-            return BadRequest(new ProblemDetails
+            var badRequestProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Dữ liệu đầu vào không hợp lệ.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7231"
-            });
+            };
+            badRequestProblem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(StatusCodes.Status400BadRequest);
+            return BadRequest(badRequestProblem);
         }
 
         DeleteRefreshSessionCookie();
@@ -404,7 +419,7 @@ public class AuthController : ControllerBase
                 _ => "Token không hợp lệ."
             };
 
-            return CreateKioskAuthProblem(statusCode, title, result.Error, errorCode);
+            return CreateKioskAuthProblem(statusCode, title, ApiErrorMessageSanitizer.CleanDetail(result.Error), errorCode);
         }
 
         return Ok(result.Value);

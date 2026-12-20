@@ -360,7 +360,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                 .Where(part => !string.IsNullOrWhiteSpace(part)));
             var safeCourseHint = SpeechVocabularyHintSanitizer.SanitizeForAsr(
                 courseHint.Length > 160 ? courseHint[..160].Trim() : courseHint);
-            var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode)
+            var sttHint = SpeechCourseLanguage.UsesEnglishStt(academicProgramCode, courseCode)
                 ? SpeechCourseLanguage.EnglishHint
                 : SpeechCourseLanguage.IsEnglishHint(safeCourseHint) ? null : safeCourseHint;
             var hasRealAudioHeader = false;
@@ -492,7 +492,13 @@ public sealed class SubmitMockExamAnswerCommandHandler
 
             if (sttException != null)
             {
-                return Result<string>.Failure($"Lỗi khi bóc băng âm thanh: {sttException.Message}");
+                _logger.LogWarning(
+                    sttException,
+                    "STT transcription failed for mock exam session {SessionId}, question {QuestionId}.",
+                    request.SessionId,
+                    request.QuestionId);
+                return Result<string>.Failure(
+                    "Không thể nhận diện âm thanh lúc này do sự cố bóc băng. Vui lòng thử ghi âm lại.");
             }
 
             return Result<string>.Failure(

@@ -254,6 +254,7 @@ export interface AllocatedRoomSummary {
 }
 
 export interface CreatedShiftNotice {
+  sessionId?: string
   courseCode: string
   shiftName: string
   roomLab: string

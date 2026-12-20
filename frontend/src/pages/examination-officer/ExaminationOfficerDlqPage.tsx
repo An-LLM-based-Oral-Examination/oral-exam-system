@@ -1,4 +1,3 @@
-import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   CheckCircle2,
@@ -6,7 +5,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  ShieldCheck,
 } from 'lucide-react'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
@@ -257,15 +255,24 @@ export function ExaminationOfficerDlqPage() {
     <div className={eoUi.page}>
       <header className={eoUi.pageHeader}>
         <div className="min-w-0">
-          <h2 className={eoUi.pageTitle}>Bài chấm cần xử lý</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className={eoUi.pageTitle}>Bài chấm cần xử lý</h2>
+            <span className={eoUi.bannerPill}>
+              {totalFilteredCount}/{tasks.length} mục
+            </span>
+          </div>
           <p className={eoUi.pageSubtitle}>
             Chấm lại hoặc xác nhận các bài thi chính thức gặp lỗi chấm tự động.
           </p>
         </div>
-        <span className={cn(eoUi.pillSuccess, 'shrink-0 self-start px-3 py-1 sm:self-center')}>
-          <ShieldCheck className="size-3.5" aria-hidden="true" />
-          Bảo toàn dữ liệu bài thi
-        </span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading || isAnyTaskBusy}
+          className={cn(eoUi.bannerBtnOutline, 'shrink-0')}
+        >
+          <RefreshCw className={cn('size-4', loading && 'animate-spin')} /> Làm mới
+        </button>
       </header>
 
       {error ? (
@@ -286,24 +293,12 @@ export function ExaminationOfficerDlqPage() {
       ) : null}
 
       <section className={eoUi.card}>
-        <div
-          className={cn(
-            eoUi.cardHeader,
-            'flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between',
-          )}
-        >
-          <div className="min-w-0 flex-1">
-            <h3 className={eoUi.cardTitle}>Danh sách bài chấm cần xử lý</h3>
-            <p className={eoUi.cardHint}>
-              Chỉ hiển thị các bài thuộc kỳ thi chính thức do Khảo thí phụ trách ({totalFilteredCount}
-              /{tasks.length} mục).
-            </p>
-          </div>
-          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 lg:w-auto">
-            <label className="relative block min-w-0 flex-1 sm:w-72 sm:flex-initial">
+        <div className="space-y-3 border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-4 py-3.5 sm:px-5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <label className="relative block min-w-0 flex-1 sm:max-w-md">
               <span className="sr-only">Tìm kiếm theo MSSV, mã vé, mã bài nộp hoặc lỗi</span>
               <Search
-                className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#526D8F]"
+                className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#314D70]"
                 aria-hidden="true"
               />
               <input
@@ -318,10 +313,7 @@ export function ExaminationOfficerDlqPage() {
                 }}
               />
             </label>
-            <RefreshButton onClick={() => void load()} busy={loading} disabled={loading || isAnyTaskBusy} />
           </div>
-        </div>
-        <div className="border-b-[1.5px] border-[#7EAAD6] bg-[#F4F9FD] px-5 py-3">
           <StatusTabs
             variant="pills"
             label="Lọc trạng thái bài chấm"
@@ -462,9 +454,15 @@ export function ExaminationOfficerDlqPage() {
                         </td>
                         <td
                           className="max-w-[320px] truncate px-5 py-3.5 align-middle text-[#314C70] xl:max-w-[420px]"
-                          title={task.errorMessage}
+                          title={userMessage(
+                            task.errorMessage,
+                            'Quá trình chấm tự động gặp sự cố kỹ thuật. Vui lòng thử chấm lại hoặc xử lý thủ công.',
+                          )}
                         >
-                          {task.errorMessage}
+                          {userMessage(
+                            task.errorMessage,
+                            'Quá trình chấm tự động gặp sự cố kỹ thuật. Vui lòng thử chấm lại hoặc xử lý thủ công.',
+                          )}
                         </td>
                         <td className="px-5 py-3.5 align-middle whitespace-nowrap text-xs text-[#526D8F] tabular-nums">
                           {formatDate(task.createdAt)}
@@ -601,7 +599,10 @@ export function ExaminationOfficerDlqPage() {
                 </div>
               ) : null}
               <p className="mt-1 break-words [overflow-wrap:anywhere]">
-                {resolvingTask.errorMessage}
+                {userMessage(
+                  resolvingTask.errorMessage,
+                  'Quá trình chấm tự động gặp sự cố kỹ thuật. Vui lòng thử chấm lại hoặc xử lý thủ công.',
+                )}
               </p>
             </div>
             <label htmlFor="eo-dlq-resolve-notes" className={fieldLabelClass(Boolean(resolveNotesError))}>

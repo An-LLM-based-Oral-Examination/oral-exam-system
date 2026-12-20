@@ -45,7 +45,7 @@ public sealed class CreateInClassShiftCommandHandler(
             .Include(c => c.CourseOffering)
             .FirstOrDefaultAsync(c => c.Id == request.ClassId, cancellationToken);
 
-        if (!InClassShiftAcademicContext.IsOperational(classEntity))
+        if (classEntity is null || !await InClassShiftAcademicContext.IsOperationalAsync(context, classEntity, cancellationToken))
         {
             return Result<InClassExamShiftResponse>.Failure(InClassShiftErrors.ClassNotFound);
         }
@@ -178,6 +178,12 @@ public sealed class CreateInClassShiftCommandHandler(
             if (requestedCloIds.Count == 0)
             {
                 return Result<InClassExamShiftResponse>.Failure(InClassShiftErrors.EmptySelectedClos);
+            }
+
+            if (requestedCloIds.Count > request.TotalQuestionsPerStudent)
+            {
+                return Result<InClassExamShiftResponse>.Failure(
+                    $"UNPROCESSABLE: Số CLO đã chọn ({requestedCloIds.Count}) không được lớn hơn số câu hỏi mỗi sinh viên ({request.TotalQuestionsPerStudent}). Hãy tăng số câu/SV hoặc giảm bớt CLO.");
             }
 
             var matchedClos = await context.CourseClos

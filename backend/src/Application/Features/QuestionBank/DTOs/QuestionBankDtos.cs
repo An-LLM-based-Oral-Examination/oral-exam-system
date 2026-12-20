@@ -94,14 +94,6 @@ public sealed record GenerateQuestionsFromCloResponseDto(
     List<GeneratedQuestionDraftDto> Questions
 );
 
-public sealed record GenerateQuestionsFromFlmResponseDto(
-    Guid CourseId,
-    string CourseCode,
-    int GeneratedCount,
-    string Source,
-    List<GeneratedQuestionDraftDto> Questions
-);
-
 public sealed record BatchSubmitQuestionsForReviewResponseDto(
     Guid CourseId,
     int SubmittedCount,
@@ -218,17 +210,6 @@ public sealed record GenerateQuestionsFromCloRequestDto(
     Guid CourseId,
     List<string> SelectedCloCodes,
     List<string>? Topics,
-    int NumberOfQuestions,
-    string UsageScope,
-    List<string> TargetBloomLevels,
-    DifficultyDistributionDto DifficultyDistribution,
-    Guid? RequesterUserId = null
-);
-
-public sealed record GenerateQuestionsFromFlmRequestDto(
-    Guid CourseId,
-    List<string> SelectedCloCodes,
-    List<string> Topics,
     int NumberOfQuestions,
     string UsageScope,
     List<string> TargetBloomLevels,

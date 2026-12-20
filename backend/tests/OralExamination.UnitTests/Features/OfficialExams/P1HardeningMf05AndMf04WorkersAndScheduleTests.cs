@@ -521,8 +521,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             .Should().ThrowAsync<HubException>().WithMessage("*FORBIDDEN*");
     }
 
-    // 6. P1-06: UpdateInClassShift giữ cấu hình CLO khi giảm số câu và chặn SELECTED_POOL.
-    [Fact(DisplayName = "P1-06: UpdateInClassShift giữ nhiều CLO hơn số câu/SV và chặn legacy SELECTED_POOL")]
+    // 6. P1-06: UpdateInClassShift chặn 422 khi số CLO > số câu/SV và chặn SELECTED_POOL legacy.
+    [Fact(DisplayName = "P1-06: UpdateInClassShift chặn 422 khi nhiều CLO hơn số câu/SV và chặn legacy SELECTED_POOL")]
     public async Task P1_06_UpdateInClassShift_StoresSelectedClos_AndBlocksLegacySelectedPool()
     {
         await using var db = CreateDbContext();
@@ -555,15 +555,16 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         var handler = new UpdateInClassShiftCommandHandler(db);
 
-        // 1. Giữ cả 2 CLO khi đề có 1 câu/SV.
+        // 1. Chặn 422 khi số CLO (2) > số câu/SV (1).
         var selectedCloRes = await handler.Handle(new UpdateInClassShiftCommand(
             lecturer.Id, shift.Id, "Ca vượt CLO", shift.StartTime, shift.EndTime,
             QuestionPoolMode: "SELECTED_CLOS", TotalQuestionsPerStudent: 1,
             SelectedDifficulties: ["easy"], SelectedCloIds: [clo1.Id, clo2.Id]), CancellationToken.None);
 
-        selectedCloRes.IsSuccess.Should().BeTrue();
-        shift.TotalQuestionsPerStudent.Should().Be(1);
-        InClassShiftPoolConfig.ParseGuidList(shift.SelectedCloIdsJson).Should().Equal(clo1.Id, clo2.Id);
+        selectedCloRes.IsSuccess.Should().BeFalse();
+        selectedCloRes.Error.Should().StartWith("UNPROCESSABLE:");
+        selectedCloRes.Error.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
+        shift.ShiftName.Should().Be("Ca gốc");
 
         // 2. Chuyển sang SELECTED_POOL legacy -> bị chặn
         var legacyRes = await handler.Handle(new UpdateInClassShiftCommand(
@@ -1076,6 +1077,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-stat@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var proctor = new User { Id = Guid.NewGuid(), Email = "pr-stat@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex-stat@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -1084,6 +1087,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             RoomLab = "Lab 101",
             StartTime = DateTime.UtcNow.AddMinutes(-5),
             EndTime = DateTime.UtcNow.AddHours(1),
+            ProctorUserId = proctor.Id,
+            ExaminerUserId = examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
         };
@@ -1102,9 +1107,10 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseId, Name = "Struct P109B", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
         var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = courseId, StructureId = structure.Id, SetCode = "P109B-SET", Status = ExamSetStatus.Official, IsActive = true };
         var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = shift.SessionId, SemesterId = Guid.NewGuid(), CourseId = courseId, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
-        db.Users.Add(officer);
+        db.Users.AddRange(officer, proctor, examiner);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessions.Add(new OfficialExamSession { Id = sessionSet.SessionId, SemesterId = sessionSet.SemesterId, CourseId = courseId, Title = "FE" });
         db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.AddRange(shift, lockedShift);
         db.StudentExamTickets.AddRange(
@@ -1161,6 +1167,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
     {
         await using var db = CreateDbContext();
         var officer = new User { Id = Guid.NewGuid(), Email = "eo-pub@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var proctor = new User { Id = Guid.NewGuid(), Email = "pr-pub@fpt.edu.vn", FullName = "Proctor", Role = UserRole.Proctor, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex-pub@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -1169,6 +1177,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             RoomLab = "Lab 201",
             StartTime = DateTime.UtcNow.AddHours(1),
             EndTime = DateTime.UtcNow.AddHours(2),
+            ProctorUserId = proctor.Id,
+            ExaminerUserId = examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false
         };
@@ -1185,9 +1195,10 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             SessionSetId = null,
             Status = ExamTicketStatus.Scheduled
         };
-        db.Users.Add(officer);
+        db.Users.AddRange(officer, proctor, examiner);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessions.Add(new OfficialExamSession { Id = sessionSet.SessionId, SemesterId = sessionSet.SemesterId, CourseId = courseId, Title = "FE" });
         db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);
@@ -1305,6 +1316,9 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             var trackedJob = await prepDb.GradingJobs.SingleAsync(j => j.Id == job1.Id);
             trackedJob.LockedUntil = null;
             trackedJob.NextAttemptAt = DateTime.UtcNow.AddMinutes(-1);
+            var section = new TicketSectionState { TicketId = sub1.TicketId, Status = TicketSectionStatus.InProgress };
+            prepDb.TicketSectionStates.Add(section);
+            trackedJob.WaitForSectionStateId = section.Id;
             await prepDb.SaveChangesAsync();
         }
 
@@ -1320,6 +1334,15 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             NullLogger<OfficialExamGradingDispatcher>.Instance);
         await dispatcher.DispatchBatchAsync(CancellationToken.None);
 
+        dispatchedTask.Should().BeNull("the current section still allows replacements");
+        using (var finishScope = provider1.CreateScope())
+        {
+            var db = finishScope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var gate = await db.GradingJobs.Where(j => j.Id == job1.Id).Select(j => j.WaitForSectionStateId).SingleAsync();
+            (await db.TicketSectionStates.SingleAsync(section => section.Id == gate)).Status = TicketSectionStatus.Completed;
+            await db.SaveChangesAsync();
+        }
+        await dispatcher.DispatchBatchAsync(CancellationToken.None);
         dispatchedTask.Should().NotBeNull();
         dispatchedTask!.JobId.Should().Be(job1.Id);
         dispatchedTask.SubmissionId.Should().Be(sub1.Id);
@@ -1697,9 +1720,14 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             IsExamPublished = false
         };
 
-        db.Users.Add(officer);
+        var proctorB5 = new User { Id = Guid.NewGuid(), Email = "pr-b5@fpt.edu.vn", FullName = "Proctor B5", Role = UserRole.Proctor, IsActive = true };
+        var examinerB5 = new User { Id = Guid.NewGuid(), Email = "ex-b5@fpt.edu.vn", FullName = "Examiner B5", Role = UserRole.Lecturer, IsActive = true };
+        shift1.ProctorUserId = proctorB5.Id;
+        shift1.ExaminerUserId = examinerB5.Id;
+        db.Users.AddRange(officer, proctorB5, examinerB5);
         db.ExamStructures.Add(structure);
         db.ExamSets.Add(examSet);
+        db.OfficialExamSessions.Add(new OfficialExamSession { Id = sessionSet.SessionId, SemesterId = sessionSet.SemesterId, CourseId = courseId, Title = "FE" });
         db.OfficialExamSessionSets.Add(sessionSet);
         db.RealExamSessionShifts.AddRange(shift1, shift2Unpublished);
         db.StudentExamTickets.Add(ticketWithoutSet);
@@ -2044,15 +2072,19 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
+        public DbSet<ExamRecoveryIncident> ExamRecoveryIncidents => inner.ExamRecoveryIncidents;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
         public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
         public DbSet<ExamQuestionSubmission> ExamQuestionSubmissions => inner.ExamQuestionSubmissions;
+        public DbSet<PronunciationAssessment> PronunciationAssessments => inner.PronunciationAssessments;
         public DbSet<ExamAntiCheatLog> ExamAntiCheatLogs => inner.ExamAntiCheatLogs;
+        public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => inner.KioskEmergencyExitChallenges;
         public DbSet<LecturerAudit> LecturerAudits => inner.LecturerAudits;
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;
         public DbSet<OralExamination.Domain.Entities.DeadLetterQueue> DeadLetterQueues => inner.DeadLetterQueues;
+        public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => inner.PendingRecordingDeletions;
         public DbSet<GradingJob> GradingJobs => inner.GradingJobs;
         public DbSet<AuditLog> AuditLogs => inner.AuditLogs;
         public DbSet<SystemConfig> SystemConfigs => inner.SystemConfigs;

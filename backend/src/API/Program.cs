@@ -20,7 +20,7 @@ if (!CliCommandOptions.TryParse(args, out var cliOptions, out var cliParseError)
 
 var builder = WebApplication.CreateBuilder(cliOptions.RemainingArgs);
 DatabaseSeedPolicy.IsDevelopmentSeedEnabled(builder.Configuration, builder.Environment.EnvironmentName);
-DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(builder.Configuration);
+DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(builder.Configuration, builder.Environment.EnvironmentName);
 
 // ASP.NET Core tự đăng ký Windows Event Log provider. Tài khoản dev/CI không có
 // quyền ghi Event Log sẽ khiến một cảnh báo EF Core biến thành AggregateException
@@ -271,6 +271,7 @@ internal partial class Program
             builder.Services.AddSignalR();
             builder.Services.AddHostedService<OralExamination.API.Workers.GradingQueueWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamGradingDispatcher>();
+            builder.Services.AddHostedService<OralExamination.API.Workers.RecordingCleanupWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamGradingWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamDlqReplayWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.InClassShiftAutoCloseWorker>();

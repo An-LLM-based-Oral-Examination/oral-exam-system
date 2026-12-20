@@ -43,7 +43,11 @@ public sealed class ExamSetQuestionItemDto
     public Guid? SectionId { get; set; }
     public int? SectionOrderIndex { get; set; }
     public string? SectionTitle { get; set; }
+    public string? SectionScoringRuleNotes { get; set; }
+    public string? SectionAuthoringGuidelineNotes { get; set; }
     public int? SlotOrderInSection { get; set; }
+    public string? SlotScoringRuleNotes { get; set; }
+    public string? SlotAuthoringGuidelineNotes { get; set; }
     public Guid? QuestionTypeId { get; set; }
     public string? QuestionTypeName { get; set; }
     public decimal? MaxPoints { get; set; }
@@ -116,11 +120,6 @@ public sealed class UpdateExamSetRequest
     public List<CreateInlineExamQuestionDto>? InlineManualQuestions { get; set; }
 }
 
-public sealed class SubmitExamSetRequest
-{
-    public Guid ExamSetId { get; set; }
-}
-
 public sealed class ApproveExamSetRequest
 {
     public Guid ExamSetId { get; set; }
@@ -138,11 +137,6 @@ public sealed class ApproveExamSetResultDto
     public int DuplicateQuestionCount { get; set; }
     public List<string> DuplicateWarnings { get; set; } = [];
     public List<DuplicateExamQuestion> DuplicateUsages { get; set; } = [];
-}
-
-public sealed class HandOverExamSetRequest
-{
-    public Guid ExamSetId { get; set; }
 }
 
 public sealed record PaperCriterionDto(string Name, string? Description, decimal MaxScore, decimal Weight, string? BloomLevel, int OrderIndex);

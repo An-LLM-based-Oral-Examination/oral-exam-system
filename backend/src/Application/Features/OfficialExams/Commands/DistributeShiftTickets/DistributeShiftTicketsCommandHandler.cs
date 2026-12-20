@@ -43,7 +43,16 @@ public sealed class DistributeShiftTicketsCommandHandler(
             return Result<DistributeShiftTicketsResponse>.Failure("Mã ca thi không được để trống.");
         }
 
-        return await context.ExecuteShiftMutationAsync(request.ShiftId, true, async ct =>
+        var sessionId = await context.RealExamSessionShifts.AsNoTracking()
+            .Where(s => s.Id == request.ShiftId).Select(s => (Guid?)s.SessionId)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!sessionId.HasValue)
+            return Result<DistributeShiftTicketsResponse>.Failure(OfficialExamErrors.ShiftNotFound);
+
+        return await context.ExecuteOfficialSessionAllocationAsync(sessionId.Value,
+            token => context.ExecuteShiftMutationAsync(request.ShiftId, true, DistributeAsync, token), cancellationToken);
+
+        async Task<Result<DistributeShiftTicketsResponse>> DistributeAsync(CancellationToken ct)
         {
             var shift = await context.RealExamSessionShifts
                 .Include(s => s.Session)
@@ -54,9 +63,30 @@ public sealed class DistributeShiftTicketsCommandHandler(
                 return Result<DistributeShiftTicketsResponse>.Failure(OfficialExamErrors.ShiftNotFound);
             }
 
-            if (shift.Status is ExamShiftWindow.Completed or ExamShiftWindow.Cancelled)
+            if (string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
             {
                 return Result<DistributeShiftTicketsResponse>.Failure("CONFLICT: Không thể phát đề cho ca thi đã kết thúc hoặc bị hủy.");
+            }
+
+            if (shift.IsExamPublished
+                || shift.PublishedAt.HasValue
+                || !string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<DistributeShiftTicketsResponse>.Failure(
+                    "CONFLICT: Ca thi đã mở đề hoặc đang diễn ra, không thể chạy phát đề lại.");
+            }
+
+            if (shift.Session is not null
+                && (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)))
+            {
+                return Result<DistributeShiftTicketsResponse>.Failure("CONFLICT: Không thể phát đề cho kỳ thi đã kết thúc hoặc bị hủy.");
+            }
+
+            if (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= DateTime.UtcNow)
+            {
+                return Result<DistributeShiftTicketsResponse>.Failure("CONFLICT: Ca thi đã quá giờ kết thúc dự kiến nên không thể phát đề.");
             }
 
             var tickets = await context.StudentExamTickets
@@ -71,7 +101,10 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     "CONFLICT: Ca thi chưa có thí sinh nào được phân bổ vé để phát đề.");
             }
 
-            var unsetTickets = tickets.Where(t => !t.SessionSetId.HasValue).ToList();
+            var unsetTickets = tickets
+                .Where(t => !t.SessionSetId.HasValue
+                    && string.Equals(t.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
+                .ToList();
             if (unsetTickets.Count == 0)
             {
                 return Result<DistributeShiftTicketsResponse>.Success(new DistributeShiftTicketsResponse(
@@ -81,27 +114,16 @@ public sealed class DistributeShiftTicketsCommandHandler(
                     Array.Empty<DistributeShiftTicketsItemDto>()));
             }
 
-            var usedSessionSetIds = tickets
-                .Where(t => t.SessionSetId.HasValue)
-                .Select(t => t.SessionSetId!.Value)
-                .ToHashSet();
+            var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, ct);
+            if (!plan.IsValid)
+                return Result<DistributeShiftTicketsResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
-            var candidateSessionSets = (await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
-                    context,
-                    shift.SessionId,
-                    ct))
-                .Where(ss => !usedSessionSetIds.Contains(ss.Id))
-                .ToList();
-
+            var candidateSessionSets = plan.Reserve(shift.Id, unsetTickets.Count,
+                request.AllowRandomShuffle || plan.Shared ? _randomGenerator : null);
             if (candidateSessionSets.Count < unsetTickets.Count)
             {
                 return Result<DistributeShiftTicketsResponse>.Failure(
-                    $"UNPROCESSABLE: Không đủ bộ đề HANDED_OVER khả dụng cho ca thi: cần cấp {unsetTickets.Count} bộ đề không trùng lặp, hiện chỉ có {candidateSessionSets.Count} bộ đề khả dụng.");
-            }
-
-            if (request.AllowRandomShuffle)
-            {
-                OfficialExamSchedulingHelper.ShuffleInPlace(candidateSessionSets, _randomGenerator);
+                    $"UNPROCESSABLE: Chưa đủ bộ đề đã bàn giao cho ca thi: cần cấp {(plan.Shared ? 1 : unsetTickets.Count)} bộ đề, hiện chỉ có {candidateSessionSets.Count} bộ đề khả dụng.");
             }
 
             var distributedItems = new List<DistributeShiftTicketsItemDto>(unsetTickets.Count);
@@ -164,8 +186,8 @@ public sealed class DistributeShiftTicketsCommandHandler(
             return Result<DistributeShiftTicketsResponse>.Success(new DistributeShiftTicketsResponse(
                 shift.Id,
                 distributedItems.Count,
-                "Đã phân bổ thành công bộ đề thi từ kho HANDED_OVER, đảm bảo không trùng lặp đề trong ca thi.",
+                $"Đã phát đề cho {distributedItems.Count} thí sinh trong phòng.",
                 distributedItems));
-        }, cancellationToken);
+        }
     }
 }

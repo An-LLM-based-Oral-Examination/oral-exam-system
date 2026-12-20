@@ -103,4 +103,32 @@ public static class MockExamClockHelper
         var maxAllowedExpiresAt = ResolveMaxAllowedExpiresAt(session, baseDurationMinutes);
         return candidateExpiresAt > maxAllowedExpiresAt ? maxAllowedExpiresAt : candidateExpiresAt;
     }
+
+    public static DateTime ResolveEffectiveExpirationUtc(
+        MockExamSession session,
+        DateTime nowUtc,
+        int baseDurationMinutes)
+    {
+        if (session.PausedAt is DateTime pausedAt)
+        {
+            return ComputeClampedResumeExpiresAt(session, pausedAt, nowUtc, baseDurationMinutes);
+        }
+
+        return session.ExpiresAt;
+    }
+
+    public static bool IsSessionExpired(
+        MockExamSession session,
+        DateTime nowUtc,
+        int baseDurationMinutes,
+        int graceSeconds = 0)
+    {
+        if (!string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var effectiveExpiresAt = ResolveEffectiveExpirationUtc(session, nowUtc, baseDurationMinutes);
+        return nowUtc > effectiveExpiresAt.AddSeconds(graceSeconds);
+    }
 }

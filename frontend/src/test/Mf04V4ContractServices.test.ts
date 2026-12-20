@@ -259,7 +259,6 @@ describe('MF-04 v4.1 Wave 1 Foundation: Archetypes, Services, Writing Draft Stor
 
       const saved = await officialBlueprintService.save('course-1', {
         name: 'PEN401 v4.1',
-        requiredSetCount: 4,
         sections: [
           {
             orderIndex: 1,

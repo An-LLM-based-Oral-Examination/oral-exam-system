@@ -27,6 +27,7 @@ export interface ShiftTimeRangePickerProps {
   endAriaLabel?: string
   startTime: string
   endTime: string
+  originalStartTime?: string
   mode?: 'create' | 'edit'
   semesterBounds?: {
     startDate?: string
@@ -68,6 +69,7 @@ export function ShiftTimeRangePicker({
   endAriaLabel,
   startTime,
   endTime,
+  originalStartTime,
   mode = 'create',
   semesterBounds,
   disabled = false,
@@ -101,9 +103,16 @@ export function ShiftTimeRangePicker({
       return list
     }
     if (mode === 'edit' && startDate.getTime() <= referenceNowMs) {
+      const originalDate = originalStartTime ? new Date(originalStartTime) : null
+      const isKeepingOriginalStart =
+        originalDate !== null &&
+        !Number.isNaN(originalDate.getTime()) &&
+        startTime === formatLocalDateTimeInput(originalDate)
       list.push({
         tone: 'warning',
-        text: 'Khi cập nhật ca đã lên lịch, giờ bắt đầu mới cần ở trong tương lai.',
+        text: isKeepingOriginalStart
+          ? 'Ca thi đã qua giờ dự kiến nhưng chưa mở đề — bạn vẫn có thể lưu thay đổi thông tin phòng/nhân sự, hoặc bấm "Sau 10 phút" để dời giờ bắt đầu sang tương lai.'
+          : 'Khi cập nhật ca đã lên lịch, giờ bắt đầu mới cần ở trong tương lai.',
       })
     } else if (endDate.getTime() <= referenceNowMs) {
       list.push({
@@ -130,6 +139,7 @@ export function ShiftTimeRangePicker({
   }, [
     endTime,
     mode,
+    originalStartTime,
     referenceNowMs,
     semesterBounds?.code,
     semesterBounds?.endDate,

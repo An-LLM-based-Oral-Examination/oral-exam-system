@@ -7,6 +7,7 @@ namespace OralExamination.Domain.Entities;
 public sealed class GradingJob
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? WaitForSectionStateId { get; set; }
     public Guid SubmissionId { get; set; }
     public string Status { get; set; } = "pending";
     public int AttemptCount { get; set; }

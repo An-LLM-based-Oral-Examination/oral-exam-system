@@ -32,6 +32,7 @@ import {
   QuestionSubItemsEditor,
   type ExamQuestionItemDraft,
 } from '@/components/official-exams/QuestionSubItemsEditor'
+import { ReadingWordsEditor } from '@/components/official-exams/ReadingWordsEditor'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { useAuth } from '@/hooks/useAuth'
 import { canonicalRole } from '@/routes/routeAccess'
@@ -58,7 +59,11 @@ import {
   serializeQuestionItems,
   validateAuthoringConfigJson,
 } from '@/lib/examPaperAuthoring'
-import { getArchetypeMeta, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
+import {
+  getArchetypeMeta,
+  isEnglishCourseCode,
+  normalizeQuestionArchetype,
+} from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { userMessage } from '@/lib/userMessage'
@@ -370,12 +375,6 @@ export function CreatePracticeQuestionForm({
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
 
-  const selectedCourse = useMemo(
-    () => availableCourses.find((course) => course.id === courseId),
-    [availableCourses, courseId],
-  )
-  const selectedCourseCode = selectedCourse?.code ?? ''
-  const isLanguageExamCourse = isExamScope && isLanguageCourse(selectedCourseCode)
   const selectedQuestionType = useMemo(
     () => availableQuestionTypes.find((qt) => qt.id === selectedQuestionTypeId),
     [availableQuestionTypes, selectedQuestionTypeId],
@@ -385,16 +384,16 @@ export function CreatePracticeQuestionForm({
     : 'ORAL_STANDARD'
   const selectedArchetypeMeta = getArchetypeMeta(selectedArchetype)
   const supportsAudioStimulus =
-    isLanguageExamCourse &&
-    (selectedArchetype === 'STIMULUS_MULTI_ORAL' ||
-      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
-      selectedArchetype === 'ORAL_STANDARD')
-  const requiresAudioStimulus =
-    supportsAudioStimulus && selectedArchetype === 'AUDIO_PROMPT_ORAL'
+    isExamScope &&
+    (selectedArchetype === 'STIMULUS_MULTI_ORAL' || selectedArchetype === 'ORAL_STANDARD')
+  const requiresAudioStimulus = false
   const showAudioField = supportsAudioStimulus
+  const isReadingWordsArchetype = isExamScope && selectedArchetype === 'ORAL_CLOZE_READ_ALOUD'
   const requiresSubItems =
     isExamScope &&
-    (selectedArchetype === 'STIMULUS_MULTI_ORAL' || selectedArchetype === 'AUDIO_PROMPT_ORAL')
+    (selectedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
+      selectedArchetype === 'ORAL_CLOZE_READ_ALOUD')
   const showSubItemsEditor = requiresSubItems
   const supportsWritingConfig = isExamScope && selectedArchetype === 'TEXT_WRITING'
   const showWritingConfig = supportsWritingConfig
@@ -422,7 +421,11 @@ export function CreatePracticeQuestionForm({
     try {
       await speechService.speak(text, {
         preferExpressive: true,
-        stylePrompt: isLanguageCourse(selectedCourseCode) ? 'ent_natural_stress' : 'examiner_clear',
+        stylePrompt: isLanguageCourse(
+          availableCourses.find((course) => course.id === courseId)?.code ?? '',
+        )
+          ? 'ent_natural_stress'
+          : 'examiner_clear',
       })
     } catch (ttsError) {
       if (!isSpeechPlaybackCancellation(ttsError)) {
@@ -759,7 +762,11 @@ export function CreatePracticeQuestionForm({
     const nextSubItemErrors: Record<string, string> = {}
 
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
-    if (!availableClos.some((clo) => clo.id === selectedCloId)) {
+    const selectedCourseCode =
+      availableCourses.find((course) => course.id === courseId)?.code ?? ''
+    const allowMissingClo =
+      isEnglishCourseCode(selectedCourseCode) && availableClos.length === 0
+    if (!allowMissingClo && !availableClos.some((clo) => clo.id === selectedCloId)) {
       errors.cloId = 'Chọn CLO đang hoạt động của môn học trước khi lưu câu hỏi.'
     }
     if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
@@ -813,6 +820,12 @@ export function CreatePracticeQuestionForm({
           nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ tối đa 2 chữ số thập phân.'
         }
       })
+      if (isExamScope && selectedArchetype === 'AUDIO_PROMPT_ORAL') {
+        const clips = subItems.map((i) => i.promptTtsAudioKey?.trim())
+        if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length) {
+          errors.items = 'Mỗi câu hỏi con cần một tệp âm thanh riêng biệt.'
+        }
+      }
     }
     if (showWritingConfig) {
       const configJson = buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
@@ -923,7 +936,7 @@ export function CreatePracticeQuestionForm({
     try {
       const requestPayload = {
         courseId: courseId.trim(),
-        cloId: selectedCloId,
+        cloId: selectedCloId.trim() || null,
         ...(isExamScope ? { questionTypeId: selectedQuestionTypeId } : {}),
         title: title.trim(),
         content: content.trim(),
@@ -1627,8 +1640,8 @@ export function CreatePracticeQuestionForm({
                 }
               }}
               options={[
-                { value: 'practice', label: 'Kho Luyện tập & Thi thử (MF-01/02/05)' },
-                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật (MF-04 — bắt buộc chọn Loại câu hỏi)' }] : []),
+                { value: 'practice', label: 'Kho Luyện tập & Thi thử' },
+                ...(!isDepartmentHead ? [{ value: 'exam', label: 'Kho Đề thi thật' }] : []),
               ]}
               disabled={dialogBusy || Boolean(editingGeneratedTempId)}
               className="mt-1.5 w-full"
@@ -1654,13 +1667,12 @@ export function CreatePracticeQuestionForm({
                   const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
                   const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
                   const nextSupportsAudio =
-                    isLanguageExamCourse &&
-                    (nextArchetype === 'STIMULUS_MULTI_ORAL' ||
-                      nextArchetype === 'AUDIO_PROMPT_ORAL' ||
-                      nextArchetype === 'ORAL_STANDARD')
+                    isExamScope &&
+                    (nextArchetype === 'STIMULUS_MULTI_ORAL' || nextArchetype === 'ORAL_STANDARD')
                   const nextSupportsSubItems =
                     nextArchetype === 'STIMULUS_MULTI_ORAL' ||
-                    nextArchetype === 'AUDIO_PROMPT_ORAL'
+                    nextArchetype === 'AUDIO_PROMPT_ORAL' ||
+                    nextArchetype === 'ORAL_CLOZE_READ_ALOUD'
                   const nextSupportsWriting = nextArchetype === 'TEXT_WRITING'
 
                   if (!nextSupportsAudio) {
@@ -2000,21 +2012,46 @@ export function CreatePracticeQuestionForm({
 
               {showSubItemsEditor && (
                 <div className="mt-3">
-                  <QuestionSubItemsEditor
-                    items={subItems}
-                    minItems={requiresSubItems ? 1 : 0}
-                    maxItems={20}
-                    disabled={dialogBusy}
-                    errors={{
-                      ...(manualErrors.items ? { items: manualErrors.items } : {}),
-                      ...subItemErrors,
-                    }}
-                    onChange={(nextItems) => {
-                      setSubItems(nextItems)
-                      setSubItemErrors({})
-                      clearManualError('items')
-                    }}
-                  />
+                  {isReadingWordsArchetype ? (
+                    <ReadingWordsEditor
+                      items={subItems}
+                      min={1}
+                      max={20}
+                      disabled={dialogBusy}
+                      errors={{
+                        ...(manualErrors.items ? { items: manualErrors.items } : {}),
+                        ...subItemErrors,
+                      }}
+                      onChange={(nextItems) => {
+                        setSubItems(nextItems)
+                        setSubItemErrors({})
+                        clearManualError('items')
+                      }}
+                    />
+                  ) : (
+                    <QuestionSubItemsEditor
+                      items={subItems}
+                      minItems={requiresSubItems ? 1 : 0}
+                      maxItems={20}
+                      disabled={dialogBusy}
+                      supportsItemAudio={
+                        selectedArchetype === 'AUDIO_PROMPT_ORAL' ||
+                        selectedArchetype === 'STIMULUS_MULTI_ORAL'
+                      }
+                      courseId={courseId || undefined}
+                      questionId={savedQuestionId || null}
+                      onUploading={setIsUploadingAudio}
+                      errors={{
+                        ...(manualErrors.items ? { items: manualErrors.items } : {}),
+                        ...subItemErrors,
+                      }}
+                      onChange={(nextItems) => {
+                        setSubItems(nextItems)
+                        setSubItemErrors({})
+                        clearManualError('items')
+                      }}
+                    />
+                  )}
                 </div>
               )}
 

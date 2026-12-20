@@ -79,7 +79,8 @@ public sealed class UpdateKioskEnvironmentPolicyCommandHandler(IApplicationDbCon
                 return Result<KioskEnvironmentPolicyResponse>.Failure(OfficialExamErrors.ShiftNotFound);
             }
 
-            var conflict = await ShiftMutationGuard.Conflict(context, shift, deleting: false, ct);
+            var conflict = await ShiftMutationGuard.Conflict(
+                context, shift, deleting: false, ct, allowPastStartWhenUnopened: true);
             if (conflict is not null)
             {
                 return Result<KioskEnvironmentPolicyResponse>.Failure(conflict);
@@ -87,10 +88,16 @@ public sealed class UpdateKioskEnvironmentPolicyCommandHandler(IApplicationDbCon
 
             var oldValue = shift.AllowMultipleDisplays;
             var oldFocusMonitoring = shift.EnableFocusMonitoring;
+            var oldPolicyVersion = shift.PolicyVersion;
+            var newFocusMonitoring = request.EnableFocusMonitoring ?? shift.EnableFocusMonitoring;
+            var policyChanged = oldValue != request.AllowMultipleDisplays
+                || oldFocusMonitoring != newFocusMonitoring;
             var now = DateTime.UtcNow;
             shift.AllowMultipleDisplays = request.AllowMultipleDisplays;
-            shift.EnableFocusMonitoring = request.EnableFocusMonitoring ?? shift.EnableFocusMonitoring;
-            shift.PolicyVersion = Math.Max(1, shift.PolicyVersion);
+            shift.EnableFocusMonitoring = newFocusMonitoring;
+            shift.PolicyVersion = policyChanged
+                ? Math.Max(1, shift.PolicyVersion) + 1
+                : Math.Max(1, shift.PolicyVersion);
 
             context.AuditLogs.Add(new AuditLog
             {
@@ -98,8 +105,18 @@ public sealed class UpdateKioskEnvironmentPolicyCommandHandler(IApplicationDbCon
                 Action = "UPDATE_KIOSK_ENVIRONMENT_POLICY",
                 EntityName = nameof(RealExamSessionShift),
                 EntityId = request.ShiftId,
-                OldValues = JsonSerializer.Serialize(new { allowMultipleDisplays = oldValue, enableFocusMonitoring = oldFocusMonitoring }),
-                NewValues = JsonSerializer.Serialize(new { allowMultipleDisplays = request.AllowMultipleDisplays, enableFocusMonitoring = shift.EnableFocusMonitoring }),
+                OldValues = JsonSerializer.Serialize(new
+                {
+                    allowMultipleDisplays = oldValue,
+                    enableFocusMonitoring = oldFocusMonitoring,
+                    policyVersion = oldPolicyVersion
+                }),
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    allowMultipleDisplays = request.AllowMultipleDisplays,
+                    enableFocusMonitoring = shift.EnableFocusMonitoring,
+                    policyVersion = shift.PolicyVersion
+                }),
                 IpAddress = request.IpAddress,
                 CreatedAt = now
             });

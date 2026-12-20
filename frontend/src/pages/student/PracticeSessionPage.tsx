@@ -759,7 +759,7 @@ export const PracticeSessionPage: React.FC = () => {
             normalizedStatus === 'timed_out'
               ? 'Phiên luyện tập đã tự động kết thúc do quá thời gian không tương tác.'
               : 'Phiên luyện tập đã kết thúc trên máy chủ.',
-            'Phiên luyện tập đã kết thúc trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
+            'Phiên luyện tập đã kết thúc trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) để tạo phiên mới.',
           )
           return
         }
@@ -780,8 +780,8 @@ export const PracticeSessionPage: React.FC = () => {
           applyExpiredSessionState(
             problem.message,
             problem.status === 404
-              ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.'
-              : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
+              ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) để tạo phiên mới.'
+              : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) để tạo phiên mới.',
           )
         } else if (notifyUser) {
           setPageError(problem.message)
@@ -1990,8 +1990,8 @@ export const PracticeSessionPage: React.FC = () => {
         applyExpiredSessionState(
           problem.message,
           problem.status === 404
-            ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.'
-            : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) hoặc Thoát phiên để tạo phiên mới.',
+            ? 'Phiên luyện tập này không còn tồn tại trên máy chủ. Bạn có thể bấm Kết thúc phiên (X) để tạo phiên mới.'
+            : 'Phiên luyện tập đã hết hạn không tương tác. Bạn có thể bấm Kết thúc phiên (X) để tạo phiên mới.',
         )
         return
       }
@@ -3519,16 +3519,18 @@ export const PracticeSessionPage: React.FC = () => {
           tone="danger"
           icon={Square}
           eyebrow="Phiên luyện tập"
-          title="Kết thúc phiên luyện tập?"
+          title={isSessionExpired ? 'Phiên luyện tập đã hết hạn' : 'Kết thúc phiên luyện tập?'}
           message={
-            isRecording
-              ? 'Bản ghi đang thực hiện sẽ bị xóa. Các câu trả lời đã nộp trước đó vẫn được lưu.'
-              : mode === 'FULL_SESSION' && !runtime.fullSessionSubmitted
-                ? 'Các câu đã xác nhận trước đó vẫn được lưu. Bản trả lời chưa nộp của câu hiện tại sẽ không được ghi nhận.'
-                : 'Các câu đã nộp vẫn được lưu. Bản trả lời chưa nộp của câu hiện tại sẽ không được ghi nhận.'
+            isSessionExpired
+              ? 'Phiên luyện tập đã kết thúc trên máy chủ. Các câu đã nộp trước đó vẫn được lưu.'
+              : isRecording
+                ? 'Bản ghi đang thực hiện sẽ bị xóa. Các câu trả lời đã nộp trước đó vẫn được lưu.'
+                : mode === 'FULL_SESSION' && !runtime.fullSessionSubmitted
+                  ? 'Các câu đã xác nhận trước đó vẫn được lưu. Bản trả lời chưa nộp của câu hiện tại sẽ không được ghi nhận.'
+                  : 'Các câu đã nộp vẫn được lưu. Bản trả lời chưa nộp của câu hiện tại sẽ không được ghi nhận.'
           }
           confirmLabel={isCompleting ? 'Đang kết thúc…' : 'Kết thúc phiên'}
-          cancelLabel="Tiếp tục luyện"
+          cancelLabel={isSessionExpired ? 'Đóng hộp thoại' : 'Tiếp tục luyện'}
           pending={isCompleting}
           onCancel={() => setShowStopConfirmation(false)}
           onConfirm={() => void completeAndExit()}

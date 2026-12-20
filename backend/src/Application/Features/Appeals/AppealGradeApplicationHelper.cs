@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 
@@ -15,7 +16,7 @@ namespace OralExamination.Application.Features.Appeals;
 /// </summary>
 internal static class AppealGradeApplicationHelper
 {
-    internal static async Task ApplyApprovedAppealGradeAndRehashAsync(
+    internal static async Task<Result> ApplyApprovedAppealGradeAndRehashAsync(
         IApplicationDbContext context,
         AppealRequest appeal,
         decimal approvedScore,
@@ -76,42 +77,93 @@ internal static class AppealGradeApplicationHelper
                 .ThenInclude(q => q.Items)
             .ToListAsync(cancellationToken);
 
+        var regradeLecturerId = appeal.AssignedTo ?? fallbackLecturerId;
+        var regradeLecturerName = appeal.AssignedToUser?.FullName;
+        if (string.IsNullOrWhiteSpace(regradeLecturerName) && regradeLecturerId != Guid.Empty)
+        {
+            regradeLecturerName = await context.Users.AsNoTracking()
+                .Where(u => u.Id == regradeLecturerId)
+                .Select(u => u.FullName)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        var regraderLabel = string.IsNullOrWhiteSpace(regradeLecturerName)
+            ? "Giảng viên phúc khảo độc lập"
+            : regradeLecturerName.Trim();
+        var isPerQuestionAppeal = (appeal.SubmissionId.HasValue && appeal.SubmissionId.Value != Guid.Empty)
+            || appeal.TargetQuestionId.HasValue;
+        var appealScopeLabel = isPerQuestionAppeal ? "Phúc khảo câu hỏi" : "Phúc khảo toàn bài";
+        var appealDetailNote = string.IsNullOrWhiteSpace(normalizedNotes)
+            ? (isPerQuestionAppeal
+                ? $"Cập nhật điểm câu hỏi thành {approvedScore:0.##}/10."
+                : $"Điều chỉnh điểm toàn vé thành {approvedScore:0.##}/10.")
+            : normalizedNotes;
+        var appealReasonEntry = $"[{appealScopeLabel} - GV chấm lại: {regraderLabel}] {appealDetailNote}";
+
+        var auditedScore = approvedScore;
+        if (isPerQuestionAppeal)
+        {
+            var decisions = await MissingAnswerScores.Approved(context)
+                .Where(a => a.TicketId == appeal.TicketId && a.Id != appeal.Id)
+                .ToListAsync(cancellationToken);
+            if (appeal.TargetQuestionId.HasValue)
+            {
+                var assigned = ticketSetQuestions.FirstOrDefault(q => q.ExamQuestionId == appeal.TargetQuestionId);
+                if (assigned is null || (appeal.TargetItemId.HasValue
+                    ? !assigned.ExamQuestion.Items.Any(i => i.Id == appeal.TargetItemId)
+                    : assigned.ExamQuestion.Items.Count > 0))
+                {
+                    return Result.Failure("CONFLICT: Không xác định được câu hoặc ý đã giao.");
+                }
+
+                decisions.Add(appeal);
+            }
+
+            var total = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
+                ticketSubmissions.Concat(MissingAnswerScores.Project(decisions)),
+                ticketSetQuestions,
+                treatEmptyAsZero: true);
+            if (!total.HasValue)
+            {
+                return Result.Failure("CONFLICT: Không tính được tổng điểm sau phúc khảo.");
+            }
+
+            auditedScore = total.Value;
+        }
+
         var audit = await context.LecturerAudits
             .FirstOrDefaultAsync(a => a.TicketId == appeal.TicketId, cancellationToken);
         if (audit != null)
         {
-            if (!string.IsNullOrWhiteSpace(normalizedNotes))
+            var existingReason = audit.OverrideReason?.Trim();
+            if (!string.IsNullOrWhiteSpace(existingReason)
+                && existingReason.StartsWith("[ABSENT]", StringComparison.OrdinalIgnoreCase)
+                && auditedScore > 0m)
             {
-                audit.OverrideReason = normalizedNotes;
-            }
-
-            if (appeal.SubmissionId.HasValue && appeal.SubmissionId.Value != Guid.Empty)
-            {
-                audit.AuditedScore = OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
-                        ticketSubmissions,
-                        ticketSetQuestions,
-                        treatEmptyAsZero: true)
-                    ?? approvedScore;
+                var archivedAbsentReason = "[ĐÃ ĐIỀU CHỈNH VẮNG THI]" + existingReason["[ABSENT]".Length..];
+                audit.OverrideReason = $"{archivedAbsentReason}\n{appealReasonEntry}";
             }
             else
             {
-                audit.AuditedScore = approvedScore;
+                audit.OverrideReason = string.IsNullOrWhiteSpace(existingReason)
+                    ? appealReasonEntry
+                    : $"{existingReason}\n{appealReasonEntry}";
             }
+
+            audit.AuditedScore = auditedScore;
         }
-        else if (!appeal.SubmissionId.HasValue)
+        else if (!appeal.SubmissionId.HasValue || ticketSetQuestions.Count > 0)
         {
             audit = new LecturerAudit
             {
                 Id = Guid.NewGuid(),
                 TicketId = appeal.TicketId,
-                LecturerId = appeal.AssignedTo ?? fallbackLecturerId,
-                OriginalAiScore = appeal.OriginalScore
+                LecturerId = regradeLecturerId,
+                OriginalAiScore = (isPerQuestionAppeal ? null : appeal.OriginalScore)
                     ?? OfficialExamScoreAggregator.ComputeWeightedTicketAiScore(ticketSubmissions, ticketSetQuestions)
                     ?? 0m,
-                AuditedScore = approvedScore,
-                OverrideReason = string.IsNullOrWhiteSpace(normalizedNotes)
-                    ? "Điều chỉnh điểm toàn vé theo kết quả chấm lại phúc khảo."
-                    : normalizedNotes,
+                AuditedScore = auditedScore,
+                OverrideReason = appealReasonEntry,
                 IsLocked = true,
                 AuditedAt = DateTime.UtcNow
             };
@@ -169,5 +221,7 @@ internal static class AppealGradeApplicationHelper
             shift.CertificateThumbprint = pdfSigner?.GetActiveCertificateThumbprint() ?? shift.CertificateThumbprint;
             shift.CertificateSignedAt = DateTime.UtcNow;
         }
+
+        return Result.Success();
     }
 }

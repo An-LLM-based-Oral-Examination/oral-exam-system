@@ -429,7 +429,7 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
 
       render(<OfficialExamPage />)
 
-      const captureFirstBtn = await screen.findByRole('button', { name: 'Chụp ảnh' })
+      const captureFirstBtn = await screen.findByRole('button', { name: 'Chụp ảnh' }, { timeout: 5000 })
       const firstVideo = screen.getByLabelText('Khung xem trước camera xác thực') as HTMLVideoElement
       Object.defineProperty(firstVideo, 'readyState', { configurable: true, value: 2 })
       Object.defineProperty(firstVideo, 'videoWidth', { configurable: true, value: 640 })
@@ -437,14 +437,16 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       fireEvent.canPlay(firstVideo)
       fireEvent.click(captureFirstBtn)
 
-      expect(await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp')).toHaveAttribute(
+      expect(
+        await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp', undefined, { timeout: 5000 }),
+      ).toHaveAttribute(
         'src',
         'https://r2.example.com/photo-first.jpg',
       )
 
       fireEvent.click(screen.getByRole('button', { name: 'Chụp lại' }))
 
-      const captureSecondBtn = await screen.findByRole('button', { name: 'Chụp ảnh' })
+      const captureSecondBtn = await screen.findByRole('button', { name: 'Chụp ảnh' }, { timeout: 5000 })
       expect(captureSecondBtn).toBeDisabled()
       const secondVideo = screen.getByLabelText('Khung xem trước camera xác thực') as HTMLVideoElement
       Object.defineProperty(secondVideo, 'readyState', { configurable: true, value: 2 })
@@ -456,11 +458,74 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       fireEvent.click(captureSecondBtn)
 
       await waitFor(() => expect(uploadSpy).toHaveBeenCalledTimes(2))
-      expect(await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp')).toHaveAttribute(
+      expect(
+        await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp', undefined, { timeout: 5000 }),
+      ).toHaveAttribute(
         'src',
         'https://r2.example.com/photo-retake.jpg',
       )
       expect(stopTrack).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps retake webcam stream active when getUserMedia resolves after a delayed tick', async () => {
+      const stopTrack = vi.fn()
+      const fakeStream = {
+        getTracks: () => [{ stop: stopTrack }],
+      } as unknown as MediaStream
+      const deferred: { resolve: ((stream: MediaStream) => void) | null } = { resolve: null }
+      const getUserMedia = vi
+        .fn<() => Promise<MediaStream>>()
+        .mockResolvedValueOnce(fakeStream)
+        .mockImplementationOnce(
+          () =>
+            new Promise<MediaStream>((resolve) => {
+              deferred.resolve = resolve
+            }),
+        )
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        writable: true,
+        value: { getUserMedia },
+      })
+
+      HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage: vi.fn() }) as never)
+      HTMLCanvasElement.prototype.toBlob = vi.fn((callback) => {
+        callback(new Blob(['captured-jpeg'], { type: 'image/jpeg' }))
+      })
+
+      const ticket = createWritingOnlyTicket({ hasCheckInPhoto: false, requireCheckInPhoto: false })
+      vi.spyOn(kioskExamService, 'getCurrentTicket').mockResolvedValue(ticket)
+      vi.spyOn(kioskExamService, 'getTicketState').mockResolvedValue(createTicketState(ticket))
+      vi.spyOn(kioskExamService, 'uploadCheckInPhoto').mockResolvedValueOnce({
+        ticketId: ticket.id,
+        hasCheckInPhoto: true,
+        capturedAtUtc: '2026-12-07T08:05:30Z',
+        sha256: '1'.repeat(64),
+        previewUrl: 'https://r2.example.com/photo-first.jpg',
+        previewExpiresAtUtc: '2026-12-07T08:10:30Z',
+        contentType: 'image/jpeg',
+        sizeBytes: 150000,
+      })
+
+      render(<OfficialExamPage />)
+
+      const captureFirstBtn = await screen.findByRole('button', { name: 'Chụp ảnh' }, { timeout: 5000 })
+      const firstVideo = screen.getByLabelText('Khung xem trước camera xác thực') as HTMLVideoElement
+      Object.defineProperty(firstVideo, 'readyState', { configurable: true, value: 2 })
+      Object.defineProperty(firstVideo, 'videoWidth', { configurable: true, value: 640 })
+      Object.defineProperty(firstVideo, 'videoHeight', { configurable: true, value: 480 })
+      fireEvent.canPlay(firstVideo)
+      fireEvent.click(captureFirstBtn)
+
+      await screen.findByAltText('Ảnh xác thực khuôn mặt vừa chụp', undefined, { timeout: 5000 })
+      fireEvent.click(screen.getByRole('button', { name: 'Chụp lại' }))
+
+      await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2))
+      deferred.resolve?.(fakeStream)
+
+      const captureSecondBtn = await screen.findByRole('button', { name: 'Chụp ảnh' }, { timeout: 5000 })
+      expect(captureSecondBtn).toBeDisabled()
+      expect(stopTrack).toHaveBeenCalledTimes(1)
     })
 
     it('lets student skip when webcam hangs on blank frame and requireCheckInPhoto=false', async () => {

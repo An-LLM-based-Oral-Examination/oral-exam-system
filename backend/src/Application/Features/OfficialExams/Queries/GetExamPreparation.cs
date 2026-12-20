@@ -208,9 +208,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .GroupBy(s => s.CourseId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        var shiftsBySession = (await db.RealExamSessionShifts.AsNoTracking()
-            .Where(sh => visibleIds.Contains(sh.SessionId) && sh.Status != "cancelled")
-            .Select(sh => new { sh.SessionId, sh.MaxSeats, sh.StartTime, sh.EndTime, sh.IsExamPublished })
+        var shiftsBySession = (await ExamPaperRules.ActiveRooms(db, visibleIds)
             .ToListAsync(ct))
             .GroupBy(x => x.SessionId)
             .ToDictionary(g => g.Key, g => g.ToList());
@@ -220,6 +218,12 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .GroupBy(c => c.SessionId)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+
+        var previouslyRevoked = (await db.OfficialExamSessionSets.AsNoTracking()
+            .Where(ss => visibleIds.Contains(ss.SessionId) && ss.RevokedAt != null)
+            .Select(ss => ss.SessionId)
+            .Distinct()
+            .ToListAsync(ct)).ToHashSet();
 
         var handedOverRawBySession = (await db.OfficialExamSessionSets.AsNoTracking()
             .Where(ss => visibleIds.Contains(ss.SessionId) && ss.RevokedAt == null)
@@ -284,9 +288,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             var activeShiftCount = shifts.Count;
             var maxShiftSeats = shifts.Count > 0 ? shifts.Max(s => s.MaxSeats) : 0;
             var candCount = candidateCountBySession.GetValueOrDefault(x.Id);
-            var suggestedRequiredSetCount = ExamPaperRules.ComputeSuggestedRequiredSetCount(
-                shifts.Select(s => (s.StartTime, s.EndTime, s.MaxSeats)),
-                candCount);
+            var demand = ExamPaperRules.SetDemand(x.ExamDistributionMode, shifts, candCount);
 
             var sessionIsRevocable = string.Equals(x.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
                 && !shifts.Any(sh => sh.IsExamPublished);
@@ -364,7 +366,13 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 ApprovedSetCount = approvedSetCount,
                 HandedOverSetCount = handedOverCount,
                 RequiredSetCount = requiredSetCount,
-                SuggestedRequiredSetCount = suggestedRequiredSetCount,
+                x.ExamDistributionMode,
+                CanUpdateRequiredSetCount = r.ActorRole == UserRole.ExaminationOfficer && sessionIsRevocable
+                    && x.PreparationRequestedAt.HasValue && !x.HandedOverAt.HasValue && handedOverCount == 0
+                    && !previouslyRevoked.Contains(x.Id),
+                MinimumRequiredSetCount = demand.Minimum,
+                SuggestedRequiredSetCount = demand.Suggested,
+                IsSetCountEstimate = demand.IsEstimate,
                 ActiveShiftCount = activeShiftCount,
                 MaxShiftSeats = maxShiftSeats,
                 BlueprintVersion = blueprintVersion,

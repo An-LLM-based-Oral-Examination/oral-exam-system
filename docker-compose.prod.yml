@@ -9,7 +9,7 @@ services:
   postgres:
     command: >
       postgres
-      -c max_connections=300
+      -c max_connections=120
       -c shared_buffers=384MB
       -c effective_cache_size=1024MB
       -c work_mem=4MB
@@ -51,13 +51,21 @@ services:
       DOTNET_GCHeapHardLimitPercent: "75"
       DOTNET_GCConserveMemory: "5"
       DOTNET_TieredPGO: "1"
-      Gemini__Model: ${GEMINI_MODEL:-gemini-2.5-flash}
-      Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-2.5-flash}
+      Gemini__Model: ${GEMINI_MODEL:-gemini-3.8-flash}
+      Gemini__FastModel: ${GEMINI_FAST_MODEL:-gemini-3.5-flash-lite}
       Gemini__SttApiUrl: ${Gemini__SttApiUrl:-}
+      Gemini__LiveModel: ${GEMINI_LIVE_MODEL:-}
+      Gemini__LiveFallbackModels: ${GEMINI_LIVE_FALLBACK_MODELS:-}
       # Allow Edge/Google fallback by default until Gemini TTS quota is verified (set SPEECH_OFFICIAL_TTS_ONLY=true to restrict to Gemini).
       Speech__OfficialTtsOnly: "${SPEECH_OFFICIAL_TTS_ONLY:-${Speech__OfficialTtsOnly:-false}}"
       # Keep false so TTS falls back Edge -> Google Translate -> Gemini (isolating Gemini TTS quota).
       Speech__PreferGeminiTtsFallback: "${SPEECH_PREFER_GEMINI_TTS_FALLBACK:-${Speech__PreferGeminiTtsFallback:-false}}"
+      # Azure Speech Pronunciation Assessment — An toàn RAM VPS 6GB (container mem_limit=2560M, GC heap 75% ~1920M, ~640M headroom cho native Speech SDK + ffmpeg):
+      # - Gói Free F0: giữ AZURE_SPEECH_MAX_CONCURRENCY=1 (tối đa 1 kết nối đồng thời).
+      # - Gói trả phí S0 trên VPS 6GB (mem_limit 2560M): giữ AZURE_SPEECH_MAX_CONCURRENCY <= 2 để tránh OOM exit 137 khi chạy song song 12 worker Gemini.
+      AzureSpeech__MaxConcurrency: ${AZURE_SPEECH_MAX_CONCURRENCY:-1}
+      AzureSpeech__SecondaryRegion: ${AZURE_SPEECH_REGION_2:-}
+      AzureSpeech__EnabledCoursePrefixes: ${AZURE_SPEECH_ENABLED_COURSE_PREFIXES:-ENT,PEN}
     logging:
       driver: "json-file"
       options:

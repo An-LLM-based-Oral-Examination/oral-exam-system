@@ -59,7 +59,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             .AsNoTracking()
             .Include(s => s.Course)
                 .ThenInclude(c => c.AcademicProgram)
-            .Include(s => s.Slots)
+            .Include(s => s.Slots).ThenInclude(sl => sl.QuestionType)
             .FirstOrDefaultAsync(s => s.Id == request.StructureId, cancellationToken);
 
         if (structure is null || structure.Course is null || !structure.Course.IsActive)
@@ -79,7 +79,12 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             return Result<AvailableExamSetQuestionsResponseDto>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        // Nếu chỉ định SlotId -> tự động khớp Loại câu, Độ khó, CLO, BloomLevel, hành lang sub-items & yêu cầu Audio (v4.1)
+        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(structure.Course.AcademicProgram?.Code)
+            || (!string.IsNullOrWhiteSpace(structure.Course.Code)
+                && (structure.Course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
+                    || structure.Course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+
+        // Nếu chỉ định SlotId -> tự động khớp Loại câu, Độ khó (trừ Tiếng Anh), CLO, BloomLevel (trừ Tiếng Anh), hành lang sub-items & yêu cầu Audio (v4.1)
         ExamStructureSlot? targetSlot = null;
         Guid? effectiveQuestionTypeId = request.QuestionTypeId;
         Guid? effectiveCloId = request.CloId;
@@ -94,17 +99,25 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
                     "VALIDATION: SlotId không thuộc Khung đề thi thật này.");
             }
 
-            // Ràng buộc bắt buộc trên Slot (QuestionTypeId, Difficulty, và CloId/BloomLevel nếu Slot đã khóa)
+            // Ràng buộc bắt buộc trên Slot (QuestionTypeId, và Difficulty/CloId/BloomLevel nếu môn không phải Tiếng Anh hoặc Slot đã khóa)
             // luôn được áp dụng nghiêm ngặt, không cho query param ghi đè trả về câu sai chuẩn Slot.
             effectiveQuestionTypeId = targetSlot.QuestionTypeId;
-            effectiveDifficulty = targetSlot.Difficulty;
+            if (isEnglishCourse)
+            {
+                effectiveDifficulty = null;
+                effectiveBloomLevel = null;
+            }
+            else
+            {
+                effectiveDifficulty = targetSlot.Difficulty;
+                if (!string.IsNullOrWhiteSpace(targetSlot.BloomLevel))
+                {
+                    effectiveBloomLevel = targetSlot.BloomLevel;
+                }
+            }
             if (targetSlot.CloId.HasValue)
             {
                 effectiveCloId = targetSlot.CloId;
-            }
-            if (!string.IsNullOrWhiteSpace(targetSlot.BloomLevel))
-            {
-                effectiveBloomLevel = targetSlot.BloomLevel;
             }
         }
 
@@ -239,10 +252,30 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             var maxSubItems = targetSlot.MaxSubItems;
             questionQuery = questionQuery.Where(q => q.Items.Count() >= minSubItems && q.Items.Count() <= maxSubItems);
 
-            if (targetSlot.MaxAudioPlays.HasValue)
+            if (string.Equals(targetSlot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(targetSlot.QuestionType?.ArchetypeCode, QuestionArchetype.AudioPromptOral, StringComparison.OrdinalIgnoreCase))
+            {
+                questionQuery = questionQuery.Where(q => q.Items.Any()
+                    && q.Items.All(i => i.PromptTtsAudioKey != null && i.PromptTtsAudioKey.Trim() != "")
+                    && q.Items.Select(i => i.PromptTtsAudioKey).Distinct().Count() == q.Items.Count());
+            }
+            else if (targetSlot.MaxAudioPlays.HasValue || string.Equals(targetSlot.QuestionType?.Code, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase))
             {
                 questionQuery = questionQuery.Where(q => q.AudioObjectKey != null && q.AudioObjectKey.Trim() != "");
             }
+        }
+
+        if (targetSlot?.ItemGroupsJson != null || targetSlot?.RoleplayRulesJson != null)
+        {
+            var candidates = await questionQuery.Select(q => new
+            {
+                q.Id, q.Content, q.AuthoringConfigJson,
+                Items = q.Items.Select(i => new ExamQuestionItem
+                    { OrderIndex = i.OrderIndex, InternalWeight = i.InternalWeight, PromptText = i.PromptText, ExpectedAnswer = i.ExpectedAnswer, PromptTtsAudioKey = i.PromptTtsAudioKey }).ToList()
+            }).ToListAsync(cancellationToken);
+            var matches = candidates.Where(q => SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items, q.Content) == null)
+                .Select(q => q.Id).ToList();
+            questionQuery = questionQuery.Where(q => matches.Contains(q.Id));
         }
 
         var rawQuestions = await questionQuery

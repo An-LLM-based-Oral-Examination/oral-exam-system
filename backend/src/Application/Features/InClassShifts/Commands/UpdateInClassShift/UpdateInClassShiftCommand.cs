@@ -28,7 +28,7 @@ public sealed class UpdateInClassShiftCommandHandler(IApplicationDbContext conte
             var error = await InClassShiftMutationGuard.AuthorizeAsync(context, request.ActorUserId, shift, ct)
                 ?? await InClassShiftMutationGuard.CheckMutableAsync(context, shift, ct, deleting: false);
             if (error is not null) return Result.Failure(error);
-            if (!InClassShiftAcademicContext.IsOperational(shift.Class)) return Result.Failure(InClassShiftErrors.ClassNotFound);
+            if (!await InClassShiftAcademicContext.IsOperationalAsync(context, shift.Class, ct)) return Result.Failure(InClassShiftErrors.ClassNotFound);
             if (string.IsNullOrWhiteSpace(request.ShiftName) || request.ShiftName.Trim().Length > 255)
                 return Result.Failure("Tên ca thi phải có từ 1 đến 255 ký tự.");
             var start = ToUtc(request.StartTime);
@@ -116,6 +116,9 @@ public sealed class UpdateInClassShiftCommandHandler(IApplicationDbContext conte
 
                 if (requestedCloIds.Count == 0)
                     return Result.Failure(InClassShiftErrors.EmptySelectedClos);
+
+                if (requestedCloIds.Count > request.TotalQuestionsPerStudent)
+                    return Result.Failure($"UNPROCESSABLE: Số CLO đã chọn ({requestedCloIds.Count}) không được lớn hơn số câu hỏi mỗi sinh viên ({request.TotalQuestionsPerStudent}). Hãy tăng số câu/SV hoặc giảm bớt CLO.");
 
                 var matchedClos = await context.CourseClos
                     .AsNoTracking()

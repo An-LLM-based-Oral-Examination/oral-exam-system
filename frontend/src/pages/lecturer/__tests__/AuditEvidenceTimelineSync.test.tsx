@@ -23,6 +23,7 @@ vi.mock('@/services/officialExam.service', async (importOriginal) => {
       getAuditEvidence: vi.fn(),
       overrideScore: vi.fn(),
       lockTicket: vi.fn(),
+      finalizeShiftGrading: vi.fn(),
     },
   }
 })
@@ -68,6 +69,69 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
   afterEach(() => {
     cleanup()
     globalThis.fetch = originalFetch
+  })
+
+  it('updates the edited question as soon as saving succeeds without confirming the paper', async () => {
+    const paper = normalizeAuditEvidence({
+      ticketId: 't1', studentCode: 'SE123', fullName: 'Sinh viên', seatNumber: 1, status: 'AI_GRADED',
+      ticketTotalAiScore: 8, ticketTotalFinalScore: 8,
+      mainSubmissions: [1, 2].map(n => ({
+        submissionId: 'sub-' + n, examQuestionId: 'q-' + n, orderIndex: n, questionContent: 'Đề ' + n,
+        maxPoints: 2, aiScore: 8, finalScore: 8, weightedAiScore: 1.6, weightedFinalScore: 1.6,
+        confidenceScore: 0.9, transcriptWhisper: 'Bài làm',
+      })),
+    })
+    let finishRefresh!: (rows: AuditEvidenceItem[]) => void
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValueOnce([paper])
+      .mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
+    vi.mocked(officialExamService.overrideScore).mockResolvedValueOnce({ auditedScore: 8.2 } as Awaited<ReturnType<typeof officialExamService.overrideScore>>)
+    render(<MemoryRouter><AuditEvidencePage detailShiftId="shift-1" /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bài' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Chỉnh điểm' }))
+    fireEvent.change(await screen.findByLabelText('Điểm sau hậu kiểm'), { target: { value: '1.8' } })
+    fireEvent.change(screen.getByLabelText(/Lý do điều chỉnh/), { target: { value: 'Đã đối chiếu bản ghi âm' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu điểm' }))
+    expect(await screen.findByText(/^Đã chỉnh ·/)).toHaveTextContent('1.80 / 2.00 đ')
+    expect(officialExamService.overrideScore).toHaveBeenCalledWith('t1', expect.objectContaining({ submissionId: 'sub-1', auditedScore: 9 }))
+    await waitFor(() => expect(officialExamService.getAuditEvidence).toHaveBeenCalledTimes(2))
+    finishRefresh([{ ...paper, overrideReason: 'Đã đối chiếu bản ghi âm',
+      mainSubmissions: paper.mainSubmissions?.map((sub, i) => i === 0 ? { ...sub, finalScore: 9, weightedFinalScore: 1.8 } : sub) }])
+    const note = await screen.findByText(/Đã đối chiếu bản ghi âm/)
+    expect(note.closest('header')).toHaveTextContent('Ghi chú gần nhất của cả bài')
+    expect(screen.getAllByText(/Đã đối chiếu bản ghi âm/)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 2/ }))
+    expect(screen.getByText(/^Điểm AI ·/)).toHaveTextContent('1.60 / 2.00 đ')
+    expect(note).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: /Câu 1/ }))
+    expect(screen.getByText(/^Đã chỉnh ·/)).toHaveTextContent('1.80 / 2.00 đ')
+    expect(officialExamService.lockTicket).not.toHaveBeenCalled()
+  })
+
+  it('keeps the one-ticket shift pending until the examiner explicitly confirms the handoff', async () => {
+    const shift = {
+      id: 's1', sessionId: 'session', status: 'completed', roomLab: 'Lab 412', shiftName: 'IMG392',
+      startTime: '2026-12-15T07:31:00Z', endTime: '2026-12-15T08:16:00Z', examinerUserId: null,
+      proctorUserId: null, examinerName: null, proctorName: null, gradingFinalizedAt: null,
+    }
+    const finalizedAt = '2026-12-15T17:04:00Z'
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([shift])
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([normalizeAuditEvidence({
+      ticketId: 'ticket', submissionId: 'answer', studentCode: 'GAP201', fullName: 'Sinh viên', seatNumber: 1,
+      status: 'LOCKED', isLocked: true, isManuallyReviewed: true, aiScore: 5.6, finalScore: 6,
+    })])
+    vi.mocked(officialExamService.finalizeShiftGrading).mockImplementationOnce(async () => {
+      vi.mocked(officialExamService.getShifts).mockResolvedValue([{ ...shift, gradingFinalizedAt: finalizedAt }])
+      return { shiftId: shift.id, finalizedAt, alreadyFinalizedCount: 1, finalizedCount: 0, totalTickets: 1, message: 'Đã hoàn tất' }
+    })
+    render(<MemoryRouter><AuditEvidencePage detailShiftId={shift.id} /></MemoryRouter>)
+    expect(await screen.findByText('Chờ hoàn tất')).toBeInTheDocument()
+    expect(officialExamService.finalizeShiftGrading).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    const modal = await screen.findByRole('alertdialog')
+    fireEvent.click(within(modal).getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
+    expect(await screen.findByText('Đã hoàn tất hậu kiểm')).toBeInTheDocument()
+    expect(officialExamService.finalizeShiftGrading).toHaveBeenCalledExactlyOnceWith(shift.id)
+    expect(screen.queryByRole('button', { name: 'Hoàn tất hậu kiểm' })).toBeNull()
   })
 
   it('normalizes timelineMarkers safely and drops invalid entries', () => {

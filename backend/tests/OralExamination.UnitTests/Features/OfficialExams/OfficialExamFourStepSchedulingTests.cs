@@ -409,8 +409,14 @@ public sealed class OfficialExamFourStepSchedulingTests
         var officer = CreateUser(UserRole.ExaminationOfficer, "EO", 1);
         var proctor1 = CreateUser(UserRole.Proctor, "PR", 1);
         var proctor2 = CreateUser(UserRole.Proctor, "PR", 2);
+        var proctor3 = CreateUser(UserRole.Proctor, "PR", 3);
+        var proctor4 = CreateUser(UserRole.Proctor, "PR", 4);
+        var proctor5 = CreateUser(UserRole.Proctor, "PR", 5);
         var examiner1 = CreateUser(UserRole.Lecturer, "LEC", 1);
         var examiner2 = CreateUser(UserRole.Lecturer, "LEC", 2);
+        var examiner3 = CreateUser(UserRole.Lecturer, "LEC", 3);
+        var examiner4 = CreateUser(UserRole.Lecturer, "LEC", 4);
+        var examiner5 = CreateUser(UserRole.Lecturer, "LEC", 5);
         var student = CreateUser(UserRole.Student, "SV", 1);
 
         var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31) };
@@ -425,20 +431,24 @@ public sealed class OfficialExamFourStepSchedulingTests
             Status = "scheduled"
         };
 
-        context.Users.AddRange(officer, proctor1, proctor2, examiner1, examiner2, student);
+        context.Users.AddRange(
+            officer,
+            proctor1, proctor2, proctor3, proctor4, proctor5,
+            examiner1, examiner2, examiner3, examiner4, examiner5,
+            student);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.OfficialExamSessions.Add(session);
         await context.SaveChangesAsync();
 
         var handler = new BatchOpenExamShiftsCommandHandler(context);
-        var shift1Start = new DateTime(2026, 12, 15, 0, 30, 0, DateTimeKind.Utc);
-        var shift1End = new DateTime(2026, 12, 15, 2, 30, 0, DateTimeKind.Utc);
+        var shift1Start = DateTime.UtcNow.Date.AddDays(1).AddMinutes(30);
+        var shift1End = shift1Start.AddHours(2);
 
         // 1. Vượt trần vật lý 40 ghế/phòng (mặc định 24, tối đa 40) -> 422
         var overCap = await handler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca 1", shift1Start, shift1End,
-            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 41 } }), CancellationToken.None);
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 41, ProctorUserId = proctor1.Id, ExaminerUserId = examiner1.Id } }), CancellationToken.None);
         overCap.IsSuccess.Should().BeFalse();
         overCap.Error.Should().StartWith("UNPROCESSABLE:");
 
@@ -447,8 +457,8 @@ public sealed class OfficialExamFourStepSchedulingTests
             officer.Id, session.Id, "Ca 1", shift1Start, shift1End,
             new[]
             {
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "lab-301", MaxSeats = 24 }
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = proctor1.Id, ExaminerUserId = examiner1.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "lab-301", MaxSeats = 24, ProctorUserId = proctor2.Id, ExaminerUserId = examiner2.Id }
             }), CancellationToken.None);
         dupRoomInRequest.IsSuccess.Should().BeFalse();
         dupRoomInRequest.Error.Should().StartWith("CONFLICT:");
@@ -456,14 +466,14 @@ public sealed class OfficialExamFourStepSchedulingTests
         // 3. Truyền sai role cho proctorUserId (truyền lecturer thay vì proctor) -> 422
         var wrongProctorRole = await handler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca 1", shift1Start, shift1End,
-            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", ProctorUserId = examiner1.Id } }), CancellationToken.None);
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", ProctorUserId = examiner1.Id, ExaminerUserId = examiner2.Id } }), CancellationToken.None);
         wrongProctorRole.IsSuccess.Should().BeFalse();
         wrongProctorRole.Error.Should().StartWith("UNPROCESSABLE:");
 
         // 4. Truyền sai role cho examinerUserId (truyền proctor thay vì lecturer) -> 422
         var wrongExaminerRole = await handler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca 1", shift1Start, shift1End,
-            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", ExaminerUserId = proctor1.Id } }), CancellationToken.None);
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", ProctorUserId = proctor2.Id, ExaminerUserId = proctor1.Id } }), CancellationToken.None);
         wrongExaminerRole.IsSuccess.Should().BeFalse();
         wrongExaminerRole.Error.Should().StartWith("UNPROCESSABLE:");
 
@@ -474,7 +484,7 @@ public sealed class OfficialExamFourStepSchedulingTests
             {
                 new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = proctor1.Id, ExaminerUserId = examiner1.Id },
                 new BatchOpenExamShiftRoomDto { RoomLab = "LAB-302", MaxSeats = 24, ProctorUserId = proctor2.Id, ExaminerUserId = examiner2.Id },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-303", MaxSeats = 24 }
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-303", MaxSeats = 24, ProctorUserId = proctor3.Id, ExaminerUserId = examiner3.Id }
             }), CancellationToken.None);
 
         createdShift1.IsSuccess.Should().BeTrue();
@@ -489,8 +499,8 @@ public sealed class OfficialExamFourStepSchedulingTests
             shift1Start.AddHours(1), shift1End.AddHours(1),
             new[]
             {
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-304", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24 }
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-304", MaxSeats = 24, ProctorUserId = proctor4.Id, ExaminerUserId = examiner4.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = proctor5.Id, ExaminerUserId = examiner5.Id }
             }), CancellationToken.None);
         overlapRoom.IsSuccess.Should().BeFalse();
         overlapRoom.Error.Should().StartWith("CONFLICT:");
@@ -500,7 +510,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         var overlapProctor = await handler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca Giao Thoa Giám Thị",
             shift1Start.AddMinutes(30), shift1End.AddMinutes(30),
-            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-401", MaxSeats = 24, ProctorUserId = proctor1.Id } }), CancellationToken.None);
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-401", MaxSeats = 24, ProctorUserId = proctor1.Id, ExaminerUserId = examiner4.Id } }), CancellationToken.None);
         overlapProctor.IsSuccess.Should().BeFalse();
         overlapProctor.Error.Should().StartWith("CONFLICT:");
 
@@ -540,7 +550,13 @@ public sealed class OfficialExamFourStepSchedulingTests
             Status = "scheduled"
         };
 
-        context.Users.Add(officer);
+        var p1 = CreateUser(UserRole.Proctor, "PR", 1);
+        var p2 = CreateUser(UserRole.Proctor, "PR", 2);
+        var p3 = CreateUser(UserRole.Proctor, "PR", 3);
+        var e1 = CreateUser(UserRole.Lecturer, "EX", 1);
+        var e2 = CreateUser(UserRole.Lecturer, "EX", 2);
+        var e3 = CreateUser(UserRole.Lecturer, "EX", 3);
+        context.Users.AddRange(officer, p1, p2, p3, e1, e2, e3);
         context.Semesters.Add(semester);
         context.Courses.Add(course);
         context.Classes.Add(cls);
@@ -558,32 +574,34 @@ public sealed class OfficialExamFourStepSchedulingTests
         initialEstimate.Value.RecommendedTotalRooms.Should().Be(6);
         initialEstimate.Value.RecommendedAdditionalRooms.Should().Be(6, "khi chưa mở phòng nào cần mở thêm 6 phòng cho 122 SV");
 
-        var s1Start = new DateTime(2026, 12, 15, 0, 30, 0, DateTimeKind.Utc);
-        var s1End = new DateTime(2026, 12, 15, 2, 30, 0, DateTimeKind.Utc);
-        var s2Start = new DateTime(2026, 12, 15, 3, 0, 0, DateTimeKind.Utc);
-        var s2End = new DateTime(2026, 12, 15, 5, 0, 0, DateTimeKind.Utc);
+        var s1Start = DateTime.UtcNow.Date.AddDays(1).AddMinutes(30);
+        var s1End = s1Start.AddHours(2);
+        var s2Start = s1Start.AddHours(2).AddMinutes(30);
+        var s2End = s2Start.AddHours(2);
 
-        await shiftBatchHandler.Handle(new BatchOpenExamShiftsCommand(
+        var ca1Open = await shiftBatchHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca 1", s1Start, s1End,
             new[]
             {
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-302", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-303", MaxSeats = 24 }
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = p1.Id, ExaminerUserId = e1.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-302", MaxSeats = 24, ProctorUserId = p2.Id, ExaminerUserId = e2.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-303", MaxSeats = 24, ProctorUserId = p3.Id, ExaminerUserId = e3.Id }
             }), CancellationToken.None);
+        ca1Open.IsSuccess.Should().BeTrue(ca1Open.Error);
 
         var midEstimate = await estimateHandler.Handle(new GetOfficialExamEnrollmentEstimateQuery(officer.Id, session.Id), CancellationToken.None);
         midEstimate.IsSuccess.Should().BeTrue();
         midEstimate.Value.RecommendedAdditionalRooms.Should().Be(3, "đã mở 72 ghế cho 122 SV, còn thiếu 50 ghế nên đề xuất mở thêm ceil(50/24)=3 phòng");
 
-        await shiftBatchHandler.Handle(new BatchOpenExamShiftsCommand(
+        var ca2Open = await shiftBatchHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, session.Id, "Ca 2", s2Start, s2End,
             new[]
             {
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-302", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-303", MaxSeats = 24 }
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = p1.Id, ExaminerUserId = e1.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-302", MaxSeats = 24, ProctorUserId = p2.Id, ExaminerUserId = e2.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-303", MaxSeats = 24, ProctorUserId = p3.Id, ExaminerUserId = e3.Id }
             }), CancellationToken.None);
+        ca2Open.IsSuccess.Should().BeTrue(ca2Open.Error);
 
         var beforeEstimate = await estimateHandler.Handle(new GetOfficialExamEnrollmentEstimateQuery(officer.Id, session.Id), CancellationToken.None);
         beforeEstimate.IsSuccess.Should().BeTrue();
@@ -717,7 +735,11 @@ public sealed class OfficialExamFourStepSchedulingTests
         var structSingle = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseSingle.Id, CreatedBy = officer.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, IsActive = true };
         var sessionSingle = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseSingle.Id, SemesterId = semester.Id, Title = "PRN231", ExamDate = new DateOnly(2026, 12, 20), Status = "scheduled" };
 
-        context.Users.Add(officer);
+        var p1 = CreateUser(UserRole.Proctor, "PR", 1);
+        var p2 = CreateUser(UserRole.Proctor, "PR", 2);
+        var e1 = CreateUser(UserRole.Lecturer, "EX", 1);
+        var e2 = CreateUser(UserRole.Lecturer, "EX", 2);
+        context.Users.AddRange(officer, p1, p2, e1, e2);
         context.Semesters.Add(semester);
         context.Courses.Add(courseSingle);
         context.Classes.Add(classSingle);
@@ -729,13 +751,14 @@ public sealed class OfficialExamFourStepSchedulingTests
 
         var shiftHandler = new BatchOpenExamShiftsCommandHandler(context);
         var t0 = new DateTime(2026, 12, 20, 1, 0, 0, DateTimeKind.Utc);
-        await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
+        var singleOpen = await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, sessionSingle.Id, "Ca Duy Nhất", t0, t0.AddHours(2),
             new[]
             {
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-101", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-102", MaxSeats = 24 }
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-101", MaxSeats = 24, ProctorUserId = p1.Id, ExaminerUserId = e1.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-102", MaxSeats = 24, ProctorUserId = p2.Id, ExaminerUserId = e2.Id }
             }), CancellationToken.None);
+        singleOpen.IsSuccess.Should().BeTrue(singleOpen.Error);
 
         // Chưa đủ bộ đề HANDED_OVER (mới có 10 bộ < 13 SV của phòng lớn nhất) -> chặn 422
         for (var idx = 1; idx <= 10; idx++)
@@ -838,9 +861,10 @@ public sealed class OfficialExamFourStepSchedulingTests
 
         // Mới mở 1 phòng 24 ghế cho 40 SV -> Thiếu 16 ghế (cần mở thêm 1 phòng) -> chặn 422
         var c1Start = new DateTime(2026, 12, 21, 1, 0, 0, DateTimeKind.Utc);
-        await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
+        (await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, sessionSurplus.Id, "Ca 1", c1Start, c1Start.AddHours(2),
-            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-201", MaxSeats = 24 } }), CancellationToken.None);
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-201", MaxSeats = 24, ProctorUserId = p1.Id, ExaminerUserId = e1.Id } }), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
 
         var insufficientSeats = await allocHandler.Handle(
             new AutoAllocateSessionStudentsCommand(officer.Id, sessionSurplus.Id),
@@ -850,18 +874,20 @@ public sealed class OfficialExamFourStepSchedulingTests
         (await context.StudentExamTickets.CountAsync(t => t.Shift.SessionId == sessionSurplus.Id)).Should().Be(0);
 
         // Mở thêm LAB-202 cho Ca 1 và thêm Ca 2 gồm 2 phòng (LAB-201, LAB-202)
-        await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
+        (await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, sessionSurplus.Id, "Ca 1", c1Start, c1Start.AddHours(2),
-            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-202", MaxSeats = 24 } }), CancellationToken.None);
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-202", MaxSeats = 24, ProctorUserId = p2.Id, ExaminerUserId = e2.Id } }), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
 
         var c2Start = c1Start.AddHours(3);
-        await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
+        (await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, sessionSurplus.Id, "Ca 2", c2Start, c2Start.AddHours(2),
             new[]
             {
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-201", MaxSeats = 24 },
-                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-202", MaxSeats = 24 }
-            }), CancellationToken.None);
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-201", MaxSeats = 24, ProctorUserId = p1.Id, ExaminerUserId = e1.Id },
+                new BatchOpenExamShiftRoomDto { RoomLab = "LAB-202", MaxSeats = 24, ProctorUserId = p2.Id, ExaminerUserId = e2.Id }
+            }), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
 
         var surplusAlloc = await allocHandler.Handle(
             new AutoAllocateSessionStudentsCommand(officer.Id, sessionSurplus.Id),

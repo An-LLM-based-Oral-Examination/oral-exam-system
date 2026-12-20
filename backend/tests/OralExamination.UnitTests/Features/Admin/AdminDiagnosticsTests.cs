@@ -315,4 +315,80 @@ public class AdminDiagnosticsTests
         result.BoundedChannels.OfficialExamGradingQueue!.Count.Should().Be(7);
         result.BoundedChannels.OfficialExamGradingQueue.Capacity.Should().Be(1000);
     }
+
+    [Fact(DisplayName = "GetRuntimeDiagnosticsQueryHandler chỉ đếm 4 TaskType chuẩn, bỏ qua bản ghi không chuẩn để khớp 100% với GetDlqTasksQueryHandler")]
+    public async Task GetRuntimeDiagnostics_IgnoresNonCanonicalTaskTypes_MatchingGetDlqTasks()
+    {
+        await using var context = CreateDbContext();
+        var admin = new OralExamination.Domain.Entities.User
+        {
+            Id = Guid.NewGuid(),
+            Email = "admin.dlq.sync@fpt.edu.vn",
+            FullName = "Admin Sync",
+            Role = OralExamination.Domain.Enums.UserRole.Admin,
+            IsActive = true
+        };
+        var officer = new OralExamination.Domain.Entities.User
+        {
+            Id = Guid.NewGuid(),
+            Email = "eo.dlq.sync@fpt.edu.vn",
+            FullName = "Officer Sync",
+            Role = OralExamination.Domain.Enums.UserRole.ExaminationOfficer,
+            IsActive = true
+        };
+        context.Users.AddRange(admin, officer);
+        context.DeadLetterQueues.AddRange(
+            // Canonical rows (must be counted & listed)
+            new DlqEntity { TaskType = "PracticeGrading", FlowType = "PRACTICE", ManagedByRole = "admin", Status = "pending", ErrorMessage = "Canonical Practice" },
+            new DlqEntity { TaskType = "OfficialExamGrading", FlowType = "OFFICIAL_EXAM", ManagedByRole = "examination_officer", Status = "pending", ErrorMessage = "Canonical Official" },
+            // Non-canonical rows (must be excluded by both diagnostics and GetDlqTasks)
+            new DlqEntity { TaskType = "PRACTICE_GRADING", FlowType = "PRACTICE", ManagedByRole = "admin", Status = "pending", ErrorMessage = "Non-canonical 1" },
+            new DlqEntity { TaskType = "MOCK_EXAM_GRADING", FlowType = "MOCK_EXAM", ManagedByRole = "admin", Status = "pending", ErrorMessage = "Non-canonical 2" },
+            new DlqEntity { TaskType = "IN_CLASS_GRADING", FlowType = "IN_CLASS_EXAM", ManagedByRole = "admin", Status = "pending", ErrorMessage = "Non-canonical 3" },
+            new DlqEntity { TaskType = "WHISPER_TRANSCRIPTION", FlowType = "OFFICIAL_EXAM", ManagedByRole = "examination_officer", Status = "pending", ErrorMessage = "Non-canonical 4" });
+        await context.SaveChangesAsync();
+
+        var gradingQueueMock = new Mock<IGradingQueueChannel>();
+        gradingQueueMock.Setup(q => q.Count).Returns(0);
+        gradingQueueMock.Setup(q => q.Capacity).Returns(1000);
+        var abuseReaderMock = new Mock<IAbuseMetricsReader>();
+        abuseReaderMock.Setup(r => r.Snapshot(0)).Returns(new AbuseMetricsSnapshot(0, 0, 0, "api-process"));
+        var loginGuardMock = new Mock<ILoginAttemptGuard>();
+        loginGuardMock.Setup(g => g.Lockouts).Returns(0);
+        var metricsTrackerMock = new Mock<IRuntimeMetricsTracker>();
+        metricsTrackerMock.Setup(m => m.GetSnapshot()).Returns(new RuntimeMetricsSnapshot(
+            TotalRequests: 1, ServerErrors5xx: 0, ServerErrorRatePercent: 0, AverageLatencyMs: 1, P95LatencyMs: 2,
+            Uptime: TimeSpan.FromMinutes(1), WorkingSetMb: 50, GcTotalMemoryMb: 20, ThreadCount: 4));
+
+        var diagHandler = new GetRuntimeDiagnosticsQueryHandler(
+            context, gradingQueueMock.Object, abuseReaderMock.Object, loginGuardMock.Object, metricsTrackerMock.Object);
+        var diag = await diagHandler.Handle(new GetRuntimeDiagnosticsQuery(), CancellationToken.None);
+
+        var dlqHandler = new OralExamination.Application.Features.DeadLetterQueue.Queries.GetDlqTasks.GetDlqTasksQueryHandler(context);
+        var adminDlq = await dlqHandler.Handle(
+            new OralExamination.Application.Features.DeadLetterQueue.Queries.GetDlqTasks.GetDlqTasksQuery(
+                Status: "pending",
+                ManagedByRole: "admin",
+                FlowTypes: new System.Collections.Generic.List<string> { "PRACTICE", "MOCK_EXAM", "IN_CLASS_EXAM" },
+                ActorUserId: admin.Id),
+            CancellationToken.None);
+        var officerDlq = await dlqHandler.Handle(
+            new OralExamination.Application.Features.DeadLetterQueue.Queries.GetDlqTasks.GetDlqTasksQuery(
+                Status: "pending",
+                FlowType: "OFFICIAL_EXAM",
+                ManagedByRole: "examination_officer",
+                ActorUserId: officer.Id),
+            CancellationToken.None);
+
+        adminDlq.IsSuccess.Should().BeTrue();
+        adminDlq.Value.Should().ContainSingle(t => t.TaskType == "PracticeGrading");
+        officerDlq.IsSuccess.Should().BeTrue();
+        officerDlq.Value.Should().ContainSingle(t => t.TaskType == "OfficialExamGrading");
+
+        diag.DeadLetterQueue.TotalPending.Should().Be(2);
+        diag.DeadLetterQueue.ByFlowType.Practice.Should().Be(1);
+        diag.DeadLetterQueue.ByFlowType.MockExam.Should().Be(0);
+        diag.DeadLetterQueue.ByFlowType.InClassExam.Should().Be(0);
+        diag.DeadLetterQueue.ByFlowType.OfficialExam.Should().Be(1);
+    }
 }

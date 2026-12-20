@@ -1,3 +1,4 @@
+import {mergeWordLimits} from '@/lib/paperPresentation'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -39,7 +40,6 @@ import {
 import { courseCloService } from '@/services/courseClo.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
-import { isLanguageCourse } from '@/lib/courseLanguage'
 import type { CourseClo } from '@/types/courseClo.types'
 import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type {
@@ -351,14 +351,10 @@ function EditQuestionDraftForm({
     ? normalizeQuestionArchetype(selectedQuestionType?.archetypeCode ?? question.archetypeCode)
     : 'ORAL_STANDARD'
   const resolvedArchetypeMeta = getArchetypeMeta(resolvedArchetype)
-  const isLanguageExamCourse = isExamScope && isLanguageCourse(question.courseCode)
   const supportsAudioStimulus =
-    isLanguageExamCourse &&
-    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
-      resolvedArchetype === 'AUDIO_PROMPT_ORAL' ||
-      resolvedArchetype === 'ORAL_STANDARD')
-  const requiresAudioStimulus =
-    supportsAudioStimulus && resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+    isExamScope &&
+    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'ORAL_STANDARD')
+  const requiresAudioStimulus = false
   const hasExistingAudio = Boolean(audioObjectKey?.trim())
   const showAudioField = supportsAudioStimulus || (isExamScope && hasExistingAudio)
   const requiresSubItems =
@@ -597,6 +593,12 @@ function EditQuestionDraftForm({
           nextSubItemErrors[`item-${idx}-weight`] = 'Điểm nội bộ tối đa 2 chữ số thập phân.'
         }
       })
+      if (isExamScope && resolvedArchetype === 'AUDIO_PROMPT_ORAL') {
+        const clips = subItems.map((i) => i.promptTtsAudioKey?.trim())
+        if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length) {
+          nextErrors.items = 'Mỗi câu hỏi con cần một tệp âm thanh riêng biệt.'
+        }
+      }
     }
 
     if (showWritingConfig) {
@@ -688,8 +690,8 @@ function EditQuestionDraftForm({
       const effectiveAudioKey = showAudioField ? audioObjectKey?.trim() || null : null
       const shouldClearAudio = Boolean(question.audioObjectKey?.trim() && !effectiveAudioKey)
       const nextAuthoringConfig = showWritingConfig
-        ? buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
-        : null
+        ? mergeWordLimits(question.authoringConfigJson,buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+        : question.authoringConfigJson
       const hadAuthoringConfig = Boolean(question.authoringConfigJson?.trim())
       const hadSubItems = (question.items?.length ?? 0) > 0
       const v4Payload = {
@@ -874,10 +876,8 @@ function EditQuestionDraftForm({
                     const nextQt = availableQuestionTypes.find((qt) => qt.id === value)
                     const nextArchetype = normalizeQuestionArchetype(nextQt?.archetypeCode)
                     const nextSupportsAudio =
-                      isLanguageExamCourse &&
-                      (nextArchetype === 'STIMULUS_MULTI_ORAL' ||
-                        nextArchetype === 'AUDIO_PROMPT_ORAL' ||
-                        nextArchetype === 'ORAL_STANDARD')
+                      isExamScope &&
+                      (nextArchetype === 'STIMULUS_MULTI_ORAL' || nextArchetype === 'ORAL_STANDARD')
                     const nextSupportsSubItems =
                       nextArchetype === 'STIMULUS_MULTI_ORAL' ||
                       nextArchetype === 'AUDIO_PROMPT_ORAL'
@@ -1097,7 +1097,14 @@ function EditQuestionDraftForm({
               items={subItems}
               minItems={requiresSubItems ? 1 : 0}
               maxItems={20}
-              disabled={isSaving}
+              disabled={isSaving || isUploadingImage}
+              supportsItemAudio={
+                resolvedArchetype === 'AUDIO_PROMPT_ORAL' ||
+                resolvedArchetype === 'STIMULUS_MULTI_ORAL'
+              }
+              courseId={question.courseId}
+              questionId={question.id}
+              onUploading={setIsUploadingAudio}
               errors={{
                 ...(errors.items ? { items: errors.items } : {}),
                 ...subItemErrors,

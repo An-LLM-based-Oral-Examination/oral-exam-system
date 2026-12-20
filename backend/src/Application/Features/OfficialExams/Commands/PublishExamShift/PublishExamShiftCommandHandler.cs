@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.PublishExamShift;
@@ -44,6 +45,25 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             return Result.Failure(OfficialExamErrors.ShiftNotScheduledForPublish);
         }
 
+        var sessionStatus = shift.Session?.Status
+            ?? await context.OfficialExamSessions
+                .AsNoTracking()
+                .Where(s => s.Id == shift.SessionId)
+                .Select(s => s.Status)
+                .FirstOrDefaultAsync(cancellationToken);
+
+        if (string.Equals(sessionStatus, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure("CONFLICT: Kỳ thi đã kết thúc hoặc đã hủy, không thể mở đề thi.");
+        }
+
+        if (shift.EndTime != default && DateTime.UtcNow >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime))
+        {
+            return Result.Failure(
+                "CONFLICT: Ca thi đã quá giờ kết thúc dự kiến nên không thể mở đề thi. Vui lòng cập nhật lại khung giờ ca thi ở Bước 2 hoặc hủy ca.");
+        }
+
         var ticketStats = await context.StudentExamTickets
             .AsNoTracking()
             .Where(t => t.ShiftId == shift.Id)
@@ -61,6 +81,10 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
             return Result.Failure("CONFLICT: Không thể công bố đề thi khi vẫn còn vé thi trong ca chưa được gán bộ đề.");
         }
 
+        var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        if (!plan.IsValid)
+            return Result.Failure(ExamSetAllocationPlan.InvalidDistribution);
+
         var maxBlueprintDuration = await context.StudentExamTickets
             .AsNoTracking()
             .Where(t => t.ShiftId == shift.Id && t.SessionSetId.HasValue)
@@ -71,6 +95,34 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         {
             return Result.Failure(
                 $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({maxBlueprintDuration.Value} phút). Vui lòng điều chỉnh giờ ca thi trước khi công bố.");
+        }
+
+        if (!shift.ProctorUserId.HasValue || !shift.ExaminerUserId.HasValue)
+        {
+            return Result.Failure(
+                "CONFLICT: Ca thi phải được phân công đầy đủ Giám thị và Giám khảo trước khi mở đề thi.");
+        }
+
+        var proctorActive = await context.Users
+            .AsNoTracking()
+            .AnyAsync(
+                u => u.Id == shift.ProctorUserId.Value && u.IsActive && u.Role == UserRole.Proctor,
+                cancellationToken);
+        if (!proctorActive)
+        {
+            return Result.Failure(
+                "CONFLICT: Giám thị được phân công cho ca thi không hợp lệ hoặc đã ngừng hoạt động. Vui lòng phân công lại trước khi mở đề.");
+        }
+
+        var examinerActive = await context.Users
+            .AsNoTracking()
+            .AnyAsync(
+                u => u.Id == shift.ExaminerUserId.Value && u.IsActive && u.Role == UserRole.Lecturer,
+                cancellationToken);
+        if (!examinerActive)
+        {
+            return Result.Failure(
+                "CONFLICT: Giám khảo được phân công cho ca thi không hợp lệ hoặc đã ngừng hoạt động. Vui lòng phân công lại trước khi mở đề.");
         }
 
         shift.IsExamPublished = true;

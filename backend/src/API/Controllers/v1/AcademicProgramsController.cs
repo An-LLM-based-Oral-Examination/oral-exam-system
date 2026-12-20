@@ -1,7 +1,9 @@
 using System.Security.Claims;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.AcademicCatalog.Commands.AssignProgramDepartmentHead;
 using OralExamination.Application.Features.AcademicCatalog.Commands.CreateAcademicProgram;
 using OralExamination.Application.Features.AcademicCatalog.Commands.UpdateAcademicProgram;
@@ -114,13 +116,16 @@ public sealed class AcademicProgramsController(ISender sender) : ControllerBase
             _ => "Unprocessable Entity"
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(error);
+        var problem = new ProblemDetails
         {
             Status = statusCode,
             Title = title,
-            Detail = error,
+            Detail = cleanDetail,
             Type = $"https://oralexam.fpt.edu.vn/errors/academic-program-{statusCode}"
-        });
+        };
+        problem.Extensions["errorCode"] = extractedCode ?? ApiProblems.DefaultCode(statusCode);
+        return StatusCode(statusCode, problem);
     }
 }
 

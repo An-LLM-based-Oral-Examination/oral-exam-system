@@ -396,6 +396,14 @@ public sealed class AppealWorkflowPostgresTests(PostgresFixture fixture)
             var firstSubmission = new ExamQuestionSubmission { Ticket = ticket, ExamQuestion = firstQuestion, AiScore = 5m, FinalScore = 5m, GradingStatus = "audited" };
             var secondSubmission = new ExamQuestionSubmission { Ticket = ticket, ExamQuestion = secondQuestion, AiScore = 5m, FinalScore = 5m, GradingStatus = "audited" };
 
+            var independentRegrader = new User
+            {
+                Email = $"regrader-3step-{Guid.NewGuid():N}@test.local",
+                FullName = "Giảng viên Phúc khảo Độc lập",
+                Role = UserRole.Lecturer,
+                IsActive = true
+            };
+            seed.Users.Add(independentRegrader);
             seed.AddRange(
                 questionType, structure, section, slot1, slot2, firstQuestion, secondQuestion,
                 examSet, session, sessionSet, candidate, shift, ticket, firstSubmission, secondSubmission,
@@ -412,7 +420,7 @@ public sealed class AppealWorkflowPostgresTests(PostgresFixture fixture)
                 });
             await seed.SaveChangesAsync();
 
-            lecturerId = academic.Lecturer.Id;
+            lecturerId = independentRegrader.Id;
             ticketId = ticket.Id;
             shiftId = shift.Id;
 

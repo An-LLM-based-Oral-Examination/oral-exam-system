@@ -322,4 +322,292 @@ describe('AppealRegradeEvidenceDrawer (Single-Ticket BOLA Evidence + Follow-ups)
     expect(screen.queryByTestId('active-timeline-marker-detail')).not.toBeInTheDocument()
     expect(screen.queryByTestId('transcript-highlight')).not.toBeInTheDocument()
   })
+
+  it('renders PronunciationAssessmentCard on follow-up items with click-to-seek wired to follow-up audio', async () => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    vi.mocked(appealsService.getEvidence).mockResolvedValue({
+      ticketId: 'ticket-fu-pron',
+      studentCode: 'ENT180001',
+      fullName: 'Lê Thị B',
+      seatNumber: 3,
+      status: 'PUBLISHED',
+      audioR2Url: 'https://r2.example.com/main.webm',
+      audioHashSha256: 'd'.repeat(64),
+      transcriptWhisper: 'Main response',
+      aiScore: 7.5,
+      confidenceScore: 0.9,
+      isSuspicious: false,
+      suspiciousReason: null,
+      cotTrace: 'Main OK.',
+      finalScore: 7.5,
+      isLocked: true,
+      followUpItems: [
+        {
+          submissionId: 'sub-fu-pron-1',
+          followUpIndex: 1,
+          followUpPrompt: 'Can you elaborate on sustainable cities?',
+          transcriptWhisper: 'Cities need green parks.',
+          audioR2Url: 'https://r2.example.com/fu1.webm',
+          audioHashSha256: 'e'.repeat(64),
+          aiScore: 7.0,
+          finalScore: 7.0,
+          cotTrace: 'Good elaboration.',
+          pronunciationAssessment: {
+            provider: 'azure_speech',
+            assessmentMode: 'UNSCRIPTED',
+            locale: 'en-US',
+            accuracyScore: 75,
+            fluencyScore: 80,
+            prosodyScore: 78,
+            completenessScore: null,
+            pronunciationScore: 77.5,
+            speechRateWpm: 112,
+            pauseCount: 1,
+            mispronouncedWordCount: 0,
+            omissionCount: 0,
+            assessedAt: '2026-12-17T08:00:00Z',
+            words: [
+              {
+                word: 'parks',
+                offsetMs: 3200,
+                durationMs: 400,
+                accuracyScore: 72,
+                errorType: 'None',
+                phonemeIssues: [{ phoneme: 's', accuracyScore: 30 }],
+                suspectedMissingEnding: true,
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    render(<AppealRegradeEvidenceDrawer appealId="appeal-fu-pron" open onClose={vi.fn()} />)
+
+    const wordBtn = await screen.findByRole('button', { name: /parks/i })
+    expect(wordBtn.textContent).toContain('-s/-ed?')
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined)
+    try {
+      fireEvent.click(wordBtn)
+      await waitFor(() => expect(playSpy).toHaveBeenCalled())
+    } finally {
+      playSpy.mockRestore()
+    }
+  })
+
+  it('renders PronunciationAssessmentPanel status notices when Azure assessment is unavailable or pending', async () => {
+    globalThis.fetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new ArrayBuffer(8), { status: 200 }))
+
+    vi.mocked(appealsService.getEvidence).mockResolvedValue({
+      ticketId: 'ticket-pa-status',
+      studentCode: 'PEN190001',
+      fullName: 'Trần Văn C',
+      seatNumber: 5,
+      status: 'PUBLISHED',
+      audioR2Url: 'https://r2.example.com/main-pen.webm',
+      audioHashSha256: 'f'.repeat(64),
+      transcriptWhisper: 'Main PEN speaking response',
+      aiScore: 7.0,
+      confidenceScore: 0.85,
+      isSuspicious: false,
+      suspiciousReason: null,
+      cotTrace: 'OK.',
+      finalScore: 7.0,
+      isLocked: true,
+      pronunciationAssessment: null,
+      pronunciationAssessmentStatus: 'SERVICE_ERROR',
+      followUpItems: [
+        {
+          submissionId: 'sub-fu-pending',
+          followUpIndex: 1,
+          followUpPrompt: 'Follow-up prompt',
+          transcriptWhisper: 'Follow-up answer',
+          audioR2Url: 'https://r2.example.com/fu-pen.webm',
+          audioHashSha256: 'a'.repeat(64),
+          aiScore: 7.0,
+          finalScore: 7.0,
+          cotTrace: 'OK.',
+          pronunciationAssessment: null,
+          pronunciationAssessmentStatus: 'PENDING',
+        },
+      ],
+    })
+
+    render(<AppealRegradeEvidenceDrawer appealId="appeal-pa-status" open onClose={vi.fn()} />)
+
+    expect(await screen.findByText(/Dịch vụ chấm phát âm gặp lỗi/i)).toBeInTheDocument()
+    expect(screen.getByText(/Azure đang chấm phát âm/i)).toBeInTheDocument()
+  })
+
+  it('passes resolved maxWordPoints to PronunciationAssessmentPanel, hides NOT_ENABLED and MISSING panels, and avoids double-fetch on error', async () => {
+    vi.mocked(appealsService.getEvidence).mockRejectedValueOnce({
+      status: 500,
+      detail: 'Máy chủ đang bận.',
+    })
+
+    const { rerender } = render(
+      <AppealRegradeEvidenceDrawer appealId="appeal-err-once" open onClose={vi.fn()} />,
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Máy chủ đang bận.')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(appealsService.getEvidence).toHaveBeenCalledTimes(1)
+
+    vi.mocked(appealsService.getEvidence).mockResolvedValueOnce({
+      ticketId: 'ticket-pen-scale',
+      studentCode: 'PEN190010',
+      fullName: 'Phạm Minh D',
+      seatNumber: 2,
+      status: 'PUBLISHED',
+      audioR2Url: null,
+      audioHashSha256: null,
+      transcriptWhisper: null,
+      aiScore: 7.0,
+      confidenceScore: 0.9,
+      isSuspicious: false,
+      suspiciousReason: null,
+      cotTrace: null,
+      finalScore: 7.0,
+      isLocked: true,
+      mainSubmissions: [
+        {
+          submissionId: 'sub-w1',
+          examQuestionId: 'eq-p1',
+          questionItemId: 'item-1',
+          questionItemOrderIndex: 1,
+          orderIndex: 1,
+          questionTitle: 'Part 1',
+          questionContent: 'Read words',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: 'https://r2.example.com/w1.webm',
+          audioHashSha256: '1'.repeat(64),
+          transcriptWhisper: 'cities',
+          timestampsWhisper: null,
+          aiScore: 8.0,
+          confidenceScore: 0.9,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 8.0,
+          cotTrace: 'OK',
+          sectionId: 'sec-p1',
+          sectionOrderIndex: 1,
+          sectionTitle: 'Phần 1',
+          questionTypeName: 'Đọc từ',
+          maxPoints: 2.0,
+          questionItemWeight: 1,
+          weightedAiScore: 0.32,
+          weightedFinalScore: 0.32,
+          pronunciationAssessmentStatus: 'AVAILABLE',
+          pronunciationAssessment: {
+            provider: 'azure_speech',
+            assessmentMode: 'SCRIPTED',
+            locale: 'en-US',
+            accuracyScore: 71,
+            fluencyScore: 80,
+            prosodyScore: 76,
+            completenessScore: 100,
+            pronunciationScore: 75,
+            speechRateWpm: 110,
+            pauseCount: 0,
+            mispronouncedWordCount: 0,
+            omissionCount: 0,
+            assessedAt: '2026-12-19T08:00:00Z',
+            words: [
+              {
+                word: 'green',
+                offsetMs: 400,
+                durationMs: 300,
+                accuracyScore: 92,
+                errorType: 'None',
+                phonemeIssues: [],
+                suspectedMissingEnding: false,
+              },
+              {
+                word: 'cities',
+                offsetMs: 900,
+                durationMs: 350,
+                accuracyScore: 71,
+                errorType: 'None',
+                phonemeIssues: [{ phoneme: 'z', accuracyScore: 25 }],
+                suspectedMissingEnding: true,
+              },
+            ],
+          },
+        },
+        ...Array.from({ length: 4 }, (_, idx) => ({
+          submissionId: `sub-w${idx + 2}`,
+          examQuestionId: 'eq-p1',
+          questionItemId: `item-${idx + 2}`,
+          questionItemOrderIndex: idx + 2,
+          orderIndex: 1,
+          questionTitle: 'Part 1',
+          questionContent: 'Read words',
+          questionImageUrl: null,
+          questionImageDescription: null,
+          audioR2Url: idx === 0 ? null : `https://r2.example.com/w${idx + 2}.webm`,
+          audioHashSha256: null,
+          transcriptWhisper: null,
+          timestampsWhisper: null,
+          aiScore: 0,
+          confidenceScore: null,
+          isSuspicious: false,
+          suspiciousReason: null,
+          finalScore: 0,
+          cotTrace: null,
+          sectionId: 'sec-p1',
+          sectionOrderIndex: 1,
+          sectionTitle: 'Phần 1',
+          questionTypeName: 'Đọc từ',
+          maxPoints: 2.0,
+          questionItemWeight: 1,
+          weightedAiScore: 0,
+          weightedFinalScore: 0,
+          answerStatus: idx === 0 ? ('MISSING' as const) : ('RECORDED' as const),
+          pronunciationAssessmentStatus: idx === 0 ? ('SERVICE_ERROR' as const) : ('NOT_ENABLED' as const),
+          pronunciationAssessment: null,
+        })),
+      ],
+      followUpItems: [
+        {
+          submissionId: 'fu-not-enabled',
+          parentSubmissionId: 'sub-w1',
+          examQuestionId: 'eq-p1',
+          followUpIndex: 1,
+          followUpPrompt: 'Follow up',
+          transcriptWhisper: 'Answer',
+          audioR2Url: null,
+          audioHashSha256: null,
+          aiScore: 7.0,
+          finalScore: 7.0,
+          cotTrace: 'OK',
+          pronunciationAssessment: null,
+          pronunciationAssessmentStatus: 'NOT_ENABLED',
+        },
+      ],
+    })
+
+    rerender(<AppealRegradeEvidenceDrawer appealId="appeal-pen-scale" open onClose={vi.fn()} />)
+
+    const greenBtn = await screen.findByRole('button', { name: /green/i })
+    expect(greenBtn.textContent).toContain('0.40đ')
+    const citiesBtn = screen.getByRole('button', { name: /cities/i })
+    expect(citiesBtn.textContent).toContain('0.20đ')
+    expect(screen.queryByText(/Chưa bật chấm phát âm tự động/i)).not.toBeInTheDocument()
+
+    // Switch to MISSING item -> pronunciation panel must not render even if status is SERVICE_ERROR
+    fireEvent.click(screen.getByRole('tab', { name: /Ý 2/i }))
+    expect(screen.queryByText(/Dịch vụ chấm phát âm gặp lỗi/i)).not.toBeInTheDocument()
+
+    // Switch to NOT_ENABLED recorded item -> banner must remain hidden
+    fireEvent.click(screen.getByRole('tab', { name: /Ý 3/i }))
+    expect(screen.queryByText(/Chưa bật chấm phát âm tự động/i)).not.toBeInTheDocument()
+  })
 })

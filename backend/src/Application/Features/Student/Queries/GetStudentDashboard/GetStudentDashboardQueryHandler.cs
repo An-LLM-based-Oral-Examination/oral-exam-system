@@ -409,6 +409,13 @@ public sealed class GetStudentDashboardQueryHandler(
                 Status = t.Status,
                 ShiftStatus = t.Shift?.Status ?? string.Empty,
                 SubmittedAt = t.SubmittedAt,
+                IsAbsent = isGradeVisible
+                    && OralExamination.Application.Features.OfficialExams.Common.OfficialExamTicketScoreHelper.IsAbsent(t),
+                IsSuspended = isGradeVisible
+                    && OralExamination.Application.Features.OfficialExams.Common.OfficialExamTicketScoreHelper.IsSuspended(t),
+                SuspensionReason = isGradeVisible
+                    ? OralExamination.Application.Features.OfficialExams.Common.OfficialExamTicketScoreHelper.ExtractSuspensionReason(t)
+                    : null,
                 HasNoAnswers = isGradeVisible
                     && OralExamination.Application.Features.OfficialExams.Common.OfficialExamTicketScoreHelper.HasNoAnswers(t),
                 FinalScore = visibleScore,

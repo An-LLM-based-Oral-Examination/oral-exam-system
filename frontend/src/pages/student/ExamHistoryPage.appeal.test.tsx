@@ -59,6 +59,12 @@ beforeEach(() => {
   studentMocks.acknowledgeGrade.mockResolvedValue({})
 })
 describe('official result appeal controls', () => {
+  it('only offers a whole-paper appeal when the server restricts an absent or blank ticket', () => {
+    render(<OfficialExamScorecardView {...initial} onChangeAppealScope={vi.fn()}
+      grade={{ ...initial.grade, internalAppeal: { ...initial.grade.internalAppeal, wholeTicketOnly: true } }} />)
+    expect(screen.getByText('Toàn bài')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Phạm vi phúc khảo' })).toBeNull()
+  })
   it('keeps unpublished official tickets out of the results view', () => {
     expect(isPublishedOfficialTicket('PUBLISHED')).toBe(true)
     // Fail-closed: LOCKED without isGradesPublished or gradesPublishedAt must NOT leak results
@@ -307,10 +313,9 @@ describe('official result appeal controls', () => {
       />,
     )
 
-    const textarea = screen.getByLabelText(/Lý do phúc khảo/i) as HTMLTextAreaElement
-    const scopeSelect = screen.getByLabelText(/Phạm vi phúc khảo/i) as HTMLSelectElement
-    expect(textarea.disabled).toBe(true)
-    expect(scopeSelect.disabled).toBe(true)
+    expect(screen.queryByLabelText(/Lý do phúc khảo/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Phạm vi phúc khảo/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Đã hết hạn gửi đơn phúc khảo.')).toBeInTheDocument()
 
     rerender(
       <OfficialExamScorecardView

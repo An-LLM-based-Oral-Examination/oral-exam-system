@@ -21,16 +21,20 @@ type ShiftFilter = 'all' | 'attention' | 'reviewed' | 'published'
 
 const endedStatuses = new Set(['completed', 'closed', 'finalized', 'published'])
 
+const published = (shift: ExamShift) => shift.isGradesPublished || shift.status.trim().toLowerCase() === 'published'
+const reviewed = (shift: ExamShift) => !published(shift) && Boolean(shift.gradingFinalizedAt)
+const needsAttention = (shift: ExamShift) => !published(shift) && !shift.gradingFinalizedAt
+
 export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: OfficialExamSession[]; active: boolean; onWorkCount: (count: number | undefined) => void }) {
   const { user } = useAuth()
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [course, setCourse] = useState('ALL')
-  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set())
+  const [allLockedIds, setAllLockedIds] = useState<Set<string>>(new Set())
   const [counts, setCounts] = useState<Record<string, number | null>>({})
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [reload, setReload] = useState(0)
-  const [filter, setFilter] = useState<ShiftFilter>('all')
+  const [filter, setFilter] = useState<ShiftFilter>('attention')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
 
@@ -41,24 +45,25 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
       setLoading(true)
       setFailed(false)
       setCounts({})
-      setCompletedIds(new Set())
+      setAllLockedIds(new Set())
       onWorkCount(undefined)
       try {
         const assigned = await officialExamService.getShifts({ examinerUserId: user?.id }, signal)
         if (signal.aborted) return
         const list = assigned.filter((shift) => endedStatuses.has(shift.status.trim().toLowerCase()))
         setShifts(list)
+        onWorkCount(list.filter(needsAttention).length)
         setLoading(false)
-        const completed = new Set<string>()
+        const allLocked = new Set<string>()
         const nextCounts: Record<string, number | null> = {}
         for (let start = 0; start < list.length && !signal.aborted; start += 4) {
           const batch = await Promise.all(list.slice(start, start + 4).map(async (shift) => {
-            if (shift.isGradesPublished || ['published', 'finalized'].includes(shift.status.trim().toLowerCase())) {
+            if (published(shift) || shift.gradingFinalizedAt) {
               return [shift.id, 0] as const
             }
             try {
               const evidence = await officialExamService.getAuditEvidence(shift.id, signal)
-              if (evidence.length && evidence.every((item) => item.isLocked)) completed.add(shift.id)
+              if (evidence.length && evidence.every((item) => item.isLocked)) allLocked.add(shift.id)
               return [shift.id, countPendingAuditTickets(evidence, shift)] as const
             } catch {
               return [shift.id, null] as const
@@ -66,11 +71,8 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
           }))
           if (signal.aborted) return
           Object.assign(nextCounts, Object.fromEntries(batch))
-          setCompletedIds(new Set(completed))
+          setAllLockedIds(new Set(allLocked))
           setCounts({ ...nextCounts })
-        }
-        if (!signal.aborted && Object.values(nextCounts).every((count) => count !== null)) {
-          onWorkCount(Object.values(nextCounts).reduce<number>((total, count) => total + (count ?? 0), 0))
         }
       } catch {
         if (!signal.aborted) setFailed(true)
@@ -87,10 +89,6 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
   const sessionIds = new Set(shifts.map((shift) => shift.sessionId))
   const available = sessions.filter((session) => sessionIds.has(session.id))
   const { options: courseOptions, selectedCourse } = reviewCourseFilter(available, course)
-  const published = (shift: ExamShift) => shift.isGradesPublished || shift.status.trim().toLowerCase() === 'published'
-  const reviewed = (shift: ExamShift) => !published(shift) &&
-    (completedIds.has(shift.id) || shift.status.trim().toLowerCase() === 'finalized')
-  const needsAttention = (shift: ExamShift) => (counts[shift.id] ?? 0) > 0
   const query = search.trim().toLocaleLowerCase('vi-VN')
   const searched = shifts.filter((shift) => {
     const session = sessionsById.get(shift.sessionId)
@@ -129,7 +127,7 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
         <div className={ds.dividedList}>
           {filtered.slice((currentPage - 1) * SECTION_LIST_PAGE_SIZE, currentPage * SECTION_LIST_PAGE_SIZE).map((shift) => {
             const session = sessionsById.get(shift.sessionId)
-            const status = getShiftStatusBadgeMeta(shift, completedIds.has(shift.id))
+            const status = getShiftStatusBadgeMeta(shift, allLockedIds.has(shift.id))
             const shiftWindow = formatAuditShiftWindow(shift)
             const count = counts[shift.id]
             return (

@@ -132,14 +132,12 @@ public sealed class Mf04Wave1HotfixRegressionTests
         (await context.AuditLogs.AnyAsync(a => a.Action == "SHIFT_CLOSE_DEMOTE_UNCHECKED_IN_TICKET" && a.EntityId == untouchedTicket.Id))
             .Should().BeTrue();
 
-        var markAbsentRes = await new MarkAbsentTicketsCommandHandler(context)
-            .Handle(new MarkAbsentTicketsCommand(officer.Id, shift.Id), CancellationToken.None);
-        markAbsentRes.IsSuccess.Should().BeTrue(markAbsentRes.Error);
-        markAbsentRes.Value.MarkedCount.Should().Be(1);
-
         var finalizeRes = await new FinalizeShiftGradingCommandHandler(context)
             .Handle(new FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
         finalizeRes.IsSuccess.Should().BeTrue(finalizeRes.Error);
+        var absentAudit = await context.LecturerAudits.AsNoTracking().SingleAsync(a => a.TicketId == untouchedTicket.Id);
+        absentAudit.AuditedScore.Should().Be(0m);
+        absentAudit.OverrideReason.Should().StartWith("[ABSENT]");
 
         var publishRes = await new PublishGradesCommandHandler(context)
             .Handle(new PublishGradesCommand(shift.Id, officer.Id), CancellationToken.None);
@@ -359,7 +357,8 @@ public sealed class Mf04Wave1HotfixRegressionTests
             .OrderBy(s => s.SectionOrderIndex)
             .ToListAsync();
         sectionsAfterUnsuspend[0].Status.Should().Be(TicketSectionStatus.TimedOut);
-        sectionsAfterUnsuspend[1].Status.Should().Be(TicketSectionStatus.NotStarted);
+        sectionsAfterUnsuspend[1].Status.Should().Be(TicketSectionStatus.InProgress);
+        sectionsAfterUnsuspend[1].DeadlineUtc.Should().Be(now.AddMinutes(15));
 
         // 4. GetShiftAttendance sau Unsuspend: IsSuspended phải về false dù AuditLogs vẫn giữ lịch sử KIOSK_TICKET_SUSPENDED
         var attAfterUnsuspend = await new GetShiftAttendanceQueryHandler(context)
@@ -588,5 +587,73 @@ public sealed class Mf04Wave1HotfixRegressionTests
         staleRes.IsSuccess.Should().BeFalse();
         staleRes.Error.Should().Contain("STALE_DRAFT_VERSION");
         staleRes.Error.Should().Contain("[currentDraftVersion=3]");
+    }
+
+    [Fact]
+    public async Task FinalizeShiftGrading_WhenExpiredInProgressShiftSucceeds_TransitionsShiftStatusToCompleted()
+    {
+        var now = new DateTime(2026, 12, 16, 12, 10, 0, DateTimeKind.Utc);
+        var clock = new FixedTimeProvider(now);
+        await using var context = CreateDbContext();
+
+        var officer = new User { Id = Guid.NewGuid(), Email = "eo.fin@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
+        var examiner = new User { Id = Guid.NewGuid(), Email = "ex.fin@fpt.edu.vn", FullName = "Examiner", Role = UserRole.Lecturer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv.fin@fpt.edu.vn", FullName = "SV", StudentCode = "SE189001", Role = UserRole.Student, IsActive = true };
+        var semester = new Semester { Id = Guid.NewGuid(), Code = "FA26", Name = "Fall 2026", StartDate = new DateOnly(2026, 9, 1), EndDate = new DateOnly(2026, 12, 31), IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "SWD392", Credits = 3, SemesterId = semester.Id, IsActive = true };
+        var session = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = course.Id, SemesterId = semester.Id, Title = "FE SWD392", ExamDate = new DateOnly(2026, 12, 16), Status = "in_progress", CreatedBy = officer.Id };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca Expired",
+            RoomLab = "P305",
+            MaxSeats = 24,
+            StartTime = now.AddHours(-2),
+            EndTime = now.AddMinutes(-10),
+            ExaminerUserId = examiner.Id,
+            Status = ExamShiftWindow.InProgress,
+            IsExamPublished = true
+        };
+        var question = new ExamQuestion { Id = Guid.NewGuid(), CourseId = course.Id, Title = "Q1", Content = "Explain Clean Architecture", Difficulty = "medium", BloomLevel = "Understand", IsActive = true };
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.AiGraded,
+            SubmittedAt = now.AddMinutes(-15),
+            IsLocked = false
+        };
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            ExamQuestionId = question.Id,
+            TranscriptWhisper = "Domain stays at the center without infrastructure dependencies.",
+            AiScore = 8.5m,
+            FinalScore = 8.5m,
+            GradingStatus = "ai_graded",
+            SubmittedAt = now.AddMinutes(-15)
+        };
+
+        context.Users.AddRange(officer, examiner, student);
+        context.Semesters.Add(semester);
+        context.Courses.Add(course);
+        context.OfficialExamSessions.Add(session);
+        context.RealExamSessionShifts.Add(shift);
+        context.ExamQuestions.Add(question);
+        context.StudentExamTickets.Add(ticket);
+        context.ExamQuestionSubmissions.Add(submission);
+        await context.SaveChangesAsync();
+
+        var res = await new FinalizeShiftGradingCommandHandler(context, clock)
+            .Handle(new FinalizeShiftGradingCommand(examiner.Id, shift.Id), CancellationToken.None);
+
+        res.IsSuccess.Should().BeTrue(res.Error);
+        var updatedShift = await context.RealExamSessionShifts.AsNoTracking().SingleAsync(s => s.Id == shift.Id);
+        updatedShift.GradingFinalizedAt.Should().Be(now);
+        updatedShift.Status.Should().Be(ExamShiftWindow.Completed);
     }
 }

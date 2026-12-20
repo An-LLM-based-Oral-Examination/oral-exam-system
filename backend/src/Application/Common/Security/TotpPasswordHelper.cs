@@ -112,18 +112,6 @@ public static class TotpPasswordHelper
     }
 
     /// <summary>
-    /// Tính số giây còn lại trong chu kỳ hiện tại.
-    /// </summary>
-    public static int GetRemainingSeconds(DateTime? utcNow = null, int stepSeconds = DefaultStepSeconds)
-    {
-        var now = utcNow ?? DateTime.UtcNow;
-        long unixTimeSeconds = new DateTimeOffset(now, TimeSpan.Zero).ToUnixTimeSeconds();
-        long currentStep = unixTimeSeconds / stepSeconds;
-        long stepEndSeconds = (currentStep + 1) * stepSeconds;
-        return (int)(stepEndSeconds - unixTimeSeconds);
-    }
-
-    /// <summary>
     /// Xác thực mã OTP người dùng nhập vào.
     /// Hỗ trợ kiểm tra mã của chu kỳ hiện tại VÀ mã của chu kỳ liền trước (nếu còn trong grace period).
     /// </summary>
@@ -181,16 +169,4 @@ public static class TotpPasswordHelper
 
         return false;
     }
-
-    /// <summary>
-    /// Bí danh của ValidateCode để tương thích thuận tiện.
-    /// </summary>
-    public static bool ValidateOtp(
-        string secretKey,
-        string? enteredOtp,
-        DateTime? utcNow = null,
-        int stepSeconds = DefaultStepSeconds,
-        int gracePeriodSeconds = DefaultGracePeriodSeconds,
-        int digits = DefaultDigits) =>
-        ValidateCode(secretKey, enteredOtp, utcNow, stepSeconds, gracePeriodSeconds, digits);
 }

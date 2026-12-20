@@ -181,9 +181,18 @@ public class CourseCloOwnershipTests
         }
         if (reference == "inClassShift")
         {
+            var cls = new Class
+            {
+                Id = Guid.NewGuid(),
+                CourseId = course.Id,
+                Code = "SE1801",
+                Name = "SE1801",
+                IsActive = true
+            };
+            db.Classes.Add(cls);
             db.InClassExamShifts.Add(new InClassExamShift
             {
-                ClassId = Guid.NewGuid(),
+                ClassId = cls.Id,
                 LecturerId = Guid.NewGuid(),
                 ShiftName = "Shift",
                 TotpSecretKey = "JBSWY3DPEHPK3PXP",

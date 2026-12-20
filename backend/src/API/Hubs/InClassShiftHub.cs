@@ -13,6 +13,7 @@ public interface IInClassShiftClient
 {
     Task ReceiveGradingResult(PracticeAnswerDetailDto result);
     Task InClassSubmissionGraded(object payload);
+    Task InClassShiftClosed(object payload);
     Task InClassShiftGradesFinalized(object payload);
     Task ReceiveGradingError(Guid answerId, string error);
 }
@@ -80,8 +81,12 @@ public sealed class InClassShiftHub(IApplicationDbContext context) : Hub<IInClas
             throw new HubException("NOT_FOUND: Ca thi trong lớp không tồn tại.");
         }
 
+        var semesterInactive = shift.Class.SemesterId != Guid.Empty &&
+            await context.Semesters.AsNoTracking()
+                .AnyAsync(sem => sem.Id == shift.Class.SemesterId && !sem.IsActive, Context.ConnectionAborted);
         var academicContextActive = shift.Class.IsActive &&
             shift.Class.Course.IsActive &&
+            !semesterInactive &&
             (shift.Class.CourseOffering is null || shift.Class.CourseOffering.IsEnabled);
         if (!academicContextActive)
         {

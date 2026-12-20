@@ -128,6 +128,7 @@ public sealed class Option1NonFeReadinessRegressionTests
             EndTime = DateTime.UtcNow.AddHours(-1),
             ProctorUserId = proctor.Id,
             ExaminerUserId = examiner.Id,
+            IsExamPublished = true,
             Status = "completed",
             MaxSeats = 24
         };
@@ -468,6 +469,7 @@ public sealed class Option1NonFeReadinessRegressionTests
             EndTime = DateTime.UtcNow.AddHours(-1),
             ProctorUserId = proctor.Id,
             ExaminerUserId = examiner.Id,
+            IsExamPublished = true,
             Status = "completed",
             MaxSeats = 24
         };
@@ -996,7 +998,7 @@ public sealed class Option1NonFeReadinessRegressionTests
 
         var clo1 = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", BloomLevel = BloomLevel.Understand, OrderIndex = 1, IsActive = true };
         var clo2 = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO2", Description = "Evaluate", BloomLevel = BloomLevel.Evaluate, OrderIndex = 2, IsActive = true };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "Struct Q", TotalQuestions = 2, IsActive = true };
+        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = course.Id, CreatedBy = deptHead.Id, Name = "Struct Q", StructureKind = ExamStructureKind.Official, TotalQuestions = 2, IsActive = true };
 
         var qClo1Inactive = new ExamQuestion
         {

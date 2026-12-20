@@ -46,7 +46,11 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
         {
             return await context.ExecuteOfficialSessionAllocationAsync(
                 sessionId.Value,
-                ct => CommitLockedAsync(request, ct),
+                sessionCt => context.ExecuteShiftMutationAsync(
+                    request.ShiftId,
+                    true,
+                    ct => CommitLockedAsync(request, ct),
+                    sessionCt),
                 cancellationToken);
         }
 
@@ -158,10 +162,18 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
                 examSetCodes = validation.Value.SessionSets.Select(ss => ss.ExamSet.SetCode).ToArray()
             })
         });
-        if (prefix is null)
-            await context.SaveChangesAsync(cancellationToken);
-        else
-            await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, cancellationToken);
+        try
+        {
+            if (prefix is null)
+                await context.SaveChangesAsync(cancellationToken);
+            else
+                await ExamTicketCodeAllocator.SaveWithCollisionRetryAsync(context, codeAllocations, cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            return Result<BulkExamTicketImportCommitResult>.Failure(
+                "CONFLICT: Dữ liệu ghế ngồi, thí sinh hoặc bộ đề vừa bị thay đổi đồng thời. Vui lòng kiểm tra lại danh sách ca thi.");
+        }
 
         // A rare database collision may have caused a retry, so return the codes that were persisted.
         ticketResponses = ticketResponses.Select((response, index) => response with { ExamCode = tickets[index].ExamCode }).ToList();
@@ -170,6 +182,20 @@ public sealed class CommitExamRosterImportCommandHandler(IApplicationDbContext c
             request.ShiftId,
             tickets.Count,
             ticketResponses));
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is System.Data.Common.DbException dbEx
+                && string.Equals(dbEx.SqlState, "23505", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
@@ -202,9 +228,17 @@ internal static class BulkExamRosterImport
         if (shift?.Session is null)
             return Result<ValidationState>.Failure(OfficialExamErrors.ShiftNotFound);
 
-        if (string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
-            return Result<ValidationState>.Failure("CONFLICT: Không thể import danh sách vào ca thi đã kết thúc hoặc bị hủy.");
+        if (string.Equals(shift.Session.Status, "concluded", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(shift.Session.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            return Result<ValidationState>.Failure("CONFLICT: Không thể nhập danh sách vào kỳ thi đã kết thúc hoặc bị hủy.");
+
+        if (shift.IsExamPublished
+            || shift.PublishedAt.HasValue
+            || !string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+            return Result<ValidationState>.Failure("CONFLICT: Ca thi đã mở đề hoặc không còn ở trạng thái Đã lên lịch, không thể nhập thêm thí sinh.");
+
+        if (shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime) <= DateTime.UtcNow)
+            return Result<ValidationState>.Failure("CONFLICT: Ca thi đã quá giờ kết thúc dự kiến, không thể nhập thêm thí sinh.");
 
         var issues = new List<BulkExamTicketImportIssue>();
         if (inputRows.Count is 0 or > MaxRows)
@@ -299,37 +333,17 @@ internal static class BulkExamRosterImport
             }
         }
 
-        var candidateSessionSets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(
-            context,
-            shift.SessionId,
-            cancellationToken);
-        var assignedSessionSetIds = existingTickets.Where(ticket => ticket.SessionSetId.HasValue)
-            .Select(ticket => ticket.SessionSetId!.Value).ToHashSet();
-        var availableSets = candidateSessionSets.Where(ss => !assignedSessionSetIds.Contains(ss.Id)).ToList();
-        if (issues.Count == 0 && availableSets.Count < validRows.Count)
-            issues.Add(new(null, $"Thiếu bộ đề HANDED_OVER chưa gán: cần {validRows.Count}, hiện có {availableSets.Count}. Không tạo vé một phần."));
+        var shortage = await ExamSetAllocationPlan.CheckDemandAsync(context, shift.SessionId,
+            shift.Session.ExamDistributionMode, shift.Session.RequiredSetCount,
+            new Dictionary<Guid, int> { [shiftId] = validRows.Count }, cancellationToken);
+        if (shortage != null) issues.Add(new(null, shortage));
 
-        var plannedSets = availableSets.Take(validRows.Count).ToList();
-        if ((shift.IsExamPublished || string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
-            && plannedSets.Count > 0)
-        {
-            var plannedStructureIds = plannedSets
-                .Select(ss => ss.StructureId)
-                .Distinct()
-                .ToList();
-            var maxBlueprintDuration = plannedStructureIds.Count == 0
-                ? (int?)null
-                : await context.ExamStructures.AsNoTracking()
-                    .Where(st => plannedStructureIds.Contains(st.Id))
-                    .Select(st => (int?)st.DurationMinutes)
-                    .MaxAsync(cancellationToken);
-            var shiftDurationMinutes = (shift.EndTime - shift.StartTime).TotalMinutes;
-            if (maxBlueprintDuration.HasValue && shiftDurationMinutes < maxBlueprintDuration.Value)
-            {
-                issues.Add(new(null,
-                    $"SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({maxBlueprintDuration.Value} phút). Không thể xếp thêm thí sinh vào ca thi đã xuất bản hoặc đang diễn ra."));
-            }
-        }
+        var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
+        var plannedSets = plan.Reserve(shiftId, validRows.Count);
+        if (!plan.IsValid)
+            issues.Add(new(null, ExamSetAllocationPlan.InvalidDistribution));
+        else if (issues.Count == 0 && plannedSets.Count < validRows.Count)
+            issues.Add(new(null, $"Thiếu bộ đề HANDED_OVER chưa gán: cần {(plan.Shared ? 1 : validRows.Count)}, hiện có {plannedSets.Count}. Không tạo vé một phần."));
 
         var orderedIssues = issues.OrderBy(issue => issue.SourceRow ?? 0).ToList();
         var previewRows = normalized.Select(row => new BulkExamTicketImportPreviewRow(
@@ -340,7 +354,7 @@ internal static class BulkExamRosterImport
             row.IpAddress ?? string.Empty,
             orderedIssues.Where(issue => issue.SourceRow == row.SourceRow)
                 .Select(issue => issue.Message).ToList())).ToList();
-        var preview = new BulkExamTicketImportPreview(shiftId, validRows.Count, availableSets.Count,
+        var preview = new BulkExamTicketImportPreview(shiftId, validRows.Count, plannedSets.DistinctBy(s => s.ExamSetId).Count(),
             orderedIssues,
             plannedSets.Select(ss => ss.ExamSet.SetCode).ToList(),
             previewRows)

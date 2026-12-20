@@ -10,6 +10,8 @@ public partial class RealExamSessionShift
     public string ShiftName { get; set; } = null!;
     public string RoomLab { get; set; } = null!;
     public int MaxSeats { get; set; } = 24;
+    public DateTime? OriginalStartTime { get; set; }
+    public DateTime? OriginalEndTime { get; set; }
     public DateTime StartTime { get; set; }
     public DateTime EndTime { get; set; }
     public Guid? ProctorUserId { get; set; }
@@ -25,6 +27,7 @@ public partial class RealExamSessionShift
     public string? ExtensionSettingsJson { get; set; }
     public bool IsExamPublished { get; set; } = false;
     public DateTime? PublishedAt { get; set; }
+    public DateTime? GradingFinalizedAt { get; set; }
     public Guid? ExaminerUserId { get; set; }
     public string? CertificateHash { get; set; }
     public string? CertificateThumbprint { get; set; }

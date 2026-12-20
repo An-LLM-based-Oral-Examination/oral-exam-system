@@ -73,6 +73,7 @@ public static class OfficialExamProblemHelper
             OfficialExamErrors.SubmissionAlreadyExists => "SUBMISSION_ALREADY_EXISTS",
             OfficialExamErrors.AudioAlreadySealed => "AUDIO_ALREADY_SEALED",
             OfficialExamErrors.AudioNotSealed => "AUDIO_NOT_SEALED",
+            OfficialExamErrors.AudioObjectInvalid => "AUDIO_OBJECT_INVALID",
             OfficialExamErrors.AudioHashMismatch => "AUDIO_HASH_MISMATCH",
             OfficialExamErrors.AudioObjectKeyMismatch => "AUDIO_OBJECT_KEY_MISMATCH",
             OfficialExamErrors.AudioObjectNotFound => "AUDIO_OBJECT_NOT_FOUND",

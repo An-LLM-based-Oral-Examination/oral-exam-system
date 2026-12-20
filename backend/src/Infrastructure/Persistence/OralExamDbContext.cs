@@ -52,14 +52,17 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
     public virtual DbSet<OfficialExamSession> OfficialExamSessions { get; set; }
     public virtual DbSet<OfficialExamCandidate> OfficialExamCandidates { get; set; } = null!;
     public virtual DbSet<RealExamSessionShift> RealExamSessionShifts { get; set; }
+    public virtual DbSet<ExamRecoveryIncident> ExamRecoveryIncidents { get; set; }
     public virtual DbSet<StudentExamTicket> StudentExamTickets { get; set; }
     public virtual DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; set; }
+    public DbSet<PronunciationAssessment> PronunciationAssessments => Set<PronunciationAssessment>();
     public virtual DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; set; }
     public DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges => Set<KioskEmergencyExitChallenge>();
     public virtual DbSet<LecturerAudit> LecturerAudits { get; set; }
     public virtual DbSet<LecturerAuditDetail> LecturerAuditDetails { get; set; }
     public virtual DbSet<AppealRequest> AppealRequests { get; set; }
     public virtual DbSet<DeadLetterQueue> DeadLetterQueues { get; set; }
+    public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => Set<PendingRecordingDeletion>();
     public virtual DbSet<GradingJob> GradingJobs { get; set; }
     public virtual DbSet<AuditLog> AuditLogs { get; set; }
     public virtual DbSet<SystemConfig> SystemConfigs { get; set; } = null!;
@@ -1166,6 +1169,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.ExtensionSettingsJson).HasColumnName("extension_settings_json").HasColumnType("jsonb");
             entity.Property(e => e.IsExamPublished).HasColumnName("is_exam_published").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.PublishedAt).HasColumnName("published_at");
+            entity.Property(e => e.GradingFinalizedAt).HasColumnName("grading_finalized_at");
             entity.Property(e => e.ExaminerUserId).HasColumnName("examiner_user_id");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.HasIndex(e => e.SessionId).HasDatabaseName("ix_real_exam_shifts_session");
@@ -1189,8 +1193,26 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         });
 
         // 22. student_exam_tickets
+        modelBuilder.Entity<ExamRecoveryIncident>(entity =>
+        {
+            entity.ToTable("exam_recovery_incidents");
+            entity.Property(i => i.CompensationSeconds).HasDefaultValue(0);
+            entity.HasIndex(i => i.TicketId).IsUnique().HasFilter("\"Kind\" = 'SESSION_INTERRUPTED' AND \"Status\" IN ('OPEN','FORWARDED','APPROVED')");
+            entity.HasKey(i => i.Id);
+            entity.HasOne<StudentExamTicket>().WithMany().HasForeignKey(i => i.TicketId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(i => new { i.TicketId, i.Status });
+            entity.Property(i => i.Kind).HasMaxLength(40);
+            entity.Property(i => i.Status).HasMaxLength(30);
+            entity.Property(i => i.CaptureId).HasMaxLength(128);
+            entity.Property(i => i.Reason).HasMaxLength(500);
+        });
+
         modelBuilder.Entity<StudentExamTicket>(entity =>
         {
+            entity.Property(t => t.ResumeState).HasColumnName("resume_state").HasMaxLength(24);
+            entity.Property(t => t.CompensatedSeconds).HasColumnName("compensated_seconds").HasDefaultValue(0);
+            entity.Property(t => t.PendingAnswerCount).HasColumnName("pending_answer_count").HasDefaultValue(0);
+            entity.Property(t => t.LastSyncAt).HasColumnName("last_sync_at");
             entity.ToTable("student_exam_tickets", t =>
             {
                 t.HasCheckConstraint("ck_tickets_seat", "seat_number >= 1 AND seat_number <= 40");
@@ -1293,6 +1315,10 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         // 23. exam_question_submissions
         modelBuilder.Entity<ExamQuestionSubmission>(entity =>
         {
+            entity.Property(e => e.RequiresPronunciationReview).HasColumnName("requires_pronunciation_review");
+            entity.Property(e => e.SelectedTakeNumber).HasColumnName("selected_take_number");
+            entity.Property(e => e.RecordingFinalized).HasColumnName("recording_finalized");
+            entity.Property(e => e.RecordingCount).HasColumnName("recording_count");
             entity.ToTable("exam_question_submissions", t =>
             {
                 t.HasCheckConstraint("ck_submissions_grading_status", "grading_status IN ('draft', 'pending', 'transcribing', 'transcribed', 'ai_graded', 'audited', 'failed')");
@@ -1327,8 +1353,83 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        // 23b. pronunciation_assessments (3NF bảng #54 — 1:1 với exam_question_submissions)
+        modelBuilder.Entity<PronunciationAssessment>(entity =>
+        {
+            entity.ToTable("pronunciation_assessments", t =>
+            {
+                t.HasCheckConstraint("ck_pronunciation_assessments_mode", "assessment_mode IN ('SCRIPTED', 'UNSCRIPTED')");
+                t.HasCheckConstraint(
+                    "ck_pronunciation_assessments_scores",
+                    "accuracy_score BETWEEN 0 AND 100 AND fluency_score BETWEEN 0 AND 100 AND pronunciation_score BETWEEN 0 AND 100 AND (prosody_score IS NULL OR prosody_score BETWEEN 0 AND 100) AND (completeness_score IS NULL OR completeness_score BETWEEN 0 AND 100)");
+                t.HasCheckConstraint(
+                    "ck_pronunciation_assessments_counts",
+                    "pause_count >= 0 AND mispronounced_word_count >= 0 AND omission_count >= 0 AND (speech_rate_wpm IS NULL OR speech_rate_wpm >= 0)");
+            });
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.ExamSubmissionId).HasColumnName("exam_submission_id").IsRequired();
+            entity.Property(e => e.Provider).HasColumnName("provider").HasMaxLength(40).HasDefaultValue("azure_speech").IsRequired();
+            entity.Property(e => e.AssessmentMode).HasColumnName("assessment_mode").HasMaxLength(20).HasDefaultValue("UNSCRIPTED").IsRequired();
+            entity.Property(e => e.Locale).HasColumnName("locale").HasMaxLength(20).HasDefaultValue("en-US").IsRequired();
+            entity.Property(e => e.AccuracyScore).HasColumnName("accuracy_score").HasPrecision(5, 2).IsRequired();
+            entity.Property(e => e.FluencyScore).HasColumnName("fluency_score").HasPrecision(5, 2).IsRequired();
+            entity.Property(e => e.ProsodyScore).HasColumnName("prosody_score").HasPrecision(5, 2);
+            entity.Property(e => e.CompletenessScore).HasColumnName("completeness_score").HasPrecision(5, 2);
+            entity.Property(e => e.PronunciationScore).HasColumnName("pronunciation_score").HasPrecision(5, 2).IsRequired();
+            entity.Property(e => e.SpeechRateWpm).HasColumnName("speech_rate_wpm").HasPrecision(6, 2);
+            entity.Property(e => e.PauseCount).HasColumnName("pause_count").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.MispronouncedWordCount).HasColumnName("mispronounced_word_count").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.OmissionCount).HasColumnName("omission_count").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.WordDetailsJson)
+                .HasColumnName("word_details_json")
+                .HasColumnType("jsonb")
+                .HasDefaultValue("[]")
+                .IsRequired();
+            entity.Property(e => e.AssessedAt).HasColumnName("assessed_at").HasDefaultValueSql("CURRENT_TIMESTAMP").IsRequired();
+
+            entity.HasIndex(e => e.ExamSubmissionId)
+                .IsUnique()
+                .HasDatabaseName("uq_pronunciation_assessments_exam_submission_id");
+
+            entity.HasOne(e => e.ExamSubmission)
+                .WithOne(s => s.PronunciationAssessment)
+                .HasForeignKey<PronunciationAssessment>(e => e.ExamSubmissionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RecordingTake>(entity =>
+        {
+            entity.ToTable("recording_takes");
+            entity.HasKey(e => new { e.SubmissionId, e.TakeNumber });
+            entity.HasOne<ExamQuestionSubmission>().WithMany(e => e.RecordingTakes)
+                .HasForeignKey(e => e.SubmissionId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(e => e.SubmissionId).HasColumnName("submission_id");
+            entity.Property(e => e.TakeNumber).HasColumnName("take_number");
+            entity.Property(e => e.ObjectKey).HasColumnName("object_key");
+            entity.HasIndex(e => e.ObjectKey).IsUnique();
+            entity.Property(e => e.Hash).HasColumnName("hash");
+            entity.Property(e => e.VerifiedAt).HasColumnName("verified_at");
+            entity.Property(e => e.InitialTranscript).HasColumnName("initial_transcript");
+            entity.Property(e => e.Transcript).HasColumnName("transcript");
+            entity.Property(e => e.EditRatio).HasColumnName("edit_ratio");
+            entity.Property(e => e.Timestamps).HasColumnName("timestamps");
+            entity.Property(e => e.TimeSpentSeconds).HasColumnName("time_spent_seconds");
+        });
+
+        modelBuilder.Entity<PendingRecordingDeletion>(entity =>
+        {
+            entity.ToTable("pending_recording_deletions");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.ObjectKey).HasColumnName("object_key").HasMaxLength(512);
+            entity.Property(e => e.DeleteAfterUtc).HasColumnName("delete_after_utc");
+            entity.HasIndex(e => e.DeleteAfterUtc);
+        });
+
         modelBuilder.Entity<GradingJob>(entity =>
         {
+            entity.Property(e => e.WaitForSectionStateId).HasColumnName("wait_for_section_state_id");
             entity.ToTable("grading_jobs", t =>
             {
                 t.HasCheckConstraint("ck_grading_jobs_status", "status IN ('pending', 'processing', 'completed', 'failed')");
@@ -1485,6 +1586,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
         {
             entity.ToTable("appeal_requests", t =>
             {
+                t.HasCheckConstraint("ck_appeal_requests_scope", "(target_item_id IS NULL OR target_question_id IS NOT NULL) AND (target_question_id IS NULL OR submission_id IS NULL)");
                 t.HasCheckConstraint("ck_appeal_requests_status", "status IN ('SUBMITTED_TO_EXAM_OFFICE', 'ASSIGNED_TO_LECTURER', 'REGRADED_BY_LECTURER', 'APPROVED', 'REJECTED', 'CANCELLED')");
                 t.HasCheckConstraint("ck_appeal_requests_scores", "(original_score IS NULL OR (original_score >= 0 AND original_score <= 10.00)) AND (proposed_score IS NULL OR (proposed_score >= 0 AND proposed_score <= 10.00))");
             });
@@ -1494,6 +1596,8 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.StudentId).HasColumnName("student_id").IsRequired();
             entity.Property(e => e.SessionId).HasColumnName("session_id").IsRequired();
             entity.Property(e => e.SubmissionId).HasColumnName("submission_id");
+            entity.Property(e => e.TargetQuestionId).HasColumnName("target_question_id");
+            entity.Property(e => e.TargetItemId).HasColumnName("target_item_id");
             entity.Property(e => e.Reason).HasColumnName("reason").IsRequired();
             entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(40).HasDefaultValue("SUBMITTED_TO_EXAM_OFFICE").IsRequired();
             entity.Property(e => e.AssignedTo).HasColumnName("assigned_to");

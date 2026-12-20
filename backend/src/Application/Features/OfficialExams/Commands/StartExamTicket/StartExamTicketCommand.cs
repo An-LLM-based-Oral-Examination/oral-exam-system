@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
+using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
@@ -12,7 +13,9 @@ public sealed record StartExamTicketCommand(
     Guid TicketId,
     DateTime AtUtc,
     string? DeviceId,
-    string? KioskSessionToken) : IRequest<Result<StartExamTicketResponse>>;
+    string? KioskSessionToken,
+    string? KioskVersion = null,
+    bool SupportsRecovery = false, bool RequireApproval = false) : IRequest<Result<StartExamTicketResponse>>;
 
 public sealed record StartExamTicketResponse(
     Guid TicketId,
@@ -24,13 +27,26 @@ public sealed record StartExamTicketResponse(
     bool AutoSubmittedOnTimeout);
 
 public sealed class StartExamTicketCommandHandler(
-    IApplicationDbContext context)
+    IApplicationDbContext context,
+    KioskSecurityOptions? kioskSecurityOptions = null)
     : IRequestHandler<StartExamTicketCommand, Result<StartExamTicketResponse>>
 {
+    private const string CheckInPhotoRequiredError =
+        "CONFLICT: CHECK_IN_PHOTO_REQUIRED — Bắt buộc chụp ảnh xác thực khuôn mặt hoặc được Giám thị xác minh trực tiếp trước khi bắt đầu làm bài.";
+
+    private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
+
     public async Task<Result<StartExamTicketResponse>> Handle(
         StartExamTicketCommand request,
         CancellationToken cancellationToken)
     {
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<StartExamTicketResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
         var actorIsStudent = request.ActorUserId != Guid.Empty && await context.Users
             .AsNoTracking()
             .AnyAsync(user => user.Id == request.ActorUserId && user.IsActive && user.Role == UserRole.Student, cancellationToken);
@@ -65,18 +81,40 @@ public sealed class StartExamTicketCommandHandler(
                     return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
                 }
 
+                var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+                if (!ticket.ExamStartedAt.HasValue
+                    && ticket.Shift.EndTime != default
+                    && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftClosed);
+                }
+
+                if (!ticket.ExamStartedAt.HasValue
+                    && RequiresCheckInPhoto(ticket)
+                    && !HasAcceptedCheckInIdentity(ticket))
+                {
+                    return Result<StartExamTicketResponse>.Failure(CheckInPhotoRequiredError);
+                }
+
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
                     ticket,
                     request.DeviceId,
                     request.KioskSessionToken,
                     requireSessionToken: true,
-                    requireBoundDevice: true);
+                    requireBoundDevice: true, requiresExamAccess: true);
                 if (deviceError is not null)
                 {
                     return Result<StartExamTicketResponse>.Failure(deviceError);
                 }
 
-                var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+                // Protect the ticket even if connectivity is lost before the first recovery poll.
+                if (request.RequireApproval && !ticket.ExamStartedAt.HasValue) ticket.ResumeState = "ACTIVE";
+                if ((request.SupportsRecovery || request.RequireApproval) && ticket.LastSyncAt is null)
+                {
+                    ticket.LastSyncAt = nowUtc;
+                    await context.SaveChangesAsync(ct);
+                }
+
                 var outcome = await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(
                     context,
                     ticket,
@@ -96,4 +134,13 @@ public sealed class StartExamTicketCommandHandler(
             },
             cancellationToken);
     }
+
+    private bool RequiresCheckInPhoto(StudentExamTicket ticket) =>
+        !string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.Disabled, StringComparison.Ordinal)
+        || (_kioskSecurityOptions.RequireCheckInPhoto && string.IsNullOrWhiteSpace(ticket.Shift.CheckInPhotoPolicy));
+
+    private static bool HasAcceptedCheckInIdentity(StudentExamTicket ticket) =>
+        !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey)
+        || (string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal)
+            && string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Confirmed, StringComparison.Ordinal));
 }

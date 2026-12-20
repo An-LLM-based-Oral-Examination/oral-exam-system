@@ -373,13 +373,13 @@ public sealed class Round2Mf04AndSwaggerHardeningTests
 
         var assignAgain = await assignHandler.Handle(new AssignAppealLecturerCommand(appealId, officer.Id, lecturer.Id), CancellationToken.None);
         assignAgain.IsSuccess.Should().BeFalse();
-        assignAgain.Error.Should().Contain("SUBMITTED_TO_EXAM_OFFICE");
+        assignAgain.Error.Should().StartWith("CONFLICT:").And.Contain("đã được phân công cho giảng viên hiện tại");
         assignAgain.Error.Should().NotContain("PENDING");
 
         var batchAssignAgain = await new BatchAssignAppealsCommandHandler(context, new BatchAssignAppealsCommandValidator())
             .Handle(new BatchAssignAppealsCommand(officer.Id, [new AppealAssignmentItemDto { AppealId = appealId, LecturerId = lecturer.Id }]), CancellationToken.None);
         batchAssignAgain.IsSuccess.Should().BeFalse();
-        batchAssignAgain.Error.Should().Contain("SUBMITTED_TO_EXAM_OFFICE");
+        batchAssignAgain.Error.Should().StartWith("CONFLICT:").And.Contain("không còn ở trạng thái chờ phân công");
         batchAssignAgain.Error.Should().NotContain("PENDING");
 
         // 4. Move to REGRADED_BY_LECTURER & Reject -> APPEAL_DECIDED has Vietnamese text + appealId & ticketId metadata
@@ -656,11 +656,12 @@ public sealed class Round2Mf04AndSwaggerHardeningTests
         var handlerRes = await handler.Handle(new ReplayDlqTaskCommand(dlq.Id, officer.Id, UserRole.ExaminationOfficer), CancellationToken.None);
 
         handlerRes.IsSuccess.Should().BeFalse();
-        handlerRes.Error.Should().StartWith("SKIPPED:");
+        handlerRes.Error.Should().StartWith("Bỏ qua xử lý lại")
+            .And.NotContain("SKIPPED:");
 
         var savedDlq = await context.DeadLetterQueues.AsNoTracking().SingleAsync(d => d.Id == dlq.Id);
         savedDlq.Status.Should().Be("resolved");
-        savedDlq.ResolutionNotes.Should().Contain("Bỏ qua replay");
+        savedDlq.ResolutionNotes.Should().Contain("Bỏ qua xử lý lại");
         var savedJob = await context.GradingJobs.AsNoTracking().SingleAsync(j => j.Id == job.Id);
         savedJob.Status.Should().Be("failed");
 
@@ -679,7 +680,7 @@ public sealed class Round2Mf04AndSwaggerHardeningTests
         var json = JsonSerializer.Serialize(ok.Value);
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.GetProperty("status").GetString().Should().Be("skipped");
-        doc.RootElement.GetProperty("message").GetString().Should().Contain("Bỏ qua replay");
+        doc.RootElement.GetProperty("message").GetString().Should().Contain("Bỏ qua xử lý lại");
     }
 
     [Fact(DisplayName = "R2-MF04-10: ProctorSeatItemDto.IsLocked phân biệt vé Kiosk blur-lock (false) vs One-Way Lock (true) & vé AutoAllocate SCHEDULED có CheckedInAt=null trên attendance")]

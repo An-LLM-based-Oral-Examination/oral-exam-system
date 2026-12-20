@@ -10,9 +10,11 @@ namespace OralExamination.Application.Features.OfficialExams.Commands.SealOffici
 
 public sealed class SealOfficialExamAudioCommandHandler(
     IApplicationDbContext context,
-    IStorageService storageService)
+    IStorageService storageService,
+    TimeProvider? clock = null)
     : IRequestHandler<SealOfficialExamAudioCommand, Result<OfficialExamAudioSealResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     public async Task<Result<OfficialExamAudioSealResponse>> Handle(
         SealOfficialExamAudioCommand request,
         CancellationToken cancellationToken)
@@ -51,13 +53,13 @@ public sealed class SealOfficialExamAudioCommandHandler(
             return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
-        var preNowUtc = DateTime.UtcNow;
+        var preNowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
         var preShift = await context.RealExamSessionShifts
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == preTicket.ShiftId, cancellationToken);
         if (preShift is not null)
         {
-            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preShift, preNowUtc);
+            var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preShift, preNowUtc, preTicket);
             if (preShiftWindowError is not null)
             {
                 return Result<OfficialExamAudioSealResponse>.Failure(preShiftWindowError);
@@ -68,7 +70,7 @@ public sealed class SealOfficialExamAudioCommandHandler(
         {
             var preEffectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(preTicket, preShift)
                 ?? TicketSectionClockHelper.AsUtc(preTicket.ExamDeadlineUtc.Value);
-            if (preNowUtc > preEffectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+            if (preNowUtc > preEffectiveExamDeadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
             {
                 return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.SectionLocked);
             }
@@ -110,6 +112,16 @@ public sealed class SealOfficialExamAudioCommandHandler(
 
             return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.AudioAlreadySealed);
         }
+
+        // Chụp mốc số lần cấp quyền upload audio TRƯỚC Pha 1 R2 I/O để phát hiện trường hợp
+        // CreateAudioUploadAuthorization chạy xen giữa bước VerifySha256Async và Pha 2 ExecuteTicketDecisionAsync.
+        var uploadAuthCountBeforeVerify = await context.AuditLogs
+            .AsNoTracking()
+            .CountAsync(
+                a => a.Action == "KIOSK_AUDIO_UPLOAD_AUTHORIZED"
+                    && a.EntityName == "student_exam_tickets"
+                    && a.EntityId == preTicket.Id,
+                cancellationToken);
 
         var metadata = await storageService.GetObjectMetadataAsync(expectedObjectKey, cancellationToken);
         if (metadata is null)
@@ -165,13 +177,13 @@ public sealed class SealOfficialExamAudioCommandHandler(
                     return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
 
-                var nowUtc = DateTime.UtcNow;
+                var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
                 var shift = await context.RealExamSessionShifts
                     .AsNoTracking()
                     .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, ct);
                 if (shift is not null)
                 {
-                    var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, nowUtc);
+                    var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, nowUtc, ticket);
                     if (shiftWindowError is not null)
                     {
                         return Result<OfficialExamAudioSealResponse>.Failure(shiftWindowError);
@@ -182,7 +194,7 @@ public sealed class SealOfficialExamAudioCommandHandler(
                 {
                     var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, shift)
                         ?? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
-                    if (nowUtc > effectiveExamDeadline.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds))
+                    if (nowUtc > effectiveExamDeadline.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
                     {
                         return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.SectionLocked);
                     }
@@ -204,7 +216,20 @@ public sealed class SealOfficialExamAudioCommandHandler(
                     return Result<OfficialExamAudioSealResponse>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 }
 
-                var verifiedAt = DateTime.UtcNow;
+                var uploadAuthCountAfterVerify = await context.AuditLogs
+                    .AsNoTracking()
+                    .CountAsync(
+                        a => a.Action == "KIOSK_AUDIO_UPLOAD_AUTHORIZED"
+                            && a.EntityName == "student_exam_tickets"
+                            && a.EntityId == ticket.Id,
+                        ct);
+                if (uploadAuthCountAfterVerify != uploadAuthCountBeforeVerify)
+                {
+                    return Result<OfficialExamAudioSealResponse>.Failure(
+                        "CONFLICT: Phiên tải lên audio mới vừa được khởi tạo đồng thời, vui lòng hoàn tất tải lên rồi niêm phong lại.");
+                }
+
+                var verifiedAt = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
                 ticket.AudioObjectKey = expectedObjectKey;
                 ticket.AudioR2Url = expectedObjectKey;
                 ticket.AudioHashSha256 = normalizedSha256;

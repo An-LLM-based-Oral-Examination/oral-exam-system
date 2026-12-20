@@ -18,6 +18,7 @@ import type {
   AuditMainSubmissionItem,
 } from '@/types/officialExam.types'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   buildRubricMarkerLookup,
@@ -27,6 +28,11 @@ import {
   scrollElementIntoViewNearest,
 } from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { DualModelScoreCard } from '@/components/audit/DualModelScoreCard'
+import {
+  resolveDualModelGrading,
+  stripDualModelHeaderFromCotTrace,
+} from '@/lib/dualModelGrading'
 import { ds } from '@/design/system'
 import { formatSectionHeading } from '@/lib/examPaperAuthoring'
 import {
@@ -37,12 +43,15 @@ import {
 } from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
+import { reviewWeights } from '@/pages/lecturer/reviewWeights'
 
 interface AppealRegradeEvidenceDrawerProps {
   appealId: string
   studentCode?: string
   studentName?: string
   targetSubmissionId?: string | null
+  targetQuestionId?: string | null
+  targetItemId?: string | null
   initialEvidence?: AuditEvidenceItem | null
   open: boolean
   onClose: () => void
@@ -83,6 +92,10 @@ function formatSubmissionTabLabel(sub: AuditMainSubmissionItem, fallbackIndex = 
   return sub.questionItemOrderIndex != null ? `${base} · Ý ${sub.questionItemOrderIndex}` : base
 }
 
+function getEvidenceItemKey(sub: AuditMainSubmissionItem): string {
+  return sub.submissionId || `missing:${sub.examQuestionId}:${sub.questionItemId ?? ''}`
+}
+
 function isTextWritingSubmission(
   sub: AuditMainSubmissionItem | null,
   fallbackAudioUrl?: string | null,
@@ -100,6 +113,8 @@ export function AppealRegradeEvidenceDrawer({
   studentCode,
   studentName,
   targetSubmissionId = null,
+  targetQuestionId = null,
+  targetItemId = null,
   initialEvidence = null,
   open,
   onClose,
@@ -122,8 +137,14 @@ export function AppealRegradeEvidenceDrawer({
   const [waveformSeekState, setWaveformSeekState] = useState<
     (WaveformSeekRequest & { scopeKey: string }) | null
   >(null)
+  const [followUpSeekState, setFollowUpSeekState] = useState<
+    (WaveformSeekRequest & { submissionId: string }) | null
+  >(null)
   const loadEpochRef = useRef(0)
+  const attemptedAppealIdRef = useRef<string | null>(null)
+  const loadedAppealIdRef = useRef<string | null>(null)
   const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const followUpWaveformRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const rubricTableRef = useRef<HTMLDivElement>(null)
   const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
   const seekNonceRef = useRef(0)
@@ -133,15 +154,20 @@ export function AppealRegradeEvidenceDrawer({
 
   const loadEvidence = useCallback(async () => {
     if (!open || !appealId || typeof appealsService.getEvidence !== 'function') return
+    attemptedAppealIdRef.current = appealId
     const epoch = ++loadEpochRef.current
     setLoading(true)
     setError('')
     try {
       const item = await appealsService.getEvidence(appealId)
       if (epoch !== loadEpochRef.current) return
+      loadedAppealIdRef.current = appealId
       setLoadedState({ appealId, item })
     } catch (loadError) {
       if (epoch !== loadEpochRef.current) return
+      if (loadedAppealIdRef.current === appealId) {
+        loadedAppealIdRef.current = null
+      }
       setLoadedState({ appealId, item: null })
       setError(
         userMessage(
@@ -159,28 +185,31 @@ export function AppealRegradeEvidenceDrawer({
   useEffect(() => {
     if (!open) {
       loadEpochRef.current += 1
+      attemptedAppealIdRef.current = null
       return
     }
-    if (initialEvidence && loadedState.appealId !== appealId) {
+    if (initialEvidence && loadedAppealIdRef.current !== appealId) {
       return
     }
-    if (loadedState.appealId === appealId && loadedState.item) {
+    if (loadedAppealIdRef.current === appealId || attemptedAppealIdRef.current === appealId) {
       return
     }
     const timer = window.setTimeout(() => {
+      attemptedAppealIdRef.current = appealId
       void loadEvidence()
     }, 0)
     return () => {
       window.clearTimeout(timer)
       loadEpochRef.current += 1
     }
-  }, [appealId, initialEvidence, loadEvidence, loadedState.appealId, loadedState.item, open])
+  }, [appealId, initialEvidence, loadEvidence, open])
 
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setWaveformSeekState(null)
+        setFollowUpSeekState(null)
         setTimelineSelection({ scopeKey: '', markerIndex: null })
         onClose()
       }
@@ -205,18 +234,33 @@ export function AppealRegradeEvidenceDrawer({
 
   if (!open) return null
 
-  const mainSubmissions = evidence?.mainSubmissions ?? []
+  const mainSubmissions = evidence
+    ? reviewWeights([...(evidence.mainSubmissions ?? []), ...(evidence.missingQuestions ?? [])]).sort(
+        (a, b) => a.orderIndex - b.orderIndex || (a.questionItemOrderIndex ?? 0) - (b.questionItemOrderIndex ?? 0),
+      )
+    : []
+  const scopedAppeal = Boolean(targetSubmissionId || targetQuestionId)
+  const appealedSub = targetQuestionId
+    ? (mainSubmissions.find(
+        (sub) =>
+          sub.examQuestionId === targetQuestionId &&
+          (sub.questionItemId ?? null) === (targetItemId ?? null),
+      ) ?? null)
+    : targetSubmissionId
+      ? (mainSubmissions.find((sub) => sub.submissionId === targetSubmissionId) ?? null)
+      : null
   const scopedSelectedSubmissionId =
     selectedSubState.appealId === appealId ? selectedSubState.submissionId : ''
-  const effectiveSubmissionId = scopedSelectedSubmissionId || targetSubmissionId || ''
+  const defaultTargetKey = appealedSub
+    ? getEvidenceItemKey(appealedSub)
+    : targetSubmissionId || ''
+  const effectiveSubmissionKey = scopedSelectedSubmissionId || defaultTargetKey
   const activeSub: AuditMainSubmissionItem | null =
     mainSubmissions.length > 0
-      ? (mainSubmissions.find((sub) => sub.submissionId === effectiveSubmissionId) ??
+      ? (mainSubmissions.find((sub) => getEvidenceItemKey(sub) === effectiveSubmissionKey) ??
+        appealedSub ??
         mainSubmissions[0])
       : null
-  const appealedSub = targetSubmissionId
-    ? (mainSubmissions.find((sub) => sub.submissionId === targetSubmissionId) ?? null)
-    : null
   const appealedOrderIndex = appealedSub
     ? appealedSub.orderIndex || mainSubmissions.indexOf(appealedSub) + 1
     : null
@@ -227,9 +271,22 @@ export function AppealRegradeEvidenceDrawer({
         : `Câu ${appealedOrderIndex}`
       : null
 
-  const activeSubmissionId = activeSub ? activeSub.submissionId : (evidence?.submissionId ?? null)
-  const activeAudioUrl = activeSub ? activeSub.audioR2Url : (evidence?.audioR2Url ?? null)
-  const activeAudioHash = activeSub ? activeSub.audioHashSha256 : (evidence?.audioHashSha256 ?? null)
+  const activeIsMissing = activeSub?.answerStatus === 'MISSING'
+  const activeSubmissionId = activeSub
+    ? activeIsMissing
+      ? null
+      : activeSub.submissionId
+    : (evidence?.submissionId ?? null)
+  const activeAudioUrl = activeSub
+    ? activeIsMissing
+      ? null
+      : activeSub.audioR2Url
+    : (evidence?.audioR2Url ?? null)
+  const activeAudioHash = activeSub
+    ? activeIsMissing
+      ? null
+      : activeSub.audioHashSha256
+    : (evidence?.audioHashSha256 ?? null)
   const activeQuestionTitle = activeSub ? activeSub.questionTitle : (evidence?.questionTitle ?? null)
   const activeQuestionContent = activeSub
     ? activeSub.questionContent
@@ -244,6 +301,13 @@ export function AppealRegradeEvidenceDrawer({
     ? activeSub.transcriptWhisper
     : (evidence?.transcriptWhisper ?? null)
   const activeCotTrace = activeSub ? activeSub.cotTrace : (evidence?.cotTrace ?? null)
+  const activeDualModel = resolveDualModelGrading(
+    activeSub ? activeSub.dualModelGrading : (evidence?.dualModelGrading ?? null),
+    activeCotTrace,
+  )
+  const activeCleanCotTrace = activeDualModel
+    ? stripDualModelHeaderFromCotTrace(activeCotTrace)
+    : activeCotTrace
   const activeSectionTitle = activeSub ? activeSub.sectionTitle : (evidence?.sectionTitle ?? null)
   const activeSectionOrderIndex = activeSub
     ? activeSub.sectionOrderIndex
@@ -314,10 +378,17 @@ export function AppealRegradeEvidenceDrawer({
 
   const handleCloseDrawer = () => {
     setWaveformSeekState(null)
+    setFollowUpSeekState(null)
     setTimelineSelection({ scopeKey: '', markerIndex: null })
     onClose()
   }
 
+  const rawMainPronunciationStatus =
+    activeSub?.pronunciationAssessmentStatus ??
+    (!mainSubmissions.length ? evidence?.pronunciationAssessmentStatus : null) ??
+    null
+  const shownMainPronunciationStatus =
+    rawMainPronunciationStatus === 'NOT_ENABLED' ? null : rawMainPronunciationStatus
   const ticketTotalAi = evidence ? (evidence.ticketTotalAiScore ?? evidence.aiScore) : null
   const ticketTotalFinal = evidence ? (evidence.ticketTotalFinalScore ?? evidence.finalScore) : null
   const followUps = evidence
@@ -359,12 +430,12 @@ export function AppealRegradeEvidenceDrawer({
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <span
                 className={
-                  targetSubmissionId
+                  scopedAppeal
                     ? cn(ds.infoChip, 'border-[#e6c47a] bg-[#fff8e6] text-[#8d6118]')
                     : ds.infoChip
                 }
               >
-                {targetSubmissionId
+                {scopedAppeal
                   ? appealedItemLabel != null
                     ? `Phúc khảo riêng ${appealedItemLabel} — thang 10`
                     : 'Phúc khảo riêng 1 câu — thang 10'
@@ -449,20 +520,21 @@ export function AppealRegradeEvidenceDrawer({
                     className="flex flex-wrap gap-2"
                   >
                     {mainSubmissions.map((sub, idx) => {
-                      const isSelected = activeSub?.submissionId === sub.submissionId
-                      const isAppealedTarget =
-                        Boolean(targetSubmissionId) && sub.submissionId === targetSubmissionId
+                      const subKey = getEvidenceItemKey(sub)
+                      const isSelected = activeSub ? getEvidenceItemKey(activeSub) === subKey : false
+                      const isAppealedTarget = Boolean(appealedSub) && getEvidenceItemKey(appealedSub!) === subKey
                       const subScore = sub.finalScore ?? sub.aiScore
                       const subMaxPts = resolveSubItemMaxPointsFromGroup(sub, mainSubmissions)
                       return (
                         <button
-                          key={sub.submissionId}
+                          key={subKey}
                           type="button"
                           role="tab"
                           aria-selected={isSelected}
                           onClick={() => {
-                            setSelectedSubState({ appealId, submissionId: sub.submissionId })
+                            setSelectedSubState({ appealId, submissionId: subKey })
                             setWaveformSeekState(null)
+                            setFollowUpSeekState(null)
                             setTimelineSelection({ scopeKey: '', markerIndex: null })
                           }}
                           className={cn(
@@ -565,7 +637,7 @@ export function AppealRegradeEvidenceDrawer({
                       hashSha256={activeAudioHash}
                       studentCode={evidence.studentCode}
                       seatNumber={evidence.seatNumber}
-                      ticketId={evidence.ticketId}
+                      ticketId={activeIsMissing ? null : evidence.ticketId}
                       submissionId={activeSubmissionId}
                       timelineMarkers={activeTimelineMarkers}
                       selectedMarkerIndex={selectedMarkerIndex}
@@ -582,6 +654,30 @@ export function AppealRegradeEvidenceDrawer({
                       onSeekHandled={handleWaveformSeekHandled}
                     />
                   </div>
+                  {!activeIsMissing && (
+                    <PronunciationAssessmentPanel
+                      assessment={
+                        activeSub?.pronunciationAssessment ??
+                        (!mainSubmissions.length ? evidence.pronunciationAssessment : null)
+                      }
+                      status={shownMainPronunciationStatus}
+                      maxWordPoints={activeMaxPoints}
+                      onSeekToMs={
+                        activeAudioUrl
+                          ? (offsetMs) => {
+                              pendingScrollTargetRef.current = 'waveform'
+                              seekNonceRef.current += 1
+                              setWaveformSeekState({
+                                scopeKey: activeTimelineScopeKey,
+                                timeSec: Math.max(0, offsetMs / 1000),
+                                nonce: seekNonceRef.current,
+                                autoPlay: true,
+                              })
+                            }
+                          : undefined
+                      }
+                    />
+                  )}
 
                   <div className="rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 text-xs text-[#1E3A5F]">
                     <p className="flex items-center gap-1.5 font-bold text-[#0F2854]">
@@ -680,7 +776,11 @@ export function AppealRegradeEvidenceDrawer({
                     <div className="mt-2">
                       <HighlightedTranscript
                         transcript={activeTranscript}
-                        emptyMessage="Chưa có nội dung chuyển giọng nói."
+                        emptyMessage={
+                          activeIsMissing
+                            ? 'Thí sinh bỏ trống câu/ý này (chưa có câu trả lời hoặc bản ghi âm).'
+                            : 'Chưa có nội dung chuyển giọng nói.'
+                        }
                         highlightQuote={selectedTimelineMarker?.quote ?? null}
                         highlightLabel={selectedTimelineMarker?.label ?? null}
                         highlightTone={activeTranscriptHighlightTone}
@@ -700,9 +800,18 @@ export function AppealRegradeEvidenceDrawer({
                     <Sparkles className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
                     Phân tích chấm điểm của AI
                   </p>
-                  <p className="mt-2 whitespace-pre-wrap leading-relaxed">
-                    {activeCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
-                  </p>
+                  {activeDualModel && (
+                    <DualModelScoreCard
+                      summary={activeDualModel}
+                      maxPoints={activeMaxPoints}
+                      className="mt-2.5"
+                    />
+                  )}
+                  {(activeCleanCotTrace || !activeDualModel) && (
+                    <p className="mt-2 whitespace-pre-wrap leading-relaxed">
+                      {activeCleanCotTrace || 'Chưa có phân tích chấm điểm của AI.'}
+                    </p>
+                  )}
                 </section>
               </div>
 
@@ -801,7 +910,15 @@ export function AppealRegradeEvidenceDrawer({
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {followUps.map((item) => (
+                    {followUps.map((item) => {
+                      const itemDualModel = resolveDualModelGrading(
+                        item.dualModelGrading,
+                        item.cotTrace,
+                      )
+                      const itemCleanCot = itemDualModel
+                        ? stripDualModelHeaderFromCotTrace(item.cotTrace)
+                        : item.cotTrace
+                      return (
                       <article
                         key={item.submissionId}
                         className="space-y-2.5 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3.5 text-xs text-[#1E3A5F]"
@@ -815,6 +932,7 @@ export function AppealRegradeEvidenceDrawer({
                             {item.finalScore === null ? '—' : item.finalScore.toFixed(1)}
                           </span>
                         </div>
+                        {itemDualModel && <DualModelScoreCard summary={itemDualModel} compact />}
                         {item.followUpPrompt ? (
                           <p className="font-semibold text-[#1C4D8D]">
                             Câu hỏi phụ: {item.followUpPrompt}
@@ -824,26 +942,73 @@ export function AppealRegradeEvidenceDrawer({
                           <strong className="text-[#0F2854]">Nội dung chuyển giọng nói:</strong>{' '}
                           {item.transcriptWhisper || 'Chưa có nội dung chuyển giọng nói.'}
                         </p>
-                        {item.cotTrace ? (
+                        {itemCleanCot ? (
                           <p className="whitespace-pre-wrap leading-relaxed">
                             <strong className="text-[#0F2854]">Phân tích chấm điểm của AI:</strong>{' '}
-                            {item.cotTrace}
+                            {itemCleanCot}
                           </p>
                         ) : null}
                         {item.audioR2Url ? (
-                          <WaveformPlayer
-                            key={`drawer-followup-${item.submissionId}`}
-                            audioUrl={item.audioR2Url}
-                            hashSha256={item.audioHashSha256}
-                            studentCode={`${evidence.studentCode}-FU${item.followUpIndex}`}
-                            seatNumber={evidence.seatNumber}
-                            ticketId={evidence.ticketId}
-                            submissionId={item.submissionId}
-                            timelineMarkers={item.timelineMarkers}
-                          />
+                          <div
+                            ref={(el) => {
+                              followUpWaveformRefs.current[item.submissionId] = el
+                            }}
+                          >
+                            <WaveformPlayer
+                              key={`drawer-followup-${item.submissionId}`}
+                              audioUrl={item.audioR2Url}
+                              hashSha256={item.audioHashSha256}
+                              studentCode={`${evidence.studentCode}-FU${item.followUpIndex}`}
+                              seatNumber={evidence.seatNumber}
+                              ticketId={evidence.ticketId}
+                              submissionId={item.submissionId}
+                              timelineMarkers={item.timelineMarkers}
+                              seekRequest={
+                                followUpSeekState?.submissionId === item.submissionId
+                                  ? {
+                                      timeSec: followUpSeekState.timeSec,
+                                      nonce: followUpSeekState.nonce,
+                                      autoPlay: followUpSeekState.autoPlay,
+                                    }
+                                  : null
+                              }
+                              onSeekHandled={(handledNonce) =>
+                                setFollowUpSeekState((prev) =>
+                                  prev?.nonce === handledNonce ? null : prev,
+                                )
+                              }
+                            />
+                          </div>
                         ) : null}
+                        <PronunciationAssessmentPanel
+                          compact
+                          assessment={item.pronunciationAssessment}
+                          status={
+                            item.pronunciationAssessmentStatus === 'NOT_ENABLED'
+                              ? null
+                              : item.pronunciationAssessmentStatus
+                          }
+                          maxWordPoints={activeMaxPoints}
+                          onSeekToMs={
+                            item.audioR2Url
+                              ? (offsetMs) => {
+                                  seekNonceRef.current += 1
+                                  setFollowUpSeekState({
+                                    submissionId: item.submissionId,
+                                    timeSec: Math.max(0, offsetMs / 1000),
+                                    nonce: seekNonceRef.current,
+                                    autoPlay: true,
+                                  })
+                                  scrollElementIntoViewNearest(
+                                    followUpWaveformRefs.current[item.submissionId],
+                                  )
+                                }
+                              : undefined
+                          }
+                        />
                       </article>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </section>

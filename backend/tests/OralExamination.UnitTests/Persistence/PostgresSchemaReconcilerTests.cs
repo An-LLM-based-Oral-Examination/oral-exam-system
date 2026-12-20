@@ -191,7 +191,17 @@ public class PostgresSchemaReconcilerTests
             "20261211093653_AddShiftKioskPolicyColumns",
             PracticeLiveSummaryTextMigrationId,
             "20261213124131_AddShiftFocusMonitoring",
-            "20261213193738_PreserveLockedTicketDeviceBindings");
+            "20261213193738_PreserveLockedTicketDeviceBindings",
+            "20261215095929_AddMissingAnswerAppealScope",
+            "20261216020608_AddSlotPresentationRules",
+            "20261216025759_AddShiftGradingFinalizedAt",
+            "20261217083840_AddPronunciationAssessmentsAndBlueprintRules",
+            "20261217144432_RecordingPolicyAndDeferredGrading",
+            "20261218084812_RequireWordPronunciationReview",
+            "20261218120022_RecordingTakeChoices",
+            "20261218160050_ShiftExamDistribution",
+            "20261219061907_ExamRecovery",
+            "20261219083237_TicketResumeApproval");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");
@@ -273,7 +283,8 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().NotBeNullOrWhiteSpace();
         migrationSource.Should().NotBeNullOrWhiteSpace();
 
-        reconcilerSource.Should().Contain("53 bảng 3NF");
+        reconcilerSource.Should().Contain("57 bảng 3NF");
+        reconcilerSource.Should().Contain("\"pronunciation_assessments\"");
         reconcilerSource.Should().Contain("\"kiosk_emergency_exit_challenges\"");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ux_kiosk_exit_challenges_hash\", true)");
         reconcilerSource.Should().Contain("(\"kiosk_emergency_exit_challenges\", \"ix_kiosk_exit_challenges_ticket_expires\", false)");
@@ -288,5 +299,10 @@ public class PostgresSchemaReconcilerTests
         reconcilerSource.Should().Contain("col2 != \"course_id\"");
         reconcilerSource.Should().Contain("col3 != \"practice_mode\"");
         reconcilerSource.Should().Contain("col4 != \"started_at\"");
+
+        reconcilerSource.Should().Contain("\"ck_appeal_requests_scope\"");
+        reconcilerSource.Should().Contain("\"target_question_id\"");
+        reconcilerSource.Should().Contain("\"target_item_id\"");
+        reconcilerSource.Should().Contain("grading_finalized_at");
     }
 }

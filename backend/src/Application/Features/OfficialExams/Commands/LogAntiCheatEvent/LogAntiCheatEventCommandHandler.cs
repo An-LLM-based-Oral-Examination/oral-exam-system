@@ -124,14 +124,22 @@ public sealed class LogAntiCheatEventCommandHandler(
                         "FORBIDDEN: Bạn không có quyền ghi nhận sự kiện an ninh cho vé thi hoặc ca thi này."), false);
                 }
 
-                if (actor.Role == UserRole.Student
-                    && ticket.Status is ExamTicketStatus.Submitted
+                if (shift is not null
+                    && string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (Result<ExamAntiCheatLogDto>.Failure(
+                        "CONFLICT: Ca thi đã bị hủy, không thể ghi thêm sự kiện giám sát."), false);
+                }
+
+                if (ticket.IsLocked
+                    || ticket.GradesPublishedAt.HasValue
+                    || ticket.Status is ExamTicketStatus.Submitted
                         or ExamTicketStatus.AiGraded
                         or ExamTicketStatus.Audited
                         or ExamTicketStatus.Published)
                 {
                     return (Result<ExamAntiCheatLogDto>.Failure(
-                        "CONFLICT: Vé thi đã kết thúc, không thể ghi thêm sự kiện giám sát."), false);
+                        "CONFLICT: Vé thi đã kết thúc hoặc đã khóa, không thể ghi thêm sự kiện giám sát."), false);
                 }
 
                 if (actor.Role == UserRole.Student)
@@ -248,7 +256,7 @@ public sealed class LogAntiCheatEventCommandHandler(
 
                 context.ExamAntiCheatLogs.Add(log);
 
-                // Server-authoritative: lần WINDOW_BLUR thứ hai hoặc tín hiệu môi trường nghiêm trọng
+                // Server-authoritative: lần WINDOW_BLUR thứ tư (WindowBlurLockThreshold = 4, sau 3 lần cảnh báo) hoặc tín hiệu môi trường nghiêm trọng
                 // từ Kiosk sinh viên sẽ tự động khóa tạm vé LOCKED.
                 // Cố tình GIỮ NGUYÊN ticket_section_states & ticket_slot_states (không đóng sang COMPLETED/TICKET_LOCKED) vì đây là khóa tạm thời
                 // trên máy BYOD: khi Khảo thí mở khóa (UnlockExamTicketDevice) và thí sinh check-in lại, server sẽ tự fast-forward 2 tầng (Section -> Slot)

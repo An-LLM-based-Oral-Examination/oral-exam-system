@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
@@ -25,6 +26,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
     private const int MaxDeliveryAttempts = 5;
     private const int MaxVerifiedAudioCacheEntries = 1024;
     private const int MaxMasterTranscriptCacheEntries = 256;
+    internal const int MaxAudioNativeBytes = 14 * 1024 * 1024;
+    private const int MaxCrossBlockSourcePromptLength = 2000;
+    private const int MaxCrossBlockSourceTextLength = 8000;
+    private static readonly TimeSpan AudioNativeRetryFetchTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DlqReplayDelay = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan MaxJobExecutionBudget = TimeSpan.FromSeconds(270);
     internal static readonly TimeSpan MaxTranscribeRetryBudget = TimeSpan.FromSeconds(75);
@@ -147,6 +152,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var gradingService = scope.ServiceProvider.GetRequiredService<IAiGradingService>();
         var storageService = scope.ServiceProvider.GetService<IStorageService>();
         var sttService = scope.ServiceProvider.GetService<ISpeechToTextService>();
+        var pronunciationService = scope.ServiceProvider.GetService<IPronunciationAssessmentService>();
 
         var job = await context.GradingJobs
             .AsNoTracking()
@@ -227,6 +233,23 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             return;
         }
 
+        // A skipped item contributes zero to the denominator. Legacy batch submissions
+        // may still need their shared audio, even with an empty per-item transcript.
+        if (!submission.HasAnswerEvidence() && string.IsNullOrWhiteSpace(submission.AudioHashSha256)
+            && (submission.RecordingCount == 0 || submission.WrittenAnswerText is not null
+                || string.IsNullOrWhiteSpace(submission.Ticket?.AudioObjectKey)))
+        {
+            await PersistGradedSubmissionUnderTicketLockAsync(
+                context, submission.TicketId, submission.Ticket?.StudentId, submission.Id, job.Id,
+                claimedAttemptCount, enforceProcessingLease,
+                audioVerifiedAt: null, initialVoiceTranscript: null, transcriptWhisper: null,
+                transcriptEditRatio: null, timestampsWhisper: null, score: 0m, confidenceScore: null,
+                feedback: null, cotTrace: null, isSuspicious: false, suspiciousReason: null,
+                detailSpecs: [], nowUtc: DateTime.UtcNow, cancellationToken: cancellationToken,
+                skippedAnswer: true);
+            return;
+        }
+
         var rubric = submission.ExamQuestion?.Rubric;
         var orderedCriteria = rubric?.Criteria?.OrderBy(item => item.OrderIndex).ToList() ?? [];
         if (orderedCriteria.Count == 0)
@@ -242,18 +265,24 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 .FirstOrDefaultAsync(item => item.Id == submission.QuestionItemId.Value, cancellationToken);
         }
 
-        var (examInputMode, slotGradingMode) = await ResolveExamSlotConfigAsync(
+        var (examInputMode, slotGradingMode, slotQuestionArchetype, contextSourceSlotId, examSetId, effectiveScoringRuleNotes) = await ResolveExamSlotConfigAsync(
             context,
             submission.Ticket,
             submission.ExamQuestionId,
             cancellationToken);
-        var isVoiceOnly = string.Equals(examInputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase);
+        var wordTarget = !submission.IsFollowUp && slotQuestionArchetype == QuestionArchetype.OralClozeReadAloud
+            ? questionItem?.PromptText?.Trim()
+            : null;
+        var isVoiceOnly = wordTarget is not null || string.Equals(examInputMode, ExamInputMode.VoiceOnly, StringComparison.OrdinalIgnoreCase);
 
         // Nhánh TEXT_RUBRIC (v4.1): bài viết tự luận thuần có WrittenAnswerText và không có AudioObjectKey
         // -> bỏ qua hoàn toàn bước tải R2 & Whisper STT, chấm thẳng WrittenAnswerText bằng Rubric gốc.
         var isTextRubric = (submission.WrittenAnswerText is not null && string.IsNullOrWhiteSpace(submission.AudioObjectKey))
             || (string.Equals(slotGradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase)
                 && string.IsNullOrWhiteSpace(submission.AudioObjectKey));
+        var supportsAudioNativeAttachment = !isTextRubric
+            && (string.Equals(slotGradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase));
 
         var transcriptTamperSuspected = false;
         string? transcriptTamperReason = null;
@@ -264,6 +293,20 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var transcriptEditRatio = submission.TranscriptEditRatio;
         decimal? sttConfidenceScore = null;
         var timestampsWhisper = submission.TimestampsWhisper;
+        string? audioKey = null;
+        string? expectedHash = null;
+        var isSharedMasterAudio = false;
+        var alreadyTranscribed = false;
+        byte[]? capturedAudioBytes = null;
+        var audioCapExceeded = false;
+        PronunciationAssessmentSnapshot? pronunciationSnapshot = null;
+        var pronunciationAttempted = false;
+        var courseCode = submission.ExamQuestion?.Course?.Code;
+        // Azure PA chạy cho AUDIO_NATIVE_RUBRIC/CROSS_BLOCK_CHECK và cả Part 1 đọc từng từ (ORAL_CLOZE_READ_ALOUD)
+        // dù gradingMode là TRANSCRIPT_RUBRIC; vẫn tôn trọng EnabledCoursePrefixes qua IsEnabledForCourse.
+        var shouldRunPronunciation = !isTextRubric
+            && PronunciationAssessmentStatuses.IsSlotEligible(slotGradingMode, slotQuestionArchetype)
+            && pronunciationService?.IsEnabledForCourse(courseCode) == true;
 
         using var jobBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         jobBudgetCts.CancelAfter(MaxJobExecutionBudget);
@@ -271,13 +314,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         if (!isTextRubric)
         {
-            var audioKey = ResolveR2AudioObjectKey(submission);
-            var expectedHash = !string.IsNullOrWhiteSpace(submission.AudioHashSha256)
+            audioKey = ResolveR2AudioObjectKey(submission);
+            expectedHash = !string.IsNullOrWhiteSpace(submission.AudioHashSha256)
                 ? submission.AudioHashSha256
                 : submission.Ticket?.AudioHashSha256;
 
             // Phát hiện chế độ Batch Master Audio (nhiều câu hỏi trong cùng vé dùng chung 1 file STT_MSSV.webm của ticket).
-            var isSharedMasterAudio = false;
             if (!string.IsNullOrWhiteSpace(audioKey)
                 && !string.IsNullOrWhiteSpace(submission.Ticket?.AudioObjectKey)
                 && string.Equals(audioKey, submission.Ticket.AudioObjectKey.Trim(), StringComparison.Ordinal))
@@ -304,7 +346,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
             // Monotonic Stage Guard: nếu submission đã ở giai đoạn "transcribed" kèm TranscriptWhisper hợp lệ,
             // bỏ qua hoàn toàn bước tải R2 / gọi Whisper STT và đi thẳng sang bước chấm AI (tuyệt đối không kéo lùi về "transcribing").
-            var alreadyTranscribed = string.Equals(submission.GradingStatus, "transcribed", StringComparison.OrdinalIgnoreCase)
+            alreadyTranscribed = string.Equals(submission.GradingStatus, "transcribed", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(transcriptWhisper);
 
             if (!alreadyTranscribed && storageService is not null && sttService is not null && IsInternalR2ObjectKey(audioKey))
@@ -393,12 +435,15 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         {
                             try
                             {
+                                // Shared master audio covers multiple questions -> never capture/attach for single-question AUDIO_NATIVE_RUBRIC.
                                 masterSttResult = await TranscribeWithTransientRetryAsync(
                                     storageService,
                                     sttService,
                                     audioKey!,
                                     Path.GetFileName(audioKey!),
-                                    SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
+                                    SpeechCourseLanguage.UsesEnglishStt(
+                                            submission.ExamQuestion?.Course?.AcademicProgram?.Code,
+                                            submission.ExamQuestion?.Course?.Code)
                                         ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
                                     jobToken);
                             }
@@ -457,23 +502,96 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 else
                 {
                     SpeechTranscriptionResult sttResult;
+                    var vocabHint = SpeechCourseLanguage.UsesEnglishStt(
+                            submission.ExamQuestion?.Course?.AcademicProgram?.Code,
+                            submission.ExamQuestion?.Course?.Code)
+                        ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code;
+                    var audioFileName = Path.GetFileName(audioKey!);
                     try
                     {
-                        sttResult = await TranscribeWithTransientRetryAsync(
-                            storageService,
-                            sttService,
-                            audioKey!,
-                            Path.GetFileName(audioKey!),
-                            SpeechCourseLanguage.UsesEnglishStt(submission.ExamQuestion?.Course?.AcademicProgram?.Code)
-                                ? SpeechCourseLanguage.EnglishHint : submission.ExamQuestion?.Course?.Code,
-                            jobToken);
+                        if (shouldRunPronunciation)
+                        {
+                            // Tải audio từ R2 đúng 1 lần vào bộ nhớ có giới hạn rồi chạy song song Whisper STT + Azure Pronunciation Assessment.
+                            var (downloadedBytes, exceededCap) = await TryDownloadBoundedAudioWithStatusAsync(
+                                storageService,
+                                audioKey!,
+                                submission.Id,
+                                jobToken,
+                                cancellationToken);
+                            audioCapExceeded = exceededCap;
+                            if (!exceededCap && downloadedBytes is { Length: > 0 })
+                            {
+                                capturedAudioBytes = downloadedBytes;
+                                var whisperTask = TranscribeBufferWithTransientRetryAsync(
+                                    sttService,
+                                    downloadedBytes,
+                                    audioFileName,
+                                    vocabHint,
+                                    jobToken);
+                                pronunciationAttempted = true;
+                                var azureTask = AssessPronunciationSafeAsync(
+                                    pronunciationService!,
+                                    downloadedBytes,
+                                    audioFileName,
+                                    courseCode,
+                                    slotQuestionArchetype,
+                                    wordTarget ?? submission.ExamQuestion?.SampleAnswer,
+                                    wordTarget is not null,
+                                    submission.Id,
+                                    jobToken);
+                                await Task.WhenAll(whisperTask, azureTask);
+                                sttResult = await whisperTask;
+                                pronunciationSnapshot = await azureTask;
+                            }
+                            else
+                            {
+                                var (transcribed, fallbackBytes, fallbackExceededCap) = await TranscribeWithTransientRetryCoreAsync(
+                                    storageService,
+                                    sttService,
+                                    audioKey!,
+                                    audioFileName,
+                                    vocabHint,
+                                    captureAudioBytes: false,
+                                    cancellationToken: jobToken);
+                                sttResult = transcribed;
+                                capturedAudioBytes = fallbackBytes;
+                                audioCapExceeded = exceededCap || fallbackExceededCap;
+                            }
+                        }
+                        else
+                        {
+                            var (transcribed, downloadedBytes, exceededCap) = await TranscribeWithTransientRetryCoreAsync(
+                                storageService,
+                                sttService,
+                                audioKey!,
+                                audioFileName,
+                                vocabHint,
+                                captureAudioBytes: wordTarget is null && supportsAudioNativeAttachment,
+                                cancellationToken: jobToken);
+                            sttResult = transcribed;
+                            if (supportsAudioNativeAttachment)
+                            {
+                                capturedAudioBytes = downloadedBytes;
+                                audioCapExceeded = exceededCap;
+                                if (exceededCap)
+                                {
+                                    _logger.LogWarning(
+                                        "AUDIO_NATIVE_RUBRIC audio object {AudioObjectKey} for submission {SubmissionId} exceeds the {MaxBytes}-byte cap; falling back to transcript-only grading.",
+                                        audioKey,
+                                        submission.Id,
+                                        MaxAudioNativeBytes);
+                                }
+                            }
+                        }
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && jobBudgetCts.IsCancellationRequested)
                     {
                         throw new TimeoutException($"Official grading job {task.JobId} exceeded its {MaxJobExecutionBudget.TotalSeconds:0}s execution budget during transcription.");
                     }
 
-                    var whisperText = sttResult.Text?.Trim() ?? string.Empty;
+                    var whisperText = wordTarget is not null && !string.IsNullOrWhiteSpace(sttResult.RawText)
+                        ? sttResult.RawText.Trim()
+                        : sttResult.Text?.Trim() ?? string.Empty;
                     if (sttResult.ConfidenceScore.HasValue)
                     {
                         sttConfidenceScore = Math.Clamp((decimal)sttResult.ConfidenceScore.Value, 0m, 1m);
@@ -526,7 +644,59 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             ? submission.WrittenAnswerText?.Trim()
             : transcriptWhisper;
 
-        if (string.IsNullOrWhiteSpace(answerTextForGrading))
+        if (string.IsNullOrWhiteSpace(answerTextForGrading) && !isTextRubric && pronunciationSnapshot is not null)
+        {
+            var azureRecoveredTranscript = ExtractRecoveredTranscriptFromPronunciation(pronunciationSnapshot);
+            if (!string.IsNullOrWhiteSpace(azureRecoveredTranscript))
+            {
+                answerTextForGrading = azureRecoveredTranscript;
+                // Confidence cũ thuộc về transcript Whisper rỗng; dùng độ chính xác Azure của các từ được phục hồi.
+                sttConfidenceScore = ResolveRecoveredTranscriptConfidence(pronunciationSnapshot);
+                if (string.IsNullOrWhiteSpace(transcriptWhisper))
+                {
+                    transcriptWhisper = azureRecoveredTranscript;
+                }
+
+                _logger.LogInformation(
+                    "Whisper STT returned empty for submission {SubmissionId}; recovered transcript from Azure Pronunciation Assessment.",
+                    submission.Id);
+            }
+        }
+
+        // An individual word has no open-ended rubric. Keep the original audio for lecturer review.
+        if (wordTarget is not null && questionItem is not null && !string.IsNullOrWhiteSpace(audioKey))
+        {
+            var reading = WordReadingPolicy.Evaluate(wordTarget, questionItem.OrderIndex,
+                answerTextForGrading, sttConfidenceScore);
+            await PersistGradedSubmissionUnderTicketLockAsync(
+                context, submission.TicketId, submission.Ticket?.StudentId, submission.Id, job.Id,
+                claimedAttemptCount, enforceProcessingLease, audioVerifiedAt, initialVoiceTranscript,
+                transcriptWhisper, transcriptEditRatio, timestampsWhisper,
+                score: reading.ContentScore,
+                confidenceScore: sttConfidenceScore,
+                feedback: reading.Feedback,
+                cotTrace: null,
+                // Khi chưa đủ dữ liệu tự động, không tạo AiEvaluation nên đưa lý do vào SuspiciousReason để GV nhìn thấy trên Evidence Panel.
+                isSuspicious: !reading.ContentScore.HasValue,
+                suspiciousReason: reading.ContentScore.HasValue ? null : reading.Feedback,
+                detailSpecs: [],
+                nowUtc: DateTime.UtcNow,
+                pronunciationSnapshot: pronunciationSnapshot,
+                cancellationToken: cancellationToken,
+                requiresPronunciationReview: true);
+            return;
+        }
+
+        var canFallbackToAudioNativeOnEmptyStt = string.IsNullOrWhiteSpace(answerTextForGrading)
+            && !isTextRubric
+            && (string.Equals(slotGradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase))
+            && !isSharedMasterAudio
+            && !audioCapExceeded
+            && (capturedAudioBytes is { Length: > 0 }
+                || (storageService is not null && IsInternalR2ObjectKey(audioKey)));
+
+        if (string.IsNullOrWhiteSpace(answerTextForGrading) && !canFallbackToAudioNativeOnEmptyStt)
         {
             var emptyNow = DateTime.UtcNow;
             var emptyDetailSpecs = orderedCriteria
@@ -561,6 +731,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 suspiciousReason: "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm).",
                 detailSpecs: emptyDetailSpecs,
                 nowUtc: emptyNow,
+                pronunciationSnapshot: pronunciationSnapshot,
                 cancellationToken: cancellationToken);
             return;
         }
@@ -579,10 +750,22 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             transcriptWhisper: isTextRubric ? submission.TranscriptWhisper : transcriptWhisper,
             transcriptEditRatio: transcriptEditRatio,
             timestampsWhisper: timestampsWhisper,
+            pronunciationSnapshot: pronunciationSnapshot,
             cancellationToken: cancellationToken);
         if (!canGrade)
         {
             return;
+        }
+
+        if (pronunciationSnapshot is null && shouldRunPronunciation && !isSharedMasterAudio)
+        {
+            var existingPronunciation = await context.PronunciationAssessments
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.ExamSubmissionId == submission.Id, jobToken);
+            if (existingPronunciation is not null)
+            {
+                pronunciationSnapshot = ToPronunciationSnapshot(existingPronunciation);
+            }
         }
 
         string? originalAnswerTranscript = null;
@@ -618,16 +801,144 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 .ToList();
         }
 
+        string? studentAudioBase64 = null;
+        string? studentAudioMimeType = null;
+        if (supportsAudioNativeAttachment
+            && !isSharedMasterAudio
+            && !audioCapExceeded
+            && storageService is not null
+            && IsInternalR2ObjectKey(audioKey))
+        {
+            var fetchedForRetryOrDirect = false;
+            if (capturedAudioBytes is null)
+            {
+                capturedAudioBytes = await TryDownloadBoundedAudioForNativeGradingAsync(
+                    storageService,
+                    audioKey!,
+                    submission.Id,
+                    jobToken,
+                    cancellationToken);
+                fetchedForRetryOrDirect = true;
+            }
+
+            if (capturedAudioBytes is { Length: > 0 })
+            {
+                var audioHashValid = true;
+                if ((alreadyTranscribed || fetchedForRetryOrDirect) && !string.IsNullOrWhiteSpace(expectedHash))
+                {
+                    var computedHex = Convert.ToHexString(SHA256.HashData(capturedAudioBytes));
+                    if (!string.Equals(computedHex, expectedHash.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        audioHashValid = false;
+                        transcriptTamperSuspected = true;
+                        transcriptTamperReason =
+                            "Phát hiện sai lệch mã băm SHA-256 khi tải lại tệp âm thanh cho AUDIO_NATIVE_RUBRIC (bỏ đính kèm audio và yêu cầu Giảng viên hậu kiểm).";
+                        _logger.LogWarning(
+                            "AUDIO_NATIVE_RUBRIC retry download SHA-256 mismatch for submission {SubmissionId} (objectKey={AudioObjectKey}); skipping audio-native attachment and flagging suspicious.",
+                            submission.Id,
+                            audioKey);
+                    }
+                }
+
+                if (audioHashValid)
+                {
+                    studentAudioBase64 = Convert.ToBase64String(capturedAudioBytes);
+                    studentAudioMimeType = ResolveAudioMimeTypeFromObjectKey(audioKey!);
+
+                    if (!pronunciationAttempted && pronunciationSnapshot is null && shouldRunPronunciation)
+                    {
+                        pronunciationAttempted = true;
+                        pronunciationSnapshot = await AssessPronunciationSafeAsync(
+                            pronunciationService!,
+                            capturedAudioBytes,
+                            Path.GetFileName(audioKey!),
+                            courseCode,
+                            slotQuestionArchetype,
+                            wordTarget ?? submission.ExamQuestion?.SampleAnswer,
+                            wordTarget is not null,
+                            submission.Id,
+                            jobToken);
+                    }
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(answerTextForGrading) && !isTextRubric && pronunciationSnapshot is not null)
+        {
+            var lateAzureRecovered = ExtractRecoveredTranscriptFromPronunciation(pronunciationSnapshot);
+            if (!string.IsNullOrWhiteSpace(lateAzureRecovered))
+            {
+                answerTextForGrading = lateAzureRecovered;
+                if (string.IsNullOrWhiteSpace(transcriptWhisper))
+                {
+                    transcriptWhisper = lateAzureRecovered;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(answerTextForGrading)
+            && (string.IsNullOrWhiteSpace(studentAudioBase64) || string.IsNullOrWhiteSpace(studentAudioMimeType)))
+        {
+            var emptyFallbackNow = DateTime.UtcNow;
+            var emptyFallbackDetailSpecs = orderedCriteria
+                .Select(criterion => (
+                    criterion.Id,
+                    Score: 0m,
+                    Comment: $"Sinh viên không trả lời câu hỏi này (0.00/{criterion.MaxScore:0.00} cho tiêu chí '{criterion.CriterionName}')."))
+                .ToList();
+
+            await PersistGradedSubmissionUnderTicketLockAsync(
+                context,
+                ticketId: submission.TicketId,
+                studentId: submission.Ticket?.StudentId,
+                submissionId: submission.Id,
+                jobId: job.Id,
+                claimedAttemptCount: claimedAttemptCount,
+                enforceProcessingLease: enforceProcessingLease,
+                audioVerifiedAt: audioVerifiedAt,
+                initialVoiceTranscript: initialVoiceTranscript,
+                transcriptWhisper: isTextRubric ? submission.TranscriptWhisper : transcriptWhisper,
+                transcriptEditRatio: transcriptEditRatio,
+                timestampsWhisper: timestampsWhisper,
+                score: 0m,
+                confidenceScore: 1.00m,
+                feedback: "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm).",
+                cotTrace: "[NON_ANSWER_GUARD]: Bản nộp câu hỏi trống (Whisper STT rỗng và không đính kèm được tệp âm thanh gốc) -> Chấm 0.0 điểm.",
+                isSuspicious: true,
+                suspiciousReason: MergeSuspiciousReasons(transcriptTamperReason, "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."),
+                detailSpecs: emptyFallbackDetailSpecs,
+                nowUtc: emptyFallbackNow,
+                pronunciationSnapshot: pronunciationSnapshot,
+                cancellationToken: cancellationToken);
+            return;
+        }
+
+        string? crossBlockSourceText = null;
+        string? crossBlockSourcePrompt = null;
+        if (string.Equals(slotGradingMode, SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase)
+            && contextSourceSlotId.HasValue
+            && examSetId.HasValue)
+        {
+            (crossBlockSourceText, crossBlockSourcePrompt) = await ResolveCrossBlockSourceContextAsync(
+                context,
+                submission.TicketId,
+                examSetId.Value,
+                contextSourceSlotId.Value,
+                jobToken);
+        }
+
         var (questionContentForAi, sampleAnswerForAi) = ComposeQuestionContextForGrading(
             submission.ExamQuestion!,
-            questionItem);
+            questionItem,
+            wordTarget);
 
         var request = new AiGradingRequest
         {
-            QuestionContent = questionContentForAi,
+            QuestionContent = KioskQuestionPresentation.WithRoleplayContext(
+                questionContentForAi, slotQuestionArchetype, submission.ExamQuestion!.AuthoringConfigJson),
             SampleAnswer = sampleAnswerForAi,
             CourseCode = submission.ExamQuestion!.Course?.Code,
-            Transcript = answerTextForGrading,
+            Transcript = answerTextForGrading ?? string.Empty,
             QuestionImageUrl = submission.ExamQuestion.ImageUrl,
             QuestionImageDescription = submission.ExamQuestion.ImageDescription,
             IsFollowUp = submission.IsFollowUp,
@@ -641,6 +952,12 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             EnableCrossFamilyCouncil = true,
             SttConfidenceScore = sttConfidenceScore,
             TranscriptEditRatio = transcriptEditRatio,
+            GradingMode = slotGradingMode,
+            QuestionArchetype = slotQuestionArchetype,
+            CrossBlockSourceText = crossBlockSourceText,
+            CrossBlockSourcePrompt = crossBlockSourcePrompt,
+            SlotScoringRuleNotes = effectiveScoringRuleNotes,
+            PronunciationAssessment = pronunciationSnapshot,
             Criteria = orderedCriteria.Select(item => new AiGradingCriterion
             {
                 Id = item.Id.ToString(),
@@ -651,10 +968,22 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             }).ToList()
         };
 
+        var audioNativeGradingService = gradingService as IAudioNativeGradingService
+            ?? scope.ServiceProvider.GetService<IAudioNativeGradingService>();
+        var hasAudioNativePayload = !string.IsNullOrWhiteSpace(studentAudioBase64)
+            && !string.IsNullOrWhiteSpace(studentAudioMimeType);
+
         AiGradingResult result;
         try
         {
-            result = await GradeWithTransientRetryAsync(gradingService, request, jobToken);
+            result = hasAudioNativePayload && audioNativeGradingService is not null
+                ? await GradeAudioNativeWithTransientRetryAsync(
+                    audioNativeGradingService,
+                    request,
+                    studentAudioBase64!,
+                    studentAudioMimeType!,
+                    jobToken)
+                : await GradeWithTransientRetryAsync(gradingService, request, jobToken);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && jobBudgetCts.IsCancellationRequested)
         {
@@ -673,15 +1002,19 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             || result.ConfidenceScore < SuspiciousConfidenceThreshold;
         var now = DateTime.UtcNow;
 
-        var suspiciousReason = suspicious
-            ? (!string.IsNullOrWhiteSpace(transcriptTamperReason)
-                ? transcriptTamperReason
-                : !string.IsNullOrWhiteSpace(result.SuspiciousReason)
-                    ? result.SuspiciousReason
-                    : isSystemFallback
-                        ? "Bài thi được chấm bằng cơ chế dự phòng [SYSTEM_FALLBACK], bắt buộc Giảng viên hậu kiểm."
-                        : $"AI confidence {result.ConfidenceScore:0.00} is below {SuspiciousConfidenceThreshold:0.00}.")
-            : null;
+        string? suspiciousReason = null;
+        if (suspicious)
+        {
+            suspiciousReason = MergeSuspiciousReasons(
+                transcriptTamperReason,
+                result.SuspiciousReason,
+                isSystemFallback ? "Bài thi được chấm bằng cơ chế dự phòng [SYSTEM_FALLBACK], bắt buộc Giảng viên hậu kiểm." : null);
+
+            if (string.IsNullOrWhiteSpace(suspiciousReason))
+            {
+                suspiciousReason = $"AI confidence {result.ConfidenceScore:0.00} is below {SuspiciousConfidenceThreshold:0.00}.";
+            }
+        }
         var detailSpecs = details
             .Select(item => (item.CriterionId, item.Score, item.Comment ?? string.Empty))
             .ToList();
@@ -708,13 +1041,21 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             detailSpecs: detailSpecs,
             nowUtc: now,
             followUpPrompt: result.FollowUpPrompt,
+            pronunciationSnapshot: pronunciationSnapshot,
             cancellationToken: cancellationToken);
     }
 
-    private static (string QuestionContent, string SampleAnswer) ComposeQuestionContextForGrading(
+    internal static (string QuestionContent, string SampleAnswer) ComposeQuestionContextForGrading(
         ExamQuestion examQuestion,
-        ExamQuestionItem? questionItem)
+        ExamQuestionItem? questionItem,
+        string? wordTarget)
     {
+        if (wordTarget is not null)
+        {
+            return ($"Đọc một từ duy nhất: {wordTarget}. Chỉ chấm từ này, không yêu cầu đọc cả đoạn.",
+                wordTarget);
+        }
+
         var baseContent = examQuestion.Content ?? string.Empty;
         var baseSample = examQuestion.SampleAnswer ?? string.Empty;
 
@@ -810,7 +1151,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         string? transcriptWhisper,
         decimal? transcriptEditRatio,
         string? timestampsWhisper,
-        CancellationToken cancellationToken)
+        PronunciationAssessmentSnapshot? pronunciationSnapshot = null,
+        CancellationToken cancellationToken = default)
     {
         return await context.ExecuteTicketDecisionAsync(
             ticketId,
@@ -939,6 +1281,11 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     trackedSubmission.TimestampsWhisper = timestampsWhisper;
                 }
 
+                if (pronunciationSnapshot is not null)
+                {
+                    await UpsertPronunciationAssessmentAsync(context, submissionId, pronunciationSnapshot, ct);
+                }
+
                 // Gia hạn lease khi chuyển pha (ví dụ STT -> LLM) để tránh Dispatcher claim trùng trong lúc gọi LLM chậm.
                 if (trackedJob is not null && string.Equals(trackedJob.Status, "processing", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1042,8 +1389,8 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         string? transcriptWhisper,
         decimal? transcriptEditRatio,
         string? timestampsWhisper,
-        decimal score,
-        decimal confidenceScore,
+        decimal? score,
+        decimal? confidenceScore,
         string? feedback,
         string? cotTrace,
         bool isSuspicious,
@@ -1051,7 +1398,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         IReadOnlyList<(Guid CriterionId, decimal Score, string Comment)> detailSpecs,
         DateTime nowUtc,
         string? followUpPrompt = null,
-        CancellationToken cancellationToken = default)
+        PronunciationAssessmentSnapshot? pronunciationSnapshot = null,
+        CancellationToken cancellationToken = default,
+        bool requiresPronunciationReview = false,
+        bool skippedAnswer = false)
     {
         await context.ExecuteTicketDecisionAsync(
             ticketId,
@@ -1126,35 +1476,48 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                         trackedSubmission.TimestampsWhisper = timestampsWhisper;
                     }
 
-                    context.AiEvaluations.Add(new AiEvaluation
+                    trackedSubmission.RequiresPronunciationReview |= requiresPronunciationReview;
+                    if (skippedAnswer)
                     {
-                        AnswerType = "exam",
-                        StudentId = studentId,
-                        ExamSubmissionId = submissionId,
-                        TotalScore = score,
-                        ConfidenceScore = confidenceScore,
-                        Feedback = feedback,
-                        CotTrace = cotTrace,
-                        FollowUpPrompt = string.IsNullOrWhiteSpace(followUpPrompt) ? null : followUpPrompt.Trim(),
-                        EvaluatedAt = nowUtc,
-                        Details = detailSpecs.Select(spec => new AiEvaluationDetail
+                        trackedSubmission.RecordingCount = 0;
+                    }
+                    else if (score.HasValue)
+                    {
+                        context.AiEvaluations.Add(new AiEvaluation
                         {
-                            CriterionId = spec.CriterionId,
-                            Score = spec.Score,
-                            Comment = spec.Comment
-                        }).ToList()
-                    });
+                            AnswerType = "exam",
+                            StudentId = studentId,
+                            ExamSubmissionId = submissionId,
+                            TotalScore = score.Value,
+                            ConfidenceScore = confidenceScore,
+                            Feedback = feedback,
+                            CotTrace = cotTrace,
+                            FollowUpPrompt = string.IsNullOrWhiteSpace(followUpPrompt) ? null : followUpPrompt.Trim(),
+                            EvaluatedAt = nowUtc,
+                            Details = detailSpecs.Select(spec => new AiEvaluationDetail
+                            {
+                                CriterionId = spec.CriterionId,
+                                Score = spec.Score,
+                                Comment = spec.Comment
+                            }).ToList()
+                        });
+                    }
 
                     trackedSubmission.AiScore = score;
                     trackedSubmission.GradingStatus = "ai_graded";
                     trackedSubmission.IsSuspicious = trackedSubmission.IsSuspicious || isSuspicious;
-                    trackedSubmission.SuspiciousReason = !string.IsNullOrWhiteSpace(trackedSubmission.SuspiciousReason)
-                        ? trackedSubmission.SuspiciousReason
-                        : suspiciousReason;
+                    trackedSubmission.SuspiciousReason = MergeSuspiciousReasons(
+                        trackedSubmission.SuspiciousReason,
+                        suspiciousReason);
                 }
                 else if ((alreadyEvaluated || trackedSubmission.AiScore.HasValue) && !IsSubmissionTerminal(trackedSubmission.GradingStatus))
                 {
                     trackedSubmission.GradingStatus = "ai_graded";
+                }
+
+                if (pronunciationSnapshot is not null)
+                {
+                    await UpsertPronunciationAssessmentAsync(context, submissionId, pronunciationSnapshot, ct);
                 }
 
                 if (trackedJob is not null)
@@ -1341,7 +1704,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         return [.. result];
     }
 
-    private static async Task<(string InputMode, string GradingMode)> ResolveExamSlotConfigAsync(
+    private static async Task<(string InputMode, string GradingMode, string? QuestionArchetype, Guid? ContextSourceSlotId, Guid? ExamSetId, string? EffectiveScoringRuleNotes)> ResolveExamSlotConfigAsync(
         OralExamDbContext context,
         StudentExamTicket? ticket,
         Guid examQuestionId,
@@ -1349,7 +1712,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
     {
         if (ticket is null || !ticket.SessionSetId.HasValue)
         {
-            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric);
+            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, null, null);
         }
 
         var examSetId = await context.OfficialExamSessionSets
@@ -1360,19 +1723,459 @@ public sealed class OfficialExamGradingWorker : BackgroundService
 
         if (!examSetId.HasValue)
         {
-            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric);
+            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, null, null);
         }
 
         var examSetQuestion = await context.ExamSetQuestions
             .AsNoTracking()
             .Include(esq => esq.StructureSlot)
+                .ThenInclude(slot => slot!.QuestionType)
+            .Include(esq => esq.StructureSlot)
+                .ThenInclude(slot => slot!.Section)
+            .Include(esq => esq.ExamQuestion)
+                .ThenInclude(question => question.QuestionType)
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == examSetId.Value && esq.ExamQuestionId == examQuestionId,
                 cancellationToken);
 
-        var inputMode = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion).InputMode;
-        var gradingMode = examSetQuestion?.StructureSlot?.GradingMode ?? SlotGradingMode.TranscriptRubric;
-        return (inputMode, gradingMode);
+        if (examSetQuestion is null)
+        {
+            return (ExamInputMode.VoiceWithTranscriptEdit, SlotGradingMode.TranscriptRubric, null, null, examSetId, null);
+        }
+
+        var resolved = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
+        var effectiveScoringRule = CombineScoringRuleNotes(
+            examSetQuestion.StructureSlot?.Section?.ScoringRuleNotes,
+            examSetQuestion.StructureSlot?.ScoringRuleNotes);
+        return (
+            resolved.InputMode,
+            resolved.GradingMode,
+            resolved.ArchetypeCode,
+            resolved.ContextSourceSlotId,
+            examSetId,
+            effectiveScoringRule);
+    }
+
+    private static string? CombineScoringRuleNotes(string? sectionNotes, string? slotNotes)
+    {
+        var sec = sectionNotes?.Trim();
+        var sl = slotNotes?.Trim();
+        if (string.IsNullOrWhiteSpace(sec) && string.IsNullOrWhiteSpace(sl))
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(sl))
+        {
+            return sec;
+        }
+
+        if (string.IsNullOrWhiteSpace(sec))
+        {
+            return sl;
+        }
+
+        return $"[Quy chế chung Phần]\n{sec}\n\n[Lưu ý riêng vị trí]\n{sl}";
+    }
+
+    private async Task<PronunciationAssessmentSnapshot?> AssessPronunciationSafeAsync(
+        IPronunciationAssessmentService pronunciationService,
+        byte[] audioBytes,
+        string fileName,
+        string? courseCode,
+        string? questionArchetype,
+        string? sampleAnswer,
+        bool isIndividualWord,
+        Guid submissionId,
+        CancellationToken jobToken)
+    {
+        try
+        {
+            return await pronunciationService.AssessAsync(
+                new PronunciationAssessmentRequest(
+                    AudioBytes: audioBytes,
+                    FileName: fileName,
+                    CourseCode: courseCode,
+                    QuestionArchetype: questionArchetype,
+                    ReferenceText: sampleAnswer,
+                    IsIndividualWord: isIndividualWord),
+                jobToken);
+        }
+        catch (OperationCanceledException) when (jobToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Pronunciation assessment failed for submission {SubmissionId}; continuing with standard grading.",
+                submissionId);
+            return null;
+        }
+    }
+
+    private async Task<(byte[]? Bytes, bool ExceededCap)> TryDownloadBoundedAudioWithStatusAsync(
+        IStorageService storageService,
+        string audioObjectKey,
+        Guid submissionId,
+        CancellationToken jobToken,
+        CancellationToken callerCancellationToken)
+    {
+        using var downloadCts = CancellationTokenSource.CreateLinkedTokenSource(jobToken);
+        downloadCts.CancelAfter(AudioNativeRetryFetchTimeout);
+
+        try
+        {
+            await using var stream = await storageService.OpenReadStreamAsync(audioObjectKey, downloadCts.Token);
+            var (bytes, exceededLimit) = await ReadStreamWithCapAsync(stream, MaxAudioNativeBytes, downloadCts.Token);
+            if (exceededLimit)
+            {
+                _logger.LogWarning(
+                    "AUDIO_NATIVE_RUBRIC audio object {AudioObjectKey} for submission {SubmissionId} exceeds the {MaxBytes}-byte cap; skipping Azure Speech and falling back to transcript-only grading.",
+                    audioObjectKey,
+                    submissionId,
+                    MaxAudioNativeBytes);
+                return (null, true);
+            }
+
+            return (bytes is { Length: > 0 } ? bytes : null, false);
+        }
+        catch (OperationCanceledException) when (callerCancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Bounded audio download failed for submission {SubmissionId}; falling back to streaming transcription.",
+                submissionId);
+            return (null, false);
+        }
+    }
+
+    private static async Task<SpeechTranscriptionResult> TranscribeBufferWithTransientRetryAsync(
+        ISpeechToTextService sttService,
+        byte[] audioBytes,
+        string fileName,
+        string? vocabularyHint,
+        CancellationToken cancellationToken)
+    {
+        var effectiveFileName = string.IsNullOrWhiteSpace(fileName) ? "official-answer.webm" : fileName;
+        var started = Stopwatch.GetTimestamp();
+        using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgetCts.CancelAfter(MaxTranscribeRetryBudget);
+
+        for (var retry = 0; ; retry++)
+        {
+            try
+            {
+                await using var sttStream = new MemoryStream(audioBytes, writable: false);
+                return await sttService.TranscribeDetailedAsync(
+                    sttStream,
+                    effectiveFileName,
+                    vocabularyHint,
+                    budgetCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Official STT transcription exceeded its {MaxTranscribeRetryBudget.TotalSeconds:0.##}s aggregate retry budget.");
+            }
+            catch (Exception exception) when (IsTransient(exception) && retry < RetryDelays.Length)
+            {
+                var delay = RetryDelays[retry];
+                if (Stopwatch.GetElapsedTime(started) + delay >= MaxTranscribeRetryBudget)
+                {
+                    throw;
+                }
+
+                await Task.Delay(delay, budgetCts.Token);
+            }
+        }
+    }
+
+    private static readonly JsonSerializerOptions PronunciationWordJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static async Task UpsertPronunciationAssessmentAsync(
+        OralExamDbContext context,
+        Guid submissionId,
+        PronunciationAssessmentSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        var wordsJson = JsonSerializer.Serialize(snapshot.Words, PronunciationWordJsonOptions);
+        var existing = await context.PronunciationAssessments
+            .FirstOrDefaultAsync(item => item.ExamSubmissionId == submissionId, cancellationToken);
+
+        if (existing is null)
+        {
+            context.PronunciationAssessments.Add(new PronunciationAssessment
+            {
+                ExamSubmissionId = submissionId,
+                Provider = snapshot.Provider,
+                AssessmentMode = snapshot.AssessmentMode,
+                Locale = snapshot.Locale,
+                AccuracyScore = snapshot.AccuracyScore,
+                FluencyScore = snapshot.FluencyScore,
+                ProsodyScore = snapshot.ProsodyScore,
+                CompletenessScore = snapshot.CompletenessScore,
+                PronunciationScore = snapshot.PronunciationScore,
+                SpeechRateWpm = snapshot.SpeechRateWpm,
+                PauseCount = snapshot.PauseCount,
+                MispronouncedWordCount = snapshot.MispronouncedWordCount,
+                OmissionCount = snapshot.OmissionCount,
+                WordDetailsJson = wordsJson,
+                AssessedAt = snapshot.AssessedAtUtc
+            });
+            return;
+        }
+
+        existing.Provider = snapshot.Provider;
+        existing.AssessmentMode = snapshot.AssessmentMode;
+        existing.Locale = snapshot.Locale;
+        existing.AccuracyScore = snapshot.AccuracyScore;
+        existing.FluencyScore = snapshot.FluencyScore;
+        existing.ProsodyScore = snapshot.ProsodyScore;
+        existing.CompletenessScore = snapshot.CompletenessScore;
+        existing.PronunciationScore = snapshot.PronunciationScore;
+        existing.SpeechRateWpm = snapshot.SpeechRateWpm;
+        existing.PauseCount = snapshot.PauseCount;
+        existing.MispronouncedWordCount = snapshot.MispronouncedWordCount;
+        existing.OmissionCount = snapshot.OmissionCount;
+        existing.WordDetailsJson = wordsJson;
+        existing.AssessedAt = snapshot.AssessedAtUtc;
+    }
+
+    private static PronunciationAssessmentSnapshot ToPronunciationSnapshot(PronunciationAssessment entity)
+    {
+        IReadOnlyList<PronunciationWordDetail> words = [];
+        if (!string.IsNullOrWhiteSpace(entity.WordDetailsJson))
+        {
+            try
+            {
+                words = JsonSerializer.Deserialize<List<PronunciationWordDetail>>(entity.WordDetailsJson, PronunciationWordJsonOptions) ?? [];
+            }
+            catch (JsonException)
+            {
+                words = [];
+            }
+        }
+
+        return new PronunciationAssessmentSnapshot(
+            Provider: entity.Provider,
+            AssessmentMode: entity.AssessmentMode,
+            Locale: entity.Locale,
+            AccuracyScore: entity.AccuracyScore,
+            FluencyScore: entity.FluencyScore,
+            ProsodyScore: entity.ProsodyScore,
+            CompletenessScore: entity.CompletenessScore,
+            PronunciationScore: entity.PronunciationScore,
+            SpeechRateWpm: entity.SpeechRateWpm,
+            PauseCount: entity.PauseCount,
+            MispronouncedWordCount: entity.MispronouncedWordCount,
+            OmissionCount: entity.OmissionCount,
+            Words: words,
+            AssessedAtUtc: entity.AssessedAt);
+    }
+
+    private static async Task<(string? SourceText, string? SourcePrompt)> ResolveCrossBlockSourceContextAsync(
+        OralExamDbContext context,
+        Guid ticketId,
+        Guid examSetId,
+        Guid contextSourceSlotId,
+        CancellationToken cancellationToken)
+    {
+        var sourceSetQuestion = await context.ExamSetQuestions
+            .AsNoTracking()
+            .Include(esq => esq.ExamQuestion)
+            .FirstOrDefaultAsync(
+                esq => esq.ExamSetId == examSetId && esq.StructureSlotId == contextSourceSlotId,
+                cancellationToken);
+
+        if (sourceSetQuestion is null)
+        {
+            return (null, null);
+        }
+
+        var sourcePrompt = TruncateOptionalText(
+            sourceSetQuestion.ExamQuestion?.Content,
+            MaxCrossBlockSourcePromptLength);
+
+        var sourceSubmissions = await context.ExamQuestionSubmissions
+            .AsNoTracking()
+            .Where(item => item.TicketId == ticketId
+                && item.ExamQuestionId == sourceSetQuestion.ExamQuestionId
+                && !item.IsFollowUp)
+            .Select(item => new
+            {
+                item.GradingStatus,
+                item.WrittenAnswerText,
+                item.TranscriptWhisper,
+                item.DraftVersion,
+                item.SubmittedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        // Primary: non-draft submitted Part 3 WrittenAnswerText ordered by SubmittedAt DESC.
+        var selectedText = sourceSubmissions
+            .Where(item => !string.Equals(item.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(item.WrittenAnswerText))
+            .OrderByDescending(item => item.SubmittedAt)
+            .ThenByDescending(item => item.DraftVersion)
+            .Select(item => item.WrittenAnswerText)
+            .FirstOrDefault();
+
+        // Fallback 1: persisted Part 3 writing draft row (GradingStatus == "draft", highest DraftVersion).
+        if (string.IsNullOrWhiteSpace(selectedText))
+        {
+            selectedText = sourceSubmissions
+                .Where(item => string.Equals(item.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(item.WrittenAnswerText))
+                .OrderByDescending(item => item.DraftVersion)
+                .ThenByDescending(item => item.SubmittedAt)
+                .Select(item => item.WrittenAnswerText)
+                .FirstOrDefault();
+        }
+
+        // Fallback 2: non-draft oral transcript if a future DAG links to an oral source slot.
+        if (string.IsNullOrWhiteSpace(selectedText))
+        {
+            selectedText = sourceSubmissions
+                .Where(item => !string.Equals(item.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(item.TranscriptWhisper))
+                .OrderByDescending(item => item.SubmittedAt)
+                .Select(item => item.TranscriptWhisper)
+                .FirstOrDefault();
+        }
+
+        var truncatedSourceText = TruncateOptionalText(selectedText, MaxCrossBlockSourceTextLength);
+        return (truncatedSourceText, sourcePrompt);
+    }
+
+    private static string? TruncateOptionalText(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
+    internal static string ResolveAudioMimeTypeFromObjectKey(string audioObjectKey)
+    {
+        var cleanKey = audioObjectKey.Split(['?', '#'], 2)[0];
+        var extension = Path.GetExtension(cleanKey)?.Trim().ToLowerInvariant();
+        return extension switch
+        {
+            ".webm" => "audio/webm",
+            ".mp3" => "audio/mpeg",
+            ".wav" => "audio/wav",
+            ".ogg" => "audio/ogg",
+            ".m4a" or ".mp4" => "audio/mp4",
+            ".flac" => "audio/flac",
+            _ => "audio/webm"
+        };
+    }
+
+    private static async Task<(byte[]? Bytes, bool ExceededLimit)> ReadStreamWithCapAsync(
+        Stream stream,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        if (stream.CanSeek)
+        {
+            var remainingLength = stream.Length - stream.Position;
+            if (remainingLength > maxBytes)
+            {
+                return (null, true);
+            }
+
+            if (remainingLength <= 0)
+            {
+                return ([], false);
+            }
+        }
+
+        var initialCapacity = stream.CanSeek
+            ? (int)Math.Min(stream.Length - stream.Position, maxBytes)
+            : 65536;
+        using var buffer = new MemoryStream(initialCapacity);
+        var chunk = new byte[81920];
+        long totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return (null, true);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return (buffer.ToArray(), false);
+    }
+
+    private async Task<byte[]?> TryDownloadBoundedAudioForNativeGradingAsync(
+        IStorageService storageService,
+        string audioObjectKey,
+        Guid submissionId,
+        CancellationToken jobToken,
+        CancellationToken callerCancellationToken)
+    {
+        using var downloadCts = CancellationTokenSource.CreateLinkedTokenSource(jobToken);
+        downloadCts.CancelAfter(AudioNativeRetryFetchTimeout);
+
+        try
+        {
+            await using var stream = await storageService.OpenReadStreamAsync(audioObjectKey, downloadCts.Token);
+            var (bytes, exceededLimit) = await ReadStreamWithCapAsync(stream, MaxAudioNativeBytes, downloadCts.Token);
+            if (exceededLimit)
+            {
+                _logger.LogWarning(
+                    "AUDIO_NATIVE_RUBRIC audio object {AudioObjectKey} for submission {SubmissionId} exceeds the {MaxBytes}-byte cap; falling back to transcript-only grading.",
+                    audioObjectKey,
+                    submissionId,
+                    MaxAudioNativeBytes);
+                return null;
+            }
+
+            if (bytes is null || bytes.Length == 0)
+            {
+                _logger.LogWarning(
+                    "AUDIO_NATIVE_RUBRIC audio object {AudioObjectKey} for submission {SubmissionId} was empty; falling back to transcript-only grading.",
+                    audioObjectKey,
+                    submissionId);
+                return null;
+            }
+
+            return bytes;
+        }
+        catch (OperationCanceledException) when (callerCancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                exception,
+                "Failed to download R2 audio object {AudioObjectKey} for AUDIO_NATIVE_RUBRIC submission {SubmissionId}; falling back to transcript-only grading.",
+                audioObjectKey,
+                submissionId);
+            return null;
+        }
     }
 
     private static string? ResolveR2AudioObjectKey(ExamQuestionSubmission submission)
@@ -1416,8 +2219,33 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         TimeSpan? maxBudget = null,
         TimeSpan[]? retryDelays = null)
     {
+        var (result, _, _) = await TranscribeWithTransientRetryCoreAsync(
+            storageService,
+            sttService,
+            audioObjectKey,
+            fileName,
+            vocabularyHint,
+            captureAudioBytes: false,
+            cancellationToken,
+            maxBudget,
+            retryDelays);
+        return result;
+    }
+
+    private static async Task<(SpeechTranscriptionResult Result, byte[]? CapturedAudioBytes, bool ExceededAudioCap)> TranscribeWithTransientRetryCoreAsync(
+        IStorageService storageService,
+        ISpeechToTextService sttService,
+        string audioObjectKey,
+        string fileName,
+        string? vocabularyHint,
+        bool captureAudioBytes,
+        CancellationToken cancellationToken,
+        TimeSpan? maxBudget = null,
+        TimeSpan[]? retryDelays = null)
+    {
         var effectiveBudget = maxBudget ?? MaxTranscribeRetryBudget;
         var delays = retryDelays ?? RetryDelays;
+        var effectiveFileName = string.IsNullOrWhiteSpace(fileName) ? "official-answer.webm" : fileName;
         var started = Stopwatch.GetTimestamp();
         using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budgetCts.CancelAfter(effectiveBudget);
@@ -1427,11 +2255,46 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             try
             {
                 await using var audioStream = await storageService.OpenReadStreamAsync(audioObjectKey, budgetCts.Token);
-                return await sttService.TranscribeDetailedAsync(
+                if (captureAudioBytes)
+                {
+                    var (bytes, exceededLimit) = await ReadStreamWithCapAsync(audioStream, MaxAudioNativeBytes, budgetCts.Token);
+                    if (!exceededLimit)
+                    {
+                        await using var sttStream = new MemoryStream(bytes ?? [], writable: false);
+                        var sttResult = await sttService.TranscribeDetailedAsync(
+                            sttStream,
+                            effectiveFileName,
+                            vocabularyHint,
+                            budgetCts.Token);
+                        return (sttResult, bytes is { Length: > 0 } ? bytes : null, false);
+                    }
+
+                    if (audioStream.CanSeek)
+                    {
+                        audioStream.Position = 0;
+                        var seekSttResult = await sttService.TranscribeDetailedAsync(
+                            audioStream,
+                            effectiveFileName,
+                            vocabularyHint,
+                            budgetCts.Token);
+                        return (seekSttResult, null, true);
+                    }
+
+                    await using var fallbackSttStream = await storageService.OpenReadStreamAsync(audioObjectKey, budgetCts.Token);
+                    var fallbackSttResult = await sttService.TranscribeDetailedAsync(
+                        fallbackSttStream,
+                        effectiveFileName,
+                        vocabularyHint,
+                        budgetCts.Token);
+                    return (fallbackSttResult, null, true);
+                }
+
+                var directResult = await sttService.TranscribeDetailedAsync(
                     audioStream,
-                    string.IsNullOrWhiteSpace(fileName) ? "official-answer.webm" : fileName,
+                    effectiveFileName,
                     vocabularyHint,
                     budgetCts.Token);
+                return (directResult, null, false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
             {
@@ -1457,9 +2320,34 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         }
     }
 
-    internal static async Task<AiGradingResult> GradeWithTransientRetryAsync(
+    internal static Task<AiGradingResult> GradeWithTransientRetryAsync(
         IAiGradingService service,
         AiGradingRequest request,
+        CancellationToken cancellationToken,
+        TimeSpan? maxBudget = null,
+        TimeSpan[]? retryDelays = null) =>
+        ExecuteGradingWithTransientRetryAsync(
+            ct => service.GradeAnswerAsync(request, ct),
+            cancellationToken,
+            maxBudget,
+            retryDelays);
+
+    internal static Task<AiGradingResult> GradeAudioNativeWithTransientRetryAsync(
+        IAudioNativeGradingService service,
+        AiGradingRequest request,
+        string audioBase64,
+        string audioMimeType,
+        CancellationToken cancellationToken,
+        TimeSpan? maxBudget = null,
+        TimeSpan[]? retryDelays = null) =>
+        ExecuteGradingWithTransientRetryAsync(
+            ct => service.GradeAudioNativeAsync(request, audioBase64, audioMimeType, ct),
+            cancellationToken,
+            maxBudget,
+            retryDelays);
+
+    private static async Task<AiGradingResult> ExecuteGradingWithTransientRetryAsync(
+        Func<CancellationToken, Task<AiGradingResult>> gradeOperation,
         CancellationToken cancellationToken,
         TimeSpan? maxBudget = null,
         TimeSpan[]? retryDelays = null)
@@ -1474,7 +2362,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         {
             try
             {
-                return await service.GradeAnswerAsync(request, budgetCts.Token);
+                return await gradeOperation(budgetCts.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
             {
@@ -1848,5 +2736,83 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         }
 
         return details;
+    }
+
+    internal static string ExtractRecoveredTranscriptFromPronunciation(PronunciationAssessmentSnapshot? snapshot)
+    {
+        if (snapshot?.Words is null || snapshot.Words.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var words = snapshot.Words
+            .Where(w => !string.Equals(w.ErrorType, "Omission", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(w.Word))
+            .Select(w => w.Word.Trim())
+            .ToArray();
+
+        return words.Length > 0 ? string.Join(" ", words) : string.Empty;
+    }
+
+    /// <summary>
+    /// Độ tin cậy cho transcript được phục hồi từ Azure khi Whisper trả rỗng: trung bình AccuracyScore (0..100 -> 0..1)
+    /// của các từ Azure nhận ra. Có từ bị Azure gắn lỗi (Mispronunciation/Insertion...) thì chặn dưới ngưỡng 0.70
+    /// để WordReadingPolicy chuyển cho Giảng viên nghe lại thay vì tự chấm.
+    /// </summary>
+    internal static decimal? ResolveRecoveredTranscriptConfidence(PronunciationAssessmentSnapshot? snapshot)
+    {
+        if (snapshot?.Words is null)
+        {
+            return null;
+        }
+
+        var recognized = snapshot.Words
+            .Where(w => !string.Equals(w.ErrorType, "Omission", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(w.Word))
+            .ToList();
+        if (recognized.Count == 0)
+        {
+            return null;
+        }
+
+        var confidence = Math.Clamp(recognized.Average(w => w.AccuracyScore) / 100m, 0m, 1m);
+        var hasFlaggedWord = recognized.Any(w =>
+            !string.IsNullOrWhiteSpace(w.ErrorType)
+            && !string.Equals(w.ErrorType, "None", StringComparison.OrdinalIgnoreCase));
+        return hasFlaggedWord ? Math.Min(confidence, 0.69m) : confidence;
+    }
+
+    internal static string? MergeSuspiciousReasons(params string?[] reasons)
+    {
+        if (reasons is null || reasons.Length == 0)
+        {
+            return null;
+        }
+
+        var merged = new List<string>();
+        foreach (var raw in reasons)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            foreach (var part in raw.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (string.IsNullOrWhiteSpace(part))
+                {
+                    continue;
+                }
+
+                if (!merged.Any(existing =>
+                        string.Equals(existing, part, StringComparison.OrdinalIgnoreCase)
+                        || existing.Contains(part, StringComparison.OrdinalIgnoreCase)))
+                {
+                    merged.Add(part);
+                }
+            }
+        }
+
+        return merged.Count > 0 ? string.Join(" | ", merged) : null;
     }
 }

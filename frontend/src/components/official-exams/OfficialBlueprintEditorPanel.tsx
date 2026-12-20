@@ -1,5 +1,8 @@
+import { rulesError } from '@/lib/paperPresentation'
+import { SlotRulesEditor } from './SlotRulesEditor'
+import type {ItemGroupRule, RoleplayRules} from '@/types/mf04V3.types'
 import { RefreshButton } from '@/components/common/RefreshButton'
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -13,6 +16,9 @@ import {
   FileCheck2,
   History,
   Layers,
+  Lock,
+  Mic,
+  PenLine,
   Plus,
   Save,
   Trash2,
@@ -24,7 +30,6 @@ import { toast } from '@/components/common/toastStore'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
-import { isLanguageCourse } from '@/lib/courseLanguage'
 import {
   DIFFICULTY_LABELS,
   formatSectionHeading,
@@ -32,12 +37,18 @@ import {
   preparationError,
 } from '@/lib/examPreparation'
 import {
+  ARCHETYPE_ACCENT_BORDER_CLASSES,
+  ARCHETYPE_BADGE_CLASSES,
+  ARCHETYPE_DOT_CLASSES,
   getArchetypeMeta,
   getDefaultGradingMode,
+  getDefaultGradingModeForQuestionType,
   getGradingModeMeta,
+  isEnglishCourseCode,
   isGradingModeAllowed,
   normalizeQuestionArchetype,
   normalizeSlotGradingMode,
+  requiresMandatoryVoiceOnly,
 } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
@@ -84,20 +95,28 @@ interface EditableSlot {
   maxFollowUpQuestions: string
   durationSeconds: string
   prepSeconds: string
+  itemGroups?: ItemGroupRule[]
+  roleplayRules?: RoleplayRules | null
   minSubItems: string
   maxSubItems: string
   contextSourceLocalId: string
   gradingMode: SlotGradingMode
   useAudioStimulus: boolean
+  maxReRecordings: string
+  allowRecordingPlayback: boolean
   maxAudioPlays: string
   allowNotepad: boolean
   keepStimulusVisible: boolean
+  scoringRuleNotes: string
+  authoringGuidelineNotes: string
 }
 
 interface EditableSection {
   localId: string
   title: string
   description: string
+  scoringRuleNotes: string
+  authoringGuidelineNotes: string
   durationMinutes: string
   hasStrictSlotTimers: boolean
   allowSlotCarryOver: boolean
@@ -126,6 +145,34 @@ const DIFFICULTIES: Array<{ value: QuestionDifficulty; label: string }> = [
   { value: 'hard', label: 'Khó' },
 ]
 
+function CollapsibleDetails({
+  defaultOpen,
+  className,
+  children,
+}: {
+  defaultOpen: boolean
+  className?: string
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen)
+  if (defaultOpen !== prevDefaultOpen) {
+    setPrevDefaultOpen(defaultOpen)
+    if (defaultOpen) setOpen(true)
+  }
+  return (
+    <details
+      className={className}
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open)
+      }}
+    >
+      {children}
+    </details>
+  )
+}
+
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID()}`
@@ -137,29 +184,63 @@ function createEmptySlot(
   defaultQuestionTypeId = '',
   maxPoints = 2.5,
   archetype: QuestionArchetype = 'ORAL_STANDARD',
+  questionTypeCode?: string | null,
+  courseCode?: string | null,
 ): EditableSlot {
+  const isEnglish = isEnglishCourseCode(courseCode)
   const meta = getArchetypeMeta(archetype)
+  const gradingMode = getDefaultGradingModeForQuestionType(archetype, questionTypeCode, courseCode)
+  const normalizedCode = questionTypeCode?.trim().toUpperCase() ?? ''
+  const defaultMinSub =
+    normalizedCode === 'READING_MULTI_ORAL'
+      ? 3
+      : normalizedCode === 'LISTENING_SPEAKING'
+        ? 5
+        : normalizedCode === 'AUDIO_QA'
+          ? 2
+          : meta.defaultMinSubItems
+  const defaultMaxSub =
+    normalizedCode === 'READING_MULTI_ORAL'
+      ? 3
+      : normalizedCode === 'LISTENING_SPEAKING'
+        ? 5
+        : normalizedCode === 'AUDIO_QA'
+          ? 2
+          : meta.defaultMaxSubItems
+  const defaultHasFollowUp = archetype === 'AI_ROLEPLAY'
   return {
     localId: makeId('slot'),
     questionTypeId: defaultQuestionTypeId,
     cloId: '',
     difficulty: 'medium',
-    bloomLevel: 'Apply',
+    bloomLevel: isEnglish ? '' : 'Apply',
     maxPoints: maxPoints.toFixed(2),
     inputMode: 'VoiceOnly',
     transcriptBufferSeconds: '60',
-    hasFollowUp: false,
+    hasFollowUp: defaultHasFollowUp,
     maxFollowUpQuestions: meta.forbidsFollowUp ? '0' : '2',
     durationSeconds: '',
     prepSeconds: '',
-    minSubItems: String(meta.defaultMinSubItems),
-    maxSubItems: String(meta.defaultMaxSubItems),
+    itemGroups:
+      archetype === 'ORAL_CLOZE_READ_ALOUD' ? [clozeGroup(1, defaultMinSub)] : normalizedCode === 'LISTENING_SPEAKING'
+        ? [
+            { code: 'LISTEN', label: 'Listening', count: 3, weight: 1 },
+            { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
+          ]
+        : [],
+    roleplayRules: archetype === 'AI_ROLEPLAY' ? { minCues: 2, maxCues: 5 } : null,
+    minSubItems: String(defaultMinSub),
+    maxSubItems: String(defaultMaxSub),
     contextSourceLocalId: '',
-    gradingMode: meta.defaultGradingMode,
-    useAudioStimulus: false,
+    gradingMode,
+    useAudioStimulus: normalizedCode === 'LISTENING_SPEAKING',
+    maxReRecordings: '1',
+    allowRecordingPlayback: true,
     maxAudioPlays: '2',
-    allowNotepad: false,
-    keepStimulusVisible: true,
+    allowNotepad: normalizedCode === 'LISTENING_SPEAKING',
+    keepStimulusVisible: meta.defaultKeepStimulusVisible,
+    scoringRuleNotes: '',
+    authoringGuidelineNotes: '',
   }
 }
 
@@ -167,15 +248,27 @@ function createEmptySection(
   orderIndex: number,
   defaultQuestionTypeId = '',
   archetype: QuestionArchetype = 'ORAL_STANDARD',
+  questionTypeCode?: string | null,
+  courseCode?: string | null,
 ): EditableSection {
   return {
     localId: makeId('sec'),
-    title: 'Nội dung đánh giá',
+    title: '',
     description: '',
+    scoringRuleNotes: '',
+    authoringGuidelineNotes: '',
     durationMinutes: '10',
     hasStrictSlotTimers: false,
     allowSlotCarryOver: false,
-    slots: [createEmptySlot(defaultQuestionTypeId, orderIndex === 1 ? 10 : 2.5, archetype)],
+    slots: [
+      createEmptySlot(
+        defaultQuestionTypeId,
+        orderIndex === 1 ? 10 : 2.5,
+        archetype,
+        questionTypeCode,
+        courseCode,
+      ),
+    ],
   }
 }
 
@@ -220,14 +313,15 @@ function mapBlueprintToSections(
 
   return pruneInvalidContextSources(
     sortedSections.map((sec) => {
-      const hasStrictSlotTimers = Boolean(sec.hasStrictSlotTimers)
       return {
         localId: sec.id || makeId('sec'),
         title: sec.title,
         description: sec.description ?? '',
+        scoringRuleNotes: sec.scoringRuleNotes ?? '',
+        authoringGuidelineNotes: sec.authoringGuidelineNotes ?? '',
         durationMinutes: String(sec.durationMinutes),
-        hasStrictSlotTimers,
-        allowSlotCarryOver: hasStrictSlotTimers && sec.slots.length > 1 && Boolean(sec.allowSlotCarryOver),
+        hasStrictSlotTimers: false,
+        allowSlotCarryOver: false,
         slots: [...sec.slots]
           .sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
           .map((slot) => {
@@ -243,6 +337,12 @@ function mapBlueprintToSections(
               ''
             const minSub = slot.minSubItems ?? meta.defaultMinSubItems
             const maxSub = Math.max(minSub, slot.maxSubItems ?? meta.defaultMaxSubItems)
+            const resolvedGradingMode = isGradingModeAllowed(archetype, gradingMode)
+              ? gradingMode
+              : getDefaultGradingMode(archetype)
+            const forceVoiceOnly =
+              archetype === 'TEXT_WRITING' ||
+              requiresMandatoryVoiceOnly(archetype, resolvedGradingMode)
             return {
               localId: assignedLocalIds.get(slot) ?? makeId('slot'),
               questionTypeId: slot.questionTypeId,
@@ -250,9 +350,9 @@ function mapBlueprintToSections(
               difficulty: slot.difficulty,
               bloomLevel: slot.bloomLevel ?? '',
               maxPoints: Number(slot.maxPoints).toFixed(2),
-              inputMode: meta.forbidsFollowUp ? 'VoiceOnly' : slot.inputMode,
+              inputMode: forceVoiceOnly ? 'VoiceOnly' : slot.inputMode,
               transcriptBufferSeconds:
-                !meta.forbidsFollowUp && slot.inputMode === 'VoiceWithTranscriptEdit'
+                !forceVoiceOnly && slot.inputMode === 'VoiceWithTranscriptEdit'
                   ? String(slot.transcriptBufferSeconds ?? 60)
                   : '60',
               hasFollowUp: meta.forbidsFollowUp ? false : slot.hasFollowUp,
@@ -261,21 +361,23 @@ function mapBlueprintToSections(
                 : slot.hasFollowUp
                   ? String(slot.maxFollowUpQuestions || 2)
                   : '2',
-              durationSeconds:
-                hasStrictSlotTimers && slot.durationSeconds != null
-                  ? String(slot.durationSeconds)
-                  : '',
-              prepSeconds: slot.prepSeconds != null ? String(slot.prepSeconds) : '',
+              durationSeconds: '',
+              prepSeconds: '',
+              itemGroups: slot.itemGroups ?? [], roleplayRules: slot.roleplayRules,
               minSubItems: String(minSub),
               maxSubItems: String(maxSub),
               contextSourceLocalId: meta.requiresContextSource ? resolvedSourceLocalId : '',
-              gradingMode: isGradingModeAllowed(archetype, gradingMode)
-                ? gradingMode
-                : getDefaultGradingMode(archetype),
+              gradingMode: resolvedGradingMode,
               useAudioStimulus: meta.supportsAudioStimulus && slot.maxAudioPlays != null,
+              maxReRecordings: String(slot.maxReRecordings ?? 1),
+              allowRecordingPlayback: slot.allowRecordingPlayback ?? true,
               maxAudioPlays: slot.maxAudioPlays != null ? String(slot.maxAudioPlays) : '2',
               allowNotepad: meta.supportsNotepad && Boolean(slot.allowNotepad),
-              keepStimulusVisible: slot.keepStimulusVisible !== false,
+              keepStimulusVisible: meta.supportsKeepStimulusVisible
+                ? slot.keepStimulusVisible !== false
+                : meta.defaultKeepStimulusVisible,
+              scoringRuleNotes: slot.scoringRuleNotes ?? '',
+              authoringGuidelineNotes: slot.authoringGuidelineNotes ?? '',
             }
           }),
       }
@@ -310,6 +412,7 @@ export function OfficialBlueprintEditorPanel({
   onOpenQuestionTypesTab,
   onChanged,
 }: OfficialBlueprintEditorPanelProps) {
+  const isEnglishCourse = isEnglishCourseCode(courseCode)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeBlueprint, setActiveBlueprint] = useState<OfficialBlueprintDto | null>(null)
@@ -318,7 +421,6 @@ export function OfficialBlueprintEditorPanel({
   const [clos, setClos] = useState<CourseClo[]>([])
 
   const [name, setName] = useState(`Khung đề thi vấn đáp chính thức ${courseCode}`)
-  const [requiredSetCount, setRequiredSetCount] = useState('10')
   const [sections, setSections] = useState<EditableSection[]>([])
   const [hasEditedPoints, setHasEditedPoints] = useState(false)
   const [showPercent, setShowPercent] = useState(false)
@@ -395,7 +497,6 @@ export function OfficialBlueprintEditorPanel({
           const qtLookup = new Map(qtList.map((item) => [item.id, item]))
           const mappedSections = mapBlueprintToSections(bpRes.blueprint, qtLookup)
           setName(bpRes.blueprint.name)
-          setRequiredSetCount(String(bpRes.blueprint.requiredSetCount || 10))
           setSections(mappedSections)
           setActiveSectionId((prev) =>
             mappedSections.some((sec) => sec.localId === prev)
@@ -405,17 +506,14 @@ export function OfficialBlueprintEditorPanel({
         } else {
           const defaultQt = activeQts[0]?.id ?? ''
           const defaultArch = normalizeQuestionArchetype(activeQts[0]?.archetypeCode)
-          const initialSec: EditableSection = {
-            localId: makeId('sec'),
-            title: 'Lý thuyết nền tảng',
-            description: '',
-            durationMinutes: '10',
-            hasStrictSlotTimers: false,
-            allowSlotCarryOver: false,
-            slots: [{ ...createEmptySlot(defaultQt, 10, defaultArch) }],
-          }
+          const initialSec = createEmptySection(
+            1,
+            defaultQt,
+            defaultArch,
+            activeQts[0]?.code,
+            courseCode,
+          )
           setName(`Khung đề thi vấn đáp chính thức ${courseCode}`)
-          setRequiredSetCount('10')
           setSections([initialSec])
           setActiveSectionId(initialSec.localId)
         }
@@ -460,6 +558,7 @@ export function OfficialBlueprintEditorPanel({
       slotIndex: number
       globalOrderIndex: number
       questionTypeName: string
+      archetype: QuestionArchetype
     }> = []
     let globalOrderIndex = 0
     sections.forEach((sec, sectionIndex) => {
@@ -472,6 +571,7 @@ export function OfficialBlueprintEditorPanel({
           slotIndex,
           globalOrderIndex,
           questionTypeName: qt?.name ?? 'Chưa chọn loại',
+          archetype: normalizeQuestionArchetype(qt?.archetypeCode),
         })
       })
     })
@@ -679,6 +779,18 @@ export function OfficialBlueprintEditorPanel({
     )
   }
 
+  function hasTitleError(section: EditableSection) {
+    return (
+      (section.title.length > 0 && !section.title.trim()) ||
+      section.title.trim().length > 150 ||
+      validationIssue?.fieldId === `sec-title-${section.localId}`
+    )
+  }
+
+  function renameSection(secId: string, title: string) {
+    updateSection(secId, (section) => ({ ...section, title }))
+  }
+
   function addSection() {
     if (summary.totalQuestions >= 20) return
     clearValidation()
@@ -688,7 +800,13 @@ export function OfficialBlueprintEditorPanel({
     const remainingCents = 1000 - summary.totalCents
     const suggestedPoints =
       remainingCents >= 1 && remainingCents <= 1000 ? remainingCents / 100 : 2.5
-    const created = createEmptySection(sections.length + 1, defaultQt, defaultArch)
+    const created = createEmptySection(
+      sections.length + 1,
+      defaultQt,
+      defaultArch,
+      questionTypes[0]?.code,
+      courseCode,
+    )
     created.slots[0].maxPoints = suggestedPoints.toFixed(2)
     setSections((current) => {
       const currentSlots = current.reduce((acc, sec) => acc + sec.slots.length, 0)
@@ -728,12 +846,13 @@ export function OfficialBlueprintEditorPanel({
       return rebalanceNewDraftPoints(
         current.map((sec) => {
           if (sec.localId !== secId) return sec
-          const newSlot = createEmptySlot(defaultQt, suggestedPoints, defaultArch)
-          if (sec.hasStrictSlotTimers) {
-            const budgetSec = (Number(sec.durationMinutes) || 10) * 60
-            const usedSec = sec.slots.reduce((acc, s) => acc + (Number(s.durationSeconds) || 0), 0)
-            newSlot.durationSeconds = String(Math.max(15, budgetSec - usedSec))
-          }
+          const newSlot = createEmptySlot(
+            defaultQt,
+            suggestedPoints,
+            defaultArch,
+            questionTypes[0]?.code,
+            courseCode,
+          )
           return { ...sec, slots: [...sec.slots, newSlot] }
         }),
       )
@@ -781,37 +900,13 @@ export function OfficialBlueprintEditorPanel({
             const nextSlots = sec.slots.filter((s) => s.localId !== slotId)
             return {
               ...sec,
-              allowSlotCarryOver: sec.hasStrictSlotTimers && nextSlots.length > 1 && sec.allowSlotCarryOver,
+              allowSlotCarryOver: false,
               slots: nextSlots,
             }
           }),
         ),
       ),
     )
-  }
-
-  function toggleSectionStrictTimers(secId: string, enabled: boolean) {
-    updateSection(secId, (sec) => {
-      if (!enabled) {
-        return {
-          ...sec,
-          hasStrictSlotTimers: false,
-          allowSlotCarryOver: false,
-          slots: sec.slots.map((slot) => ({ ...slot, durationSeconds: '' })),
-        }
-      }
-      const secMinutes = Number(sec.durationMinutes)
-      const budgetSeconds = Number.isInteger(secMinutes) && secMinutes > 0 ? secMinutes * 60 : 600
-      const suggestedPerSlot = Math.max(15, Math.floor(budgetSeconds / Math.max(1, sec.slots.length)))
-      return {
-        ...sec,
-        hasStrictSlotTimers: true,
-        slots: sec.slots.map((slot) => ({
-          ...slot,
-          durationSeconds: slot.durationSeconds.trim() ? slot.durationSeconds : String(suggestedPerSlot),
-        })),
-      }
-    })
   }
 
   function updateSlot<K extends keyof EditableSlot>(
@@ -822,31 +917,88 @@ export function OfficialBlueprintEditorPanel({
   ) {
     clearValidation()
     setSaveNotice('')
-    updateSection(secId, (sec) => ({
+    updateSection(secId, (sec) => {
+      return {
       ...sec,
       slots: sec.slots.map((slot) => {
         if (slot.localId !== slotId) return slot
         const next: EditableSlot = { ...slot, [key]: value }
+        if (key === 'itemGroups' && next.itemGroups?.length) {
+          next.minSubItems = next.maxSubItems = String(next.itemGroups.reduce((sum,g)=>sum+g.count,0))
+        }
         if (key === 'questionTypeId') {
-          const prevQt = allQuestionTypesMap.get(slot.questionTypeId)
-          const prevArchetype = normalizeQuestionArchetype(prevQt?.archetypeCode)
+          next.itemGroups = []
+          next.roleplayRules = null
           const qt = allQuestionTypesMap.get(String(value))
           const archetype = normalizeQuestionArchetype(qt?.archetypeCode)
           const meta = getArchetypeMeta(archetype)
-          next.gradingMode = meta.defaultGradingMode
-          if (archetype !== prevArchetype) {
-            next.prepSeconds = ''
-          }
-          if (!meta.requiresContextSource) {
+          const qtCode = qt?.code?.trim().toUpperCase() ?? ''
+          const nextGradingMode = getDefaultGradingModeForQuestionType(
+            archetype,
+            qt?.code,
+            courseCode,
+          )
+          next.gradingMode = nextGradingMode
+          next.prepSeconds = ''
+
+          if (meta.requiresContextSource) {
+            const currentOrder = slotGlobalOrderMap.get(slotId) ?? Number.MAX_SAFE_INTEGER
+            const priorWriting = [...flatSlots]
+              .reverse()
+              .find(
+                (candidate) =>
+                  candidate.globalOrderIndex < currentOrder &&
+                  candidate.archetype === 'TEXT_WRITING',
+              )
+            if (!next.contextSourceLocalId && priorWriting) {
+              next.contextSourceLocalId = priorWriting.localId
+            }
+          } else {
             next.contextSourceLocalId = ''
           }
-          if (meta.forbidsFollowUp) {
-            next.hasFollowUp = false
-            next.maxFollowUpQuestions = '0'
+
+          if (
+            archetype === 'TEXT_WRITING' ||
+            requiresMandatoryVoiceOnly(archetype, nextGradingMode)
+          ) {
             next.inputMode = 'VoiceOnly'
           }
-          next.minSubItems = String(meta.defaultMinSubItems)
-          next.maxSubItems = String(meta.defaultMaxSubItems)
+
+          if (meta.forbidsFollowUp || !meta.supportsFollowUp) {
+            next.hasFollowUp = false
+            next.maxFollowUpQuestions = '0'
+          } else if (archetype === 'AI_ROLEPLAY') {
+            next.hasFollowUp = true
+            next.maxFollowUpQuestions = '2'
+            next.roleplayRules = { minCues: 2, maxCues: 5 }
+          }
+
+          if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
+            next.minSubItems = next.maxSubItems = '1'
+            next.itemGroups = [clozeGroup(1, 1)]
+          } else if (qtCode === 'READING_MULTI_ORAL') {
+            next.minSubItems = '3'
+            next.maxSubItems = '3'
+            next.useAudioStimulus = false
+            next.allowNotepad = false
+          } else if (qtCode === 'LISTENING_SPEAKING') {
+            next.minSubItems = '5'
+            next.maxSubItems = '5'
+            next.useAudioStimulus = true
+            next.maxAudioPlays = '2'
+            next.allowNotepad = true
+            next.itemGroups = [
+              { code: 'LISTEN', label: 'Listening', count: 3, weight: 1 },
+              { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
+            ]
+          } else if (qtCode === 'AUDIO_QA') {
+            next.minSubItems = '2'
+            next.maxSubItems = '2'
+          } else {
+            next.minSubItems = String(meta.defaultMinSubItems)
+            next.maxSubItems = String(meta.defaultMaxSubItems)
+          }
+
           if (!meta.supportsAudioStimulus) {
             next.useAudioStimulus = false
             next.maxAudioPlays = '2'
@@ -854,9 +1006,10 @@ export function OfficialBlueprintEditorPanel({
           if (!meta.supportsNotepad) {
             next.allowNotepad = false
           }
-          if (!meta.supportsKeepStimulusVisible) {
-            next.keepStimulusVisible = true
-          }
+          next.keepStimulusVisible = meta.defaultKeepStimulusVisible
+        }
+        if (key === 'gradingMode' && value === 'AUDIO_NATIVE_RUBRIC') {
+          next.inputMode = 'VoiceOnly'
         }
         if (key === 'inputMode' && value === 'VoiceWithTranscriptEdit') {
           const parsed = Number(next.transcriptBufferSeconds)
@@ -878,7 +1031,8 @@ export function OfficialBlueprintEditorPanel({
         }
         return next
       }),
-    }))
+    }
+    })
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -890,14 +1044,6 @@ export function OfficialBlueprintEditorPanel({
       reportValidationIssue({
         message: 'Vui lòng nhập tên Khung đề thi thật (tối đa 200 ký tự).',
         fieldId: 'bp-name',
-      })
-      return
-    }
-    const parsedRequiredSets = Number(requiredSetCount)
-    if (!Number.isInteger(parsedRequiredSets) || parsedRequiredSets < 1 || parsedRequiredSets > 20) {
-      reportValidationIssue({
-        message: 'Số bộ đề mục tiêu phải là số nguyên từ 1 đến 20.',
-        fieldId: 'bp-required-sets',
       })
       return
     }
@@ -951,10 +1097,24 @@ export function OfficialBlueprintEditorPanel({
         })
         return
       }
-      const hasStrictSlotTimers = Boolean(sec.hasStrictSlotTimers)
-      const allowSlotCarryOver = hasStrictSlotTimers && sec.slots.length > 1 && Boolean(sec.allowSlotCarryOver)
-      const sectionBudgetSeconds = secDur * 60
-      let sectionSlotSecondsSum = 0
+      if (sec.scoringRuleNotes.trim().length > 2000) {
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Quy chế chấm điểm chung không được vượt quá 2.000 ký tự.`,
+          sectionId: sec.localId,
+          fieldId: `sec-scoring-rule-${sec.localId}`,
+        })
+        return
+      }
+      if (sec.authoringGuidelineNotes.trim().length > 2000) {
+        reportValidationIssue({
+          message: `Phần ${sIdx + 1}: Quy chuẩn soạn đề không được vượt quá 2.000 ký tự.`,
+          sectionId: sec.localId,
+          fieldId: `sec-authoring-guide-${sec.localId}`,
+        })
+        return
+      }
+      const hasStrictSlotTimers = false
+      const allowSlotCarryOver = false
 
       totalDuration += secDur
       totalSlots += sec.slots.length
@@ -972,7 +1132,7 @@ export function OfficialBlueprintEditorPanel({
           })
           return
         }
-        if (slot.cloId && !activeCloIds.has(slot.cloId)) {
+        if (!isEnglishCourse && slot.cloId && !activeCloIds.has(slot.cloId)) {
           reportValidationIssue({
             message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: CLO đã chọn không còn hoạt động.`,
             sectionId: sec.localId,
@@ -999,39 +1159,25 @@ export function OfficialBlueprintEditorPanel({
         }
         sumPoints += ptsCents
 
-        let durationSeconds: number | null = null
-        if (hasStrictSlotTimers) {
-          const parsedSlotDuration = Number(slot.durationSeconds.trim())
-          if (
-            !slot.durationSeconds.trim() ||
-            !Number.isInteger(parsedSlotDuration) ||
-            parsedSlotDuration < 15
-          ) {
-            reportValidationIssue({
-              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Phần thi đang bật đồng hồ cứng theo vị trí nên thời lượng vị trí phải là số nguyên từ 15 giây trở lên.`,
-              sectionId: sec.localId,
-              slotId: slot.localId,
-              fieldId: `slot-duration-${slot.localId}`,
-            })
-            return
-          }
-          durationSeconds = parsedSlotDuration
-          sectionSlotSecondsSum += parsedSlotDuration
+        const durationSeconds: number | null = null
+        const prepSeconds: number | null = null
+        if (slot.scoringRuleNotes.trim().length > 2000) {
+          reportValidationIssue({
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Quy chế chấm riêng của vị trí không được vượt quá 2.000 ký tự.`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-scoring-rule-${slot.localId}`,
+          })
+          return
         }
-
-        let prepSeconds: number | null = null
-        if (slot.prepSeconds.trim() !== '') {
-          const parsedPrep = Number(slot.prepSeconds.trim())
-          if (!Number.isInteger(parsedPrep) || parsedPrep < 0 || parsedPrep > 600) {
-            reportValidationIssue({
-              message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Thời gian chuẩn bị đọc ngữ liệu phải là số nguyên từ 0 đến 600 giây.`,
-              sectionId: sec.localId,
-              slotId: slot.localId,
-              fieldId: `slot-prep-${slot.localId}`,
-            })
-            return
-          }
-          prepSeconds = parsedPrep
+        if (slot.authoringGuidelineNotes.trim().length > 2000) {
+          reportValidationIssue({
+            message: `Phần ${sIdx + 1} · Câu ${qIdx + 1}: Quy chuẩn soạn đề riêng của vị trí không được vượt quá 2.000 ký tự.`,
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: `slot-authoring-guide-${slot.localId}`,
+          })
+          return
         }
 
         const effectiveGradingMode = meta.allowedGradingModes.length === 1
@@ -1047,6 +1193,11 @@ export function OfficialBlueprintEditorPanel({
           return
         }
 
+        const ruleError = rulesError(slot.itemGroups??[],slot.roleplayRules)
+        if(ruleError) {
+          reportValidationIssue({message: ruleError, sectionId:sec.localId, slotId:slot.localId,fieldId:'slot-min-sub-'+slot.localId})
+          return
+        }
         const parsedMinSub = Number(slot.minSubItems.trim() || '0')
         const parsedMaxSub = Number(slot.maxSubItems.trim() || '0')
         if (
@@ -1068,6 +1219,17 @@ export function OfficialBlueprintEditorPanel({
           return
         }
 
+        const maxReRecordings = archetype === 'TEXT_WRITING' ? 0 : Number(slot.maxReRecordings)
+        if (archetype !== 'TEXT_WRITING' && (!slot.maxReRecordings.trim() ||
+          !Number.isInteger(maxReRecordings) || maxReRecordings < 0 || maxReRecordings > 2147483647)) {
+          reportValidationIssue({
+            message: 'Số lần ghi âm lại phải là số nguyên không âm.',
+            sectionId: sec.localId,
+            slotId: slot.localId,
+            fieldId: 'slot-re-recordings-' + slot.localId,
+          })
+          return
+        }
         let maxAudioPlays: number | null = null
         if (meta.supportsAudioStimulus && slot.useAudioStimulus) {
           const parsedAudio = Number(slot.maxAudioPlays.trim())
@@ -1111,11 +1273,13 @@ export function OfficialBlueprintEditorPanel({
           contextSourceGlobalOrderIndex = resolvedGlobal
         }
 
-        const effectiveInputMode: BlueprintInputMode = meta.forbidsFollowUp
+        const slotMustBeVoiceOnly =
+          archetype === 'TEXT_WRITING' || requiresMandatoryVoiceOnly(archetype, effectiveGradingMode)
+        const effectiveInputMode: BlueprintInputMode = slotMustBeVoiceOnly
           ? 'VoiceOnly'
           : slot.inputMode
         let bufferSeconds: number | null = null
-        if (!meta.forbidsFollowUp && effectiveInputMode === 'VoiceWithTranscriptEdit') {
+        if (!slotMustBeVoiceOnly && effectiveInputMode === 'VoiceWithTranscriptEdit') {
           const parsedBuf = Number(slot.transcriptBufferSeconds)
           if (!Number.isInteger(parsedBuf) || parsedBuf < 10 || parsedBuf > 300) {
             reportValidationIssue({
@@ -1148,9 +1312,9 @@ export function OfficialBlueprintEditorPanel({
         payloadSlots.push({
           slotOrderInSection: qIdx + 1,
           questionTypeId: slot.questionTypeId,
-          cloId: slot.cloId || null,
-          difficulty: slot.difficulty,
-          bloomLevel: slot.bloomLevel || null,
+          cloId: isEnglishCourse ? null : (slot.cloId || null),
+          difficulty: slot.difficulty || 'medium',
+          bloomLevel: isEnglishCourse ? null : (slot.bloomLevel || null),
           maxPoints: pts,
           inputMode: effectiveInputMode,
           transcriptBufferSeconds: bufferSeconds,
@@ -1158,30 +1322,31 @@ export function OfficialBlueprintEditorPanel({
           maxFollowUpQuestions: maxFollowUp,
           durationSeconds,
           prepSeconds,
-          minSubItems: parsedMinSub,
-          maxSubItems: parsedMaxSub,
+          itemGroups: slot.itemGroups?.length ? slot.itemGroups.map(g=>({...g,label:g.label.trim()})) : undefined,
+          roleplayRules: slot.roleplayRules ?? undefined,
+          minSubItems: meta.supportsSubItems || parsedMaxSub > 0 ? parsedMinSub : 0,
+          maxSubItems: meta.supportsSubItems || parsedMaxSub > 0 ? parsedMaxSub : 0,
           contextSourceSlotId: null,
           contextSourceGlobalOrderIndex,
           gradingMode: effectiveGradingMode,
+          maxReRecordings,
+          allowRecordingPlayback: archetype !== 'TEXT_WRITING' && slot.allowRecordingPlayback,
           maxAudioPlays,
           allowNotepad: meta.supportsNotepad ? slot.allowNotepad : false,
-          keepStimulusVisible: meta.supportsKeepStimulusVisible ? slot.keepStimulusVisible : true,
+          keepStimulusVisible: meta.supportsKeepStimulusVisible
+            ? slot.keepStimulusVisible
+            : meta.defaultKeepStimulusVisible,
+          scoringRuleNotes: slot.scoringRuleNotes.trim() || null,
+          authoringGuidelineNotes: slot.authoringGuidelineNotes.trim() || null,
         })
-      }
-
-      if (hasStrictSlotTimers && sectionSlotSecondsSum > sectionBudgetSeconds) {
-        reportValidationIssue({
-          message: `Phần ${sIdx + 1}: Tổng thời lượng các vị trí (${sectionSlotSecondsSum} giây) vượt quá giới hạn thời lượng của Phần (${sectionBudgetSeconds} giây / ${secDur} phút).`,
-          sectionId: sec.localId,
-          fieldId: `sec-duration-${sec.localId}`,
-        })
-        return
       }
 
       payloadSections.push({
         orderIndex: sIdx + 1,
         title: secTitle,
         description: sec.description.trim() || null,
+        scoringRuleNotes: sec.scoringRuleNotes.trim() || null,
+        authoringGuidelineNotes: sec.authoringGuidelineNotes.trim() || null,
         durationMinutes: secDur,
         hasStrictSlotTimers,
         allowSlotCarryOver,
@@ -1221,7 +1386,6 @@ export function OfficialBlueprintEditorPanel({
     try {
       const response = await officialBlueprintService.save(courseId, {
         name: trimmedName,
-        requiredSetCount: parsedRequiredSets,
         sections: payloadSections,
       })
       const message = response.createdNewVersion
@@ -1259,7 +1423,6 @@ export function OfficialBlueprintEditorPanel({
   function applyVersionToEditor(detail: OfficialBlueprintDto) {
     const mappedSections = mapBlueprintToSections(detail, allQuestionTypesMap)
     setName(detail.name)
-    setRequiredSetCount(String(detail.requiredSetCount || 10))
     setSections(mappedSections)
     setActiveSectionId(mappedSections[0]?.localId ?? '')
     setPercentDrafts({})
@@ -1369,7 +1532,7 @@ export function OfficialBlueprintEditorPanel({
   )
 
   return (
-    <section className={ds.section}>
+    <section className={cn(ds.section, 'overflow-clip')}>
       <SectionHeader
         icon={Layers}
         title="Khung đề thi thật"
@@ -1565,9 +1728,9 @@ export function OfficialBlueprintEditorPanel({
             </div>
           )}
 
-          {/* Sticky Compact Top Toolbar */}
-          <div className="sticky top-2 z-20 space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white/95 p-3.5 shadow-[0_6px_18px_rgba(15,40,84,0.08)] backdrop-blur-sm">
-            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_160px_auto] md:items-end">
+          {/* Compact Top Toolbar */}
+          <div className="space-y-2.5 rounded-2xl border border-[#9EB7D2] bg-white/95 p-3.5 shadow-[0_6px_18px_rgba(15,40,84,0.08)]">
+            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
               <div className="min-w-0">
                 <label htmlFor="bp-name" className={fieldLabelClass()}>
                   Tên Khung đề thi thật <span className="text-[#c2415b]">*</span>
@@ -1586,29 +1749,6 @@ export function OfficialBlueprintEditorPanel({
                     ds.field,
                     'mt-1 h-9 text-sm',
                     validationIssue?.fieldId === 'bp-name' &&
-                      'border-[#c2415b] ring-2 ring-[#f3bdc9]',
-                  )}
-                />
-              </div>
-              <div className="min-w-0">
-                <label htmlFor="bp-required-sets" className={fieldLabelClass()}>
-                  Số bộ đề mục tiêu (1–20)
-                </label>
-                <input
-                  id="bp-required-sets"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={requiredSetCount}
-                  onChange={(e) => {
-                    setRequiredSetCount(e.target.value)
-                    clearValidation()
-                    setSaveNotice('')
-                  }}
-                  className={cn(
-                    ds.field,
-                    'mt-1 h-9 text-sm tabular-nums',
-                    validationIssue?.fieldId === 'bp-required-sets' &&
                       'border-[#c2415b] ring-2 ring-[#f3bdc9]',
                   )}
                 />
@@ -1717,7 +1857,7 @@ export function OfficialBlueprintEditorPanel({
           {/* 2-Column Master-Detail Workspace */}
           <div className="grid items-start gap-4 lg:grid-cols-[296px_minmax(0,1fr)]">
             {/* Left Column: Outline Navigator */}
-            <aside className="space-y-2.5 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 lg:sticky lg:top-36 lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto">
+            <aside className="space-y-2.5 rounded-2xl border border-[#CBD8E6] bg-[#F8FBFD] p-3 lg:sticky lg:top-[89px] lg:max-h-[calc(100vh-105px)] lg:overflow-y-auto lg:overscroll-contain">
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#1C4D8D]">
                   Mục lục Phần ({sections.length})
@@ -1737,7 +1877,7 @@ export function OfficialBlueprintEditorPanel({
                 {sections.map((sec, idx) => {
                   const isActive = showAllSections || sec.localId === resolvedActiveSectionId
                   const isSelected = sec.localId === resolvedActiveSectionId
-                  const secTitleInvalid = !sec.title.trim() || sec.title.trim().length > 150
+                  const secTitleInvalid = hasTitleError(sec)
                   const secDurNum = Number(sec.durationMinutes)
                   const secDurInvalid =
                     !Number.isInteger(secDurNum) || secDurNum < 1 || secDurNum > 180
@@ -1746,25 +1886,9 @@ export function OfficialBlueprintEditorPanel({
                     const cents = Number.isFinite(n) ? Math.round(n * 100) : NaN
                     return !Number.isFinite(cents) || cents <= 0 || cents > 1000
                   })
-                  const secBudgetSeconds =
-                    Number.isInteger(secDurNum) && secDurNum > 0 ? secDurNum * 60 : 0
-                  const secSlotSecondsSum = sec.hasStrictSlotTimers
-                    ? sec.slots.reduce((sum, s) => {
-                        const dur = Number(s.durationSeconds.trim())
-                        return sum + (Number.isInteger(dur) && dur > 0 ? dur : 0)
-                      }, 0)
-                    : 0
-                  const secSlotTimerInvalid =
-                    sec.hasStrictSlotTimers &&
-                    (secSlotSecondsSum > secBudgetSeconds ||
-                      sec.slots.some((s) => {
-                        const parsed = Number(s.durationSeconds.trim())
-                        return !s.durationSeconds.trim() || !Number.isInteger(parsed) || parsed < 15
-                      }))
                   const secHasIssue =
                     secTitleInvalid ||
                     secDurInvalid ||
-                    secSlotTimerInvalid ||
                     secSlotPointsInvalid ||
                     validationIssue?.sectionId === sec.localId
                   const secPoints = sec.slots.reduce((acc, s) => {
@@ -1819,9 +1943,7 @@ export function OfficialBlueprintEditorPanel({
                                 : `${secPoints.toFixed(2)} đ`}
                             </span>
                           </div>
-                          <p className="mt-1 truncate text-xs font-bold text-[#0F2854]">
-                            {sec.title.trim() || `Chưa đặt tiêu đề`}
-                          </p>
+                          <span className="sr-only">{sec.title.trim()}</span>
                           <p className="mt-0.5 text-[11px] text-[#1E3A5F] tabular-nums">
                             {sec.durationMinutes || '0'} phút · {sec.slots.length} câu
                           </p>
@@ -1851,13 +1973,37 @@ export function OfficialBlueprintEditorPanel({
                         )}
                       </div>
 
+                      <div className="px-2.5 pb-2.5">
+                        <input
+                          type="text"
+                          aria-label={`Tên Phần ${idx + 1}`}
+                          aria-required="true"
+                          aria-invalid={secTitleInvalid}
+                          placeholder="Nhập tên phần thi"
+                          maxLength={150}
+                          value={sec.title}
+                          onFocus={() => setActiveSectionId(sec.localId)}
+                          onChange={(event) => renameSection(sec.localId, event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                              event.preventDefault()
+                              event.currentTarget.blur()
+                            }
+                          }}
+                          className={cn(ds.field, 'h-9 w-full min-w-0 text-xs font-semibold')}
+                        />
+                      </div>
+
                       {sec.slots.length > 0 && (
                         <div className="border-t border-[#EEF3F8] px-2.5 py-1.5">
                           <div className="space-y-1">
                             {sec.slots.map((slot) => {
                               const gOrder = slotGlobalOrderMap.get(slot.localId) ?? 1
-                              const qtName =
-                                allQuestionTypesMap.get(slot.questionTypeId)?.name ?? 'Chưa chọn'
+                              const qtObj = allQuestionTypesMap.get(slot.questionTypeId)
+                              const qtName = qtObj?.name ?? 'Chưa chọn'
+                              const slotArchMeta = getArchetypeMeta(
+                                normalizeQuestionArchetype(qtObj?.archetypeCode),
+                              )
                               const ptsVal = Number(slot.maxPoints)
                               return (
                                 <button
@@ -1866,8 +2012,17 @@ export function OfficialBlueprintEditorPanel({
                                   onClick={() => selectSection(sec.localId)}
                                   className="flex w-full items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-left text-[11px] text-[#1E3A5F] hover:bg-[#F4FBFD]"
                                 >
-                                  <span className="truncate">
-                                    <strong className="text-[#0F2854]">C{gOrder}</strong> · {qtName}
+                                  <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                                    <span
+                                      className={cn(
+                                        'size-1.5 shrink-0 rounded-full',
+                                        ARCHETYPE_DOT_CLASSES[slotArchMeta.badgeTone],
+                                      )}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">
+                                      <strong className="text-[#0F2854]">C{gOrder}</strong> · {qtName}
+                                    </span>
                                   </span>
                                   <span className="shrink-0 font-semibold text-[#1C4D8D] tabular-nums">
                                     {Number.isFinite(ptsVal)
@@ -1913,29 +2068,11 @@ export function OfficialBlueprintEditorPanel({
               {sections.map((section, sectionIndex) => {
                 const isVisible = showAllSections || section.localId === resolvedActiveSectionId
                 const sectionDurationNum = Number(section.durationMinutes)
-                const sectionBudgetSeconds =
-                  Number.isInteger(sectionDurationNum) && sectionDurationNum > 0
-                    ? sectionDurationNum * 60
-                    : 0
-                const sectionSlotSecondsSum = section.hasStrictSlotTimers
-                  ? section.slots.reduce((acc, s) => {
-                      const parsed = Number(s.durationSeconds.trim())
-                      return acc + (Number.isInteger(parsed) && parsed > 0 ? parsed : 0)
-                    }, 0)
-                  : 0
-                const sectionSlotTimerInvalid =
-                  section.hasStrictSlotTimers &&
-                  (sectionSlotSecondsSum > sectionBudgetSeconds ||
-                    section.slots.some((s) => {
-                      const parsed = Number(s.durationSeconds.trim())
-                      return !s.durationSeconds.trim() || !Number.isInteger(parsed) || parsed < 15
-                    }))
                 const sectionPointsSum = section.slots.reduce((acc, s) => {
                   const n = Number(s.maxPoints)
                   return acc + (Number.isFinite(n) ? n : 0)
                 }, 0)
-                const sectionTitleInvalid =
-                  !section.title.trim() || section.title.trim().length > 150
+                const sectionTitleInvalid = hasTitleError(section)
                 const sectionDurationInvalid =
                   !Number.isInteger(sectionDurationNum) ||
                   sectionDurationNum < 1 ||
@@ -1948,7 +2085,6 @@ export function OfficialBlueprintEditorPanel({
                 const sectionHasError =
                   sectionTitleInvalid ||
                   sectionDurationInvalid ||
-                  sectionSlotTimerInvalid ||
                   sectionHasSlotPointError ||
                   validationIssue?.sectionId === section.localId
                 const sectionHighlightRed = sectionHasError || hasPointsMismatch
@@ -1960,7 +2096,7 @@ export function OfficialBlueprintEditorPanel({
                       sectionNodeRefs.current[section.localId] = node
                     }}
                     className={cn(
-                      'overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors',
+                      'scroll-mt-24 overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors',
                       !isVisible && 'hidden',
                       sectionHighlightRed
                         ? 'border-[#e58fa1] ring-1 ring-[#f3bdc9]'
@@ -2051,22 +2187,17 @@ export function OfficialBlueprintEditorPanel({
                             id={`sec-title-${section.localId}`}
                             type="text"
                             maxLength={150}
+                            placeholder="Nhập tên phần thi"
+                            aria-required="true"
                             value={section.title}
-                            onChange={(e) =>
-                              updateSection(section.localId, (prev) => ({
-                                ...prev,
-                                title: e.target.value,
-                              }))
+                            onChange={(event) =>
+                              renameSection(section.localId, event.currentTarget.value)
                             }
-                            aria-invalid={
-                              sectionTitleInvalid ||
-                              validationIssue?.fieldId === `sec-title-${section.localId}`
-                            }
+                            aria-invalid={sectionTitleInvalid}
                             className={cn(
                               ds.field,
                               'mt-1 h-9 text-xs',
-                              (sectionTitleInvalid ||
-                                validationIssue?.fieldId === `sec-title-${section.localId}`) &&
+                              sectionTitleInvalid &&
                                 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
                             )}
                           />
@@ -2076,7 +2207,7 @@ export function OfficialBlueprintEditorPanel({
                             htmlFor={`sec-duration-${section.localId}`}
                             className={cn(
                               'text-xs font-semibold',
-                              sectionDurationInvalid || sectionSlotTimerInvalid
+                              sectionDurationInvalid
                                 ? 'font-bold text-[#9f1239]'
                                 : 'text-[#1E3A5F]',
                             )}
@@ -2097,14 +2228,12 @@ export function OfficialBlueprintEditorPanel({
                             }
                             aria-invalid={
                               sectionDurationInvalid ||
-                              sectionSlotTimerInvalid ||
                               validationIssue?.fieldId === `sec-duration-${section.localId}`
                             }
                             className={cn(
                               ds.field,
                               'mt-1 h-9 text-xs tabular-nums',
                               (sectionDurationInvalid ||
-                                sectionSlotTimerInvalid ||
                                 validationIssue?.fieldId === `sec-duration-${section.localId}`) &&
                                 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239] ring-2 ring-[#f3bdc9]',
                             )}
@@ -2139,49 +2268,77 @@ export function OfficialBlueprintEditorPanel({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 font-semibold text-[#0F2854]">
-                          <input
-                            type="checkbox"
-                            aria-label={`Đồng hồ cứng theo từng Vị trí — Phần ${sectionIndex + 1}`}
-                            checked={section.hasStrictSlotTimers}
+                      <div className="grid gap-2.5 border-t border-[#DCE8F2] pt-2.5 md:grid-cols-2">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor={`sec-scoring-rule-${section.localId}`}
+                              className="text-xs font-semibold text-[#1E3A5F]"
+                            >
+                              Quy chế chấm điểm chung của Phần
+                            </label>
+                            <span className="text-[11px] text-[#49698C] tabular-nums">
+                              {section.scoringRuleNotes.length}/2000
+                            </span>
+                          </div>
+                          <textarea
+                            id={`sec-scoring-rule-${section.localId}`}
+                            rows={4}
+                            maxLength={2000}
+                            value={section.scoringRuleNotes}
+                            placeholder="VD: 1.0 điểm khi đọc đúng từ & rõ; 0.5 điểm khi thiếu âm cuối -s/-es/-ed; còn lại 0..."
                             onChange={(e) =>
-                              toggleSectionStrictTimers(section.localId, e.target.checked)
+                              updateSection(section.localId, (prev) => ({
+                                ...prev,
+                                scoringRuleNotes: e.target.value,
+                              }))
                             }
-                            className="size-3.5 accent-[#1C4D8D]"
-                          />
-                          Đồng hồ cứng theo từng Vị trí
-                        </label>
-                        {section.hasStrictSlotTimers && section.slots.length > 1 && (
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-white px-2.5 py-1 font-semibold text-[#0F2854]">
-                            <input
-                              type="checkbox"
-                              aria-label={`Chuyển giờ dư sang Vị trí tiếp theo trong Phần ${sectionIndex + 1}`}
-                              checked={section.allowSlotCarryOver}
-                              onChange={(e) =>
-                                updateSection(section.localId, (prev) => ({
-                                  ...prev,
-                                  allowSlotCarryOver: e.target.checked,
-                                }))
-                              }
-                              className="size-3.5 accent-[#1C4D8D]"
-                            />
-                            Chuyển giờ dư trong Phần
-                          </label>
-                        )}
-                        {section.hasStrictSlotTimers && (
-                          <span
                             className={cn(
-                              'ml-auto rounded-full border px-2.5 py-0.5 font-bold tabular-nums',
-                              sectionSlotTimerInvalid
-                                ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#9f1239]'
-                                : 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
+                              ds.field,
+                              'mt-1 h-28 resize-none py-2 text-xs leading-relaxed',
+                              validationIssue?.fieldId === `sec-scoring-rule-${section.localId}` &&
+                                'border-[#c2415b] ring-2 ring-[#f3bdc9]',
                             )}
-                          >
-                            Tổng giờ vị trí: {sectionSlotSecondsSum}s / {sectionBudgetSeconds}s
-                          </span>
-                        )}
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor={`sec-authoring-guide-${section.localId}`}
+                              className="text-xs font-semibold text-[#1E3A5F]"
+                            >
+                              Quy chuẩn soạn đề / Phân bổ độ khó
+                            </label>
+                            <span className="text-[11px] text-[#49698C] tabular-nums">
+                              {section.authoringGuidelineNotes.length}/2000
+                            </span>
+                          </div>
+                          <textarea
+                            id={`sec-authoring-guide-${section.localId}`}
+                            rows={4}
+                            maxLength={2000}
+                            value={section.authoringGuidelineNotes}
+                            placeholder="VD: Difficulty mix: 3 easy, 4 average, 3 challenging; từ vựng chủ đề học thuật..."
+                            onChange={(e) =>
+                              updateSection(section.localId, (prev) => ({
+                                ...prev,
+                                authoringGuidelineNotes: e.target.value,
+                              }))
+                            }
+                            className={cn(
+                              ds.field,
+                              'mt-1 h-28 resize-none py-2 text-xs leading-relaxed',
+                              validationIssue?.fieldId === `sec-authoring-guide-${section.localId}` &&
+                                'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                            )}
+                          />
+                        </div>
                       </div>
+                      <p className="text-[11px] text-[#49698C]">
+                        Thời lượng tính chung theo Phần ({section.durationMinutes || '—'} phút): sinh
+                        viên được tự do chuyển qua lại giữa các câu trong Phần này và bắt đầu ghi âm
+                        ngay, không khóa thời gian chuẩn bị.
+                      </p>
                     </div>
 
                     {/* Slots inside active Section */}
@@ -2195,10 +2352,25 @@ export function OfficialBlueprintEditorPanel({
                           (candidate) => candidate.globalOrderIndex < currentGlobalOrder,
                         )
                         const isTextWriting = archetype === 'TEXT_WRITING'
+                        const effectiveSlotGradingMode: SlotGradingMode =
+                          archMeta.allowedGradingModes.length === 1
+                            ? archMeta.defaultGradingMode
+                            : slot.gradingMode
+                        const isMandatoryVoiceOnly =
+                          !isTextWriting &&
+                          requiresMandatoryVoiceOnly(archetype, effectiveSlotGradingMode)
+                        const showFollowUpControl =
+                          !archMeta.forbidsFollowUp &&
+                          (archMeta.supportsFollowUp || slot.hasFollowUp)
                         const showGradingModeSelect =
-                          !archMeta.isSimpleStandard || slot.gradingMode !== 'TRANSCRIPT_RUBRIC'
-                        const showPrepField =
-                          !archMeta.isSimpleStandard || slot.prepSeconds.trim() !== ''
+                          !isTextWriting && archMeta.allowedGradingModes.length > 1
+                        const hasSecondRuleRow =
+                          archMeta.supportsAudioStimulus ||
+                          archMeta.supportsNotepad ||
+                          archMeta.supportsKeepStimulusVisible ||
+                          archMeta.requiresContextSource ||
+                          archetype === 'ORAL_REPRODUCTION' ||
+                          archetype === 'AUDIO_PROMPT_ORAL'
                         const formattedPercent =
                           slot.maxPoints.trim() && Number.isFinite(Number(slot.maxPoints))
                             ? String(Number((Number(slot.maxPoints) * 10).toFixed(2)))
@@ -2227,46 +2399,39 @@ export function OfficialBlueprintEditorPanel({
                           parsedMinSubLive < archMeta.minSubItemsFloor ||
                           parsedMaxSubLive < parsedMinSubLive ||
                           parsedMaxSubLive > archMeta.maxSubItemsCeiling
-                        const parsedSlotDurLive = Number(slot.durationSeconds.trim())
-                        const slotDurationInvalid =
-                          section.hasStrictSlotTimers &&
-                          (!slot.durationSeconds.trim() ||
-                            !Number.isInteger(parsedSlotDurLive) ||
-                            parsedSlotDurLive < 15 ||
-                            sectionSlotSecondsSum > sectionBudgetSeconds)
+                        const showSubItemsBox =
+                          archMeta.supportsSubItems || parsedMaxSubLive > 0 || slotSubItemsInvalid
                         const slotHasAdvancedIssue =
-                          slotDurationInvalid ||
-                          (validationIssue?.slotId === slot.localId &&
-                            Boolean(
-                              validationIssue.fieldId &&
-                                [
-                                  `slot-duration-${slot.localId}`,
-                                  `slot-prep-${slot.localId}`,
-                                  `slot-grading-${slot.localId}`,
-                                  `slot-buffer-${slot.localId}`,
-                                  `slot-fu-${slot.localId}`,
-                                  `slot-audio-plays-${slot.localId}`,
-                                  `slot-source-${slot.localId}`,
-                                ].includes(validationIssue.fieldId),
-                            ))
+                          validationIssue?.slotId === slot.localId &&
+                          Boolean(
+                            validationIssue.fieldId &&
+                              [
+                                `slot-grading-${slot.localId}`,
+                                `slot-buffer-${slot.localId}`,
+                                `slot-fu-${slot.localId}`,
+                                `slot-audio-plays-${slot.localId}`,
+                                `slot-source-${slot.localId}`,
+                                `slot-scoring-rule-${slot.localId}`,
+                                `slot-authoring-guide-${slot.localId}`,
+                              ].includes(validationIssue.fieldId),
+                          )
 
                         return (
                           <div
                             key={slot.localId}
                             className={cn(
-                              'rounded-xl border bg-[#FCFDFE] p-3',
+                              'rounded-xl border border-l-[3px] bg-[#FCFDFE] p-3',
                               validationIssue?.slotId === slot.localId ||
                                 slotPointsInvalid ||
                                 slotQtInvalid ||
-                                slotSubItemsInvalid ||
-                                slotDurationInvalid
-                                ? 'border-[#c2415b] ring-2 ring-[#f3bdc9]'
+                                slotSubItemsInvalid
+                                ? 'border-[#c2415b] border-l-[#c2415b] ring-2 ring-[#f3bdc9]'
                                 : hasPointsMismatch
-                                  ? 'border-[#e58fa1]'
-                                  : 'border-[#CBD8E6]',
+                                  ? 'border-[#e58fa1] border-l-[#c2415b]'
+                                  : cn('border-[#CBD8E6]', ARCHETYPE_ACCENT_BORDER_CLASSES[archMeta.badgeTone]),
                             )}
                           >
-                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="inline-flex items-center rounded-md bg-[#1C4D8D] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
                                   Câu {currentGlobalOrder}
@@ -2274,9 +2439,20 @@ export function OfficialBlueprintEditorPanel({
                                 <span className="text-xs font-semibold text-[#49698C]">
                                   Vị trí {slotIndex + 1}
                                 </span>
-                                {!archMeta.isSimpleStandard && (
-                                  <span className={ds.infoChip}>{archMeta.shortLabel}</span>
-                                )}
+                                <span className={ARCHETYPE_BADGE_CLASSES[archMeta.badgeTone]}>
+                                  {archMeta.shortLabel}
+                                </span>
+                                {isTextWriting ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2 py-0.5 text-[11px] font-semibold text-[#14765e]">
+                                    <PenLine className="size-3" aria-hidden="true" />
+                                    Không ghi âm
+                                  </span>
+                                ) : isMandatoryVoiceOnly ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-[#efd092] bg-[#fff7e6] px-2 py-0.5 text-[11px] font-semibold text-[#94600e]">
+                                    <Mic className="size-3" aria-hidden="true" />
+                                    Bắt buộc ghi âm
+                                  </span>
+                                ) : null}
                               </div>
                               <div className="flex items-center gap-1">
                                 <button
@@ -2303,8 +2479,18 @@ export function OfficialBlueprintEditorPanel({
                                 )}
                               </div>
                             </div>
+                            <p className="mb-2.5 text-[11px] leading-relaxed text-[#49698C]">
+                              {archMeta.kioskBehaviorSummary}
+                            </p>
 
-                            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                            <div
+                              className={cn(
+                                'grid gap-2.5',
+                                isEnglishCourse
+                                  ? 'sm:grid-cols-[minmax(0,1fr)_180px]'
+                                  : 'sm:grid-cols-2 lg:grid-cols-5',
+                              )}
+                            >
                               <div>
                                 <label
                                   htmlFor={`slot-qt-${slot.localId}`}
@@ -2361,98 +2547,102 @@ export function OfficialBlueprintEditorPanel({
                                 </select>
                               </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`slot-clo-${slot.localId}`}
-                                  className="text-[11px] font-semibold text-[#1E3A5F]"
-                                >
-                                  CLO mục tiêu
-                                </label>
-                                <select
-                                  id={`slot-clo-${slot.localId}`}
-                                  value={slot.cloId}
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'cloId',
-                                      e.target.value,
-                                    )
-                                  }
-                                  className={cn(ds.field, 'mt-1 h-9 text-xs')}
-                                >
-                                  <option value="">Bất kỳ CLO</option>
-                                  {slot.cloId && !clos.some((clo) => clo.id === slot.cloId) && (
-                                    <option value={slot.cloId}>
-                                      {allClos.find((clo) => clo.id === slot.cloId)?.cloCode ??
-                                        'CLO cũ'}{' '}
-                                      (Ngừng hoạt động)
-                                    </option>
-                                  )}
-                                  {clos.map((clo) => (
-                                    <option key={clo.id} value={clo.id}>
-                                      {clo.cloCode} · {clo.description}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
+                              {!isEnglishCourse && (
+                                <>
+                                  <div>
+                                    <label
+                                      htmlFor={`slot-clo-${slot.localId}`}
+                                      className="text-[11px] font-semibold text-[#1E3A5F]"
+                                    >
+                                      CLO mục tiêu
+                                    </label>
+                                    <select
+                                      id={`slot-clo-${slot.localId}`}
+                                      value={slot.cloId}
+                                      onChange={(e) =>
+                                        updateSlot(
+                                          section.localId,
+                                          slot.localId,
+                                          'cloId',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                    >
+                                      <option value="">Bất kỳ CLO</option>
+                                      {slot.cloId && !clos.some((clo) => clo.id === slot.cloId) && (
+                                        <option value={slot.cloId}>
+                                          {allClos.find((clo) => clo.id === slot.cloId)?.cloCode ??
+                                            'CLO cũ'}{' '}
+                                          (Ngừng hoạt động)
+                                        </option>
+                                      )}
+                                      {clos.map((clo) => (
+                                        <option key={clo.id} value={clo.id}>
+                                          {clo.cloCode} · {clo.description}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`slot-diff-${slot.localId}`}
-                                  className="text-[11px] font-semibold text-[#1E3A5F]"
-                                >
-                                  Độ khó
-                                </label>
-                                <select
-                                  id={`slot-diff-${slot.localId}`}
-                                  value={slot.difficulty}
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'difficulty',
-                                      e.target.value as QuestionDifficulty,
-                                    )
-                                  }
-                                  className={cn(ds.field, 'mt-1 h-9 text-xs')}
-                                >
-                                  {DIFFICULTIES.map((d) => (
-                                    <option key={d.value} value={d.value}>
-                                      {d.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
+                                  <div>
+                                    <label
+                                      htmlFor={`slot-diff-${slot.localId}`}
+                                      className="text-[11px] font-semibold text-[#1E3A5F]"
+                                    >
+                                      Độ khó
+                                    </label>
+                                    <select
+                                      id={`slot-diff-${slot.localId}`}
+                                      value={slot.difficulty}
+                                      onChange={(e) =>
+                                        updateSlot(
+                                          section.localId,
+                                          slot.localId,
+                                          'difficulty',
+                                          e.target.value as QuestionDifficulty,
+                                        )
+                                      }
+                                      className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                    >
+                                      {DIFFICULTIES.map((d) => (
+                                        <option key={d.value} value={d.value}>
+                                          {d.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
 
-                              <div>
-                                <label
-                                  htmlFor={`slot-bloom-${slot.localId}`}
-                                  className="text-[11px] font-semibold text-[#1E3A5F]"
-                                >
-                                  Mức Bloom
-                                </label>
-                                <select
-                                  id={`slot-bloom-${slot.localId}`}
-                                  value={slot.bloomLevel}
-                                  onChange={(e) =>
-                                    updateSlot(
-                                      section.localId,
-                                      slot.localId,
-                                      'bloomLevel',
-                                      e.target.value as BloomLevel | '',
-                                    )
-                                  }
-                                  className={cn(ds.field, 'mt-1 h-9 text-xs')}
-                                >
-                                  <option value="">Không cố định</option>
-                                  {BLOOM_LEVELS.map((level) => (
-                                    <option key={level} value={level}>
-                                      {level}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
+                                  <div>
+                                    <label
+                                      htmlFor={`slot-bloom-${slot.localId}`}
+                                      className="text-[11px] font-semibold text-[#1E3A5F]"
+                                    >
+                                      Mức Bloom
+                                    </label>
+                                    <select
+                                      id={`slot-bloom-${slot.localId}`}
+                                      value={slot.bloomLevel}
+                                      onChange={(e) =>
+                                        updateSlot(
+                                          section.localId,
+                                          slot.localId,
+                                          'bloomLevel',
+                                          e.target.value as BloomLevel | '',
+                                        )
+                                      }
+                                      className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                    >
+                                      <option value="">Không cố định</option>
+                                      {BLOOM_LEVELS.map((level) => (
+                                        <option key={level} value={level}>
+                                          {level}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </>
+                              )}
 
                               <div>
                                 <label
@@ -2524,10 +2714,46 @@ export function OfficialBlueprintEditorPanel({
                               </div>
                             </div>
 
-                            {(archMeta.minSubItemsFloor >= 1 ||
-                              (!archMeta.isSimpleStandard && !isTextWriting) ||
-                              parsedMaxSubLive > 0 ||
-                              slotSubItemsInvalid) && (
+                            {!isTextWriting && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-4 rounded-lg border border-[#CBD8E6] bg-white px-3 py-2 text-xs font-semibold text-[#0F2854]">
+                                <label className="flex items-center gap-2">
+                                  Số lần ghi âm lại mỗi {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : 'câu'}
+                                  <input
+                                    id={`slot-re-recordings-${slot.localId}`}
+                                    className="w-20 rounded-lg border border-[#9EB7D2] px-2 py-1.5"
+                                    type="number" min={0} step={1} value={slot.maxReRecordings}
+                                    onChange={event => updateSlot(section.localId, slot.localId, 'maxReRecordings', event.target.value)}
+                                  />
+                                </label>
+                                <label className="flex items-center gap-2">
+                                  <input type="checkbox" checked={slot.allowRecordingPlayback}
+                                    onChange={event => updateSlot(section.localId, slot.localId, 'allowRecordingPlayback', event.target.checked)} />
+                                  Cho phép nghe lại bản ghi của mình
+                                </label>
+                                <span className="font-normal text-[#486281]">
+                                  {slot.maxReRecordings === '0' ? 'Chỉ ghi âm một lần, tự gửi khi dừng.' : 'Không tính lần ghi âm đầu tiên.'}
+                                </span>
+                              </div>
+                            )}
+                            <SlotRulesEditor code={qt?.code} archetypeCode={qt?.archetypeCode} groups={slot.itemGroups??[]} roles={slot.roleplayRules}
+                              onGroups={v=>updateSlot(section.localId,slot.localId,'itemGroups',v)}
+                              onRoles={v=>updateSlot(section.localId,slot.localId,'roleplayRules',v)} />
+                            {archetype === 'ORAL_CLOZE_READ_ALOUD' && (
+                              <div className="mt-3 flex flex-wrap gap-4 rounded-xl bg-blue-50 p-3">
+                                {(['passageCount','count'] as const).map(key => (
+                                  <label key={key} className="grid gap-1 text-xs font-semibold text-blue-950">
+                                    {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
+                                    <input type="number" min={1} max={20} className="w-32 rounded-lg border bg-white p-2"
+                                      value={slot.itemGroups?.[0]?.[key] ?? (key === 'count' ? slot.minSubItems : '')}
+                                      placeholder="Đề cũ"
+                                      onChange={event => updateSlot(section.localId,slot.localId,'itemGroups',[
+                                        {...clozeGroup(slot.itemGroups?.[0]?.passageCount ?? 1,Number(slot.minSubItems)||1),[key]:Number(event.target.value)}
+                                      ])}/>
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                            {showSubItemsBox && archetype !== 'ORAL_CLOZE_READ_ALOUD' && (
                               <div
                                 className={cn(
                                   'mt-2.5 flex flex-wrap items-end gap-3 rounded-lg border bg-white px-3 py-2',
@@ -2558,7 +2784,7 @@ export function OfficialBlueprintEditorPanel({
                                     max={archMeta.maxSubItemsCeiling}
                                     step={1}
                                     aria-invalid={slotSubItemsInvalid}
-                                    value={slot.minSubItems}
+                                    readOnly={!!slot.itemGroups?.length} value={slot.minSubItems}
                                     onChange={(event) =>
                                       updateSlot(
                                         section.localId,
@@ -2589,7 +2815,7 @@ export function OfficialBlueprintEditorPanel({
                                     max={archMeta.maxSubItemsCeiling}
                                     step={1}
                                     aria-invalid={slotSubItemsInvalid}
-                                    value={slot.maxSubItems}
+                                    readOnly={!!slot.itemGroups?.length} value={slot.maxSubItems}
                                     onChange={(event) =>
                                       updateSlot(
                                         section.localId,
@@ -2615,257 +2841,128 @@ export function OfficialBlueprintEditorPanel({
                               </div>
                             )}
 
-                            <details
+                            <CollapsibleDetails
                               className={cn(
                                 'mt-2.5 rounded-lg border bg-white px-3 py-2',
                                 slotHasAdvancedIssue
                                   ? 'border-[#c2415b] ring-1 ring-[#f3bdc9]'
                                   : 'border-[#DCE6F2]',
                               )}
-                              open={
+                              defaultOpen={
                                 !archMeta.isSimpleStandard ||
-                                section.hasStrictSlotTimers ||
-                                slotHasAdvancedIssue
+                                slotHasAdvancedIssue ||
+                                slot.gradingMode !== 'TRANSCRIPT_RUBRIC' ||
+                                slot.inputMode !== 'VoiceOnly' ||
+                                slot.hasFollowUp
                               }
                             >
                               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-[#1C4D8D]">
-                                <span>Tùy chọn nâng cao</span>
+                                <span>Quy chế làm bài &amp; Chấm điểm</span>
                                 <span className="flex flex-wrap items-center gap-1 font-normal text-[#49698C]">
-                                  {!isTextWriting && (
+                                  {isTextWriting ? (
+                                    <span>Bài viết văn bản · Không ghi âm</span>
+                                  ) : isMandatoryVoiceOnly ? (
+                                    <span>Bắt buộc ghi âm</span>
+                                  ) : (
                                     <span>
                                       {slot.inputMode === 'VoiceOnly'
                                         ? 'Chỉ ghi âm'
                                         : `Sửa ${slot.transcriptBufferSeconds || 60}s`}
                                     </span>
                                   )}
-                                  {slot.hasFollowUp && (
+                                  <span>· {getGradingModeMeta(effectiveSlotGradingMode).shortLabel}</span>
+                                  {showFollowUpControl && slot.hasFollowUp && (
                                     <span>· Phụ ≤ {slot.maxFollowUpQuestions}</span>
-                                  )}
-                                  {section.hasStrictSlotTimers && slot.durationSeconds && (
-                                    <span>· {slot.durationSeconds}s</span>
                                   )}
                                 </span>
                               </summary>
 
                               <div className="mt-2.5 space-y-2.5 border-t border-[#EEF3F8] pt-2.5">
-                                {!isTextWriting && (
+                                {isTextWriting ? (
+                                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 font-semibold text-[#14765e]">
+                                      <PenLine className="size-3" aria-hidden="true" />
+                                      Hình thức: Bài viết văn bản (Không ghi âm)
+                                    </span>
+                                    <span className={ds.successChip}>
+                                      Cách chấm khóa: {getGradingModeMeta('TEXT_RUBRIC').label}
+                                    </span>
+                                  </div>
+                                ) : (
                                   <div className="grid gap-2.5 md:grid-cols-3">
                                     <div>
-                                      <label
-                                        htmlFor={`slot-mode-${slot.localId}`}
-                                        className="text-[11px] font-semibold text-[#1E3A5F]"
-                                      >
-                                        Chế độ trả lời
-                                      </label>
-                                      <select
-                                        id={`slot-mode-${slot.localId}`}
-                                        value={slot.inputMode}
-                                        onChange={(e) =>
-                                          updateSlot(
-                                            section.localId,
-                                            slot.localId,
-                                            'inputMode',
-                                            e.target.value as BlueprintInputMode,
-                                          )
-                                        }
-                                        className={cn(ds.field, 'mt-1 h-9 text-xs')}
-                                      >
-                                        <option value="VoiceOnly">Chỉ ghi âm</option>
-                                        <option value="VoiceWithTranscriptEdit">
-                                          Ghi âm + Sửa văn bản nhận diện
-                                        </option>
-                                      </select>
+                                      {isMandatoryVoiceOnly ? (
+                                        <div>
+                                          <span className="text-[11px] font-semibold text-[#1E3A5F]">
+                                            Hình thức trả lời
+                                          </span>
+                                          <div className="mt-1 flex h-9 items-center gap-1.5 rounded-lg border border-[#efd092] bg-[#fffaf0] px-2.5 text-xs font-semibold text-[#94600e]">
+                                            <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                                            <span className="truncate">Bắt buộc ghi âm (VoiceOnly)</span>
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <div>
+                                          <label
+                                            htmlFor={`slot-mode-${slot.localId}`}
+                                            className="text-[11px] font-semibold text-[#1E3A5F]"
+                                          >
+                                            Chế độ trả lời
+                                          </label>
+                                          <select
+                                            id={`slot-mode-${slot.localId}`}
+                                            value={slot.inputMode}
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'inputMode',
+                                                e.target.value as BlueprintInputMode,
+                                              )
+                                            }
+                                            className={cn(ds.field, 'mt-1 h-9 text-xs')}
+                                          >
+                                            <option value="VoiceOnly">Chỉ ghi âm (mặc định)</option>
+                                            <option value="VoiceWithTranscriptEdit">
+                                              Ghi âm + Sửa văn bản nhận diện
+                                            </option>
+                                          </select>
+                                        </div>
+                                      )}
                                     </div>
+
+                                    {!isMandatoryVoiceOnly &&
+                                      slot.inputMode === 'VoiceWithTranscriptEdit' && (
+                                        <div>
+                                          <label
+                                            htmlFor={`slot-buffer-${slot.localId}`}
+                                            className="text-[11px] font-semibold text-[#1E3A5F]"
+                                          >
+                                            Sửa nhận diện (giây)
+                                          </label>
+                                          <input
+                                            id={`slot-buffer-${slot.localId}`}
+                                            type="number"
+                                            min={10}
+                                            max={300}
+                                            step={5}
+                                            value={slot.transcriptBufferSeconds}
+                                            placeholder="10–300"
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'transcriptBufferSeconds',
+                                                e.target.value,
+                                              )
+                                            }
+                                            className={cn(ds.field, 'mt-1 h-9 text-xs tabular-nums')}
+                                          />
+                                        </div>
+                                      )}
 
                                     <div>
-                                      <label
-                                        htmlFor={`slot-buffer-${slot.localId}`}
-                                        className="text-[11px] font-semibold text-[#1E3A5F]"
-                                      >
-                                        Sửa nhận diện (giây)
-                                      </label>
-                                      <input
-                                        id={`slot-buffer-${slot.localId}`}
-                                        type="number"
-                                        min={10}
-                                        max={300}
-                                        step={5}
-                                        disabled={slot.inputMode === 'VoiceOnly'}
-                                        value={
-                                          slot.inputMode === 'VoiceOnly'
-                                            ? ''
-                                            : slot.transcriptBufferSeconds
-                                        }
-                                        placeholder={
-                                          slot.inputMode === 'VoiceOnly' ? '—' : '10–300'
-                                        }
-                                        onChange={(e) =>
-                                          updateSlot(
-                                            section.localId,
-                                            slot.localId,
-                                            'transcriptBufferSeconds',
-                                            e.target.value,
-                                          )
-                                        }
-                                        className={cn(
-                                          ds.field,
-                                          'mt-1 h-9 text-xs tabular-nums disabled:bg-[#EEF3F8]',
-                                        )}
-                                      />
-                                    </div>
-
-                                    <div className="flex flex-wrap items-end gap-2">
-                                      <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 text-xs font-semibold text-[#0F2854]">
-                                        <input
-                                          type="checkbox"
-                                          checked={slot.hasFollowUp}
-                                          onChange={(e) =>
-                                            updateSlot(
-                                              section.localId,
-                                              slot.localId,
-                                              'hasFollowUp',
-                                              e.target.checked,
-                                            )
-                                          }
-                                          className="size-3.5 accent-[#1C4D8D]"
-                                        />
-                                        Câu hỏi phụ
-                                      </label>
-                                      {slot.hasFollowUp && (
-                                        <div className="w-24">
-                                          <label
-                                            htmlFor={`slot-fu-${slot.localId}`}
-                                            className="text-[11px] font-semibold text-[#1E3A5F]"
-                                          >
-                                            Tối đa (1–5)
-                                          </label>
-                                          <input
-                                            id={`slot-fu-${slot.localId}`}
-                                            type="number"
-                                            min={1}
-                                            max={5}
-                                            step={1}
-                                            value={slot.maxFollowUpQuestions}
-                                            onChange={(e) =>
-                                              updateSlot(
-                                                section.localId,
-                                                slot.localId,
-                                                'maxFollowUpQuestions',
-                                                e.target.value,
-                                              )
-                                            }
-                                            aria-invalid={
-                                              validationIssue?.fieldId === `slot-fu-${slot.localId}`
-                                            }
-                                            className={cn(
-                                              ds.field,
-                                              'mt-1 h-9 text-xs tabular-nums',
-                                              validationIssue?.fieldId ===
-                                                `slot-fu-${slot.localId}` &&
-                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
-                                            )}
-                                          />
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {(section.hasStrictSlotTimers ||
-                                  !archMeta.isSimpleStandard ||
-                                  showPrepField ||
-                                  showGradingModeSelect) && (
-                                  <div className="space-y-2.5 border-t border-[#EEF3F8] pt-2.5">
-                                    {isTextWriting && (
-                                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        <span className={ds.successChip}>
-                                          Cách chấm khóa: {getGradingModeMeta('TEXT_RUBRIC').label}
-                                        </span>
-                                      </div>
-                                    )}
-
-                                    <div className="grid gap-2.5 md:grid-cols-3">
-                                      {section.hasStrictSlotTimers && (
-                                        <div>
-                                          <label
-                                            htmlFor={`slot-duration-${slot.localId}`}
-                                            className="text-[11px] font-semibold text-[#1E3A5F]"
-                                          >
-                                            Thời lượng cứng vị trí (giây) *
-                                          </label>
-                                          <input
-                                            id={`slot-duration-${slot.localId}`}
-                                            type="number"
-                                            min={15}
-                                            max={Math.max(15, sectionBudgetSeconds || 10800)}
-                                            step={5}
-                                            value={slot.durationSeconds}
-                                            placeholder="≥ 15s"
-                                            onChange={(e) =>
-                                              updateSlot(
-                                                section.localId,
-                                                slot.localId,
-                                                'durationSeconds',
-                                                e.target.value,
-                                              )
-                                            }
-                                            aria-invalid={
-                                              slotDurationInvalid ||
-                                              validationIssue?.fieldId ===
-                                                `slot-duration-${slot.localId}`
-                                            }
-                                            className={cn(
-                                              ds.field,
-                                              'mt-1 h-9 text-xs tabular-nums',
-                                              (slotDurationInvalid ||
-                                                validationIssue?.fieldId ===
-                                                  `slot-duration-${slot.localId}`) &&
-                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
-                                            )}
-                                          />
-                                        </div>
-                                      )}
-
-                                      {showPrepField && (
-                                        <div>
-                                          <label
-                                            htmlFor={`slot-prep-${slot.localId}`}
-                                            className="text-[11px] font-semibold text-[#1E3A5F]"
-                                          >
-                                            Thời gian chuẩn bị (giây, 0–600)
-                                          </label>
-                                          <input
-                                            id={`slot-prep-${slot.localId}`}
-                                            type="number"
-                                            min={0}
-                                            max={600}
-                                            step={5}
-                                            value={slot.prepSeconds}
-                                            placeholder="0–600"
-                                            onChange={(e) =>
-                                              updateSlot(
-                                                section.localId,
-                                                slot.localId,
-                                                'prepSeconds',
-                                                e.target.value,
-                                              )
-                                            }
-                                            aria-invalid={
-                                              validationIssue?.fieldId ===
-                                              `slot-prep-${slot.localId}`
-                                            }
-                                            className={cn(
-                                              ds.field,
-                                              'mt-1 h-9 text-xs tabular-nums',
-                                              validationIssue?.fieldId ===
-                                                `slot-prep-${slot.localId}` &&
-                                                'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
-                                            )}
-                                          />
-                                        </div>
-                                      )}
-
-                                      {showGradingModeSelect && (
+                                      {showGradingModeSelect ? (
                                         <div>
                                           <label
                                             htmlFor={`slot-grading-${slot.localId}`}
@@ -2875,12 +2972,7 @@ export function OfficialBlueprintEditorPanel({
                                           </label>
                                           <select
                                             id={`slot-grading-${slot.localId}`}
-                                            disabled={archMeta.allowedGradingModes.length === 1}
-                                            value={
-                                              archMeta.allowedGradingModes.length === 1
-                                                ? archMeta.defaultGradingMode
-                                                : slot.gradingMode
-                                            }
+                                            value={effectiveSlotGradingMode}
                                             onChange={(e) =>
                                               updateSlot(
                                                 section.localId,
@@ -2889,10 +2981,7 @@ export function OfficialBlueprintEditorPanel({
                                                 e.target.value as SlotGradingMode,
                                               )
                                             }
-                                            className={cn(
-                                              ds.field,
-                                              'mt-1 h-9 text-xs disabled:bg-[#EEF3F8]',
-                                            )}
+                                            className={cn(ds.field, 'mt-1 h-9 text-xs')}
                                           >
                                             {archMeta.allowedGradingModes.map((mode) => (
                                               <option key={mode} value={mode}>
@@ -2901,20 +2990,92 @@ export function OfficialBlueprintEditorPanel({
                                             ))}
                                           </select>
                                         </div>
+                                      ) : (
+                                        <div>
+                                          <span className="text-[11px] font-semibold text-[#1E3A5F]">
+                                            Cách chấm điểm
+                                          </span>
+                                          <div className="mt-1 flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F4F8FC] px-2.5 text-xs font-semibold text-[#0F2854]">
+                                            <Lock
+                                              className="size-3.5 shrink-0 text-[#1C4D8D]"
+                                              aria-hidden="true"
+                                            />
+                                            <span className="truncate">
+                                              {getGradingModeMeta(effectiveSlotGradingMode).label}
+                                            </span>
+                                          </div>
+                                        </div>
                                       )}
                                     </div>
 
-                                    {((archMeta.supportsAudioStimulus &&
-                                      (archetype === 'AUDIO_PROMPT_ORAL' ||
-                                        isLanguageCourse(courseCode) ||
-                                        slot.useAudioStimulus)) ||
+                                    {showFollowUpControl && (
+                                      <div className="flex flex-wrap items-end gap-2">
+                                        <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 text-xs font-semibold text-[#0F2854]">
+                                          <input
+                                            type="checkbox"
+                                            checked={slot.hasFollowUp}
+                                            onChange={(e) =>
+                                              updateSlot(
+                                                section.localId,
+                                                slot.localId,
+                                                'hasFollowUp',
+                                                e.target.checked,
+                                              )
+                                            }
+                                            className="size-3.5 accent-[#1C4D8D]"
+                                          />
+                                          Câu hỏi phụ
+                                        </label>
+                                        {slot.hasFollowUp && (
+                                          <div className="w-24">
+                                            <label
+                                              htmlFor={`slot-fu-${slot.localId}`}
+                                              className="text-[11px] font-semibold text-[#1E3A5F]"
+                                            >
+                                              Tối đa (1–5)
+                                            </label>
+                                            <input
+                                              id={`slot-fu-${slot.localId}`}
+                                              type="number"
+                                              min={1}
+                                              max={5}
+                                              step={1}
+                                              value={slot.maxFollowUpQuestions}
+                                              onChange={(e) =>
+                                                updateSlot(
+                                                  section.localId,
+                                                  slot.localId,
+                                                  'maxFollowUpQuestions',
+                                                  e.target.value,
+                                                )
+                                              }
+                                              aria-invalid={
+                                                validationIssue?.fieldId === `slot-fu-${slot.localId}`
+                                              }
+                                              className={cn(
+                                                ds.field,
+                                                'mt-1 h-9 text-xs tabular-nums',
+                                                validationIssue?.fieldId ===
+                                                  `slot-fu-${slot.localId}` &&
+                                                  'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
+                                              )}
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {hasSecondRuleRow && (
+                                  <div className="space-y-2.5 border-t border-[#EEF3F8] pt-2.5">
+                                    {(archMeta.supportsAudioStimulus ||
                                       archMeta.supportsNotepad ||
-                                      archMeta.supportsKeepStimulusVisible) && (
+                                      archMeta.supportsKeepStimulusVisible ||
+                                      archetype === 'ORAL_REPRODUCTION' ||
+                                      archetype === 'AUDIO_PROMPT_ORAL') && (
                                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        {archMeta.supportsAudioStimulus &&
-                                          (archetype === 'AUDIO_PROMPT_ORAL' ||
-                                            isLanguageCourse(courseCode) ||
-                                            slot.useAudioStimulus) && (
+                                        {archMeta.supportsAudioStimulus && (
                                           <div className="flex flex-wrap items-center gap-2">
                                             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD8E6] bg-[#F8FBFD] px-2.5 py-1 font-semibold text-[#0F2854]">
                                               <input
@@ -3003,6 +3164,18 @@ export function OfficialBlueprintEditorPanel({
                                             Giữ ngữ liệu khi trả lời
                                           </label>
                                         )}
+                                        {archetype === 'ORAL_REPRODUCTION' && (
+                                          <span className="inline-flex items-center gap-1 rounded-full border border-[#cfc0ef] bg-[#f2edfc] px-2.5 py-0.5 text-[11px] font-semibold text-[#5b34a6]">
+                                            <Lock className="size-3" aria-hidden="true" />
+                                            Tự động ẩn bài viết nguồn khi thí sinh trình bày
+                                          </span>
+                                        )}
+                                        {archetype === 'AUDIO_PROMPT_ORAL' && (
+                                          <span className="inline-flex items-center gap-1 rounded-full border border-[#99d8e6] bg-[#ebf9fc] px-2.5 py-0.5 text-[11px] font-semibold text-[#0e6b7e]">
+                                            <Lock className="size-3" aria-hidden="true" />
+                                            Ẩn đề chữ · Chỉ phát clip âm thanh câu hỏi
+                                          </span>
+                                        )}
                                       </div>
                                     )}
 
@@ -3060,8 +3233,92 @@ export function OfficialBlueprintEditorPanel({
                                     )}
                                   </div>
                                 )}
+                                <CollapsibleDetails
+                                  defaultOpen={Boolean(
+                                    slot.scoringRuleNotes.trim() ||
+                                      slot.authoringGuidelineNotes.trim(),
+                                  )}
+                                  className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-3 py-2"
+                                >
+                                  <summary className="cursor-pointer text-[11px] font-semibold text-[#1C4D8D]">
+                                    Ghi chú quy chế chấm &amp; soạn đề riêng cho vị trí này (để
+                                    trống = kế thừa từ Phần)
+                                  </summary>
+                                  <div className="mt-2 grid gap-2 md:grid-cols-2">
+                                    <div>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <label
+                                          htmlFor={`slot-scoring-rule-${slot.localId}`}
+                                          className="text-[11px] font-semibold text-[#1E3A5F]"
+                                        >
+                                          Quy chế chấm riêng (bổ sung)
+                                        </label>
+                                        <span className="text-[10px] text-[#49698C] tabular-nums">
+                                          {slot.scoringRuleNotes.length}/2000
+                                        </span>
+                                      </div>
+                                      <textarea
+                                        id={`slot-scoring-rule-${slot.localId}`}
+                                        rows={2}
+                                        maxLength={2000}
+                                        value={slot.scoringRuleNotes}
+                                        placeholder="Để trống để dùng chung quy chế chấm của Phần..."
+                                        onChange={(e) =>
+                                          updateSlot(
+                                            section.localId,
+                                            slot.localId,
+                                            'scoringRuleNotes',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className={cn(
+                                          ds.field,
+                                          'mt-1 min-h-14 resize-y py-1.5 text-xs',
+                                          validationIssue?.fieldId ===
+                                            `slot-scoring-rule-${slot.localId}` &&
+                                            'border-[#c2415b] bg-[#fff1f3]',
+                                        )}
+                                      />
+                                    </div>
+                                    <div>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <label
+                                          htmlFor={`slot-authoring-guide-${slot.localId}`}
+                                          className="text-[11px] font-semibold text-[#1E3A5F]"
+                                        >
+                                          Quy chuẩn soạn đề riêng (bổ sung)
+                                        </label>
+                                        <span className="text-[10px] text-[#49698C] tabular-nums">
+                                          {slot.authoringGuidelineNotes.length}/2000
+                                        </span>
+                                      </div>
+                                      <textarea
+                                        id={`slot-authoring-guide-${slot.localId}`}
+                                        rows={2}
+                                        maxLength={2000}
+                                        value={slot.authoringGuidelineNotes}
+                                        placeholder="Để trống để dùng chung quy chuẩn soạn đề của Phần..."
+                                        onChange={(e) =>
+                                          updateSlot(
+                                            section.localId,
+                                            slot.localId,
+                                            'authoringGuidelineNotes',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className={cn(
+                                          ds.field,
+                                          'mt-1 min-h-14 resize-y py-1.5 text-xs',
+                                          validationIssue?.fieldId ===
+                                            `slot-authoring-guide-${slot.localId}` &&
+                                            'border-[#c2415b] bg-[#fff1f3]',
+                                        )}
+                                      />
+                                    </div>
+                                  </div>
+                                </CollapsibleDetails>
                               </div>
-                            </details>
+                            </CollapsibleDetails>
                           </div>
                         )
                       })}
@@ -3120,11 +3377,15 @@ export function OfficialBlueprintEditorPanel({
               <span className="font-bold text-[#0F2854]">
                 {previewVersion.sections.length} Phần · {previewVersion.totalQuestions} câu hỏi
               </span>
-              <span className="text-[#9EB7D2]">·</span>
-              <span>
-                Dễ {previewVersion.easyCount} / TB {previewVersion.mediumCount} / Khó{' '}
-                {previewVersion.hardCount}
-              </span>
+              {!isEnglishCourseCode(previewVersion.courseCode) && (
+                <>
+                  <span className="text-[#9EB7D2]">·</span>
+                  <span>
+                    Dễ {previewVersion.easyCount} / TB {previewVersion.mediumCount} / Khó{' '}
+                    {previewVersion.hardCount}
+                  </span>
+                </>
+              )}
             </div>
             <div
               className={cn(
@@ -3140,18 +3401,22 @@ export function OfficialBlueprintEditorPanel({
                     </h4>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={ds.infoChip}>{sec.durationMinutes} phút</span>
-                      {sec.hasStrictSlotTimers && (
-                        <span className={ds.infoChip}>
-                          Đồng hồ cứng vị trí ·{' '}
-                          {sec.allowSlotCarryOver
-                            ? 'Chuyển giờ dư trong Phần'
-                            : 'Không chuyển giờ dư'}
-                        </span>
-                      )}
                     </div>
                   </div>
                   {sec.description && (
                     <p className="mt-1.5 text-xs text-[#1E3A5F]">{sec.description}</p>
+                  )}
+                  {sec.scoringRuleNotes && (
+                    <p className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                      <strong className="text-[#0F2854]">Quy chế chấm: </strong>
+                      {sec.scoringRuleNotes}
+                    </p>
+                  )}
+                  {sec.authoringGuidelineNotes && (
+                    <p className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                      <strong className="text-[#0F2854]">Quy chuẩn soạn đề: </strong>
+                      {sec.authoringGuidelineNotes}
+                    </p>
                   )}
                   <div className="mt-2 divide-y divide-[#EEF3F8]">
                     {sec.slots.map((slot) => {
@@ -3167,30 +3432,38 @@ export function OfficialBlueprintEditorPanel({
                               <strong className="text-[#0F2854]">
                                 Câu {slot.globalOrderIndex}:
                               </strong>{' '}
-                              {slot.questionTypeName} ·{' '}
-                              {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
-                              {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
-                              {slot.cloCode ?? 'Bất kỳ CLO'}
+                              {slot.questionTypeName}
+                              {!isEnglishCourseCode(previewVersion.courseCode) && (
+                                <>
+                                  {' · '}
+                                  {DIFFICULTY_LABELS[slot.difficulty] ?? slot.difficulty} ·{' '}
+                                  {slot.bloomLevel ?? 'Mức Bloom linh hoạt'} ·{' '}
+                                  {slot.cloCode ?? 'Bất kỳ CLO'}
+                                </>
+                              )}
                             </div>
                             <span className={cn(ds.successChip, 'shrink-0 tabular-nums')}>
                               {slot.maxPoints.toFixed(2)} đ
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-1">
-                            {!slotMeta.isSimpleStandard && (
-                              <span className={ds.infoChip}>{slotMeta.shortLabel}</span>
-                            )}
-                            {slot.durationSeconds != null && (
-                              <span className={ds.infoChip}>Giờ cứng {slot.durationSeconds}s</span>
-                            )}
-                            {slot.prepSeconds != null && slot.prepSeconds > 0 && (
-                              <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-                            )}
+                            <span className={ARCHETYPE_BADGE_CLASSES[slotMeta.badgeTone]}>
+                              {slotMeta.shortLabel}
+                            </span>
+                            {slot.itemGroups?.map(group => (
+                              <span key={group.code} className={ds.infoChip}>{group.label} · {group.count} câu × {group.weight}</span>
+                            ))}
+                            {slot.roleplayRules && <span className={ds.infoChip}>Hai vai · {slot.roleplayRules.minCues}–{slot.roleplayRules.maxCues} gợi ý</span>}
                             {maxSub > 0 && (
                               <span className={ds.infoChip}>
                                 {minSub === maxSub
                                   ? `${minSub} câu con`
                                   : `${minSub}–${maxSub} câu con`}
+                              </span>
+                            )}
+                            {slotArch !== 'TEXT_WRITING' && (
+                              <span className={ds.mutedChip}>
+                                Ghi lại {slot.maxReRecordings ?? 1} lần · {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
                               </span>
                             )}
                             {slot.maxAudioPlays != null && (
@@ -3212,11 +3485,18 @@ export function OfficialBlueprintEditorPanel({
                                   {getGradingModeMeta(slot.gradingMode).shortLabel}
                                 </span>
                               )}
-                            {slotArch !== 'TEXT_WRITING' && (
+                            {slotArch === 'TEXT_WRITING' ? (
+                              <span className={ds.successChip}>Bài viết văn bản · Không ghi âm</span>
+                            ) : (
                               <span className={ds.mutedChip}>
-                                {slot.inputMode === 'VoiceOnly'
-                                  ? 'Chỉ ghi âm'
-                                  : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
+                                {requiresMandatoryVoiceOnly(
+                                  slotArch,
+                                  slot.gradingMode ?? slotMeta.defaultGradingMode,
+                                )
+                                  ? 'Bắt buộc ghi âm'
+                                  : slot.inputMode === 'VoiceOnly'
+                                    ? 'Chỉ ghi âm'
+                                    : `Sửa nhận diện ${slot.transcriptBufferSeconds ?? 60}s`}
                               </span>
                             )}
                             {slotArch !== 'TEXT_WRITING' && slot.hasFollowUp && (
@@ -3225,6 +3505,18 @@ export function OfficialBlueprintEditorPanel({
                               </span>
                             )}
                           </div>
+                          {slot.scoringRuleNotes?.trim() && (
+                            <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                              <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>
+                              {slot.scoringRuleNotes}
+                            </p>
+                          )}
+                          {slot.authoringGuidelineNotes?.trim() && (
+                            <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-[11px] whitespace-pre-wrap text-[#1E3A5F]">
+                              <strong className="text-[#0F2854]">Quy chuẩn soạn đề riêng: </strong>
+                              {slot.authoringGuidelineNotes}
+                            </p>
+                          )}
                         </div>
                       )
                     })}
@@ -3271,4 +3563,8 @@ export function OfficialBlueprintEditorPanel({
       )}
     </section>
   )
+}
+
+function clozeGroup(passageCount:number,count:number): ItemGroupRule {
+  return {code:'CLOZE',label:'Đọc từ khuyết',passageCount,count,weight:1}
 }

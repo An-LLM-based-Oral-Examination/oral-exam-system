@@ -23,6 +23,103 @@ public static class LivePracticeConfigHelper
 {
     public const string PracticeModeLiveVoice = "live_voice";
     public const string LiveModelName = "gemini-3.8-live";
+    public const string LiveModelConfigKey = "Gemini:LiveModel";
+    public const string LiveModelEnvVar = "GEMINI_LIVE_MODEL";
+    public const string LiveFallbackModelsConfigKey = "Gemini:LiveFallbackModels";
+    public const string LiveFallbackModelsEnvVar = "GEMINI_LIVE_FALLBACK_MODELS";
+
+    /// <summary>
+    /// Cho phép ghi đè model Gemini Live qua IConfiguration ("Gemini:LiveModel" / "GEMINI_LIVE_MODEL")
+    /// hoặc biến môi trường GEMINI_LIVE_MODEL; giữ mặc định LiveModelName nếu không cấu hình.
+    /// </summary>
+    public static string ResolveLiveModelName(
+        Func<string, string?>? configLookup = null,
+        Func<string, string?>? envLookup = null)
+    {
+        var raw = configLookup?.Invoke(LiveModelEnvVar);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            raw = configLookup?.Invoke(LiveModelConfigKey);
+        }
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            raw = (envLookup ?? Environment.GetEnvironmentVariable)(LiveModelEnvVar);
+        }
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return LiveModelName;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith("models/", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["models/".Length..].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed) ? LiveModelName : trimmed;
+    }
+
+    /// <summary>
+    /// Danh sách ứng viên model Gemini Live theo thứ tự ưu tiên: [primary, ...fallbackModels].
+    /// </summary>
+    public static IReadOnlyList<string> ResolveLiveModelCandidates(
+        Func<string, string?>? configLookup = null,
+        Func<string, string?>? envLookup = null)
+    {
+        var candidates = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddNormalized(string? rawModel)
+        {
+            if (string.IsNullOrWhiteSpace(rawModel))
+            {
+                return;
+            }
+
+            var trimmed = rawModel.Trim();
+            if (trimmed.StartsWith("models/", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed["models/".Length..].Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(trimmed) && seen.Add(trimmed))
+            {
+                candidates.Add(trimmed);
+            }
+        }
+
+        AddNormalized(ResolveLiveModelName(configLookup, envLookup));
+
+        var rawFallbacks = configLookup?.Invoke(LiveFallbackModelsEnvVar);
+        if (string.IsNullOrWhiteSpace(rawFallbacks))
+        {
+            rawFallbacks = configLookup?.Invoke(LiveFallbackModelsConfigKey);
+        }
+        if (string.IsNullOrWhiteSpace(rawFallbacks))
+        {
+            rawFallbacks = (envLookup ?? Environment.GetEnvironmentVariable)(LiveFallbackModelsEnvVar);
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawFallbacks))
+        {
+            foreach (var part in rawFallbacks.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                AddNormalized(part);
+            }
+        }
+
+        return candidates;
+    }
+
+    public static string ToWireLiveModelName(string? modelName)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(modelName) ? LiveModelName : modelName.Trim();
+        return trimmed.StartsWith("models/", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : $"models/{trimmed}";
+    }
     public const int LiveReapGraceSeconds = 120;
     public const int AbortRefundMaxElapsedSeconds = 15;
     public const int MaxClientAbortRefundsPerDay = 3;
@@ -237,7 +334,7 @@ public static class LivePracticeConfigHelper
         context.ReapExpiredLiveSessionsAtomicAsync(studentId, maxDurationSeconds, utcNow, cancellationToken);
 
     public static bool IsEnglishCourse(Course course) =>
-        SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
+        SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code, course.Code)
         || FollowUpPromptBuilder.IsEnglishCourse(course.Code);
 
     public static Result<(string Persona, bool IsEnglishCourse)> ResolvePersona(Course course, string? requestedPersona)

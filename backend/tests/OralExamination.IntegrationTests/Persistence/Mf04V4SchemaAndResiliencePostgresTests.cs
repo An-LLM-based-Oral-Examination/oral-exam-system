@@ -23,18 +23,18 @@ namespace OralExamination.IntegrationTests.Persistence;
 public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixture)
 {
     [Fact]
-    public async Task SchemaV4_Has53Tables_PassesReconciler_Has12CompositeFks_AndFillfactor80()
+    public async Task SchemaV4_Has57Tables_PassesReconciler_Has12CompositeFks_AndFillfactor80()
     {
         await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
 
-        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 53 bảng v4.1
+        // 1. Fail-closed PostgresSchemaReconciler PASS trên lược đồ 57 bảng v4.1
         await PostgresSchemaReconciler.VerifyOfficialExamSchemaInvariantsAsync(context);
 
         var conn = context.Database.GetDbConnection();
         await conn.OpenAsync();
 
-        // 2. Đếm chính xác 53 bảng người dùng trong schema public
+        // 2. Đếm chính xác 57 bảng người dùng trong schema public
         await using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
@@ -45,7 +45,7 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
                   AND table_name <> '__EFMigrationsHistory';
                 """;
             var tableCount = Convert.ToInt32(await cmd.ExecuteScalarAsync());
-            tableCount.Should().Be(53);
+            tableCount.Should().Be(57);
         }
 
         // 3. Kiểm chứng đủ 12 Composite Foreign Keys đã validated (conkey >= 2 cột)
@@ -411,8 +411,10 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
         }
     }
 
-    [Fact]
-    public async Task ConsumeSlotAudioPlay_FiveConcurrentRequestsWithMax2_AllowsExactly2AndRejects3WithLimitExceeded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConsumeSlotAudioPlay_FiveConcurrentRequestsWithMax2_CountsDistinctAttemptsOnly(bool retrySameAttempt)
     {
         await using var database = await fixture.CreateDatabaseAsync();
         const string deviceId = "PG16-AUDIO-RACE-DEV-0001";
@@ -528,28 +530,32 @@ public sealed class Mf04V4SchemaAndResiliencePostgresTests(PostgresFixture fixtu
             slotId = slot.Id;
         }
 
-        // Bắn đồng thời 5 luồng gọi ConsumeSlotAudioPlayCommandHandler khi max_audio_plays = 2
+        var attemptId = Guid.NewGuid();
         using var gate = new ManualResetEventSlim(false);
         var tasks = Enumerable.Range(0, 5).Select(_ => Task.Run(async () =>
         {
             gate.Wait();
             await using var ctx = database.CreateContext();
             return await new ConsumeSlotAudioPlayCommandHandler(ctx).Handle(
-                new ConsumeSlotAudioPlayCommand(studentId, ticketId, slotId, Guid.NewGuid(), deviceId, sessionToken),
+                new ConsumeSlotAudioPlayCommand(studentId, ticketId, slotId, retrySameAttempt ? attemptId : Guid.NewGuid(), deviceId, sessionToken),
                 CancellationToken.None);
         })).ToArray();
 
         gate.Set();
         var results = await Task.WhenAll(tasks);
 
-        results.Count(r => r.IsSuccess).Should().Be(2, "chỉ đúng 2 lượt nghe được phép thành công khi max_audio_plays = 2");
+        results.Count(r => r.IsSuccess).Should().Be(retrySameAttempt ? 5 : 2);
         results.Count(r => !r.IsSuccess && r.Error.Contains("AUDIO_PLAY_LIMIT_EXCEEDED", StringComparison.Ordinal))
-            .Should().Be(3, "3 luồng vượt hạn mức bắt buộc trả 409 AUDIO_PLAY_LIMIT_EXCEEDED");
+            .Should().Be(retrySameAttempt ? 0 : 3);
+        if (retrySameAttempt)
+        {
+            results.Should().OnlyContain(r => r.Value.AudioPlayCount == 1 && r.Value.RemainingAudioPlays == 1);
+        }
 
         await using var verifyCtx = database.CreateContext();
         var persistedState = await verifyCtx.TicketSlotStates.AsNoTracking()
             .SingleAsync(s => s.TicketId == ticketId && s.SlotId == slotId);
-        persistedState.AudioPlayCount.Should().Be(2);
+        persistedState.AudioPlayCount.Should().Be(retrySameAttempt ? 1 : 2);
         persistedState.LastAudioPlayedAt.Should().NotBeNull();
     }
 

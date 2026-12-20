@@ -139,6 +139,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     )
 
     expect(await screen.findByText('SE170001')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tải mẫu Excel/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Tải mẫu CSV/i })).not.toBeInTheDocument()
 
     const fileInput = screen.getByLabelText('Chọn tệp danh sách thí sinh')
     const oversizedFile = new File([new Uint8Array(2 * 1024 * 1024 + 10)], 'huge.csv', {
@@ -236,6 +238,30 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       ),
     )
     expect(onCreated).toHaveBeenCalled()
+  })
+
+  it('Step 4b: BatchShiftCreatorModal renders exactly one auto-allocate checkbox when unallocated students exist', () => {
+    render(
+      <BatchShiftCreatorModal
+        open
+        sessionId="session-1"
+        defaultExamDate="2026-11-20"
+        recommendedRooms={1}
+        blueprintDurationMinutes={60}
+        unallocatedStudentCount={5}
+        proctors={[{ userId: 'p1', fullName: 'Giám thị 1' }]}
+        examiners={[{ userId: 'e1', fullName: 'Giám khảo 1' }]}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    )
+
+    // Throws if duplicate JSX block renders >1 checkbox
+    const autoAllocateCheckbox = screen.getByRole('checkbox', {
+      name: /Tự động xếp ngẫu nhiên toàn bộ 5 thí sinh/i,
+    })
+    expect(autoAllocateCheckbox).toBeChecked()
+    expect(autoAllocateCheckbox).toBeEnabled()
   })
 
   it('Step 5: AutoAllocateWizardDialog dry-run highlights balanced final shift (17/17/16) and commits via ConfirmDialog', async () => {
@@ -566,6 +592,8 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     )
 
     expect(await screen.findByText('SE170001')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tải mẫu Excel/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Tải mẫu CSV/i })).not.toBeInTheDocument()
     expect(screen.getByText(/Hiển thị 1\/150 thí sinh · Trang 1\/2/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Trang 2' }))
 
@@ -667,7 +695,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     // Toggle assignHandedOverExamSets while first request is still in-flight -> triggers second dryRun
     fireEvent.click(
       screen.getByRole('checkbox', {
-        name: /Đồng thời phát bộ đề đã bàn giao không trùng trong từng phòng/i,
+        name: /Đồng thời phát bộ đề đã bàn giao cho các phòng/i,
       }),
     )
 

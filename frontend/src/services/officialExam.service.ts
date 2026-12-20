@@ -56,14 +56,22 @@ import type {
   AuditEvidenceItem,
   AuditFollowUpEvidenceItem,
   AuditMainSubmissionItem,
+  DualModelGradingSummary,
+  PronunciationAssessmentEvidence,
+  PronunciationAssessmentStatus,
+  PronunciationPhonemeIssueEvidence,
+  PronunciationWordEvidence,
   CandidateImportCommitResponse,
   CandidateImportIssue,
   CandidateImportMode,
   CandidateImportPreviewResponse,
   CandidateImportPreviewRow,
+  CheckInPhotoPolicy,
   CheckInPhotoUrlResponse,
   ConfigureOfficialExamFollowUpRequest,
   DeleteExamShiftOptions,
+  DeleteOfficialExamSessionOptions,
+  DirectCheckInVerificationStatus,
   DistributeShiftTicketsItem,
   DistributeShiftTicketsRequest,
   DistributeShiftTicketsResponse,
@@ -191,6 +199,113 @@ function normalizeEvidenceTimelineMarkers(raw: unknown): EvidenceTimelineMarker[
   return markers
 }
 
+function normalizePronunciationPhoneme(
+  value: unknown,
+): PronunciationPhonemeIssueEvidence | null {
+  if (!isRecord(value)) return null
+  const phoneme = readString(value, 'phoneme')
+  if (!phoneme) return null
+  return {
+    phoneme,
+    accuracyScore: readNumber(value, 'accuracyScore') ?? 0,
+  }
+}
+
+function normalizePronunciationWord(value: unknown): PronunciationWordEvidence | null {
+  if (!isRecord(value)) return null
+  const word = readString(value, 'word')
+  if (!word) return null
+  const rawPhonemes = field(value, 'phonemeIssues', 'phonemes')
+  return {
+    word,
+    accuracyScore: readNumber(value, 'accuracyScore') ?? 0,
+    errorType: readString(value, 'errorType') ?? 'None',
+    offsetMs: readNumber(value, 'offsetMs') ?? 0,
+    durationMs: readNumber(value, 'durationMs') ?? 0,
+    suspectedMissingEnding: readBoolean(value, 'suspectedMissingEnding') ?? false,
+    phonemeIssues: Array.isArray(rawPhonemes)
+      ? rawPhonemes
+          .map(normalizePronunciationPhoneme)
+          .filter((p): p is PronunciationPhonemeIssueEvidence => p !== null)
+      : [],
+  }
+}
+
+function normalizePronunciationAssessmentStatus(
+  value: unknown,
+): PronunciationAssessmentStatus | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toUpperCase()
+  switch (normalized) {
+    case 'AVAILABLE':
+    case 'NOT_ENABLED':
+    case 'PENDING':
+    case 'NO_SPEECH':
+    case 'SERVICE_ERROR':
+      return normalized
+    default:
+      return null
+  }
+}
+
+function normalizePronunciationAssessment(value: unknown): PronunciationAssessmentEvidence | null {
+  if (!isRecord(value)) return null
+  const provider = readString(value, 'provider')
+  const assessmentMode = readString(value, 'assessmentMode')
+  if (!provider || !assessmentMode) return null
+  const rawWords = field(value, 'words')
+  return {
+    provider,
+    assessmentMode,
+    locale: readString(value, 'locale') ?? 'en-US',
+    accuracyScore: readNumber(value, 'accuracyScore') ?? 0,
+    fluencyScore: readNumber(value, 'fluencyScore') ?? 0,
+    prosodyScore: readNullableNumber(value, 'prosodyScore'),
+    completenessScore: readNullableNumber(value, 'completenessScore'),
+    pronunciationScore: readNumber(value, 'pronunciationScore') ?? 0,
+    speechRateWpm: readNullableNumber(value, 'speechRateWpm'),
+    pauseCount: readNumber(value, 'pauseCount') ?? 0,
+    mispronouncedWordCount: readNumber(value, 'mispronouncedWordCount') ?? 0,
+    omissionCount: readNumber(value, 'omissionCount') ?? 0,
+    words: Array.isArray(rawWords)
+      ? rawWords
+          .map(normalizePronunciationWord)
+          .filter((w): w is PronunciationWordEvidence => w !== null)
+      : [],
+    assessedAt: readString(value, 'assessedAt') ?? '',
+  }
+}
+
+function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const statusCode = readString(record, 'statusCode')
+  if (!statusCode) return null
+  return {
+    statusCode,
+    judgeAModel: readNullableString(record, 'judgeAModel'),
+    judgeBModel: readNullableString(record, 'judgeBModel'),
+    judgeARound1Score: readNullableNumber(record, 'judgeARound1Score'),
+    judgeBRound1Score: readNullableNumber(record, 'judgeBRound1Score'),
+    round1Delta: readNullableNumber(record, 'round1Delta'),
+    hasRound2: readBoolean(record, 'hasRound2') ?? false,
+    judgeARound2Score: readNullableNumber(record, 'judgeARound2Score'),
+    judgeBRound2Score: readNullableNumber(record, 'judgeBRound2Score'),
+    round2Delta: readNullableNumber(record, 'round2Delta'),
+    judgeAShift: readNullableNumber(record, 'judgeAShift'),
+    judgeBShift: readNullableNumber(record, 'judgeBShift'),
+    judgeAFinalScore: readNullableNumber(record, 'judgeAFinalScore'),
+    judgeBFinalScore: readNullableNumber(record, 'judgeBFinalScore'),
+    judgeAWeight: readNullableNumber(record, 'judgeAWeight'),
+    judgeBWeight: readNullableNumber(record, 'judgeBWeight'),
+    finalScore: readNullableNumber(record, 'finalScore'),
+    confidenceScore: readNullableNumber(record, 'confidenceScore'),
+    isDegradedSingleModel: readBoolean(record, 'isDegradedSingleModel') ?? false,
+    judgeAReasoning: readNullableString(record, 'judgeAReasoning'),
+    judgeBReasoning: readNullableString(record, 'judgeBReasoning'),
+  }
+}
+
 function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
   const record = requireRecord(value, 'Chi tiết tiêu chí hậu kiểm không hợp lệ.')
   return {
@@ -207,12 +322,12 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi chính không hợp lệ.')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
-    submissionId: requiredString(
-      record,
-      'submissionId',
-      'Bằng chứng câu hỏi chính thiếu mã bài nộp.',
-      'id',
-    ),
+    requiresPronunciationReview: readBoolean(record, 'requiresPronunciationReview') ?? false,
+    answerStatus: readNullableString(record, 'answerStatus'),
+    // Missing questions need a stable local navigation key, never a playback or score API id.
+    submissionId: readString(record, 'answerStatus') === 'MISSING'
+      ? `missing:${requiredString(record, 'examQuestionId', 'Thiếu mã câu hỏi.')}:${readString(record, 'questionItemId') ?? ''}`
+      : requiredString(record, 'submissionId', 'Bằng chứng câu hỏi chính thiếu mã bài nộp.', 'id'),
     examQuestionId: readString(record, 'examQuestionId', 'questionId') ?? '',
     orderIndex: readNumber(record, 'orderIndex') ?? 1,
     questionTitle: readNullableString(record, 'questionTitle', 'title'),
@@ -233,6 +348,13 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     suspiciousReason: readNullableString(record, 'suspiciousReason'),
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
+    pronunciationAssessment: normalizePronunciationAssessment(
+      field(record, 'pronunciationAssessment'),
+    ),
+    pronunciationAssessmentStatus: normalizePronunciationAssessmentStatus(
+      field(record, 'pronunciationAssessmentStatus'),
+    ),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
     sectionTitle: readNullableString(record, 'sectionTitle'),
@@ -272,6 +394,13 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     aiScore: readNullableNumber(record, 'aiScore'),
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
+    dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
+    pronunciationAssessment: normalizePronunciationAssessment(
+      field(record, 'pronunciationAssessment'),
+    ),
+    pronunciationAssessmentStatus: normalizePronunciationAssessmentStatus(
+      field(record, 'pronunciationAssessmentStatus'),
+    ),
     timelineMarkers: normalizeEvidenceTimelineMarkers(field(record, 'timelineMarkers')),
   }
 }
@@ -282,6 +411,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const rawFollowUps = field(record, 'followUpItems', 'followUps')
   const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   const rawMainSubmissions = field(record, 'mainSubmissions')
+  const missing = field(record, 'missingQuestions')
   const audioR2Url = readNullableString(record, 'audioR2Url', 'audioUrl')
   const audioHashSha256 = readNullableString(record, 'audioHashSha256', 'audioHash')
   const transcriptWhisper = readNullableString(record, 'transcriptWhisper', 'transcript')
@@ -291,6 +421,13 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
   const isSuspicious = readBoolean(record, 'isSuspicious') ?? false
   const suspiciousReason = readNullableString(record, 'suspiciousReason')
   const cotTrace = readNullableString(record, 'cotTrace', 'aiChainOfThought')
+  const dualModelGrading = normalizeDualModelGrading(field(record, 'dualModelGrading'))
+  const pronunciationAssessment = normalizePronunciationAssessment(
+    field(record, 'pronunciationAssessment'),
+  )
+  const pronunciationAssessmentStatus = normalizePronunciationAssessmentStatus(
+    field(record, 'pronunciationAssessmentStatus'),
+  )
   const finalScore = readNullableNumber(record, 'finalScore')
   const submissionId = readNullableString(record, 'submissionId')
   const questionId = readNullableString(record, 'questionId')
@@ -321,6 +458,8 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
           left.orderIndex - right.orderIndex ||
           (left.questionItemOrderIndex ?? 0) - (right.questionItemOrderIndex ?? 0),
       )
+  } else if (Array.isArray(missing) && missing.length > 0 && !submissionId) {
+    mainSubmissions = []
   } else if (
     submissionId ||
     questionId ||
@@ -348,6 +487,9 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
         suspiciousReason,
         finalScore,
         cotTrace,
+        dualModelGrading,
+        pronunciationAssessment,
+        pronunciationAssessmentStatus,
         sectionId,
         sectionOrderIndex,
         sectionTitle,
@@ -388,6 +530,9 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
     isSuspicious,
     suspiciousReason,
     cotTrace,
+    dualModelGrading,
+    pronunciationAssessment,
+    pronunciationAssessmentStatus,
     finalScore,
     isLocked: readBoolean(record, 'isLocked') ?? false,
     submissionId,
@@ -415,6 +560,7 @@ export function normalizeAuditEvidence(value: unknown): AuditEvidenceItem {
       'checkInPhotoCapturedAtUtc',
       'checkInPhotoCapturedAt',
     ),
+    missingQuestions: Array.isArray(missing) ? missing.map(normalizeAuditMainSubmission) : [],
     hasNoAnswers: readBoolean(record, 'hasNoAnswers') ?? false,
     answeredSubmissionCount: readNumber(record, 'answeredSubmissionCount') ?? 0,
     criterionDetails,
@@ -571,16 +717,22 @@ function normalizeAttemptType(value: unknown): ExamAttemptType {
   return typeof value === 'string' && value.trim().toUpperCase() === 'RE' ? 'RE' : 'FE'
 }
 
+function distributionMode(record: Record<string, unknown>) {
+  const mode = readString(record, 'examDistributionMode')
+  return mode === 'SHARED_PER_SHIFT' || mode === 'UNIQUE_PER_STUDENT' || mode === 'LEGACY' ? mode : undefined
+}
+
 function normalizeSession(value: unknown): OfficialExamSession {
   const record = requireRecord(value, 'Kỳ thi thật không hợp lệ.')
   return {
+    examDistributionMode: distributionMode(record),
     id: requiredString(record, 'id', 'Kỳ thi thật thiếu mã kỳ thi.'),
     courseId: requiredString(record, 'courseId', 'Kỳ thi thật thiếu mã môn học.'),
     courseCode: readNullableString(record, 'courseCode'),
     courseName: readNullableString(record, 'courseName'),
     semesterId: readNullableString(record, 'semesterId'),
     examAttemptType: normalizeAttemptType(field(record, 'examAttemptType')),
-    examStructureId: readNullableString(record, 'examStructureId') ?? '',
+    examStructureId: readNullableString(record, 'examStructureId'),
     title: requiredString(record, 'title', 'Kỳ thi thật thiếu tiêu đề.'),
     examDate: requiredString(record, 'examDate', 'Kỳ thi thật thiếu ngày thi.'),
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
@@ -614,6 +766,8 @@ function normalizeShift(value: unknown): ExamShift {
     id: requiredString(record, 'id', 'Ca thi thật thiếu mã ca thi.'),
     sessionId: requiredString(record, 'sessionId', 'Ca thi thật thiếu mã kỳ thi.'),
     shiftName: requiredString(record, 'shiftName', 'Ca thi thật thiếu tên ca.'),
+    originalStartTime: readNullableString(record, 'originalStartTime'),
+    originalEndTime: readNullableString(record, 'originalEndTime'),
     roomLab: requiredString(record, 'roomLab', 'Ca thi thật thiếu phòng thi.'),
     startTime: requiredDateString(record, 'startTime', 'Ca thi thật thiếu thời gian bắt đầu.'),
     endTime: requiredDateString(record, 'endTime', 'Ca thi thật thiếu thời gian kết thúc.'),
@@ -624,6 +778,7 @@ function normalizeShift(value: unknown): ExamShift {
     status: requiredString(record, 'status', 'Ca thi thật thiếu trạng thái.'),
     isExamPublished: readBoolean(record, 'isExamPublished') ?? undefined,
     isGradesPublished,
+    gradingFinalizedAt: readNullableString(record, 'gradingFinalizedAt'),
     gradesPublishedAt,
     certificateHash: readNullableString(record, 'certificateHash'),
     examAttemptType:
@@ -816,6 +971,7 @@ function normalizeKioskQuestionItem(value: unknown, index: number): KioskQuestio
     promptTtsAudioKey: readNullableString(record, 'promptTtsAudioKey'),
     promptTtsPresignedUrl: readNullableString(record, 'promptTtsPresignedUrl'),
     promptTtsPresignedExpiresAt: readNullableString(record, 'promptTtsPresignedExpiresAt'),
+    savedWritingDraft: normalizeKioskWritingDraftState(field(record, 'savedWritingDraft')),
   }
 }
 
@@ -857,11 +1013,45 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
         .map(normalizeKioskQuestionItem)
         .sort((left, right) => left.orderIndex - right.orderIndex)
     : []
+  const content = readString(record, 'content')
+  if (content === null) {
+    return invalidResponse('Câu hỏi thi thật thiếu nội dung.')
+  }
+  const rawRecordingStates = field(record, 'recordingStates')
+  const recordingStates = Array.isArray(rawRecordingStates)
+    ? rawRecordingStates
+        .map((entry) => {
+          if (!isRecord(entry)) return null
+          const rawTakes = field(entry, 'takes')
+          const takes = Array.isArray(rawTakes)
+            ? rawTakes
+                .map((take) => {
+                  if (!isRecord(take)) return null
+                  const takeNumber = readNumber(take, 'takeNumber')
+                  if (takeNumber === null) return null
+                  return {
+                    takeNumber,
+                    playbackUrl: readNullableString(take, 'playbackUrl'),
+                  }
+                })
+                .filter((take): take is { takeNumber: number; playbackUrl: string | null } => take !== null)
+            : null
+          return {
+            questionItemId: readNullableString(entry, 'questionItemId'),
+            recordingCount: readNumber(entry, 'recordingCount') ?? 0,
+            playbackUrl: readNullableString(entry, 'playbackUrl'),
+            selectedTakeNumber: readNumber(entry, 'selectedTakeNumber') ?? 1,
+            isFinalized: readBoolean(entry, 'isFinalized') ?? false,
+            ...(takes !== null ? { takes } : {}),
+          }
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    : undefined
   return {
     questionId: requiredString(record, 'questionId', 'Câu hỏi thi thật thiếu mã câu hỏi.'),
     orderIndex: requiredNumber(record, 'orderIndex', 'Câu hỏi thi thật thiếu thứ tự.'),
     title: requiredString(record, 'title', 'Câu hỏi thi thật thiếu tiêu đề.'),
-    content: requiredString(record, 'content', 'Câu hỏi thi thật thiếu nội dung.'),
+    content,
     bloomLevel: requiredString(record, 'bloomLevel', 'Câu hỏi thi thật thiếu Bloom level.'),
     difficulty: requiredString(record, 'difficulty', 'Câu hỏi thi thật thiếu độ khó.'),
     imageUrl: readNullableString(record, 'imageUrl'),
@@ -885,6 +1075,8 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     maxSubItems: readNumber(record, 'maxSubItems') ?? 0,
     contextSourceSlotId: readNullableString(record, 'contextSourceSlotId'),
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
     audioObjectKey: readNullableString(record, 'audioObjectKey'),
@@ -893,6 +1085,7 @@ function normalizeWorkstationQuestion(value: unknown): WorkstationExamQuestion {
     authoringConfigJson: readNullableString(record, 'authoringConfigJson'),
     items,
     savedWritingDraft: normalizeKioskWritingDraftState(field(record, 'savedWritingDraft')),
+    ...(recordingStates !== undefined ? { recordingStates } : {}),
   }
 }
 
@@ -953,6 +1146,22 @@ export function normalizeWorkstationTicket(payload: unknown): StudentWorkstation
       'checkInPhotoCapturedAt',
     ),
     requireCheckInPhoto: readBoolean(record, 'requireCheckInPhoto') ?? undefined,
+    checkInPhotoPolicy: readNullableString(record, 'checkInPhotoPolicy') as
+      | CheckInPhotoPolicy
+      | undefined,
+    directCheckInVerificationStatus: readNullableString(
+      record,
+      'directCheckInVerificationStatus',
+    ) as DirectCheckInVerificationStatus | undefined,
+    directCheckInVerificationRequestedAtUtc: readNullableString(
+      record,
+      'directCheckInVerificationRequestedAtUtc',
+    ),
+    directCheckInVerificationConfirmedAtUtc: readNullableString(
+      record,
+      'directCheckInVerificationConfirmedAtUtc',
+    ),
+    examDistributionMode: distributionMode(record),
   }
 }
 
@@ -1006,12 +1215,16 @@ export function normalizeAuthorization(payload: unknown): AudioUploadAuthorizati
       if (typeof value === 'string') requiredHeaders[key] = value
     }
   }
+  const recordingLeaseToken = readNullableString(record, 'recordingLeaseToken')
+  const recordingLeaseExpiresAtUtc = readNullableString(record, 'recordingLeaseExpiresAtUtc')
   return {
     objectKey: requiredString(record, 'objectKey', 'Quyền tải audio thiếu object key.'),
     fileName: requiredString(record, 'fileName', 'Quyền tải audio thiếu tên file.'),
     uploadUrl: requiredString(record, 'uploadUrl', 'Quyền tải audio thiếu URL tải lên.'),
     expiresAt: requiredDateString(record, 'expiresAt', 'Quyền tải audio thiếu thời gian hết hạn.'),
     requiredHeaders,
+    ...(recordingLeaseToken !== null ? { recordingLeaseToken } : {}),
+    ...(recordingLeaseExpiresAtUtc !== null ? { recordingLeaseExpiresAtUtc } : {}),
   }
 }
 
@@ -1170,7 +1383,7 @@ function normalizeScorecard(value: unknown): StudentOfficialExamQuestionScorecar
   }
 }
 
-function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
+export function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
   const record = requireRecord(unwrapPayload(payload), 'Điểm thi thật không hợp lệ.')
   const scorecards = field(record, 'detailedScorecard')
   const appeal = isRecord(field(record, 'internalAppeal'))
@@ -1183,6 +1396,10 @@ function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
     courseCode: requiredString(record, 'courseCode', 'Điểm thi thật thiếu mã môn.'),
     status: requiredString(record, 'status', 'Điểm thi thật thiếu trạng thái.'),
     isLocked: requiredBoolean(record, 'isLocked', 'Điểm thi thật thiếu trạng thái khóa.'),
+    isAbsent: readBoolean(record, 'isAbsent') ?? false,
+    isSuspended: readBoolean(record, 'isSuspended') ?? false,
+    hasNoAnswers: readBoolean(record, 'hasNoAnswers') ?? false,
+    suspensionReason: readNullableString(record, 'suspensionReason'),
     totalScore: readNullableNumber(record, 'totalScore'),
     publishedAt: readNullableString(record, 'publishedAt'),
     publishedBy: readNullableString(record, 'publishedBy'),
@@ -1193,6 +1410,7 @@ function normalizeGrade(payload: unknown): StudentOfficialExamGrade {
     ),
     detailedScorecard: Array.isArray(scorecards) ? scorecards.map(normalizeScorecard) : [],
     internalAppeal: {
+      wholeTicketOnly: readBoolean(appeal, 'wholeTicketOnly') ?? false,
       canAppeal: readBoolean(appeal, 'canAppeal') ?? false,
       instruction: readString(appeal, 'instruction') ?? '',
       appealDeadlineDays: readNumber(appeal, 'appealDeadlineDays') ?? 0,
@@ -1273,6 +1491,7 @@ function normalizeEligibleCourse(value: unknown): SemesterEligibleExamCourse {
     activeClassCount: readNumber(record, 'activeClassCount') ?? 0,
     eligibleStudentCount: readNumber(record, 'eligibleStudentCount') ?? 0,
     maxStudentsPerRoom: readNumber(record, 'maxStudentsPerRoom') ?? 24,
+    examDistributionMode: distributionMode(record),
     recommendedRoomCount: readNumber(record, 'recommendedRoomCount') ?? 0,
     activeExamStructureId: readNullableString(record, 'activeExamStructureId'),
     activeExamStructureName: readNullableString(record, 'activeExamStructureName'),
@@ -1351,6 +1570,8 @@ function normalizeCandidateImportPreview(payload: unknown): CandidateImportPrevi
       Math.ceil(projectedTotalCandidates / Math.max(1, maxStudentsPerRoom)),
     issues: Array.isArray(rawIssues) ? rawIssues.map(normalizeCandidateImportIssue) : [],
     rows,
+    willRevokeTicketCount: readNumber(record, 'willRevokeTicketCount') ?? 0,
+    preservedTicketCount: readNumber(record, 'preservedTicketCount') ?? 0,
   }
 }
 
@@ -1366,6 +1587,7 @@ function normalizeCandidateImportCommit(payload: unknown): CandidateImportCommit
     recommendedTotalRooms:
       readNumber(record, 'recommendedTotalRooms') ?? Math.ceil(totalCandidateCount / 24),
     importedAt: readString(record, 'importedAt') ?? new Date().toISOString(),
+    revokedTicketCount: readNumber(record, 'revokedTicketCount') ?? 0,
   }
 }
 
@@ -1628,7 +1850,19 @@ export const officialExamService = {
     return normalizeSession(unwrapPayload(response.data))
   },
 
-  async deleteSession(sessionId: string): Promise<void> {
+  async deleteSession(
+    sessionId: string,
+    options?: DeleteOfficialExamSessionOptions,
+  ): Promise<void> {
+    const params: Record<string, boolean> = {}
+    if (options?.clearUnallocatedCandidates) params.clearUnallocatedCandidates = true
+    if (Object.keys(params).length > 0) {
+      await apiClient.delete<unknown>(
+        `/official-exams/sessions/${encodeURIComponent(sessionId)}`,
+        { params },
+      )
+      return
+    }
     await apiClient.delete<unknown>(`/official-exams/sessions/${encodeURIComponent(sessionId)}`)
   },
 
@@ -2220,6 +2454,20 @@ export const officialExamService = {
     }
   },
 
+  async getAudioStream(ticketId: string, submissionId?: string | null, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const response = await apiClient.get<ArrayBuffer>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio-stream`,
+      {
+        params: submissionId ? { submissionId } : undefined,
+        responseType: 'arraybuffer',
+        suppressNetworkToast: true,
+        timeout: 30000,
+        signal,
+      },
+    )
+    return response.data
+  },
+
   async getAudioPlaybackUrl(
     ticketId: string,
     submissionId?: string | null,
@@ -2251,6 +2499,32 @@ export const officialExamService = {
         'Phản hồi liên kết âm thanh thiếu thời điểm hết hạn.',
       ),
     }
+  },
+
+  async getAudioStreamBlob(
+    ticketId: string,
+    submissionId?: string | null,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await apiClient.get<Blob>(
+      `/official-exams/tickets/${encodeURIComponent(ticketId)}/audio-stream`,
+      {
+        params: submissionId ? { submissionId } : undefined,
+        responseType: 'blob',
+        ...(signal ? { signal } : {}),
+      },
+    )
+    const blob = response.data
+    const mime = (blob?.type ?? '').toLowerCase()
+    if (
+      !(blob instanceof Blob) ||
+      blob.size <= 0 ||
+      mime.includes('text/html') ||
+      mime.includes('application/json')
+    ) {
+      throw new Error('Luồng âm thanh trả về không hợp lệ hoặc rỗng.')
+    }
+    return blob
   },
 
   async getShiftStaff(
@@ -2395,6 +2669,7 @@ export const officialExamService = {
       isExamPublished: readBoolean(record, 'isExamPublished') ?? false,
       publishedAt: readNullableString(record, 'publishedAt'),
       isGradesPublished: readBoolean(record, 'isGradesPublished') ?? false,
+      gradingFinalizedAt: readNullableString(record, 'gradingFinalizedAt'),
       gradesPublishedAt: readNullableString(record, 'gradesPublishedAt'),
       certificateHash: readNullableString(record, 'certificateHash'),
       proctorUserId: readNullableString(record, 'proctorUserId'),

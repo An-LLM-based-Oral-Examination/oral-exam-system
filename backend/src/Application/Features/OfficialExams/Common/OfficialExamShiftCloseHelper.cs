@@ -37,6 +37,7 @@ internal static class OfficialExamShiftCloseHelper
 
         if (inProgressTickets.Count == 0)
         {
+            await PromoteDraftSubmissionsOnViolationLockedTicketsAsync(context, shiftId, closedAtUtc, ct);
             return new ShiftCloseFinalizationResult(0, 0);
         }
 
@@ -184,6 +185,86 @@ internal static class OfficialExamShiftCloseHelper
             });
         }
 
+        await PromoteDraftSubmissionsOnViolationLockedTicketsAsync(context, shiftId, closedAtUtc, ct);
+
         return new ShiftCloseFinalizationResult(interactedTickets.Count, untouchedTickets.Count);
+    }
+
+    private static async Task PromoteDraftSubmissionsOnViolationLockedTicketsAsync(
+        IApplicationDbContext context,
+        Guid shiftId,
+        DateTime closedAtUtc,
+        CancellationToken ct)
+    {
+        var violationLockedTickets = await context.StudentExamTickets
+            .Include(t => t.SectionStates)
+                .ThenInclude(section => section.SlotStates)
+            .Include(t => t.SlotStates)
+            .AsSplitQuery()
+            .Where(t => t.ShiftId == shiftId
+                && t.Status == ExamTicketStatus.Locked
+                && !t.IsLocked)
+            .ToListAsync(ct);
+
+        if (violationLockedTickets.Count == 0)
+        {
+            return;
+        }
+
+        // Vé bị Kiosk khóa do vi phạm vẫn có thể còn Phần/Slot đang mở: GradingJob.WaitForSectionStateId chỉ được
+        // dispatcher nhận khi Phần COMPLETED/TIMED_OUT, nên phải đóng Phần/Slot và niêm phong lượt ghi âm đã chọn.
+        foreach (var lockedTicket in violationLockedTickets)
+        {
+            TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
+                lockedTicket.SectionStates,
+                closedAtUtc,
+                SectionCompletionReason.TicketLocked);
+            TicketSlotClockHelper.CloseOpenSlotsOnFinalize(
+                lockedTicket.SlotStates,
+                closedAtUtc,
+                SlotCompletionReason.TicketLocked);
+            await RecordingPolicy.SealPendingAsync(context, lockedTicket.Id, null, closedAtUtc, ct);
+        }
+
+        var violationLockedTicketIds = violationLockedTickets.Select(t => t.Id).ToList();
+
+        var lockedDrafts = await context.ExamQuestionSubmissions
+            .Where(s => violationLockedTicketIds.Contains(s.TicketId)
+                && s.GradingStatus == "draft")
+            .ToListAsync(ct);
+
+        if (lockedDrafts.Count == 0)
+        {
+            return;
+        }
+
+        var draftSubmissionIds = lockedDrafts.Select(d => d.Id).ToList();
+        var existingJobSubmissionIds = (await context.GradingJobs
+            .AsNoTracking()
+            .Where(j => draftSubmissionIds.Contains(j.SubmissionId))
+            .Select(j => j.SubmissionId)
+            .ToListAsync(ct))
+            .ToHashSet();
+
+        foreach (var draft in lockedDrafts)
+        {
+            draft.GradingStatus = "pending";
+            draft.SubmittedAt = closedAtUtc;
+
+            if (!existingJobSubmissionIds.Contains(draft.Id))
+            {
+                context.GradingJobs.Add(new GradingJob
+                {
+                    Id = Guid.NewGuid(),
+                    SubmissionId = draft.Id,
+                    Status = "pending",
+                    AttemptCount = 0,
+                    NextAttemptAt = closedAtUtc,
+                    CreatedAt = closedAtUtc,
+                    UpdatedAt = closedAtUtc
+                });
+                existingJobSubmissionIds.Add(draft.Id);
+            }
+        }
     }
 }

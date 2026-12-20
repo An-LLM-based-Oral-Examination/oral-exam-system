@@ -18,9 +18,12 @@ using Microsoft.EntityFrameworkCore;
 using Moq;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands;
+using OralExamination.Application.Features.OfficialExams.Commands.ConsumeSlotAudioPlay;
 using OralExamination.Application.Features.OfficialExams.Commands.CreateExamSet;
 using OralExamination.Application.Features.OfficialExams.Commands.UpdateExamSet;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.CourseQuestionTypes;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.OfficialBlueprints;
@@ -2389,5 +2392,784 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         batchApproveRes.IsSuccess.Should().BeFalse();
         batchApproveRes.Error.Should().StartWith("FORBIDDEN:");
         (await db.ExamQuestions.CountAsync(q => q.Title == "Batch Fallback Q")).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "V4-PEN: SaveOfficialBlueprint khóa VoiceOnly & cấm Follow-up đúng chuẩn 7 Archetypes và tự điền AUDIO_NATIVE_RUBRIC cho chương trình Tiếng Anh (ENT)")]
+    public async Task OfficialBlueprints_PenArchetypePolicies_EnforceVoiceOnly_ForbidInvalidFollowUp_AndDefaultAudioNativeForEnt()
+    {
+        var (db, _, head, _, _, _, course, clo1, _, typeStimulus, typeWriting, typeReproduction, _, _) = await SeedBaseAsync();
+        await using var _ = db;
+
+        var entProgram = new AcademicProgram
+        {
+            Id = Guid.NewGuid(),
+            Code = SpeechCourseLanguage.EnglishProgramCode,
+            Name = "English Preparation",
+            IsActive = true
+        };
+        db.AcademicPrograms.Add(entProgram);
+        var trackedCourse = await db.Courses.FirstAsync(c => c.Id == course.Id);
+        trackedCourse.AcademicProgramId = entProgram.Id;
+
+        var typeCloze = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "READ_ALOUD_CLOZE",
+            Name = "Cloze Read Aloud",
+            ArchetypeCode = QuestionArchetype.OralClozeReadAloud,
+            DisplayOrder = 10,
+            IsActive = true,
+            CreatedBy = head.Id
+        };
+        var typeRoleplay = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "AI_ROLEPLAY",
+            Name = "AI Roleplay",
+            ArchetypeCode = QuestionArchetype.AiRoleplay,
+            DisplayOrder = 11,
+            IsActive = true,
+            CreatedBy = head.Id
+        };
+        var typeAudioQa = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "AUDIO_QA",
+            Name = "Audio Q&A",
+            ArchetypeCode = QuestionArchetype.AudioPromptOral,
+            DisplayOrder = 12,
+            IsActive = true,
+            CreatedBy = head.Id
+        };
+        db.CourseQuestionTypes.AddRange(typeCloze, typeRoleplay, typeAudioQa);
+        await db.SaveChangesAsync();
+
+        var handler = new SaveOfficialBlueprintCommandHandler(db);
+
+        SaveOfficialBlueprintRequest SingleSlotRequest(SaveOfficialBlueprintSlotInput slot, string name = "BP Policy Test") => new()
+        {
+            Name = name,
+            RequiredSetCount = 2,
+            Sections =
+            [
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 1,
+                    Title = "Phần 1",
+                    DurationMinutes = 10,
+                    Slots = [slot]
+                }
+            ]
+        };
+
+        // 1. Mandatory VoiceOnly: reject VoiceWithTranscriptEdit on Cloze, Roleplay, AudioQA, Writing, and Stimulus+AUDIO_NATIVE_RUBRIC
+        foreach (var (qtId, gradingMode, minSub, maxSub) in new (Guid, string?, int, int)[]
+                 {
+                     (typeCloze.Id, SlotGradingMode.AudioNativeRubric, 0, 0),
+                     (typeRoleplay.Id, SlotGradingMode.AudioNativeRubric, 0, 0),
+                     (typeAudioQa.Id, SlotGradingMode.AudioNativeRubric, 2, 2),
+                     (typeWriting.Id, SlotGradingMode.TextRubric, 0, 0),
+                     (typeStimulus.Id, SlotGradingMode.AudioNativeRubric, 3, 3)
+                 })
+        {
+            var res = await handler.Handle(new SaveOfficialBlueprintCommand(
+                course.Id,
+                SingleSlotRequest(new SaveOfficialBlueprintSlotInput
+                {
+                    SlotOrderInSection = 1,
+                    QuestionTypeId = qtId,
+                    CloId = clo1.Id,
+                    Difficulty = QuestionDifficulty.Medium,
+                    MaxPoints = 10m,
+                    InputMode = ExamInputMode.VoiceWithTranscriptEdit,
+                    TranscriptBufferSeconds = 60,
+                    GradingMode = gradingMode,
+                    MinSubItems = minSub,
+                    MaxSubItems = maxSub
+                }),
+                head.Id,
+                head.Role), default);
+            res.IsSuccess.Should().BeFalse($"VoiceWithTranscriptEdit must be rejected for qt={qtId}/{gradingMode}");
+            res.Error.Should().StartWith("UNPROCESSABLE: VOICE_ONLY_REQUIRED_FOR_ARCHETYPE:");
+        }
+
+        // 2. Forbid Follow-up on Cloze, AudioQA, and OralReproduction
+        var clozeFuRes = await handler.Handle(new SaveOfficialBlueprintCommand(
+            course.Id,
+            SingleSlotRequest(new SaveOfficialBlueprintSlotInput
+            {
+                SlotOrderInSection = 1,
+                QuestionTypeId = typeCloze.Id,
+                CloId = clo1.Id,
+                MaxPoints = 10m,
+                InputMode = ExamInputMode.VoiceOnly,
+                HasFollowUp = true,
+                MaxFollowUpQuestions = 2
+            }),
+            head.Id,
+            head.Role), default);
+        clozeFuRes.IsSuccess.Should().BeFalse();
+        clozeFuRes.Error.Should().StartWith("UNPROCESSABLE: ARCHETYPE_FOLLOW_UP_FORBIDDEN:");
+
+        var audioQaFuRes = await handler.Handle(new SaveOfficialBlueprintCommand(
+            course.Id,
+            SingleSlotRequest(new SaveOfficialBlueprintSlotInput
+            {
+                SlotOrderInSection = 1,
+                QuestionTypeId = typeAudioQa.Id,
+                CloId = clo1.Id,
+                MaxPoints = 10m,
+                InputMode = ExamInputMode.VoiceOnly,
+                MinSubItems = 2,
+                MaxSubItems = 2,
+                HasFollowUp = true,
+                MaxFollowUpQuestions = 1
+            }),
+            head.Id,
+            head.Role), default);
+        audioQaFuRes.IsSuccess.Should().BeFalse();
+        audioQaFuRes.Error.Should().StartWith("UNPROCESSABLE: ARCHETYPE_FOLLOW_UP_FORBIDDEN:");
+
+        var reproFuRes = await handler.Handle(new SaveOfficialBlueprintCommand(
+            course.Id,
+            new SaveOfficialBlueprintRequest
+            {
+                Name = "BP Repro FU",
+                RequiredSetCount = 2,
+                Sections =
+                [
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 1,
+                        Title = "Writing & Repro",
+                        DurationMinutes = 20,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput
+                            {
+                                SlotOrderInSection = 1,
+                                QuestionTypeId = typeWriting.Id,
+                                MaxPoints = 5m,
+                                InputMode = ExamInputMode.VoiceOnly
+                            },
+                            new SaveOfficialBlueprintSlotInput
+                            {
+                                SlotOrderInSection = 2,
+                                QuestionTypeId = typeReproduction.Id,
+                                MaxPoints = 5m,
+                                InputMode = ExamInputMode.VoiceOnly,
+                                ContextSourceGlobalOrderIndex = 1,
+                                HasFollowUp = true,
+                                MaxFollowUpQuestions = 1
+                            }
+                        ]
+                    }
+                ]
+            },
+            head.Id,
+            head.Role), default);
+        reproFuRes.IsSuccess.Should().BeFalse();
+        reproFuRes.Error.Should().StartWith("UNPROCESSABLE: ARCHETYPE_FOLLOW_UP_FORBIDDEN:");
+
+        // 3. Omitting InputMode & GradingMode on an ENT course defaults to VoiceOnly + AUDIO_NATIVE_RUBRIC on speaking slots
+        var entDefaultRes = await handler.Handle(new SaveOfficialBlueprintCommand(
+            course.Id,
+            new SaveOfficialBlueprintRequest
+            {
+                Name = "PEN ENT Defaults",
+                RequiredSetCount = 2,
+                Sections =
+                [
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 1,
+                        Title = "Speaking & Writing",
+                        DurationMinutes = 30,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 1, QuestionTypeId = typeCloze.Id, MaxPoints = 2m, InputMode = null, GradingMode = null },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 2, QuestionTypeId = typeStimulus.Id, MaxPoints = 2m, InputMode = null, GradingMode = null, MinSubItems = 3, MaxSubItems = 3 },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 3, QuestionTypeId = typeWriting.Id, MaxPoints = 2m, InputMode = null, GradingMode = null },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 4, QuestionTypeId = typeReproduction.Id, MaxPoints = 1m, InputMode = null, GradingMode = null, ContextSourceGlobalOrderIndex = 3, KeepStimulusVisible = false },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 5, QuestionTypeId = typeRoleplay.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, HasFollowUp = true, MaxFollowUpQuestions = 2 },
+                            new SaveOfficialBlueprintSlotInput { SlotOrderInSection = 6, QuestionTypeId = typeAudioQa.Id, MaxPoints = 1.5m, InputMode = null, GradingMode = null, MinSubItems = 2, MaxSubItems = 2, KeepStimulusVisible = false }
+                        ]
+                    }
+                ]
+            },
+            head.Id,
+            head.Role), default);
+
+        entDefaultRes.IsSuccess.Should().BeTrue(entDefaultRes.Error);
+        var savedSlots = entDefaultRes.Value!.Blueprint.Sections.Single().Slots.OrderBy(s => s.GlobalOrderIndex).ToList();
+        savedSlots.Should().OnlyContain(s => s.InputMode == ExamInputMode.VoiceOnly && s.TranscriptBufferSeconds == null);
+        savedSlots[0].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
+        savedSlots[1].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
+        savedSlots[2].GradingMode.Should().Be(SlotGradingMode.TextRubric);
+        savedSlots[3].GradingMode.Should().Be(SlotGradingMode.CrossBlockCheck);
+        savedSlots[4].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
+        savedSlots[5].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
+    }
+
+    [Fact]
+    public async Task SaveBlueprint_RejectsPrepSecondsExceedingSlotDurationMinus15()
+    {
+        var (db, _, head, _, _, _, course, _, _, _, _, _, _, _) = await SeedBaseAsync();
+        var typeCloze = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            Code = "READ_ALOUD_CLOZE",
+            Name = "Đọc to hoàn thành đoạn văn",
+            ArchetypeCode = QuestionArchetype.OralClozeReadAloud,
+            IsActive = true
+        };
+        db.CourseQuestionTypes.Add(typeCloze);
+        await db.SaveChangesAsync();
+
+        var handler = new SaveOfficialBlueprintCommandHandler(db);
+        var res = await handler.Handle(new SaveOfficialBlueprintCommand(
+            course.Id,
+            new SaveOfficialBlueprintRequest
+            {
+                Name = "Strict Prep Exceeds Duration",
+                RequiredSetCount = 2,
+                Sections =
+                [
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 1,
+                        Title = "Part 1",
+                        DurationMinutes = 2,
+                        HasStrictSlotTimers = true,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput
+                            {
+                                SlotOrderInSection = 1,
+                                QuestionTypeId = typeCloze.Id,
+                                Difficulty = QuestionDifficulty.Medium,
+                                MaxPoints = 10.00m,
+                                InputMode = ExamInputMode.VoiceOnly,
+                                GradingMode = SlotGradingMode.AudioNativeRubric,
+                                DurationSeconds = 120,
+                                PrepSeconds = 110
+                            }
+                        ]
+                    }
+                ]
+            },
+            head.Id,
+            head.Role), default);
+
+        res.IsSuccess.Should().BeFalse();
+        res.Error.Should().StartWith("UNPROCESSABLE: INVALID_PREP_SECONDS:");
+    }
+
+    [Fact]
+    public async Task OfficialBlueprint_EnglishCourse_AllowsBankQuestionsAndSubmitRegardlessOfDifficultyAndBloom()
+    {
+        var (db, _, head, lecturer, _, _, _, _, _, _, _, _, _, _) = await SeedBaseAsync();
+        var entProgram = new AcademicProgram { Id = Guid.NewGuid(), Code = "ENT", Name = "English Preparation" };
+        var entCourse = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "ENT001",
+            Name = "English Preparation 1",
+            AcademicProgramId = entProgram.Id,
+            AcademicProgram = entProgram,
+            DepartmentHeadUserId = head.Id,
+            IsActive = true
+        };
+        var entClo = new CourseClo { Id = Guid.NewGuid(), CourseId = entCourse.Id, CloCode = "CLO1", Description = "Speaking", IsActive = true };
+        var entType = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = entCourse.Id,
+            Code = "READ_ALOUD_CLOZE",
+            Name = "Đọc to hoàn thành đoạn văn",
+            ArchetypeCode = QuestionArchetype.OralClozeReadAloud,
+            IsActive = true
+        };
+        var entRubric = new Rubric
+        {
+            Id = Guid.NewGuid(),
+            CourseId = entCourse.Id,
+            Name = "PEN Speaking Rubric",
+            TotalMaxScore = 10.00m,
+            IsActive = true,
+            Criteria =
+            [
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "Pronunciation", MaxScore = 5.00m, Weight = 0.50m, BloomLevel = BloomLevel.Apply, OrderIndex = 1 },
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "Accuracy", MaxScore = 5.00m, Weight = 0.50m, BloomLevel = BloomLevel.Apply, OrderIndex = 2 }
+            ]
+        };
+        var seProgram = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering" };
+        var seCourse = new Course
+        {
+            Id = Guid.NewGuid(),
+            Code = "PRN231",
+            Name = "Building Cross-Platform Back-End Application With .NET",
+            AcademicProgramId = seProgram.Id,
+            AcademicProgram = seProgram,
+            DepartmentHeadUserId = head.Id,
+            IsActive = true
+        };
+        var seClo = new CourseClo { Id = Guid.NewGuid(), CourseId = seCourse.Id, CloCode = "CLO1", Description = "Clean Architecture", IsActive = true };
+        var seTypeOral = new CourseQuestionType
+        {
+            Id = Guid.NewGuid(),
+            CourseId = seCourse.Id,
+            Code = "THEORY",
+            Name = "Vấn đáp lý thuyết",
+            ArchetypeCode = QuestionArchetype.OralStandard,
+            IsActive = true
+        };
+        var seRubric = new Rubric
+        {
+            Id = Guid.NewGuid(),
+            CourseId = seCourse.Id,
+            Name = "SE Oral Rubric",
+            TotalMaxScore = 10.00m,
+            IsActive = true,
+            Criteria =
+            [
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "Correctness", MaxScore = 5.00m, Weight = 0.50m, BloomLevel = BloomLevel.Apply, OrderIndex = 1 },
+                new RubricCriterion { Id = Guid.NewGuid(), CriterionName = "Depth", MaxScore = 5.00m, Weight = 0.50m, BloomLevel = BloomLevel.Analyze, OrderIndex = 2 }
+            ]
+        };
+        db.AcademicPrograms.AddRange(entProgram, seProgram);
+        db.Courses.AddRange(entCourse, seCourse);
+        db.CourseLecturers.AddRange(
+            new CourseLecturer { CourseId = entCourse.Id, LecturerUserId = lecturer.Id, AssignedByUserId = head.Id },
+            new CourseLecturer { CourseId = seCourse.Id, LecturerUserId = lecturer.Id, AssignedByUserId = head.Id });
+        db.CourseClos.AddRange(entClo, seClo);
+        db.CourseQuestionTypes.AddRange(entType, seTypeOral);
+        db.Rubrics.AddRange(entRubric, seRubric);
+        await db.SaveChangesAsync();
+
+        var bpHandler = new SaveOfficialBlueprintCommandHandler(db);
+        var entBpRes = await bpHandler.Handle(new SaveOfficialBlueprintCommand(
+            entCourse.Id,
+            new SaveOfficialBlueprintRequest
+            {
+                Name = "PEN ENT Blueprint",
+                RequiredSetCount = 2,
+                Sections =
+                [
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 1,
+                        Title = "Part 1",
+                        DurationMinutes = 5,
+                        HasStrictSlotTimers = true,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput
+                            {
+                                SlotOrderInSection = 1,
+                                QuestionTypeId = entType.Id,
+                                Difficulty = QuestionDifficulty.Medium,
+                                BloomLevel = null,
+                                MaxPoints = 10.00m,
+                                InputMode = ExamInputMode.VoiceOnly,
+                                GradingMode = SlotGradingMode.AudioNativeRubric,
+                                DurationSeconds = 300,
+                                PrepSeconds = 30
+                            }
+                        ]
+                    }
+                ]
+            },
+            head.Id,
+            head.Role), default);
+        entBpRes.IsSuccess.Should().BeTrue(entBpRes.Error);
+        var entSlotId = entBpRes.Value!.Blueprint.Sections.Single().Slots.Single().Id;
+
+        var entEasyQuestion = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = entCourse.Id,
+            CloId = entClo.Id,
+            QuestionTypeId = entType.Id,
+            RubricId = entRubric.Id,
+            Title = "Cloze Passage A",
+            Content = "Read the passage aloud and fill in the missing words accurately.",
+            SampleAnswer = new string('A', 60),
+            Difficulty = QuestionDifficulty.Easy,
+            BloomLevel = BloomLevel.Remember,
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true,
+            SubmittedBy = lecturer.Id
+        };
+        db.ExamQuestions.Add(entEasyQuestion);
+        await db.SaveChangesAsync();
+
+        // 1. Available questions query for ENT slot (difficulty=medium) returns easy question
+        var availHandler = new GetAvailableExamSetQuestionsQueryHandler(db);
+        var entAvail = await availHandler.Handle(
+            new GetAvailableExamSetQuestionsQuery(
+                entBpRes.Value.Blueprint.Id,
+                SlotId: entSlotId,
+                ActorUserId: lecturer.Id,
+                ActorRole: UserRole.Lecturer),
+            default);
+        entAvail.IsSuccess.Should().BeTrue(entAvail.Error);
+        entAvail.Value!.Items.Should().Contain(x => x.QuestionId == entEasyQuestion.Id);
+
+        // 2. ENT exam set with easy question in medium slot passes SetQuestionsWithSlots & Validate
+        var entSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = entCourse.Id,
+            StructureId = entBpRes.Value.Blueprint.Id,
+            SetCode = "ENT001-TEST-01",
+            Status = ExamSetStatus.Draft,
+            CreatedBy = lecturer.Id,
+            IsActive = true
+        };
+        db.ExamSets.Add(entSet);
+        await db.SaveChangesAsync();
+
+        var setErr = await ExamPaperRules.SetQuestionsWithSlots(
+            db, entSet, [new ExamSetSlotAssignmentInput(entSlotId, entEasyQuestion.Id)], null, lecturer.Id, default);
+        setErr.Should().BeNull();
+        await db.SaveChangesAsync();
+
+        var valErr = await ExamPaperRules.Validate(db, entSet, default);
+        valErr.Should().BeNull();
+
+        // 3. SE course still strictly rejects difficulty mismatch
+        var seBpRes = await bpHandler.Handle(new SaveOfficialBlueprintCommand(
+            seCourse.Id,
+            new SaveOfficialBlueprintRequest
+            {
+                Name = "SE Strict Difficulty Blueprint",
+                RequiredSetCount = 2,
+                Sections =
+                [
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 1,
+                        Title = "Theory",
+                        DurationMinutes = 10,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput
+                            {
+                                SlotOrderInSection = 1,
+                                QuestionTypeId = seTypeOral.Id,
+                                Difficulty = QuestionDifficulty.Hard,
+                                MaxPoints = 10.00m,
+                                InputMode = ExamInputMode.VoiceOnly
+                            }
+                        ]
+                    }
+                ]
+            },
+            head.Id,
+            head.Role), default);
+        seBpRes.IsSuccess.Should().BeTrue(seBpRes.Error);
+        var seSlotId = seBpRes.Value!.Blueprint.Sections.Single().Slots.Single().Id;
+
+        var seEasyQuestion = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = seCourse.Id,
+            CloId = seClo.Id,
+            QuestionTypeId = seTypeOral.Id,
+            RubricId = seRubric.Id,
+            Title = "SE Easy Question",
+            Content = "Explain dependency injection in Clean Architecture.",
+            SampleAnswer = new string('B', 60),
+            Difficulty = QuestionDifficulty.Easy,
+            BloomLevel = BloomLevel.Apply,
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true,
+            SubmittedBy = lecturer.Id
+        };
+        db.ExamQuestions.Add(seEasyQuestion);
+        var seSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = seCourse.Id,
+            StructureId = seBpRes.Value.Blueprint.Id,
+            SetCode = "SE-TEST-01",
+            Status = ExamSetStatus.Draft,
+            CreatedBy = lecturer.Id,
+            IsActive = true
+        };
+        db.ExamSets.Add(seSet);
+        await db.SaveChangesAsync();
+
+        var seAvail = await availHandler.Handle(
+            new GetAvailableExamSetQuestionsQuery(
+                seBpRes.Value.Blueprint.Id,
+                SlotId: seSlotId,
+                ActorUserId: lecturer.Id,
+                ActorRole: UserRole.Lecturer),
+            default);
+        seAvail.IsSuccess.Should().BeTrue(seAvail.Error);
+        seAvail.Value!.Items.Should().NotContain(x => x.QuestionId == seEasyQuestion.Id);
+
+        (await ExamPaperRules.SetQuestionsWithSlots(
+            db, seSet, [new ExamSetSlotAssignmentInput(seSlotId, seEasyQuestion.Id)], null, lecturer.Id, default)).Should().BeNull();
+        await db.SaveChangesAsync();
+        var seValErr = await ExamPaperRules.Validate(db, seSet, default);
+        seValErr.Should().NotBeNull();
+        seValErr.Should().Contain("không khớp độ khó");
+    }
+
+    [Fact]
+    public async Task LecturerPrepSecondsOverride_ResolvesInWorkstationConfig_And_ConsumeAudioPlay_And_RejectsOutOfBounds()
+    {
+        // 1. Unit checks for KioskQuestionPresentation.ResolveEffectivePrepSeconds (including explicit 0)
+        KioskQuestionPresentation.ResolveEffectivePrepSeconds(240, """{"prepSeconds":0}""", 420).Should().Be(0);
+        KioskQuestionPresentation.ResolveEffectivePrepSeconds(240, """{"prepSeconds":180}""", 420).Should().Be(180);
+        KioskQuestionPresentation.ResolveEffectivePrepSeconds(240, """{"presentation":{"version":1}}""", 420).Should().Be(240);
+        KioskQuestionPresentation.ResolveEffectivePrepSeconds(240, null, 420).Should().Be(240);
+
+        // 2. End-to-end check on OfficialExamHandedOverSetResolver + ConsumeSlotAudioPlayCommandHandler + ExamPaperRules validation
+        var (db, _, head, lecturer, _, semester, course, clo, _, typeStimulus, _, _, _, rubric) = await SeedBaseAsync();
+        var student = new User { Id = Guid.NewGuid(), Email = "sv@v4.test", FullName = "Sinh viên", Role = UserRole.Student, StudentCode = "SE180999", IsActive = true };
+        db.Users.Add(student);
+
+        var bpHandler = new SaveOfficialBlueprintCommandHandler(db);
+        var bpRes = await bpHandler.Handle(new SaveOfficialBlueprintCommand(
+            course.Id,
+            new SaveOfficialBlueprintRequest
+            {
+                Name = "Part 2 Prep Override Blueprint",
+                RequiredSetCount = 2,
+                Sections =
+                [
+                    new SaveOfficialBlueprintSectionInput
+                    {
+                        OrderIndex = 1,
+                        Title = "Part 2",
+                        DurationMinutes = 7,
+                        HasStrictSlotTimers = true,
+                        Slots =
+                        [
+                            new SaveOfficialBlueprintSlotInput
+                            {
+                                SlotOrderInSection = 1,
+                                QuestionTypeId = typeStimulus.Id,
+                                Difficulty = QuestionDifficulty.Medium,
+                                MaxPoints = 10.00m,
+                                InputMode = ExamInputMode.VoiceOnly,
+                                GradingMode = SlotGradingMode.AudioNativeRubric,
+                                MinSubItems = 1,
+                                MaxSubItems = 3,
+                                MaxAudioPlays = 2,
+                                DurationSeconds = 420,
+                                PrepSeconds = 60
+                            }
+                        ]
+                    }
+                ]
+            },
+            head.Id,
+            head.Role), default);
+        bpRes.IsSuccess.Should().BeTrue(bpRes.Error);
+        var sectionId = bpRes.Value!.Blueprint.Sections.Single().Id;
+        var slotId = bpRes.Value.Blueprint.Sections.Single().Slots.Single().Id;
+
+        var validOverrideQ = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloId = clo.Id,
+            QuestionTypeId = typeStimulus.Id,
+            RubricId = rubric.Id,
+            Title = "Listening Override 180s",
+            Content = "Listen carefully and answer the question.",
+            SampleAnswer = new string('C', 60),
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Apply,
+            AudioObjectKey = $"exam-media/questions/{course.Id:D}/{Guid.NewGuid():N}.mp3",
+            AuthoringConfigJson = """{"prepSeconds":180}""",
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true,
+            SubmittedBy = lecturer.Id,
+            Items =
+            [
+                new ExamQuestionItem
+                {
+                    Id = Guid.NewGuid(),
+                    OrderIndex = 1,
+                    PromptText = "Summarize the main point.",
+                    ExpectedAnswer = "Main point summary",
+                    InternalWeight = 1m
+                }
+            ]
+        };
+        var outOfBoundsQ = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloId = clo.Id,
+            QuestionTypeId = typeStimulus.Id,
+            RubricId = rubric.Id,
+            Title = "Listening Override 410s (Invalid)",
+            Content = "Listen carefully and answer the question.",
+            SampleAnswer = new string('D', 60),
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Apply,
+            AudioObjectKey = $"exam-media/questions/{course.Id:D}/{Guid.NewGuid():N}.mp3",
+            AuthoringConfigJson = """{"prepSeconds":410}""",
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = true,
+            SubmittedBy = lecturer.Id,
+            Items =
+            [
+                new ExamQuestionItem
+                {
+                    Id = Guid.NewGuid(),
+                    OrderIndex = 1,
+                    PromptText = "Summarize the main point.",
+                    ExpectedAnswer = "Main point summary",
+                    InternalWeight = 1m
+                }
+            ]
+        };
+        db.ExamQuestions.AddRange(validOverrideQ, outOfBoundsQ);
+
+        var examSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = bpRes.Value.Blueprint.Id,
+            SetCode = "PREP-OVERRIDE-01",
+            Status = ExamSetStatus.Draft,
+            CreatedBy = lecturer.Id,
+            IsActive = true
+        };
+        db.ExamSets.Add(examSet);
+        await db.SaveChangesAsync();
+
+        // Out-of-bounds prepSeconds (410s on 420s slot => only 10s < 15s answer time) rejected early
+        var badErr = await ExamPaperRules.SetQuestionsWithSlots(
+            db, examSet, [new ExamSetSlotAssignmentInput(slotId, outOfBoundsQ.Id)], null, lecturer.Id, default);
+        badErr.Should().NotBeNull();
+        badErr.Should().StartWith("UNPROCESSABLE:INVALID_PREP_SECONDS:");
+
+        // Valid 180s override accepted and reflected in OfficialExamHandedOverSetResolver
+        var okErr = await ExamPaperRules.SetQuestionsWithSlots(
+            db, examSet, [new ExamSetSlotAssignmentInput(slotId, validOverrideQ.Id)], null, lecturer.Id, default);
+        okErr.Should().BeNull();
+        await db.SaveChangesAsync();
+
+        var loadedEsq = await db.ExamSetQuestions
+            .Include(x => x.ExamQuestion)
+            .Include(x => x.StructureSlot).ThenInclude(sl => sl!.Section)
+            .Include(x => x.StructureSlot).ThenInclude(sl => sl!.QuestionType)
+            .SingleAsync(x => x.ExamSetId == examSet.Id);
+        var resolvedCfg = OfficialExamHandedOverSetResolver.ResolveSlotConfig(loadedEsq, 1);
+        resolvedCfg.PrepSeconds.Should().BeNull();
+        resolvedCfg.DurationSeconds.Should().Be(420);
+
+        // ConsumeSlotAudioPlayCommandHandler respects the 180s override (not the 60s slot default!)
+        var startedAt = new DateTime(2026, 12, 17, 10, 0, 0, DateTimeKind.Utc);
+        var session = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            SemesterId = semester.Id,
+            ExamStructureId = bpRes.Value.Blueprint.Id,
+            Title = "Official Prep Test",
+            Status = "scheduled",
+            ExamAttemptType = OfficialExamAttemptType.FinalExam
+        };
+        var shift = new RealExamSessionShift
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ShiftName = "Ca 1",
+            RoomLab = "P101",
+            StartTime = startedAt.AddMinutes(-5),
+            EndTime = startedAt.AddMinutes(30),
+            MaxSeats = 24,
+            IsExamPublished = true,
+            Status = "in_progress"
+        };
+        var sessionSet = new OfficialExamSessionSet
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            ExamSetId = examSet.Id,
+            StructureId = bpRes.Value.Blueprint.Id,
+            HandedOverBy = head.Id,
+            HandedOverAt = startedAt.AddHours(-1)
+        };
+        const string deviceId = "kiosk-device-000001";
+        const string sessionToken = "kiosk-session-token-000001";
+        var ticket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            SessionSetId = sessionSet.Id,
+            SeatNumber = 1,
+            Status = ExamTicketStatus.InProgress,
+            ExamStartedAt = startedAt,
+            ExamDeadlineUtc = startedAt.AddMinutes(7),
+            DeviceId = deviceId,
+            DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(sessionToken)
+        };
+        var secState = new TicketSectionState
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            SectionId = sectionId,
+            SectionOrderIndex = 1,
+            Status = TicketSectionStatus.InProgress,
+            StartedAt = startedAt,
+            DeadlineUtc = startedAt.AddMinutes(7)
+        };
+        var slotState = new TicketSlotState
+        {
+            Id = Guid.NewGuid(),
+            TicketId = ticket.Id,
+            SectionStateId = secState.Id,
+            SlotId = slotId,
+            SlotOrderInSection = 1,
+            Status = TicketSlotStatus.InProgress,
+            AllocatedSeconds = 420,
+            StartedAt = startedAt,
+            DeadlineUtc = startedAt.AddSeconds(420),
+            MaxAudioPlays = 2
+        };
+        db.OfficialExamSessions.Add(session);
+        db.RealExamSessionShifts.Add(shift);
+        db.OfficialExamSessionSets.Add(sessionSet);
+        db.StudentExamTickets.Add(ticket);
+        db.TicketSectionStates.Add(secState);
+        db.TicketSlotStates.Add(slotState);
+        await db.SaveChangesAsync();
+
+        // At +90s (prep timer lock removed by exam policy -> audio play is immediately allowed!)
+        var clockAt90s = new FixedTimeProvider(new DateTimeOffset(startedAt.AddSeconds(90), TimeSpan.Zero));
+        var consumeAt90 = await new ConsumeSlotAudioPlayCommandHandler(db, clockAt90s).Handle(
+            new ConsumeSlotAudioPlayCommand(student.Id, ticket.Id, slotId, Guid.NewGuid(), deviceId, sessionToken),
+            default);
+        consumeAt90.IsSuccess.Should().BeTrue(consumeAt90.Error);
+        consumeAt90.Value!.AudioPlayCount.Should().Be(1);
+
+        // Second play at +185s -> Allowed (2/2)!
+        var clockAt185s = new FixedTimeProvider(new DateTimeOffset(startedAt.AddSeconds(185), TimeSpan.Zero));
+        var consumeAt185 = await new ConsumeSlotAudioPlayCommandHandler(db, clockAt185s).Handle(
+            new ConsumeSlotAudioPlayCommand(student.Id, ticket.Id, slotId, Guid.NewGuid(), deviceId, sessionToken),
+            default);
+        consumeAt185.IsSuccess.Should().BeTrue(consumeAt185.Error);
+        consumeAt185.Value!.AudioPlayCount.Should().Be(2);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }

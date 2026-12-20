@@ -135,7 +135,7 @@ export default function DepartmentCoursesPage() {
               <h1 className={ds.sectionTitle}>Môn học của bộ môn</h1>
               {data && <span className={ds.sectionBadge}>{courses.length} môn</span>}
             </div>
-            <p className={ds.sectionHint}>Danh sách môn học thuộc bộ môn phụ trách</p>
+            <p className={ds.sectionHint}>Chọn môn để cấu hình CLO, loại câu hỏi, khung đề và bộ đề.</p>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <FilterDropMenu
@@ -214,10 +214,6 @@ export default function DepartmentCoursesPage() {
                       }}
                       className={cn(ds.softCard, ds.softCardHover, ds.panelShadow, 'group flex flex-col border-[#4988C4] p-4 hover:border-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]')}
                     >
-                      <div className={ds.softCardAccentWrap} aria-hidden="true">
-                        <div className={ds.softCardAccentGlow} />
-                        <div className={ds.softCardAccentLine} />
-                      </div>
                       <div className="relative flex flex-1 flex-col">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -232,7 +228,7 @@ export default function DepartmentCoursesPage() {
                                 <span key={id} className={ds.infoChip}>{label}</span>
                               ))
                             ) : (
-                              <span className="inline-flex items-center rounded-full border border-[#efdbaf] bg-[#fff8e8] px-2.5 py-0.5 text-xs font-semibold text-[#925812]">
+                              <span className="inline-flex items-center rounded-full border border-[#E3A93E] bg-[#FDEEC9] px-2.5 py-0.5 text-xs font-semibold text-[#8B4B03]">
                                 {semesterId ? 'Chưa mở lớp trong kỳ' : 'Chưa mở lớp'}
                               </span>
                             )}
@@ -266,15 +262,15 @@ export default function DepartmentCoursesPage() {
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#C4D8EC] pt-3">
                           {course.isActive !== undefined && (
                             <span className={cn('inline-flex items-center gap-1.5 text-xs font-semibold', course.isActive ? 'text-[#0f765b]' : 'text-[#1E3A5F]')}>
                               <span className={cn('size-1.5 shrink-0 rounded-full', course.isActive ? 'bg-[#0f765b]' : 'bg-[#64748B]')} aria-hidden="true" />
                               {course.isActive ? 'Hoạt động' : 'Ngừng hoạt động'}
                             </span>
                           )}
-                          <span className="ml-auto inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
-                            Chi tiết <ArrowRight className="size-3.5 transition group-hover:translate-x-0.5" aria-hidden="true" />
+                          <span className="ml-auto inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition-colors group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
+                            Chi tiết <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
                           </span>
                         </div>
                       </div>

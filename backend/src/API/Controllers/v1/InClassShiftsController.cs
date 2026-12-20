@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
+using OralExamination.API.Configuration;
 using OralExamination.API.Hubs;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.InClassShifts;
@@ -121,32 +122,33 @@ public class InClassShiftsController(
         var result = await sender.Send(new GetInClassShiftPoolStatsQuery(userId, classId), cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error == InClassShiftErrors.LecturerNotAuthorized)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status403Forbidden
-                });
+                }, result.Error));
             }
 
             if (result.Error == InClassShiftErrors.ClassNotFound)
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Not Found",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status404NotFound
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status400BadRequest
-            });
+            }, result.Error));
         }
 
         return Ok(result.Value);
@@ -194,32 +196,33 @@ public class InClassShiftsController(
         var result = await sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error == InClassShiftErrors.LecturerNotAuthorized)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status403Forbidden
-                });
+                }, result.Error));
             }
 
             if (InClassShiftErrors.IsUnprocessablePoolError(result.Error))
             {
-                return UnprocessableEntity(new ProblemDetails
+                return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Unprocessable Entity",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status422UnprocessableEntity
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status400BadRequest
-            });
+            }, result.Error));
         }
 
         return CreatedAtAction(nameof(GetShiftById), new { id = result.Value.Id }, result.Value);
@@ -246,22 +249,23 @@ public class InClassShiftsController(
         var result = await sender.Send(new ActivateInClassShiftCommand(userId, id), cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error == InClassShiftErrors.LecturerNotAuthorized)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status403Forbidden
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status400BadRequest
-            });
+            }, result.Error));
         }
 
         return Ok(result.Value);
@@ -288,22 +292,44 @@ public class InClassShiftsController(
         var result = await sender.Send(new CloseInClassShiftCommand(userId, id), cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error == InClassShiftErrors.LecturerNotAuthorized)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status403Forbidden
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status400BadRequest
-            });
+            }, result.Error));
+        }
+
+        if (inClassHubContext is not null)
+        {
+            try
+            {
+                await inClassHubContext.Clients
+                    .Group(InClassShiftHub.AudienceGroupName(id))
+                    .InClassShiftClosed(new
+                    {
+                        shiftId = result.Value.ShiftId,
+                        shiftName = result.Value.ShiftName,
+                        status = result.Value.Status,
+                        closedAtUtc = DateTime.UtcNow,
+                        reason = "MANUAL_CLOSE"
+                    });
+            }
+            catch
+            {
+                // Không chặn phản hồi HTTP nếu kết nối SignalR MF-05 tạm thời gián đoạn
+            }
         }
 
         return Ok(result.Value);
@@ -327,12 +353,12 @@ public class InClassShiftsController(
         var result = await sender.Send(new GetMyInClassShiftsQuery(studentId), cancellationToken);
         if (!result.IsSuccess)
         {
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                 Status = StatusCodes.Status400BadRequest
-            });
+            }, result.Error));
         }
 
         return Ok(result.Value);
@@ -362,22 +388,23 @@ public class InClassShiftsController(
 
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error == InClassShiftErrors.ShiftNotFound)
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Not Found",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Status = StatusCodes.Status404NotFound
-                });
+                }, result.Error));
             }
 
-            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Forbidden",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status403Forbidden
-            });
+            }, result.Error));
         }
 
         return Ok(result.Value);
@@ -385,18 +412,19 @@ public class InClassShiftsController(
 
     private IActionResult MapShiftFailure(string? error)
     {
+        var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(error);
         if (!string.IsNullOrWhiteSpace(error) &&
             (error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
              error == InClassShiftErrors.ShiftNotFound ||
              error == InClassShiftErrors.ClassNotFound ||
              error == InClassShiftErrors.SubmissionNotFound))
         {
-            return NotFound(new ProblemDetails
+            return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Not Found",
-                Detail = error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status404NotFound
-            });
+            }, error));
         }
 
         if (!string.IsNullOrWhiteSpace(error) &&
@@ -405,41 +433,41 @@ public class InClassShiftsController(
              error == InClassShiftErrors.StudentNotEnrolled ||
              error == InClassShiftErrors.ShiftLocked))
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Forbidden",
-                Detail = error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status403Forbidden
-            });
+            }, error));
         }
 
         if (!string.IsNullOrWhiteSpace(error) &&
             error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase))
         {
-            return Conflict(new ProblemDetails
+            return Conflict(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Conflict",
-                Detail = error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status409Conflict
-            });
+            }, error));
         }
 
         if (InClassShiftErrors.IsUnprocessablePoolError(error))
         {
-            return UnprocessableEntity(new ProblemDetails
+            return UnprocessableEntity(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Title = "Unprocessable Entity",
-                Detail = error,
+                Detail = cleanDetail,
                 Status = StatusCodes.Status422UnprocessableEntity
-            });
+            }, error));
         }
 
-        return BadRequest(new ProblemDetails
+        return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
         {
             Title = "Bad Request",
-            Detail = error,
+            Detail = cleanDetail,
             Status = StatusCodes.Status400BadRequest
-        });
+        }, error));
     }
 
     /// <summary>
@@ -720,6 +748,7 @@ public class InClassShiftsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> EnterShift(
         [FromRoute] Guid id,
         [FromBody] EnterInClassShiftRequest request,
@@ -738,12 +767,12 @@ public class InClassShiftsController(
         {
             if (result.Error == InClassShiftErrors.InvalidOtp)
             {
-                return Unauthorized(new ProblemDetails
+                return Unauthorized(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Title = "Unauthorized",
-                    Detail = result.Error,
+                    Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                     Status = StatusCodes.Status401Unauthorized
-                });
+                }, result.Error));
             }
 
             return MapShiftFailure(result.Error);

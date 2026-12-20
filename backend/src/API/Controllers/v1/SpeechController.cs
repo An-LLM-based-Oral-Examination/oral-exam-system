@@ -247,7 +247,8 @@ public class SpeechController : ControllerBase
         return BadRequest(ApiProblems.CreateForController(
             HttpContext,
             StatusCodes.Status400BadRequest,
-            error));
+            error,
+            errorCode: Mf03ProblemHelper.ExtractSpecificErrorCode(error)));
     }
 
     private Guid? GetCurrentUserId()

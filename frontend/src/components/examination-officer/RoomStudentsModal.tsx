@@ -34,8 +34,10 @@ function findNextAvailableSeat(occupiedSeats: ProctorSeatItem[], maxSeats: numbe
   return maxSeats
 }
 
-function isPreOpenShift(shift: ExamShift): boolean {
-  return !shift.isExamPublished && shift.status.trim().toLowerCase() === 'scheduled'
+function isPreOpenShift(shift: ExamShift, referenceNowMs: number): boolean {
+  const endMs = Date.parse(shift.endTime)
+  const hasShiftEnded = Number.isFinite(endMs) && endMs <= referenceNowMs
+  return !shift.isExamPublished && shift.status.trim().toLowerCase() === 'scheduled' && !hasShiftEnded
 }
 
 export function RoomStudentsModal(props: RoomStudentsModalProps) {
@@ -87,18 +89,24 @@ function RoomStudentsModalContent({
   const candidatesEpochRef = useRef(0)
   const addPendingRef = useRef(false)
 
+  const [referenceNowMs] = useState(() => Date.now())
   const maxSeats = shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY
   const isShiftAssignable = useMemo(() => {
     const status = shift.status.trim().toLowerCase()
-    return status !== 'cancelled' && status !== 'completed'
-  }, [shift.status])
+    const endMs = Date.parse(shift.endTime)
+    const hasShiftEnded = Number.isFinite(endMs) && endMs <= referenceNowMs
+    return status === 'scheduled' && !shift.isExamPublished && !hasShiftEnded
+  }, [referenceNowMs, shift.endTime, shift.isExamPublished, shift.status])
 
-  const isPreOpenEditableShift = isPreOpenShift(shift)
+  const isPreOpenEditableShift = useMemo(
+    () => isPreOpenShift(shift, referenceNowMs),
+    [referenceNowMs, shift],
+  )
 
   const transferableShifts = useMemo(() => {
     const map = new Map<string, ExamShift>()
     for (const candidate of shifts) {
-      if (candidate.sessionId === shift.sessionId && isPreOpenShift(candidate)) {
+      if (candidate.sessionId === shift.sessionId && isPreOpenShift(candidate, referenceNowMs)) {
         map.set(candidate.id, candidate)
       }
     }
@@ -106,7 +114,7 @@ function RoomStudentsModalContent({
       map.set(shift.id, shift)
     }
     return Array.from(map.values())
-  }, [isPreOpenEditableShift, shift, shifts])
+  }, [isPreOpenEditableShift, referenceNowMs, shift, shifts])
 
   useEffect(() => {
     const trimmed = candidateSearch.trim()
@@ -581,7 +589,9 @@ function RoomStudentsModalContent({
           </form>
         ) : (
           <p className={cn(eoUi.insetBox, 'px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F]')}>
-            Ca thi đã kết thúc hoặc đã hủy, không thể thêm thí sinh mới.
+            {shift.isExamPublished
+              ? 'Ca thi đã mở đề cho thí sinh, không thể thêm thí sinh mới.'
+              : 'Ca thi đã mở, đã kết thúc hoặc đã hủy, không thể thêm thí sinh mới.'}
           </p>
         )}
 

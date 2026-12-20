@@ -998,6 +998,9 @@ public sealed class AuditEvidenceTimelineBuilderTests
             Id = Guid.NewGuid(),
             TicketId = ticket.Id,
             ExamQuestionId = Guid.NewGuid(),
+            AiScore = 0m,
+            IsSuspicious = true,
+            SuspiciousReason = "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm).",
             AudioObjectKey = null,
             WrittenAnswerText = null,
             TimestampsWhisper = null,
@@ -1033,6 +1036,9 @@ public sealed class AuditEvidenceTimelineBuilderTests
             m.Kind == EvidenceTimelineMarkerKind.AntiCheat
             && m.EventType == AntiCheatEventType.WindowBlur
             && m.StartSec == 40.0);
+        mainSubs[1].IsSuspicious.Should().BeFalse();
+        mainSubs[1].SuspiciousReason.Should().BeNull();
+        result.Value[0].IsSuspicious.Should().BeFalse();
         mainSubs[1].TimelineMarkers.Should().BeEmpty();
 
         // Direct boundary check: equal NextSubmissionSubmittedAtUtc == Submission.SubmittedAt does not suppress trailing drift

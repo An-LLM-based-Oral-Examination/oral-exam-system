@@ -35,10 +35,12 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
 
         var appealQuery = _context.AppealRequests.AsNoTracking()
             .Include(a => a.Session)
+                .ThenInclude(s => s!.Course)
             .Include(a => a.Student)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+                        .ThenInclude(sess => sess!.Course)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.ExaminerUser)
@@ -64,8 +66,16 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
         {
             var semId = request.SemesterId!.Value;
             appealQuery = appealQuery.Where(a =>
-                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null && a.Ticket.Shift.Session.SemesterId == semId)
-                || (a.Session != null && a.Session.SemesterId == semId));
+                (a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null &&
+                    (a.Ticket.Shift.Session.SemesterId == semId
+                     || (a.Ticket.Shift.Session.SemesterId == Guid.Empty
+                         && a.Ticket.Shift.Session.Course != null
+                         && a.Ticket.Shift.Session.Course.SemesterId == semId)))
+                || (a.Session != null &&
+                    (a.Session.SemesterId == semId
+                     || (a.Session.SemesterId == Guid.Empty
+                         && a.Session.Course != null
+                         && a.Session.Course.SemesterId == semId))));
         }
 
         var pendingAppeals = await appealQuery
@@ -78,7 +88,7 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
             if (session is not null && session.CourseId != Guid.Empty)
             {
-                Guid? appealSemId = session.SemesterId != Guid.Empty ? session.SemesterId : null;
+                var appealSemId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session);
                 targetScopes.Add((session.CourseId, appealSemId));
             }
         }
@@ -88,12 +98,19 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             var sessionMeta = await _context.OfficialExamSessions
                 .AsNoTracking()
                 .Where(s => s.Id == request.SessionId!.Value)
-                .Select(s => new { s.CourseId, s.SemesterId })
+                .Select(s => new
+                {
+                    s.CourseId,
+                    s.SemesterId,
+                    CourseSemesterId = s.Course != null ? s.Course.SemesterId : Guid.Empty
+                })
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (sessionMeta is not null && sessionMeta.CourseId != Guid.Empty)
             {
-                Guid? sessionSemId = sessionMeta.SemesterId != Guid.Empty ? sessionMeta.SemesterId : null;
+                Guid? sessionSemId = sessionMeta.SemesterId != Guid.Empty
+                    ? sessionMeta.SemesterId
+                    : (sessionMeta.CourseSemesterId != Guid.Empty ? sessionMeta.CourseSemesterId : null);
                 targetScopes.Add((sessionMeta.CourseId, sessionSemId));
             }
         }
@@ -281,9 +298,13 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
                             ? a.Session.CourseId
                             : Guid.Empty,
                     SemesterId = a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
-                        ? a.Ticket.Shift.Session.SemesterId
+                        ? (a.Ticket.Shift.Session.SemesterId != Guid.Empty
+                            ? a.Ticket.Shift.Session.SemesterId
+                            : (a.Ticket.Shift.Session.Course != null ? a.Ticket.Shift.Session.Course.SemesterId : Guid.Empty))
                         : a.Session != null
-                            ? a.Session.SemesterId
+                            ? (a.Session.SemesterId != Guid.Empty
+                                ? a.Session.SemesterId
+                                : (a.Session.Course != null ? a.Session.Course.SemesterId : Guid.Empty))
                             : Guid.Empty
                 })
                 .ToListAsync(cancellationToken);
@@ -351,7 +372,7 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             var initialAuditorId = appeal.Ticket?.LecturerAudit?.LecturerId;
             var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
             var appealCourseId = session?.CourseId ?? Guid.Empty;
-            Guid? appealSemesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : null;
+            var appealSemesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session);
             var courseEligibleLecturers = appealCourseId != Guid.Empty
                 ? eligibleLecturerIdsByScope.GetValueOrDefault((appealCourseId, appealSemesterId))
                 : null;
@@ -415,8 +436,8 @@ public sealed class GetAppealAllocationProposalQueryHandler(IApplicationDbContex
             var itemEligibleLecturerIds = candidates.Select(c => c.Id).ToList();
             var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
             var itemCourseId = session is not null && session.CourseId != Guid.Empty ? session.CourseId : (Guid?)null;
-            var itemSemesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null;
             var itemCourse = itemCourseId.HasValue ? coursesById.GetValueOrDefault(itemCourseId.Value) : null;
+            var itemSemesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session, itemCourse);
             var itemSemester = itemSemesterId.HasValue ? semestersById.GetValueOrDefault(itemSemesterId.Value) : null;
 
             proposalItems.Add(new AppealAssignmentProposalItemDto

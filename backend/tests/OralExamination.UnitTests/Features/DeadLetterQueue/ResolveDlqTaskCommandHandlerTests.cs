@@ -44,7 +44,8 @@ public class ResolveDlqTaskCommandHandlerTests
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("Không tìm thấy tác vụ DLQ");
+        result.Error.Should().Contain("Không tìm thấy tác vụ xử lý lại tương ứng")
+            .And.NotContain("tác vụ DLQ");
     }
 
     [Fact(DisplayName = "2. ResolveDlqTaskCommand: Admin resolve tác vụ Practice/Mock thành công kèm ghi chú và ResolvedByUserId")]

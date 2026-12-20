@@ -30,6 +30,7 @@ public sealed class AuditEvidenceItemDto
         get => AiChainOfThought;
         set => AiChainOfThought = value;
     }
+    public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public decimal? FinalScore { get; set; }
     public bool IsLocked { get; set; }
     public bool IsManuallyReviewed { get; set; }
@@ -54,9 +55,73 @@ public sealed class AuditEvidenceItemDto
     public bool HasNoAnswers { get; set; }
     public int AnsweredSubmissionCount { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
+    public List<AuditMainSubmissionEvidenceItemDto>? MissingQuestions { get; set; }
     public List<AuditMainSubmissionEvidenceItemDto>? MainSubmissions { get; set; }
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+    /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
+    public string? PronunciationAssessmentStatus { get; set; }
+}
+
+public sealed class PronunciationPhonemeIssueEvidenceDto
+{
+    public string Phoneme { get; set; } = string.Empty;
+    public decimal AccuracyScore { get; set; }
+}
+
+public sealed class PronunciationWordEvidenceDto
+{
+    public string Word { get; set; } = string.Empty;
+    public int OffsetMs { get; set; }
+    public int DurationMs { get; set; }
+    public decimal AccuracyScore { get; set; }
+    public string ErrorType { get; set; } = "None";
+    public List<PronunciationPhonemeIssueEvidenceDto>? PhonemeIssues { get; set; }
+    public bool SuspectedMissingEnding { get; set; }
+}
+
+public sealed class PronunciationAssessmentEvidenceDto
+{
+    public string Provider { get; set; } = "azure_speech";
+    public string AssessmentMode { get; set; } = "UNSCRIPTED";
+    public string Locale { get; set; } = "en-US";
+    public decimal AccuracyScore { get; set; }
+    public decimal FluencyScore { get; set; }
+    public decimal? ProsodyScore { get; set; }
+    public decimal? CompletenessScore { get; set; }
+    public decimal PronunciationScore { get; set; }
+    public decimal? SpeechRateWpm { get; set; }
+    public int PauseCount { get; set; }
+    public int MispronouncedWordCount { get; set; }
+    public int OmissionCount { get; set; }
+    public List<PronunciationWordEvidenceDto> Words { get; set; } = new();
+    public DateTime AssessedAt { get; set; }
+}
+
+public sealed class DualModelGradingSummaryDto
+{
+    public string StatusCode { get; set; } = string.Empty;
+    public string? JudgeAModel { get; set; }
+    public string? JudgeBModel { get; set; }
+    public decimal? JudgeARound1Score { get; set; }
+    public decimal? JudgeBRound1Score { get; set; }
+    public decimal? Round1Delta { get; set; }
+    public bool HasRound2 { get; set; }
+    public decimal? JudgeARound2Score { get; set; }
+    public decimal? JudgeBRound2Score { get; set; }
+    public decimal? Round2Delta { get; set; }
+    public decimal? JudgeAShift { get; set; }
+    public decimal? JudgeBShift { get; set; }
+    public decimal? JudgeAFinalScore { get; set; }
+    public decimal? JudgeBFinalScore { get; set; }
+    public decimal? JudgeAWeight { get; set; }
+    public decimal? JudgeBWeight { get; set; }
+    public decimal? FinalScore { get; set; }
+    public decimal? ConfidenceScore { get; set; }
+    public bool IsDegradedSingleModel { get; set; }
+    public string? JudgeAReasoning { get; set; }
+    public string? JudgeBReasoning { get; set; }
 }
 
 public sealed class EvidenceTimelineMarkerDto
@@ -84,7 +149,9 @@ public sealed class AuditCriterionEvidenceItemDto
 
 public sealed class AuditMainSubmissionEvidenceItemDto
 {
-    public Guid SubmissionId { get; set; }
+    public bool RequiresPronunciationReview { get; set; }
+    public string? AnswerStatus { get; set; }
+    public Guid? SubmissionId { get; set; }
     public Guid ExamQuestionId { get; set; }
     public int OrderIndex { get; set; }
     public string? QuestionTitle { get; set; }
@@ -101,6 +168,7 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? SuspiciousReason { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public Guid? SectionId { get; set; }
     public int? SectionOrderIndex { get; set; }
     public string? SectionTitle { get; set; }
@@ -120,6 +188,9 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public string? QuestionItemScoringNotes { get; set; }
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+    /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
+    public string? PronunciationAssessmentStatus { get; set; }
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -161,7 +232,11 @@ public sealed class AuditFollowUpEvidenceItemDto
     public decimal? AiScore { get; set; }
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
+    public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
+    public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+    /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
+    public string? PronunciationAssessmentStatus { get; set; }
 }
 
 /// <summary>
@@ -222,7 +297,8 @@ public sealed record OfficialExamSessionResponse(
     int HandedOverSetCount = 0,
     int ActiveShiftCount = 0,
     int? BlueprintDurationMinutes = null,
-    bool HasShiftDurationMismatch = false);
+    bool HasShiftDurationMismatch = false,
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
 
 public sealed record SemesterCourseAttemptSessionSummaryDto(
     Guid SessionId,
@@ -251,7 +327,8 @@ public sealed record SemesterEligibleExamCourseDto(
     string? ExistingSessionTitle,
     string? ExistingSessionStatus,
     SemesterCourseAttemptSessionSummaryDto? FeSession = null,
-    SemesterCourseAttemptSessionSummaryDto? ReSession = null);
+    SemesterCourseAttemptSessionSummaryDto? ReSession = null,
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
 
 public sealed class BatchCreateOfficialExamSessionCourseItemDto
 {
@@ -333,7 +410,9 @@ public sealed record CandidateRosterImportPreviewResponse(
     int MaxStudentsPerRoom,
     int RecommendedTotalRooms,
     IReadOnlyList<CandidateRosterImportIssue> Issues,
-    IReadOnlyList<CandidateRosterImportPreviewRowDto> Rows);
+    IReadOnlyList<CandidateRosterImportPreviewRowDto> Rows,
+    int WillRevokeTicketCount = 0,
+    int PreservedTicketCount = 0);
 
 public sealed record CandidateRosterImportCommitResponse(
     Guid SessionId,
@@ -342,7 +421,8 @@ public sealed record CandidateRosterImportCommitResponse(
     int ImportedCount,
     int TotalCandidateCount,
     int RecommendedTotalRooms,
-    DateTime ImportedAt);
+    DateTime ImportedAt,
+    int RevokedTicketCount = 0);
 
 public sealed record SessionCandidateItemDto(
     Guid StudentId,
@@ -472,7 +552,10 @@ public sealed record ExamShiftResponse(
     bool EnforceUniqueDevice = true,
     bool EnableKeyboardLockdown = true,
     int PolicyVersion = 1,
-    bool EnableFocusMonitoring = true);
+    bool EnableFocusMonitoring = true,
+    DateTime? GradingFinalizedAt = null,
+    DateTime? OriginalStartTime = null,
+    DateTime? OriginalEndTime = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -681,7 +764,21 @@ public sealed record WorkstationExamQuestionDto(
     string? AuthoringConfigJson = null,
     IReadOnlyList<KioskQuestionItemDto>? Items = null,
     KioskWritingDraftStateDto? SavedWritingDraft = null,
-    bool EnglishStt = false);
+    bool EnglishStt = false,
+    string? QuestionTypeCode = null,
+    int MaxReRecordings = 0,
+    bool AllowRecordingPlayback = true,
+    IReadOnlyList<KioskRecordingStateDto>? RecordingStates = null);
+
+public sealed record KioskRecordingTakeDto(int TakeNumber, string? PlaybackUrl);
+
+public sealed record KioskRecordingStateDto(
+    Guid? QuestionItemId,
+    int RecordingCount,
+    string? PlaybackUrl,
+    int SelectedTakeNumber = 1,
+    bool IsFinalized = false,
+    IReadOnlyList<KioskRecordingTakeDto>? Takes = null);
 
 public sealed record ExamTicketResponse(
     Guid Id,
@@ -862,7 +959,9 @@ public sealed record StudentWorkstationTicketResponse(
     string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
-    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
+    string? ExamDistributionMode = null,
+    string? ResumeState = null);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

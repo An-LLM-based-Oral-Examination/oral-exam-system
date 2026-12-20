@@ -710,6 +710,35 @@ public sealed class M2Mf04Mf05RegressionTests
             default);
         emptyRoom.IsSuccess.Should().BeFalse();
         emptyRoom.Error.Should().NotContain("roomLab");
+
+        // Single-room batch keeps clean ShiftName without duplicating roomLab, and rejects invalid proctor without leaking JSON/role tokens
+        var semester = new Semester { Code = "FA26", Name = "Fall 2026", IsActive = true };
+        var course = new Course { Code = "ENT001", Name = "English Prep 1", Semester = semester, IsActive = true };
+        var session = new OfficialExamSession { Course = course, SemesterId = semester.Id, Title = "ENT001 FE", ExamDate = DateOnly.FromDateTime(start) };
+        var proctor = MakeUser(UserRole.Proctor);
+        var examiner = MakeUser(UserRole.Lecturer);
+        context.Semesters.Add(semester);
+        context.Courses.Add(course);
+        context.OfficialExamSessions.Add(session);
+        context.Users.AddRange(proctor, examiner);
+        await context.SaveChangesAsync();
+
+        var singleRoomOk = await handler.Handle(
+            new OralExamination.Application.Features.OfficialExams.Commands.BatchOpenExamShifts.BatchOpenExamShiftsCommand(
+                officer.Id, session.Id, "Ca 2", start, end,
+                [new BatchOpenExamShiftRoomDto { RoomLab = "Phòng 102", MaxSeats = 24, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]),
+            default);
+        singleRoomOk.IsSuccess.Should().BeTrue(singleRoomOk.Error);
+        singleRoomOk.Value.Shifts.Should().ContainSingle();
+        singleRoomOk.Value.Shifts[0].ShiftName.Should().Be("Ca 2");
+
+        var wrongProctorRole = await handler.Handle(
+            new OralExamination.Application.Features.OfficialExams.Commands.BatchOpenExamShifts.BatchOpenExamShiftsCommand(
+                officer.Id, session.Id, "Ca 3", start.AddHours(2), end.AddHours(2),
+                [new BatchOpenExamShiftRoomDto { RoomLab = "Phòng 103", MaxSeats = 24, ProctorUserId = examiner.Id, ExaminerUserId = proctor.Id }]),
+            default);
+        wrongProctorRole.IsSuccess.Should().BeFalse();
+        wrongProctorRole.Error.Should().NotContain("proctorUserId").And.NotContain("(proctor)");
     }
 
     [Fact(DisplayName = "RT-2: ReviewAppealDecision chặn quyết định không hợp lệ và xử lý an toàn ReviewNotes null")]

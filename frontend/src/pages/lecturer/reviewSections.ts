@@ -1,3 +1,4 @@
+import { answerScore } from './reviewWeights'
 import { formatSectionHeading } from '@/lib/formatSectionHeading'
 import type { AuditMainSubmissionItem } from '@/types/officialExam.types'
 
@@ -31,14 +32,14 @@ export function reviewSections(items: AuditMainSubmissionItem[], targetId?: stri
       let graded = true
       for (const q of questions) {
         const max = q.effectiveMaxPoints ?? q.maxPoints
-        const score = q.weightedFinalScore ?? q.weightedAiScore
+        const { points: score } = answerScore(q, max, true)
         if (max == null || score == null) graded = false
         maximum += max ?? 0
         earned += score ?? 0
       }
       const scoreLabel = graded ? earned.toFixed(2) + ' / ' + maximum.toFixed(2) + ' đ' : 'Chưa đủ điểm'
-      const description = [scoreLabel, target && 'Có câu phúc khảo', flagged.length ? flagged.length + ' cảnh báo' : '']
+      const description = [scoreLabel, target && 'Có câu phúc khảo']
         .filter(Boolean).join(' · ')
-      return { value, label, questions, scoreLabel, description, preferred: target ?? flagged[0] ?? first }
+      return { value, label, questions, scoreLabel, description, preferred: target ?? questions.find(q => q.requiresPronunciationReview) ?? flagged[0] ?? first }
     })
 }

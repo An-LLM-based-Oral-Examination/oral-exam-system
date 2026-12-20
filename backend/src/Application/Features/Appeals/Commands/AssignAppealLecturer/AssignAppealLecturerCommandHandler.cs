@@ -55,33 +55,38 @@ public sealed class AssignAppealLecturerCommandHandler
 
         var lecturer = await _context.Users.AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == request.LecturerId, cancellationToken);
-        if (lecturer is null || !lecturer.IsActive || lecturer.Role != UserRole.Lecturer)
+        if (lecturer is null)
         {
-            return Result<AppealResponseDto>.Failure("Giảng viên được phân công không tồn tại, không hoạt động hoặc không đúng vai trò.");
+            return Result<AppealResponseDto>.Failure("NOT_FOUND: Không tìm thấy giảng viên được phân công trong hệ thống.");
+        }
+
+        if (!lecturer.IsActive || lecturer.Role != UserRole.Lecturer)
+        {
+            return Result<AppealResponseDto>.Failure("UNPROCESSABLE: Người dùng được phân công không hoạt động hoặc không có vai trò giảng viên.");
         }
 
         var appeal = await _context.AppealRequests
-            .Include(a => a.Session)
-            .Include(a => a.Ticket).ThenInclude(t => t.Shift).ThenInclude(s => s.Session)
+            .Include(a => a.Session).ThenInclude(s => s!.Course)
+            .Include(a => a.Ticket).ThenInclude(t => t.Shift).ThenInclude(s => s.Session).ThenInclude(sess => sess!.Course)
             .Include(a => a.Ticket).ThenInclude(t => t.LecturerAudit)
             .Include(a => a.Student)
             .FirstOrDefaultAsync(a => a.Id == request.AppealId, cancellationToken);
         if (appeal is null)
         {
-            return Result<AppealResponseDto>.Failure("Đơn phúc khảo không tồn tại trong hệ thống.");
+            return Result<AppealResponseDto>.Failure("NOT_FOUND: Đơn phúc khảo không tồn tại trong hệ thống.");
         }
 
         if (appeal.Status is not (AppealStatus.SubmittedToExamOffice or AppealStatus.AssignedToLecturer))
         {
             return Result<AppealResponseDto>.Failure(
-                "CONFLICT: Chỉ đơn phúc khảo đang ở trạng thái SUBMITTED_TO_EXAM_OFFICE hoặc ASSIGNED_TO_LECTURER mới được phân công/đổi giảng viên.");
+                "CONFLICT: Chỉ đơn phúc khảo đang chờ phân công hoặc đang chờ giảng viên chấm lại mới được phân công hoặc đổi giảng viên.");
         }
 
         var isReassignment = appeal.Status == AppealStatus.AssignedToLecturer;
         if (isReassignment && appeal.AssignedTo == lecturer.Id)
         {
             return Result<AppealResponseDto>.Failure(
-                "CONFLICT: Đơn phúc khảo đã được phân công cho giảng viên hiện tại (không ở trạng thái SUBMITTED_TO_EXAM_OFFICE).");
+                "CONFLICT: Đơn phúc khảo đã được phân công cho giảng viên hiện tại.");
         }
 
         // Ràng buộc độc lập: Giảng viên chấm lại không được trùng Giám khảo ca thi (shift.ExaminerUserId)
@@ -91,12 +96,23 @@ public sealed class AssignAppealLecturerCommandHandler
             (appeal.Ticket?.LecturerAudit != null &&
              appeal.Ticket.LecturerAudit.LecturerId == lecturer.Id))
         {
-            return Result<AppealResponseDto>.Failure("Giảng viên được phân công chấm lại không được trùng với Giám khảo hoặc Giảng viên hậu kiểm ban đầu của bài thi này.");
+            return Result<AppealResponseDto>.Failure("CONFLICT: Giảng viên được phân công chấm lại không được trùng với Giám khảo hoặc Giảng viên hậu kiểm ban đầu của bài thi này.");
         }
 
         var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
         var courseId = session?.CourseId ?? Guid.Empty;
-        var semesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null;
+        var semesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session);
+        if (!semesterId.HasValue && courseId != Guid.Empty && session?.Course is null)
+        {
+            var fallbackCourseSemesterId = await _context.Courses.AsNoTracking()
+                .Where(c => c.Id == courseId)
+                .Select(c => (Guid?)c.SemesterId)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (fallbackCourseSemesterId.HasValue && fallbackCourseSemesterId.Value != Guid.Empty)
+            {
+                semesterId = fallbackCourseSemesterId.Value;
+            }
+        }
         if (courseId == Guid.Empty ||
             !await OfficialExamAuthorization.CanLecturerAccessCourseAsync(_context, courseId, lecturer.Id, semesterId, cancellationToken))
         {
@@ -104,7 +120,7 @@ public sealed class AssignAppealLecturerCommandHandler
                 "UNPROCESSABLE: Giảng viên không được phân công giảng dạy môn học của đơn phúc khảo trong học kỳ này.");
         }
 
-        var activeWorkload = await _context.AppealRequests.CountAsync(a =>
+        var activeWorkload = await _context.AppealRequests.AsNoTracking().CountAsync(a =>
             a.AssignedTo == lecturer.Id &&
             (a.Status == AppealStatus.AssignedToLecturer || a.Status == AppealStatus.RegradedByLecturer),
             cancellationToken);
@@ -119,10 +135,18 @@ public sealed class AssignAppealLecturerCommandHandler
                 && AppealWorkflowEffects.CourseSemesterStudentQuotaStatuses.Contains(a.Status)
                 && ((a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
                         && a.Ticket.Shift.Session.CourseId == courseId
-                        && (!semesterId.HasValue || a.Ticket.Shift.Session.SemesterId == semesterId.Value))
+                        && (!semesterId.HasValue
+                            || a.Ticket.Shift.Session.SemesterId == semesterId.Value
+                            || (a.Ticket.Shift.Session.SemesterId == Guid.Empty
+                                && a.Ticket.Shift.Session.Course != null
+                                && a.Ticket.Shift.Session.Course.SemesterId == semesterId.Value)))
                     || (a.Session != null
                         && a.Session.CourseId == courseId
-                        && (!semesterId.HasValue || a.Session.SemesterId == semesterId.Value))))
+                        && (!semesterId.HasValue
+                            || a.Session.SemesterId == semesterId.Value
+                            || (a.Session.SemesterId == Guid.Empty
+                                && a.Session.Course != null
+                                && a.Session.Course.SemesterId == semesterId.Value)))))
             .Select(a => a.StudentId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -146,7 +170,7 @@ public sealed class AssignAppealLecturerCommandHandler
             AppealWorkflowEffects.AddReassignmentAudit(_context, assigner.Id, appeal, previousLecturerId, lecturer.Id);
             var studentLabel = !string.IsNullOrWhiteSpace(appeal.Student?.FullName)
                 ? $"{appeal.Student.FullName} ({appeal.Student.StudentCode})"
-                : appeal.StudentId.ToString("D");
+                : "thí sinh";
 
             if (previousLecturerId.HasValue && previousLecturerId.Value != Guid.Empty && previousLecturerId.Value != lecturer.Id)
             {

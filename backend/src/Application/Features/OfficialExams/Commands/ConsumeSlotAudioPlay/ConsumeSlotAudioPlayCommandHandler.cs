@@ -1,6 +1,9 @@
 using System;
 using System.Data.Common;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -25,6 +28,8 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
     TimeProvider? clock = null)
     : IRequestHandler<ConsumeSlotAudioPlayCommand, Result<ConsumeSlotAudioPlayResponse>>
 {
+    private const string AudioPlayAuditAction = "KIOSK_SLOT_AUDIO_PLAY_CONSUMED";
+    private const string AudioPlayAuditEntityName = "ticket_slot_states";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<Result<ConsumeSlotAudioPlayResponse>> Handle(
@@ -82,7 +87,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
-            requireBoundDevice: true);
+            requireBoundDevice: true, requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<ConsumeSlotAudioPlayResponse>.Failure(deviceError);
@@ -104,7 +109,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
         }
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<ConsumeSlotAudioPlayResponse>.Failure(shiftWindowError);
@@ -121,6 +126,8 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 .ThenInclude(q => q.Items)
             .Include(esq => esq.StructureSlot)
                 .ThenInclude(sl => sl!.Section)
+            .Include(esq => esq.StructureSlot)
+                .ThenInclude(sl => sl!.QuestionType)
             .AsSplitQuery()
             .FirstOrDefaultAsync(
                 esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.StructureSlotId == request.SlotId,
@@ -132,9 +139,14 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
         }
 
         var slot = examSetQuestion.StructureSlot;
+
+        var resolvedArchetype = slot.QuestionType?.ArchetypeCode;
+        var resolvedTypeCode = slot.QuestionType?.Code;
+        var isAudioPromptOral = string.Equals(resolvedArchetype, QuestionArchetype.AudioPromptOral, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(resolvedTypeCode, "AUDIO_QA", StringComparison.OrdinalIgnoreCase);
         var hasQuestionAudio = !string.IsNullOrWhiteSpace(examSetQuestion.ExamQuestion?.AudioObjectKey);
         var hasItemTtsAudio = examSetQuestion.ExamQuestion?.Items?.Any(i => !string.IsNullOrWhiteSpace(i.PromptTtsAudioKey)) == true;
-        if (!hasQuestionAudio && !hasItemTtsAudio)
+        if (!hasQuestionAudio && !hasItemTtsAudio && !isAudioPromptOral)
         {
             return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.SlotAudioNotConfigured);
         }
@@ -154,6 +166,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             return Result<ConsumeSlotAudioPlayResponse>.Failure(sectionError);
         }
 
+        var sectionState = ticket.SectionStates.FirstOrDefault(s => s.SectionId == slot.SectionId);
         var slotState = ticket.SlotStates.FirstOrDefault(s => s.SlotId == request.SlotId);
         if (slotState is null && slot.Section?.HasStrictSlotTimers == true)
         {
@@ -204,7 +217,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 && string.Equals(slotState.Status, TicketSlotStatus.NotStarted, StringComparison.Ordinal))
             {
                 slotState.Status = TicketSlotStatus.InProgress;
-                slotState.StartedAt = nowUtc;
+                slotState.StartedAt = sectionState?.StartedAt ?? nowUtc;
                 await context.SaveChangesAsync(cancellationToken);
             }
         }
@@ -216,7 +229,6 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.SlotLocked);
             }
 
-            var sectionState = ticket.SectionStates.FirstOrDefault(s => s.SectionId == slot.SectionId);
             if (sectionState is null)
             {
                 return Result<ConsumeSlotAudioPlayResponse>.Failure(OfficialExamErrors.SectionLocked);
@@ -232,7 +244,7 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 Status = TicketSlotStatus.InProgress,
                 AllocatedSeconds = null,
                 CarryOverSeconds = 0,
-                StartedAt = nowUtc,
+                StartedAt = sectionState.StartedAt ?? nowUtc,
                 DeadlineUtc = null,
                 UnusedSecondsCarriedOut = 0,
                 AudioPlayCount = 0,
@@ -241,6 +253,41 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
             };
             context.TicketSlotStates.Add(slotState);
             await context.SaveChangesAsync(cancellationToken);
+        }
+
+        // Bỏ khóa chờ đếm ngược chuẩn bị (prepSeconds) để thí sinh có thể bấm nghe Audio ngay trong quỹ giờ của Part.
+        // Khóa ExecuteTicketDecisionAsync bao trùm cả bước kiểm tra biên nhận idempotency và ghi AuditLog.
+        // Vẫn tái kiểm tra thiết bị, quyền sở hữu và đồng hồ phía trên ngay cả khi client retry.
+        AuditLog? receipt = null;
+        if (request.ClientAttemptId is Guid attemptId && attemptId != Guid.Empty)
+        {
+            var key = Encoding.UTF8.GetBytes($"slot-audio:{ticket.Id:N}:{request.SlotId:N}:{attemptId:N}");
+            var receiptId = new Guid(SHA256.HashData(key).AsSpan(0, 16));
+            if (await context.AuditLogs.AsNoTracking().AnyAsync(
+                a => a.Id == receiptId && a.Action == AudioPlayAuditAction && a.EntityId == slotState.Id,
+                cancellationToken))
+            {
+                var current = await context.TicketSlotStates.AsNoTracking()
+                    .SingleAsync(s => s.Id == slotState.Id, cancellationToken);
+                return Success(current);
+            }
+
+            receipt = new AuditLog
+            {
+                Id = receiptId,
+                Action = AudioPlayAuditAction,
+                UserId = request.ActorUserId,
+                EntityName = AudioPlayAuditEntityName,
+                EntityId = slotState.Id,
+                CreatedAt = nowUtc,
+                NewValues = JsonSerializer.Serialize(new
+                {
+                    ticketId = request.TicketId,
+                    slotId = request.SlotId,
+                    slotStateId = slotState.Id,
+                    clientAttemptId = attemptId.ToString("D")
+                })
+            };
         }
 
         // Nhánh PostgreSQL relational: chạy SQL nguyên tử chống race condition
@@ -274,19 +321,14 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
                 .AsNoTracking()
                 .SingleAsync(s => s.TicketId == ticket.Id && s.SlotId == request.SlotId, cancellationToken);
 
-            int? remaining = updated.MaxAudioPlays.HasValue
-                ? Math.Max(0, updated.MaxAudioPlays.Value - updated.AudioPlayCount)
-                : null;
+            if (receipt is not null)
+            {
+                context.AuditLogs.Add(receipt);
+                await context.SaveChangesAsync(cancellationToken);
+            }
 
-            return Result<ConsumeSlotAudioPlayResponse>.Success(new ConsumeSlotAudioPlayResponse(
-                TicketId: ticket.Id,
-                SlotId: request.SlotId,
-                AudioPlayCount: updated.AudioPlayCount,
-                MaxAudioPlays: updated.MaxAudioPlays,
-                RemainingAudioPlays: remaining,
-                LastAudioPlayedAt: updated.LastAudioPlayedAt));
+            return Success(updated);
         }
-
         // Nhánh InMemory fallback (trong cùng khóa ExecuteTicketDecisionAsync)
         if (slotState.MaxAudioPlays.HasValue && slotState.AudioPlayCount >= slotState.MaxAudioPlays.Value)
         {
@@ -295,21 +337,26 @@ public sealed class ConsumeSlotAudioPlayCommandHandler(
 
         slotState.AudioPlayCount += 1;
         slotState.LastAudioPlayedAt = nowUtc;
+        if (receipt is not null)
+        {
+            context.AuditLogs.Add(receipt);
+        }
         await context.SaveChangesAsync(cancellationToken);
-
-        int? fallbackRemaining = slotState.MaxAudioPlays.HasValue
-            ? Math.Max(0, slotState.MaxAudioPlays.Value - slotState.AudioPlayCount)
-            : null;
-
-        return Result<ConsumeSlotAudioPlayResponse>.Success(new ConsumeSlotAudioPlayResponse(
-            TicketId: ticket.Id,
-            SlotId: request.SlotId,
-            AudioPlayCount: slotState.AudioPlayCount,
-            MaxAudioPlays: slotState.MaxAudioPlays,
-            RemainingAudioPlays: fallbackRemaining,
-            LastAudioPlayedAt: slotState.LastAudioPlayedAt));
+        return Success(slotState);
     }
 
+    private static Result<ConsumeSlotAudioPlayResponse> Success(TicketSlotState state)
+    {
+        return Result<ConsumeSlotAudioPlayResponse>.Success(new ConsumeSlotAudioPlayResponse(
+            TicketId: state.TicketId,
+            SlotId: state.SlotId,
+            AudioPlayCount: state.AudioPlayCount,
+            MaxAudioPlays: state.MaxAudioPlays,
+            RemainingAudioPlays: state.MaxAudioPlays.HasValue
+                ? Math.Max(0, state.MaxAudioPlays.Value - state.AudioPlayCount)
+                : null,
+            LastAudioPlayedAt: state.LastAudioPlayedAt));
+    }
     private static void AddParameter(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using API.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,7 +9,23 @@ namespace OralExamination.API.Configuration;
 
 internal static partial class Mf03ProblemHelper
 {
-    [GeneratedRegex(@"^([A-Z][A-Z0-9_]{1,63}):\s*", RegexOptions.CultureInvariant)]
+    private static readonly HashSet<string> GenericRoutingCodes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "FORBIDDEN",
+        "NOT_FOUND",
+        "CONFLICT",
+        "VALIDATION",
+        "UNPROCESSABLE",
+        "BAD_REQUEST",
+        "INVARIANT",
+        "UNAUTHORIZED",
+        "GONE",
+        "LOCKED",
+        "RATE_LIMITED",
+        "UNPROCESSABLE_ENTITY"
+    };
+
+    [GeneratedRegex(@"^([A-Z][A-Z0-9]*_[A-Z0-9_]+(?=\s*[:\-–—])|[A-Z][A-Z0-9]{1,63}(?=:\s*|\s+[:\-–—]\s+))\s*[:\-–—]\s*", RegexOptions.CultureInvariant)]
     private static partial Regex LeadingMachineCodeRegex();
 
     public static (string CleanDetail, string? ErrorCode) ParseError(string? rawError)
@@ -23,11 +41,43 @@ internal static partial class Mf03ProblemHelper
                 break;
             }
 
+            var next = current[match.Length..].TrimStart(' ', ':', '—', '–', '-');
+            if (next.Length == 0)
+            {
+                break;
+            }
+
             lastCode = match.Groups[1].Value;
-            current = current[match.Length..].TrimStart();
+            current = next;
         }
 
         return (current, lastCode);
+    }
+
+    public static string? ExtractSpecificErrorCode(string? rawError)
+    {
+        var (extractedCode, _) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(rawError);
+        var candidate = !string.IsNullOrWhiteSpace(extractedCode)
+            ? extractedCode
+            : ParseError(rawError).ErrorCode;
+
+        if (string.IsNullOrWhiteSpace(candidate) || GenericRoutingCodes.Contains(candidate))
+        {
+            return null;
+        }
+
+        return candidate;
+    }
+
+    public static ProblemDetails WithSpecificErrorCode(ProblemDetails problem, string? rawError)
+    {
+        var specificCode = ExtractSpecificErrorCode(rawError);
+        if (!string.IsNullOrWhiteSpace(specificCode))
+        {
+            problem.Extensions["errorCode"] = specificCode;
+        }
+
+        return problem;
     }
 
     public static IActionResult CreateProblemResult(

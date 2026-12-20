@@ -34,6 +34,7 @@ using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShift
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftPoolStats;
 using OralExamination.Application.Features.InClassShifts.Queries.GetInClassShiftsByClass;
 using OralExamination.Application.Features.InClassShifts.Queries.GetMyInClassShifts;
+using OralExamination.Application.Features.InClassShifts.Queries.GetStudentInClassSubmission;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 using OralExamination.Infrastructure.Authentication;
@@ -134,7 +135,7 @@ public sealed class InClassShiftRc3PoolAndHttpTests
         result.Value.Clos[1].Counts.Should().BeEquivalentTo(new InClassDifficultyCountsDto(Easy: 0, Medium: 0, Hard: 1, Total: 1));
     }
 
-    [Fact(DisplayName = "MF-05 RC-3: Tạo ca cho phép nhiều CLO và kiểm tra câu hỏi hợp lệ")]
+    [Fact(DisplayName = "MF-05 RC-3: Tạo ca chặn khi số CLO > số câu/SV (422) và kiểm tra câu hỏi hợp lệ")]
     public async Task CreateInClassShift_EnforcesRc3ValidationAndPoolInvariants()
     {
         using var db = CreateInMemoryContext();
@@ -183,15 +184,17 @@ public sealed class InClassShiftRc3PoolAndHttpTests
         manualIdsRes.IsSuccess.Should().BeFalse();
         manualIdsRes.Error.Should().Be(InClassShiftErrors.LegacySelectedQuestionIdsForbidden);
 
-        // 3. Tạo ca với 3 CLO và 2 câu/SV.
-        var moreClosRes = await handler.Handle(new CreateInClassShiftCommand(
+        // 3. Từ chối khi số CLO > số câu mỗi sinh viên (3 CLO > 2 câu/SV -> 422 UNPROCESSABLE)
+        var tooManyClosRes = await handler.Handle(new CreateInClassShiftCommand(
             lecturer.Id, classEntity.Id, "Ca 3 CLO nhưng 2 câu", start, end,
             QuestionPoolMode: "SELECTED_CLOS",
             TotalQuestionsPerStudent: 2,
             SelectedDifficulties: new[] { "easy", "medium" },
             SelectedCloIds: new[] { clo1.Id, clo2.Id, clo3.Id }), CancellationToken.None);
-        moreClosRes.IsSuccess.Should().BeTrue();
-        moreClosRes.Value.SelectedCloIds.Should().Equal(clo1.Id, clo2.Id, clo3.Id);
+        tooManyClosRes.IsSuccess.Should().BeFalse();
+        InClassShiftErrors.IsUnprocessablePoolError(tooManyClosRes.Error).Should().BeTrue();
+        tooManyClosRes.Error.Should().StartWith("UNPROCESSABLE:");
+        tooManyClosRes.Error.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
 
         // 4. Từ chối khi CLO2 không có câu ở mức Dễ (không tự bù bằng Medium của CLO2 hay Easy của CLO1)
         var missingCloForDiffRes = await handler.Handle(new CreateInClassShiftCommand(
@@ -224,7 +227,6 @@ public sealed class InClassShiftRc3PoolAndHttpTests
     }
 
     [Theory]
-    [InlineData(1)]
     [InlineData(2)]
     [InlineData(4)]
     public async Task EnterAndResume_SelectedClos_BalancesCloAndDifficulty_AntiCollision_AndKeepsFixedQuestionsOnResume(int questionCount)
@@ -435,11 +437,11 @@ public sealed class InClassShiftRc3PoolAndHttpTests
         statsDto!.CourseBankCounts.Total.Should().Be(2);
         statsDto.Clos.Should().HaveCount(2);
 
-        // 5. Giảng viên chủ lớp tạo ca với 2 CLO và 1 câu/SV.
-        var createPayload = new
+        // 5. Giảng viên chủ lớp tạo ca với 2 CLO nhưng chỉ 1 câu/SV -> 422 ProblemDetails
+        var badCreatePayload = new
         {
             classId,
-            shiftName = "Ca 2 CLO và 1 câu",
+            shiftName = "Ca lỗi số CLO > số câu",
             startTime = DateTime.UtcNow.AddMinutes(5),
             endTime = DateTime.UtcNow.AddMinutes(50),
             questionPoolMode = "SELECTED_CLOS",
@@ -448,8 +450,11 @@ public sealed class InClassShiftRc3PoolAndHttpTests
             selectedCloIds = new[] { clo1Id, clo2Id },
             examDurationMinutes = 15
         };
-        var createRes = await client.PostAsJsonAsync("/api/v1/lecturer/in-class-shifts", createPayload);
-        createRes.StatusCode.Should().Be(HttpStatusCode.Created);
+        var unprocessableRes = await client.PostAsJsonAsync("/api/v1/lecturer/in-class-shifts", badCreatePayload);
+        unprocessableRes.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var unprocessableProblem = await unprocessableRes.Content.ReadFromJsonAsync<ProblemDetails>();
+        unprocessableProblem.Should().NotBeNull();
+        unprocessableProblem!.Detail.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
 
         // 6. Giảng viên chủ lớp tạo ca với 2 CLO và 2 câu/SV nhưng CLO2 chưa có câu Easy -> 422 ProblemDetails chỉ rõ CLO2
         var missingCloQuestionPayload = new
@@ -690,5 +695,108 @@ public sealed class InClassShiftRc3PoolAndHttpTests
             SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
         };
         return handler.WriteToken(handler.CreateToken(descriptor));
+    }
+
+    [Fact(DisplayName = "MF-05 PRIV-01: GetInClassShiftById & GetStudentInClassSubmission ẩn điểm trước FINALIZED và mở khi IsLocked hoặc FINALIZED")]
+    public async Task StudentScoreVisibility_EnforcesFinalizedOrLockedInvariant()
+    {
+        using var db = CreateInMemoryContext();
+        var lecturer = new User { Id = Guid.NewGuid(), Email = "gv-priv@fpt.edu.vn", FullName = "GV", Role = UserRole.Lecturer, IsActive = true };
+        var student = new User { Id = Guid.NewGuid(), Email = "sv-priv@fpt.edu.vn", FullName = "SV", StudentCode = "SE190101", Role = UserRole.Student, IsActive = true };
+        var course = new Course { Id = Guid.NewGuid(), Code = "SWD392", Name = "Architecture", IsActive = true };
+        var classEntity = new Class { Id = Guid.NewGuid(), Code = "SE1901", Name = "SWD392-SE1901", CourseId = course.Id, LecturerId = lecturer.Id, IsActive = true };
+        var clo = new CourseClo { Id = Guid.NewGuid(), CourseId = course.Id, CloCode = "CLO1", Description = "Design", OrderIndex = 1, IsActive = true };
+        var question = BuildApprovedQuestion(course.Id, clo.Id, "medium", "Clean Architecture");
+        var shift = new InClassExamShift
+        {
+            Id = Guid.NewGuid(),
+            ClassId = classEntity.Id,
+            LecturerId = lecturer.Id,
+            ShiftName = "Shift Closed",
+            StartTime = DateTime.UtcNow.AddMinutes(-30),
+            EndTime = DateTime.UtcNow.AddMinutes(-5),
+            Status = "CLOSED",
+            IsLocked = false,
+            TotpSecretKey = TotpPasswordHelper.GenerateSecretKey(),
+            QuestionPoolMode = "ALL_COURSE_BANK",
+            TotalQuestionsPerStudent = 1,
+            ExamDurationMinutes = 20
+        };
+        var participant = new InClassShiftParticipant
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            Status = "SUBMITTED",
+            JoinedAt = DateTime.UtcNow.AddMinutes(-25),
+            AssignedQuestionId = question.Id,
+            AssignedQuestionIdsJson = JsonSerializer.Serialize(new[] { question.Id }),
+            TotalAiScore = 8.5m,
+            TotalFinalScore = 9.0m
+        };
+        var submission = new InClassExamSubmission
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = shift.Id,
+            StudentId = student.Id,
+            QuestionId = question.Id,
+            Transcript = "Clean Architecture tách biệt tầng nghiệp vụ.",
+            AiScore = 8.5m,
+            AiFeedback = "Tốt",
+            FinalScore = 9.0m,
+            LecturerNotes = "Nhận xét nội bộ",
+            Status = "AUDITED",
+            SubmittedAt = DateTime.UtcNow.AddMinutes(-10),
+            GradedAt = DateTime.UtcNow.AddMinutes(-8),
+            AiConfidenceScore = 0.92m
+        };
+
+        db.Users.AddRange(lecturer, student);
+        db.Courses.Add(course);
+        db.Classes.Add(classEntity);
+        db.ClassEnrollments.Add(new ClassEnrollment { Id = Guid.NewGuid(), ClassId = classEntity.Id, StudentId = student.Id, Status = "enrolled" });
+        db.CourseClos.Add(clo);
+        db.PracticeQuestions.Add(question);
+        db.InClassExamShifts.Add(shift);
+        db.InClassShiftParticipants.Add(participant);
+        db.InClassExamSubmissions.Add(submission);
+        await db.SaveChangesAsync();
+
+        var detailHandler = new GetInClassShiftByIdQueryHandler(db);
+        var submissionHandler = new GetStudentInClassSubmissionQueryHandler(db);
+
+        var closedDetail = await detailHandler.Handle(new GetInClassShiftByIdQuery(student.Id, shift.Id), CancellationToken.None);
+        closedDetail.IsSuccess.Should().BeTrue();
+        closedDetail.Value.Participants.Should().ContainSingle();
+        closedDetail.Value.Participants[0].TotalAiScore.Should().BeNull();
+        closedDetail.Value.Participants[0].TotalFinalScore.Should().BeNull();
+        closedDetail.Value.Submissions.Should().ContainSingle();
+        closedDetail.Value.Submissions[0].AiScore.Should().BeNull();
+        closedDetail.Value.Submissions[0].FinalScore.Should().BeNull();
+        closedDetail.Value.Submissions[0].AiFeedback.Should().BeNull();
+        closedDetail.Value.Submissions[0].LecturerNotes.Should().BeNull();
+
+        var closedSub = await submissionHandler.Handle(new GetStudentInClassSubmissionQuery(student.Id, shift.Id, question.Id), CancellationToken.None);
+        closedSub.IsSuccess.Should().BeTrue();
+        closedSub.Value.AiScore.Should().BeNull();
+        closedSub.Value.FinalScore.Should().BeNull();
+        closedSub.Value.LecturerNotes.Should().BeNull();
+
+        shift.IsLocked = true;
+        shift.Status = "finalized";
+        await db.SaveChangesAsync();
+
+        var finalizedDetail = await detailHandler.Handle(new GetInClassShiftByIdQuery(student.Id, shift.Id), CancellationToken.None);
+        finalizedDetail.IsSuccess.Should().BeTrue();
+        finalizedDetail.Value.Participants[0].TotalAiScore.Should().Be(8.5m);
+        finalizedDetail.Value.Participants[0].TotalFinalScore.Should().Be(9.0m);
+        finalizedDetail.Value.Submissions[0].FinalScore.Should().Be(9.0m);
+        finalizedDetail.Value.Submissions[0].LecturerNotes.Should().Be("Nhận xét nội bộ");
+
+        var finalizedSub = await submissionHandler.Handle(new GetStudentInClassSubmissionQuery(student.Id, shift.Id, question.Id), CancellationToken.None);
+        finalizedSub.IsSuccess.Should().BeTrue();
+        finalizedSub.Value.AiScore.Should().Be(8.5m);
+        finalizedSub.Value.FinalScore.Should().Be(9.0m);
+        finalizedSub.Value.LecturerNotes.Should().Be("Nhận xét nội bộ");
     }
 }

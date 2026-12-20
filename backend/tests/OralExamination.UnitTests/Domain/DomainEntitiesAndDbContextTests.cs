@@ -28,14 +28,14 @@ public class DomainEntitiesAndDbContextTests
     }
 
 
-    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 53 thực thể trong Model")]
-    public void DbContext_Must_Contain_Exactly_36_Entity_Types()
+    [Fact(DisplayName = "1. OralExamDbContext khởi tạo thành công và chứa đủ 57 thực thể trong Model")]
+    public void DbContext_Must_Contain_Exactly_57_Entity_Types()
     {
         using var context = CreateDbContext();
         var entityTypes = context.Model.GetEntityTypes().ToList();
 
-        entityTypes.Should().HaveCount(53,
-            "53 clean 3NF entities including the single-use Kiosk emergency-exit challenge");
+        entityTypes.Should().HaveCount(57,
+            "the schema includes recording takes, pending recording deletions and exam recovery incidents");
 
         var expectedEntities = new[]
         {
@@ -79,6 +79,10 @@ public class DomainEntitiesAndDbContextTests
             typeof(RealExamSessionShift),
             typeof(StudentExamTicket),
             typeof(ExamQuestionSubmission),
+            typeof(PronunciationAssessment),
+            typeof(ExamRecoveryIncident),
+            typeof(RecordingTake),
+            typeof(PendingRecordingDeletion),
             typeof(LecturerAudit),
             typeof(LecturerAuditDetail),
             typeof(AppealRequest),
@@ -101,7 +105,7 @@ public class DomainEntitiesAndDbContextTests
         }
     }
 
-    [Fact(DisplayName = "2. 53 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
+    [Fact(DisplayName = "2. 57 Entities ánh xạ chính xác 100% tên bảng PostgreSQL theo chuẩn snake_case")]
     public void Entities_Must_Map_To_Correct_Database_Tables()
     {
         using var context = CreateDbContext();
@@ -147,6 +151,10 @@ public class DomainEntitiesAndDbContextTests
             (typeof(RealExamSessionShift), "real_exam_session_shifts"),
             (typeof(StudentExamTicket), "student_exam_tickets"),
             (typeof(ExamQuestionSubmission), "exam_question_submissions"),
+            (typeof(PronunciationAssessment), "pronunciation_assessments"),
+            (typeof(ExamRecoveryIncident), "exam_recovery_incidents"),
+            (typeof(RecordingTake), "recording_takes"),
+            (typeof(PendingRecordingDeletion), "pending_recording_deletions"),
             (typeof(LecturerAudit), "lecturer_audits"),
             (typeof(LecturerAuditDetail), "lecturer_audit_details"),
             (typeof(AppealRequest), "appeal_requests"),
@@ -362,7 +370,7 @@ public class DomainEntitiesAndDbContextTests
         var allCheckConstraints = model.GetEntityTypes()
             .SelectMany(e => e.GetCheckConstraints())
             .ToList();
-        allCheckConstraints.Count.Should().Be(125, "121 existing constraints + 4 check-in verification and follow-up attempt constraints");
+        allCheckConstraints.Count.Should().Be(129, "the model includes the appeal target scope and pronunciation assessment constraints");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
             .Single(c => c.Name == "ck_practice_sessions_mode").Sql.Should().Contain("'live_voice'");
         model.FindEntityType(typeof(PracticeSession))!.GetCheckConstraints()
@@ -725,6 +733,9 @@ public class DomainEntitiesAndDbContextTests
         var appealScoresCheck = appealType.GetCheckConstraints().FirstOrDefault(c => c.Name == "ck_appeal_requests_scores");
         appealScoresCheck.Should().NotBeNull("AppealRequest phải có ck_appeal_requests_scores");
         appealScoresCheck!.Sql.Should().Be("(original_score IS NULL OR (original_score >= 0 AND original_score <= 10.00)) AND (proposed_score IS NULL OR (proposed_score >= 0 AND proposed_score <= 10.00))");
+
+        appealType.GetCheckConstraints().Single(c => c.Name == "ck_appeal_requests_scope").Sql
+            .Should().Be("(target_item_id IS NULL OR target_question_id IS NOT NULL) AND (target_question_id IS NULL OR submission_id IS NULL)");
 
         // 3. ai_evaluations cot_trace
         var aiEvalType = model.FindEntityType(typeof(AiEvaluation))!;

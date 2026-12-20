@@ -204,25 +204,36 @@ public class OfficialExamsController : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
                 || result.Error == OfficialExamErrors.Forbidden)
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                var forbiddenProblem = new ProblemDetails
                 {
                     Type = "https://oralexam.fpt.edu.vn/errors/official-exam-workflow-403",
                     Title = "Thao tác bị từ chối.",
                     Status = StatusCodes.Status403Forbidden,
-                    Detail = result.Error
-                });
+                    Detail = cleanDetail
+                };
+                if (extractedCode is not null)
+                {
+                    forbiddenProblem.Extensions["errorCode"] = extractedCode;
+                }
+                return StatusCode(StatusCodes.Status403Forbidden, forbiddenProblem);
             }
 
-            return NotFound(new
+            var notFoundProblem = new ProblemDetails
             {
-                type = "https://oralexam.fpt.edu.vn/errors/shift-not-found",
-                title = "Not Found",
-                status = 404,
-                detail = result.Error
-            });
+                Type = "https://oralexam.fpt.edu.vn/errors/shift-not-found",
+                Title = "Not Found",
+                Status = StatusCodes.Status404NotFound,
+                Detail = cleanDetail
+            };
+            if (extractedCode is not null)
+            {
+                notFoundProblem.Extensions["errorCode"] = extractedCode;
+            }
+            return NotFound(notFoundProblem);
         }
 
         return Ok(result.Value);
@@ -290,7 +301,8 @@ public class OfficialExamsController : ControllerBase
                 _ => StatusCodes.Status400BadRequest
             };
 
-            return StatusCode(statusCode, new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var problem = new ProblemDetails
             {
                 Status = statusCode,
                 Title = statusCode switch
@@ -300,9 +312,14 @@ public class OfficialExamsController : ControllerBase
                     StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
                     _ => "Dữ liệu hậu kiểm không hợp lệ."
                 },
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = $"https://oralexam.fpt.edu.vn/errors/override-score-{statusCode}"
-            });
+            };
+            if (extractedCode is not null)
+            {
+                problem.Extensions["errorCode"] = extractedCode;
+            }
+            return StatusCode(statusCode, problem);
         }
 
         return Ok(result.Value);
@@ -343,7 +360,8 @@ public class OfficialExamsController : ControllerBase
                 _ => StatusCodes.Status400BadRequest
             };
 
-            return StatusCode(statusCode, new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var problem = new ProblemDetails
             {
                 Status = statusCode,
                 Title = statusCode switch
@@ -354,9 +372,14 @@ public class OfficialExamsController : ControllerBase
                     StatusCodes.Status422UnprocessableEntity => "Không thể khóa điểm bài thi.",
                     _ => "Dữ liệu đầu vào không hợp lệ."
                 },
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = $"https://oralexam.fpt.edu.vn/errors/lock-ticket-{statusCode}"
-            });
+            };
+            if (extractedCode is not null)
+            {
+                problem.Extensions["errorCode"] = extractedCode;
+            }
+            return StatusCode(statusCode, problem);
         }
 
         return Ok(result.Value);
@@ -393,7 +416,8 @@ public class OfficialExamsController : ControllerBase
                 _ => StatusCodes.Status422UnprocessableEntity
             };
 
-            return StatusCode(statusCode, new ProblemDetails
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
+            var problem = new ProblemDetails
             {
                 Type = $"https://oralexam.fpt.edu.vn/errors/publish-grades-{statusCode}",
                 Title = statusCode switch
@@ -404,8 +428,13 @@ public class OfficialExamsController : ControllerBase
                     _ => "Dữ liệu không thể xử lý."
                 },
                 Status = statusCode,
-                Detail = result.Error
-            });
+                Detail = cleanDetail
+            };
+            if (extractedCode is not null)
+            {
+                problem.Extensions["errorCode"] = extractedCode;
+            }
+            return StatusCode(statusCode, problem);
         }
 
         return Ok(result.Value);
@@ -434,13 +463,14 @@ public class OfficialExamsController : ControllerBase
         var result = await _sender.Send(new ExportShiftExcelQuery(resolvedShiftId, GetCurrentUserId()), cancellationToken);
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             var statusCode = result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
                 || result.Error == OfficialExamErrors.Forbidden
                 ? StatusCodes.Status403Forbidden
                 : result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase)
                     ? StatusCodes.Status404NotFound
                     : StatusCodes.Status409Conflict;
-            return StatusCode(statusCode, new ProblemDetails
+            var problem = new ProblemDetails
             {
                 Status = statusCode,
                 Title = statusCode switch
@@ -449,9 +479,14 @@ public class OfficialExamsController : ControllerBase
                     StatusCodes.Status404NotFound => "Không tìm thấy.",
                     _ => "Chưa thể xuất báo cáo."
                 },
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = $"https://oralexam.fpt.edu.vn/errors/exam-report-{statusCode}"
-            });
+            };
+            if (extractedCode is not null)
+            {
+                problem.Extensions["errorCode"] = extractedCode;
+            }
+            return StatusCode(statusCode, problem);
         }
 
         Response?.Headers.Append("X-Certificate-Hash", result.Value.CertificateHash);
@@ -485,13 +520,14 @@ public class OfficialExamsController : ControllerBase
         var result = await _sender.Send(new ExportShiftPdfQuery(resolvedShiftId, GetCurrentUserId()), cancellationToken);
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             var statusCode = result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
                 || result.Error == OfficialExamErrors.Forbidden
                 ? StatusCodes.Status403Forbidden
                 : result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase)
                     ? StatusCodes.Status404NotFound
                     : StatusCodes.Status409Conflict;
-            return StatusCode(statusCode, new ProblemDetails
+            var problem = new ProblemDetails
             {
                 Status = statusCode,
                 Title = statusCode switch
@@ -500,9 +536,14 @@ public class OfficialExamsController : ControllerBase
                     StatusCodes.Status404NotFound => "Không tìm thấy.",
                     _ => "Chưa thể xuất báo cáo."
                 },
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = $"https://oralexam.fpt.edu.vn/errors/exam-report-{statusCode}"
-            });
+            };
+            if (extractedCode is not null)
+            {
+                problem.Extensions["errorCode"] = extractedCode;
+            }
+            return StatusCode(statusCode, problem);
         }
 
         Response?.Headers.Append("X-Certificate-Hash", result.Value.CertificateHash);
@@ -1030,7 +1071,10 @@ public class OfficialExamsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> DeleteSession(Guid id, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> DeleteSession(
+        Guid id,
+        CancellationToken cancellationToken = default,
+        [FromQuery] bool clearUnallocatedCandidates = false)
     {
         var actorId = GetActorId();
         if (actorId is null)
@@ -1039,7 +1083,7 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new DeleteOfficialExamSessionCommand(actorId.Value, GetActorRole(), id),
+            new DeleteOfficialExamSessionCommand(actorId.Value, GetActorRole(), id, clearUnallocatedCandidates),
             cancellationToken);
 
         return result.IsSuccess ? NoContent() : OfficialExamWorkflowProblem(result.Error);
@@ -1404,6 +1448,48 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Phát luồng âm thanh ghi âm thí sinh từ kho R2 riêng tư qua Backend có xác thực RBAC (tránh lỗi CORS 403 trên trình duyệt).
+    /// </summary>
+    [HttpGet("tickets/{ticketId:guid}/audio-stream")]
+    [Authorize(Roles = "lecturer,department_head,examination_officer")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetTicketAudioStream(
+        [FromRoute] Guid ticketId,
+        [FromQuery] Guid? submissionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new GetOfficialExamAudioStreamQuery(actorId.Value, ticketId, submissionId),
+            cancellationToken);
+
+        if (!result.IsSuccess || result.Value is null)
+        {
+            return OfficialExamWorkflowProblem(result.Error);
+        }
+
+        Response.Headers["Cache-Control"] = "private, no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (!string.IsNullOrWhiteSpace(result.Value.AudioHashSha256))
+        {
+            Response.Headers["X-Audio-Sha256"] = result.Value.AudioHashSha256;
+        }
+
+        return File(result.Value.Stream, result.Value.ContentType, enableRangeProcessing: false);
+    }
+
+    /// <summary>
     /// Cấp liên kết presigned GET (TTL 5 phút) để xem ảnh xác thực điểm danh của thí sinh theo đúng ma trận RBAC.
     /// </summary>
     [HttpGet("tickets/{ticketId:guid}/check-in-photo-url")]
@@ -1458,7 +1544,7 @@ public class OfficialExamsController : ControllerBase
             remoteIp,
             DateTime.UtcNow,
             deviceId,
-            kioskVersion), cancellationToken);
+            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1480,7 +1566,9 @@ public class OfficialExamsController : ControllerBase
             ticketId,
             DateTime.UtcNow,
             ResolveDeviceId(),
-            ResolveKioskSessionToken()), cancellationToken);
+            ResolveKioskSessionToken(),
+            ResolveKioskVersion(),
+            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: true), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1886,7 +1974,9 @@ public class OfficialExamsController : ControllerBase
                 return OfficialExamProblem(result.Error);
             }
 
-            var (machineCode, currentDraftVersion, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(result.Error);
+            var (machineCode, currentDraftVersion, parsedDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(result.Error);
+            var (sanitizerCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(parsedDetail);
+            machineCode ??= sanitizerCode;
             var fallbackProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status422UnprocessableEntity,
@@ -2147,6 +2237,7 @@ public class OfficialExamsController : ControllerBase
                 or OfficialExamErrors.OverlappingShifts
                 or OfficialExamErrors.TicketNotInProgress
                 or OfficialExamErrors.AudioAlreadySealed
+                or OfficialExamErrors.AudioObjectInvalid
                 or OfficialExamErrors.SubmissionAlreadyExists
                 or OfficialExamErrors.SubmissionQuestionsMismatch
                 or OfficialExamErrors.ExamSetNotAssigned
@@ -2172,7 +2263,10 @@ public class OfficialExamsController : ControllerBase
             _ => (StatusCodes.Status400BadRequest, error)
         };
 
-        var (machineCode, currentDraftVersion, cleanDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(detail);
+        var (machineCode, currentDraftVersion, parsedDetail) = OfficialExamProblemHelper.ParseMachineCodeAndMetadata(detail);
+        var (sanitizerCode, sanitizedDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(parsedDetail);
+        machineCode ??= sanitizerCode;
+        var cleanDetail = string.IsNullOrWhiteSpace(sanitizedDetail) ? parsedDetail : sanitizedDetail;
         var fallbackErrorType = error switch
         {
             _ when error.Contains("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT", StringComparison.OrdinalIgnoreCase) =>

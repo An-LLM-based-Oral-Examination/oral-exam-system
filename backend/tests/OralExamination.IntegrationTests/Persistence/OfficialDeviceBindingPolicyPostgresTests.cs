@@ -85,17 +85,27 @@ public sealed class OfficialDeviceBindingPolicyPostgresTests(PostgresFixture fix
         }
     }
 
+    private static async Task<(StudentExamTicket Previous, StudentExamTicket Current)> SeedLegacyPairAsync(
+        OralExamDbContext context)
+    {
+        // The shared fixture writes the current slot model. Recreate the legacy index
+        // before assigning the second device binding, while both schemas accept the data.
+        var pair = await SeedPairAsync(context, ExamTicketStatus.Locked);
+        await context.GetService<IMigrator>().MigrateAsync(PreviousMigration);
+        return pair;
+    }
+
     [Fact]
     public async Task Upgrade_AddsLockedPredicateWithoutChangingHistoricalBindings_AndCanRollBack()
     {
-        await using var database = await fixture.CreateDatabaseAsync(migrate: false);
+        await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
-        await migrator.MigrateAsync(PreviousMigration);
-        var (previous, current) = await SeedPairAsync(context, ExamTicketStatus.Locked);
-        current.Status = ExamTicketStatus.Submitted;
-        current.DeviceId = DeviceId;
-        await context.SaveChangesAsync();
+        var (previous, current) = await SeedLegacyPairAsync(context);
+        // Only write columns available at PreviousMigration.
+        (await context.StudentExamTickets.Where(t => t.Id == current.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Status, ExamTicketStatus.Submitted)
+                .SetProperty(t => t.DeviceId, DeviceId))).Should().Be(1);
 
         await migrator.MigrateAsync();
         (await database.ScalarAsync<string>("SELECT indexdef FROM pg_indexes WHERE indexname='uq_tickets_shift_device'"))
@@ -114,13 +124,13 @@ public sealed class OfficialDeviceBindingPolicyPostgresTests(PostgresFixture fix
     [Fact]
     public async Task Upgrade_ConflictingLegacyActiveBindings_FailsWithoutRewritingTicketsOrMigrationHistory()
     {
-        await using var database = await fixture.CreateDatabaseAsync(migrate: false);
+        await using var database = await fixture.CreateDatabaseAsync();
         await using var context = database.CreateContext();
         var migrator = context.GetService<IMigrator>();
-        await migrator.MigrateAsync(PreviousMigration);
-        var (_, current) = await SeedPairAsync(context, ExamTicketStatus.Locked);
-        current.DeviceId = DeviceId;
-        await context.SaveChangesAsync(); // The old index allowed a scheduled ticket to share a locked device.
+        var (_, current) = await SeedLegacyPairAsync(context);
+        // The old index allowed a scheduled ticket to share a locked device.
+        (await context.StudentExamTickets.Where(t => t.Id == current.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.DeviceId, DeviceId))).Should().Be(1);
 
         var error = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync());
         error.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);

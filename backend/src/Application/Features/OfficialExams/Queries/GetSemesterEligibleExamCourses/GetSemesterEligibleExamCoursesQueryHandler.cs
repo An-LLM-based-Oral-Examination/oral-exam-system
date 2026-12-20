@@ -227,7 +227,8 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
                 primarySession?.Title,
                 primarySession?.Status,
                 feSummary,
-                reSummary));
+                reSummary,
+                ExamDistributionMode: ExamDistributionModes.Resolve(course.AcademicProgram?.Code, course.Code)));
         }
 
         return Result<IReadOnlyList<SemesterEligibleExamCourseDto>>.Success(results);

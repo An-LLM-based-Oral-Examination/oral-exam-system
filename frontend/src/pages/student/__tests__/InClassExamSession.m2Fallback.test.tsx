@@ -12,17 +12,6 @@ import {
 } from '@/utils/inClassExamSessionStorage'
 import type { InClassShift, StudentExamQuestion } from '@/types/inClassShift.types'
 
-const mockSpeechState = vi.hoisted(() => ({
-  isSupported: false,
-  isListening: false,
-  transcript: '',
-  error: null as string | null,
-  startListening: vi.fn(),
-  stopListening: vi.fn(),
-  resetTranscript: vi.fn(),
-  listeners: new Set<() => void>(),
-}))
-
 const mockRecorderState = vi.hoisted(() => ({
   error: null as string | null,
   startRecording: vi.fn<() => Promise<void>>(),
@@ -43,31 +32,6 @@ vi.mock('@/services/inClassShift.service', () => ({
     finishStudentExam: vi.fn(),
   },
 }))
-
-vi.mock('@/hooks/useSpeechRecognition', async () => {
-  const React = await import('react')
-  return {
-    useSpeechRecognition: () => {
-      const [, setRevision] = React.useState(0)
-      React.useEffect(() => {
-        const notify = () => setRevision((value) => value + 1)
-        mockSpeechState.listeners.add(notify)
-        return () => {
-          mockSpeechState.listeners.delete(notify)
-        }
-      }, [])
-      return {
-        isSupported: mockSpeechState.isSupported,
-        isListening: mockSpeechState.isListening,
-        transcript: mockSpeechState.transcript,
-        error: mockSpeechState.error,
-        startListening: mockSpeechState.startListening,
-        stopListening: mockSpeechState.stopListening,
-        resetTranscript: mockSpeechState.resetTranscript,
-      }
-    },
-  }
-})
 
 vi.mock('@/hooks/useAudioRecorder', async () => {
   const React = await import('react')
@@ -191,13 +155,6 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
   beforeEach(() => {
     sessionStorage.clear()
     localStorage.clear()
-    mockSpeechState.isSupported = false
-    mockSpeechState.isListening = false
-    mockSpeechState.transcript = ''
-    mockSpeechState.error = null
-    mockSpeechState.startListening = vi.fn()
-    mockSpeechState.stopListening = vi.fn()
-    mockSpeechState.resetTranscript = vi.fn()
 
     mockRecorderState.error = null
     mockRecorderState.startRecording = vi.fn(async () => undefined)
@@ -260,8 +217,7 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
     expect(await screen.findByText('Danh sách ca thi')).toBeInTheDocument()
   })
 
-  it('uses /speech/stt even when browser recognition is supported and only shows the API transcript after it resolves', async () => {
-    mockSpeechState.isSupported = true
+  it('uses /speech/stt and only shows the API transcript after it resolves', async () => {
     const { router } = setupSession([
       {
         questionId: 'q-rec-1',
@@ -279,7 +235,6 @@ describe('InClassExamSessionPage M2 cross-device fallback & question images', ()
       fireEvent.click(startBtn)
     })
     expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1)
-    expect(mockSpeechState.startListening).not.toHaveBeenCalled()
     expect(transcribeSpeech).not.toHaveBeenCalled()
     expect(screen.queryByLabelText(/Nội dung trả lời để kiểm tra và chỉnh sửa/i)).toBeNull()
 

@@ -33,6 +33,9 @@ public sealed class LecturerQuestionReviewRequestsController(ISender sender) : C
         var status = result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase)
             ? StatusCodes.Status403Forbidden
             : StatusCodes.Status404NotFound;
-        return StatusCode(status, ApiProblems.CreateForController(HttpContext, status, result.Error));
+        var title = status == StatusCodes.Status403Forbidden
+            ? "Không có quyền truy cập yêu cầu duyệt câu hỏi"
+            : "Không tìm thấy yêu cầu duyệt câu hỏi";
+        return Mf03ProblemHelper.CreateProblemResult(HttpContext, status, title, result.Error);
     }
 }

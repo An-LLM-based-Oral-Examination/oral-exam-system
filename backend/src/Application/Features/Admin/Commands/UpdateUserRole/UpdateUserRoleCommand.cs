@@ -6,6 +6,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Admin.Commands.UpdateUserStatus;
 using OralExamination.Application.Features.Admin.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -52,6 +53,21 @@ public sealed class UpdateUserRoleCommandHandler
                 "CONFLICT: Quản trị viên không được tự hạ quyền của chính mình.");
         }
 
+        if (normalizedRole != UserRole.Admin)
+        {
+            return await _context.ExecuteAdminPrivilegeMutationAsync(
+                ct => HandleCoreAsync(request, normalizedRole, ct),
+                cancellationToken);
+        }
+
+        return await HandleCoreAsync(request, normalizedRole, cancellationToken);
+    }
+
+    private async Task<Result<AdminUserItemDto>> HandleCoreAsync(
+        UpdateUserRoleCommand request,
+        string normalizedRole,
+        CancellationToken cancellationToken)
+    {
         var user = await _context.Users
             .Include(u => u.RefreshTokens)
             .FirstOrDefaultAsync(u => u.Id == request.TargetUserId, cancellationToken);
@@ -65,6 +81,34 @@ public sealed class UpdateUserRoleCommandHandler
         var oldRole = user.Role;
         var oldStudentCode = user.StudentCode;
         var oldUsername = user.Username;
+
+        if (!string.Equals(oldRole, normalizedRole, StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.Equals(oldRole, UserRole.Admin, StringComparison.OrdinalIgnoreCase)
+                && user.IsActive
+                && normalizedRole != UserRole.Admin)
+            {
+                var otherActiveAdmins = await _context.Users
+                    .AsNoTracking()
+                    .CountAsync(
+                        u => u.Role == UserRole.Admin && u.IsActive && u.Id != user.Id,
+                        cancellationToken);
+                if (otherActiveAdmins == 0)
+                {
+                    return Result<AdminUserItemDto>.Failure(
+                        "CONFLICT: Không thể hạ quyền Quản trị viên hoạt động cuối cùng của hệ thống.");
+                }
+            }
+
+            var dependencyError = await UserOperationalDependencyGuard.CheckAsync(
+                _context,
+                user,
+                cancellationToken);
+            if (dependencyError is not null)
+            {
+                return Result<AdminUserItemDto>.Failure(dependencyError);
+            }
+        }
 
         string? nextStudentCode = user.StudentCode;
         string? nextUsername = user.Username;

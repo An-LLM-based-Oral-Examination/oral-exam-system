@@ -71,7 +71,7 @@ public sealed class Pr6KioskHeartbeatAndAntiCheatTests
         await context.SaveChangesAsync();
         var notifier = new Mock<IAntiCheatNotifier>();
         var handler = new LogAntiCheatEventCommandHandler(context, notifier.Object);
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < OfficialExamRules.WindowBlurLockThreshold; i++)
         {
             var result = await handler.Handle(new LogAntiCheatEventCommand(
                 student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur,
@@ -79,7 +79,7 @@ public sealed class Pr6KioskHeartbeatAndAntiCheatTests
             result.IsSuccess.Should().BeTrue();
             result.Value.IgnoredByPolicy.Should().Be(!enabled);
         }
-        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(enabled ? 3 : 0);
+        (await context.ExamAntiCheatLogs.CountAsync()).Should().Be(enabled ? OfficialExamRules.WindowBlurLockThreshold : 0);
         ticket.Status.Should().Be(enabled ? ExamTicketStatus.Locked : ExamTicketStatus.InProgress);
         if (!enabled)
         {

@@ -82,16 +82,26 @@ public sealed class SuspendExamTicketCommandHandler
                 "NOT_FOUND: Không tìm thấy vé thi trong hệ thống.");
         }
 
-        var shiftStatus = await _context.RealExamSessionShifts
+        var shift = await _context.RealExamSessionShifts
             .AsNoTracking()
             .Where(s => s.Id == ticket.ShiftId)
-            .Select(s => s.Status)
+            .Select(s => new { s.Status, s.IsExamPublished })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (string.Equals(shiftStatus, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+        if (shift is not null)
         {
-            return Result<TicketProctorActionResponseDto>.Failure(
-                "CONFLICT: Ca thi đã bị hủy, không thể đình chỉ vé thi này.");
+            if (string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<TicketProctorActionResponseDto>.Failure(
+                    "CONFLICT: Ca thi đã bị hủy, không thể đình chỉ vé thi này.");
+            }
+
+            if (!shift.IsExamPublished
+                || string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<TicketProctorActionResponseDto>.Failure(
+                    "CONFLICT: Ca thi chưa mở hoặc chưa xuất bản đề thi, không thể đình chỉ vé thi này.");
+            }
         }
 
         // Cho phép Khảo thí đình chỉ & gán 0đ cả vé bị Kiosk auto-lock do vi phạm (Status == LOCKED, IsLocked == false, chưa công bố)
@@ -103,6 +113,18 @@ public sealed class SuspendExamTicketCommandHandler
         {
             return Result<TicketProctorActionResponseDto>.Failure(
                 "LOCKED: Điểm thi đã được công bố và khóa một chiều, không thể đình chỉ vé thi này.");
+        }
+
+        if (OfficialExamTicketScoreHelper.IsAbsent(ticket))
+        {
+            return Result<TicketProctorActionResponseDto>.Failure(
+                "CONFLICT: Vé thi đã được chốt vắng thi ([ABSENT]), không thể ghi đè sang trạng thái đình chỉ vi phạm.");
+        }
+
+        if (string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<TicketProctorActionResponseDto>.Failure(
+                "CONFLICT: Thí sinh chưa điểm danh vào thi (SCHEDULED), không thể đình chỉ vi phạm; hãy chốt vắng thi sau khi đóng ca.");
         }
 
         var now = DateTime.UtcNow;
@@ -118,6 +140,7 @@ public sealed class SuspendExamTicketCommandHandler
         foreach (var submission in ticket.Submissions.Where(s =>
             !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase)))
         {
+            submission.RequiresPronunciationReview = false;
             submission.FinalScore = 0.00m;
             submission.GradingStatus = "audited";
             submission.IsSuspicious = true;
@@ -157,6 +180,8 @@ public sealed class SuspendExamTicketCommandHandler
             ticket.LecturerAudit.OverrideReason = formattedReason;
             ticket.LecturerAudit.AuditedAt = now;
         }
+
+        await RecordingPolicy.SealPendingAsync(_context, ticket.Id, null, now, cancellationToken);
 
         if (ticket.SectionStates.Count > 0)
         {

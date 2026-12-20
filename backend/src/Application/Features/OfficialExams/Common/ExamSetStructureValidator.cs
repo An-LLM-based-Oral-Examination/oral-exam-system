@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using OralExamination.Application.Common.Models;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -119,7 +120,8 @@ internal static class ExamSetStructureValidator
     public static Result ValidateSlotCompatibility(
         ExamStructureSlot slot,
         int itemCount,
-        string? audioObjectKey)
+        string? audioObjectKey,
+        IReadOnlyList<string?> itemTtsKeys)
     {
         if (itemCount < slot.MinSubItems || itemCount > slot.MaxSubItems)
         {
@@ -127,10 +129,31 @@ internal static class ExamSetStructureValidator
                 $"UNPROCESSABLE:SUB_ITEMS_COUNT_OUT_OF_RANGE: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} có {itemCount} câu hỏi con, ngoài hành lang cho phép [{slot.MinSubItems}..{slot.MaxSubItems}] của Slot.");
         }
 
-        if (slot.MaxAudioPlays.HasValue && string.IsNullOrWhiteSpace(audioObjectKey))
+        if (string.Equals(slot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(slot.QuestionType?.ArchetypeCode, QuestionArchetype.AudioPromptOral, StringComparison.OrdinalIgnoreCase))
         {
+            if (itemCount == 0 || itemTtsKeys.Count != itemCount
+                || itemTtsKeys.Any(string.IsNullOrWhiteSpace)
+                || itemTtsKeys.Distinct(StringComparer.Ordinal).Count() != itemCount)
+            {
+                return Result.Failure(
+                    $"UNPROCESSABLE:QUESTION_ITEM_AUDIO_REQUIRED: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh riêng cho mỗi câu con.");
+            }
+
+            return Result.Success();
+        }
+
+        var requiresAudio = slot.MaxAudioPlays.HasValue
+            || string.Equals(slot.QuestionType?.Code, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase);
+        if (requiresAudio && string.IsNullOrWhiteSpace(audioObjectKey))
+        {
+            var reason = slot.MaxAudioPlays.HasValue
+                ? $"Slot giới hạn lượt nghe Audio (maxAudioPlays={slot.MaxAudioPlays.Value})"
+                : string.Equals(slot.QuestionType?.Code, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase)
+                    ? "Slot thuộc loại bài nghe LISTENING_SPEAKING"
+                    : "Slot thuộc kiểu bài nghe Audio ngữ liệu (AUDIO_PROMPT_ORAL)";
             return Result.Failure(
-                $"UNPROCESSABLE:QUESTION_AUDIO_REQUIRED_FOR_SLOT: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh ngữ liệu (audioObjectKey) vì Slot giới hạn lượt nghe Audio (maxAudioPlays={slot.MaxAudioPlays.Value}).");
+                $"UNPROCESSABLE:QUESTION_AUDIO_REQUIRED_FOR_SLOT: Vị trí #{slot.GlobalOrderIndex} yêu cầu tệp âm thanh ngữ liệu (audioObjectKey) vì {reason}.");
         }
 
         return Result.Success();

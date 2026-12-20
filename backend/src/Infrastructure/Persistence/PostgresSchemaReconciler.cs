@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace OralExamination.Infrastructure.Persistence;
 
 /// <summary>
-/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 53 bảng 3NF (MF-04 v4.1 + Kiosk Security).
+/// Bộ đối soát và kiểm định fail-closed lược đồ PostgreSQL 16 cho 57 bảng 3NF (MF-04 v4.1 + Kiosk Security + Azure Speech PA).
 /// Giữ phần SQL bổ sung cho các extension/functional index đặc thù PostgreSQL (pgcrypto, pg_trgm, lower(btrim))
 /// và các probe fail-closed khi khởi động API.
 /// </summary>
@@ -561,7 +561,11 @@ $reconcile_post$;
                 "ticket_slot_states",
                 "official_exam_candidates",
                 "student_exam_tickets",
-                "kiosk_emergency_exit_challenges"
+                "kiosk_emergency_exit_challenges",
+                "pronunciation_assessments",
+                "exam_recovery_incidents",
+                "pending_recording_deletions",
+                "recording_takes"
             };
             var tableNamesSql = string.Join(", ", requiredTables.Select(t => $"'{t}'"));
             cmd.CommandText = $"""
@@ -637,7 +641,12 @@ $reconcile_post$;
                 "ck_submissions_grading_status",
                 "ck_exam_question_submissions_draft_version",
                 "ck_exam_question_submissions_follow_up_consistency",
-                "ck_exam_sets_status"
+                "ck_exam_sets_status",
+                "ck_appeal_requests_scope",
+                "ck_pronunciation_assessments_mode",
+                "ck_pronunciation_assessments_scores",
+                "ck_pronunciation_assessments_counts",
+                "ck_session_distribution"
             };
             var checkNamesSql = string.Join(", ", requiredChecks.Select(c => $"'{c}'"));
             cmd.CommandText = $"""
@@ -742,7 +751,12 @@ $reconcile_post$;
                 ("exam_sets", "uq_exam_sets_active_course_set_code", true),
                 ("exam_sets", "uq_exam_sets_active_sample_structure", true),
                 ("kiosk_emergency_exit_challenges", "ux_kiosk_exit_challenges_hash", true),
-                ("kiosk_emergency_exit_challenges", "ix_kiosk_exit_challenges_ticket_expires", false)
+                ("kiosk_emergency_exit_challenges", "ix_kiosk_exit_challenges_ticket_expires", false),
+                ("pronunciation_assessments", "uq_pronunciation_assessments_exam_submission_id", true),
+                ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId_Status", false),
+                ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId", true),
+                ("pending_recording_deletions", "IX_pending_recording_deletions_delete_after_utc", false),
+                ("recording_takes", "IX_recording_takes_object_key", true)
             };
 
             var indexNamesSql = string.Join(", ", requiredIndexes.Select(i => $"'{i.Index}'"));
@@ -848,6 +862,219 @@ $reconcile_post$;
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'student_exam_tickets'!");
                 }
+            }
+
+            // 6. Kiểm tra 4 cột 3NF trên bảng exam_structure_slots (presentation rules + scoring/authoring rules) và 2 cột trên exam_structure_sections
+            var requiredSlotPresentationColumns = new[]
+            {
+                "item_groups_json",
+                "roleplay_rules_json",
+                "scoring_rule_notes",
+                "authoring_guideline_notes"
+            };
+            var slotPresentationColsSql = string.Join(", ", requiredSlotPresentationColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'exam_structure_slots'
+                  AND column_name IN ({slotPresentationColsSql});
+                """;
+            var foundSlotPresentationColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundSlotPresentationColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredSlotPresentationColumns)
+            {
+                if (!foundSlotPresentationColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'exam_structure_slots'!");
+                }
+            }
+
+            var requiredSectionRuleColumns = new[]
+            {
+                "scoring_rule_notes",
+                "authoring_guideline_notes"
+            };
+            var sectionRuleColsSql = string.Join(", ", requiredSectionRuleColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'exam_structure_sections'
+                  AND column_name IN ({sectionRuleColsSql});
+                """;
+            var foundSectionRuleColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundSectionRuleColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredSectionRuleColumns)
+            {
+                if (!foundSectionRuleColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'exam_structure_sections'!");
+                }
+            }
+
+            // 7. Kiểm tra cột 3NF của Migration #15 (appeal_requests) và Migration #17 (real_exam_session_shifts.grading_finalized_at)
+            var requiredAppealScopeColumns = new[]
+            {
+                "target_question_id",
+                "target_item_id"
+            };
+            var appealScopeColsSql = string.Join(", ", requiredAppealScopeColumns.Select(c => $"'{c}'"));
+            cmd.CommandText = $"""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'appeal_requests'
+                  AND column_name IN ({appealScopeColsSql});
+                """;
+            var foundAppealScopeColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundAppealScopeColumns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var col in requiredAppealScopeColumns)
+            {
+                if (!foundAppealScopeColumns.Contains(col))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{col}' trên bảng 'appeal_requests'!");
+                }
+            }
+
+            cmd.CommandText = """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'real_exam_session_shifts'
+                  AND column_name = 'grading_finalized_at';
+                """;
+            var hasShiftGradingFinalizedAt = false;
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                hasShiftGradingFinalizedAt = await reader.ReadAsync(cancellationToken);
+            }
+
+            if (!hasShiftGradingFinalizedAt)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc 'grading_finalized_at' trên bảng 'real_exam_session_shifts'!");
+            }
+
+            // 8. Kiểm tra các cột 3NF của 4 migration PR #101 (chính sách ghi âm, chấm hoãn theo Phần, duyệt từng từ, chọn lượt ghi âm, phân phối đề theo ca)
+            var requiredPr101Columns = new (string Table, string Column)[]
+            {
+                ("grading_jobs", "wait_for_section_state_id"),
+                ("exam_structure_slots", "allow_recording_playback"),
+                ("exam_structure_slots", "max_re_recordings"),
+                ("exam_question_submissions", "recording_count"),
+                ("exam_question_submissions", "requires_pronunciation_review"),
+                ("exam_question_submissions", "recording_finalized"),
+                ("exam_question_submissions", "selected_take_number"),
+                ("student_exam_tickets", "is_shared_distribution"),
+                ("real_exam_session_shifts", "original_start_time"),
+                ("real_exam_session_shifts", "original_end_time"),
+                ("official_exam_sessions", "exam_distribution_mode"),
+                ("recording_takes", "submission_id"),
+                ("recording_takes", "take_number"),
+                ("recording_takes", "object_key"),
+                ("recording_takes", "hash"),
+                ("recording_takes", "verified_at"),
+                ("student_exam_tickets", "resume_state"),
+                ("student_exam_tickets", "compensated_seconds"),
+                ("student_exam_tickets", "pending_answer_count"),
+                ("student_exam_tickets", "last_sync_at"),
+                ("exam_recovery_incidents", "CompensationSeconds"),
+                ("pending_recording_deletions", "object_key"),
+                ("pending_recording_deletions", "delete_after_utc")
+            };
+            var pr101ColumnsSql = string.Join(", ", requiredPr101Columns.Select(c => $"'{c.Table}.{c.Column}'"));
+            cmd.CommandText = $"""
+                SELECT table_name || '.' || column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name || '.' || column_name IN ({pr101ColumnsSql});
+                """;
+            var foundPr101Columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundPr101Columns.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var (table, column) in requiredPr101Columns)
+            {
+                if (!foundPr101Columns.Contains($"{table}.{column}"))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{column}' trên bảng '{table}'!");
+                }
+            }
+
+            // 9. Hàm + trigger validate_exam_distribution (chống trùng bộ đề giữa các phòng/ca ở tầng CSDL, migration ShiftExamDistribution)
+            cmd.CommandText = """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_proc p
+                    JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = 'public'
+                      AND p.proname = 'validate_exam_distribution'
+                      AND p.prorettype = 'trigger'::regtype
+                ) AS has_function,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_trigger tg
+                    JOIN pg_class c ON c.oid = tg.tgrelid
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public'
+                      AND c.relname = 'student_exam_tickets'
+                      AND tg.tgname = 'validate_exam_distribution'
+                      AND NOT tg.tgisinternal
+                      AND tg.tgenabled <> 'D'
+                ) AS has_trigger;
+                """;
+            var hasDistributionFunction = false;
+            var hasDistributionTrigger = false;
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    hasDistributionFunction = reader.GetBoolean(0);
+                    hasDistributionTrigger = reader.GetBoolean(1);
+                }
+            }
+
+            if (!hasDistributionFunction)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu hàm CSDL 'validate_exam_distribution' (migration ShiftExamDistribution)!");
+            }
+
+            if (!hasDistributionTrigger)
+            {
+                throw new InvalidOperationException(
+                    "[FAIL CLOSED] Startup Verification Probe: Thiếu hoặc bị vô hiệu hóa trigger 'validate_exam_distribution' trên bảng 'student_exam_tickets' (migration ShiftExamDistribution)!");
             }
         }
         finally

@@ -55,6 +55,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     .ThenInclude(ss => ss.CreatedByUser)
             .Include(t => t.LecturerAudit)
                 .ThenInclude(la => la!.Lecturer)
+            .Include(t => t.Submissions).ThenInclude(sub => sub.GradingJob)
             .Include(t => t.Submissions)
                 .ThenInclude(sub => sub.QuestionItem)
             .Include(t => t.Submissions)
@@ -91,6 +92,10 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        var decisions = await MissingAnswerScores.Approved(_context)
+            .Where(a => a.TicketId == ticket.Id).ToListAsync(cancellationToken);
+        nonDraftSubmissions.AddRange(MissingAnswerScores.Project(decisions));
+
         var questionIds = nonDraftSubmissions
             .Select(s => s.ExamQuestionId)
             .Concat(orderedExamSetQuestions.Select(esq => esq.ExamQuestionId))
@@ -107,6 +112,12 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                 .ToDictionaryAsync(q => q.Id, cancellationToken)
             : new Dictionary<Guid, ExamQuestion>();
 
+        foreach (var assigned in orderedExamSetQuestions)
+        {
+            if (assigned.ExamQuestion is not null)
+                questionMap.TryAdd(assigned.ExamQuestionId, assigned.ExamQuestion);
+        }
+
         decimal? totalScore = ticket.LecturerAudit?.AuditedScore
             ?? OfficialExamScoreAggregator.ComputeWeightedTicketFinalScore(
                 nonDraftSubmissions,
@@ -119,14 +130,19 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
             .ToDictionary(g => g.Key, g => g.OrderBy(s => s.FollowUpIndex).ThenBy(s => s.SubmittedAt).ToList());
 
         var detailedScorecard = new List<StudentOfficialExamQuestionScorecardDto>();
+        var questionCount = Math.Max(orderedExamSetQuestions.Count, subsByQuestionId.Count);
+        decimal? equalPoints = questionCount > 0 && (orderedExamSetQuestions.Count == 0
+            || orderedExamSetQuestions.Any(q => q.StructureSlot is not { MaxPoints: > 0m }))
+            ? 10m / questionCount : null;
 
         void AppendQuestionScorecards(
             Guid examQuestionId,
             List<ExamQuestionSubmission>? questionSubs,
             ExamStructureSlot? slot)
         {
+            var questionPoints = equalPoints ?? slot?.MaxPoints;
             questionMap.TryGetValue(examQuestionId, out var loadedQuestion);
-            var examQuestion = questionSubs?.Select(s => s.ExamQuestion).FirstOrDefault(q => q is not null) ?? loadedQuestion;
+            var examQuestion = loadedQuestion ?? questionSubs?.Select(s => s.ExamQuestion).FirstOrDefault(q => q is not null);
             var resolvedQuestionType = slot?.QuestionType ?? examQuestion?.QuestionType ?? loadedQuestion?.QuestionType;
             var resolvedArchetypeCode = resolvedQuestionType?.ArchetypeCode;
             var resolvedGradingMode = slot?.GradingMode
@@ -188,8 +204,8 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         10m);
 
                     var itemWeight = item.InternalWeight > 0m ? item.InternalWeight : 1.00m;
-                    decimal? itemWeightedScore = slot is { MaxPoints: > 0m } && totalWeight > 0m
-                        ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(rawItemScore, slot.MaxPoints * itemWeight / totalWeight)
+                    decimal? itemWeightedScore = questionPoints is > 0m && totalWeight > 0m
+                        ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(rawItemScore, questionPoints * itemWeight / totalWeight)
                         : null;
 
                     detailedScorecard.Add(new StudentOfficialExamQuestionScorecardDto(
@@ -207,7 +223,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         primarySub is not null ? ticket.LecturerAudit?.OverrideReason : null,
                         slot?.Section?.OrderIndex,
                         slot?.Section?.Title,
-                        slot?.MaxPoints,
+                        questionPoints,
                         itemWeightedScore,
                         slot?.SlotOrderInSection,
                         resolvedQuestionType?.Code,
@@ -219,7 +235,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         item.PromptText,
                         item.InternalWeight,
                         primarySub?.WrittenAnswerText,
-                        primarySub?.Id));
+                        itemMain?.Id == Guid.Empty ? null : itemMain?.Id));
                 }
 
                 return;
@@ -268,9 +284,9 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     ticket.LecturerAudit?.OverrideReason,
                     slot?.Section?.OrderIndex,
                     slot?.Section?.Title,
-                    slot?.MaxPoints,
-                    slot is { MaxPoints: > 0m }
-                        ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(questionScore, slot.MaxPoints)
+                    questionPoints,
+                    questionPoints is > 0m
+                        ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(questionScore, questionPoints)
                         : null,
                     slot?.SlotOrderInSection,
                     resolvedQuestionType?.Code,
@@ -282,7 +298,7 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     sub.QuestionItem?.PromptText,
                     sub.QuestionItem?.InternalWeight,
                     sub.WrittenAnswerText,
-                    sub.Id));
+                    main?.Id == Guid.Empty ? null : main?.Id));
                 return;
             }
 
@@ -301,9 +317,9 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                 null,
                 slot?.Section?.OrderIndex,
                 slot?.Section?.Title,
-                slot?.MaxPoints,
-                slot is { MaxPoints: > 0m }
-                    ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(0m, slot.MaxPoints)
+                questionPoints,
+                questionPoints is > 0m
+                    ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(0m, questionPoints)
                     : null,
                 slot?.SlotOrderInSection,
                 resolvedQuestionType?.Code,
@@ -346,13 +362,28 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
         var publishedAt = ticket.GradesPublishedAt;
         var hours = (window ?? new AppealWindowOptions()).Hours;
         var restriction = AppealWindowPolicy.Restriction(ticket, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, hours);
-        var hasOpenAppeal = await _context.AppealRequests.AsNoTracking().AnyAsync(a => a.TicketId == ticket.Id &&
-            (a.Status == AppealStatus.SubmittedToExamOffice ||
-             a.Status == AppealStatus.AssignedToLecturer ||
-             a.Status == AppealStatus.RegradedByLecturer), cancellationToken);
-        if (hasOpenAppeal) restriction = "Đang có đơn phúc khảo được xử lý.";
-        var hasAppeal = hasOpenAppeal || await _context.AppealRequests.AsNoTracking()
-            .AnyAsync(a => a.TicketId == ticket.Id && a.Status != AppealStatus.Cancelled, cancellationToken);
+        var ticketAppeals = await _context.AppealRequests.AsNoTracking()
+            .Where(a => a.TicketId == ticket.Id && a.Status != AppealStatus.Cancelled)
+            .Select(a => new { a.SubmissionId, a.TargetQuestionId, a.Status })
+            .ToListAsync(cancellationToken);
+        var hasOpenAppeal = ticketAppeals.Any(a =>
+            a.Status == AppealStatus.SubmittedToExamOffice ||
+            a.Status == AppealStatus.AssignedToLecturer ||
+            a.Status == AppealStatus.RegradedByLecturer);
+        var hasResolvedWholeTicketAppeal = ticketAppeals.Any(a =>
+            !a.SubmissionId.HasValue &&
+            !a.TargetQuestionId.HasValue &&
+            (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected));
+        if (hasOpenAppeal)
+        {
+            restriction = "Đang có đơn phúc khảo được xử lý.";
+        }
+        else if (restriction is null && hasResolvedWholeTicketAppeal)
+        {
+            restriction = "Đơn phúc khảo toàn bài thi đã có quyết định xử lý nên không thể gửi lại.";
+        }
+
+        var hasAppeal = ticketAppeals.Count > 0;
         var canAcknowledge = publishedAt.HasValue && !hasAppeal &&
             !ticket.StudentAcknowledgementStatus.Equals("ACKNOWLEDGED", StringComparison.OrdinalIgnoreCase);
 
@@ -369,6 +400,10 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
             CourseCode = ticket.Shift?.Session?.Course?.Code ?? string.Empty,
             Status = ticket.Status,
             IsLocked = ticket.IsLocked,
+            IsAbsent = OfficialExamTicketScoreHelper.IsAbsent(ticket),
+            IsSuspended = OfficialExamTicketScoreHelper.IsSuspended(ticket),
+            HasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket),
+            SuspensionReason = OfficialExamTicketScoreHelper.ExtractSuspensionReason(ticket),
             TotalScore = totalScore,
             PublishedAt = publishedAt,
             PublishedBy = publishedBy,
@@ -380,7 +415,8 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                 (int)Math.Ceiling(hours / 24d),
                 "/api/v1/appeals",
                 publishedAt?.AddHours(hours),
-                canAcknowledge)
+                canAcknowledge,
+                AppealWindowPolicy.WholeTicketOnly(ticket))
         });
     }
 }

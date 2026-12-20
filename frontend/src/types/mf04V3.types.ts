@@ -12,19 +12,12 @@ export type QuestionArchetype =
   | 'AUDIO_PROMPT_ORAL'
 
 export type SlotGradingMode =
-  | 'TRANSCRIPT_RUBRIC'
-  | 'AUDIO_NATIVE_RUBRIC'
-  | 'TEXT_RUBRIC'
-  | 'CROSS_BLOCK_CHECK'
+  'TRANSCRIPT_RUBRIC' | 'AUDIO_NATIVE_RUBRIC' | 'TEXT_RUBRIC' | 'CROSS_BLOCK_CHECK'
 
 export type TicketSlotStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'TIMED_OUT'
 
 export type SlotCompletionReason =
-  | 'MANUAL_NEXT'
-  | 'SLOT_TIMEOUT'
-  | 'SECTION_TIMEOUT'
-  | 'EXAM_SUBMITTED'
-  | 'TICKET_LOCKED'
+  'MANUAL_NEXT' | 'SLOT_TIMEOUT' | 'SECTION_TIMEOUT' | 'EXAM_SUBMITTED' | 'TICKET_LOCKED'
 
 export interface ExamQuestionItemInput {
   orderIndex: number
@@ -67,6 +60,7 @@ export interface KioskQuestionItemDto {
   promptTtsAudioKey: string | null
   promptTtsPresignedUrl: string | null
   promptTtsPresignedExpiresAt: string | null
+  savedWritingDraft?: KioskWritingDraftStateDto | null
 }
 
 export interface KioskWritingDraftStateDto {
@@ -143,7 +137,25 @@ export interface UpdateCourseQuestionTypeRequest {
   archetypeCode?: QuestionArchetype
 }
 
-export interface OfficialBlueprintSlotInput {
+export interface ItemGroupRule {
+  passageCount?: number
+  code: string
+  label: string
+  count: number
+  weight: number
+}
+
+export interface RoleplayRules {
+  minCues: number
+  maxCues: number
+}
+
+interface SlotPresentationRules {
+  itemGroups?: ItemGroupRule[] | null
+  roleplayRules?: RoleplayRules | null
+}
+
+export interface OfficialBlueprintSlotInput extends SlotPresentationRules {
   slotOrderInSection: number
   questionTypeId: string
   cloId: string | null
@@ -162,8 +174,12 @@ export interface OfficialBlueprintSlotInput {
   contextSourceGlobalOrderIndex?: number | null
   gradingMode?: SlotGradingMode | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
 }
 
 export interface OfficialBlueprintSectionInput {
@@ -173,16 +189,18 @@ export interface OfficialBlueprintSectionInput {
   durationMinutes: number
   hasStrictSlotTimers?: boolean
   allowSlotCarryOver?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
   slots: OfficialBlueprintSlotInput[]
 }
 
 export interface SaveOfficialBlueprintRequest {
   name: string
-  requiredSetCount: number
   sections: OfficialBlueprintSectionInput[]
 }
 
-export interface OfficialBlueprintSlotDto {
+export interface OfficialBlueprintSlotDto extends SlotPresentationRules {
+  questionTypeCode?: string | null
   id: string
   sectionId: string
   slotOrderInSection: number
@@ -207,8 +225,12 @@ export interface OfficialBlueprintSlotDto {
   contextSourceGlobalOrderIndex?: number | null
   gradingMode?: SlotGradingMode | null
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
 }
 
 export interface OfficialBlueprintSectionDto {
@@ -219,6 +241,8 @@ export interface OfficialBlueprintSectionDto {
   durationMinutes: number
   hasStrictSlotTimers?: boolean
   allowSlotCarryOver?: boolean
+  scoringRuleNotes?: string | null
+  authoringGuidelineNotes?: string | null
   slots: OfficialBlueprintSlotDto[]
 }
 

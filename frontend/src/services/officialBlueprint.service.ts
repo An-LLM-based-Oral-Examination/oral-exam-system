@@ -11,10 +11,7 @@ import {
   requireRecord,
   unwrapPayload,
 } from './mf04.response'
-import {
-  normalizeQuestionArchetype,
-  normalizeSlotGradingMode,
-} from '@/lib/mf04V4Archetypes'
+import { normalizeQuestionArchetype, normalizeSlotGradingMode } from '@/lib/mf04V4Archetypes'
 import type {
   BlueprintInputMode,
   OfficialBlueprintDto,
@@ -74,6 +71,23 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
       'questionTypeId',
       'Vị trí câu hỏi trong khung đề thiếu loại câu hỏi.',
     ),
+    questionTypeCode: readNullableString(record, 'questionTypeCode'),
+    itemGroups: Array.isArray(record.itemGroups)
+      ? record.itemGroups.map((group) => ({
+          code: String(group.code),
+          passageCount: group.passageCount == null ? undefined : Number(group.passageCount),
+          label: String(group.label),
+          count: Number(group.count),
+          weight: Number(group.weight),
+        }))
+      : null,
+    roleplayRules:
+      record.roleplayRules && typeof record.roleplayRules === 'object'
+        ? {
+            minCues: readNumber(record.roleplayRules as Record<string, unknown>, 'minCues') ?? 0,
+            maxCues: readNumber(record.roleplayRules as Record<string, unknown>, 'maxCues') ?? 10,
+          }
+        : null,
     questionTypeName: readString(record, 'questionTypeName') ?? '',
     archetypeCode,
     cloId: readNullableString(record, 'cloId'),
@@ -93,8 +107,12 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     contextSourceGlobalOrderIndex: readNullableNumber(record, 'contextSourceGlobalOrderIndex'),
     gradingMode,
     maxAudioPlays: readNullableNumber(record, 'maxAudioPlays'),
+    maxReRecordings: readNumber(record, 'maxReRecordings') ?? 1,
+    allowRecordingPlayback: readBoolean(record, 'allowRecordingPlayback') ?? true,
     allowNotepad: readBoolean(record, 'allowNotepad') ?? false,
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
+    scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
+    authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
   }
 }
 
@@ -113,8 +131,12 @@ function normalizeBlueprintSection(value: unknown): OfficialBlueprintSectionDto 
     durationMinutes: readNumber(record, 'durationMinutes') ?? 0,
     hasStrictSlotTimers,
     allowSlotCarryOver,
+    scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
+    authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
     slots: Array.isArray(rawSlots)
-      ? rawSlots.map(normalizeBlueprintSlot).sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
+      ? rawSlots
+          .map(normalizeBlueprintSlot)
+          .sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
       : [],
   }
 }
@@ -192,7 +214,6 @@ export const officialBlueprintService = {
   ): Promise<SaveOfficialBlueprintResponse> {
     const payload: SaveOfficialBlueprintRequest = {
       name: input.name,
-      requiredSetCount: input.requiredSetCount,
       sections: input.sections.map((section) => {
         const hasStrictSlotTimers = section.hasStrictSlotTimers
         const allowSlotCarryOver =

@@ -67,8 +67,8 @@ describe('AdminResetExamDataCard', () => {
         official_exam_sessions: 1,
         ticket_section_states: 2,
         'ai_evaluations(OFFICIAL_EXAM)': 2,
-        'exam_sets(non-sample)': 1,
-        'exam_questions(paper copies & pending inline)': 2,
+        'exam_sets(non-sample-non-official)': 1,
+        'exam_questions(paper copies & pending/excluded inline)': 2,
         appeal_requests: 0,
       },
     })
@@ -78,8 +78,11 @@ describe('AdminResetExamDataCard', () => {
     expect(screen.getByText('Kỳ thi chính thức')).toBeInTheDocument()
     expect(screen.getByText('Trạng thái phần thi')).toBeInTheDocument()
     expect(screen.getByText('Bản ghi chấm điểm AI (thi thật)')).toBeInTheDocument()
-    expect(screen.getByText('Bộ đề thi chính thức (trừ đề mẫu)')).toBeInTheDocument()
-    expect(screen.getByText('Bản sao câu hỏi & câu tạo tay chờ lọc')).toBeInTheDocument()
+    expect(screen.getByText('Bộ đề thi chính thức (trừ đề mẫu & Ngân hàng OFFICIAL)')).toBeInTheDocument()
+    expect(screen.getByText('Bản sao câu hỏi & câu tạo tay chờ/không nhập kho')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Ngân hàng Bộ Đề đã duyệt \(OFFICIAL\)/i),
+    ).toBeInTheDocument()
     expect(screen.queryByText('student_exam_tickets')).not.toBeInTheDocument()
     expect(screen.queryByText('ai_evaluations(OFFICIAL_EXAM)')).not.toBeInTheDocument()
     expect(screen.queryByText('Yêu cầu phúc khảo')).not.toBeInTheDocument()

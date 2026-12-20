@@ -233,7 +233,7 @@ export function AdminSemestersPage() {
         icon={CalendarDays}
         title="Học kỳ & Môn mở"
         count={semesters.length}
-        description="Tạo, cập nhật trạng thái học kỳ và chọn danh mục môn mở giảng dạy theo từng kỳ."
+        description="Thiết lập học kỳ và danh mục môn mở giảng dạy theo từng kỳ."
         meta={
           <span className={adminUi.badgeWarning}>
             <ShieldAlert className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
@@ -342,9 +342,9 @@ export function AdminSemestersPage() {
             </div>
           )
         ) : (
-          <div key={statusFilter} className="eo-panel-swap">
+          <div key={statusFilter}>
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto lg:block">
               <table className={cn(adminUi.table, 'min-w-[780px]')}>
                 <thead className={adminUi.thead}>
                   <tr>
@@ -412,7 +412,7 @@ export function AdminSemestersPage() {
             </div>
 
             {/* Mobile Card List */}
-            <div className={cn(adminUi.cardWell, 'eo-stagger space-y-3 md:hidden')}>
+            <div className={cn(adminUi.cardWell, 'space-y-3 lg:hidden')}>
               {filteredSemesters.map((s) => (
                 <article
                   key={s.id}

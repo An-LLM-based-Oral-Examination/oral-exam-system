@@ -182,13 +182,13 @@ public class AntiCheatLogTests
         spoofResult.IsSuccess.Should().BeFalse();
         spoofResult.Error.Should().StartWith("FORBIDDEN:");
 
-        // 2. Blur 1 keeps IN_PROGRESS; duplicate clientEventId is idempotent
+        // 2. Blur 1..3 keep IN_PROGRESS; duplicate clientEventId is idempotent; 4th blur auto-locks
         var blur1 = await handler.Handle(
             new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 1", "evt-blur-1", boundDeviceId, sessionToken),
             CancellationToken.None);
         blur1.IsSuccess.Should().BeTrue();
         blur1.Value.ViolationCount.Should().Be(1);
-        blur1.Value.RemainingStrikes.Should().Be(1);
+        blur1.Value.RemainingStrikes.Should().Be(OfficialExamRules.WindowBlurLockThreshold - 1);
         blur1.Value.IsLocked.Should().BeFalse();
 
         // Retry same clientEventId "evt-blur-1" -> idempotent!
@@ -199,22 +199,33 @@ public class AntiCheatLogTests
         blur1Dup.Value.Id.Should().Be(blur1.Value.Id);
         blur1Dup.Value.ViolationCount.Should().Be(1);
 
-        var blur2 = await handler.Handle(
-            new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, "Blur 2", "evt-blur-2", boundDeviceId, sessionToken),
+        for (var strike = 2; strike < OfficialExamRules.WindowBlurLockThreshold; strike++)
+        {
+            var warningBlur = await handler.Handle(
+                new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, $"Blur {strike}", $"evt-blur-{strike}", boundDeviceId, sessionToken),
+                CancellationToken.None);
+            warningBlur.IsSuccess.Should().BeTrue();
+            warningBlur.Value.ViolationCount.Should().Be(strike);
+            warningBlur.Value.RemainingStrikes.Should().Be(OfficialExamRules.WindowBlurLockThreshold - strike);
+            warningBlur.Value.IsLocked.Should().BeFalse();
+        }
+
+        var finalBlur = await handler.Handle(
+            new LogAntiCheatEventCommand(owner.Id, ticket.Id, shift.Id, owner.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.Medium, $"Blur {OfficialExamRules.WindowBlurLockThreshold}", $"evt-blur-{OfficialExamRules.WindowBlurLockThreshold}", boundDeviceId, sessionToken),
             CancellationToken.None);
-        blur2.Value.ViolationCount.Should().Be(2);
-        blur2.Value.Severity.Should().Be(AntiCheatSeverity.Critical);
-        blur2.Value.RemainingStrikes.Should().Be(0);
-        blur2.Value.IsLocked.Should().BeTrue();
-        blur2.Value.MaxViolations.Should().Be(1);
-        blur2.Value.LockThreshold.Should().Be(2);
+        finalBlur.Value.ViolationCount.Should().Be(OfficialExamRules.WindowBlurLockThreshold);
+        finalBlur.Value.Severity.Should().Be(AntiCheatSeverity.Critical);
+        finalBlur.Value.RemainingStrikes.Should().Be(0);
+        finalBlur.Value.IsLocked.Should().BeTrue();
+        finalBlur.Value.MaxViolations.Should().Be(OfficialExamRules.MaxAllowedWindowBlurs);
+        finalBlur.Value.LockThreshold.Should().Be(OfficialExamRules.WindowBlurLockThreshold);
 
         var lockedTicket = await context.StudentExamTickets.FindAsync(ticket.Id);
         lockedTicket!.Status.Should().Be(ExamTicketStatus.Locked);
         (await context.AuditLogs.AnyAsync(a => a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION" && a.EntityId == ticket.Id)).Should().BeTrue();
 
-        // Notifier called exactly 2 times (duplicate retry did NOT re-broadcast)
-        mockNotifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        // Notifier called exactly WindowBlurLockThreshold times (duplicate retry did NOT re-broadcast)
+        mockNotifier.Verify(n => n.NotifyAntiCheatEventAsync(It.IsAny<ExamAntiCheatLogDto>(), It.IsAny<CancellationToken>()), Times.Exactly(OfficialExamRules.WindowBlurLockThreshold));
     }
 
     [Theory(DisplayName = "ANTICHEAT-04B: Tín hiệu môi trường nghiêm trọng tự khóa vé ngay lần đầu")]
@@ -419,14 +430,14 @@ public class AntiCheatLogTests
             CancellationToken.None);
         unlockRes.IsSuccess.Should().BeTrue();
 
-        // Trước khi điểm danh lại: bộ đếm được đặt lại và còn 2 lần
+        // Trước khi điểm danh lại: bộ đếm được đặt lại về đủ WindowBlurLockThreshold lần
         var currentTicketHandler = new GetMyWorkstationTicketQueryHandler(context, new GetMyWorkstationTicketQueryValidator());
         var currentAfterUnlock = await currentTicketHandler.Handle(
             new GetMyWorkstationTicketQuery(student.Id, "127.0.0.1", DateTime.UtcNow, deviceB, null),
             CancellationToken.None);
         currentAfterUnlock.IsSuccess.Should().BeTrue(currentAfterUnlock.Error);
         currentAfterUnlock.Value.ViolationCount.Should().Be(0);
-        currentAfterUnlock.Value.RemainingStrikes.Should().Be(2);
+        currentAfterUnlock.Value.RemainingStrikes.Should().Be(OfficialExamRules.WindowBlurLockThreshold);
         currentAfterUnlock.Value.IsKioskLocked.Should().BeFalse();
 
         var stateHandler = new GetOfficialExamTicketStateQueryHandler(context);
@@ -435,7 +446,7 @@ public class AntiCheatLogTests
             CancellationToken.None);
         stateAfterUnlock.IsSuccess.Should().BeTrue();
         stateAfterUnlock.Value.ViolationCount.Should().Be(0);
-        stateAfterUnlock.Value.RemainingStrikes.Should().Be(2);
+        stateAfterUnlock.Value.RemainingStrikes.Should().Be(OfficialExamRules.WindowBlurLockThreshold);
         stateAfterUnlock.Value.IsKioskLocked.Should().BeFalse();
 
         // SV điểm danh lại trên thiết bị mới
@@ -452,27 +463,30 @@ public class AntiCheatLogTests
             CancellationToken.None);
         replayPreUnlock.IsSuccess.Should().BeTrue();
         replayPreUnlock.Value.ViolationCount.Should().Be(0);
-        replayPreUnlock.Value.RemainingStrikes.Should().Be(2);
+        replayPreUnlock.Value.RemainingStrikes.Should().Be(OfficialExamRules.WindowBlurLockThreshold);
         replayPreUnlock.Value.IsLocked.Should().BeFalse();
 
-        // Lần đầu sau mở khóa chỉ cảnh báo; lần thứ hai khóa lại thành LOCKED
-        var warningRes = await logHandler.Handle(
-            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur sau mở khóa 1", "post-blur-1", deviceB, tokenB),
-            CancellationToken.None);
-        warningRes.IsSuccess.Should().BeTrue();
-        warningRes.Value.RemainingStrikes.Should().Be(1);
-        warningRes.Value.IsLocked.Should().BeFalse();
+        // Các lần đầu sau mở khóa chỉ cảnh báo; đến lần WindowBlurLockThreshold khóa lại thành LOCKED
+        for (var i = 1; i < OfficialExamRules.WindowBlurLockThreshold; i++)
+        {
+            var warningRes = await logHandler.Handle(
+                new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, $"Blur sau mở khóa {i}", $"post-blur-{i}", deviceB, tokenB),
+                CancellationToken.None);
+            warningRes.IsSuccess.Should().BeTrue();
+            warningRes.Value.RemainingStrikes.Should().Be(OfficialExamRules.WindowBlurLockThreshold - i);
+            warningRes.Value.IsLocked.Should().BeFalse();
+        }
 
         var relockRes = await logHandler.Handle(
-            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, "Blur sau mở khóa 2", "post-blur-2", deviceB, tokenB),
+            new LogAntiCheatEventCommand(student.Id, ticket.Id, shift.Id, student.Id, AntiCheatEventType.WindowBlur, AntiCheatSeverity.High, $"Blur sau mở khóa {OfficialExamRules.WindowBlurLockThreshold}", $"post-blur-{OfficialExamRules.WindowBlurLockThreshold}", deviceB, tokenB),
             CancellationToken.None);
         relockRes.IsSuccess.Should().BeTrue();
-        relockRes.Value.ViolationCount.Should().Be(2);
+        relockRes.Value.ViolationCount.Should().Be(OfficialExamRules.WindowBlurLockThreshold);
         relockRes.Value.RemainingStrikes.Should().Be(0);
         relockRes.Value.IsLocked.Should().BeTrue();
 
-        // Toàn bộ 4 bản ghi lịch sử vẫn còn nguyên trong CSDL kiểm toán
-        (await context.ExamAntiCheatLogs.CountAsync(l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur)).Should().Be(4);
+        // Toàn bộ 2 * WindowBlurLockThreshold bản ghi lịch sử vẫn còn nguyên trong CSDL kiểm toán
+        (await context.ExamAntiCheatLogs.CountAsync(l => l.TicketId == ticket.Id && l.EventType == AntiCheatEventType.WindowBlur)).Should().Be(OfficialExamRules.WindowBlurLockThreshold * 2);
     }
 
     [Fact(DisplayName = "ANTICHEAT-06: Chuẩn hóa độ phân giải 1µs PostgreSQL tránh rơi blur ngay sau mở khóa và GetAntiCheatLogs tính đúng RemainingStrikes")]
@@ -536,6 +550,6 @@ public class AntiCheatLogTests
         var logsRes = await queryHandler.Handle(new GetAntiCheatLogsQuery(shift.Id, ticket.Id, officer.Id), CancellationToken.None);
         logsRes.IsSuccess.Should().BeTrue();
         logsRes.Value.Should().HaveCount(5);
-        logsRes.Value.Should().OnlyContain(l => l.RemainingStrikes == 2);
+        logsRes.Value.Should().OnlyContain(l => l.RemainingStrikes == OfficialExamRules.WindowBlurLockThreshold);
     }
 }

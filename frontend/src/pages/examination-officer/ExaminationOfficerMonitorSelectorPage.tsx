@@ -19,7 +19,6 @@ import {
   formatRoomLabLabel,
   getShiftStatusMeta,
 } from '@/components/examination-officer/eoFormatters'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
 import { userMessage } from '@/lib/userMessage'
 
@@ -318,7 +317,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
             <span className={eoUi.bannerPill}>{filteredShifts.length} ca</span>
           </div>
           <p className={eoUi.pageSubtitle}>
-            Ưu tiên ca đang diễn ra và ca sắp bắt đầu gần nhất lên đầu danh sách.
+            Theo dõi điểm danh, thiết bị dự thi và cảnh báo quy chế theo ca.
           </p>
         </div>
         <button
@@ -428,7 +427,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
 
         <div
           key={`${statusFilter}-${semesterFilter}-${safePageNumber}`}
-          className={cn(eoUi.cardGridWell, 'eo-stagger grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
+          className={cn(eoUi.cardGridWell, 'grid gap-3.5 md:grid-cols-2 xl:grid-cols-3')}
         >
           {loading && shifts.length === 0 ? (
             <div className="col-span-full">
@@ -445,7 +444,6 @@ export function ExaminationOfficerMonitorSelectorPage() {
             return (
               <article
                 key={shift.id}
-                {...eoSpotlightHandlers}
                 onClick={(event) => {
                   if (shouldIgnoreRowClick(event)) return
                   navigate(`/examination-officer/monitor/${shift.id}`)
@@ -499,7 +497,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
                     <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
                       <div
                         className={cn(
-                          'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                          'h-full rounded-full transition-[width] duration-300',
                           isLive ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
                         )}
                         style={{ width: `${fillRatio}%` }}

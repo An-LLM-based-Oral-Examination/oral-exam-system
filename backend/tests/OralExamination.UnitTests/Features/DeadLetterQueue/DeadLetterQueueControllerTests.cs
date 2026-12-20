@@ -205,7 +205,9 @@ public class DeadLetterQueueControllerTests
         var forbiddenResult = officialResult.Should().BeOfType<ObjectResult>().Subject;
         forbiddenResult.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         var problem = forbiddenResult.Value.Should().BeOfType<ProblemDetails>().Subject;
-        problem.Detail.Should().Contain("FORBIDDEN");
+        problem.Title.Should().Be("Forbidden");
+        problem.Detail.Should().Contain("Quản trị viên chỉ quản lý");
+        problem.Detail.Should().NotStartWith("FORBIDDEN:");
     }
 
     [Fact(DisplayName = "4c. GetDlqTasks (/api/v1/dlq/tasks) cô lập tuyệt đối admin (MF-01/02/05) và examination_officer (MF-04)")]
@@ -364,7 +366,9 @@ public class DeadLetterQueueControllerTests
         var forbiddenResult = actionResult.Should().BeOfType<ObjectResult>().Subject;
         forbiddenResult.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         var problem = forbiddenResult.Value.Should().BeOfType<ProblemDetails>().Subject;
-        problem.Detail.Should().Contain("FORBIDDEN");
+        problem.Title.Should().Be("Forbidden");
+        problem.Detail.Should().Contain("Chỉ có Quản trị viên (Admin)");
+        problem.Detail.Should().NotStartWith("FORBIDDEN:");
     }
 
     [Fact(DisplayName = "11. ReplayDlqTask trả về 404 NotFound khi không tìm thấy tác vụ DLQ")]

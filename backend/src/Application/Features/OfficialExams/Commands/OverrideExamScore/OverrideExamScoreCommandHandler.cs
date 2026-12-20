@@ -136,17 +136,41 @@ public sealed class OverrideExamScoreCommandHandler
                 "CONFLICT: Vé thi đã được chốt vắng thi ([ABSENT]). Không thể ghi đè điểm trực tiếp trên phiếu vắng.");
         }
 
+        var shift = await _context.RealExamSessionShifts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
+
         if (OfficialExamTicketScoreHelper.IsViolationLocked(ticket))
         {
-            var shift = await _context.RealExamSessionShifts
-                .AsNoTracking()
-                .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
             if (shift is not null
                 && ExamShiftWindow.IsOpenStatus(shift.Status)
                 && ExamShiftWindow.ContainsWithSubmissionGrace(shift, DateTime.UtcNow))
             {
                 return Result<OverrideExamScoreResponseDto>.Failure(
                     "CONFLICT: Ca thi đang diễn ra và vé thi đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.");
+            }
+        }
+
+        if (shift is not null)
+        {
+            if (string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "CONFLICT: Ca thi đã bị hủy, không thể hậu kiểm hoặc chỉnh sửa điểm.");
+            }
+
+            if (string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "CONFLICT: Ca thi chưa diễn ra, không thể hậu kiểm hoặc chỉnh sửa điểm.");
+            }
+
+            if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                && shift.EndTime != default
+                && DateTime.UtcNow < NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod))
+            {
+                return Result<OverrideExamScoreResponseDto>.Failure(
+                    "CONFLICT: Ca thi chưa kết thúc (bao gồm thời gian ân hạn nộp bài), không thể hậu kiểm hoặc chỉnh sửa điểm.");
             }
         }
 
@@ -183,6 +207,11 @@ public sealed class OverrideExamScoreCommandHandler
             ?? 0.00m;
 
         ExamQuestionSubmission? targetSubmission = null;
+        if (request.SubmissionId.GetValueOrDefault() == Guid.Empty &&
+            OfficialExamTicketScoreHelper.HasPendingPronunciationReview(ticket))
+            return Result<OverrideExamScoreResponseDto>.Failure(
+                "UNPROCESSABLE: Giảng viên cần xác nhận phát âm từng từ trước khi ghi đè điểm toàn vé.");
+
         if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty)
         {
             targetSubmission = ticket.Submissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
@@ -308,17 +337,61 @@ public sealed class OverrideExamScoreCommandHandler
                 {
                     matchedCriterion = fallbackCriterion;
                 }
+                else
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        $"VALIDATION: Tiêu chí '{detail.CriterionId}' không tồn tại trong hệ thống.");
+                }
 
-                if (matchedCriterion is not null && detail.AuditedScore > matchedCriterion.MaxScore)
+                if (detail.AuditedScore > matchedCriterion.MaxScore)
                 {
                     return Result<OverrideExamScoreResponseDto>.Failure(
                         $"VALIDATION: Điểm hậu kiểm ({detail.AuditedScore:F2}) của tiêu chí '{matchedCriterion.CriterionName}' vượt quá điểm tối đa ({matchedCriterion.MaxScore:F2}).");
+                }
+            }
+
+            var deduplicatedForSum = request.CriterionDetails
+                .GroupBy(d => (SubmissionId: d.SubmissionId ?? fallbackSubIdForValidation, d.CriterionId))
+                .Select(g => g.Last())
+                .ToList();
+            var groupedBySubmission = deduplicatedForSum
+                .GroupBy(d => d.SubmissionId ?? fallbackSubIdForValidation)
+                .ToList();
+            if (groupedBySubmission.Count == 1)
+            {
+                var criterionSum = groupedBySubmission[0].Sum(d => d.AuditedScore);
+                if (Math.Abs(criterionSum - request.AuditedScore) > 0.05m)
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        $"VALIDATION: Tổng điểm các tiêu chí chi tiết ({criterionSum:F2}) không khớp với điểm hậu kiểm ({request.AuditedScore:F2}, sai số cho phép <= 0.05).");
+                }
+            }
+            else if (groupedBySubmission.Count > 1)
+            {
+                var groupEntries = groupedBySubmission
+                    .Select(g => (SubmissionId: g.Key, Sum: g.Sum(d => d.AuditedScore)))
+                    .ToList();
+                if (groupEntries.Any(entry => entry.Sum > 10.05m))
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        "VALIDATION: Tổng điểm các tiêu chí của một câu hỏi vượt quá thang điểm 10.00.");
+                }
+
+                var expectedGroupScore = ComputeExpectedMultiSubmissionScore(
+                    groupEntries,
+                    nonDraftById,
+                    examSetQuestions);
+                if (Math.Abs(expectedGroupScore - request.AuditedScore) > 0.05m)
+                {
+                    return Result<OverrideExamScoreResponseDto>.Failure(
+                        $"VALIDATION: Tổng điểm trọng số các tiêu chí chi tiết ({expectedGroupScore:F2}) không khớp với điểm hậu kiểm ({request.AuditedScore:F2}, sai số cho phép <= 0.05).");
                 }
             }
         }
 
         if (targetSubmission is not null)
         {
+            targetSubmission.RequiresPronunciationReview = false;
             targetSubmission.FinalScore = roundedAuditedScore;
             targetSubmission.GradingStatus = "audited";
 
@@ -342,7 +415,7 @@ public sealed class OverrideExamScoreCommandHandler
                 }
             }
 
-            foreach (var sibling in nonDraftSubmissions.Where(s => s.Id != targetSubmission.Id))
+            foreach (var sibling in nonDraftSubmissions.Where(s => s.Id != targetSubmission.Id && !s.RequiresPronunciationReview))
             {
                 sibling.FinalScore ??= sibling.AiScore;
             }
@@ -351,6 +424,9 @@ public sealed class OverrideExamScoreCommandHandler
         {
             foreach (var submission in nonDraftSubmissions)
             {
+                // Ghi đè toàn vé là quyết định cuối của Giám khảo: gỡ cờ duyệt từng từ để vé không kẹt
+                // ở OfficialExamTicketScoreHelper.HasPendingPronunciationReview (khóa vé/chốt ca/công bố).
+                submission.RequiresPronunciationReview = false;
                 submission.FinalScore = roundedAuditedScore;
                 submission.GradingStatus = "audited";
             }
@@ -447,7 +523,24 @@ public sealed class OverrideExamScoreCommandHandler
             }
         }
 
-        ticket.Status = ExamTicketStatus.Audited;
+        // Chỉ nâng trạng thái vé từ Kiosk auto-lock (LOCKED && !IsLocked) hoặc SUBMITTED (bài lỗi AI/DLQ)
+        // sang AUDITED khi override toàn vé HOẶC 100% submission non-draft khác đã có điểm hợp lệ và không còn failed/đang chấm.
+        // Vé vẫn giữ IsLocked = false cho tới khi xác nhận từng bài hoặc chốt điểm toàn ca.
+        var isWholeTicketOverride = targetSubmission is null;
+        var allNonDraftSubmissionsScored = nonDraftSubmissions.All(s =>
+            !string.Equals(s.GradingStatus, "failed", StringComparison.OrdinalIgnoreCase)
+            && OfficialExamTicketScoreHelper.IsValidScore(s.FinalScore ?? s.AiScore)
+            && (s.GradingJob is null
+                || (!string.Equals(s.GradingJob.Status, "pending", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(s.GradingJob.Status, "processing", StringComparison.OrdinalIgnoreCase))));
+
+        if (((ticket.Status == ExamTicketStatus.Locked && !ticket.IsLocked)
+                || ticket.Status == ExamTicketStatus.Submitted)
+            && (isWholeTicketOverride || allNonDraftSubmissionsScored))
+        {
+            ticket.Status = ExamTicketStatus.Audited;
+        }
+        // Other adjustments preserve the ticket status until individual confirmation.
 
         _context.AuditLogs.Add(new AuditLog
         {
@@ -476,4 +569,63 @@ public sealed class OverrideExamScoreCommandHandler
             AuditedAt = audit.AuditedAt
         });
     }
+
+    private static decimal ComputeExpectedMultiSubmissionScore(
+        IReadOnlyList<(Guid? SubmissionId, decimal Sum)> groupEntries,
+        IReadOnlyDictionary<Guid, ExamQuestionSubmission> nonDraftById,
+        IReadOnlyList<ExamSetQuestion>? examSetQuestions)
+    {
+        if (examSetQuestions is { Count: > 0 })
+        {
+            var slotByQuestionId = examSetQuestions
+                .GroupBy(esq => esq.ExamQuestionId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var totalWeight = 0m;
+            var weightedSum = 0m;
+            var allWeighted = true;
+
+            foreach (var entry in groupEntries)
+            {
+                if (!entry.SubmissionId.HasValue
+                    || !nonDraftById.TryGetValue(entry.SubmissionId.Value, out var sub)
+                    || !slotByQuestionId.TryGetValue(sub.ExamQuestionId, out var esq)
+                    || esq.StructureSlot is not { MaxPoints: > 0m })
+                {
+                    allWeighted = false;
+                    break;
+                }
+
+                var effectiveWeight = esq.StructureSlot.MaxPoints;
+                if (sub.QuestionItemId.HasValue && esq.ExamQuestion?.Items is { Count: > 0 } items)
+                {
+                    var item = items.FirstOrDefault(i => i.Id == sub.QuestionItemId.Value);
+                    var totalInternalWeight = items.Sum(i => i.InternalWeight > 0m ? i.InternalWeight : 1m);
+                    if (item is not null && totalInternalWeight > 0m)
+                    {
+                        var itemWeight = item.InternalWeight > 0m ? item.InternalWeight : 1m;
+                        effectiveWeight = esq.StructureSlot.MaxPoints * (itemWeight / totalInternalWeight);
+                    }
+                }
+
+                totalWeight += effectiveWeight;
+                weightedSum += entry.Sum * effectiveWeight;
+            }
+
+            if (allWeighted && totalWeight > 0m)
+            {
+                return weightedSum / totalWeight;
+            }
+        }
+
+        return groupEntries.Average(entry => entry.Sum);
+    }
+
+    private static DateTime NormalizeUtc(DateTime value) =>
+        value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
 }

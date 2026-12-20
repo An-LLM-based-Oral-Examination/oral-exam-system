@@ -109,7 +109,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         id: 'session-1',
         courseId: 'course-1',
         title: 'PRN231 · FE',
-        examDate: '2026-11-20',
+        examDate: '2099-11-20',
         hasFollowUp: false,
         maxFollowUpQuestions: 2,
         examInputMode: 'VoiceOnly',
@@ -124,8 +124,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1',
           roomLab: 'LAB-301',
-          startTime: '2026-11-20T08:00:00.000Z',
-          endTime: '2026-11-20T09:30:00.000Z',
+          startTime: '2099-11-20T08:00:00.000Z',
+          endTime: '2099-11-20T09:30:00.000Z',
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -142,8 +142,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1',
           roomLab: 'LAB-301',
-          startTime: '2026-11-20T08:00:00.000Z',
-          endTime: '2026-11-20T09:30:00.000Z',
+          startTime: '2099-11-20T08:00:00.000Z',
+          endTime: '2099-11-20T09:30:00.000Z',
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -154,7 +154,10 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           maxSeats: 24,
         },
       ])
-    vi.mocked(officialExamService.getExamSets).mockResolvedValue([handedOverExamSet as never])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([
+      handedOverExamSet as never,
+      { ...handedOverExamSet, id: 'set-2', code: 'PRN231-02' } as never,
+    ])
     vi.mocked(officialExamService.publishShift).mockResolvedValue({
       success: true,
       shiftId: 'shift-1',
@@ -856,7 +859,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(await screen.findByRole('button', { name: /Công bố điểm/i })).toBeDisabled()
   })
 
-  it('allows 1-click Bắt đầu ca and Kết thúc ca transitions directly from Step 5', async () => {
+  it('starts and ends a shift in Step 5 and shows progress until grading is finalized', async () => {
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'session-1',
@@ -988,10 +991,11 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
     expect((await screen.findAllByText('Đã kết thúc')).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Kết thúc ca' })).not.toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: /Công bố điểm/i })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'Xem tiến độ' })).toHaveAttribute(
       'href',
       '/examination-officer/grades/shift-quick-1',
     )
+    expect(screen.queryByRole('link', { name: /Công bố điểm/i })).not.toBeInTheDocument()
   })
 
   it('BatchShiftCreatorModal auto-fills available staff on mount, keeps autoFillStaff pure under React.StrictMode, avoids cross-shift busy staff, and accepts 1..40 seats', async () => {

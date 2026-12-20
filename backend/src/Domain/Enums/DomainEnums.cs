@@ -34,16 +34,6 @@ public static class QuestionDifficulty
     public static readonly string[] All = { Easy, Medium, Hard, Progressive };
 }
 
-public static class PracticeDifficulty
-{
-    public const string Easy = "easy";
-    public const string Medium = "medium";
-    public const string Hard = "hard";
-    public const string Progressive = "progressive";
-
-    public static readonly string[] All = { Easy, Medium, Hard, Progressive };
-}
-
 public static class QuestionSource
 {
     public const string Manual = "manual";
@@ -159,6 +149,27 @@ public static class QuestionArchetype
             OralClozeReadAloud => SlotGradingMode.AudioNativeRubric,
             _ => SlotGradingMode.TranscriptRubric
         };
+
+    public static string GetDefaultGradingMode(string? archetypeCode, bool isEnglishProgram, string? questionTypeCode = null) =>
+        archetypeCode switch
+        {
+            TextWriting => SlotGradingMode.TextRubric,
+            OralReproduction => SlotGradingMode.CrossBlockCheck,
+            OralClozeReadAloud or AiRoleplay or AudioPromptOral => SlotGradingMode.AudioNativeRubric,
+            StimulusMultiOral when isEnglishProgram
+                || string.Equals(questionTypeCode, "READING_MULTI_ORAL", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(questionTypeCode, "LISTENING_SPEAKING", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(questionTypeCode, "CUE_CARD_MULTI", StringComparison.OrdinalIgnoreCase)
+                => SlotGradingMode.AudioNativeRubric,
+            _ => SlotGradingMode.TranscriptRubric
+        };
+
+    public static bool RequiresVoiceOnly(string? archetypeCode, string? gradingMode) =>
+        archetypeCode is TextWriting or OralClozeReadAloud or OralReproduction or AiRoleplay or AudioPromptOral
+        || string.Equals(gradingMode, SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase);
+
+    public static bool ForbidsFollowUp(string? archetypeCode) =>
+        archetypeCode is TextWriting or OralClozeReadAloud or OralReproduction or AudioPromptOral;
 
     public static bool IsCompatibleWithGradingMode(string? archetypeCode, string? gradingMode) =>
         archetypeCode switch

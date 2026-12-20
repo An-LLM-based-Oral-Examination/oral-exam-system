@@ -39,10 +39,12 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         var data = await TestData.OfficialAsync(context);
         var officer = new User { Email = $"{Guid.NewGuid():N}@officer.test", FullName = "Officer",
             Role = UserRole.ExaminationOfficer, IsActive = true };
-        context.Users.Add(officer);
+        var proctor = new User { Email = $"{Guid.NewGuid():N}@proctor.test", FullName = "Proctor",
+            Role = UserRole.Proctor, IsActive = true };
+        context.Users.AddRange(officer, proctor);
         data.Ticket.Shift.StartTime = DateTime.UtcNow.AddDays(2);
         data.Ticket.Shift.EndTime = DateTime.UtcNow.AddDays(2).AddHours(1);
-        data.Ticket.Shift.ProctorUserId = officer.Id;
+        data.Ticket.Shift.ProctorUserId = proctor.Id;
         data.Ticket.Shift.ExaminerUserId = data.Academic.Lecturer.Id;
         data.Ticket.Status = ExamTicketStatus.Scheduled;
         data.Ticket.AudioObjectKey = null;
@@ -181,8 +183,8 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         // Read through a new context to exercise the PostgreSQL jsonb value converter.
         await using var updating = database.CreateContext();
         var result = await new UpdateExamShiftCommandHandler(updating).Handle(new(officer.Id, officer.Role,
-            data.Ticket.ShiftId, "Updated after attendance", "Lab 2", DateTime.UtcNow.AddDays(3),
-            DateTime.UtcNow.AddDays(3).AddHours(1), proctorId, data.Academic.Lecturer.Id), default);
+            data.Ticket.ShiftId, "Updated after attendance", "Lab 2", data.Ticket.Shift.StartTime,
+            data.Ticket.Shift.EndTime, proctorId, data.Academic.Lecturer.Id), default);
         result.IsSuccess.Should().Be(allowed, result.Error);
         if (!allowed) result.Error.Should().Be(ShiftMutationErrors.HasUsedTickets);
         await using var verify = database.CreateContext();
@@ -285,13 +287,28 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
                 Role = UserRole.Student,
                 IsActive = true
             };
+            // Two occupied seats in the destination require two distinct handed-over papers.
+            var original = data.Ticket.SessionSet!;
+            seed.OfficialExamSessionSets.Add(new OfficialExamSessionSet
+            {
+                SessionId = original.SessionId,
+                SemesterId = original.SemesterId,
+                CourseId = original.CourseId,
+                StructureId = original.StructureId,
+                HandedOverBy = original.HandedOverBy,
+                ExamSet = new ExamSet
+                {
+                    CourseId = original.CourseId, StructureId = original.StructureId,
+                    SetCode = "IT-SPARE", Status = ExamSetStatus.Official
+                }
+            });
             var targetShift = new RealExamSessionShift
             {
                 SessionId = data.Ticket.Shift.SessionId,
                 ShiftName = "Integration shift 2",
                 RoomLab = "Lab 202",
-                StartTime = DateTime.UtcNow.AddDays(2),
-                EndTime = DateTime.UtcNow.AddDays(2).AddHours(1),
+                StartTime = data.Ticket.Shift.StartTime,
+                EndTime = data.Ticket.Shift.EndTime,
                 ProctorUserId = officer.Id,
                 ExaminerUserId = data.Academic.Lecturer.Id,
                 MaxSeats = 24,
@@ -339,6 +356,7 @@ public class OfficialShiftMutationPostgresTests(PostgresFixture fixture)
         moved.IsSuccess.Should().BeTrue(moved.Error);
         moved.Value.ShiftId.Should().Be(targetShiftId);
         moved.Value.SeatNumber.Should().Be(2);
+        moved.Value.SessionSetId.Should().NotBeNull();
         moved.Value.SessionSetId.Should().NotBe(data.Ticket.SessionSetId!.Value);
 
         await using var verify = database.CreateContext();

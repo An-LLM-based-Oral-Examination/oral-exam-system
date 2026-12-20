@@ -1,4 +1,6 @@
 using MediatR;
+using Microsoft.AspNetCore.SignalR;
+using OralExamination.API.Hubs;
 using OralExamination.Application.Features.InClassShifts.Commands.CloseDueInClassShifts;
 using OralExamination.Application.Features.InClassShifts.Commands.ExpirePersonalInClassExams;
 
@@ -44,10 +46,40 @@ public sealed class InClassShiftAutoCloseWorker : BackgroundService
         {
             using var scope = _scopeFactory.CreateScope();
             var sender = scope.ServiceProvider.GetRequiredService<ISender>();
-            var closed = await sender.Send(new CloseDueInClassShiftsCommand(), cancellationToken);
+            var hubContext = scope.ServiceProvider.GetService<IHubContext<InClassShiftHub, IInClassShiftClient>>();
+
+            var closedShifts = new List<ClosedInClassShiftSummary>();
+            var closed = await sender.Send(new CloseDueInClassShiftsCommand(closedShifts), cancellationToken);
             if (closed > 0)
             {
                 _logger.LogInformation("Đã tự đóng {Count} ca kiểm tra tới giờ.", closed);
+
+                if (hubContext is not null && closedShifts.Count > 0)
+                {
+                    foreach (var closedShift in closedShifts)
+                    {
+                        try
+                        {
+                            await hubContext.Clients
+                                .Group(InClassShiftHub.AudienceGroupName(closedShift.Id))
+                                .InClassShiftClosed(new
+                                {
+                                    shiftId = closedShift.Id,
+                                    shiftName = closedShift.ShiftName,
+                                    status = closedShift.Status,
+                                    closedAtUtc = closedShift.ClosedAtUtc,
+                                    reason = "AUTO_CLOSE_DUE"
+                                });
+                        }
+                        catch (Exception broadcastEx) when (broadcastEx is not OperationCanceledException)
+                        {
+                            _logger.LogWarning(
+                                broadcastEx,
+                                "Không thể phát thông báo SignalR InClassShiftClosed cho ca {ShiftId}.",
+                                closedShift.Id);
+                        }
+                    }
+                }
             }
 
             var expired = await sender.Send(new ExpirePersonalInClassExamsCommand(), cancellationToken);

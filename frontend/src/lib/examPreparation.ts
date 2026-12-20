@@ -72,6 +72,7 @@ export const MF04_V4_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Phiên bản bản nháp bài viết không hợp lệ (bắt buộc là số nguyên từ 1 trở lên).',
   SLOT_NOT_STARTED: 'Vị trí câu hỏi này chưa được kích hoạt.',
   SLOT_NOT_TIMED_OUT: 'Vị trí câu hỏi này chưa hết thời gian theo đồng hồ máy chủ.',
+  SLOT_PREPARING: 'Chưa hết thời gian chuẩn bị.',
   UNANSWERED_QUESTIONS_IN_SLOT:
     'Vẫn còn câu hỏi chưa hoàn tất trong vị trí này. Hãy xác nhận nếu bạn muốn chuyển tiếp.',
   SLOT_NOT_FOUND: 'Không tìm thấy vị trí câu hỏi tương ứng trên vé thi.',

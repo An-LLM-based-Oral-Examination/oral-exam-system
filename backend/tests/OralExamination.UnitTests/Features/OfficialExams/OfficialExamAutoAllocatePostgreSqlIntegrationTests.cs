@@ -38,6 +38,9 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
         var classId = Guid.NewGuid();
         var sessionId = Guid.NewGuid();
         var studentIds = new List<Guid>(50);
+        var staffIds = new List<Guid>(6);
+        var proctorIds = new List<Guid>(3);
+        var examinerIds = new List<Guid>(3);
 
         await using var seed = NewContext();
         (await seed.Database.CanConnectAsync()).Should().BeTrue("PostgreSQL integration database must be available");
@@ -53,13 +56,14 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             IsActive = true
         });
 
+        var examDay = DateTime.UtcNow.Date.AddDays(2);
         seed.Semesters.Add(new Semester
         {
             Id = semesterId,
             Code = $"MF4{suffix[..6]}",
             Name = "MF04 Integration Semester",
-            StartDate = new DateOnly(2026, 9, 1),
-            EndDate = new DateOnly(2026, 12, 31),
+            StartDate = DateOnly.FromDateTime(examDay.AddMonths(-1)),
+            EndDate = DateOnly.FromDateTime(examDay.AddMonths(1)),
             IsActive = true
         });
 
@@ -92,7 +96,7 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             CourseId = courseId,
             SemesterId = semesterId,
             Title = $"Kỳ thi tích hợp {suffix}",
-            ExamDate = new DateOnly(2026, 12, 18),
+            ExamDate = DateOnly.FromDateTime(examDay),
             Status = "scheduled",
             CreatedBy = officerId
         });
@@ -129,6 +133,35 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             });
         }
 
+        for (var roomIndex = 1; roomIndex <= 3; roomIndex++)
+        {
+            var proctorId = Guid.NewGuid();
+            var examinerId = Guid.NewGuid();
+            proctorIds.Add(proctorId);
+            examinerIds.Add(examinerId);
+            staffIds.Add(proctorId);
+            staffIds.Add(examinerId);
+            seed.Users.AddRange(
+                new User
+                {
+                    Id = proctorId,
+                    Email = $"proctor{roomIndex}-{suffix}@fpt.test",
+                    FullName = $"Giám thị {roomIndex}",
+                    Username = $"proc{roomIndex}_{suffix[..6]}",
+                    Role = UserRole.Proctor,
+                    IsActive = true
+                },
+                new User
+                {
+                    Id = examinerId,
+                    Email = $"examiner{roomIndex}-{suffix}@fpt.test",
+                    FullName = $"Giám khảo {roomIndex}",
+                    Username = $"exam{roomIndex}_{suffix[..6]}",
+                    Role = UserRole.Lecturer,
+                    IsActive = true
+                });
+        }
+
         await seed.SaveChangesAsync();
 
         try
@@ -140,17 +173,17 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
                         officerId,
                         sessionId,
                         "Ca Tích Hợp",
-                        new DateTime(2026, 12, 18, 1, 0, 0, DateTimeKind.Utc),
-                        new DateTime(2026, 12, 18, 3, 0, 0, DateTimeKind.Utc),
+                        examDay.AddHours(1),
+                        examDay.AddHours(3),
                         new[]
                         {
-                            new BatchOpenExamShiftRoomDto { RoomLab = $"L1-{suffix[..5]}", MaxSeats = 24 },
-                            new BatchOpenExamShiftRoomDto { RoomLab = $"L2-{suffix[..5]}", MaxSeats = 24 },
-                            new BatchOpenExamShiftRoomDto { RoomLab = $"L3-{suffix[..5]}", MaxSeats = 24 }
+                            new BatchOpenExamShiftRoomDto { RoomLab = $"L1-{suffix[..5]}", MaxSeats = 24, ProctorUserId = proctorIds[0], ExaminerUserId = examinerIds[0] },
+                            new BatchOpenExamShiftRoomDto { RoomLab = $"L2-{suffix[..5]}", MaxSeats = 24, ProctorUserId = proctorIds[1], ExaminerUserId = examinerIds[1] },
+                            new BatchOpenExamShiftRoomDto { RoomLab = $"L3-{suffix[..5]}", MaxSeats = 24, ProctorUserId = proctorIds[2], ExaminerUserId = examinerIds[2] }
                         }),
                     CancellationToken.None);
 
-                openResult.IsSuccess.Should().BeTrue();
+                openResult.IsSuccess.Should().BeTrue(openResult.Error);
             }
 
             await using var holder = NewContext();
@@ -232,7 +265,7 @@ public sealed class OfficialExamAutoAllocatePostgreSqlIntegrationTests
             await cleanup.Classes.Where(c => c.Id == classId).ExecuteDeleteAsync();
             await cleanup.Courses.Where(c => c.Id == courseId).ExecuteDeleteAsync();
             await cleanup.Semesters.Where(s => s.Id == semesterId).ExecuteDeleteAsync();
-            var allUserIds = studentIds.Append(officerId).ToList();
+            var allUserIds = studentIds.Concat(staffIds).Append(officerId).ToList();
             await cleanup.Users.Where(u => allUserIds.Contains(u.Id)).ExecuteDeleteAsync();
         }
     }

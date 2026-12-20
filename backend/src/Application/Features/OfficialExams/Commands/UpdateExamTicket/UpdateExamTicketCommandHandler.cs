@@ -217,26 +217,10 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         if (sourceShift.IsExamPublished
             || sourceShift.PublishedAt.HasValue
             || !string.Equals(sourceShift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
-            || sourceShift.StartTime <= nowUtc)
+            || OfficialExamSchedulingHelper.NormalizeUtc(sourceShift.EndTime) <= nowUtc)
         {
             return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Phòng thi hiện tại đã mở đề, đã tới giờ bắt đầu hoặc không còn ở trạng thái chưa mở ca, không thể đổi ghế hoặc chuyển phòng.");
-        }
-
-        if (!string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
-            || !string.IsNullOrWhiteSpace(ticket.DeviceId)
-            || ticket.DeviceLockedAt.HasValue
-            || !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash)
-            || ticket.DeviceUnlockCount > 0
-            || ticket.SubmittedAt.HasValue
-            || ticket.AudioObjectKey != null
-            || ticket.AudioR2Url != null
-            || ticket.AudioHashSha256 != null
-            || ticket.AudioVerifiedAt.HasValue
-            || ticket.LecturerAudit != null)
-        {
-            return Result<ExamTicketResponse>.Failure(
-                "CONFLICT: Vé thi đã được điểm danh, gắn thiết bị, nộp bài hoặc hậu kiểm, không thể chỉnh sửa.");
+                "CONFLICT: Phòng thi hiện tại đã mở đề, đã quá giờ kết thúc hoặc không còn ở trạng thái chưa mở ca, không thể đổi ghế hoặc chuyển phòng.");
         }
 
         if (await _context.ExamQuestionSubmissions.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken))
@@ -249,14 +233,11 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã có nhật ký giám sát an ninh, không thể chỉnh sửa.");
         }
 
-        if (await _context.AppealRequests.AsNoTracking().AnyAsync(a => a.TicketId == ticket.Id, cancellationToken))
+        var singleTicketQuery = _context.StudentExamTickets.Where(t => t.Id == ticket.Id);
+        if (await ShiftMutationGuard.HasProtectedTicketActivityAsync(_context, singleTicketQuery, cancellationToken))
         {
-            return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã có đơn phúc khảo liên quan, không thể chỉnh sửa.");
-        }
-
-        if (await ShiftMutationGuard.HasInProgressAttendanceHistoryAsync(_context, ticket.Id, cancellationToken))
-        {
-            return Result<ExamTicketResponse>.Failure("CONFLICT: Vé thi đã từng được điểm danh vào thi, không thể chỉnh sửa.");
+            return Result<ExamTicketResponse>.Failure(
+                "CONFLICT: Vé thi đã được điểm danh, gắn thiết bị, có ảnh xác minh, yêu cầu thoát khẩn cấp, đơn phúc khảo, nộp bài hoặc hậu kiểm, không thể chỉnh sửa.");
         }
 
         var isRoomChange = targetShiftId != sourceShift.Id;
@@ -282,10 +263,10 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
             if (loadedTarget.IsExamPublished
                 || loadedTarget.PublishedAt.HasValue
                 || !string.Equals(loadedTarget.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
-                || loadedTarget.StartTime <= nowUtc)
+                || OfficialExamSchedulingHelper.NormalizeUtc(loadedTarget.EndTime) <= nowUtc)
             {
                 return Result<ExamTicketResponse>.Failure(
-                    "CONFLICT: Phòng thi đích đã mở đề, đã tới giờ bắt đầu hoặc không còn ở trạng thái chưa mở ca, không thể chuyển thí sinh sang.");
+                    "CONFLICT: Phòng thi đích đã mở đề, đã quá giờ kết thúc hoặc không còn ở trạng thái chưa mở ca, không thể chuyển thí sinh sang.");
             }
 
             var targetHasDuplicateStudent = await _context.StudentExamTickets
@@ -378,26 +359,27 @@ public sealed class UpdateExamTicketCommandHandler : IRequestHandler<UpdateExamT
         Guid? resolvedExamSetId = ticket.SessionSet?.ExamSetId;
         string? resolvedExamSetCode = ticket.SessionSet?.ExamSet?.SetCode;
 
+        if (isRoomChange)
+        {
+            var shortage = await ExamSetAllocationPlan.CheckDemandAsync(_context, session.Id,
+                session.ExamDistributionMode, session.RequiredSetCount,
+                new Dictionary<Guid, int> { [sourceShift.Id] = -1, [targetShift.Id] = 1 }, cancellationToken);
+            if (shortage != null) return Result<ExamTicketResponse>.Failure(shortage);
+        }
+
         if (isRoomChange && ticket.SessionSetId.HasValue)
         {
-            var sessionSetConflictsInTarget = await _context.StudentExamTickets
-                .AsNoTracking()
-                .AnyAsync(
-                    t => t.ShiftId == targetShift.Id
-                        && t.Id != ticket.Id
-                        && t.SessionSetId == ticket.SessionSetId.Value,
-                    cancellationToken);
+            var plan = await ExamSetAllocationPlan.LoadAsync(_context, targetShift.SessionId, cancellationToken);
+            if (!plan.IsValid)
+                return Result<ExamTicketResponse>.Failure(ExamSetAllocationPlan.InvalidDistribution);
 
-            if (sessionSetConflictsInTarget)
-            {
-                var replacement = await AssignExamTicketCommandHandler.TryResolveHandedOverSessionSetAsync(
-                    _context,
-                    targetShift,
-                    cancellationToken);
-                resolvedSessionSetId = replacement?.Id;
-                resolvedExamSetId = replacement?.ExamSetId;
-                resolvedExamSetCode = replacement?.ExamSet?.SetCode;
-            }
+            var replacement = plan.Reserve(targetShift.Id, 1, preferredSet: ticket.SessionSetId).SingleOrDefault();
+            if (replacement is null)
+                return Result<ExamTicketResponse>.Failure($"UNPROCESSABLE: {OfficialExamErrors.NoAvailableExamSet}");
+
+            resolvedSessionSetId = replacement.Id;
+            resolvedExamSetId = replacement.ExamSetId;
+            resolvedExamSetCode = replacement.ExamSet.SetCode;
         }
 
         ticket.ShiftId = targetShift.Id;

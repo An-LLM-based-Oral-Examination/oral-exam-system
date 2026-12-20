@@ -92,7 +92,7 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
         var now = DateTime.UtcNow;
         var previousStatus = examSet.Status;
 
-        examSet.Status = ExamSetStatus.Rejected;
+        examSet.Status = ExamSetStatus.NeedsRevision;
         examSet.ReviewNotes = trimmedNotes;
 
         var returnedInlineCount = 0;
@@ -122,8 +122,27 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
 
             if (privateSourceIds.Count > 0)
             {
+                var privateSourceList = privateSourceIds.ToList();
+                var standalonePendingReviewIds = (await context.QuestionReviewRequestItems.AsNoTracking()
+                    .Where(i => privateSourceList.Contains(i.QuestionId) && i.UsageScope == "exam" && i.Decision == "PENDING")
+                    .Select(i => i.QuestionId)
+                    .Distinct()
+                    .ToListAsync(cancellationToken))
+                    .ToHashSet();
+
+                var otherSubmittedSetSourceIds = (await context.ExamSetQuestions.AsNoTracking()
+                    .Where(esq => esq.ExamSetId != examSet.Id
+                        && esq.ExamSet.IsActive
+                        && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
+                        && esq.SourceQuestionId.HasValue
+                        && privateSourceList.Contains(esq.SourceQuestionId.Value))
+                    .Select(esq => esq.SourceQuestionId!.Value)
+                    .Distinct()
+                    .ToListAsync(cancellationToken))
+                    .ToHashSet();
+
                 var privateSources = await context.ExamQuestions
-                    .Where(q => privateSourceIds.Contains(q.Id)
+                    .Where(q => privateSourceList.Contains(q.Id)
                         && q.CourseId == examSet.CourseId
                         && !q.IsPaperCopy
                         && !q.IsDeleted
@@ -134,6 +153,11 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
 
                 foreach (var src in privateSources)
                 {
+                    if (standalonePendingReviewIds.Contains(src.Id) || otherSubmittedSetSourceIds.Contains(src.Id))
+                    {
+                        continue;
+                    }
+
                     src.ApprovalStatus = ApprovalStatus.NeedsRevision;
                     src.ReviewNotes = trimmedNotes;
                     src.IsActive = false;

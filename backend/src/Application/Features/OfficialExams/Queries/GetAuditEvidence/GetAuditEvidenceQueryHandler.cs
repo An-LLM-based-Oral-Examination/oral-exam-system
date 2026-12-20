@@ -22,11 +22,16 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
 {
     private readonly IApplicationDbContext _context;
     private readonly IStorageService? _storageService;
+    private readonly IPronunciationAssessmentService? _pronunciationService;
 
-    public GetAuditEvidenceQueryHandler(IApplicationDbContext context, IStorageService? storageService = null)
+    public GetAuditEvidenceQueryHandler(
+        IApplicationDbContext context,
+        IStorageService? storageService = null,
+        IPronunciationAssessmentService? pronunciationService = null)
     {
         _context = context;
         _storageService = storageService;
+        _pronunciationService = pronunciationService;
     }
 
     public async Task<Result<List<AuditEvidenceItemDto>>> Handle(GetAuditEvidenceQuery request, CancellationToken cancellationToken)
@@ -91,6 +96,8 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
             .Include(t => t.Submissions)
                 .ThenInclude(s => s.GradingJob)
             .Include(t => t.Submissions)
+                .ThenInclude(s => s.PronunciationAssessment)
+            .Include(t => t.Submissions)
                 .ThenInclude(s => s.AiEvaluations)
                     .ThenInclude(e => e.Details)
                         .ThenInclude(d => d.Criterion)
@@ -123,16 +130,32 @@ public sealed class GetAuditEvidenceQueryHandler : IRequestHandler<GetAuditEvide
         var reviewedIds = lockedIds.Count == 0
             ? new HashSet<Guid>()
             : (await _context.AuditLogs
+                .AsNoTracking()
                 .Where(log => log.Action == "LOCK_TICKET_GRADE" && log.EntityId.HasValue
                     && lockedIds.Contains(log.EntityId.Value))
                 .Select(log => log.EntityId!.Value)
                 .ToListAsync(cancellationToken)).ToHashSet();
 
+        var approvedMissing = (await MissingAnswerScores.Approved(_context)
+            .Where(a => a.Ticket.ShiftId == request.ShiftId).ToListAsync(cancellationToken))
+            .ToLookup(a => a.TicketId);
+        var pronunciationEnabled = false;
+        if (_pronunciationService is not null)
+        {
+            var courseCode = await _context.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id == request.ShiftId)
+                .Select(s => s.Session != null && s.Session.Course != null ? s.Session.Course.Code : null)
+                .FirstOrDefaultAsync(cancellationToken);
+            pronunciationEnabled = _pronunciationService.IsEnabledForCourse(courseCode);
+        }
+
         var items = new List<AuditEvidenceItemDto>(tickets.Count);
         foreach (var ticket in tickets)
         {
-            var item = await AuditEvidenceItemBuilder.BuildAsync(ticket, questionMap, _storageService, cancellationToken);
-            item.IsManuallyReviewed = ticket.LecturerAudit != null || reviewedIds.Contains(ticket.Id);
+            var item = await AuditEvidenceItemBuilder.BuildAsync(
+                ticket, questionMap, _storageService, cancellationToken, approvedMissing[ticket.Id], pronunciationEnabled);
+            item.IsManuallyReviewed = reviewedIds.Contains(ticket.Id);
             items.Add(item);
         }
 

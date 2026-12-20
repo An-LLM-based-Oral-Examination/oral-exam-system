@@ -117,6 +117,8 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 sh.SessionId,
                 sh.ShiftName,
                 sh.RoomLab,
+                sh.OriginalStartTime,
+                sh.OriginalEndTime,
                 sh.StartTime,
                 sh.EndTime,
                 sh.ProctorUserId,
@@ -126,6 +128,7 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 ProctorName = sh.ProctorUser != null ? sh.ProctorUser.FullName : null,
                 sh.MaxSeats,
                 sh.IsExamPublished,
+                sh.GradingFinalizedAt,
                 IsGradesPublished = sh.StudentExamTickets.Any(t => t.Status == ExamTicketStatus.Published),
                 GradesPublishedAt = sh.StudentExamTickets.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt),
                 sh.CertificateHash,
@@ -186,7 +189,11 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 sh.AllowMultipleDisplays,
                 sh.EnforceUniqueDevice,
                 sh.EnableKeyboardLockdown,
-                sh.PolicyVersion, sh.EnableFocusMonitoring);
+                sh.PolicyVersion,
+                sh.EnableFocusMonitoring,
+                GradingFinalizedAt: sh.GradingFinalizedAt,
+                OriginalStartTime: sh.OriginalStartTime,
+                OriginalEndTime: sh.OriginalEndTime);
         }).ToList();
 
         return Result<List<ExamShiftResponse>>.Success(shifts);

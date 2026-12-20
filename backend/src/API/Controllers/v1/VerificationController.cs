@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -34,24 +35,35 @@ public class VerificationController(ISender sender) : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var (extractedCode, cleanDetail) = ApiErrorMessageSanitizer.ExtractCodeAndCleanDetail(result.Error);
             if (result.Error.StartsWith("VALIDATION:", System.StringComparison.OrdinalIgnoreCase))
             {
-                return BadRequest(new ProblemDetails
+                var validationProblem = new ProblemDetails
                 {
                     Status = StatusCodes.Status400BadRequest,
                     Title = "Định dạng mã chứng thư số không hợp lệ.",
-                    Detail = result.Error["VALIDATION:".Length..].Trim(),
+                    Detail = cleanDetail,
                     Type = "https://oralexam.fpt.edu.vn/errors/certificate-hash-invalid"
-                });
+                };
+                if (extractedCode is not null)
+                {
+                    validationProblem.Extensions["errorCode"] = extractedCode;
+                }
+                return BadRequest(validationProblem);
             }
 
-            return NotFound(new ProblemDetails
+            var notFoundProblem = new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Chứng thư bảng điểm không hợp lệ hoặc không tồn tại.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://oralexam.fpt.edu.vn/errors/certificate-verification-failed"
-            });
+            };
+            if (extractedCode is not null)
+            {
+                notFoundProblem.Extensions["errorCode"] = extractedCode;
+            }
+            return NotFound(notFoundProblem);
         }
 
         return Ok(result.Value);

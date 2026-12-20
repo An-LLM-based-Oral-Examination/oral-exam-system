@@ -16,6 +16,7 @@ import {
   validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
 import {
+  addMinutesToLocalDateTime,
   collectBusyScheduleForWindow,
   getDefaultShiftWindow,
   getLocalTodayDate,
@@ -36,11 +37,29 @@ interface BatchShiftCreatorModalProps {
   sessionId: string
   defaultExamDate?: string
   recommendedRooms: number
+  blueprintDurationMinutes?: number | null
+  unallocatedStudentCount?: number
   proctors: ShiftStaffCandidate[]
   examiners: ShiftStaffCandidate[]
   existingShifts?: ExamShift[]
   onClose: () => void
   onCreated: () => Promise<void> | void
+}
+
+function suggestNextShiftGroupName(existingShifts: readonly ExamShift[]): string {
+  const activeShifts = existingShifts.filter(
+    (item) => (item.status ?? '').trim().toLowerCase() !== 'cancelled',
+  )
+  let maxNumber = 0
+  for (const shift of activeShifts) {
+    const match = /\bCa\s*(\d+)/i.exec(shift.shiftName ?? '')
+    if (match) {
+      const num = Number(match[1])
+      if (Number.isFinite(num) && num > maxNumber) maxNumber = num
+    }
+  }
+  const nextNumber = maxNumber > 0 ? maxNumber + 1 : activeShifts.length + 1
+  return `Ca ${nextNumber}`
 }
 
 function suggestBatchRoomLab(
@@ -119,21 +138,33 @@ function BatchShiftCreatorModalContent({
   sessionId,
   defaultExamDate,
   recommendedRooms,
+  blueprintDurationMinutes = null,
+  unallocatedStudentCount = 0,
   proctors,
   examiners,
   existingShifts = [],
   onClose,
   onCreated,
 }: BatchShiftCreatorModalProps) {
+  const effectiveDurationMinutes =
+    blueprintDurationMinutes && blueprintDurationMinutes > 0 ? blueprintDurationMinutes : 60
   const todayLocal = getLocalTodayDate()
   const baseDate = defaultExamDate?.slice(0, 10) || todayLocal
   const initialWindow =
     baseDate === todayLocal
-      ? getDefaultShiftWindow(undefined, 90)
-      : { startTime: `${baseDate}T08:00`, endTime: `${baseDate}T09:30` }
-  const [shiftGroupName, setShiftGroupName] = useState('Ca 1 - Sáng')
+      ? getDefaultShiftWindow(undefined, effectiveDurationMinutes)
+      : {
+          startTime: `${baseDate}T08:00`,
+          endTime: addMinutesToLocalDateTime(`${baseDate}T08:00`, effectiveDurationMinutes),
+        }
+  const [shiftGroupName, setShiftGroupName] = useState(() =>
+    suggestNextShiftGroupName(existingShifts),
+  )
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
+  const [autoAllocateUnallocated, setAutoAllocateUnallocated] = useState(
+    () => unallocatedStudentCount > 0,
+  )
   const [checkInPhotoPolicy, setCheckInPhotoPolicy] = useState<CheckInPhotoPolicy>('REQUIRED_WITH_PROCTOR_FALLBACK')
   const [allowMultipleDisplays, setAllowMultipleDisplays] = useState(false)
   const [enforceUniqueDevice, setEnforceUniqueDevice] = useState(true)
@@ -348,6 +379,14 @@ function BatchShiftCreatorModalContent({
     if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
       return 'Thời gian kết thúc phải sau thời gian bắt đầu.'
     }
+    const shiftDurationMinutes = (endMs - startMs) / 60_000
+    if (
+      blueprintDurationMinutes &&
+      blueprintDurationMinutes > 0 &&
+      shiftDurationMinutes < blueprintDurationMinutes
+    ) {
+      return `Độ dài ca thi (${Math.floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi (${blueprintDurationMinutes} phút). Vui lòng kéo dài khung giờ ca thi.`
+    }
     const seenRooms = new Set<string>()
     const seenStaff = new Set<string>()
     for (let i = 0; i < rooms.length; i += 1) {
@@ -380,6 +419,20 @@ function BatchShiftCreatorModalContent({
     return ''
   }
 
+  const totalPlannedSeats = useMemo(
+    () =>
+      rooms.reduce(
+        (sum, room) =>
+          sum + (validateShiftCapacityInput(room.maxSeats).value ?? DEFAULT_SHIFT_CAPACITY),
+        0,
+      ),
+    [rooms],
+  )
+  const canAutoAllocateAllUnallocated =
+    unallocatedStudentCount > 0 &&
+    totalPlannedSeats >= unallocatedStudentCount &&
+    typeof officialExamService.autoAllocateStudents === 'function'
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (submitPendingRef.current || busy) return
@@ -410,9 +463,35 @@ function BatchShiftCreatorModalContent({
           examinerUserId: room.examinerUserId,
         })),
       })
-      toast.success(
-        `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế).`,
-      )
+      const createdShiftIds = (response.shifts ?? [])
+        .map((shift) => shift.id)
+        .filter((id): id is string => Boolean(id))
+
+      if (
+        autoAllocateUnallocated &&
+        canAutoAllocateAllUnallocated &&
+        createdShiftIds.length > 0 &&
+        typeof officialExamService.autoAllocateStudents === 'function'
+      ) {
+        try {
+          const alloc = await officialExamService.autoAllocateStudents(sessionId, {
+            shiftIds: createdShiftIds,
+            assignHandedOverExamSets: false,
+            dryRun: false,
+          })
+          toast.success(
+            `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế) và xếp ngẫu nhiên ${alloc.newlyAllocatedCount} thí sinh vào phòng.`,
+          )
+        } catch (allocError) {
+          toast.warning(
+            `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế), nhưng chưa thể tự xếp thí sinh: ${userMessage(allocError, 'Vui lòng bấm "+ Thêm SV" trên thẻ phòng.')}`,
+          )
+        }
+      } else {
+        toast.success(
+          `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế).`,
+        )
+      }
       await Promise.resolve(onCreated())
       onClose()
     } catch (submitError) {
@@ -595,6 +674,44 @@ function BatchShiftCreatorModalContent({
           >
             {autoFillNotice}
           </p>
+        ) : null}
+
+        {unallocatedStudentCount > 0 ? (
+          <div className={cn(eoUi.insetBox, 'space-y-2 px-4 py-3 text-xs')}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#0F2854]">
+                Phân bổ thí sinh ngay khi tạo phòng
+              </span>
+              <span className={eoUi.pillBrand}>
+                Còn {unallocatedStudentCount} SV chưa xếp · Đang tạo {totalPlannedSeats} ghế
+              </span>
+            </div>
+            <label
+              className={cn(
+                'flex items-start gap-2 font-medium text-[#1E3A5F]',
+                canAutoAllocateAllUnallocated ? 'cursor-pointer' : 'cursor-not-allowed opacity-70',
+              )}
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-[#1C4D8D]"
+                disabled={busy || !canAutoAllocateAllUnallocated}
+                checked={autoAllocateUnallocated && canAutoAllocateAllUnallocated}
+                onChange={(event) => setAutoAllocateUnallocated(event.target.checked)}
+              />
+              <span>
+                Tự động xếp ngẫu nhiên toàn bộ <strong>{unallocatedStudentCount} thí sinh</strong>{' '}
+                chưa có phòng vào các phòng vừa tạo (cân bằng đều, chưa phát đề).
+              </span>
+            </label>
+            {!canAutoAllocateAllUnallocated ? (
+              <p className="text-[11px] font-medium text-amber-800">
+                Tổng sức chứa đang tạo ({totalPlannedSeats} ghế) nhỏ hơn {unallocatedStudentCount}{' '}
+                thí sinh chưa xếp phòng. Hãy tăng số ghế/thêm phòng để tự động chia hết, hoặc tạo
+                phòng trước rồi bấm &ldquo;+ Thêm SV&rdquo; ngay trên thẻ phòng ở Bước 2 để xếp tay.
+              </p>
+            ) : null}
+          </div>
         ) : null}
 
         <div className="space-y-3">

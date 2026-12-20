@@ -58,10 +58,12 @@ public sealed class BatchAssignAppealsCommandHandler(
 
         var appeals = await _context.AppealRequests
             .Include(a => a.Session)
+                .ThenInclude(s => s!.Course)
             .Include(a => a.Student)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.Shift)
                     .ThenInclude(s => s.Session)
+                        .ThenInclude(sess => sess!.Course)
             .Include(a => a.Ticket)
                 .ThenInclude(t => t.LecturerAudit)
             .Where(a => appealIds.Contains(a.Id))
@@ -72,14 +74,21 @@ public sealed class BatchAssignAppealsCommandHandler(
             return Result<BatchAssignAppealsResponseDto>.Failure("NOT_FOUND: Một số đơn phúc khảo không tồn tại trong hệ thống.");
         }
 
-        var lecturers = await _context.Users.AsNoTracking()
-            .Where(u => lecturerIds.Contains(u.Id) && u.Role == UserRole.Lecturer && u.IsActive)
+        var targetUsers = await _context.Users.AsNoTracking()
+            .Where(u => lecturerIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, cancellationToken);
 
-        if (lecturers.Count != lecturerIds.Count)
+        if (targetUsers.Count != lecturerIds.Count)
         {
-            return Result<BatchAssignAppealsResponseDto>.Failure("NOT_FOUND: Một số giảng viên được phân công không tồn tại, không hoạt động hoặc không có vai trò giảng viên.");
+            return Result<BatchAssignAppealsResponseDto>.Failure("NOT_FOUND: Một số giảng viên được phân công không tồn tại trong hệ thống.");
         }
+
+        if (targetUsers.Values.Any(u => !u.IsActive || u.Role != UserRole.Lecturer))
+        {
+            return Result<BatchAssignAppealsResponseDto>.Failure("UNPROCESSABLE: Một số người dùng được phân công không hoạt động hoặc không có vai trò giảng viên.");
+        }
+
+        var lecturers = targetUsers;
 
         var existingLoads = await _context.AppealRequests.AsNoTracking()
             .Where(a => a.AssignedTo.HasValue && lecturerIds.Contains(a.AssignedTo.Value) &&
@@ -112,9 +121,13 @@ public sealed class BatchAssignAppealsCommandHandler(
                         ? a.Session.CourseId
                         : Guid.Empty,
                 SemesterId = a.Ticket != null && a.Ticket.Shift != null && a.Ticket.Shift.Session != null
-                    ? a.Ticket.Shift.Session.SemesterId
+                    ? (a.Ticket.Shift.Session.SemesterId != Guid.Empty
+                        ? a.Ticket.Shift.Session.SemesterId
+                        : (a.Ticket.Shift.Session.Course != null ? a.Ticket.Shift.Session.Course.SemesterId : Guid.Empty))
                     : a.Session != null
-                        ? a.Session.SemesterId
+                        ? (a.Session.SemesterId != Guid.Empty
+                            ? a.Session.SemesterId
+                            : (a.Session.Course != null ? a.Session.Course.SemesterId : Guid.Empty))
                         : Guid.Empty
             })
             .ToListAsync(cancellationToken);
@@ -149,7 +162,7 @@ public sealed class BatchAssignAppealsCommandHandler(
 
             if (appeal.Status != AppealStatus.SubmittedToExamOffice)
             {
-                return Result<BatchAssignAppealsResponseDto>.Failure($"CONFLICT: Đơn phúc khảo {appeal.Id} không ở trạng thái SUBMITTED_TO_EXAM_OFFICE.");
+                return Result<BatchAssignAppealsResponseDto>.Failure("CONFLICT: Một hoặc nhiều đơn phúc khảo trong danh sách không còn ở trạng thái chờ phân công.");
             }
 
             // Ràng buộc độc lập: không gán cho GV trùng shift.ExaminerUserId hoặc đã hậu kiểm ticket.LecturerAudit.LecturerId
@@ -159,12 +172,13 @@ public sealed class BatchAssignAppealsCommandHandler(
                  appeal.Ticket.LecturerAudit.LecturerId == lecturer.Id))
             {
                 return Result<BatchAssignAppealsResponseDto>.Failure(
-                    $"CONFLICT: Giảng viên {lecturer.FullName} đã là Giám khảo chấm ban đầu hoặc Giảng viên hậu kiểm của bài thi {appeal.Id}, không thể phân công chấm lại.");
+                    $"CONFLICT: Giảng viên {lecturer.FullName} đã là Giám khảo chấm ban đầu hoặc Giảng viên hậu kiểm của một bài thi trong danh sách, không thể phân công chấm lại.");
             }
 
             var session = appeal.Ticket?.Shift?.Session ?? appeal.Session;
             var courseId = session?.CourseId ?? Guid.Empty;
-            var semesterId = session is not null && session.SemesterId != Guid.Empty ? session.SemesterId : (Guid?)null;
+            var courseForFallback = courseId != Guid.Empty ? coursesById.GetValueOrDefault(courseId) : null;
+            var semesterId = AppealWorkflowEffects.ResolveEffectiveSemesterId(session, courseForFallback);
             if (courseId == Guid.Empty)
             {
                 return Result<BatchAssignAppealsResponseDto>.Failure(

@@ -356,10 +356,11 @@ public sealed class OpenAiGradingJudgeClient : ICrossFamilyJudgeClient
                 break;
             }
 
+            var moveToNextModel = false;
             var keysForModel = _keyHealthTracker.GetRoundRobinOrder(ProviderName, _candidateKeys, model);
             foreach (var apiKey in keysForModel)
             {
-                if (totalBudgetCts.IsCancellationRequested)
+                if (moveToNextModel || totalBudgetCts.IsCancellationRequested)
                 {
                     break;
                 }
@@ -443,6 +444,19 @@ public sealed class OpenAiGradingJudgeClient : ICrossFamilyJudgeClient
                                 "OpenAI returned HTTP 400 mentioning reasoning_effort on model {Model}; stripping reasoning_effort and retrying.",
                                 model);
                             continue;
+                        }
+
+                        if (statusCode == HttpStatusCode.NotFound
+                            || errorBody.Contains("model_not_found", StringComparison.OrdinalIgnoreCase)
+                            || errorBody.Contains("does not exist", StringComparison.OrdinalIgnoreCase))
+                        {
+                            lastError = $"OpenAI HTTP {(int)statusCode} ({model}): {Truncate(ProviderKeyHealthTracker.RedactApiKeys(errorBody), 300)}";
+                            _logger.LogWarning(
+                                "OpenAI model {Model} is unavailable (HTTP {StatusCode}); advancing immediately to next fallback model.",
+                                model,
+                                (int)statusCode);
+                            moveToNextModel = true;
+                            break;
                         }
 
                         var failureDisposition = ClassifyAndTrackFailure(statusCode, errorBody, apiKey, model);
@@ -687,44 +701,56 @@ public sealed class OpenAiGradingJudgeClient : ICrossFamilyJudgeClient
             return null;
         }
 
-        using var doc = JsonDocument.Parse(rawJson);
-        if (!doc.RootElement.TryGetProperty("choices", out var choices)
-            || choices.ValueKind != JsonValueKind.Array
-            || choices.GetArrayLength() == 0)
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(rawJson);
+        }
+        catch (JsonException)
         {
             return null;
         }
 
-        var firstChoice = choices[0];
-        if (!firstChoice.TryGetProperty("message", out var message)
-            || !message.TryGetProperty("content", out var content))
+        using (doc)
         {
-            return null;
-        }
-
-        if (content.ValueKind == JsonValueKind.String)
-        {
-            return content.GetString();
-        }
-
-        if (content.ValueKind == JsonValueKind.Array)
-        {
-            var sb = new StringBuilder();
-            foreach (var part in content.EnumerateArray())
+            if (!doc.RootElement.TryGetProperty("choices", out var choices)
+                || choices.ValueKind != JsonValueKind.Array
+                || choices.GetArrayLength() == 0)
             {
-                if (part.ValueKind == JsonValueKind.Object
-                    && part.TryGetProperty("text", out var textProp)
-                    && textProp.ValueKind == JsonValueKind.String)
-                {
-                    sb.Append(textProp.GetString());
-                }
+                return null;
             }
 
-            var joined = sb.ToString();
-            return string.IsNullOrWhiteSpace(joined) ? null : joined;
-        }
+            var firstChoice = choices[0];
+            if (!firstChoice.TryGetProperty("message", out var message)
+                || !message.TryGetProperty("content", out var content))
+            {
+                return null;
+            }
 
-        return null;
+            if (content.ValueKind == JsonValueKind.String)
+            {
+                return content.GetString();
+            }
+
+            if (content.ValueKind == JsonValueKind.Array)
+            {
+                var sb = new StringBuilder();
+                foreach (var part in content.EnumerateArray())
+                {
+                    if (part.ValueKind == JsonValueKind.Object
+                        && part.TryGetProperty("text", out var textProp)
+                        && textProp.ValueKind == JsonValueKind.String)
+                    {
+                        sb.Append(textProp.GetString());
+                    }
+                }
+
+                var joined = sb.ToString();
+                return string.IsNullOrWhiteSpace(joined) ? null : joined;
+            }
+
+            return null;
+        }
     }
 
     private static IReadOnlyList<string> LoadCandidateKeys(IConfiguration configuration)

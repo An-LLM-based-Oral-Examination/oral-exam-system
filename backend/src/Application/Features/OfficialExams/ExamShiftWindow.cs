@@ -40,10 +40,18 @@ public static class ExamShiftWindow
         return at >= start && at < end;
     }
 
-    public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc)
+    public static DateTime EndFor(StudentExamTicket ticket, RealExamSessionShift? shift = null) =>
+        ticket.CompensatedSeconds > 0 && ticket.ExamDeadlineUtc is DateTime deadline && deadline > (shift ?? ticket.Shift).EndTime
+            ? deadline : (shift ?? ticket.Shift).EndTime;
+
+    public static bool CanReconnect(StudentExamTicket ticket, DateTime atUtc) =>
+        ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" ||
+        ContainsWithSubmissionGrace(ticket.Shift, atUtc, EndFor(ticket));
+
+    public static bool ContainsWithSubmissionGrace(RealExamSessionShift shift, DateTime atUtc, DateTime? effectiveEnd = null)
     {
         var at = AsUtc(atUtc);
-        var endWithGrace = AsUtc(shift.EndTime).Add(SubmissionGracePeriod);
+        var endWithGrace = AsUtc(effectiveEnd ?? shift.EndTime).Add(SubmissionGracePeriod);
         if (IsActivelyOpened(shift))
         {
             return at <= endWithGrace;
@@ -58,7 +66,7 @@ public static class ExamShiftWindow
         return IsOpenStatus(shift.Status) && Contains(shift, atUtc);
     }
 
-    public static string? ValidateActiveSubmissionWindow(RealExamSessionShift shift, DateTime utcNow)
+    public static string? ValidateActiveSubmissionWindow(RealExamSessionShift shift, DateTime utcNow, StudentExamTicket? ticket = null)
     {
         if (!shift.IsExamPublished)
         {
@@ -76,7 +84,8 @@ public static class ExamShiftWindow
             return "CONFLICT: Ca thi chưa mở sang trạng thái đang diễn ra (in_progress), không thể thực hiện thao tác làm bài.";
         }
 
-        if (shift.EndTime != default && AsUtc(utcNow) > AsUtc(shift.EndTime).Add(SubmissionGracePeriod))
+        var end = ticket is null ? shift.EndTime : EndFor(ticket, shift);
+        if (end != default && AsUtc(utcNow) > AsUtc(end).Add(SubmissionGracePeriod))
         {
             return "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).";
         }

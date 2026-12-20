@@ -43,29 +43,26 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                 }
             }
 
-            if (revokedTicketCount > 0 || request.AllowPastStartIfUnopened)
+            context.AuditLogs.Add(new AuditLog
             {
-                context.AuditLogs.Add(new AuditLog
+                Id = Guid.NewGuid(),
+                UserId = request.ActorUserId,
+                Action = revokedTicketCount > 0
+                    ? "OFFICIAL_SHIFT_DELETED_WITH_UNUSED_TICKETS"
+                    : "OFFICIAL_SHIFT_DELETED",
+                EntityName = "real_exam_session_shifts",
+                EntityId = shift.Id,
+                OldValues = JsonSerializer.Serialize(new
                 {
-                    Id = Guid.NewGuid(),
-                    UserId = request.ActorUserId,
-                    Action = revokedTicketCount > 0
-                        ? "OFFICIAL_SHIFT_DELETED_WITH_UNUSED_TICKETS"
-                        : "OFFICIAL_SHIFT_DELETED",
-                    EntityName = "real_exam_session_shifts",
-                    EntityId = shift.Id,
-                    OldValues = JsonSerializer.Serialize(new
-                    {
-                        shift.SessionId,
-                        shift.ShiftName,
-                        shift.RoomLab,
-                        shift.StartTime,
-                        shift.EndTime,
-                        RevokedTicketCount = revokedTicketCount
-                    }),
-                    CreatedAt = DateTime.UtcNow
-                });
-            }
+                    shift.SessionId,
+                    shift.ShiftName,
+                    shift.RoomLab,
+                    shift.StartTime,
+                    shift.EndTime,
+                    RevokedTicketCount = revokedTicketCount
+                }),
+                CreatedAt = DateTime.UtcNow
+            });
 
             context.RealExamSessionShifts.Remove(shift);
             await context.SaveChangesAsync(ct);

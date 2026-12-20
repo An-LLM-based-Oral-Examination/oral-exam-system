@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -6,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.DTOs;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
@@ -101,9 +103,9 @@ public sealed class UpdateTicketAttendanceCommandHandler
 
         if (!request.IsPresent)
         {
-            var hasClockOrSubmissionArtifacts = !string.IsNullOrWhiteSpace(ticket.DeviceId)
-                || ticket.DeviceUnlockCount > 0
+            var hasClockOrSubmissionArtifacts = ticket.DeviceUnlockCount > 0
                 || ticket.ExamStartedAt.HasValue
+                || ticket.SubmittedAt.HasValue
                 || ticket.ExamDeadlineUtc.HasValue
                 || await _context.TicketSectionStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
                 || await _context.TicketSlotStates.AsNoTracking().AnyAsync(s => s.TicketId == ticket.Id, cancellationToken)
@@ -112,7 +114,7 @@ public sealed class UpdateTicketAttendanceCommandHandler
             if (hasClockOrSubmissionArtifacts)
             {
                 return Result<TicketProctorActionResponseDto>.Failure(
-                    "CONFLICT: Vé thi đã gắn thiết bị BYOD, đã khởi chạy đồng hồ làm bài hoặc đã phát sinh dữ liệu bài thi, không thể hoàn tác điểm danh về trạng thái vắng mặt.");
+                    "CONFLICT: Vé thi đã khởi chạy đồng hồ làm bài, đã từng mở khóa thiết bị BYOD hoặc đã phát sinh dữ liệu bài thi, không thể hoàn tác điểm danh về trạng thái vắng mặt.");
             }
         }
 
@@ -147,6 +149,8 @@ public sealed class UpdateTicketAttendanceCommandHandler
             }
         }
 
+        var now = DateTime.UtcNow;
+
         if (request.IsPresent)
         {
             if (!ticket.Shift.IsExamPublished)
@@ -160,10 +164,29 @@ public sealed class UpdateTicketAttendanceCommandHandler
                 return Result<TicketProctorActionResponseDto>.Failure(
                     "CONFLICT: Vé thi chưa được gán bộ đề thi (ExamSet), không thể điểm danh vào thi.");
             }
+
+            if (ticket.Shift.StartTime != default)
+            {
+                var earliestAttendanceUtc = OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime).AddMinutes(-30);
+                if (now < earliestAttendanceUtc)
+                {
+                    return Result<TicketProctorActionResponseDto>.Failure(
+                        "CONFLICT: Chưa đến khung giờ mở điểm danh (chỉ được điểm danh từ 30 phút trước giờ bắt đầu ca thi).");
+                }
+            }
+
+            if (ticket.Shift.EndTime != default)
+            {
+                var shiftEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime);
+                if (now > shiftEndUtc)
+                {
+                    return Result<TicketProctorActionResponseDto>.Failure(
+                        "CONFLICT: Ca thi đã qua thời điểm kết thúc, không thể điểm danh thí sinh vào thi.");
+                }
+            }
         }
 
         var oldStatus = ticket.Status;
-        var now = DateTime.UtcNow;
 
         if (request.SeatNumber.HasValue)
         {
@@ -174,6 +197,29 @@ public sealed class UpdateTicketAttendanceCommandHandler
         if (request.IsPresent)
         {
             ticket.CheckedInAt = now;
+        }
+        else
+        {
+            ticket.DeviceId = null;
+            ticket.DeviceLockedAt = null;
+            ticket.DeviceSessionTokenHash = null;
+            ticket.CheckInPhotoObjectKey = null;
+            ticket.CheckInPhotoSha256 = null;
+            ticket.CheckInPhotoCapturedAt = null;
+            ticket.DirectCheckInVerificationStatus = DirectCheckInVerificationStatus.None;
+            ticket.DirectCheckInVerificationRequestedAt = null;
+            ticket.DirectCheckInVerificationReason = null;
+            ticket.DirectCheckInVerificationConfirmedAt = null;
+            ticket.DirectCheckInVerificationConfirmedBy = null;
+            ticket.DirectCheckInVerificationNote = null;
+
+            var openChallenges = await _context.KioskEmergencyExitChallenges
+                .Where(c => c.TicketId == ticket.Id && c.ConsumedAt == null && c.RevokedAt == null)
+                .ToListAsync(cancellationToken);
+            foreach (var challenge in openChallenges)
+            {
+                challenge.RevokedAt = now;
+            }
         }
 
         // Cam kết Bất biến & Điều Cấm Kỵ 14: Giám thị (Proctor) KHÔNG ĐƯỢC PHÉP sửa IP máy trạm và KHÔNG CÓ QUYỀN mở ca thi

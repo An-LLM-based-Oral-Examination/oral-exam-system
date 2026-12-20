@@ -95,9 +95,23 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
         if (request.StructureId == Guid.Empty)
             return Result<Guid>.Failure("VALIDATION: StructureId không được là Guid.Empty.");
 
-        if (request.StructureId.HasValue && !await _context.ExamStructures.AsNoTracking()
-            .AnyAsync(s => s.Id == request.StructureId.Value && s.CourseId == request.CourseId && s.IsActive, cancellationToken))
-            return Result<Guid>.Failure("VALIDATION: Cấu trúc đề (ExamStructure) không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
+        if (request.StructureId.HasValue)
+        {
+            var isExamScope = normalizedScope != "practice";
+            var hasValidStructure = await _context.ExamStructures.AsNoTracking()
+                .AnyAsync(s =>
+                    s.Id == request.StructureId.Value
+                    && s.CourseId == request.CourseId
+                    && s.IsActive
+                    && (!isExamScope || s.StructureKind == ExamStructureKind.Official),
+                    cancellationToken);
+            if (!hasValidStructure)
+            {
+                return Result<Guid>.Failure(isExamScope
+                    ? "VALIDATION: Cấu trúc đề (ExamStructure) gắn cho câu hỏi thi thật phải là Khung đề thi thật (OFFICIAL) đang hoạt động và thuộc môn học của câu hỏi."
+                    : "VALIDATION: Cấu trúc đề (ExamStructure) không tồn tại, không hoạt động hoặc không thuộc môn học của câu hỏi.");
+            }
+        }
 
         if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Trim().Length > 300)
         {

@@ -59,6 +59,7 @@ public class R2AudioUploadSecurityTests
             StartTime = DateTime.UtcNow.AddMinutes(-30),
             EndTime = DateTime.UtcNow.AddMinutes(60),
             Status = ExamShiftWindow.InProgress,
+            IsExamPublished = true,
             ProctorUserId = Guid.NewGuid()
         };
         const string boundDeviceId = "BYOD-R2-UPLOAD-TEST-0001";
@@ -204,6 +205,7 @@ public class R2AudioUploadSecurityTests
             StartTime = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc),
             EndTime = new DateTime(2026, 11, 20, 9, 0, 0, DateTimeKind.Utc),
             Status = ExamShiftWindow.InProgress,
+            IsExamPublished = true,
             ProctorUserId = Guid.NewGuid()
         };
         const string boundDeviceId = "BYOD-R2-GRACE-TEST-0001";
@@ -242,7 +244,8 @@ public class R2AudioUploadSecurityTests
             new CreateAudioUploadAuthorizationCommand(student.Id, ticket.Id, "192.168.1.51", shift.EndTime.AddMinutes(2).AddSeconds(1), boundDeviceId, sessionToken),
             CancellationToken.None);
         afterGrace.IsSuccess.Should().BeFalse();
-        afterGrace.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);
+        afterGrace.Error.Should().StartWith("CONFLICT:");
+        afterGrace.Error.Should().Contain("2 phút ân hạn");
     }
 
     [Fact(DisplayName = "R2-AUDIO-06: Cấp phép tải audio từng câu hỏi trong 2 phút ân hạn sau EndTime và chặn khi quá 2 phút 1 giây")]

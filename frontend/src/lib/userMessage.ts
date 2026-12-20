@@ -71,17 +71,40 @@ export function isNetworkError(error: unknown): boolean {
       .test(stripLeadingErrorPrefixes(readDetail(error)))
 }
 
+function humanizeTechnicalTerms(detail: string): string {
+  return detail
+    .replace(/\s*\(official_exam_candidates\)/gi, '')
+    .replace(/\s*\(CourseOffering\)/gi, '')
+    .replace(/\s*\(semester_id[^)]*\)/gi, '')
+    .replace(/\s*\(examAttemptType\)/gi, '')
+    .replace(/\s*\(proctorUserId\)/gi, '')
+    .replace(/\s*\(examinerUserId\)/gi, '')
+    .replace(/\s*\(EndTime\)/gi, '')
+    .replace(/chế độ\s+REPLACE/gi, 'chế độ "Thay thế danh sách cũ"')
+    .replace(/chế độ\s+APPEND/gi, 'chế độ "Thêm vào danh sách hiện có"')
+    .replace(/kho\s+HANDED_OVER/gi, 'bộ đề đã bàn giao')
+    .replace(/bộ đề\s+HANDED_OVER/gi, 'bộ đề đã bàn giao')
+    .replace(/\s*\(HANDED_OVER\)/gi, '')
+    .replace(/trạng thái\s+['"]?scheduled['"]?/gi, 'trạng thái Đã lên lịch')
+    .replace(/\s*\(scheduled\)/gi, '')
+    .replace(/\s*\(in_progress\)/gi, '')
+    .replace(/\s*\(completed\)/gi, '')
+    .replace(/\s*\(cancelled\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
 /** Câu người dùng đọc được. Lỗi mạng và chi tiết nội bộ được thay bằng fallback. */
 export function userMessage(error: unknown, fallback: string) {
   if (isNetworkError(error)) return fallback
   const detail = stripLeadingErrorPrefixes(readDetail(error))
   if (!detail || TECHNICAL.test(detail)) return fallback
-  return detail
+  return humanizeTechnicalTerms(detail)
 }
 
 export function clarifyToastText(message: string) {
   if (isNetworkError(message)) return NETWORK_ERROR_TOAST
   const detail = stripLeadingErrorPrefixes(message)
   if (!detail || TECHNICAL.test(detail)) return 'Không thực hiện được thao tác. Vui lòng thử lại.'
-  return detail
+  return humanizeTechnicalTerms(detail)
 }

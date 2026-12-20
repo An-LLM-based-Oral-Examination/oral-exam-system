@@ -26,7 +26,7 @@ public static class InClassShiftAutoSubmit
 
     public static async Task<int> SubmitMissingAsync(
         IApplicationDbContext context,
-        IGradingQueueChannel gradingQueue,
+        IGradingQueueChannel? gradingQueue,
         CancellationToken cancellationToken,
         Guid? shiftId = null,
         bool respectClosedGrace = false)
@@ -273,10 +273,15 @@ public static class InClassShiftAutoSubmit
     }
 
     public static async Task EnqueueSubmissionsAsync(
-        IGradingQueueChannel gradingQueue,
+        IGradingQueueChannel? gradingQueue,
         IReadOnlyList<InClassExamSubmission> created,
         CancellationToken cancellationToken)
     {
+        if (gradingQueue is null)
+        {
+            return;
+        }
+
         foreach (var submission in created)
         {
             await gradingQueue.EnqueueAsync(new GradingTask
@@ -295,7 +300,7 @@ public static class InClassShiftAutoSubmit
 
     private static async Task<int> FinalizeParticipantKeysAsync(
         IApplicationDbContext context,
-        IGradingQueueChannel gradingQueue,
+        IGradingQueueChannel? gradingQueue,
         IReadOnlyList<ParticipantKey> keys,
         CancellationToken cancellationToken)
     {

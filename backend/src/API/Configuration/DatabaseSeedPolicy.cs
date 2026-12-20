@@ -11,11 +11,12 @@ public static class DatabaseSeedPolicy
         return enabled;
     }
 
-    public static bool IsAcademicCourseBankImportEnabled(IConfiguration configuration)
+    public static bool IsAcademicCourseBankImportEnabled(IConfiguration configuration, string environmentName)
     {
+        var defaultEnabled = string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase);
         return ReadOptionalFlagWithDefault(
             configuration,
-            defaultValue: true,
+            defaultValue: defaultEnabled,
             "Database:EnableAcademicCourseBankImport",
             "DATABASE_ENABLE_ACADEMIC_IMPORT");
     }

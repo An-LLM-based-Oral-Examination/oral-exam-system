@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
@@ -18,30 +19,45 @@ public sealed record GetOfficialExamAudioPlaybackUrlQuery(
     Guid TicketId,
     Guid? SubmissionId = null) : IRequest<Result<OfficialExamAudioPlaybackUrlResponse>>;
 
-public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
-    IApplicationDbContext context,
-    IStorageService? storageService = null)
-    : IRequestHandler<GetOfficialExamAudioPlaybackUrlQuery, Result<OfficialExamAudioPlaybackUrlResponse>>
+internal sealed record AuthorizedOfficialExamAudioTarget(
+    Guid ShiftId,
+    Guid TicketId,
+    Guid? SubmissionId,
+    string RawKeyOrUrl,
+    string? AudioHashSha256);
+
+internal static class OfficialExamAudioAccessHelper
 {
-    public async Task<Result<OfficialExamAudioPlaybackUrlResponse>> Handle(
-        GetOfficialExamAudioPlaybackUrlQuery request,
+    internal static bool IsDisallowedUriScheme(string scheme) =>
+        string.Equals(scheme, "javascript", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(scheme, "data", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(scheme, "file", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(scheme, "vbscript", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(scheme, "blob", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(scheme, "ftp", StringComparison.OrdinalIgnoreCase);
+
+    internal static async Task<Result<AuthorizedOfficialExamAudioTarget>> ResolveAuthorizedAudioKeyAsync(
+        IApplicationDbContext context,
+        Guid actorUserId,
+        Guid ticketId,
+        Guid? submissionId,
         CancellationToken cancellationToken)
     {
-        if (request.ActorUserId == Guid.Empty)
+        if (actorUserId == Guid.Empty)
         {
-            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+            return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                 "FORBIDDEN: Không xác định được danh tính người truy xuất liên kết phát lại âm thanh.");
         }
 
         var actor = await context.Users
             .AsNoTracking()
-            .Where(u => u.Id == request.ActorUserId && u.IsActive)
+            .Where(u => u.Id == actorUserId && u.IsActive)
             .Select(u => new { u.Id, u.Role })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (actor is null || actor.Role is not (UserRole.ExaminationOfficer or UserRole.Lecturer or UserRole.DepartmentHead))
         {
-            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+            return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                 "FORBIDDEN: Bạn không có quyền truy xuất âm thanh bài thi chính thức.");
         }
 
@@ -54,33 +70,55 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
                     .ThenInclude(es => es.ExamSetQuestions)
                         .ThenInclude(esq => esq.StructureSlot)
             .Include(t => t.Submissions)
-            .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken);
+            .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
 
         if (ticket is null)
         {
-            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+            return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                 $"NOT_FOUND: {OfficialExamErrors.TicketNotFound}");
         }
+
+        var nonDraftSubmissions = ticket.Submissions
+            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
         var authorized = ticket.Shift is not null
             && await OfficialExamAuthorization.CanAuditShiftAsync(context, actor.Id, ticket.Shift, cancellationToken);
         if (!authorized && actor.Role == UserRole.Lecturer)
         {
-            authorized = await context.AppealRequests
+            // Giảng viên phúc khảo chỉ được nghe đúng phạm vi đơn được phân công và các lượt follow-up của câu đó.
+            if (!submissionId.HasValue && nonDraftSubmissions.Count == 1)
+            {
+                submissionId = nonDraftSubmissions[0].Id;
+            }
+
+            var requested = nonDraftSubmissions.FirstOrDefault(s => s.Id == submissionId);
+            var main = requested?.ParentSubmissionId is Guid parentId
+                ? ticket.Submissions.FirstOrDefault(s => s.Id == parentId)
+                : requested;
+            var scopes = await context.AppealRequests
                 .AsNoTracking()
-                .AnyAsync(
-                    a => a.TicketId == ticket.Id
-                        && a.AssignedTo == actor.Id
-                        && (a.Status == AppealStatus.AssignedToLecturer
-                            || a.Status == AppealStatus.RegradedByLecturer
-                            || a.Status == AppealStatus.Approved
-                            || a.Status == AppealStatus.Rejected),
-                    cancellationToken);
+                .Where(a => a.TicketId == ticket.Id
+                    && a.AssignedTo == actor.Id
+                    && (a.Status == AppealStatus.AssignedToLecturer
+                        || a.Status == AppealStatus.RegradedByLecturer
+                        || a.Status == AppealStatus.Approved
+                        || a.Status == AppealStatus.Rejected))
+                .Select(a => new { a.SubmissionId, a.TargetQuestionId, a.TargetItemId })
+                .ToListAsync(cancellationToken);
+
+            authorized = scopes.Any(a =>
+                a.SubmissionId is Guid id
+                    ? requested?.Id == id || main?.Id == id
+                        || (main is not null && ticket.Submissions.Any(s =>
+                            s.Id == id && !s.IsFollowUp && !s.QuestionItemId.HasValue && s.ExamQuestionId == main.ExamQuestionId))
+                    : (!a.TargetQuestionId.HasValue || main?.ExamQuestionId == a.TargetQuestionId)
+                        && (!a.TargetItemId.HasValue || main?.QuestionItemId == a.TargetItemId));
         }
 
         if (!authorized)
         {
-            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+            return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                 "FORBIDDEN: Bạn không phải Giám khảo ca thi, Giảng viên được phân công phúc khảo, Trưởng bộ môn phụ trách môn hoặc Cán bộ Khảo thí.");
         }
 
@@ -95,32 +133,45 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
             && string.IsNullOrWhiteSpace(sub.AudioR2Url)
             && (sub.WrittenAnswerText is not null || textRubricQuestionIds.Contains(sub.ExamQuestionId));
 
-        var nonDraftSubmissions = ticket.Submissions
-            .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
         string? rawKeyOrUrl;
         string? sha256;
         Guid? resolvedSubmissionId = null;
 
-        if (request.SubmissionId.HasValue && request.SubmissionId.Value != Guid.Empty)
+        if (submissionId.HasValue && submissionId.Value != Guid.Empty)
         {
-            var sub = nonDraftSubmissions.FirstOrDefault(s => s.Id == request.SubmissionId.Value);
+            var sub = nonDraftSubmissions.FirstOrDefault(s => s.Id == submissionId.Value);
             if (sub is null)
             {
-                return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                     "NOT_FOUND: Không tìm thấy bản nộp câu hỏi thuộc vé thi này.");
             }
 
             if (IsTextWritingSubmissionWithoutAudio(sub))
             {
-                return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                     "NOT_FOUND: Bài nộp dạng tự luận văn bản (TEXT_WRITING) không có tệp ghi âm trên kho lưu trữ R2.");
             }
 
             resolvedSubmissionId = sub.Id;
-            var mainOralSubmissionCount = nonDraftSubmissions.Count(s => !s.IsFollowUp && !IsTextWritingSubmissionWithoutAudio(s));
-            var allowTicketFallback = !sub.IsFollowUp && mainOralSubmissionCount <= 1;
+            var ticketKey = (ticket.AudioObjectKey ?? ticket.AudioR2Url)?.Trim();
+            var mainOralSubmissions = nonDraftSubmissions
+                .Where(s => !s.IsFollowUp && !IsTextWritingSubmissionWithoutAudio(s))
+                .ToList();
+            var mainOralSubmissionCount = mainOralSubmissions.Count;
+            var hasDistinctPerQuestionMainAudioKey = !string.IsNullOrWhiteSpace(ticketKey)
+                && mainOralSubmissions.Any(m =>
+                {
+                    var mKey = (m.AudioObjectKey ?? m.AudioR2Url)?.Trim();
+                    return !string.IsNullOrWhiteSpace(mKey)
+                        && !string.Equals(mKey, ticketKey, StringComparison.OrdinalIgnoreCase);
+                });
+            var allowTicketFallback = !sub.IsFollowUp
+                && !string.IsNullOrWhiteSpace(ticketKey)
+                && (mainOralSubmissionCount <= 1
+                    || (!hasDistinctPerQuestionMainAudioKey
+                        && (!string.IsNullOrWhiteSpace(sub.TranscriptWhisper)
+                            || !string.IsNullOrWhiteSpace(sub.TimestampsWhisper)
+                            || sub.TimeSpentSeconds > 0)));
             rawKeyOrUrl = sub.AudioObjectKey
                 ?? sub.AudioR2Url
                 ?? (allowTicketFallback ? ticket.AudioObjectKey ?? ticket.AudioR2Url : null);
@@ -149,7 +200,7 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
                     if (latestNonTextSub is null
                         || (string.IsNullOrWhiteSpace(ticket.AudioObjectKey) && string.IsNullOrWhiteSpace(ticket.AudioR2Url)))
                     {
-                        return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                        return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                             "NOT_FOUND: Vé thi chỉ chứa bài nộp tự luận văn bản (TEXT_WRITING) nên không có tệp ghi âm trên kho lưu trữ R2.");
                     }
 
@@ -171,11 +222,43 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
 
         if (string.IsNullOrWhiteSpace(rawKeyOrUrl))
         {
-            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+            return Result<AuthorizedOfficialExamAudioTarget>.Failure(
                 "NOT_FOUND: Vé thi hoặc bài nộp này chưa có tệp ghi âm trên kho lưu trữ R2.");
         }
 
-        var candidate = rawKeyOrUrl.Trim();
+        return Result<AuthorizedOfficialExamAudioTarget>.Success(
+            new AuthorizedOfficialExamAudioTarget(
+                ticket.ShiftId,
+                ticket.Id,
+                resolvedSubmissionId,
+                rawKeyOrUrl.Trim(),
+                sha256));
+    }
+}
+
+public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
+    IApplicationDbContext context,
+    IStorageService? storageService = null,
+    ILogger<GetOfficialExamAudioPlaybackUrlQueryHandler>? logger = null)
+    : IRequestHandler<GetOfficialExamAudioPlaybackUrlQuery, Result<OfficialExamAudioPlaybackUrlResponse>>
+{
+    public async Task<Result<OfficialExamAudioPlaybackUrlResponse>> Handle(
+        GetOfficialExamAudioPlaybackUrlQuery request,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await OfficialExamAudioAccessHelper.ResolveAuthorizedAudioKeyAsync(
+            context,
+            request.ActorUserId,
+            request.TicketId,
+            request.SubmissionId,
+            cancellationToken);
+        if (!resolved.IsSuccess || resolved.Value is null)
+        {
+            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(resolved.Error);
+        }
+
+        var target = resolved.Value;
+        var candidate = target.RawKeyOrUrl;
         var ttl = TimeSpan.FromMinutes(15);
         if (Uri.TryCreate(candidate, UriKind.Absolute, out var parsedUri))
         {
@@ -184,22 +267,37 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
             {
                 return Result<OfficialExamAudioPlaybackUrlResponse>.Success(
                     new OfficialExamAudioPlaybackUrlResponse(
-                        ticket.Id,
-                        resolvedSubmissionId,
+                        target.TicketId,
+                        target.SubmissionId,
                         candidate,
-                        sha256,
+                        target.AudioHashSha256,
                         DateTime.UtcNow.Add(ttl)));
             }
 
-            if (string.Equals(parsedUri.Scheme, "javascript", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsedUri.Scheme, "data", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsedUri.Scheme, "file", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsedUri.Scheme, "vbscript", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsedUri.Scheme, "blob", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(parsedUri.Scheme, "ftp", StringComparison.OrdinalIgnoreCase))
+            if (OfficialExamAudioAccessHelper.IsDisallowedUriScheme(parsedUri.Scheme))
             {
                 return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
                     "UNPROCESSABLE: Đường dẫn tệp âm thanh chứa giao thức không hợp lệ.");
+            }
+        }
+
+        if (candidate.Contains("..", StringComparison.Ordinal)
+            || candidate.Contains('\\')
+            || candidate.StartsWith('/'))
+        {
+            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                "NOT_FOUND: Không có bản ghi âm phù hợp với bài thi này.");
+        }
+
+        if (candidate.StartsWith("official-exams/", StringComparison.OrdinalIgnoreCase))
+        {
+            var canonicalPrefix = $"official-exams/{target.ShiftId:D}/{request.TicketId:D}/";
+            var compactPrefix = $"official-exams/{target.ShiftId:N}/{request.TicketId:N}/";
+            if (!candidate.StartsWith(canonicalPrefix, StringComparison.Ordinal)
+                && !candidate.StartsWith(compactPrefix, StringComparison.Ordinal))
+            {
+                return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                    "NOT_FOUND: Không có bản ghi âm phù hợp với bài thi này.");
             }
         }
 
@@ -214,15 +312,17 @@ public sealed class GetOfficialExamAudioPlaybackUrlQueryHandler(
             var presigned = await storageService.CreatePresignedDownloadUrlAsync(candidate, ttl, cancellationToken);
             return Result<OfficialExamAudioPlaybackUrlResponse>.Success(
                 new OfficialExamAudioPlaybackUrlResponse(
-                    ticket.Id,
-                    resolvedSubmissionId,
+                    target.TicketId,
+                    target.SubmissionId,
                     presigned.DownloadUrl,
-                    sha256,
+                    target.AudioHashSha256,
                     presigned.ExpiresAt));
         }
         catch (InvalidOperationException ex)
         {
-            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure($"UNPROCESSABLE: {ex.Message}");
+            logger?.LogWarning(ex, "Không thể tạo liên kết phát lại âm thanh cho vé {TicketId}.", request.TicketId);
+            return Result<OfficialExamAudioPlaybackUrlResponse>.Failure(
+                "UNPROCESSABLE: Không thể tạo liên kết phát lại âm thanh từ kho lưu trữ lúc này. Vui lòng thử lại sau.");
         }
     }
 }

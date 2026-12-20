@@ -10,6 +10,7 @@ import {
   formatPreparationStatusLabel,
   formatRoomLabLabel,
   formatSeverityLabel,
+  formatShiftAuditActionLabel,
   formatSuspensionReason,
   getSessionStatusMeta,
   getShiftStatusMeta,
@@ -128,6 +129,12 @@ describe('EO Vietnamese display formatters', () => {
     expect(formatAntiCheatEventLabel('TAB_SWITCH_OR_BLUR')).toBe('Chuyển cửa sổ / rời màn hình')
     expect(formatAntiCheatEventLabel('UNAUTHORIZED_DEVICE')).toBe('Sử dụng thiết bị / tài liệu cấm')
     expect(formatAntiCheatEventLabel('IDENTITY_MISMATCH')).toBe('Sai lệch thẻ SV / CCCD')
+    expect(formatShiftAuditActionLabel('KIOSK_EMERGENCY_EXIT_CHALLENGE_ISSUED')).toBe(
+      'Cấp mã thoát khẩn cấp',
+    )
+    expect(formatShiftAuditActionLabel('KIOSK_EMERGENCY_EXIT_CHALLENGE_CONSUMED')).toBe(
+      'Đã dùng mã thoát khẩn cấp',
+    )
     expect(formatAntiCheatEventLabel('UNKNOWN_FUTURE_CODE')).toBe('Cảnh báo quy chế')
     expect(formatSeverityLabel('CRITICAL')).toBe('Nghiêm trọng')
     expect(getSessionStatusMeta('concluded').label).toBe('Đã kết thúc')

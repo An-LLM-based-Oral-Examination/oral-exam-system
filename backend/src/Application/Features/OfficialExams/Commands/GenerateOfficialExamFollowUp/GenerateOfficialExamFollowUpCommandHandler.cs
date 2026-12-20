@@ -24,6 +24,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
     ILogger<GenerateOfficialExamFollowUpCommandHandler>? logger = null)
     : IRequestHandler<GenerateOfficialExamFollowUpCommand, Result<OfficialExamNextFollowUpResponse>>
 {
+    /// <summary>Ngân sách riêng cho bước tải R2 + Whisper STT khi VoiceOnly chưa có transcript.</summary>
+    public const int VoiceOnlySttBudgetSeconds = 12;
+    /// <summary>Ngân sách riêng cho bước gọi LLM sinh câu hỏi follow-up.</summary>
+    public const int LlmGenerationBudgetSeconds = OfficialExamRules.FollowUpCutoffSeconds;
+    /// <summary>Tổng ngân sách cho VoiceOnly (R2+STT + LLM) tách khỏi hạn mức 15s đơn bước.</summary>
+    public const int VoiceOnlyTotalBudgetSeconds = VoiceOnlySttBudgetSeconds + LlmGenerationBudgetSeconds;
+
     public async Task<Result<OfficialExamNextFollowUpResponse>> Handle(
         GenerateOfficialExamFollowUpCommand request,
         CancellationToken cancellationToken)
@@ -51,7 +58,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<OfficialExamNextFollowUpResponse>.Failure(deviceError);
@@ -73,7 +80,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var nowUtc = DateTime.UtcNow;
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<OfficialExamNextFollowUpResponse>.Failure(shiftWindowError);
@@ -90,6 +97,9 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             return Result<OfficialExamNextFollowUpResponse>.Failure("NOT_FOUND: Không tìm thấy bài nộp câu hỏi cho vé thi này.");
         }
 
+        if (submission.SelectedTakeNumber.HasValue && !submission.RecordingFinalized)
+            return Result<OfficialExamNextFollowUpResponse>.Failure("CONFLICT: Chưa chốt bản ghi.");
+
         ExamSetQuestion? examSetQuestion = null;
         if (ticket.SessionSet is not null)
         {
@@ -97,6 +107,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .AsNoTracking()
                 .Include(esq => esq.StructureSlot)
                     .ThenInclude(sl => sl!.Section)
+                .Include(esq => esq.StructureSlot)
+                    .ThenInclude(sl => sl!.QuestionType)
                 .FirstOrDefaultAsync(
                     esq => esq.ExamSetId == ticket.SessionSet.ExamSetId && esq.ExamQuestionId == submission.ExamQuestionId,
                     cancellationToken);
@@ -326,12 +338,22 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 Outcome: OfficialExamFollowUpOutcome.Generated));
         }
 
+        var initialTranscript = (preClaim.Transcript ?? submission.TranscriptWhisper)?.Trim() ?? string.Empty;
+        var needsVoiceSttFromR2 = !preClaim.HasExistingEval
+            && string.IsNullOrWhiteSpace(initialTranscript)
+            && storageService is not null
+            && speechToTextService is not null;
+        var effectiveTotalBudgetSeconds = needsVoiceSttFromR2
+            ? VoiceOnlyTotalBudgetSeconds
+            : LlmGenerationBudgetSeconds;
+
         var attemptClaim = await ClaimFollowUpAttemptAsync(
             context,
             request.TicketId,
             submission.Id,
             slotConfig.SectionId,
             slotConfig.StructureSlotId,
+            effectiveTotalBudgetSeconds,
             cancellationToken);
         if (attemptClaim.TerminalSkipped)
         {
@@ -363,13 +385,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         using var followUpTimeout = CancellationTokenSource.CreateLinkedTokenSource(requestCancellationToken);
-        followUpTimeout.CancelAfter(TimeSpan.FromSeconds(OfficialExamRules.FollowUpCutoffSeconds));
+        followUpTimeout.CancelAfter(TimeSpan.FromSeconds(effectiveTotalBudgetSeconds));
         cancellationToken = followUpTimeout.Token;
 
         var hasExistingEval = preClaim.HasExistingEval;
         var existingEvalPrompt = preClaim.ExistingEvalPrompt;
         var existingEvalSuspicious = preClaim.ExistingEvalSuspicious;
-        var transcript = (preClaim.Transcript ?? submission.TranscriptWhisper)?.Trim() ?? string.Empty;
+        var transcript = initialTranscript;
 
         try
         {
@@ -577,12 +599,16 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
             if (!string.IsNullOrWhiteSpace(audioKey) && !Uri.TryCreate(audioKey, UriKind.Absolute, out _))
             {
+                using var sttBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                sttBudgetCts.CancelAfter(TimeSpan.FromSeconds(VoiceOnlySttBudgetSeconds));
+                var sttToken = sttBudgetCts.Token;
+
                 try
                 {
                     var canTranscribeAudio = true;
                     if (!string.IsNullOrWhiteSpace(expectedHash))
                     {
-                        audioShaVerified = await storageService.VerifySha256Async(audioKey, expectedHash, cancellationToken);
+                        audioShaVerified = await storageService.VerifySha256Async(audioKey, expectedHash, sttToken);
                         if (!audioShaVerified)
                         {
                             canTranscribeAudio = false;
@@ -594,19 +620,27 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
                     if (canTranscribeAudio)
                     {
-                        await using var stream = await storageService.OpenReadStreamAsync(audioKey, cancellationToken);
+                        await using var stream = await storageService.OpenReadStreamAsync(audioKey, sttToken);
                         var stt = await speechToTextService.TranscribeDetailedAsync(
                             stream,
                             Path.GetFileName(audioKey),
-                            SpeechCourseLanguage.UsesEnglishStt(question?.Course?.AcademicProgram?.Code)
+                            SpeechCourseLanguage.UsesEnglishStt(question?.Course?.AcademicProgram?.Code, question?.Course?.Code)
                                 ? SpeechCourseLanguage.EnglishHint
                                 : question?.Course?.Code,
-                            cancellationToken);
+                            sttToken);
                         transcript = (stt.Text ?? string.Empty).Trim();
                         sttTimestampsJson = stt.TimestampsJson;
                         sttRanFromR2 = true;
                         transcriptionUnavailable = false;
                     }
+                }
+                catch (OperationCanceledException) when (sttBudgetCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    logger?.LogWarning(
+                        "Whisper STT fallback exceeded {SttBudgetSeconds}s budget while generating follow-up for submission {SubmissionId}.",
+                        VoiceOnlySttBudgetSeconds,
+                        submission.Id);
+                    transcript = string.Empty;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -644,6 +678,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 transcriptionUnavailable
                     ? OfficialExamRules.FollowUpStatusSkippedSystemError
                     : OfficialExamRules.FollowUpStatusSkippedNoFollowUp,
+                effectiveTotalBudgetSeconds,
                 CancellationToken.None);
 
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -676,7 +711,17 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     cancellationToken);
         }
 
-        var effectiveQuestionContent = question?.Content ?? string.Empty;
+        var effectiveQuestionContent = KioskQuestionPresentation.WithRoleplayContext(
+            question?.Content ?? string.Empty, slotConfig.ArchetypeCode, question?.AuthoringConfigJson);
+        if (string.Equals(slotConfig.ArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(examSetQuestion?.StructureSlot?.RoleplayRulesJson))
+        {
+            effectiveQuestionContent = AppendRoleplayRulesContext(
+                effectiveQuestionContent,
+                examSetQuestion.StructureSlot.RoleplayRulesJson,
+                nextFollowUpIndex,
+                maxFollowUp);
+        }
         var effectiveSampleAnswer = question?.SampleAnswer ?? string.Empty;
         if (questionItem is not null)
         {
@@ -772,12 +817,17 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     FollowUpIndex = submission.FollowUpIndex,
                     OriginalAnswerTranscript = originalTranscript,
                     PreviousFollowUpPrompts = previousFollowUpPrompts,
+                    GradingMode = slotConfig.GradingMode,
+                    QuestionArchetype = slotConfig.ArchetypeCode,
                     ThrowOnTransientFailure = false
                 };
 
-                var gradingResult = await aiGradingService.GradeAnswerAsync(aiRequest, cancellationToken);
-                noFollowUpRequired = gradingResult.IsSuspicious || string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt);
-                if (!gradingResult.IsSuspicious && !string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt))
+                using var llmBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                llmBudgetCts.CancelAfter(TimeSpan.FromSeconds(LlmGenerationBudgetSeconds));
+                var gradingResult = await aiGradingService.GradeAnswerAsync(aiRequest, llmBudgetCts.Token);
+                var gradingBlockingSuspicious = IsBlockingSuspicion(gradingResult.IsSuspicious, gradingResult.SuspiciousReason);
+                noFollowUpRequired = gradingBlockingSuspicious || string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt);
+                if (!gradingBlockingSuspicious && !string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt))
                 {
                     var targetCriterion = orderedCriteria[(nextFollowUpIndex - 1) % orderedCriteria.Count];
                     var validated = FollowUpPromptBuilder.ResolveFollowUpPrompt(
@@ -834,6 +884,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 noFollowUpRequired
                     ? OfficialExamRules.FollowUpStatusSkippedNoFollowUp
                     : OfficialExamRules.FollowUpStatusSkippedSystemError,
+                effectiveTotalBudgetSeconds,
                 CancellationToken.None);
 
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -947,6 +998,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         ? OfficialExamRules.FollowUpStatusGenerated
                         : OfficialExamRules.FollowUpStatusSkippedSystemError,
                     nowUtc,
+                    effectiveTotalBudgetSeconds,
                     ct);
 
                 if (!sectionStillAllowsFollowUp)
@@ -976,17 +1028,12 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             },
             cancellationToken);
         }
-        catch (OperationCanceledException) when (!requestCancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             if (preClaim.ExtendedJobLease)
             {
                 await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, logger);
             }
-
-            logger?.LogWarning(
-                "Follow-up generation exceeded the {TimeoutSeconds}s budget for submission {SubmissionId}; continuing without a follow-up.",
-                OfficialExamRules.FollowUpCutoffSeconds,
-                submission.Id);
 
             await CompleteFollowUpAttemptAsync(
                 context,
@@ -995,8 +1042,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 slotConfig.SectionId,
                 slotConfig.StructureSlotId,
                 OfficialExamRules.FollowUpStatusSkippedSystemError,
+                effectiveTotalBudgetSeconds,
                 CancellationToken.None);
 
+            // A disconnected kiosk must not leave this turn in PROCESSING forever.
+            if (requestCancellationToken.IsCancellationRequested) throw;
+
+            logger?.LogWarning("Follow-up interrupted for submission {SubmissionId}.", submission.Id);
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
                 HasMoreFollowUp: false,
                 FollowUpIndex: submission.FollowUpIndex,
@@ -1008,15 +1060,6 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
                 Outcome: OfficialExamFollowUpOutcome.SystemError));
         }
-        catch (OperationCanceledException)
-        {
-            if (preClaim.ExtendedJobLease)
-            {
-                await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, logger);
-            }
-
-            throw;
-        }
     }
 
     private static async Task<(bool IsOwner, bool TerminalSkipped, string Outcome)> ClaimFollowUpAttemptAsync(
@@ -1025,6 +1068,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         Guid submissionId,
         Guid? sectionId,
         Guid? slotId,
+        int cutoffSeconds,
         CancellationToken cancellationToken)
     {
         return await context.ExecuteTicketDecisionAsync(
@@ -1053,8 +1097,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 {
                     var elapsedSeconds = tracked.FollowUpGenerationStartedAt.HasValue
                         ? (nowUtc - tracked.FollowUpGenerationStartedAt.Value).TotalSeconds
-                        : OfficialExamRules.FollowUpCutoffSeconds;
-                    if (elapsedSeconds >= OfficialExamRules.FollowUpCutoffSeconds)
+                        : cutoffSeconds;
+                    if (elapsedSeconds >= cutoffSeconds)
                     {
                         await CompleteFollowUpAttemptInCurrentLockAsync(
                             context,
@@ -1064,6 +1108,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                             slotId,
                             OfficialExamRules.FollowUpStatusSkippedSystemError,
                             nowUtc,
+                            cutoffSeconds,
                             ct);
                         return (false, true, OfficialExamFollowUpOutcome.SystemError);
                     }
@@ -1089,6 +1134,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         Guid? sectionId,
         Guid? slotId,
         string terminalStatus,
+        int maxCompensatedSeconds,
         CancellationToken cancellationToken)
     {
         await context.ExecuteTicketDecisionAsync(
@@ -1100,7 +1146,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 if (tracked is not null)
                 {
                     await CompleteFollowUpAttemptInCurrentLockAsync(
-                        context, ticketId, tracked, sectionId, slotId, terminalStatus, DateTime.UtcNow, ct);
+                        context, ticketId, tracked, sectionId, slotId, terminalStatus, DateTime.UtcNow, maxCompensatedSeconds, ct);
                 }
 
                 return true;
@@ -1116,6 +1162,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         Guid? slotId,
         string terminalStatus,
         DateTime nowUtc,
+        int maxCompensatedSeconds,
         CancellationToken cancellationToken)
     {
         if (!string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusProcessing, StringComparison.Ordinal))
@@ -1124,10 +1171,11 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var startedAt = tracked.FollowUpGenerationStartedAt ?? nowUtc;
+        var persistedCompensatedCap = Math.Max(0, Math.Min(maxCompensatedSeconds, OfficialExamRules.FollowUpCutoffSeconds));
         var compensatedSeconds = Math.Clamp(
             (int)Math.Ceiling(Math.Max(0, (nowUtc - startedAt).TotalSeconds)),
             0,
-            OfficialExamRules.FollowUpCutoffSeconds);
+            persistedCompensatedCap);
 
         tracked.FollowUpGenerationStatus = terminalStatus;
         tracked.FollowUpGenerationCompletedAt = nowUtc;
@@ -1140,7 +1188,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
             if (ticket is not null && ticket.ExamDeadlineUtc.HasValue)
             {
-                var shiftEndUtc = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
+                var shiftEndUtc = TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket));
                 ticket.ExamDeadlineUtc = TicketSectionClockHelper.MinUtc(
                     TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value).AddSeconds(compensatedSeconds),
                     shiftEndUtc);
@@ -1328,7 +1376,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var revalidatedDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (revalidatedDeviceError is not null)
         {
             return (revalidatedDeviceError, null);
@@ -1349,11 +1397,26 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             return ("CONFLICT: Ca thi không tồn tại hoặc chưa mở phát đề.", null);
         }
 
-        var shiftError = ExamShiftWindow.ValidateActiveSubmissionWindow(trackedTicket.Shift, nowUtc);
+        var shiftError = ExamShiftWindow.ValidateActiveSubmissionWindow(trackedTicket.Shift, nowUtc, trackedTicket);
         var effectiveExamDeadline = trackedTicket.ExamDeadlineUtc.HasValue
             ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(trackedTicket, trackedTicket.Shift)
             : null;
         return (shiftError, effectiveExamDeadline);
+    }
+
+    private static string AppendRoleplayRulesContext(
+        string questionContent,
+        string roleplayRulesJson,
+        int nextFollowUpIndex,
+        int maxFollowUp)
+    {
+        var trimmed = roleplayRulesJson.Trim();
+        if (trimmed.Length > 1000)
+        {
+            trimmed = trimmed[..1000];
+        }
+
+        return $"{questionContent}\nRoleplay slot rules (follow-up turn {nextFollowUpIndex}/{maxFollowUp}): {trimmed}";
     }
 
     private static bool IsBlockingSuspicion(bool isSuspicious, string? suspiciousReason)
@@ -1363,9 +1426,20 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             return false;
         }
 
-        var trimmed = suspiciousReason?.Trim();
-        return !(trimmed is not null
-            && trimmed.StartsWith("[QA_RANDOM_SAMPLE]", StringComparison.Ordinal)
-            && !trimmed.Contains('|'));
+        if (string.IsNullOrWhiteSpace(suspiciousReason))
+        {
+            return true;
+        }
+
+        var segments = suspiciousReason.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (segments.Length == 0)
+        {
+            return true;
+        }
+
+        return !segments.All(segment =>
+            segment.StartsWith("[QA_RANDOM_SAMPLE]", StringComparison.Ordinal)
+            || segment.StartsWith("[AZURE_PRONUNCIATION_DELTA]", StringComparison.Ordinal)
+            || segment.StartsWith("[DUAL_MODEL_DEGRADED", StringComparison.Ordinal));
     }
 }

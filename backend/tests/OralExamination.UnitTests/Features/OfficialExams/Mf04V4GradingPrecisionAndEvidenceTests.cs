@@ -20,6 +20,7 @@ using OralExamination.Application.Features.Appeals.Commands.CreateAppeal;
 using OralExamination.Application.Features.Appeals.Commands.RegradeAppeal;
 using OralExamination.Application.Features.Appeals.Commands.ReviewAppealDecision;
 using OralExamination.Application.Features.Appeals.Queries.GetAppealEvidence;
+using OralExamination.Application.Features.OfficialExams;
 using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
@@ -301,7 +302,10 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         var savedBlank = await verifyDb.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == blankSubId);
         savedBlank.GradingStatus.Should().Be("ai_graded");
         savedBlank.AiScore.Should().Be(0m);
-        savedBlank.IsSuspicious.Should().BeTrue();
+        savedBlank.IsSuspicious.Should().BeFalse();
+        savedBlank.RecordingCount.Should().Be(0);
+        savedBlank.SuspiciousReason.Should().BeNull();
+        (await verifyDb.AiEvaluations.AnyAsync(e => e.ExamSubmissionId == blankSubId)).Should().BeFalse();
 
         var savedDraft = await verifyDb.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == draftSubId);
         savedDraft.GradingStatus.Should().Be("draft");
@@ -673,8 +677,10 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
         evSlot2Item2.WeightedFinalScore.Should().Be(0.49m);
     }
 
-    [Fact]
-    public async Task SingleSlotMultiItem_OverridePublishReportVerifyAppealAndDashboard_AllPreserveSubItemWeightsAndUnansweredItems()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SingleSlotMultiItem_OverridePublishReportVerifyAppealAndDashboard_AllPreserveSubItemWeightsAndUnansweredItems(bool reviewWord)
     {
         var dbName = $"Mf04V4FullChainWeights_{Guid.NewGuid():N}";
         Guid officerId;
@@ -724,7 +730,7 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
             // SV1: chỉ nộp duy nhất 1 câu con #1 (weight=1), bỏ trống #2 (w=2) & #3 (w=3)
             var ticket1 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student1.Id, CandidateId = cand1.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.AiGraded, IsLocked = false };
-            var subS1Item1 = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket1.Id, ExamQuestionId = qMulti.Id, QuestionItemId = item1.Id, TranscriptWhisper = "S1 item 1", AiScore = 6.0m, GradingStatus = "ai_graded", SubmittedAt = DateTime.UtcNow.AddMinutes(-30) };
+            var subS1Item1 = new ExamQuestionSubmission { RequiresPronunciationReview = reviewWord, Id = Guid.NewGuid(), TicketId = ticket1.Id, ExamQuestionId = qMulti.Id, QuestionItemId = item1.Id, TranscriptWhisper = "S1 item 1", AiScore = 6.0m, GradingStatus = "ai_graded", SubmittedAt = DateTime.UtcNow.AddMinutes(-30) };
 
             // SV2: nộp #1 (w=1, 6.0m + follow-up 6.0m) và #2 (w=2, 9.0m), bỏ trống #3 (w=3, 0m) => (6*1 + 9*2 + 0*3) / 6 = 4.00m
             var ticket2 = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student2.Id, CandidateId = cand2.Id, SessionSetId = sessionSet.Id, SeatNumber = 2, Status = ExamTicketStatus.AiGraded, IsLocked = false };
@@ -749,6 +755,22 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             subS1Item1Id = subS1Item1.Id;
             subS2Item1FuId = subS2Item1Fu.Id;
             item1Id = item1.Id;
+        }
+
+        if (reviewWord)
+        {
+            await using var gate = CreateInMemoryDb(dbName);
+            var whole = await new OverrideExamScoreCommandHandler(gate).Handle(
+                new OverrideExamScoreCommand(examinerId, ticket1Id, 10m, "Override all before word review"), default);
+            whole.IsSuccess.Should().BeFalse();
+            whole.Error.Should().Contain("phát âm");
+            var locked = await new LockExamTicketCommandHandler(gate).Handle(
+                new LockExamTicketCommand(examinerId, ticket1Id), default);
+            locked.IsSuccess.Should().BeFalse();
+            locked.Error.Should().Contain("phát âm");
+            var finalize = await new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommandHandler(gate).Handle(
+                new OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading.FinalizeShiftGradingCommand(examinerId, shiftId), default);
+            finalize.IsSuccess.Should().BeFalse();
         }
 
         // 1. OverrideExamScore trên SV1 (1 submission, 1 setQuestion, 3 ExamQuestionItems): 9.00 * 1 / 6 = 1.50m (KHÔNG được ghi thẳng 9.00m!)
@@ -893,7 +915,9 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
     public async Task MixedOralAndTextWriting_WorkerRunsWhisperAndAntiTamper_AndPlaybackFallsBackToTicketMasterAudio()
     {
         var dbName = $"Mf04V4MixedOralWriting_{Guid.NewGuid():N}";
-        const string masterAudioKey = "official-exams/01_SE189301_master.webm";
+        var shiftId = Guid.NewGuid();
+        var ticketId = Guid.NewGuid();
+        var masterAudioKey = OfficialExamAudioObjectKey.Create(shiftId, ticketId, 1, "SE189301");
         var masterSha = new string('c', 64);
 
         var storageMock = new Mock<IStorageService>();
@@ -934,7 +958,6 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
         await using var provider = services.BuildServiceProvider();
         Guid examinerId;
-        Guid ticketId;
         Guid oralSubId;
         Guid oralJobId;
         Guid draftSubId;
@@ -963,8 +986,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             var session = new OfficialExamSession { Id = Guid.NewGuid(), SemesterId = semester.Id, CourseId = course.Id, ExamStructureId = structure.Id, Title = "FE Mix", ExamDate = new DateOnly(2026, 11, 20), CreatedBy = officer.Id };
             var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, HandedOverBy = officer.Id, HandedOverAt = DateTime.UtcNow };
             var cand = new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = student.Id, ImportedBy = officer.Id };
-            var shift = new RealExamSessionShift { Id = Guid.NewGuid(), SessionId = session.Id, ShiftName = "Ca Mix", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1), ExaminerUserId = examiner.Id, Status = "in_progress" };
-            var ticket = new StudentExamTicket { Id = Guid.NewGuid(), ShiftId = shift.Id, StudentId = student.Id, CandidateId = cand.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted, AudioObjectKey = masterAudioKey, AudioHashSha256 = masterSha };
+            var shift = new RealExamSessionShift { Id = shiftId, SessionId = session.Id, ShiftName = "Ca Mix", RoomLab = "Lab 1", StartTime = DateTime.UtcNow.AddHours(-1), EndTime = DateTime.UtcNow.AddHours(1), ExaminerUserId = examiner.Id, Status = "in_progress" };
+            var ticket = new StudentExamTicket { Id = ticketId, ShiftId = shift.Id, StudentId = student.Id, CandidateId = cand.Id, SessionSetId = sessionSet.Id, SeatNumber = 1, Status = ExamTicketStatus.Submitted, AudioObjectKey = masterAudioKey, AudioHashSha256 = masterSha };
 
             // Q1 Oral dùng chung ticket.AudioObjectKey (submission.AudioObjectKey == null) và client gửi transcript giả mạo
             var oralSub = new ExamQuestionSubmission { Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = q1.Id, AudioObjectKey = null, TranscriptWhisper = "SPOOFED CLIENT TRANSCRIPT", GradingStatus = "pending", SubmittedAt = DateTime.UtcNow.AddMinutes(-10) };
@@ -982,7 +1005,6 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
             await db.SaveChangesAsync();
 
             examinerId = examiner.Id;
-            ticketId = ticket.Id;
             oralSubId = oralSub.Id;
             oralJobId = oralJob.Id;
             draftSubId = draftSub.Id;
@@ -1295,6 +1317,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
                 CancellationToken.None);
             wholeRes.IsSuccess.Should().BeTrue(wholeRes.Error);
             wholeRes.Value.AuditedScore.Should().Be(8.50m);
+            wholeRes.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+            wholeRes.Value.IsLocked.Should().BeFalse();
         }
 
         // 2. Sau đó Override đích danh câu Q1 (oralMain) xuống 5.00 -> follow-up con phải đồng bộ 5.00 (KHÔNG bị nuốt thành 8.50!)
@@ -1306,6 +1330,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
                 CancellationToken.None);
             q1Res.IsSuccess.Should().BeTrue(q1Res.Error);
             q1Res.Value.AuditedScore.Should().Be(6.75m);
+            q1Res.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+            q1Res.Value.IsLocked.Should().BeFalse();
 
             var savedOralFu = await db2.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == oralFuId);
             savedOralFu.FinalScore.Should().Be(5.00m);
@@ -1320,6 +1346,8 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
                 CancellationToken.None);
             item1Res.IsSuccess.Should().BeTrue(item1Res.Error);
             item1Res.Value.AuditedScore.Should().Be(5.63m);
+            item1Res.Value.TicketStatus.Should().Be(ExamTicketStatus.AiGraded);
+            item1Res.Value.IsLocked.Should().BeFalse();
 
             var savedItem1Fu = await db3.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == item1FuId);
             savedItem1Fu.FinalScore.Should().Be(4.00m);
@@ -1672,7 +1700,11 @@ public sealed class Mf04V4GradingPrecisionAndEvidenceTests
 
         var validRes = await handler.Handle(new OverrideExamScoreCommand(
             examiner.Id, ticket1.Id, 7.50m, "Chấm lại câu 1 hợp lệ đúng rubric và phạm vi.",
-            CriterionDetails: [new OverrideCriterionScoreDto(c1.Id, 3.50m, "Đạt ý cốt lõi", SubmissionId: sub1.Id)],
+            CriterionDetails:
+            [
+                new OverrideCriterionScoreDto(c1.Id, 3.50m, "Đạt ý cốt lõi", SubmissionId: sub1.Id),
+                new OverrideCriterionScoreDto(c2.Id, 4.00m, "Vận dụng thực tế tốt", SubmissionId: sub1.Id)
+            ],
             SubmissionId: sub1.Id), CancellationToken.None);
         validRes.IsSuccess.Should().BeTrue(validRes.Error);
 

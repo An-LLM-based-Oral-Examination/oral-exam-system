@@ -77,7 +77,7 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
     } as never)
   })
 
-  it('loads assigned shifts with lowercase proctor role, filters via pill tabs & search, and renders exact CTA links', async () => {
+  it('loads assigned shifts with lowercase proctor role, filters via status tabs, and renders exact CTA links', async () => {
     mockGetShifts.mockResolvedValue(sampleShifts)
 
     render(
@@ -87,13 +87,11 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
     )
 
     expect(screen.getByRole('heading', { name: 'Ca coi thi của tôi' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Hồ sơ' })).toHaveAttribute('href', '/profile')
     expect(await screen.findByText('Ca 1 · PRN231 FE')).toBeInTheDocument()
     expect(mockGetShifts).toHaveBeenCalledWith({ proctorUserId: 'proctor-1' })
 
     const activeShiftLink = screen.getByRole('link', { name: 'Vào phòng thi: Ca 1 · PRN231 FE' })
     expect(activeShiftLink).toHaveAttribute('href', '/proctor/attendance?shiftId=shift-active')
-    expect(activeShiftLink.className).toContain('after:inset-0')
     expect(screen.getByRole('link', { name: 'Vào điểm danh: Ca 2 · SWD392 FE' })).toHaveAttribute(
       'href',
       '/proctor/attendance?shiftId=shift-scheduled',
@@ -108,17 +106,7 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
     expect(screen.getByText('Ca 2 · SWD392 FE')).toBeInTheDocument()
     expect(screen.queryByText('Ca 1 · PRN231 FE')).not.toBeInTheDocument()
 
-    // Reset to all & search by room
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
-    const searchInput = screen.getByLabelText('Tìm theo tên ca hoặc phòng thi')
-    fireEvent.change(searchInput, { target: { value: 'Phòng 102' } })
-    expect(screen.getByText('Ca 3 · SWT301 FE')).toBeInTheDocument()
-    expect(screen.queryByText('Ca 1 · PRN231 FE')).not.toBeInTheDocument()
-
-    // Empty search result offers reset button
-    fireEvent.change(searchInput, { target: { value: 'KhongTonTai' } })
-    expect(screen.getByText('Không có ca phù hợp bộ lọc')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại bộ lọc' }))
     expect(screen.getByText('Ca 1 · PRN231 FE')).toBeInTheDocument()
   })
 
@@ -150,7 +138,7 @@ describe('ProctorShiftsPage — Shift list, status tabs, search & lowercase role
     )
 
     await screen.findByText('Ca 1 · PRN231 FE')
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((el) => el.textContent)
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((el) => el.textContent)
     expect(headings).toEqual(['Ca 1 · PRN231 FE', 'Ca 2 · SWD392 FE', 'Ca 3 · SWT301 FE'])
     firstRender.unmount()
 

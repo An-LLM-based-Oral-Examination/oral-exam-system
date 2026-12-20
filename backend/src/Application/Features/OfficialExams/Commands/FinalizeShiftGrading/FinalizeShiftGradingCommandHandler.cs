@@ -75,12 +75,28 @@ public sealed class FinalizeShiftGradingCommandHandler(
 
                 var now = _clock.GetUtcNow().UtcDateTime;
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
-                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase) && now >= shift.EndTime);
+                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && shift.EndTime != default
+                        && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded)
                 {
                     return Result<FinalizeShiftGradingResponseDto>.Failure(
                         "CONFLICT: Không thể chốt điểm khi ca thi chưa kết thúc.");
+                }
+
+                // Khi ca vẫn đang in_progress nhưng đã qua EndTime + ân hạn, bắt buộc chạy bước đóng ca
+                // để hạ vé chỉ mới điểm danh vật lý (chưa vào Kiosk) về SCHEDULED và chốt vé đã tương tác
+                // trước khi gom absentTickets / kiểm tra incompleteCount.
+                var closeResult = new ShiftCloseFinalizationResult(0, 0);
+                if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+                {
+                    closeResult = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
+                        context,
+                        shift.Id,
+                        actor.Id,
+                        now,
+                        ct);
                 }
 
                 var tickets = await context.StudentExamTickets
@@ -105,6 +121,27 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         "CONFLICT: Ca thi đã được công bố điểm trước đó.");
                 }
 
+                // Only scheduled tickets with no submission qualify as absent.
+                // Record them in the same mutation as finalization.
+                var absentTickets = tickets.Where(OfficialExamTicketScoreHelper.IsEligibleForAbsentMarking).ToList();
+                foreach (var ticket in absentTickets)
+                {
+                    ticket.Status = ExamTicketStatus.Audited;
+                    ticket.SubmittedAt = now;
+                    ticket.LecturerAudit = new LecturerAudit
+                    {
+                        Id = Guid.NewGuid(),
+                        TicketId = ticket.Id,
+                        LecturerId = actor.Id,
+                        OriginalAiScore = 0m,
+                        AuditedScore = 0m,
+                        OverrideReason = "[ABSENT] Thí sinh chưa vào phòng và không có bài nộp khi ca thi kết thúc.",
+                        IsLocked = false,
+                        AuditedAt = now
+                    };
+                    context.LecturerAudits.Add(ticket.LecturerAudit);
+                }
+
                 var incompleteCount = tickets.Count(t => !t.IsLocked && !OfficialExamTicketScoreHelper.HasCompleteScore(t));
                 if (incompleteCount > 0)
                 {
@@ -122,6 +159,8 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     {
                         submission.FinalScore ??= submission.AiScore;
                     }
+
+                    await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, now, ct);
 
                     if (ticket.SectionStates.Count > 0)
                     {
@@ -150,8 +189,17 @@ public sealed class FinalizeShiftGradingCommandHandler(
                     finalizedCount++;
                 }
 
-                if (finalizedCount > 0)
+                var statusUpdatedToCompleted = string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
+                if (statusUpdatedToCompleted)
                 {
+                    shift.Status = ExamShiftWindow.Completed;
+                }
+
+                // Record the explicit handoff even when every ticket was confirmed individually.
+                var needsHandoffRecord = !shift.GradingFinalizedAt.HasValue;
+                if (needsHandoffRecord)
+                {
+                    shift.GradingFinalizedAt = now;
                     context.AuditLogs.Add(new AuditLog
                     {
                         Id = Guid.NewGuid(),
@@ -163,26 +211,28 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         {
                             finalizedCount,
                             alreadyFinalizedCount,
+                            absentCount = absentTickets.Count,
                             totalTickets = tickets.Count
                         }),
                         CreatedAt = now
                     });
+                }
 
+                if (statusUpdatedToCompleted || needsHandoffRecord || finalizedCount > 0 || absentTickets.Count > 0
+                    || closeResult.AutoSubmittedCount > 0 || closeResult.DemotedToScheduledCount > 0)
+                {
                     await context.SaveChangesAsync(ct);
                 }
 
-                var message = finalizedCount > 0
-                    ? $"Đã chốt điểm thành công cho {finalizedCount} vé thi ({tickets.Count}/{tickets.Count} đã khóa niêm phong). Phòng Khảo thí hiện có thể công bố điểm."
-                    : $"Toàn bộ {tickets.Count}/{tickets.Count} vé thi trong ca đã được chốt điểm trước đó.";
-
+                var finalizedAt = shift.GradingFinalizedAt ?? now;
                 return Result<FinalizeShiftGradingResponseDto>.Success(
                     new FinalizeShiftGradingResponseDto(
                         shift.Id,
                         finalizedCount,
                         alreadyFinalizedCount,
                         tickets.Count,
-                        now,
-                        message));
+                        finalizedAt,
+                        "Đã hoàn tất hậu kiểm toàn ca. Phòng Khảo thí có thể công bố điểm."));
             },
             cancellationToken);
     }

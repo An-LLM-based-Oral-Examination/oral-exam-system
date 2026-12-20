@@ -233,8 +233,272 @@ describe('Wave 1 EO workflow fixes', () => {
     await waitFor(() =>
       expect(officialExamService.deleteShift).toHaveBeenCalledWith('shift-with-tickets', {
         revokeUnusedTickets: true,
-        allowPastStartIfUnopened: true,
       }),
     )
+  })
+
+  it('disables Xóa ca and offers Hủy ca on past-start unopened shifts, and enables Xóa đợt thi on empty session even with un-assigned preparation request & unallocated candidates', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-empty',
+        courseId: 'course-1',
+        courseCode: 'ENT001',
+        courseName: 'English 1',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        title: 'ENT001 · Thi lần 1',
+        examAttemptType: 'FE',
+        examDate: '2026-12-20',
+        status: 'scheduled',
+        candidateCount: 3,
+      } as never,
+    ])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue({
+      sessionId: 'session-empty',
+      courseId: 'course-1',
+      semesterId: 'sem-1',
+      semesterEnrolledCount: 3,
+      eligibleStudentCount: 3,
+      importedCandidateCount: 3,
+      allocatedStudentCount: 0,
+      unallocatedStudentCount: 3,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 1,
+      hasImportedCandidates: true,
+      candidateSource: 'IMPORTED_CANDIDATES',
+    } as never)
+    vi.mocked(examPreparationService.list).mockResolvedValue([
+      {
+        sessionId: 'session-empty',
+        requiredSetCount: 3,
+        handedOverSetCount: 0,
+        deadline: '2099-12-25T10:00:00Z',
+        assignments: [],
+      } as never,
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.deleteSession).mockResolvedValue(undefined)
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-empty?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+          <Route path="/examination-officer/exams" element={<div>Danh sách đợt thi</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const deleteSessionBtn = await screen.findByRole('button', { name: /Xóa đợt thi/i })
+    expect(deleteSessionBtn).toBeEnabled()
+    fireEvent.click(deleteSessionBtn)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent(/3 thí sinh chưa xếp phòng/i)
+    fireEvent.click(within(dialog).getByRole('button', { name: /Xóa đợt thi & Dọn DSSV/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.deleteSession).toHaveBeenCalledWith('session-empty', {
+        clearUnallocatedCandidates: true,
+      }),
+    )
+    unmount()
+
+    // Past-start unopened shift disables Xóa ca and offers Hủy ca -> calls updateShiftStatus(..., 'cancelled')
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-past-start',
+        sessionId: 'session-empty',
+        shiftName: 'Ca Quá Giờ',
+        roomLab: 'Phòng 101',
+        startTime: '2020-01-01T08:00:00Z',
+        endTime: '2020-01-01T09:00:00Z',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'scheduled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 2,
+        remainingSeats: 22,
+      },
+    ])
+    vi.mocked(officialExamService.updateShiftStatus).mockResolvedValue({
+      id: 'shift-past-start',
+      status: 'cancelled',
+    } as never)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-empty?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Ca Quá Giờ/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xóa ca/i })).toBeDisabled()
+    const cancelBtn = screen.getByRole('button', { name: /Hủy ca/i })
+    expect(cancelBtn).toBeEnabled()
+    fireEvent.click(cancelBtn)
+    const cancelDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy ca/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
+        'shift-past-start',
+        'cancelled',
+      ),
+    )
+
+    // Step 4: Mở đề thi must be disabled when shift has already passed EndTime
+    fireEvent.click(screen.getByRole('tab', { name: /Phân bổ & Phát đề/i }))
+    expect(await screen.findByRole('button', { name: /Mở đề thi/i })).toBeDisabled()
+  })
+
+  it('fails closed on Xóa đợt thi when examPreparationService.list fails to load', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-prep-err',
+        courseId: 'course-1',
+        courseCode: 'ENT001',
+        courseName: 'English 1',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        title: 'ENT001 · Thi lần 1',
+        examAttemptType: 'FE',
+        examDate: '2026-12-20',
+        status: 'scheduled',
+        candidateCount: 0,
+      } as never,
+    ])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue(null as never)
+    vi.mocked(examPreparationService.list).mockRejectedValue(new Error('Network timeout'))
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-prep-err?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const deleteSessionBtn = await screen.findByRole('button', { name: /Xóa đợt thi/i })
+    expect(deleteSessionBtn).toBeDisabled()
+  })
+
+  it('disables Mở đề thi in Step 4 when handedOverCount is below requiredSetsAcrossShifts across distinct shift windows', async () => {
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-shared-shortage',
+        courseId: 'course-ent',
+        courseCode: 'ENT401',
+        courseName: 'English 4',
+        semesterId: 'sem-1',
+        semesterCode: 'FA26',
+        title: 'ENT401 · Thi lần 1',
+        examAttemptType: 'FE',
+        examDate: '2099-12-20',
+        status: 'scheduled',
+        candidateCount: 20,
+        examDistributionMode: 'SHARED_PER_SHIFT',
+      } as never,
+    ])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue({
+      sessionId: 'session-shared-shortage',
+      courseId: 'course-ent',
+      semesterId: 'sem-1',
+      semesterEnrolledCount: 20,
+      eligibleStudentCount: 20,
+      importedCandidateCount: 20,
+      allocatedStudentCount: 20,
+      unallocatedStudentCount: 0,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 2,
+      hasImportedCandidates: true,
+      candidateSource: 'IMPORTED_CANDIDATES',
+    } as never)
+    vi.mocked(examPreparationService.list).mockResolvedValue([
+      {
+        sessionId: 'session-shared-shortage',
+        requiredSetCount: 2,
+        handedOverSetCount: 1,
+        deadline: '2099-12-19T10:00:00Z',
+        assignments: [],
+      } as never,
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      {
+        id: 'shift-slot-1',
+        sessionId: 'session-shared-shortage',
+        shiftName: 'Ca 1',
+        roomLab: 'Phòng 201',
+        startTime: '2099-12-20T08:00:00Z',
+        endTime: '2099-12-20T09:00:00Z',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+        proctorName: 'Giám thị 1',
+        examinerName: 'Giám khảo 1',
+        status: 'scheduled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 10,
+        remainingSeats: 14,
+      },
+      {
+        id: 'shift-slot-2',
+        sessionId: 'session-shared-shortage',
+        shiftName: 'Ca 2',
+        roomLab: 'Phòng 202',
+        startTime: '2099-12-20T10:00:00Z',
+        endTime: '2099-12-20T11:00:00Z',
+        proctorUserId: 'proc-2',
+        examinerUserId: 'exam-2',
+        proctorName: 'Giám thị 2',
+        examinerName: 'Giám khảo 2',
+        status: 'scheduled',
+        isExamPublished: false,
+        maxSeats: 24,
+        assignedTicketsCount: 10,
+        remainingSeats: 14,
+      },
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([
+      {
+        id: 'set-1',
+        sessionId: 'session-shared-shortage',
+        code: 'ENT401-01',
+        status: 'HANDED_OVER',
+      } as never,
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-shared-shortage?step=4']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const publishButtons = await screen.findAllByRole('button', { name: /Mở đề thi/i })
+    expect(publishButtons).toHaveLength(2)
+    for (const button of publishButtons) {
+      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute('title', expect.stringContaining('1/2 bộ'))
+    }
   })
 })

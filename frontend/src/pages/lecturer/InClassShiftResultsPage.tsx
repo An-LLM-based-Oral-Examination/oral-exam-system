@@ -119,7 +119,10 @@ function canMarkRowAbsent(item: InClassSubmission): boolean {
   return list.every((answer) => answer.status === 'PENDING' || answer.answerId.startsWith('pending-'))
 }
 
-function answerStatusMeta(status: InClassQuestionAnswer['status']): { label: string; className: string } {
+function answerStatusMeta(
+  status: InClassQuestionAnswer['status'],
+  isShiftClosed = false,
+): { label: string; className: string } {
   if (status === 'AUDITED') {
     return {
       label: 'Đã hậu kiểm',
@@ -133,6 +136,12 @@ function answerStatusMeta(status: InClassQuestionAnswer['status']): { label: str
     }
   }
   if (status === 'GRADING' || status === 'ANSWERED') {
+    if (isShiftClosed) {
+      return {
+        label: 'Chờ chấm / cần rà soát',
+        className: 'border-[#e3a93e] bg-[#fff8e6] text-[#8b4b03]',
+      }
+    }
     return {
       label: 'Đang chấm AI',
       className: 'border-[#9EB7D2] bg-[#F4FBFD] text-[#1C4D8D]',
@@ -156,7 +165,10 @@ function submissionBucket(item: InClassSubmission): SubmissionFilter {
   return 'GRADING'
 }
 
-function submissionStatusBadge(item: InClassSubmission): { label: string; className: string } {
+function submissionStatusBadge(
+  item: InClassSubmission,
+  isShiftClosed = false,
+): { label: string; className: string } {
   const bucket = submissionBucket(item)
   if (bucket === 'ABSENT') {
     return {
@@ -171,6 +183,12 @@ function submissionStatusBadge(item: InClassSubmission): { label: string; classN
     }
   }
   if (bucket === 'GRADING') {
+    if (isShiftClosed) {
+      return {
+        label: 'Chờ chấm / cần rà soát',
+        className: 'border-[#e3a93e] bg-[#fff8e6] text-[#8b4b03]',
+      }
+    }
     return {
       label: 'Đang chấm AI',
       className: 'border-[#82aedb]/60 bg-[#F4FBFD] text-[#1C4D8D]',
@@ -494,7 +512,7 @@ export function InClassShiftResultsPage() {
       return 'Chưa có bài nộp hoàn tất để chốt bảng điểm.'
     }
     if (stats.graded < stats.total) {
-      return `Còn ${stats.total - stats.graded} bài đang chờ AI chấm xong toàn bộ câu hỏi.`
+      return `Còn ${stats.total - stats.graded} bài chưa có điểm AI (đang chấm hoặc đang chờ xử lý sự cố hàng đợi). Bạn có thể mở từng bài để chấm tay trực tiếp hoặc liên hệ Quản trị viên kiểm tra hàng đợi chấm lại.`
     }
     return ''
   }, [canFinalize, locked, shift, stats.graded, stats.inProgressCount, stats.total])
@@ -984,7 +1002,7 @@ export function InClassShiftResultsPage() {
                 inProgress || absent || grading || item.aiScore == null ? '—' : item.aiScore.toFixed(1)
               const finalLabel =
                 inProgress || absent || grading || item.finalScore == null ? '—' : item.finalScore.toFixed(1)
-              const badge = submissionStatusBadge(item)
+              const badge = submissionStatusBadge(item, shift?.status === 'CLOSED')
               const eligibleAbsent = canMutateAttendance && canMarkRowAbsent(item)
               return (
                 <article
@@ -1263,7 +1281,12 @@ export function InClassShiftResultsPage() {
                     ) : (
                       <>
                         {(() => {
-                          const qStatus = answerStatusMeta(activeAnswer.status)
+                          const isClosedShift = shift?.status === 'CLOSED'
+                          const qStatus = answerStatusMeta(activeAnswer.status, isClosedShift)
+                          const isPendingAiOnClosedShift =
+                            !locked &&
+                            isClosedShift &&
+                            (activeAnswer.status === 'GRADING' || activeAnswer.status === 'ANSWERED')
                           const qEffectiveScore =
                             activeAnswer.lecturerScore ?? activeAnswer.aiScore
                           const qMainNo = activeAnswer.mainOrderIndex ?? answerIndex + 1
@@ -1271,7 +1294,18 @@ export function InClassShiftResultsPage() {
                             ? `Câu ${qMainNo} · Phụ #${activeAnswer.followUpIndex || 1}`
                             : `Câu ${qMainNo}`
                           return (
-                            <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
+                            <>
+                              {isPendingAiOnClosedShift && (
+                                <div
+                                  role="status"
+                                  className="rounded-xl border border-[#e3a93e] bg-[#fff8e6] px-3.5 py-2.5 text-xs font-medium text-[#8b4b03]"
+                                >
+                                  Câu trả lời đang chờ chấm AI hoặc gặp sự cố trong hàng đợi xử lý. Bạn
+                                  có thể bấm <strong>Chỉnh điểm câu này</strong> ở bên dưới để chấm tay
+                                  trực tiếp, hoặc liên hệ Quản trị viên kiểm tra hàng đợi chấm lại.
+                                </div>
+                              )}
+                              <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <p className="text-xs font-bold tracking-[0.06em] text-[#1E3A5F] uppercase">
                                   Điểm riêng · {qName}
@@ -1316,6 +1350,7 @@ export function InClassShiftResultsPage() {
                                 </p>
                               ) : null}
                             </section>
+                            </>
                           )
                         })()}
                         <section className={cn('rounded-2xl border border-[#9EB7D2] bg-white p-4', ds.panelShadow)}>

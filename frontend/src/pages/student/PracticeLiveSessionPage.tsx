@@ -101,7 +101,7 @@ function formatTimer(totalSeconds: number): string {
 function isEnglishCourseCode(code?: string, name?: string): boolean {
   const upper = (code ?? '').trim().toUpperCase()
   const lowerName = (name ?? '').trim().toLowerCase()
-  return upper.startsWith('ENT') || upper.startsWith('ENG') || lowerName.includes('english')
+  return upper.startsWith('ENT') || upper.startsWith('PEN') || upper.startsWith('ENG') || lowerName.includes('english')
 }
 
 function readErrorStatus(error: unknown): number | undefined {

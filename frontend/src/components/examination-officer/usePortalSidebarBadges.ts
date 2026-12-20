@@ -37,15 +37,35 @@ export function useOfficerSidebarBadges(
 ): OfficerSidebarBadges {
   const [badges, setBadges] = useState<OfficerSidebarBadges>(EMPTY_OFFICER_BADGES)
   const lastFetchedAtRef = useRef<number>(0)
+  const inFlightRef = useRef(false)
+  const mountedRef = useRef(false)
+  const generationRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) {
+      generationRef.current += 1
+      lastFetchedAtRef.current = 0
+      inFlightRef.current = false
+    }
+  }, [enabled])
 
   useEffect(() => {
     if (!enabled || import.meta.env.MODE === 'test') return
+    if (inFlightRef.current) return
     const now = Date.now()
     if (lastFetchedAtRef.current > 0 && now - lastFetchedAtRef.current < BADGE_POLL_COOLDOWN_MS) {
       return
     }
-    let cancelled = false
-    lastFetchedAtRef.current = now
+
+    const generation = generationRef.current
+    inFlightRef.current = true
 
     void Promise.allSettled([
       officialExamService.getSessions(),
@@ -53,30 +73,37 @@ export function useOfficerSidebarBadges(
       appealsService.list(),
       deadLetterQueueService.listForExaminationOfficer('pending'),
     ]).then(([sessionsRes, shiftsRes, appealsRes, dlqRes]) => {
-      if (cancelled) return
+      if (generation !== generationRef.current) return
+      inFlightRef.current = false
+      if (!mountedRef.current) return
+
       const sessions = sessionsRes.status === 'fulfilled' ? sessionsRes.value : null
       const shifts = shiftsRes.status === 'fulfilled' ? shiftsRes.value : null
       const appeals = appealsRes.status === 'fulfilled' ? appealsRes.value : null
       const dlqTasks = dlqRes.status === 'fulfilled' ? dlqRes.value : null
 
+      if (!sessions && !shifts && !appeals && !dlqTasks) {
+        return
+      }
+      lastFetchedAtRef.current = Date.now()
+
       const liveInProgressCount = shifts
-        ? shifts.filter((s) => s.status.trim().toLowerCase() === 'in_progress').length
+        ? shifts.filter((s) => (s.status ?? '').trim().toLowerCase() === 'in_progress').length
         : 0
       const todayOrLiveCount = shifts
-        ? shifts.filter(
-            (s) =>
-              s.status.trim().toLowerCase() === 'in_progress' ||
-              (s.status.trim().toLowerCase() === 'scheduled' && isTodayLocal(s.startTime)),
-          ).length
+        ? shifts.filter((s) => {
+            const st = (s.status ?? '').trim().toLowerCase()
+            return st === 'in_progress' || (st === 'scheduled' && isTodayLocal(s.startTime))
+          }).length
         : 0
       const awaitingPublishCount = shifts
         ? shifts.filter(
-            (s) => s.status.trim().toLowerCase() === 'completed' && !s.isGradesPublished,
+            (s) => (s.status ?? '').trim().toLowerCase() === 'completed' && !s.isGradesPublished,
           ).length
         : 0
       const awaitingAppealsCount = appeals
         ? appeals.filter((appeal) => {
-            const st = appeal.status.trim().toUpperCase()
+            const st = (appeal.status ?? '').trim().toUpperCase()
             if (['APPROVED', 'REJECTED', 'CANCELLED'].includes(st)) return false
             return (
               st === 'SUBMITTED_TO_EXAM_OFFICE' ||
@@ -95,10 +122,6 @@ export function useOfficerSidebarBadges(
         dlq: dlqTasks ? dlqTasks.length : prev.dlq,
       }))
     })
-
-    return () => {
-      cancelled = true
-    }
   }, [enabled, pathname])
 
   return enabled && import.meta.env.MODE !== 'test' ? badges : EMPTY_OFFICER_BADGES
@@ -117,23 +140,51 @@ const EMPTY_ADMIN_BADGES: AdminSidebarBadges = {
 export function useAdminSidebarBadges(enabled: boolean, pathname: string): AdminSidebarBadges {
   const [badges, setBadges] = useState<AdminSidebarBadges>(EMPTY_ADMIN_BADGES)
   const lastFetchedAtRef = useRef<number>(0)
+  const inFlightRef = useRef(false)
+  const mountedRef = useRef(false)
+  const generationRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) {
+      generationRef.current += 1
+      lastFetchedAtRef.current = 0
+      inFlightRef.current = false
+    }
+  }, [enabled])
 
   useEffect(() => {
     if (!enabled || import.meta.env.MODE === 'test') return
+    if (inFlightRef.current) return
     const now = Date.now()
     if (lastFetchedAtRef.current > 0 && now - lastFetchedAtRef.current < BADGE_POLL_COOLDOWN_MS) {
       return
     }
-    let cancelled = false
-    lastFetchedAtRef.current = now
+
+    const generation = generationRef.current
+    inFlightRef.current = true
 
     void Promise.allSettled([
       adminService.getCourses(),
       adminService.getRuntimeDiagnostics(),
     ]).then(([coursesRes, diagRes]) => {
-      if (cancelled) return
+      if (generation !== generationRef.current) return
+      inFlightRef.current = false
+      if (!mountedRef.current) return
+
       const courses = coursesRes.status === 'fulfilled' ? coursesRes.value : null
       const diag = diagRes.status === 'fulfilled' ? diagRes.value : null
+
+      if (!courses && !diag) {
+        return
+      }
+      lastFetchedAtRef.current = Date.now()
 
       const unassignedCount = courses
         ? courses.filter(
@@ -151,10 +202,6 @@ export function useAdminSidebarBadges(enabled: boolean, pathname: string): Admin
         dlq: adminDlq !== null ? adminDlq : prev.dlq,
       }))
     })
-
-    return () => {
-      cancelled = true
-    }
   }, [enabled, pathname])
 
   return enabled && import.meta.env.MODE !== 'test' ? badges : EMPTY_ADMIN_BADGES

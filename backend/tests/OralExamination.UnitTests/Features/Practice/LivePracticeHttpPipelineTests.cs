@@ -369,4 +369,96 @@ public sealed class LivePracticeHttpPipelineTests : IDisposable
         var headRes = await _client.SendAsync(headReq);
         headRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Fact(DisplayName = "LIVE-HTTP-05: ProblemDetails giữ nguyên errorCode đặc hiệu (QUOTA_EXCEEDED, SESSION_TIMEOUT_410) sau khi CleanDetail xóa prefix")]
+    public async Task PracticeEndpoints_PreserveSpecificErrorCode_AfterDetailSanitization()
+    {
+        var quotaStudent = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "student_live_errcode@fpt.edu.vn",
+            FullName = "Student Live ErrorCode",
+            StudentCode = "SE190099",
+            Role = UserRole.Student,
+            IsActive = true,
+            AuthVersion = 1
+        };
+        var expiredPracticeSessionId = Guid.NewGuid();
+
+        using (var scope = _server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OralExamDbContext>();
+            var classEntity = new Class
+            {
+                Id = Guid.NewGuid(),
+                Code = "PRN222-LIVE",
+                Name = "PRN222 Live",
+                JoinCode = "LIVE01",
+                CourseId = _courseId,
+                LecturerId = _lecturerUser.Id,
+                IsActive = true
+            };
+            db.Users.Add(quotaStudent);
+            db.Classes.Add(classEntity);
+            db.ClassEnrollments.Add(new ClassEnrollment
+            {
+                Id = Guid.NewGuid(),
+                ClassId = classEntity.Id,
+                StudentId = quotaStudent.Id,
+                Status = "enrolled"
+            });
+            db.SystemConfigs.AddRange(
+                new SystemConfig { Key = "Practice:LiveEnabled", Value = "true" },
+                new SystemConfig { Key = "Practice:LiveMaxSessionsPerCoursePerDay", Value = "1" });
+            db.PracticeSessions.AddRange(
+                new PracticeSession
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = _courseId,
+                    StudentId = quotaStudent.Id,
+                    PracticeMode = "live_voice",
+                    Status = "completed",
+                    StartedAt = DateTime.UtcNow.AddMinutes(-2),
+                    CompletedAt = DateTime.UtcNow.AddMinutes(-1),
+                    LastActivityAt = DateTime.UtcNow.AddMinutes(-1),
+                    LiveTerminationReason = "completed_by_student"
+                },
+                new PracticeSession
+                {
+                    Id = expiredPracticeSessionId,
+                    CourseId = _courseId,
+                    StudentId = quotaStudent.Id,
+                    PracticeMode = "per_question",
+                    Status = "in_progress",
+                    StartedAt = DateTime.UtcNow.AddMinutes(-20),
+                    LastActivityAt = DateTime.UtcNow.AddMinutes(-15),
+                    SelectedDifficulties = "[\"easy\"]"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var studentJwt = GenerateJwt(quotaStudent);
+
+        using var quotaReq = CreateJsonRequest(
+            HttpMethod.Post,
+            "/api/v1/practice/live-sessions/token",
+            new { courseId = _courseId },
+            studentJwt);
+        var quotaRes = await _client.SendAsync(quotaReq);
+        quotaRes.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        using var quotaJson = JsonDocument.Parse(await quotaRes.Content.ReadAsStringAsync());
+        quotaJson.RootElement.GetProperty("errorCode").GetString().Should().Be("QUOTA_EXCEEDED");
+        quotaJson.RootElement.GetProperty("detail").GetString().Should().NotStartWith("QUOTA_EXCEEDED:");
+
+        using var timeoutReq = CreateJsonRequest(
+            HttpMethod.Post,
+            $"/api/v1/practice/sessions/{expiredPracticeSessionId}/next-question",
+            null,
+            studentJwt);
+        var timeoutRes = await _client.SendAsync(timeoutReq);
+        timeoutRes.StatusCode.Should().Be(HttpStatusCode.Gone);
+        using var timeoutJson = JsonDocument.Parse(await timeoutRes.Content.ReadAsStringAsync());
+        timeoutJson.RootElement.GetProperty("errorCode").GetString().Should().Be("SESSION_TIMEOUT_410");
+        timeoutJson.RootElement.GetProperty("detail").GetString().Should().NotStartWith("SESSION_TIMEOUT_410:");
+    }
 }

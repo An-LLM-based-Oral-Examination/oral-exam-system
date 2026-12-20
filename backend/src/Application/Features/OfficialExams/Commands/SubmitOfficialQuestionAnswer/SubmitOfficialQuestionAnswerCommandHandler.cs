@@ -96,8 +96,12 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         var preNowUtc = _clock.GetUtcNow().UtcDateTime;
-        var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preTicket.Shift, preNowUtc);
-        if (preShiftWindowError is not null)
+        var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preTicket.Shift, preNowUtc, preTicket);
+        var proof = request.WrittenAnswerText != null ? RecoveryGate.WritingHash(request.WrittenAnswerText) :
+            request.AudioHashSha256?.Trim().ToLowerInvariant();
+        var approval = await RecoveryGate.Approval(context, preTicket.Id, request.QuestionId, request.QuestionItemId, proof, cancellationToken);
+        if (preShiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(preTicket.Shift.Status) ||
+            (approval == null && request.WrittenAnswerText == null && string.IsNullOrWhiteSpace(request.RecordingLeaseToken))))
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preShiftWindowError);
         }
@@ -126,6 +130,13 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
+        if (request.LocalRecordingCount.HasValue || request.ConfirmedTakeNumber.HasValue)
+        {
+            if (request.EnableTakeSelection || request.LocalRecordingCount is not int count ||
+                request.ConfirmedTakeNumber is not int selected || count < 1 ||
+                count - 1 > slotConfig.MaxReRecordings || selected < 1 || selected > count)
+                return Result<SubmitOfficialQuestionAnswerResponse>.Failure("VALIDATION: Invalid recording selection.");
+        }
         var resolvedTypeId = examSetQuestion.StructureSlot?.QuestionTypeId
             ?? await context.ExamQuestions
                 .AsNoTracking()
@@ -168,6 +179,9 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             return await HandleTextWritingSubmissionAsync(request, slotConfig, cancellationToken);
         }
 
+        if (preShiftWindowError != null && approval == null && string.IsNullOrWhiteSpace(request.RecordingLeaseToken))
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preShiftWindowError);
+
         // Nhánh Oral: bắt buộc AudioObjectKey & AudioHashSha256 hợp lệ
         if (string.IsNullOrWhiteSpace(request.AudioObjectKey))
         {
@@ -185,11 +199,12 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         var normalizedObjectKey = request.AudioObjectKey.Trim();
 
         var hasRecordingLease = !string.IsNullOrWhiteSpace(request.RecordingLeaseToken);
+        OfficialExamRecordingLease? lease = null;
         var recordingLeaseIsValid = false;
         if (hasRecordingLease)
         {
             if (recordingLeaseProtector is null
-                || !recordingLeaseProtector.TryUnprotect(request.RecordingLeaseToken, out var lease)
+                || !recordingLeaseProtector.TryUnprotect(request.RecordingLeaseToken, out lease)
                 || lease is null
                 || lease.TicketId != preTicket.Id
                 || lease.QuestionId != request.QuestionId
@@ -198,7 +213,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 || lease.StructureSlotId != slotConfig.StructureSlotId
                 || !string.Equals(lease.DeviceId, request.DeviceId?.Trim(), StringComparison.Ordinal)
                 || preNowUtc < lease.IssuedAtUtc.AddSeconds(-5)
-                || preNowUtc > lease.ExpiresAtUtc)
+                || (preNowUtc > lease.ExpiresAtUtc && approval == null))
             {
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
                     "CONFLICT: RECORDING_LEASE_INVALID_OR_EXPIRED - Quyền truyền bản ghi đã hết hạn hoặc không khớp câu hỏi/thiết bị.");
@@ -214,6 +229,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             examSetQuestion.OrderIndex,
             request.FollowUpIndex,
             itemOrderIndex);
+
+        if (lease?.RecordingKey is not null)
+        {
+            expectedObjectKey = lease.RecordingKey;
+        }
 
         if (!string.Equals(expectedObjectKey, normalizedObjectKey, StringComparison.Ordinal))
         {
@@ -266,20 +286,21 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     normalizedSha256,
                     "RECORDED",
                     preCanRequestFollowUp,
-                    QuestionItemId: preExisting.QuestionItemId));
+                    QuestionItemId: preExisting.QuestionItemId, RecordingCount: preExisting.RecordingCount));
             }
 
-            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
+            if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, preExisting, lease?.PreviousCount, preTicket.ShiftId))
+                return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
         }
 
         // Kiểm tra 2-tier Section -> Slot Lock + Grace 5 giây
         var (preClockError, _, _) = await ValidateSectionAndSlotOpenForAnswerAsync(
-            preTicket,
+            context, preTicket,
             slotConfig.SectionId,
             slotConfig.StructureSlotId,
             preNowUtc,
             cancellationToken);
-        if (preClockError is not null && !recordingLeaseIsValid)
+        if (preClockError is not null && !recordingLeaseIsValid && approval == null)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preClockError);
         }
@@ -330,6 +351,16 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(editCheck.Error);
         }
 
+        // Chụp mốc số lần cấp quyền upload audio câu hỏi TRƯỚC Pha 1 R2 I/O để phát hiện
+        // CreateQuestionAudioUploadAuthorization chạy xen giữa VerifySha256Async và Pha 2 ExecuteTicketDecisionAsync.
+        var uploadAuthCountBeforeVerify = await CountUploadAuthorizationsForAnswerAsync(
+            context,
+            preTicket.Id,
+            request.QuestionId,
+            request.QuestionItemId,
+            request.FollowUpIndex,
+            cancellationToken);
+
         // Verify audio object metadata + SHA-256 trên R2 HOÀN TOÀN NGOÀI PostgreSQL transaction
         var metadata = await storageService.GetObjectMetadataAsync(expectedObjectKey, cancellationToken);
         if (metadata is null)
@@ -350,7 +381,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         // Pha 2 (TRONG ExecuteTicketDecisionAsync): re-check 2-tier clock & ghi DB nguyên tử
-        return await context.ExecuteTicketDecisionAsync(
+        DateTime? playbackDeadline = null;
+        var result = await context.ExecuteTicketDecisionAsync(
             request.TicketId,
             async ct =>
             {
@@ -393,8 +425,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
-                var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
-                if (shiftWindowError is not null)
+                var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+                var allowed = await RecoveryGate.Approval(context, ticket.Id, request.QuestionId, request.QuestionItemId,
+                    normalizedSha256, ct);
+                if (shiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) ||
+                    (allowed == null && (!recordingLeaseIsValid || nowUtc > lease!.ExpiresAtUtc))))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
                 }
@@ -405,7 +440,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var existing = await context.ExamQuestionSubmissions
-                    .AsNoTracking()
+                    .Include(s => s.GradingJob)
                     .FirstOrDefaultAsync(
                         s => s.TicketId == ticket.Id
                             && s.ExamQuestionId == request.QuestionId
@@ -449,22 +484,42 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             normalizedSha256,
                             "RECORDED",
                             replayCanRequestFollowUp,
-                            QuestionItemId: existing.QuestionItemId));
+                            QuestionItemId: existing.QuestionItemId, RecordingCount: existing.RecordingCount));
                     }
 
-                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
+                    if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId)
+                        || existing.GradingJob is not { Status: "pending", WaitForSectionStateId: not null })
+                        return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
+                }
+
+                var uploadAuthCountAfterVerify = await CountUploadAuthorizationsForAnswerAsync(
+                    context,
+                    ticket.Id,
+                    request.QuestionId,
+                    request.QuestionItemId,
+                    request.FollowUpIndex,
+                    ct);
+                if (uploadAuthCountAfterVerify != uploadAuthCountBeforeVerify)
+                {
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
+                        "CONFLICT: Phiên tải lên audio câu hỏi mới vừa được khởi tạo đồng thời, vui lòng hoàn tất tải lên rồi nộp lại lượt trả lời này.");
                 }
 
                 var (lockedClockError, lockedSectionStates, lockedSlotStates) = await ValidateSectionAndSlotOpenForAnswerAsync(
-                    ticket,
+                    context, ticket,
                     slotConfig.SectionId,
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                if (lockedClockError is not null && !recordingLeaseIsValid)
+                if (lockedClockError is not null && allowed == null && (!recordingLeaseIsValid || nowUtc > lease!.ExpiresAtUtc))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(lockedClockError);
                 }
+
+                var part = lockedSectionStates.FirstOrDefault(state => state.SectionId == slotConfig.SectionId);
+                if (existing is not null && (part?.Status != TicketSectionStatus.InProgress ||
+                    existing.GradingJob?.WaitForSectionStateId != part.Id))
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.AudioAlreadySealed);
 
                 Guid? parentSubmissionId = null;
                 string? childFollowUpPrompt = null;
@@ -521,6 +576,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     TicketId = ticket.Id,
                     ExamQuestionId = request.QuestionId,
                     QuestionItemId = request.QuestionItemId,
+                    RequiresPronunciationReview = !isFollowUp && request.QuestionItemId.HasValue &&
+                        resolvedArchetypeCode == QuestionArchetype.OralClozeReadAloud,
                     IsFollowUp = isFollowUp,
                     ParentSubmissionId = parentSubmissionId,
                     FollowUpIndex = request.FollowUpIndex,
@@ -542,6 +599,9 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 var effectiveExamDeadline = ticket.ExamDeadlineUtc.HasValue
                     ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
                     : null;
+                playbackDeadline = part?.DeadlineUtc ?? effectiveExamDeadline;
+                if (effectiveExamDeadline.HasValue && playbackDeadline.HasValue)
+                    playbackDeadline = TicketSectionClockHelper.MinUtc(playbackDeadline.Value, effectiveExamDeadline.Value);
                 var followUpAllowedByClock = TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(
                         lockedSectionStates,
                         slotConfig.SectionId,
@@ -554,9 +614,68 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 var canRequestFollowUp = slotConfig.HasFollowUp
                     && submission.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                     && followUpAllowedByClock;
+                RecoveryGate.Consume(allowed, nowUtc);
+                await RecoveryGate.AcceptRecording(context, ticket.Id, request.QuestionId, request.QuestionItemId, nowUtc, ct);
+                var retainTakes = part is not null && !isFollowUp && slotConfig.MaxReRecordings > 0 &&
+                    !string.Equals(resolvedArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase) &&
+                    (request.EnableTakeSelection || existing?.SelectedTakeNumber != null);
+                if (existing is not null)
+                {
+                    if (retainTakes)
+                    {
+                        if (existing.SelectedTakeNumber is null)
+                            existing.RecordingTakes.Add(RecordingTake.Capture(existing));
+                    }
+                    else if (!string.IsNullOrWhiteSpace(existing.AudioObjectKey)
+                        && !string.Equals(existing.AudioObjectKey, expectedObjectKey, StringComparison.Ordinal))
+                    {
+                        context.PendingRecordingDeletions.Add(new PendingRecordingDeletion
+                        {
+                            ObjectKey = existing.AudioObjectKey,
+                            DeleteAfterUtc = nowUtc
+                        });
+                    }
+                    existing.RecordingCount++;
+                    existing.InitialVoiceTranscript = submission.InitialVoiceTranscript;
+                    existing.TranscriptWhisper = submission.TranscriptWhisper;
+                    existing.TranscriptEditRatio = submission.TranscriptEditRatio;
+                    existing.TimestampsWhisper = submission.TimestampsWhisper;
+                    existing.AudioObjectKey = existing.AudioR2Url = expectedObjectKey;
+                    existing.AudioHashSha256 = normalizedSha256;
+                    existing.AudioVerifiedAt = existing.SubmittedAt = nowUtc;
+                    existing.TimeSpentSeconds = submission.TimeSpentSeconds;
+                    if (retainTakes)
+                    {
+                        existing.SelectedTakeNumber = existing.RecordingCount;
+                        existing.RecordingTakes.Add(RecordingTake.Capture(existing));
+                    }
+                    await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
+                    await context.SaveChangesAsync(ct);
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
+                        existing.Id, ticket.Id, request.QuestionId, existing.FollowUpIndex, expectedObjectKey,
+                        normalizedSha256, "RECORDED", canRequestFollowUp, existing.QuestionItemId,
+                        RecordingCount: existing.RecordingCount));
+                }
+
+                if (request.LocalRecordingCount is int localCount)
+                {
+                    submission.RecordingCount = localCount;
+                    submission.SelectedTakeNumber = request.ConfirmedTakeNumber;
+                    submission.RecordingFinalized = true;
+                }
+                else if (retainTakes)
+                {
+                    submission.SelectedTakeNumber = 1;
+                    submission.RecordingTakes.Add(RecordingTake.Capture(submission));
+                }
+                else if (request.EnableTakeSelection && slotConfig.MaxReRecordings == 0)
+                {
+                    submission.RecordingFinalized = true;
+                }
                 context.ExamQuestionSubmissions.Add(submission);
                 context.GradingJobs.Add(new GradingJob
                 {
+                    WaitForSectionStateId = part?.Id,
                     Id = Guid.NewGuid(),
                     SubmissionId = submission.Id,
                     Status = "pending",
@@ -568,6 +687,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     UpdatedAt = nowUtc
                 });
 
+                await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                 await context.SaveChangesAsync(ct);
 
                 return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
@@ -579,9 +699,31 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     normalizedSha256,
                     "RECORDED",
                     canRequestFollowUp,
-                    QuestionItemId: submission.QuestionItemId));
+                    QuestionItemId: submission.QuestionItemId, RecordingCount: submission.RecordingCount));
             },
             cancellationToken);
+
+        if (!result.IsSuccess || !slotConfig.AllowRecordingPlayback) return result;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        if (playbackDeadline is not DateTime deadline || deadline <= now) return result;
+        var lifetime = TicketSectionClockHelper.MinUtc(deadline, now.AddMinutes(5)) - now;
+        return await WithPlaybackAsync(result.Value, lifetime, cancellationToken);
+    }
+
+    private async Task<Result<SubmitOfficialQuestionAnswerResponse>> WithPlaybackAsync(
+        SubmitOfficialQuestionAnswerResponse answer, TimeSpan lifetime, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var link = await storageService.CreatePresignedDownloadUrlAsync(
+                answer.AudioObjectKey!, lifetime, cancellationToken);
+            return Result<SubmitOfficialQuestionAnswerResponse>.Success(answer with { PlaybackUrl = link?.DownloadUrl });
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Failure to sign a preview must never invalidate a committed answer.
+            return Result<SubmitOfficialQuestionAnswerResponse>.Success(answer);
+        }
     }
 
     private async Task<Result<SubmitOfficialQuestionAnswerResponse>> HandleTextWritingSubmissionAsync(
@@ -644,8 +786,10 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
-                var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
-                if (shiftWindowError is not null)
+                var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+                var allowed = await RecoveryGate.Approval(context, ticket.Id, request.QuestionId, request.QuestionItemId,
+                    request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), ct);
+                if (shiftWindowError is not null && !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
                 }
@@ -689,19 +833,25 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
 
-                var (clockError, _, _) = await ValidateSectionAndSlotOpenForAnswerAsync(
-                    ticket,
+                var (clockError, writingSections, writingSlots) = await ValidateSectionAndSlotOpenForAnswerAsync(
+                    context, ticket,
                     slotConfig.SectionId,
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                if (clockError is not null)
+                if ((shiftWindowError ?? clockError) is { } failure && allowed == null &&
+                    !RecoveryGate.CanFinalizeSavedDraft(ticket, existing, request.WrittenAnswerText, request.DraftVersion,
+                        writingSections.FirstOrDefault(s => s.SectionId == slotConfig.SectionId),
+                        writingSlots.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId), nowUtc))
                 {
-                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(clockError);
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(failure);
                 }
 
                 if (existing is not null)
                 {
+                    if (request.DraftVersion == existing.DraftVersion && request.WrittenAnswerText is not null &&
+                        !string.Equals(existing.WrittenAnswerText ?? string.Empty, request.WrittenAnswerText, StringComparison.Ordinal))
+                        return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: DRAFT_CONTENT_CONFLICT");
                     if (existing.DraftVersion > 0
                         && ((request.DraftVersion.HasValue && request.DraftVersion.Value < existing.DraftVersion)
                             || (!request.DraftVersion.HasValue
@@ -712,6 +862,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion ?? 0, existing.DraftVersion));
                     }
 
+                    RecoveryGate.Consume(allowed, nowUtc);
                     var finalText = request.WrittenAnswerText ?? existing.WrittenAnswerText ?? string.Empty;
                     existing.WrittenAnswerText = finalText;
                     existing.TranscriptWhisper = string.Empty;
@@ -733,6 +884,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     {
                         context.GradingJobs.Add(new GradingJob
                         {
+                            WaitForSectionStateId = writingSections.FirstOrDefault(x => x.SectionId == slotConfig.SectionId)?.Id,
                             Id = Guid.NewGuid(),
                             SubmissionId = existing.Id,
                             Status = "pending",
@@ -783,9 +935,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     SubmittedAt = nowUtc
                 };
 
+                RecoveryGate.Consume(allowed, nowUtc);
                 context.ExamQuestionSubmissions.Add(submission);
                 context.GradingJobs.Add(new GradingJob
                 {
+                    WaitForSectionStateId = writingSections.FirstOrDefault(x => x.SectionId == slotConfig.SectionId)?.Id,
                     Id = Guid.NewGuid(),
                     SubmissionId = submission.Id,
                     Status = "pending",
@@ -812,7 +966,75 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             cancellationToken);
     }
 
-    private async Task<(string? Error, List<TicketSectionState> SectionStates, List<TicketSlotState> SlotStates)> ValidateSectionAndSlotOpenForAnswerAsync(
+    /// <summary>Bản ghi âm đã nộp thành công không còn là bản bị bỏ dở: gỡ khỏi hàng đợi xóa R2.</summary>
+    private static async Task DequeueSubmittedRecordingKeyAsync(
+        IApplicationDbContext context,
+        string objectKey,
+        CancellationToken ct)
+    {
+        var queued = await context.PendingRecordingDeletions
+            .Where(p => p.ObjectKey == objectKey)
+            .ToListAsync(ct);
+        if (queued.Count > 0)
+        {
+            context.PendingRecordingDeletions.RemoveRange(queued);
+        }
+    }
+
+    private sealed record UploadAuthorizationAuditPayload(Guid? QuestionId, Guid? QuestionItemId, int? FollowUpIndex);
+
+    /// <summary>
+    /// Đếm lượt cấp quyền tải audio (fencing) CHỈ của đúng câu trả lời đang nộp (questionId + questionItemId + followUpIndex),
+    /// để lượt cấp quyền cho câu khác (auto-advance Part 1) không gây 409 giả. Payload không đọc được JSON được tính là
+    /// trùng (fail-closed) để không bỏ lọt fencing.
+    /// </summary>
+    internal static async Task<int> CountUploadAuthorizationsForAnswerAsync(
+        IApplicationDbContext context,
+        Guid ticketId,
+        Guid questionId,
+        Guid? questionItemId,
+        int followUpIndex,
+        CancellationToken ct)
+    {
+        var payloads = await context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.Action == "KIOSK_QUESTION_AUDIO_UPLOAD_AUTHORIZED"
+                && a.EntityName == "student_exam_tickets"
+                && a.EntityId == ticketId)
+            .Select(a => a.NewValues)
+            .ToListAsync(ct);
+
+        var jsonOptions = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var matched = 0;
+        foreach (var json in payloads)
+        {
+            UploadAuthorizationAuditPayload? payload;
+            try
+            {
+                payload = string.IsNullOrWhiteSpace(json)
+                    ? null
+                    : System.Text.Json.JsonSerializer.Deserialize<UploadAuthorizationAuditPayload>(json, jsonOptions);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                matched++;
+                continue;
+            }
+
+            if (payload is null
+                || (payload.QuestionId == questionId
+                    && payload.QuestionItemId == questionItemId
+                    && (payload.FollowUpIndex ?? 0) == followUpIndex))
+            {
+                matched++;
+            }
+        }
+
+        return matched;
+    }
+
+    internal static async Task<(string? Error, List<TicketSectionState> SectionStates, List<TicketSlotState> SlotStates)> ValidateSectionAndSlotOpenForAnswerAsync(
+        IApplicationDbContext context,
         StudentExamTicket ticket,
         Guid? sectionId,
         Guid? slotId,

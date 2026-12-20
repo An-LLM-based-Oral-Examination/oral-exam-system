@@ -133,7 +133,7 @@ export function ShiftOverviewPanel({
   if (loading && !overview) {
     return (
       <section className={eoUi.card} aria-label="Hồ sơ Tổng hợp Ca thi">
-        <div className="flex items-center justify-center gap-2 p-6 text-sm font-medium text-[#526D8F]">
+        <div className="flex items-center justify-center gap-2 p-6 text-sm font-medium text-[#314D70]">
           <LoaderCircle className="size-4 animate-spin text-[#1C4D8D]" aria-hidden="true" />
           Đang tải hồ sơ tổng hợp ca thi…
         </div>
@@ -214,21 +214,21 @@ export function ShiftOverviewPanel({
           <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
             {overview.proctorName || 'Chưa phân công'}
           </p>
-          <p className="truncate text-xs text-[#526D8F]">{overview.proctorEmail || '—'}</p>
+          <p className="truncate text-xs text-[#314D70]">{overview.proctorEmail || '—'}</p>
         </div>
         <div className="min-w-0 px-5 py-3">
           <p className="text-xs font-medium text-[#416084]">Giám khảo hậu kiểm</p>
           <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
             {overview.examinerName || 'Chưa phân công'}
           </p>
-          <p className="truncate text-xs text-[#526D8F]">{overview.examinerEmail || '—'}</p>
+          <p className="truncate text-xs text-[#314D70]">{overview.examinerEmail || '—'}</p>
         </div>
         <div className="min-w-0 px-5 py-3">
           <p className="text-xs font-medium text-[#416084]">Cán bộ Khảo thí</p>
           <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
             {overview.examOfficerName || 'Phòng Khảo thí'}
           </p>
-          <p className="truncate text-xs text-[#526D8F] tabular-nums">
+          <p className="truncate text-xs text-[#314D70] tabular-nums">
             Sức chứa: {summary.totalTickets}/{overview.maxSeats} ghế
           </p>
         </div>
@@ -366,16 +366,18 @@ export function ShiftOverviewPanel({
                         !student.isLocked &&
                         !overview.isGradesPublished,
                     )
+                    const normalizedStudentStatus = student.status.trim().toUpperCase()
                     const canSuspend = Boolean(
                       onSuspendStudent &&
                         !student.isSuspended &&
                         !student.isAbsent &&
                         !student.isLocked &&
                         !overview.isGradesPublished &&
+                        normalizedStudentStatus !== 'SCHEDULED' &&
                         overview.status.trim().toLowerCase() !== 'cancelled' &&
                         (student.isViolationLocked ||
                           (overview.status.trim().toLowerCase() === 'in_progress' &&
-                            student.status.trim().toUpperCase() !== 'PUBLISHED')),
+                            normalizedStudentStatus !== 'PUBLISHED')),
                     )
                     return (
                       <tr key={student.ticketId} className={eoUi.tableRow}>

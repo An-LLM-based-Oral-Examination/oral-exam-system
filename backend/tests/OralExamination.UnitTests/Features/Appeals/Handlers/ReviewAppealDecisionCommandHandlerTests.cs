@@ -450,7 +450,15 @@ public class ReviewAppealDecisionCommandHandlerTests
             Role = UserRole.ExaminationOfficer,
             IsActive = true
         };
-        context.Users.Add(officer);
+        var independentRegrader = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "regrader.multi@fpt.edu.vn",
+            FullName = "Giảng viên Phúc khảo Độc lập",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        context.Users.AddRange(officer, independentRegrader);
 
         var sub2 = new ExamQuestionSubmission
         {
@@ -477,14 +485,14 @@ public class ReviewAppealDecisionCommandHandlerTests
         context.LecturerAudits.Add(audit);
 
         appeal.Status = AppealStatus.AssignedToLecturer;
-        appeal.AssignedTo = lecturer.Id;
+        appeal.AssignedTo = independentRegrader.Id;
         appeal.ReviewedBy = officer.Id;
         await context.SaveChangesAsync();
 
         var handler = new RegradeAppealCommandHandler(context);
         // Phúc khảo câu 1 từ 5.0 lên 7.0 -> Giảng viên chấm lại & chốt trực tiếp -> trung bình vé thi là (7.0 + 8.0) / 2 = 7.50
         var result = await handler.Handle(
-            new RegradeAppealCommand(appeal.Id, lecturer.Id, 7.0m, "Đã nghe lại câu 1 và chốt nâng điểm câu 1 lên 7.0."),
+            new RegradeAppealCommand(appeal.Id, independentRegrader.Id, 7.0m, "Đã nghe lại câu 1 và chốt nâng điểm câu 1 lên 7.0."),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.Error);

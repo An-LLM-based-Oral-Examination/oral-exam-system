@@ -22,13 +22,16 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
 {
     private readonly IApplicationDbContext _context;
     private readonly IPdfDigitalSigner? _pdfSigner;
+    private readonly TimeProvider _clock;
 
     public PublishGradesCommandHandler(
         IApplicationDbContext context,
-        IPdfDigitalSigner? pdfSigner = null)
+        IPdfDigitalSigner? pdfSigner = null,
+        TimeProvider? clock = null)
     {
         _context = context;
         _pdfSigner = pdfSigner;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<PublishGradesResponseDto>> Handle(PublishGradesCommand request, CancellationToken cancellationToken)
@@ -48,13 +51,38 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
             return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.Forbidden);
         }
 
-        // 2..6. Khóa hàng ca thi & toàn bộ vé thi trong 1 transaction nguyên tử để chống race với Giám khảo hậu kiểm / khóa vé / đình chỉ.
+        // 2..6. Giữ đúng thứ tự khóa 1 chiều Session -> Shift để đồng bộ hóa chốt kết thúc kỳ thi (concluded)
+        // với các thao tác phân bổ/mở ca đồng thời và chống race với Giám khảo hậu kiểm / khóa vé / đình chỉ.
+        var sessionId = await _context.RealExamSessionShifts
+            .AsNoTracking()
+            .Where(s => s.Id == request.ShiftId)
+            .Select(s => (Guid?)s.SessionId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
+        {
+            return await _context.ExecuteOfficialSessionAllocationAsync(
+                sessionId.Value,
+                sessionCt => _context.ExecuteShiftMutationAsync(
+                    request.ShiftId,
+                    isOfficial: true,
+                    ct => PublishLockedAsync(request, ct),
+                    sessionCt),
+                cancellationToken);
+        }
+
         return await _context.ExecuteShiftMutationAsync(
             request.ShiftId,
             isOfficial: true,
-            async ct =>
-            {
-                // 2. Kiểm tra ca thi tồn tại
+            ct => PublishLockedAsync(request, ct),
+            cancellationToken);
+    }
+
+    private async Task<Result<PublishGradesResponseDto>> PublishLockedAsync(
+        PublishGradesCommand request,
+        CancellationToken ct)
+    {
+        // 2. Kiểm tra ca thi tồn tại
                 var shift = await _context.RealExamSessionShifts
                     .FirstOrDefaultAsync(s => s.Id == request.ShiftId, ct);
 
@@ -93,10 +121,15 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.NoTickets);
                 }
 
-                var isEnded = shift.Status == ExamShiftWindow.Completed
-                    || (shift.Status == ExamShiftWindow.InProgress && DateTime.UtcNow >= shift.EndTime);
+                var nowUtc = _clock.GetUtcNow().UtcDateTime;
+                var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
+                    || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                        && shift.EndTime != default
+                        && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
 
-                if (!isEnded || shift.Status is ExamShiftWindow.Scheduled or ExamShiftWindow.Cancelled)
+                if (!isEnded
+                    || string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(shift.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))
                 {
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.ShiftNotEnded);
                 }
@@ -115,15 +148,14 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.IncompleteGrades);
                 }
 
-                // 5b. CHỐT CHẶN BẮT BUỘC: Giám khảo phải chốt điểm (IsLocked = true) toàn bộ ca thi trước khi Khảo thí công bố
-                var unfinalizedTickets = tickets.Where(t => !t.IsLocked).ToList();
-                if (unfinalizedTickets.Any())
+                // 5b. CHỐT CHẶN BẮT BUỘC: Locking the last ticket does not constitute a shift handoff.
+                if (!shift.GradingFinalizedAt.HasValue || tickets.Any(t => !t.IsLocked))
                 {
                     return Result<PublishGradesResponseDto>.Failure(PublishGradesErrors.GradingNotFinalized);
                 }
 
                 // 6. Kích hoạt One-Way Lock & nâng cấp tất cả vé (kể cả vé đã khóa tay LOCKED chưa công bố) sang PUBLISHED
-                var publishedAt = DateTime.UtcNow;
+                var publishedAt = nowUtc;
 
                 foreach (var ticket in tickets)
                 {
@@ -156,6 +188,68 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 shift.CertificateThumbprint = _pdfSigner?.GetActiveCertificateThumbprint() ?? shift.CertificateThumbprint;
                 shift.CertificateSignedAt = publishedAt;
 
+                if (shift.SessionId != Guid.Empty)
+                {
+                    var otherNonCancelledShiftIds = await _context.RealExamSessionShifts
+                        .AsNoTracking()
+                        .Where(s => s.SessionId == shift.SessionId
+                            && s.Id != shift.Id
+                            && s.Status.ToLower() != ExamShiftWindow.Cancelled)
+                        .Select(s => s.Id)
+                        .ToListAsync(ct);
+
+                    var allOtherShiftsPublished = true;
+                    if (otherNonCancelledShiftIds.Count > 0)
+                    {
+                        var publishedOtherShiftIds = await _context.StudentExamTickets
+                            .AsNoTracking()
+                            .Where(t => otherNonCancelledShiftIds.Contains(t.ShiftId)
+                                && (t.Status == ExamTicketStatus.Published || t.GradesPublishedAt != null))
+                            .Select(t => t.ShiftId)
+                            .Distinct()
+                            .ToListAsync(ct);
+
+                        allOtherShiftsPublished = publishedOtherShiftIds.Count == otherNonCancelledShiftIds.Count;
+                    }
+
+                    var hasUnallocatedCandidates = false;
+                    if (allOtherShiftsPublished)
+                    {
+                        var sessionCandidateStudentIds = await _context.OfficialExamCandidates
+                            .AsNoTracking()
+                            .Where(c => c.SessionId == shift.SessionId)
+                            .Select(c => c.StudentId)
+                            .Distinct()
+                            .ToListAsync(ct);
+
+                        if (sessionCandidateStudentIds.Count > 0)
+                        {
+                            var activeShiftIds = otherNonCancelledShiftIds.Append(shift.Id).ToList();
+                            var allocatedStudentIds = (await _context.StudentExamTickets
+                                .AsNoTracking()
+                                .Where(t => activeShiftIds.Contains(t.ShiftId))
+                                .Select(t => t.StudentId)
+                                .Distinct()
+                                .ToListAsync(ct))
+                                .ToHashSet();
+
+                            hasUnallocatedCandidates = sessionCandidateStudentIds.Any(id => !allocatedStudentIds.Contains(id));
+                        }
+                    }
+
+                    if (allOtherShiftsPublished && !hasUnallocatedCandidates)
+                    {
+                        var session = await _context.OfficialExamSessions
+                            .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+                        if (session is not null
+                            && !string.Equals(session.Status, "cancelled", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(session.Status, "concluded", StringComparison.OrdinalIgnoreCase))
+                        {
+                            session.Status = "concluded";
+                        }
+                    }
+                }
+
                 await _context.SaveChangesAsync(ct);
 
                 var response = new PublishGradesResponseDto
@@ -167,7 +261,5 @@ public sealed class PublishGradesCommandHandler : IRequestHandler<PublishGradesC
                 };
 
                 return Result<PublishGradesResponseDto>.Success(response);
-            },
-            cancellationToken);
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using OralExamination.Application.Common.Interfaces;
@@ -12,11 +13,18 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 internal static class AuditEvidenceItemBuilder
 {
+    // Suppress only the old, synthetic blank flag. Preserve real evidence and combined reasons.
+    internal static bool IsLegacyBlank(ExamQuestionSubmission submission) =>
+        submission.SuspiciousReason == "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."
+        && !submission.HasAnswerEvidence() && string.IsNullOrWhiteSpace(submission.AudioHashSha256);
+
     public static async Task<AuditEvidenceItemDto> BuildAsync(
         StudentExamTicket ticket,
         IReadOnlyDictionary<Guid, ExamQuestion> questionMap,
         IStorageService? storageService,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IEnumerable<AppealRequest>? approvedMissing = null,
+        bool pronunciationServiceEnabled = false)
     {
         var orderedSubmissions = ticket.Submissions
             .Where(s => !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
@@ -30,6 +38,7 @@ internal static class AuditEvidenceItemBuilder
         var latestSubmission = mainSubmissions.LastOrDefault() ?? orderedSubmissions.LastOrDefault();
 
         var latestEvalPerSubmission = orderedSubmissions
+            .Where(s => !IsLegacyBlank(s))
             .Select(s => s.AiEvaluations
                 .OrderByDescending(e => e.EvaluatedAt)
                 .FirstOrDefault())
@@ -266,6 +275,32 @@ internal static class AuditEvidenceItemBuilder
             return string.Equals(gradingMode, SlotGradingMode.TextRubric, StringComparison.OrdinalIgnoreCase);
         }
 
+        var pronunciationStatusBySubmissionId = new Dictionary<Guid, string>();
+
+        string ResolvePronunciationStatus(ExamQuestionSubmission sub, bool hasAudio, bool isSharedMasterAudio)
+        {
+            questionMap.TryGetValue(sub.ExamQuestionId, out var statusQuestion);
+            setQuestionByQuestionId.TryGetValue(sub.ExamQuestionId, out var statusSetQuestion);
+            var statusArchetype = statusSetQuestion?.StructureSlot?.QuestionType?.ArchetypeCode
+                ?? statusQuestion?.QuestionType?.ArchetypeCode;
+            var statusGradingMode = statusSetQuestion?.StructureSlot?.GradingMode
+                ?? (statusArchetype is not null
+                    ? QuestionArchetype.GetDefaultGradingMode(statusArchetype)
+                    : null);
+
+            var status = PronunciationAssessmentStatuses.Resolve(
+                hasAssessment: sub.PronunciationAssessment is not null,
+                serviceEnabledForCourse: pronunciationServiceEnabled,
+                slotEligible: PronunciationAssessmentStatuses.IsSlotEligible(statusGradingMode, statusArchetype),
+                hasAudio: hasAudio,
+                isSharedMasterAudio: isSharedMasterAudio,
+                jobStatus: sub.GradingJob?.Status,
+                gradingStatus: sub.GradingStatus,
+                transcript: sub.TranscriptWhisper);
+            pronunciationStatusBySubmissionId[sub.Id] = status;
+            return status;
+        }
+
         static DateTime AsUtc(DateTime value) =>
             value.Kind switch
             {
@@ -291,7 +326,7 @@ internal static class AuditEvidenceItemBuilder
 
         bool CanFallbackToMasterAudioFor(ExamQuestionSubmission sub, bool isTextWithoutAudio)
         {
-            if (isTextWithoutAudio || string.IsNullOrWhiteSpace(ticketKey))
+            if (isTextWithoutAudio || sub.RecordingCount == 0 || IsLegacyBlank(sub) || string.IsNullOrWhiteSpace(ticketKey))
             {
                 return false;
             }
@@ -396,9 +431,11 @@ internal static class AuditEvidenceItemBuilder
         for (var idx = 0; idx < mainSubmissions.Count; idx++)
         {
             var main = mainSubmissions[idx];
-            var mainEval = main.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
+            var legacyBlank = IsLegacyBlank(main);
+            var mainEval = legacyBlank ? null : main.AiEvaluations.OrderByDescending(e => e.EvaluatedAt).FirstOrDefault();
             questionMap.TryGetValue(main.ExamQuestionId, out var mainQuestion);
             setQuestionByQuestionId.TryGetValue(main.ExamQuestionId, out var esq);
+            mainQuestion ??= esq?.ExamQuestion;
             var slot = esq?.StructureSlot;
             var resolvedItem = ResolveQuestionItem(main, mainQuestion);
             var resolvedArchetypeCode = slot?.QuestionType?.ArchetypeCode ?? mainQuestion?.QuestionType?.ArchetypeCode;
@@ -484,9 +521,16 @@ internal static class AuditEvidenceItemBuilder
                 }
             }
 
+            var mainPronunciationStatus = ResolvePronunciationStatus(main, mainHasAudio, isSharedMasterAudio);
+
             mainSubmissionItems.Add(new AuditMainSubmissionEvidenceItemDto
             {
                 SubmissionId = main.Id,
+                AnswerStatus = main.GradingJob?.Status is "pending" or "processing"
+                    || (main.GradingStatus is "pending" or "transcribing" or "processing" && !rawMainFinal.HasValue)
+                    ? "PROCESSING"
+                    : OfficialExamTicketScoreHelper.HasSubstantiveSubmissionContent(main) || allowMasterFallback
+                        ? "RECORDED" : "UNRECORDED",
                 ExamQuestionId = main.ExamQuestionId,
                 OrderIndex = esq?.OrderIndex ?? (idx + 1),
                 QuestionTitle = mainQuestion?.Title,
@@ -499,10 +543,12 @@ internal static class AuditEvidenceItemBuilder
                 TimestampsWhisper = main.TimestampsWhisper,
                 AiScore = rawMainAi,
                 ConfidenceScore = mainEval?.ConfidenceScore,
-                IsSuspicious = main.IsSuspicious,
-                SuspiciousReason = main.SuspiciousReason,
+                RequiresPronunciationReview = main.RequiresPronunciationReview,
+                IsSuspicious = !legacyBlank && main.IsSuspicious,
+                SuspiciousReason = legacyBlank ? null : main.SuspiciousReason,
                 FinalScore = rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
+                DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
                 SectionId = slot?.SectionId,
                 SectionOrderIndex = slot?.Section?.OrderIndex,
                 SectionTitle = slot?.Section?.Title,
@@ -523,8 +569,52 @@ internal static class AuditEvidenceItemBuilder
                 QuestionItemExpectedAnswer = resolvedItem?.ExpectedAnswer,
                 QuestionItemScoringNotes = resolvedItem?.ScoringNotes,
                 CriterionDetails = BuildCriterionDetails(main, mainEval),
-                TimelineMarkers = mainTimelineMarkers
+                TimelineMarkers = mainTimelineMarkers,
+                PronunciationAssessment = BuildPronunciationAssessmentDto(main.PronunciationAssessment),
+                PronunciationAssessmentStatus = mainPronunciationStatus
             });
+        }
+
+        // Keep assigned questions separate from real submissions, so missing rows cannot be edited as evidence.
+        var missing = new List<AuditMainSubmissionEvidenceItemDto>();
+        var submitted = mainSubmissions.Select(s => (s.ExamQuestionId, s.QuestionItemId)).ToHashSet();
+        var hasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket);
+        if (ticket.SubmittedAt.HasValue || ticket.Status is ExamTicketStatus.Submitted or ExamTicketStatus.AiGraded
+            or ExamTicketStatus.Audited or ExamTicketStatus.Published || ticket.IsLocked)
+        {
+            foreach (var esq in setQuestionByQuestionId.Values)
+            {
+                var id = esq.ExamQuestionId;
+                questionMap.TryGetValue(id, out var question);
+                question ??= esq.ExamQuestion;
+                var slot = esq.StructureSlot;
+                var points = equalPoints ?? slot?.MaxPoints;
+                var items = question?.Items.OrderBy(i => i.OrderIndex).ToList() ?? [];
+                var weight = items.Sum(i => i.InternalWeight > 0 ? i.InternalWeight : 1m);
+                foreach (var part in items.Cast<ExamQuestionItem?>().DefaultIfEmpty())
+                {
+                    if (submitted.Contains((id, part?.Id))) continue;
+                    var maximum = part == null ? points : points * (part.InternalWeight > 0 ? part.InternalWeight : 1m) / weight;
+                    var decision = approvedMissing?.FirstOrDefault(a => a.TargetQuestionId == id && a.TargetItemId == part?.Id);
+                    var final = decision?.ProposedScore;
+                    missing.Add(new AuditMainSubmissionEvidenceItemDto
+                    {
+                        AnswerStatus = "MISSING",
+                        ExamQuestionId = id, OrderIndex = esq.OrderIndex,
+                        SectionId = slot?.SectionId, SectionTitle = slot?.Section?.Title, SectionOrderIndex = slot?.Section?.OrderIndex,
+                        QuestionTitle = question?.Title, QuestionContent = question?.Content,
+                        QuestionImageUrl = question?.ImageUrl, QuestionImageDescription = question?.ImageDescription,
+                        QuestionTypeName = slot?.QuestionType?.Name ?? question?.QuestionType?.Name,
+                        ArchetypeCode = slot?.QuestionType?.ArchetypeCode ?? question?.QuestionType?.ArchetypeCode,
+                        GradingMode = slot?.GradingMode,
+                        QuestionItemId = part?.Id, QuestionItemOrderIndex = part?.OrderIndex,
+                        QuestionItemPrompt = part?.PromptText, QuestionItemWeight = part?.InternalWeight,
+                        QuestionItemScoringNotes = part?.ScoringNotes,
+                        MaxPoints = points, EffectiveMaxPoints = maximum.HasValue ? Math.Round(maximum.Value, 2, MidpointRounding.AwayFromZero) : null,
+                        FinalScore = final, WeightedFinalScore = OfficialExamScoreAggregator.ComputeWeightedQuestionScore(final, maximum)
+                    });
+                }
+            }
         }
 
         var followUpItems = new List<AuditFollowUpEvidenceItemDto>(followUpSubmissions.Count);
@@ -549,6 +639,8 @@ internal static class AuditEvidenceItemBuilder
                     PreviousSubmissionSubmittedAtUtc: fuBounds.PrevUtc,
                     NextSubmissionSubmittedAtUtc: fuBounds.NextUtc));
             timelineBySubmissionId[fu.Id] = fuTimelineMarkers;
+            var followUpPronunciationStatus = ResolvePronunciationStatus(fu, fuHasAudio, isSharedMasterAudio: false);
+
             followUpItems.Add(new AuditFollowUpEvidenceItemDto
             {
                 SubmissionId = fu.Id,
@@ -564,7 +656,10 @@ internal static class AuditEvidenceItemBuilder
                 AiScore = fu.AiScore ?? fuEval?.TotalScore,
                 FinalScore = fu.FinalScore ?? fu.AiScore ?? fuEval?.TotalScore,
                 CotTrace = fuEval?.CotTrace,
-                TimelineMarkers = fuTimelineMarkers
+                DualModelGrading = DualModelGradingTraceParser.TryParse(fuEval?.CotTrace),
+                TimelineMarkers = fuTimelineMarkers,
+                PronunciationAssessment = BuildPronunciationAssessmentDto(fu.PronunciationAssessment),
+                PronunciationAssessmentStatus = followUpPronunciationStatus
             });
         }
 
@@ -592,10 +687,11 @@ internal static class AuditEvidenceItemBuilder
             isSuspicious = true;
             suspiciousReason = $"Độ tin cậy AI thấp ({(int)Math.Round(confidenceScore.Value * 100, MidpointRounding.AwayFromZero)}% < 70%). Cần đối soát lại phát âm hoặc chất lượng ghi âm.";
         }
-        else if (orderedSubmissions.Any(s => s.IsSuspicious))
+        else if (orderedSubmissions.Any(s => s.IsSuspicious && !IsLegacyBlank(s)))
         {
             isSuspicious = true;
             suspiciousReason = orderedSubmissions
+                .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
                 .Select(s => s.SuspiciousReason)
                 .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
                 ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
@@ -671,6 +767,7 @@ internal static class AuditEvidenceItemBuilder
             IsSuspicious = isSuspicious,
             SuspiciousReason = suspiciousReason,
             AiChainOfThought = cotTrace,
+            DualModelGrading = DualModelGradingTraceParser.TryParse(latestSubmissionEval?.CotTrace),
             FinalScore = finalScore,
             IsLocked = ticket.IsLocked,
             SubmissionId = latestSubmission?.Id,
@@ -691,7 +788,9 @@ internal static class AuditEvidenceItemBuilder
             TicketTotalFinalScore = finalScore,
             HasCheckInPhoto = !string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey),
             CheckInPhotoCapturedAtUtc = ticket.CheckInPhotoCapturedAt,
-            HasNoAnswers = OfficialExamTicketScoreHelper.HasNoAnswers(ticket),
+            // A queued auto-submit can be empty until AI processing finishes.
+            HasNoAnswers = hasNoAnswers && !mainSubmissionItems.Any(s => s.AnswerStatus == "PROCESSING"),
+            MissingQuestions = missing.Count > 0 ? missing : null,
             AnsweredSubmissionCount = OfficialExamTicketScoreHelper.CountSubstantiveAnswers(ticket),
             CriterionDetails = BuildCriterionDetails(latestSubmission, latestSubmissionEval),
             MainSubmissions = mainSubmissionItems.Count > 0 ? mainSubmissionItems : null,
@@ -699,7 +798,62 @@ internal static class AuditEvidenceItemBuilder
             TimelineMarkers = latestSubmission is not null
                 && timelineBySubmissionId.TryGetValue(latestSubmission.Id, out var latestMarkers)
                 ? latestMarkers
-                : []
+                : [],
+            PronunciationAssessment = BuildPronunciationAssessmentDto(latestSubmission?.PronunciationAssessment),
+            PronunciationAssessmentStatus = latestSubmission is not null
+                && pronunciationStatusBySubmissionId.TryGetValue(latestSubmission.Id, out var latestPronunciationStatus)
+                ? latestPronunciationStatus
+                : null
+        };
+    }
+
+    private static readonly JsonSerializerOptions PronunciationJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    internal static PronunciationAssessmentEvidenceDto? BuildPronunciationAssessmentDto(PronunciationAssessment? entity)
+    {
+        if (entity is null)
+        {
+            return null;
+        }
+
+        List<PronunciationWordEvidenceDto> words = [];
+        if (!string.IsNullOrWhiteSpace(entity.WordDetailsJson))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<PronunciationWordEvidenceDto>>(
+                    entity.WordDetailsJson,
+                    PronunciationJsonOptions);
+                if (parsed is { Count: > 0 })
+                {
+                    words = parsed;
+                }
+            }
+            catch (JsonException)
+            {
+                words = [];
+            }
+        }
+
+        return new PronunciationAssessmentEvidenceDto
+        {
+            Provider = entity.Provider,
+            AssessmentMode = entity.AssessmentMode,
+            Locale = entity.Locale,
+            AccuracyScore = entity.AccuracyScore,
+            FluencyScore = entity.FluencyScore,
+            ProsodyScore = entity.ProsodyScore,
+            CompletenessScore = entity.CompletenessScore,
+            PronunciationScore = entity.PronunciationScore,
+            SpeechRateWpm = entity.SpeechRateWpm,
+            PauseCount = entity.PauseCount,
+            MispronouncedWordCount = entity.MispronouncedWordCount,
+            OmissionCount = entity.OmissionCount,
+            Words = words,
+            AssessedAt = entity.AssessedAt
         };
     }
 }

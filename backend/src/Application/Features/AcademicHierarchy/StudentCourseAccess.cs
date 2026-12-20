@@ -18,5 +18,6 @@ public static class StudentCourseAccess
             e.Class.CourseId == courseId &&
             e.Class.IsActive &&
             e.Class.Course.IsActive &&
+            !context.Semesters.Any(s => s.Id == e.Class.SemesterId && !s.IsActive) &&
             (e.Class.CourseOffering == null || e.Class.CourseOffering.IsEnabled), cancellationToken);
 }

@@ -122,7 +122,7 @@ public sealed class CompleteTicketSectionCommandHandler(
             return Result<CompleteTicketSectionResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<CompleteTicketSectionResponse>.Failure(shiftWindowError);

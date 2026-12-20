@@ -49,6 +49,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             {
                 item.Id,
                 item.Code,
+                ProgramCode = item.AcademicProgram == null ? null : item.AcademicProgram.Code,
                 item.Name,
                 item.SemesterId,
                 item.HasFollowUp,
@@ -69,7 +70,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         if (!OfficialExamAttemptType.IsValid(normalizedAttemptType))
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "BAD_REQUEST: Loại đợt thi (examAttemptType) chỉ chấp nhận FE hoặc RE.");
+                "BAD_REQUEST: Loại đợt thi chỉ chấp nhận Thi lần 1 (FE) hoặc Thi lại (RE).");
         }
 
         var effectiveSemesterId = request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty
@@ -79,14 +80,14 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         if (effectiveSemesterId == Guid.Empty)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "UNPROCESSABLE: Môn học chưa được gắn học kỳ hợp lệ (semester_id bắt buộc).");
+                "UNPROCESSABLE: Môn học chưa được gắn học kỳ hợp lệ. Vui lòng kiểm tra cấu hình học kỳ của môn học.");
         }
 
         var hasExplicitSemester = request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty;
         var semester = await _context.Semesters
             .AsNoTracking()
             .Where(s => s.Id == effectiveSemesterId)
-            .Select(s => new { s.Id, s.IsActive })
+            .Select(s => new { s.Id, s.Code, s.IsActive, s.StartDate, s.EndDate })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (hasExplicitSemester && semester is null)
@@ -99,6 +100,15 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             return Result<OfficialExamSessionResponse>.Failure("UNPROCESSABLE: Học kỳ được chọn không còn hoạt động.");
         }
 
+        if (semester is not null
+            && semester.StartDate != default
+            && semester.EndDate != default
+            && (request.ExamDate < semester.StartDate || request.ExamDate > semester.EndDate))
+        {
+            return Result<OfficialExamSessionResponse>.Failure(
+                $"UNPROCESSABLE: Ngày thi ({request.ExamDate:dd/MM/yyyy}) phải nằm trong khoảng thời gian học kỳ {semester.Code} ({semester.StartDate:dd/MM/yyyy} – {semester.EndDate:dd/MM/yyyy}).");
+        }
+
         var offering = await _context.CourseOfferings
             .AsNoTracking()
             .Where(co => co.CourseId == request.CourseId && co.SemesterId == effectiveSemesterId)
@@ -108,14 +118,18 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         if (offering is not null && !offering.IsEnabled)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "UNPROCESSABLE: Môn học đã ngừng mở giảng dạy (CourseOffering) trong học kỳ đã chọn.");
+                "UNPROCESSABLE: Môn học đã ngừng mở giảng dạy trong học kỳ đã chọn.");
         }
 
         if (course.SemesterId != effectiveSemesterId && offering is null)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                "UNPROCESSABLE: Môn học chưa được mở giảng dạy (CourseOffering) trong học kỳ đã chọn.");
+                "UNPROCESSABLE: Môn học chưa được mở giảng dạy trong học kỳ đã chọn.");
         }
+
+        var attemptDisplayLabel = string.Equals(normalizedAttemptType, OfficialExamAttemptType.RetakeExam, StringComparison.OrdinalIgnoreCase)
+            ? "Thi lại (RE)"
+            : "Thi lần 1 (FE)";
 
         var duplicateExists = await _context.OfficialExamSessions
             .AsNoTracking()
@@ -129,7 +143,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         if (duplicateExists)
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                $"CONFLICT: Môn học {course.Code} đã có đợt thi {normalizedAttemptType} trong học kỳ đã chọn.");
+                $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Vui lòng mở chi tiết đợt {attemptDisplayLabel} hiện có để thêm ca thi mới.");
         }
 
         if (request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty)
@@ -149,6 +163,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         var session = new OfficialExamSession
         {
             CourseId = request.CourseId,
+            ExamDistributionMode = ExamDistributionModes.Resolve(course.ProgramCode, course.Code),
             SemesterId = effectiveSemesterId,
             ExamAttemptType = normalizedAttemptType,
             ExamStructureId = request.ExamStructureId,
@@ -166,7 +181,7 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
         catch (DbUpdateException ex) when (IsSessionAttemptUniqueConflict(ex))
         {
             return Result<OfficialExamSessionResponse>.Failure(
-                $"CONFLICT: Môn học {course.Code} đã có đợt thi {normalizedAttemptType} trong học kỳ đã chọn.");
+                $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Vui lòng mở chi tiết đợt {attemptDisplayLabel} hiện có để thêm ca thi mới.");
         }
 
         var resolvedInputMode = string.IsNullOrWhiteSpace(course.ExamInputMode)
@@ -194,7 +209,8 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             course.Code,
             course.Name,
             0,
-            0));
+            0,
+            ExamDistributionMode: session.ExamDistributionMode));
     }
 
     private static bool IsSessionAttemptUniqueConflict(DbUpdateException ex)

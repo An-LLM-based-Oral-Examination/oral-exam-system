@@ -25,6 +25,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.LockExamTicket
 using OralExamination.Application.Features.OfficialExams.Commands.LogAntiCheatEvent;
 using OralExamination.Application.Features.OfficialExams.Commands.OverrideExamScore;
 using OralExamination.Application.Features.OfficialExams.Commands.PublishGrades;
+using OralExamination.Application.Features.OfficialExams.Commands.FinalizeShiftGrading;
 using OralExamination.Application.Features.OfficialExams.Commands.UnlockExamTicketDevice;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
@@ -356,6 +357,9 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var checkIn = await new CheckInExamTicketCommandHandler(context, new CheckInExamTicketCommandValidator())
             .Handle(new CheckInExamTicketCommand(student1.Id, ticket1.Id, "10.0.0.1", InsideShift, LaptopA), CancellationToken.None);
         checkIn.IsSuccess.Should().BeTrue();
+        var trackedTicket1 = await context.StudentExamTickets.SingleAsync(t => t.Id == ticket1.Id);
+        trackedTicket1.ExamStartedAt = InsideShift;
+        await context.SaveChangesAsync();
 
         var attendanceHandler = new UpdateTicketAttendanceCommandHandler(context);
         var revertBound = await attendanceHandler.Handle(
@@ -469,7 +473,15 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
             await directSeed.SaveChangesAsync();
         }
 
-        // 3. PublishGrades on a shift where 100% of tickets have IsLocked=true & Status=LOCKED MUST succeed (no deadlock!)
+        // A shift with no unlocked tickets must still accept an explicit handoff.
+        await using (var handoffContext = CreateDbContext(dbName, withLockInterceptor: true))
+        {
+            var result = await new FinalizeShiftGradingCommandHandler(handoffContext)
+                .Handle(new FinalizeShiftGradingCommand(examinerId, shiftId), default);
+            result.IsSuccess.Should().BeTrue(result.Error);
+            result.Value.FinalizedCount.Should().Be(0);
+        }
+
         await using var publishContext = CreateDbContext(dbName, withLockInterceptor: true);
         var publishHandler = new PublishGradesCommandHandler(publishContext);
         var publish = await publishHandler.Handle(new PublishGradesCommand(shiftId, officerId), CancellationToken.None);
@@ -1255,23 +1267,26 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         ticketAfterProctor.Status.Should().Be(ExamTicketStatus.InProgress);
         (await context.AuditLogs.AnyAsync(a => a.Action == "TICKET_AUTO_LOCKED_BLUR_VIOLATION")).Should().BeFalse();
 
-        // 3. Bộ đếm WINDOW_BLUR của sinh viên vẫn sạch (0): cần đủ 4 lần WINDOW_BLUR từ Kiosk SV mới kích hoạt khóa tự động
-        var studentEarlyBlur = await handler.Handle(
-            new LogAntiCheatEventCommand(
-                student1.Id,
-                ticket1.Id,
-                shift.Id,
-                student1.Id,
-                AntiCheatEventType.WindowBlur,
-                AntiCheatSeverity.Medium,
-                "Student kiosk blur #1",
-                "student-blur-1",
-                LaptopA,
-                sessionToken),
-            CancellationToken.None);
-        studentEarlyBlur.IsSuccess.Should().BeTrue();
-        studentEarlyBlur.Value.ViolationCount.Should().Be(1);
-        studentEarlyBlur.Value.IsLocked.Should().BeFalse();
+        // 3. Bộ đếm WINDOW_BLUR của sinh viên vẫn sạch (0): cần đủ WindowBlurLockThreshold (4) lần WINDOW_BLUR từ Kiosk SV mới kích hoạt khóa tự động
+        for (var strike = 1; strike < OfficialExamRules.WindowBlurLockThreshold; strike++)
+        {
+            var studentEarlyBlur = await handler.Handle(
+                new LogAntiCheatEventCommand(
+                    student1.Id,
+                    ticket1.Id,
+                    shift.Id,
+                    student1.Id,
+                    AntiCheatEventType.WindowBlur,
+                    AntiCheatSeverity.Medium,
+                    $"Student kiosk blur #{strike}",
+                    $"student-blur-{strike}",
+                    LaptopA,
+                    sessionToken),
+                CancellationToken.None);
+            studentEarlyBlur.IsSuccess.Should().BeTrue();
+            studentEarlyBlur.Value.ViolationCount.Should().Be(strike);
+            studentEarlyBlur.Value.IsLocked.Should().BeFalse();
+        }
 
         var studentBlur = await handler.Handle(
             new LogAntiCheatEventCommand(
@@ -1281,8 +1296,8 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
                 student1.Id,
                 AntiCheatEventType.WindowBlur,
                 AntiCheatSeverity.High,
-                "Student kiosk blur #2",
-                "student-blur-2",
+                $"Student kiosk blur #{OfficialExamRules.WindowBlurLockThreshold}",
+                $"student-blur-{OfficialExamRules.WindowBlurLockThreshold}",
                 LaptopA,
                 sessionToken),
             CancellationToken.None);
@@ -1300,7 +1315,10 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         var (officer, _, _, _, _, course, session, shift, _, _, ticket1, ticket2) = await SeedStandardShiftAsync(context);
 
         // Clear existing session sets & ticket SessionSetIds (keep existing ExamSets intact per ExamPaperProtection);
-        // seed 1 sample handed-over set + 1 real handed-over set for 2 tickets
+        // seed 1 sample handed-over set + 1 real handed-over set for 2 tickets on an unpublished scheduled shift
+        shift.Status = ExamShiftWindow.Scheduled;
+        shift.IsExamPublished = false;
+        shift.PublishedAt = null;
         ticket1.SessionSetId = null;
         ticket2.SessionSetId = null;
         var existingSessionSets = await context.OfficialExamSessionSets.ToListAsync();
@@ -1994,6 +2012,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<ExamStructure> ExamStructures => inner.ExamStructures;
         public DbSet<ExamStructureSection> ExamStructureSections => inner.ExamStructureSections;
         public DbSet<ExamStructureSlot> ExamStructureSlots => inner.ExamStructureSlots;
+        public DbSet<PronunciationAssessment> PronunciationAssessments => inner.PronunciationAssessments;
         public DbSet<ExamSet> ExamSets => inner.ExamSets;
         public DbSet<ExamAuthoringAssignment> ExamAuthoringAssignments => inner.ExamAuthoringAssignments;
         public DbSet<ExamSetQuestion> ExamSetQuestions => inner.ExamSetQuestions;
@@ -2004,6 +2023,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
+        public DbSet<ExamRecoveryIncident> ExamRecoveryIncidents => inner.ExamRecoveryIncidents;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
         public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;
@@ -2013,6 +2033,7 @@ public sealed class P0HardeningMf04LockByodAndAppealsTests
         public DbSet<LecturerAuditDetail> LecturerAuditDetails => inner.LecturerAuditDetails;
         public DbSet<AppealRequest> AppealRequests => inner.AppealRequests;
         public DbSet<OralExamination.Domain.Entities.DeadLetterQueue> DeadLetterQueues => inner.DeadLetterQueues;
+        public DbSet<PendingRecordingDeletion> PendingRecordingDeletions => inner.PendingRecordingDeletions;
         public DbSet<GradingJob> GradingJobs => inner.GradingJobs;
         public DbSet<AuditLog> AuditLogs => inner.AuditLogs;
         public DbSet<SystemConfig> SystemConfigs => inner.SystemConfigs;

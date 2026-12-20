@@ -1,11 +1,14 @@
+import { WordReadingReview } from './WordReadingReview'
 import {
   formatConfidence,
   formatSubmissionTabLabel,
   questionParts,
 } from './reviewAnswerUtils'
+import { answerScore } from './reviewWeights'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { CONFIDENCE_THRESHOLD, reviewSections, submissionNeedsAttention } from './reviewSections'
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   BookOpen,
   FileSearch,
@@ -24,6 +27,7 @@ import type {
   AuditFollowUpEvidenceItem,
 } from '@/types/officialExam.types'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
+import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   buildRubricMarkerLookup,
@@ -33,7 +37,13 @@ import {
   scrollElementIntoViewNearest,
 } from '@/lib/evidenceTimeline'
 import { QuestionImage } from '@/components/question/QuestionImage'
+import { DualModelScoreCard } from '@/components/audit/DualModelScoreCard'
+import {
+  resolveDualModelGrading,
+  stripDualModelHeaderFromCotTrace,
+} from '@/lib/dualModelGrading'
 import { StatusTabs } from '@/components/common/StatusTabs'
+import { useReviewNavigationRef } from './useReviewNavigationRef'
 export { CONFIDENCE_THRESHOLD }
 function cleanComment(text?: string | null) {
   return (
@@ -62,7 +72,7 @@ function filterFollowUpsForSubmission(
   activeSub: AuditMainSubmissionItem | null,
   mainCount: number,
 ): AuditFollowUpEvidenceItem[] {
-  if (allFollowUps.length === 0) return []
+  if (activeSub?.answerStatus === 'MISSING' || allFollowUps.length === 0) return []
   if (!activeSub || mainCount <= 1) return allFollowUps
   const hasAnyLinkage = allFollowUps.some((fu) =>
     Boolean(fu.parentSubmissionId || fu.examQuestionId),
@@ -114,6 +124,11 @@ function ConfidenceBadge({ score }: { score?: number | null }) {
   )
 }
 
+export function ReviewScopeHeader({ children }: { children: ReactNode }) {
+  const navigationRef = useReviewNavigationRef()
+  return <div ref={navigationRef} className="sticky top-0 z-20 -mx-4 -mt-4 flex flex-wrap items-center gap-2 border-b border-[#9EB7D2] bg-white px-4 py-2 sm:-mx-5 sm:px-5">{children}</div>
+}
+
 export function ReviewTabs({
   mainSubmissions,
   activeSub,
@@ -127,6 +142,7 @@ export function ReviewTabs({
   targetId?: string | null
   inset?: boolean
 }) {
+  const navigationRef = useReviewNavigationRef()
   const sections = reviewSections(mainSubmissions, targetId)
   const current = sections.find(section => activeSub && section.questions.includes(activeSub)) ?? sections[0]
   if (!current) return null
@@ -145,7 +161,7 @@ export function ReviewTabs({
     return { items, preferred, target, lowest: scores.length ? Math.min(...scores) : null }
   })
   return (
-    <div className={cn('sticky top-0 z-20 shrink-0 border-b border-[#CBD8E6] bg-white px-4 pt-2 sm:px-5', inset && '-mx-4 sm:-mx-5')}>
+    <div ref={navigationRef} className={cn('sticky top-0 z-20 shrink-0 border-b border-[#9EB7D2] bg-white px-4 pt-2 sm:px-5', inset && '-mx-4 -mt-4 sm:-mx-5')}>
       {sections.length > 1 && (
         <div className="mb-2 flex w-full items-center gap-2">
           <FilterDropMenu label="Phần thi" value={current.value} options={sections}
@@ -168,8 +184,10 @@ export function ReviewTabs({
           label: (
             <>
               {items.length > 1 ? 'Câu ' + (items[0].orderIndex || index + 1) : formatSubmissionTabLabel(sub, index)}
-              <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">·</span>
-              <ConfidenceBadge score={lowest} />
+              {sub.archetypeCode !== 'ORAL_CLOZE_READ_ALOUD' && sub.answerStatus !== 'UNRECORDED' && <>
+                <span aria-hidden="true" className="mx-0.5 text-[#526D8F]">·</span>
+                <ConfidenceBadge score={lowest} />
+              </>}
 
               {target && (
                 <span className="ml-1.5 text-xs font-semibold text-amber-800">Phúc khảo</span>
@@ -228,12 +246,23 @@ export function QuestionScores({
   )
 }
 interface ReviewAnswerProps {
+  onReloadEvidence?: () => void
   activeCandidate: AuditEvidenceItem
   activeMaxPoints: number | null
   activeSub: AuditMainSubmissionItem | null
   mainSubmissions: AuditMainSubmissionItem[]
   embedded: boolean
   enableKeyboardShortcuts: boolean
+  onEditPart?: (id: string) => void
+  showFinal?: boolean
+}
+
+function CompactScore({ points, maximum, final, label }: { points: number | null; maximum: number | null; final: boolean; label?: string }) {
+  if (maximum == null || maximum <= 0) return null
+  return <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold tabular-nums',
+    final ? 'border-[#A6DCCD] bg-[#EFFBF6] text-[#076552]' : 'border-[#ADCDEE] bg-[#EFF7FF] text-[#174785]')}>
+    {label ?? (final ? 'Sau hậu kiểm' : 'Điểm AI')} · <span className="text-sm font-black"><ReviewPoints points={points} maximum={maximum.toFixed(2)} /></span>
+  </span>
 }
 
 export function ReviewAnswer(props: ReviewAnswerProps & {
@@ -244,12 +273,17 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
   showFinal?: boolean
 }) {
   const { activeSub, mainSubmissions, embedded, onEditPart, targetId, showFinal } = props
-  const parts = embedded ? questionParts(activeSub, mainSubmissions).filter(part => !targetId || part.submissionId === targetId) : []
+  const words = questionParts(activeSub, mainSubmissions)
+  if (embedded && !targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length) {
+    return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub} parentQuestion={props.parentQuestion}
+      onSelect={props.onPartChange} onEdit={onEditPart} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
+  }
+  const parts = embedded ? words.filter(part => !targetId || part.submissionId === targetId) : []
   if (!activeSub || !parts.length) return <SubmissionAnswer {...props} />
   const item = parts.includes(activeSub) ? activeSub : parts[0]
   const number = item.questionItemOrderIndex ?? parts.indexOf(item) + 1
   const maximum = resolveSubItemMaxPointsFromGroup(item, mainSubmissions)
-  const useFinal = showFinal && parts.every(p => p.weightedFinalScore != null || p.finalScore != null)
+  let useFinal = false
   let total: number | null = 0
   let maxTotal = 0
   for (const part of parts) {
@@ -259,9 +293,8 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
       break
     }
     maxTotal += max
-    const weighted = useFinal ? part.weightedFinalScore : part.weightedAiScore
-    const raw = useFinal ? part.finalScore : part.aiScore
-    const points = weighted ?? (raw == null ? null : raw * max / 10)
+    const { points, final } = answerScore(part, max, showFinal)
+    useFinal ||= final
     total = total == null || points == null ? null : total + points
   }
   const image = props.parentQuestion?.questionImageUrl ? props.parentQuestion : parts.find(item => item.questionImageUrl)
@@ -272,16 +305,15 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
         <div className="flex items-center gap-2">
           <BookOpen className="size-4 text-[#1C4D8D]" aria-hidden="true" />
           <h3 className="text-base font-bold text-[#0F2854]">Câu hỏi</h3>
-          {parts.length > 1 && <span className={cn(useFinal ? ds.successChip : ds.infoChip, 'tabular-nums')}>
-            {useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} · {maxTotal > 0 ? <ReviewPoints points={total} maximum={maxTotal.toFixed(2)} /> : '—'}
-          </span>}
+          {parts.length > 1 && <CompactScore points={total} maximum={maxTotal} final={useFinal}
+            label={useFinal ? 'Tổng điểm câu' : 'Tổng điểm AI'} />}
           {image && <QuestionImage imageUrl={image.questionImageUrl} imageAlt={image.questionImageDescription}
             triggerLabel="Xem ảnh" className="ml-auto" />}
         </div>
         {prompt && <p className="mt-2 text-[15px] font-semibold leading-relaxed whitespace-pre-wrap wrap-anywhere text-[#111827]">{prompt}</p>}
       </div>
       {parts.length > 1 && (
-        <div className="isolate flex border-y border-[#B6CDE5] py-2">
+        <div className="sticky top-[var(--review-navigation-height,0px)] z-10 isolate flex border-y border-[#9EB7D2] bg-white py-2">
           <StatusTabs label="Các ý trong câu hỏi" value={item.submissionId}
             onChange={props.onPartChange} variant="pills"
             options={parts.map((part, index) => ({
@@ -289,7 +321,8 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
               label: (
                 <>
                   Ý {part.questionItemOrderIndex ?? index + 1}
-                  <ConfidenceBadge score={part.confidenceScore} />
+
+                  {part.answerStatus !== 'UNRECORDED' && <ConfidenceBadge score={part.confidenceScore} />}
                   {part.submissionId === targetId && 'Phúc khảo'}
                 </>
               ),
@@ -297,18 +330,19 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           />
         </div>
       )}
-      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-3">
+      <section key={item.submissionId} aria-label={'Ý ' + number} className="space-y-4">
         {parts.length === 1 && item.confidenceScore != null && <span className={item.confidenceScore < CONFIDENCE_THRESHOLD ? ds.dangerChip : ds.successChip}>
             Độ tin cậy AI · {formatConfidence(item.confidenceScore)}
         </span>}
-        <div className="flex items-center gap-3 empty:hidden">
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {item.questionItemPrompt && item.questionItemPrompt.trim() !== prompt?.trim() && (
             <p className="min-w-0 flex-1 text-[15px] font-semibold whitespace-pre-wrap wrap-anywhere text-[#111827]">{item.questionItemPrompt}</p>
           )}
-          {onEditPart && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
+          <CompactScore {...answerScore(item, maximum, showFinal)} />
+          {onEditPart && item.answerStatus !== 'MISSING' && item.answerStatus !== 'UNRECORDED' && item.answerStatus !== 'PROCESSING' && <button type="button" aria-label={'Chỉnh điểm ý ' + number}
             className={cn(ds.outlineButton, ds.listRowAction, 'ml-auto shrink-0')}
             onClick={() => onEditPart(item.submissionId)}>
-            <Pencil className="size-4" aria-hidden="true" /> Chỉnh điểm
+            <Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm
           </button>}
         </div>
         {item.questionItemScoringNotes?.trim() && (
@@ -316,9 +350,6 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
             <strong>Hướng dẫn chấm bổ sung · </strong>{item.questionItemScoringNotes}
           </p>
         )}
-        <QuestionScores activeMaxPoints={maximum} activeWeightedAi={item.weightedAiScore}
-          activeWeightedFinal={item.weightedFinalScore} activeAiScore={item.aiScore}
-          activeFinalScore={item.finalScore} showFinal={Boolean(showFinal)} />
         {submissionNeedsAttention(item) && <p className="rounded-lg bg-[#FFEEF0] px-3 py-2 text-sm font-semibold text-[#8C2836]">
           {item.suspiciousReason?.trim() || (item.confidenceScore != null && item.confidenceScore < CONFIDENCE_THRESHOLD
             ? 'Độ tin cậy AI thấp. Kiểm tra phát âm hoặc chất lượng ghi âm.' : 'Ý này được đánh dấu cần kiểm tra.')}
@@ -330,7 +361,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
 }
 
 function SubmissionAnswer({
-  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped,
+  activeCandidate, activeMaxPoints, activeSub, mainSubmissions, embedded, enableKeyboardShortcuts, grouped, onEditPart, showFinal, onReloadEvidence,
 }: ReviewAnswerProps & { grouped?: boolean }) {
   const [timelineSelection, setTimelineSelection] = useState<{
     scopeKey: string
@@ -340,21 +371,35 @@ function SubmissionAnswer({
   const [waveformSeekState, setWaveformSeekState] = useState<
     (WaveformSeekRequest & { scopeKey: string }) | null
   >(null)
+  const [followUpSeekState, setFollowUpSeekState] = useState<
+    (WaveformSeekRequest & { submissionId: string }) | null
+  >(null)
   const waveformContainerRef = useRef<HTMLDivElement>(null)
+  const followUpWaveformRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const rubricTableRef = useRef<HTMLDivElement>(null)
   const pendingScrollTargetRef = useRef<'waveform' | 'criterion' | null>(null)
   const seekNonceRef = useRef(0)
+  const missing = activeSub?.answerStatus === 'MISSING'
+  const processing = activeSub?.answerStatus === 'PROCESSING'
+  const unrecorded = missing || activeSub?.answerStatus === 'UNRECORDED' || activeCandidate.hasNoAnswers
   const activeSubmissionId = activeSub
-    ? activeSub.submissionId
+    ? missing ? null : activeSub.submissionId
     : (activeCandidate?.submissionId ?? null)
-  const activeAudioUrl = activeSub ? activeSub.audioR2Url : (activeCandidate?.audioR2Url ?? null)
-  const activeAudioHash = activeSub
-    ? activeSub.audioHashSha256
-    : (activeCandidate?.audioHashSha256 ?? null)
+  // Ticket audio can also be the latest submission's audio. Only expose it as a
+  // whole-paper recording when there are no submission records at all.
+  const masterOnly = missing && !activeCandidate.submissionId && !activeCandidate.mainSubmissions?.length &&
+    !activeCandidate.followUpItems?.length && Boolean(activeCandidate.audioR2Url)
+  const audioSource = activeSub && !masterOnly ? activeSub : activeCandidate
+  const activeAudioUrl = audioSource.audioR2Url ?? null
+  const activeAudioHash = audioSource.audioHashSha256 ?? null
   const activeTranscript = activeSub
     ? activeSub.transcriptWhisper
     : (activeCandidate?.transcriptWhisper ?? null)
   const activeCotTrace = activeSub ? activeSub.cotTrace : (activeCandidate?.cotTrace ?? null)
+  const activeDualModelGrading = activeSub
+    ? activeSub.dualModelGrading
+    : (activeCandidate?.dualModelGrading ?? null)
+  const resolvedDualModel = resolveDualModelGrading(activeDualModelGrading, activeCotTrace)
   const activeWrittenAnswerText = activeSub?.writtenAnswerText ?? null
   const reviewSectionClass = embedded
     ? undefined
@@ -384,12 +429,15 @@ function SubmissionAnswer({
   const activeCriterionDetails = activeSub
     ? (activeSub.criterionDetails ?? [])
     : (activeCandidate?.criterionDetails ?? [])
+  const cleanCotForFeedback = resolvedDualModel
+    ? stripDualModelHeaderFromCotTrace(activeCotTrace)
+    : activeCotTrace
   const feedback = embedded
     ? conciseFeedback(
-        activeCotTrace,
+        cleanCotForFeedback,
         activeCriterionDetails.map((item) => cleanComment(item.comment)),
       )
-    : activeCotTrace
+    : cleanCotForFeedback
   const activeTimelineMarkers = activeSub
     ? (activeSub.timelineMarkers ?? [])
     : (activeCandidate?.timelineMarkers ?? [])
@@ -456,6 +504,15 @@ function SubmissionAnswer({
         mainSubmissions.length,
       )
     : []
+  const activePronunciation = activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? activeCandidate.pronunciationAssessment : null) ?? null
+  const activePronunciationStatus = activeSub ? activeSub.pronunciationAssessmentStatus : activeCandidate.pronunciationAssessmentStatus
+  const shownPronunciationStatus = activePronunciationStatus === 'NOT_ENABLED' || unrecorded || activeIsTextWriting ? null : activePronunciationStatus ?? null
+  if (embedded && activeSub?.answerStatus === 'UNRECORDED' && !activeFollowUps.length && !activeAudioUrl) {
+    return <div className="space-y-3">
+      {!grouped && activeQuestionContent && <p className="whitespace-pre-wrap">{activeQuestionContent}</p>}
+      <p className="text-sm font-semibold text-[#526D8F]">Bỏ trống</p>
+    </div>
+  }
   return (
     <>
       {!grouped && ((!embedded && activeQuestionTitle) ||
@@ -463,7 +520,7 @@ function SubmissionAnswer({
         activeQuestionImageUrl ||
         activeSub?.questionItemPrompt) && (
         <section className={reviewSectionClass}>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <BookOpen className="size-4 text-[#1C4D8D]" />
             <h3 className={reviewHeadingClass}>
               {embedded
@@ -472,10 +529,15 @@ function SubmissionAnswer({
                   ? `Nội dung ${activeSubLabel}`
                   : 'Nội dung câu hỏi'}
             </h3>
-            {embedded && activeQuestionImageUrl && (
+            {embedded && <CompactScore {...answerScore(activeSub ?? activeCandidate, activeMaxPoints, showFinal)} />}
+            {embedded && <div className="ml-auto flex flex-wrap items-center gap-2 empty:hidden">
+            {activeQuestionImageUrl && (
               <QuestionImage imageUrl={activeQuestionImageUrl} imageAlt={activeQuestionImageDescription}
-                triggerLabel="Xem ảnh" className="ml-auto" />
+                triggerLabel="Xem ảnh" />
             )}
+            {onEditPart && activeSub && activeSub.answerStatus !== 'MISSING' && activeSub.answerStatus !== 'UNRECORDED' && activeSub.answerStatus !== 'PROCESSING' && <button type="button" className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0')}
+              onClick={() => onEditPart(activeSub.submissionId)}><Pencil className="size-3.5" aria-hidden="true" /> Chỉnh điểm</button>}
+            </div>}
           </div>
           {!embedded &&
             activeQuestionTitle &&
@@ -541,7 +603,7 @@ function SubmissionAnswer({
 
       <div
         className={
-          grouped ? 'space-y-4' : embedded ? 'space-y-4 border-t border-[#CBD8E6] pt-4' : 'grid gap-4 xl:grid-cols-2'
+          embedded ? 'space-y-4 border-t border-[#9EB7D2] pt-4' : 'grid gap-4 xl:grid-cols-2'
         }
       >
         {activeIsTextWriting ? (
@@ -571,7 +633,7 @@ function SubmissionAnswer({
               >
                 {activeWrittenAnswerText?.trim() ||
                   activeTranscript?.trim() ||
-                  'Thí sinh chưa nhập nội dung bài viết.'}
+                  'Chưa ghi nhận câu trả lời của sinh viên.'}
               </p>
             </div>
           </section>
@@ -592,7 +654,9 @@ function SubmissionAnswer({
                 <HighlightedTranscript
                   className={embedded ? answerTextClass : undefined}
                   transcript={activeTranscript}
-                  emptyMessage="Chưa có nội dung chuyển từ giọng nói để giảng viên đối chiếu."
+                  emptyMessage={missing || (unrecorded && !activeAudioUrl)
+                    ? 'Chưa ghi nhận câu trả lời của sinh viên.'
+                    : 'Chưa có nội dung chuyển từ giọng nói.'}
                   highlightQuote={embedded ? null : (selectedTimelineMarker?.quote ?? null)}
                   highlightLabel={embedded ? null : (selectedTimelineMarker?.label ?? null)}
                   highlightTone={activeTranscriptHighlightTone}
@@ -605,6 +669,7 @@ function SubmissionAnswer({
               </div>
             </section>
             <div ref={waveformContainerRef}>
+              {masterOnly && <p className="text-sm font-semibold text-[#0F2854]">Bản ghi âm toàn bài</p>}
               <WaveformPlayer
                 compact={embedded}
                 key={`waveform-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeSub?.questionItemId ?? ''}`}
@@ -612,7 +677,8 @@ function SubmissionAnswer({
                 hashSha256={activeAudioHash}
                 studentCode={activeCandidate.studentCode}
                 seatNumber={activeCandidate.seatNumber}
-                ticketId={activeCandidate.ticketId}
+                ticketId={missing && !masterOnly ? null : activeCandidate.ticketId}
+                onRetryMissing={missing ? onReloadEvidence : undefined}
                 submissionId={activeSubmissionId}
                 timelineMarkers={activeTimelineMarkers}
                 selectedMarkerIndex={selectedMarkerIndex}
@@ -628,12 +694,37 @@ function SubmissionAnswer({
                 }}
                 onSeekHandled={handleWaveformSeekHandled}
               />
+              {(activePronunciation || (shownPronunciationStatus && shownPronunciationStatus !== 'AVAILABLE')) && (
+                <PronunciationAssessmentPanel
+                  compact={embedded}
+                  assessment={activePronunciation}
+                  status={shownPronunciationStatus}
+                  onSeekToMs={
+                    activeAudioUrl
+                      ? (offsetMs) => {
+                          pendingScrollTargetRef.current = 'waveform'
+                          seekNonceRef.current += 1
+                          setWaveformSeekState({
+                            scopeKey: activeTimelineScopeKey,
+                            timeSec: Math.max(0, offsetMs / 1000),
+                            nonce: seekNonceRef.current,
+                            autoPlay: true,
+                          })
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </div>
           </div>
         )}
 
-        {(!embedded || feedback || activeCriterionDetails.length > 0) && (
-          <section className={embedded ? 'border-t border-[#CBD8E6] pt-4' : reviewSectionClass}>
+        {embedded && !resolvedDualModel && !feedback && activeCriterionDetails.length === 0 ? (
+          <p className="border-t border-[#9EB7D2] pt-4 text-sm font-medium text-[#526D8F]">
+            {processing ? 'AI đang xử lý câu trả lời.' : 'Chưa có nhận xét của AI.'}
+          </p>
+        ) : (
+          <section className={embedded ? 'border-t border-[#9EB7D2] pt-4' : reviewSectionClass}>
             <div className="flex items-center gap-2">
               <span className="grid size-7 place-items-center rounded-lg bg-[#DDF5EE] text-[#11644E]">
                 <Sparkles className="size-4" />
@@ -642,6 +733,13 @@ function SubmissionAnswer({
                 {embedded ? 'Nhận xét của AI' : 'Phân tích AI theo tiêu chí'}
               </h3>
             </div>
+            {resolvedDualModel && (
+              <DualModelScoreCard
+                summary={resolvedDualModel}
+                maxPoints={activeMaxPoints}
+                className="mt-3"
+              />
+            )}
             {embedded && feedback && (
               <div className={cn('mt-2 space-y-1.5', feedbackTextClass)}>
                 {feedback.split('\n').map((line) => (
@@ -649,7 +747,7 @@ function SubmissionAnswer({
                 ))}
               </div>
             )}
-            {!embedded && (
+            {!embedded && (feedback || !resolvedDualModel) && (
               <p className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] p-3 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
                 {feedback || 'Chưa có phân tích chấm điểm của AI để hiển thị.'}
               </p>
@@ -772,7 +870,7 @@ function SubmissionAnswer({
           className={cn(
             'rounded-2xl border border-[#9EB7D2] bg-white p-4',
             ds.panelShadow,
-            !embedded && 'sm:p-5',
+            embedded ? 'mt-4' : 'sm:p-5',
           )}
         >
           <div className="flex items-center gap-2">
@@ -784,7 +882,11 @@ function SubmissionAnswer({
           <div className="mt-3 space-y-3">
             {activeFollowUps.map((fu) => {
               const fuScore = fu.finalScore ?? fu.aiScore
-              const followUpFeedback = embedded ? conciseFeedback(fu.cotTrace) : fu.cotTrace
+              const fuDualModel = resolveDualModelGrading(fu.dualModelGrading, fu.cotTrace)
+              const cleanFuCot = fuDualModel
+                ? stripDualModelHeaderFromCotTrace(fu.cotTrace)
+                : fu.cotTrace
+              const followUpFeedback = embedded ? conciseFeedback(cleanFuCot) : cleanFuCot
               return (
                 <article
                   key={fu.submissionId}
@@ -798,6 +900,7 @@ function SubmissionAnswer({
                       {fuScore == null ? 'Chưa chấm' : embedded ? 'Tính chung với câu chính' : `${fuScore.toFixed(1)} / 10`}
                     </span>
                   </div>
+                  {fuDualModel && <DualModelScoreCard summary={fuDualModel} compact />}
                   {fu.followUpPrompt && (
                     <p
                       className={
@@ -838,16 +941,57 @@ function SubmissionAnswer({
                     )}
                   </div>
                   {fu.audioR2Url && (
-                    <WaveformPlayer
+                    <div
+                      ref={(el) => {
+                        followUpWaveformRefs.current[fu.submissionId] = el
+                      }}
+                    >
+                      <WaveformPlayer
+                        compact={embedded}
+                        key={`waveform-followup-${fu.submissionId}`}
+                        audioUrl={fu.audioR2Url}
+                        hashSha256={fu.audioHashSha256}
+                        studentCode={activeCandidate.studentCode}
+                        seatNumber={activeCandidate.seatNumber}
+                        ticketId={activeCandidate.ticketId}
+                        submissionId={fu.submissionId}
+                        timelineMarkers={fu.timelineMarkers}
+                        seekRequest={
+                          followUpSeekState?.submissionId === fu.submissionId
+                            ? {
+                                timeSec: followUpSeekState.timeSec,
+                                nonce: followUpSeekState.nonce,
+                                autoPlay: followUpSeekState.autoPlay,
+                              }
+                            : null
+                        }
+                        onSeekHandled={(handledNonce) =>
+                          setFollowUpSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
+                        }
+                      />
+                    </div>
+                  )}
+                  {(fu.pronunciationAssessment || (fu.audioR2Url && fu.pronunciationAssessmentStatus && fu.pronunciationAssessmentStatus !== 'NOT_ENABLED' && fu.pronunciationAssessmentStatus !== 'AVAILABLE')) && (
+                    <PronunciationAssessmentPanel
                       compact={embedded}
-                      key={`waveform-followup-${fu.submissionId}`}
-                      audioUrl={fu.audioR2Url}
-                      hashSha256={fu.audioHashSha256}
-                      studentCode={activeCandidate.studentCode}
-                      seatNumber={activeCandidate.seatNumber}
-                      ticketId={activeCandidate.ticketId}
-                      submissionId={fu.submissionId}
-                      timelineMarkers={fu.timelineMarkers}
+                      assessment={fu.pronunciationAssessment}
+                      status={fu.pronunciationAssessmentStatus}
+                      onSeekToMs={
+                        fu.audioR2Url
+                          ? (offsetMs) => {
+                              seekNonceRef.current += 1
+                              setFollowUpSeekState({
+                                submissionId: fu.submissionId,
+                                timeSec: Math.max(0, offsetMs / 1000),
+                                nonce: seekNonceRef.current,
+                                autoPlay: true,
+                              })
+                              scrollElementIntoViewNearest(
+                                followUpWaveformRefs.current[fu.submissionId],
+                              )
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </article>

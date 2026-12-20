@@ -600,12 +600,12 @@ public sealed class QuestionImageAndMultimodalGradingTests
             RoomLab = "Lab 301",
             StartTime = now.AddMinutes(-15),
             EndTime = now.AddMinutes(45),
-            IsExamPublished = true,
-            Status = "in_progress"
+            IsExamPublished = false,
+            Status = "scheduled"
         });
         await context.SaveChangesAsync();
 
-        // 1. AssignExamTicket gán bộ đề HANDED_OVER hợp lệ
+        // 1. AssignExamTicket gán bộ đề HANDED_OVER hợp lệ khi ca chưa mở đề
         var assignHandler = new AssignExamTicketCommandHandler(context, new AssignExamTicketCommandValidator());
         var assignResult = await assignHandler.Handle(new AssignExamTicketCommand(
             headId,
@@ -617,13 +617,17 @@ public sealed class QuestionImageAndMultimodalGradingTests
         assignResult.IsSuccess.Should().BeTrue();
         assignResult.Value.ExamSetId.Should().Be(examSetId);
 
-        // Chuyển vé sang IN_PROGRESS (đã check-in gắn thiết bị BYOD + phiên) để đủ điều kiện nhận đề thi
+        // Mở ca & chuyển vé sang IN_PROGRESS (đã check-in gắn thiết bị BYOD + phiên) để đủ điều kiện nhận đề thi
+        var openedShift = await context.RealExamSessionShifts.FirstAsync(s => s.Id == shiftId);
+        openedShift.IsExamPublished = true;
+        openedShift.Status = "in_progress";
         const string boundDeviceId = "BYOD-MULTIMODAL-TEST-0001";
         const string rawSessionToken = "multimodal-session-token-0001";
         var assignedTicket = await context.StudentExamTickets.FirstAsync(t => t.Id == assignResult.Value.Id);
         assignedTicket.Status = ExamTicketStatus.InProgress;
         assignedTicket.DeviceId = boundDeviceId;
         assignedTicket.DeviceLockedAt = now;
+        assignedTicket.ExamStartedAt = now;
         assignedTicket.DeviceSessionTokenHash = OralExamination.Application.Features.OfficialExams.Common.OfficialExamDeviceGuard.HashSessionToken(rawSessionToken);
         await context.SaveChangesAsync();
 

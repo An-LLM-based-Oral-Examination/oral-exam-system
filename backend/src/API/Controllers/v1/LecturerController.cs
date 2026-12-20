@@ -2,10 +2,12 @@ using System;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.Lecturer.Queries.GetLecturerCourses;
 using OralExamination.Application.Features.Lecturer.Queries.GetLecturerDashboard;
 
@@ -53,22 +55,22 @@ public class LecturerController(ISender sender) : ControllerBase
         {
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                     Type = "https://oralexam.fpt.edu.vn/errors/lecturer-403"
-                });
+                }, result.Error));
             }
 
-            return NotFound(new ProblemDetails
+            return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Không tìm thấy thông tin giảng viên.",
-                Detail = result.Error,
+                Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                 Type = "https://oralexam.fpt.edu.vn/errors/lecturer-404"
-            });
+            }, result.Error));
         }
 
         return Ok(result.Value);
@@ -92,27 +94,33 @@ public class LecturerController(ISender sender) : ControllerBase
         {
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                     Type = "https://oralexam.fpt.edu.vn/errors/lecturer-403"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Không tìm thấy giảng viên.",
-                    Detail = result.Error,
+                    Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
                     Type = "https://oralexam.fpt.edu.vn/errors/lecturer-404"
-                });
+                }, result.Error));
             }
 
-            return Unauthorized();
+            return StatusCode(StatusCodes.Status401Unauthorized, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = ApiErrorMessageSanitizer.CleanDetail(result.Error),
+                Type = "https://oralexam.fpt.edu.vn/errors/lecturer-401"
+            }, result.Error));
         }
 
         return Ok(result.Value);

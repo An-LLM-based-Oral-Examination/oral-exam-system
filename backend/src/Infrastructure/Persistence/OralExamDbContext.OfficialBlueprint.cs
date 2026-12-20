@@ -138,6 +138,8 @@ public partial class OralExamDbContext
             entity.Property(e => e.DurationMinutes).HasColumnName("duration_minutes").IsRequired();
             entity.Property(e => e.HasStrictSlotTimers).HasColumnName("has_strict_slot_timers").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.AllowSlotCarryOver).HasColumnName("allow_slot_carry_over").HasDefaultValue(false).IsRequired();
+            entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
+            entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
 
             entity.HasIndex(e => new { e.StructureId, e.OrderIndex })
                 .IsUnique()
@@ -209,6 +211,8 @@ public partial class OralExamDbContext
             entity.Property(e => e.PrepSeconds).HasColumnName("prep_seconds");
             entity.Property(e => e.MinSubItems).HasColumnName("min_sub_items").HasDefaultValue(0).IsRequired();
             entity.Property(e => e.MaxSubItems).HasColumnName("max_sub_items").HasDefaultValue(0).IsRequired();
+            entity.Property(e => e.ItemGroupsJson).HasColumnName("item_groups_json").HasColumnType("jsonb");
+            entity.Property(e => e.RoleplayRulesJson).HasColumnName("roleplay_rules_json").HasColumnType("jsonb");
             entity.Property(e => e.ContextSourceSlotId).HasColumnName("context_source_slot_id");
             entity.Property(e => e.GradingMode)
                 .HasColumnName("grading_mode")
@@ -216,12 +220,16 @@ public partial class OralExamDbContext
                 .HasDefaultValue(SlotGradingMode.TranscriptRubric)
                 .IsRequired();
             entity.Property(e => e.MaxAudioPlays).HasColumnName("max_audio_plays");
+            entity.Property(e => e.MaxReRecordings).HasColumnName("max_re_recordings");
+            entity.Property(e => e.AllowRecordingPlayback).HasColumnName("allow_recording_playback");
             entity.Property(e => e.AllowNotepad).HasColumnName("allow_notepad").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.KeepStimulusVisible)
                 .HasColumnName("keep_stimulus_visible")
                 .HasDefaultValue(true)
                 .ValueGeneratedNever()
                 .IsRequired();
+            entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
+            entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
 
             entity.HasIndex(e => new { e.SectionId, e.SlotOrderInSection })
                 .IsUnique()
@@ -321,6 +329,7 @@ public partial class OralExamDbContext
             entity.HasAlternateKey(e => new { e.Id, e.SemesterId, e.CourseId })
                 .HasName("uq_official_exam_sessions_id_semester_course");
 
+            entity.Property(e => e.ExamDistributionMode).HasColumnName("exam_distribution_mode").HasMaxLength(24);
             entity.Property(e => e.RequiredSetCount).HasColumnName("required_set_count");
             entity.Property(e => e.ReusePercent).HasColumnName("reuse_percent").HasDefaultValue(30).IsRequired();
             entity.Property(e => e.PreparationDeadline).HasColumnName("preparation_deadline");
@@ -557,9 +566,10 @@ public partial class OralExamDbContext
                 .HasDatabaseName("uq_tickets_candidate");
             entity.HasIndex(e => e.SessionSetId)
                 .HasDatabaseName("ix_student_exam_tickets_session_set");
+            entity.Property<bool>("IsSharedDistribution").HasColumnName("is_shared_distribution").ValueGeneratedOnAddOrUpdate();
             entity.HasIndex(e => new { e.ShiftId, e.SessionSetId })
                 .IsUnique()
-                .HasFilter("session_set_id IS NOT NULL")
+                .HasFilter("session_set_id IS NOT NULL AND NOT is_shared_distribution")
                 .HasDatabaseName("uq_tickets_shift_session_set");
 
             // Composite FK #9: (candidate_id, student_id) -> official_exam_candidates(id, student_id)

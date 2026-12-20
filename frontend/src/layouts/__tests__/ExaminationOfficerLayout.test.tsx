@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerLayout } from '../ExaminationOfficerLayout'
@@ -64,6 +64,7 @@ describe('ExaminationOfficerLayout', () => {
   })
 
   afterEach(() => {
+    window.localStorage.removeItem('oes:sidebar-collapsed')
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       writable: true,
@@ -176,5 +177,89 @@ describe('ExaminationOfficerLayout', () => {
     expect(backdrop).toBeDisabled()
     expect(backdrop).toHaveAttribute('aria-hidden', 'true')
     expect(sidebar).toHaveClass('-translate-x-full')
+  })
+
+  it('requires ConfirmDialog confirmation before logging out and persists sidebar collapse state', async () => {
+    mockResponsiveViewport(1280)
+    window.localStorage.removeItem('oes:sidebar-collapsed')
+    const logoutMock = vi.fn(async () => undefined)
+    vi.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'eo-confirm-1',
+        email: 'eo.confirm@fpt.edu.vn',
+        fullName: 'Cán bộ Khảo thí',
+        role: 'ExaminationOfficer',
+      },
+      hasRole: () => true,
+      logout: logoutMock,
+    } as never)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/dashboard']}>
+        <ExaminationOfficerLayout>
+          <div>Dashboard</div>
+        </ExaminationOfficerLayout>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }))
+    expect(logoutMock).not.toHaveBeenCalled()
+    expect(screen.getByText('Đăng xuất khỏi hệ thống?')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ở lại' }))
+    expect(logoutMock).not.toHaveBeenCalled()
+    expect(screen.queryByText('Đăng xuất khỏi hệ thống?')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }))
+    const confirmButtons = screen.getAllByRole('button', { name: 'Đăng xuất' })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+    expect(logoutMock).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.queryByText('Đăng xuất khỏi hệ thống?')).not.toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thu gọn thanh điều hướng' }))
+    expect(window.localStorage.getItem('oes:sidebar-collapsed')).toBe('1')
+  })
+
+  it('guards against duplicate logout clicks and settles cleanly when logout rejects', async () => {
+    mockResponsiveViewport(1280)
+    let rejectLogout!: (reason: Error) => void
+    const logoutMock = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectLogout = reject
+        }),
+    )
+    vi.mocked(useAuth).mockReturnValue({
+      user: {
+        id: 'eo-reject-1',
+        email: 'eo.reject@fpt.edu.vn',
+        fullName: 'Cán bộ Khảo thí',
+        role: 'ExaminationOfficer',
+      },
+      hasRole: () => true,
+      logout: logoutMock,
+    } as never)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/dashboard']}>
+        <ExaminationOfficerLayout>
+          <div>Dashboard</div>
+        </ExaminationOfficerLayout>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }))
+    const confirmButtons = screen.getAllByRole('button', { name: 'Đăng xuất' })
+    const confirmButton = confirmButtons[confirmButtons.length - 1]
+    fireEvent.click(confirmButton)
+    fireEvent.click(confirmButton)
+    expect(logoutMock).toHaveBeenCalledTimes(1)
+
+    rejectLogout(new Error('Network failure'))
+    await waitFor(() => {
+      expect(screen.queryByText('Đăng xuất khỏi hệ thống?')).not.toBeInTheDocument()
+    })
   })
 })

@@ -560,7 +560,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         shortStart.IsSuccess.Should().BeFalse();
         shortStart.Error.Should().Contain("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
 
-        // 5. AssignExamTicket into published short shift also blocks SHIFT_DURATION_SHORTER_THAN_BLUEPRINT
+        // 5. AssignExamTicket into published shift is locked (CONFLICT) once IsExamPublished=true
         var secondSet = new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = longBlueprint.Id, SetCode = "LONG-45-2", Status = ExamSetStatus.Official, IsActive = true };
         var secondSessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = session.Id, SemesterId = semester.Id, CourseId = course.Id, ExamSetId = secondSet.Id, StructureId = longBlueprint.Id, HandedOverBy = officer.Id };
         var anotherStudent = MakeUser(UserRole.Student, "sv-53", "SE188053");
@@ -570,9 +570,10 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         var assignShort = await new AssignExamTicketCommandHandler(db, new AssignExamTicketCommandValidator()).Handle(
             new AssignExamTicketCommand(officer.Id, shift.Id, anotherStudent.Id, 2, null), default);
         assignShort.IsSuccess.Should().BeFalse();
-        assignShort.Error.Should().Contain("SHIFT_DURATION_SHORTER_THAN_BLUEPRINT");
+        assignShort.Error.Should().StartWith("CONFLICT:");
 
         // 6. SuspendExamTicket closes TicketSectionStates with SectionCompletionReason.TicketLocked
+        shift.Status = ExamShiftWindow.InProgress;
         var allocatedTicket = await db.StudentExamTickets.SingleAsync(t => t.StudentId == activeStudent.Id);
         allocatedTicket.Status = ExamTicketStatus.InProgress;
         var secState1 = new TicketSectionState { Id = Guid.NewGuid(), TicketId = allocatedTicket.Id, SectionId = Guid.NewGuid(), SectionOrderIndex = 1, Status = TicketSectionStatus.InProgress, AllocatedSeconds = 600, StartedAt = DateTime.UtcNow.AddMinutes(-2), DeadlineUtc = DateTime.UtcNow.AddMinutes(8) };
@@ -846,7 +847,7 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
         var hbAtEnd = await new KioskHeartbeatCommandHandler(db, atEndClock).Handle(
             new KioskHeartbeatCommand(student.Id, ticket.Id, DeviceA, rawToken, "1.0.0", "10.0.0.1", 65), default);
         hbAtEnd.IsSuccess.Should().BeTrue(hbAtEnd.Error);
-        hbAtEnd.Value.ShouldTerminateExam.Should().BeTrue();
+        hbAtEnd.Value.ShouldTerminateExam.Should().BeFalse("inside 5-second grace window must NOT prematurely terminate exam");
 
         // 3. TicketSectionClockHelper fail-closed when SectionStates exist but sectionId missing/mismatched
         var activeState = new TicketSectionState { Id = Guid.NewGuid(), TicketId = ticket.Id, SectionId = sec1.Id, SectionOrderIndex = 1, Status = TicketSectionStatus.InProgress, AllocatedSeconds = 1200, StartedAt = now.AddMinutes(-19), DeadlineUtc = now.AddSeconds(10) };
@@ -908,6 +909,13 @@ public sealed class SwarmAuditScoringAndKioskRegressionTests
 
         var jobAfterCancel = await db.GradingJobs.AsNoTracking().SingleAsync(j => j.SubmissionId == submitQ.Value.SubmissionId);
         jobAfterCancel.NextAttemptAt.Should().BeOnOrBefore(DateTime.UtcNow.AddSeconds(5), "cancelled follow-up must release its +90s lease immediately");
+
+        // 5b. Heartbeat past 5-second grace after shift.EndTime MUST set ShouldTerminateExam = true
+        var pastGraceClock = new FixedTimeProvider(shift.EndTime.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds + 1));
+        var hbPastGrace = await new KioskHeartbeatCommandHandler(db, pastGraceClock).Handle(
+            new KioskHeartbeatCommand(student.Id, ticket.Id, DeviceA, rawToken, "1.0.0", "10.0.0.1", 65), default);
+        hbPastGrace.IsSuccess.Should().BeTrue(hbPastGrace.Error);
+        hbPastGrace.Value.ShouldTerminateExam.Should().BeTrue();
 
         // 6. UnlockExamTicketDevice rejects completed shift and expired shift past 2m grace
         var expiredClock = new FixedTimeProvider(shift.EndTime.AddMinutes(3));

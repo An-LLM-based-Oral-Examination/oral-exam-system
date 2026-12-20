@@ -48,6 +48,8 @@ vi.mock('@/services/officialExam.service', () => ({
   },
 }))
 
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
     getShiftAttendance: vi.fn(),
@@ -404,6 +406,149 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       expect(commitButton).toBeDisabled()
       expect(mockCommitCandidateImport).not.toHaveBeenCalled()
     })
+
+    it('auto-previews immediately on file selection, shows A1 ticket preservation/revocation summary on REPLACE, and offers 1-click APPEND fallback on 409', async () => {
+      mockGetSessionCandidates.mockResolvedValue({
+        sessionId: 'session-1',
+        examAttemptType: 'FE',
+        totalCount: 5,
+        allocatedCount: 5,
+        unallocatedCount: 0,
+        pageNumber: 1,
+        pageSize: 100,
+        items: [buildCandidate(1, true)],
+      })
+      mockPreviewCandidateImport
+        .mockResolvedValueOnce({
+          sessionId: 'session-1',
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 2,
+          validCount: 2,
+          invalidCount: 0,
+          duplicateCount: 0,
+          existingCandidateCount: 5,
+          projectedTotalCandidates: 2,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          canCommit: true,
+          issues: [],
+          rows: [
+            {
+              sourceRow: 2,
+              studentCode: 'SE170001',
+              studentId: 'stu-1',
+              fullName: 'Thí sinh 1',
+              email: null,
+              isValid: true,
+              isEnrolledInSemester: true,
+              alreadyInSession: true,
+              issues: [],
+            },
+            {
+              sourceRow: 3,
+              studentCode: 'SE170002',
+              studentId: 'stu-2',
+              fullName: 'Thí sinh 2',
+              email: null,
+              isValid: true,
+              isEnrolledInSemester: true,
+              alreadyInSession: true,
+              issues: [],
+            },
+          ],
+          willRevokeTicketCount: 3,
+          preservedTicketCount: 2,
+        })
+        .mockResolvedValueOnce({
+          sessionId: 'session-1',
+          examAttemptType: 'FE',
+          mode: 'APPEND',
+          totalRows: 2,
+          validCount: 2,
+          invalidCount: 0,
+          duplicateCount: 0,
+          existingCandidateCount: 5,
+          projectedTotalCandidates: 5,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          canCommit: true,
+          issues: [],
+          rows: [],
+        })
+
+      render(
+        <CandidateRosterImportPanel
+          sessionId="session-1"
+          examAttemptType="FE"
+          onRosterChanged={vi.fn()}
+        />,
+      )
+
+      expect(await screen.findByText('5/5 đã xếp phòng')).toBeInTheDocument()
+
+      const fileInput = screen.getByLabelText('Chọn tệp danh sách thí sinh')
+      const csvFile = new File(['studentCode\nSE170001\nSE170002'], 'replace.csv', {
+        type: 'text/csv',
+      })
+      fireEvent.change(fileInput, { target: { files: [csvFile] } })
+
+      // Auto-preview ran immediately without clicking "Kiểm tra tệp"
+      const revocationBanner = await screen.findByText(/Thay thế danh sách sẽ giữ nguyên vị trí ghế/i)
+      expect(revocationBanner).toHaveTextContent(/2 thí sinh/i)
+      expect(revocationBanner).toHaveTextContent(/3 ghế chưa sử dụng/i)
+      expect(mockPreviewCandidateImport).toHaveBeenCalledWith('session-1', csvFile, 'REPLACE')
+
+      // Toggling mode to APPEND automatically re-previews
+      fireEvent.click(screen.getByLabelText('Thêm vào danh sách hiện có'))
+      await waitFor(() =>
+        expect(mockPreviewCandidateImport).toHaveBeenLastCalledWith('session-1', csvFile, 'APPEND'),
+      )
+
+      // Non-409 validation error (e.g. 400 missing column) MUST NOT render 1-click APPEND fallback
+      mockPreviewCandidateImport.mockRejectedValueOnce({
+        status: 400,
+        detail: 'Tệp danh sách thí sinh không có cột MSSV hợp lệ.',
+      })
+      fireEvent.click(screen.getByLabelText('Thay thế danh sách cũ'))
+      expect(await screen.findByText(/không có cột MSSV hợp lệ/i)).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', {
+          name: /Chuyển sang [“"']Thêm vào danh sách hiện có[”"']/i,
+        }),
+      ).not.toBeInTheDocument()
+
+      // 409 conflict when a shift is already published shows 1-click APPEND fallback button
+      mockPreviewCandidateImport.mockRejectedValueOnce({
+        status: 409,
+        detail:
+          'Đợt thi đã mở đề hoặc đã có thí sinh điểm danh/làm bài nên không thể thay thế toàn bộ danh sách.',
+      })
+      mockPreviewCandidateImport.mockResolvedValueOnce({
+        sessionId: 'session-1',
+        examAttemptType: 'FE',
+        mode: 'APPEND',
+        totalRows: 2,
+        validCount: 2,
+        invalidCount: 0,
+        duplicateCount: 0,
+        existingCandidateCount: 5,
+        projectedTotalCandidates: 5,
+        maxStudentsPerRoom: 24,
+        recommendedTotalRooms: 1,
+        canCommit: true,
+        issues: [],
+        rows: [],
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra tệp' }))
+      const fallbackButton = await screen.findByRole('button', {
+        name: /Chuyển sang [“"']Thêm vào danh sách hiện có[”"']/i,
+      })
+      fireEvent.click(fallbackButton)
+      await waitFor(() =>
+        expect(mockPreviewCandidateImport).toHaveBeenLastCalledWith('session-1', csvFile, 'APPEND'),
+      )
+    })
   })
 
   describe('3. ExaminationOfficerShiftMonitorPage — skip evidence on active shift, reset on shiftId switch & lock alert reload (#15b)', () => {
@@ -493,7 +638,9 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
       // Apply seat filter & open Unlock dialog, then switch route to shift-2
       fireEvent.click(screen.getByRole('button', { name: 'Đang thi' }))
-      fireEvent.click(screen.getAllByRole('button', { name: 'Mở khóa máy' })[0])
+      const unlock = screen.getByRole('button', { name: 'Mở khóa máy' })
+      await waitFor(() => expect(unlock).toBeEnabled())
+      fireEvent.click(unlock)
       expect(
         await screen.findByRole('button', { name: 'Xác nhận mở khóa thiết bị' }),
       ).toBeInTheDocument()
@@ -853,7 +1000,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
   describe('8. Wave 2D hardening — GradePublication partial v4.1 submissions, ShiftMonitor guards/formatting & Proctor live selectedSeat', () => {
     it('blocks GradePublication when 1 of 3 v4.1 mainSubmissions is ungraded, shows progress & .toFixed(2), and enables once 3/3 graded', async () => {
-      mockGetShifts.mockResolvedValue([{ ...baseShift, id: 'shift-v4-grade' }])
+      mockGetShifts.mockResolvedValue([{ ...baseShift, id: 'shift-v4-grade', gradingFinalizedAt: '2026-11-20T10:00:00Z' }])
       const makeSub = (
         id: string,
         orderIndex: number,

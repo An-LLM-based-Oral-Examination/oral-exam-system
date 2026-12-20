@@ -1675,7 +1675,11 @@ public static partial class DevelopmentDataSeeder
             ("STANDARD", "Speaking Standard", "Standard FPTU English speaking prompt.", 1, QuestionArchetype.OralStandard),
             ("LISTENING_SPEAKING", "Listening & Multi-Question Speaking", "Listen to a private R2 audio passage and answer a series of spoken questions.", 2, QuestionArchetype.StimulusMultiOral),
             ("AUDIO_QA", "Audio Prompt Q&A", "Listen to a spoken audio prompt and deliver an oral response.", 3, QuestionArchetype.AudioPromptOral),
-            ("READ_ALOUD_CLOZE", "Read Aloud & Cloze", "Read aloud a passage with blanks and complete missing words orally.", 4, QuestionArchetype.OralClozeReadAloud)
+            ("READ_ALOUD_CLOZE", "Read Aloud & Cloze", "Read aloud a passage with blanks and complete missing words orally.", 4, QuestionArchetype.OralClozeReadAloud),
+            ("READING_MULTI_ORAL", "Reading and oral responses", "Read a passage and answer three questions orally.", 5, QuestionArchetype.StimulusMultiOral),
+            ("ENGLISH_WRITING", "English writing", "Write a two-paragraph essay.", 6, QuestionArchetype.TextWriting),
+            ("ORAL_REPRODUCTION", "Oral reproduction", "Present an idea from the writing task.", 7, QuestionArchetype.OralReproduction),
+            ("AI_ROLEPLAY", "AI roleplay", "Respond in character to a situation and follow-up questions.", 8, QuestionArchetype.AiRoleplay)
         };
 
         foreach (var (entIndex, entCourse) in entCourses)
@@ -2148,7 +2152,8 @@ public static partial class DevelopmentDataSeeder
                 Title = "Phần 1: Phân tích ngữ liệu",
                 Description = "Nghe ngữ liệu và trả lời lần lượt ba câu hỏi con.",
                 DurationMinutes = 12,
-                HasStrictSlotTimers = true
+                HasStrictSlotTimers = false,
+                AllowSlotCarryOver = false
             };
             var writingSection = new ExamStructureSection
             {
@@ -2158,7 +2163,8 @@ public static partial class DevelopmentDataSeeder
                 Title = "Phần 2: Bài viết kỹ thuật",
                 Description = "Viết và đồng bộ bản nháp trước khi hoàn thành.",
                 DurationMinutes = 8,
-                HasStrictSlotTimers = true
+                HasStrictSlotTimers = false,
+                AllowSlotCarryOver = false
             };
             context.ExamStructureSections.AddRange(oralSection, writingSection);
             context.ExamStructureSlots.AddRange(
@@ -2173,7 +2179,8 @@ public static partial class DevelopmentDataSeeder
                     Difficulty = QuestionDifficulty.Hard,
                     BloomLevel = BloomLevel.Analyze,
                     MaxPoints = 6.00m,
-                    DurationSeconds = 720,
+                    DurationSeconds = null,
+                    PrepSeconds = null,
                     InputMode = ExamInputMode.VoiceWithTranscriptEdit,
                     TranscriptBufferSeconds = 60,
                     HasFollowUp = false,
@@ -2195,7 +2202,8 @@ public static partial class DevelopmentDataSeeder
                     Difficulty = QuestionDifficulty.Medium,
                     BloomLevel = BloomLevel.Evaluate,
                     MaxPoints = 4.00m,
-                    DurationSeconds = 480,
+                    DurationSeconds = null,
+                    PrepSeconds = null,
                     InputMode = ExamInputMode.VoiceWithTranscriptEdit,
                     GradingMode = SlotGradingMode.TextRubric,
                     HasFollowUp = false,

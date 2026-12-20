@@ -388,6 +388,9 @@ type DashboardOfficialTicket = OfficialExamTicketOverview & {
   shiftStatus?: string
   submittedAt?: string | null
   isGradesPublished?: boolean
+  isAbsent?: boolean
+  isSuspended?: boolean
+  suspensionReason?: string | null
   hasNoAnswers?: boolean
 }
 
@@ -422,6 +425,15 @@ function extractDashboardOverview(payload: unknown): {
             typeof (item.isGradesPublished ?? item.IsGradesPublished) === 'boolean'
               ? Boolean(item.isGradesPublished ?? item.IsGradesPublished)
               : undefined,
+          isAbsent:
+            typeof (item.isAbsent ?? item.IsAbsent) === 'boolean'
+              ? Boolean(item.isAbsent ?? item.IsAbsent)
+              : undefined,
+          isSuspended:
+            typeof (item.isSuspended ?? item.IsSuspended) === 'boolean'
+              ? Boolean(item.isSuspended ?? item.IsSuspended)
+              : undefined,
+          suspensionReason: readStringField(item, 'suspensionReason', 'SuspensionReason') || null,
           hasNoAnswers:
             typeof (item.hasNoAnswers ?? item.HasNoAnswers) === 'boolean'
               ? Boolean(item.hasNoAnswers ?? item.HasNoAnswers)
@@ -678,7 +690,7 @@ export function StudentDashboardPage() {
         if (shiftStatus === 'completed' || shiftStatus === 'closed' || shiftStatus === 'cancelled') {
           return false
         }
-        if (ticket.submittedAt || ticket.isGradesPublished) {
+        if (ticket.submittedAt || ticket.isGradesPublished || ticket.isSuspended) {
           return false
         }
         const end = Date.parse(ticket.endTime ?? '')
@@ -712,6 +724,11 @@ export function StudentDashboardPage() {
     ((activity.type === 'practice' || activity.type === 'guided') &&
       activity.destination.startsWith('/practice/session?')),
   ).slice(0, 2)
+  const publishedSuspendedTickets = officialTickets.filter(
+    (ticket) =>
+      Boolean(ticket.isSuspended) &&
+      (Boolean(ticket.isGradesPublished) || ticket.status.trim().toUpperCase() === 'PUBLISHED'),
+  )
   const storedMockSessions = resumeActivities.length > 0 ? listMockExamSessions() : []
   const studentName = user?.fullName ?? 'Sinh viên'
 
@@ -769,6 +786,38 @@ export function StudentDashboardPage() {
             Thử lại
           </button>
         </div>
+      )}
+
+      {publishedSuspendedTickets.length > 0 && !isLoading && (
+        <section
+          aria-label="Thông báo đình chỉ thi chính thức"
+          className="space-y-2 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
+        >
+          {publishedSuspendedTickets.map((ticket) => (
+            <div
+              key={ticket.ticketId}
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <span className={ds.dangerChip}>Đình chỉ thi</span>
+                <strong className="text-[#0F2854]">
+                  {ticket.courseCode || ticket.courseName}
+                  {ticket.shiftName ? ` · ${ticket.shiftName}` : ''}
+                </strong>
+                <span className="text-xs font-medium text-[#a43c47]">
+                  {ticket.suspensionReason || 'Bài thi đã bị đình chỉ do vi phạm quy chế thi (0.00đ).'}
+                </span>
+              </div>
+              <Link
+                to={`/history?id=${encodeURIComponent(ticket.ticketId)}`}
+                className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
+              >
+                Xem chi tiết
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          ))}
+        </section>
       )}
 
       <section aria-label="Tóm tắt học tập" className="relative z-10 grid gap-3 md:grid-cols-3">

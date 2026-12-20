@@ -1,7 +1,9 @@
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using OralExamination.API.Configuration;
 using OralExamination.Application.Features.Practice.Commands.AbortLivePracticeSession;
 using OralExamination.Application.Features.Practice.Commands.CompleteLivePracticeSession;
 using OralExamination.Application.Features.Practice.Commands.CreateLivePracticeToken;
@@ -180,13 +182,16 @@ public class PracticeController : ControllerBase
             _ => (StatusCodes.Status400BadRequest, "Bad Request", error)
         };
 
-        return StatusCode(statusCode, new ProblemDetails
+        var sanitizedDetail = ApiErrorMessageSanitizer.CleanDetail(error);
+        var problem = Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
         {
             Status = statusCode,
             Title = title,
-            Detail = detail,
+            Detail = string.IsNullOrWhiteSpace(sanitizedDetail) ? detail : sanitizedDetail,
             Type = "https://tools.ietf.org/html/rfc7807"
-        });
+        }, error);
+
+        return StatusCode(statusCode, problem);
     }
 
     [HttpPost("sessions")]
@@ -234,35 +239,36 @@ public class PracticeController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error.Substring("FORBIDDEN:".Length),
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Không tìm thấy tài nguyên.",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Dữ liệu đầu vào không hợp lệ.",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7231#section-6.5.1"
-            });
+            }, result.Error));
         }
         return Ok(result.Value);
     }
@@ -288,25 +294,26 @@ public class PracticeController : ControllerBase
 
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
-            return NotFound(new ProblemDetails
+            return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Session Not Found",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
 
         return Ok(result.Value);
@@ -332,65 +339,66 @@ public class PracticeController : ControllerBase
             return Ok(result.Value);
         }
 
+        var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
         if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
             result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
         {
-            return StatusCode(StatusCodes.Status410Gone, new ProblemDetails
+            return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status410Gone,
                 Title = "Session Timed Out",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
 
         if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Forbidden",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
 
         if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("not found", StringComparison.OrdinalIgnoreCase))
         {
-            return NotFound(new ProblemDetails
+            return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status404NotFound,
                 Title = "Session Not Found",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
 
         if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("đã kết thúc", StringComparison.OrdinalIgnoreCase) ||
             result.Error.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase))
         {
-            return StatusCode(StatusCodes.Status409Conflict, new ProblemDetails
+            return StatusCode(StatusCodes.Status409Conflict, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status409Conflict,
                 Title = "Conflict",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
 
-        return BadRequest(new ProblemDetails
+        return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
         {
             Status = StatusCodes.Status400BadRequest,
             Title = "Yêu cầu không hợp lệ",
-            Detail = result.Error,
+            Detail = cleanDetail,
             Type = "https://tools.ietf.org/html/rfc7807"
-        });
+        }, result.Error));
     }
 
     [HttpPost("sessions/{sessionId}/answers")]
@@ -414,64 +422,65 @@ public class PracticeController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status410Gone, new ProblemDetails
+                return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status410Gone,
                     Title = "Session Timed Out",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Not Found",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("đã kết thúc", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status409Conflict, new ProblemDetails
+                return StatusCode(StatusCodes.Status409Conflict, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status409Conflict,
                     Title = "Conflict",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
         return Accepted(new { answerId = result.Value }); // HTTP 202
     }
@@ -495,64 +504,65 @@ public class PracticeController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.StartsWith("GONE:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status410Gone, new ProblemDetails
+                return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status410Gone,
                     Title = "Session Timed Out",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Not Found",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("đã kết thúc", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("đã được nộp", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status409Conflict, new ProblemDetails
+                return StatusCode(StatusCodes.Status409Conflict, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status409Conflict,
                     Title = "Conflict",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
         return Accepted(); // HTTP 202
     }
@@ -574,28 +584,29 @@ public class PracticeController : ControllerBase
         var result = await _sender.Send(command, cancellationToken);
         if (!result.IsSuccess)
         {
+            var cleanDetail = ApiErrorMessageSanitizer.CleanDetail(result.Error);
             if (result.Error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không có quyền", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+                return StatusCode(StatusCodes.Status403Forbidden, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status403Forbidden,
                     Title = "Forbidden",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("không tồn tại", StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new ProblemDetails
+                return NotFound(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status404NotFound,
                     Title = "Not Found",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("SESSION_TIMEOUT_410:", StringComparison.OrdinalIgnoreCase) ||
@@ -603,35 +614,35 @@ public class PracticeController : ControllerBase
                 result.Error.Contains("không có tương tác trong hơn", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("timed out", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status410Gone, new ProblemDetails
+                return StatusCode(StatusCodes.Status410Gone, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status410Gone,
                     Title = "Gone",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
             if (result.Error.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("đã kết thúc", StringComparison.OrdinalIgnoreCase) ||
                 result.Error.Contains("đã bị hủy", StringComparison.OrdinalIgnoreCase))
             {
-                return StatusCode(StatusCodes.Status409Conflict, new ProblemDetails
+                return StatusCode(StatusCodes.Status409Conflict, Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
                 {
                     Status = StatusCodes.Status409Conflict,
                     Title = "Conflict",
-                    Detail = result.Error,
+                    Detail = cleanDetail,
                     Type = "https://tools.ietf.org/html/rfc7807"
-                });
+                }, result.Error));
             }
 
-            return BadRequest(new ProblemDetails
+            return BadRequest(Mf03ProblemHelper.WithSpecificErrorCode(new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "Bad Request",
-                Detail = result.Error,
+                Detail = cleanDetail,
                 Type = "https://tools.ietf.org/html/rfc7807"
-            });
+            }, result.Error));
         }
 
         return Ok(new { message = "Phiên luyện tập đã kết thúc thành công." });

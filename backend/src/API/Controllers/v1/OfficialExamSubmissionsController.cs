@@ -15,6 +15,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.GenerateOffici
 using OralExamination.Application.Features.OfficialExams.Commands.SealOfficialExamAudio;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitOfficialExam;
 using OralExamination.Application.Features.OfficialExams.Commands.SubmitOfficialQuestionAnswer;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSubmissionStatus;
 
@@ -23,8 +24,11 @@ namespace API.Controllers.v1;
 [ApiController]
 [Route("api/v1/official-exams/tickets/{ticketId:guid}")]
 [Authorize(Roles = "student")]
-public sealed class OfficialExamSubmissionsController(ISender sender) : ControllerBase
+public sealed class OfficialExamSubmissionsController(
+    ISender sender,
+    KioskSecurityOptions? kioskSecurityOptions = null) : ControllerBase
 {
+    private readonly KioskSecurityOptions _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     [HttpPost("audio-upload-authorizations")]
     public async Task<IActionResult> CreateAudioUploadAuthorization(
         Guid ticketId,
@@ -35,6 +39,11 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
         }
 
         var result = await sender.Send(new CreateAudioUploadAuthorizationCommand(
@@ -68,6 +77,11 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var result = await sender.Send(new SealOfficialExamAudioCommand(
             actorId.Value,
             ticketId,
@@ -99,6 +113,11 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var effectiveRequest = request ?? new CreateQuestionAudioUploadAuthorizationRequest();
         var result = await sender.Send(new CreateQuestionAudioUploadAuthorizationCommand(
             actorId.Value,
@@ -109,7 +128,8 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
             DateTime.UtcNow,
-            effectiveRequest.QuestionItemId), cancellationToken);
+            effectiveRequest.QuestionItemId,
+            effectiveRequest.ExpectedRecordingCount), cancellationToken);
 
         if (!result.IsSuccess)
         {
@@ -140,6 +160,11 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         if (request is null)
         {
             return OfficialExamProblem("BAD_REQUEST: Nội dung câu trả lời từng lượt không được để trống.");
@@ -163,8 +188,22 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             request.QuestionItemId,
             request.WrittenAnswerText,
             request.DraftVersion,
-            request.RecordingLeaseToken), cancellationToken);
+            request.RecordingLeaseToken,
+            request.EnableTakeSelection, request.LocalRecordingCount, request.ConfirmedTakeNumber), cancellationToken);
 
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    [HttpPost("recording-selection")]
+    public async Task<IActionResult> SelectRecording(
+        Guid ticketId, [FromBody] RecordingSelectionRequest request, CancellationToken cancellationToken)
+    {
+        var actor = GetActorId();
+        if (actor is null) return Unauthorized();
+        if (CheckMinimumKioskVersion() is IActionResult error) return error;
+
+        var result = await sender.Send(new SelectRecordingCommand(actor.Value, ticketId,
+            ResolveDeviceId(), ResolveKioskSessionToken(), request), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
 
@@ -184,6 +223,11 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
         }
 
         var result = await sender.Send(new GenerateOfficialExamFollowUpCommand(
@@ -207,6 +251,11 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
         }
 
         if (request is null)
@@ -244,6 +293,34 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             new GetOfficialExamSubmissionStatusQuery(actorId.Value, ticketId),
             cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
+    }
+
+    private IActionResult? CheckMinimumKioskVersion()
+    {
+        if (!_kioskSecurityOptions.EnforceMinimumVersion)
+        {
+            return null;
+        }
+
+        var version = ResolveKioskVersion();
+        if (!KioskVersionPolicy.IsSupported(version, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return OfficialExamProblem(KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
+        return null;
+    }
+
+    private string? ResolveKioskVersion()
+    {
+        if (Request?.Headers != null &&
+            Request.Headers.TryGetValue(OfficialExamDeviceGuard.KioskVersionHeaderName, out var headerValue) &&
+            !string.IsNullOrWhiteSpace(headerValue))
+        {
+            return headerValue.ToString().Trim();
+        }
+
+        return null;
     }
 
     private string? ResolveRemoteIpAddress()
@@ -287,6 +364,8 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
     {
         var (statusCode, rawDetail) = error switch
         {
+            _ when error.StartsWith("UPGRADE_REQUIRED:", StringComparison.OrdinalIgnoreCase) =>
+                (StatusCodes.Status426UpgradeRequired, error["UPGRADE_REQUIRED:".Length..].Trim()),
             _ when error.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) =>
                 (StatusCodes.Status403Forbidden, error["FORBIDDEN:".Length..].Trim()),
             OfficialExamErrors.Forbidden or OfficialExamErrors.WrongWorkstation =>
@@ -304,6 +383,7 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             OfficialExamErrors.TicketNotInProgress
                 or OfficialExamErrors.TicketLocked
                 or OfficialExamErrors.AudioAlreadySealed
+                or OfficialExamErrors.AudioObjectInvalid
                 or OfficialExamErrors.AudioHashMismatch
                 or OfficialExamErrors.AudioObjectKeyMismatch
                 or OfficialExamErrors.AudioNotSealed
@@ -345,6 +425,7 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
             Status = statusCode,
             Title = statusCode switch
             {
+                StatusCodes.Status426UpgradeRequired => "Ứng dụng Kiosk cần được cập nhật.",
                 StatusCodes.Status400BadRequest => "Dữ liệu đầu vào không hợp lệ.",
                 StatusCodes.Status403Forbidden => "Không được phép.",
                 StatusCodes.Status404NotFound => "Không tìm thấy.",
@@ -356,6 +437,15 @@ public sealed class OfficialExamSubmissionsController(ISender sender) : Controll
         };
 
         OfficialExamProblemHelper.ApplyExtensions(problem, machineCode, currentDraftVersion);
+
+        if (statusCode == StatusCodes.Status426UpgradeRequired)
+        {
+            problem.Extensions["errorCode"] = "KIOSK_UPGRADE_REQUIRED";
+            if (KioskVersionPolicy.TryExtractMinimumSupportedVersion(error, out var minimumSupportedVersion))
+            {
+                problem.Extensions["minimumSupportedVersion"] = minimumSupportedVersion;
+            }
+        }
 
         return StatusCode(statusCode, problem);
     }

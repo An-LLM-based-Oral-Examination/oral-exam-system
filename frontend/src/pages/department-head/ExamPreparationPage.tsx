@@ -168,6 +168,7 @@ export function ExamPreparationPage() {
           id="dh-exam-panel-curation"
           role="tabpanel"
           aria-labelledby="dh-exam-tab-curation"
+          className="eo-panel-swap"
         >
           <CourseBankCurationPanel courses={data?.courses} />
         </div>
@@ -176,7 +177,7 @@ export function ExamPreparationPage() {
       id="dh-exam-panel-preparations"
       role="tabpanel"
       aria-labelledby="dh-exam-tab-preparations"
-      className={ds.section}
+      className={cn(ds.section, 'eo-panel-swap')}
     >
       <SectionHeader
         icon={FileCheck2}
@@ -265,7 +266,7 @@ export function ExamPreparationPage() {
                   key={item.id}
                   to={`${EXAM_PREPARATION_PATH}/${item.sessionId}`}
                   state={{ backTo: `${EXAM_PREPARATION_PATH}?${params.toString()}` }}
-                  className="grid min-w-0 items-center gap-4 py-4 focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:grid-cols-2 xl:grid-cols-[minmax(0,1.5fr)_90px_150px_180px_auto]"
+                  className="-mx-2 grid min-w-0 items-center gap-4 rounded-xl px-2 py-4 transition-colors hover:bg-[#EDF6FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:grid-cols-2 xl:grid-cols-[minmax(0,1.5fr)_90px_150px_180px_auto]"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">

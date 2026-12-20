@@ -81,6 +81,24 @@ public class UpdateExamShiftStatusTests
         };
         context.OfficialExamSessions.Add(session);
 
+        var proctor = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "proctor.shift@fpt.edu.vn",
+            FullName = "Giám thị Ca Thi",
+            Role = UserRole.Proctor,
+            IsActive = true
+        };
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "examiner.shift@fpt.edu.vn",
+            FullName = "Giám khảo Ca Thi",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
+        context.Users.AddRange(proctor, examiner);
+
         var shift = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -89,7 +107,8 @@ public class UpdateExamShiftStatusTests
             RoomLab = "Lab 101",
             StartTime = DateTime.UtcNow.AddHours(-1),
             EndTime = DateTime.UtcNow.AddHours(2), // Shift has not ended in clock
-            ProctorUserId = officer.Id,
+            ProctorUserId = proctor.Id,
+            ExaminerUserId = examiner.Id,
             Status = ExamShiftWindow.Scheduled,
             IsExamPublished = false,
             MaxSeats = 24
@@ -300,6 +319,7 @@ public class UpdateExamShiftStatusTests
 
         // Shift is marked completed by examination officer early
         shift.Status = ExamShiftWindow.Completed;
+        shift.GradingFinalizedAt = DateTime.UtcNow;
         shift.EndTime = DateTime.UtcNow.AddHours(2); // EndTime is still in the future!
 
         var student = new User

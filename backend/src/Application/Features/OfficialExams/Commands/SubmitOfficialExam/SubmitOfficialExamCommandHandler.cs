@@ -91,13 +91,20 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
+        var recoveries = await context.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id).ToListAsync(cancellationToken);
+        if (ticket.PendingAnswerCount > 0)
+            return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: PENDING_ANSWER_SYNC");
+        if (recoveries.Any(i => i.Status == "OPEN" || (i.Status == "LATE_ALLOWED" && i.QuestionId != null)))
+            return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: UNRESOLVED_EXAM_INCIDENT");
+
         var shift = await context.RealExamSessionShifts
             .AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
         if (shift is not null)
         {
             var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, DateTime.UtcNow);
-            if (shiftWindowError is not null)
+            if (shiftWindowError is not null && !(request.FinalizePerTurn && ExamShiftWindow.IsOpenStatus(shift.Status)
+                && recoveries.Any(i => i.Kind == "SYNC_TIMEOUT" && (i.Status == "LATE_ALLOWED" || i.ConsumedAt.HasValue))))
             {
                 return Result<SubmitOfficialExamResponse>.Failure(shiftWindowError);
             }
@@ -246,6 +253,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                             QuestionItemId = item.Id,
                             IsFollowUp = false,
                             FollowUpIndex = 0,
+                            RecordingCount = 0,
                             TranscriptWhisper = string.Empty,
                             WrittenAnswerText = isTextSlot ? string.Empty : null,
                             TimeSpentSeconds = 0,
@@ -282,6 +290,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
                         QuestionItemId = null,
                         IsFollowUp = false,
                         FollowUpIndex = 0,
+                        RecordingCount = 0,
                         TranscriptWhisper = string.Empty,
                         WrittenAnswerText = isTextSlot ? string.Empty : null,
                         TimeSpentSeconds = 0,
@@ -333,9 +342,14 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             // tuyệt đối không hạ ngược trạng thái nếu worker đã thăng hạng vé sang AI_GRADED/AUDITED.
             if (string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase))
             {
+                ticket.PendingAnswerCount = 0;
+                foreach (var approval in recoveries.Where(i => i.Status == "LATE_ALLOWED"))
+                    RecoveryGate.Consume(approval, now);
                 ticket.Status = allAlreadyGraded ? ExamTicketStatus.AiGraded : ExamTicketStatus.Submitted;
             }
             ticket.SubmittedAt ??= now;
+            // Chốt các lượt ghi âm đã chọn trước khi vé bị khóa Kiosk để bản thừa vào hàng đợi xóa R2.
+            await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, now, cancellationToken);
             TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
                 ticket.SectionStates,
                 now,
@@ -496,6 +510,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             });
         }
 
+        await RecordingPolicy.SealPendingAsync(context, ticket.Id, null, now, cancellationToken);
         ticket.Status = ExamTicketStatus.Submitted;
         ticket.SubmittedAt = now;
         TicketSectionClockHelper.CloseOpenSectionsOnFinalize(

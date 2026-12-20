@@ -88,6 +88,8 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         "CONFLICT: Vé thi hiện chưa được gắn với thiết bị BYOD nào.");
                 }
 
+                if (ticket.PendingAnswerCount > 0 || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
+                    return Result<UnlockExamTicketDeviceResponse>.Failure("CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
                 var previousDeviceId = ticket.DeviceId;
                 var previousStatus = ticket.Status;
                 var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
@@ -108,6 +110,14 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 if (string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
                 {
                     ticket.Status = ExamTicketStatus.InProgress;
+                }
+
+                var openChallenges = await context.KioskEmergencyExitChallenges
+                    .Where(c => c.TicketId == ticket.Id && c.ConsumedAt == null && c.RevokedAt == null)
+                    .ToListAsync(ct);
+                foreach (var challenge in openChallenges)
+                {
+                    challenge.RevokedAt = nowUtc;
                 }
 
                 var studentCode = ticket.Student?.StudentCode ?? string.Empty;

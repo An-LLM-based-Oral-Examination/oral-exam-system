@@ -82,6 +82,15 @@ export function ProctorSeatDetailPanel({
   const isSeatAttendanceLocked =
     seat.isSuspended || NON_EDITABLE_ATTENDANCE_STATUSES.has(seatStatusUpper)
   const canMarkPresent = !busy && !seat.isCheckedIn && !isSeatAttendanceLocked
+  const canUndoCheckIn =
+    !busy &&
+    seat.isCheckedIn &&
+    !seat.isSuspended &&
+    seatStatusUpper === 'IN_PROGRESS' &&
+    !seat.examStartedAt &&
+    !seat.submittedAt &&
+    !seat.deviceId &&
+    !(seat.deviceUnlockCount && seat.deviceUnlockCount > 0)
   const statusMeta = attendanceStatusMeta(seat)
 
   return (
@@ -214,7 +223,7 @@ export function ProctorSeatDetailPanel({
 
         {seat.suspensionReason ? (
           <p className="shrink-0 rounded-xl border-[1.5px] border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-[#A61C34]">
-            Tạm dừng: {seat.suspensionReason}
+            Đình chỉ thi (0đ): {seat.suspensionReason}
           </p>
         ) : null}
 
@@ -260,16 +269,30 @@ export function ProctorSeatDetailPanel({
         ) : null}
 
         {canRecordAttendance && seat.ticketId && seat.isCheckedIn ? (
-          <Button
-            type="button"
-            variant="danger"
-            disabled={busy}
-            onClick={onOpenViolation}
-            className="min-h-11 w-full shrink-0 border-[1.5px]"
-          >
-            <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
-            Báo cáo vi phạm
-          </Button>
+          <div className="shrink-0 space-y-2">
+            {canUndoCheckIn ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => onMarkAttendance(seat, false)}
+                className="min-h-10 w-full border-[1.5px] text-xs"
+              >
+                <UserX className="size-4 shrink-0" aria-hidden="true" />
+                Hoàn tác điểm danh (chuyển về chưa vào phòng)
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="danger"
+              disabled={busy}
+              onClick={onOpenViolation}
+              className="min-h-11 w-full shrink-0 border-[1.5px]"
+            >
+              <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+              Báo cáo vi phạm
+            </Button>
+          </div>
         ) : null}
 
         <section

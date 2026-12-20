@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { ds } from '@/design/system'
 import { AppealManagementPage } from '../AppealManagementPage'
 import { LecturerExamReviewPage } from '../LecturerExamReviewPage'
 import type { Appeal, AppealAllocationProposal } from '@/types/appeal.types'
@@ -635,6 +636,126 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(screen.getByText(/chế độ chỉ đọc/i)).toBeInTheDocument()
   })
 
+  it.each([
+    ['ABSENT', 'Vắng thi', 'Vắng thi · Không có bài', ds.dangerChip],
+    ['NO_ANSWERS', 'Không làm câu nào', 'Không làm câu nào · 0.00đ', ds.warningChip],
+  ])('uses the same %s badge color on the lecturer list and drawer', async (paperStatus, label, detail, tone) => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([{ ...assignedAppeal, submissionId: null, paperStatus, originalScore: 0 }])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence, hasNoAnswers: paperStatus === 'NO_ANSWERS',
+      overrideReason: paperStatus === 'ABSENT' ? '[ABSENT] Vắng thi' : null,
+    })
+    render(<MemoryRouter initialEntries={['/lecturer/appeals/' + assignedAppeal.id]}>
+      <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+    </MemoryRouter>)
+    const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+    expect(screen.getByText(label)).toHaveClass(tone)
+    expect(await drawer.findByText(detail)).toHaveClass(tone)
+  })
+
+  it('labels a surviving whole-paper recording separately from missing answers', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([{ ...assignedAppeal, submissionId: null }])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence, audioR2Url: '/audio/paper.wav', transcriptWhisper: null,
+      missingQuestions: [{
+        submissionId: 'missing:q', answerStatus: 'MISSING', examQuestionId: 'q', orderIndex: 1,
+        questionContent: 'Nội dung đề', effectiveMaxPoints: 10, maxPoints: 10,
+        transcriptWhisper: null, audioR2Url: null, aiScore: null, finalScore: null,
+      }],
+    })
+    render(<MemoryRouter initialEntries={['/lecturer/appeals/' + assignedAppeal.id]}>
+      <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+    </MemoryRouter>)
+    const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+    expect(await drawer.findByText('Bản ghi âm toàn bài')).toBeInTheDocument()
+    expect(drawer.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
+  })
+
+  it('loads the first scoped appeal on opening and reopening its drawer', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([{ ...assignedAppeal, targetQuestionId: 'q', targetItemId: 'item', originalScore: 0 }])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence,
+      missingQuestions: [{
+        submissionId: 'missing:q:item', answerStatus: 'MISSING', examQuestionId: 'q', orderIndex: 3,
+        questionItemId: 'item', questionItemOrderIndex: 2, questionItemPrompt: 'Nội dung ý cần đối chiếu',
+        questionContent: 'Đề chung', effectiveMaxPoints: 1, maxPoints: 3, confidenceScore: null,
+        transcriptWhisper: null, audioR2Url: null, aiScore: null, finalScore: null,
+      }],
+    })
+    render(<MemoryRouter initialEntries={['/lecturer/appeals']}>
+      <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+    </MemoryRouter>)
+
+    for (const attempt of [1, 2]) {
+      fireEvent.click(await screen.findByRole('button', { name: /Xem đơn/ }))
+      const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+      expect(await drawer.findByText('Nội dung ý cần đối chiếu')).toBeInTheDocument()
+      expect(drawer.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
+      expect(drawer.getByRole('button', { name: 'Nhập kết quả chấm lại' })).toBeEnabled()
+      expect(mocks.getEvidence).toHaveBeenCalledTimes(attempt)
+      fireEvent.click(drawer.getByRole('button', { name: 'Đóng' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+  })
+
+  it('retries a failed appeal request and ignores a late response from a different drawer', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    const second = { ...assignedAppeal, id: 'second', ticketId: 'ticket-2', studentCode: 'SE170099' }
+    mocks.list.mockResolvedValue([assignedAppeal, second])
+    let resolveFirst!: (value: AuditEvidenceItem) => void
+    const pending = new Promise<AuditEvidenceItem>((resolve) => { resolveFirst = resolve })
+    mocks.getEvidence.mockImplementationOnce(() => pending)
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({ ...sampleEvidence, ticketId: second.ticketId, transcriptWhisper: 'Câu trả lời của bài thứ hai' })
+    render(<MemoryRouter initialEntries={['/lecturer/appeals/' + assignedAppeal.id]}>
+      <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+    </MemoryRouter>)
+
+    await waitFor(() => expect(mocks.getEvidence).toHaveBeenCalledWith(assignedAppeal.id))
+    expect(screen.getByText('Đang tải dữ liệu bài thi…')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /SE170099/ }))
+    const drawer = within(await screen.findByRole('dialog', { name: 'SE170099 - Tran Thi B' }))
+    fireEvent.click(await drawer.findByRole('button', { name: 'Tải lại' }))
+    expect(await drawer.findByText('Câu trả lời của bài thứ hai')).toBeInTheDocument()
+    expect(mocks.getEvidence.mock.calls.map(([id]) => id)).toEqual([assignedAppeal.id, second.id, second.id])
+    await act(async () => { resolveFirst(sampleEvidence) })
+    expect(drawer.getByText('Câu trả lời của bài thứ hai')).toBeInTheDocument()
+    expect(drawer.queryByText(sampleEvidence.transcriptWhisper!)).toBeNull()
+  })
+
+  it('reviews a missing item in its own scope and uses its weighted maximum', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([{ ...assignedAppeal, targetQuestionId: 'q', targetItemId: 'part-2', originalScore: 0 }])
+    mocks.getEvidence.mockResolvedValue({
+      ...sampleEvidence,
+      missingQuestions: [1, 2].map(n => ({
+        submissionId: 'missing:q:part-' + n, answerStatus: 'MISSING', examQuestionId: 'q', orderIndex: 2,
+        questionItemId: 'part-' + n, questionItemOrderIndex: n, questionItemPrompt: 'Đề ý ' + n,
+        questionContent: 'Đề chung', effectiveMaxPoints: 1.5, maxPoints: 3, confidenceScore: null,
+        transcriptWhisper: null, audioR2Url: null, aiScore: null, finalScore: null,
+      })),
+    })
+    render(<MemoryRouter initialEntries={['/lecturer/appeals/' + assignedAppeal.id]}>
+      <Routes><Route path="/lecturer/appeals/:appealId?" element={<LecturerExamReviewPage />} /></Routes>
+    </MemoryRouter>)
+    const drawer = within(await screen.findByRole('dialog', { name: 'SE170002 - Tran Thi B' }))
+    expect(await drawer.findByText('Đề ý 2')).toBeInTheDocument()
+    expect(drawer.getByText('Chưa ghi nhận câu trả lời')).toHaveClass(ds.pendingChip)
+    expect(drawer.queryByText('Đề ý 1')).toBeNull()
+    expect(drawer.getByText('Chưa ghi nhận câu trả lời của sinh viên.')).toBeInTheDocument()
+    expect(drawer.getByText('Chưa có nhận xét của AI.')).toBeInTheDocument()
+    fireEvent.click(drawer.getByRole('button', { name: 'Nhập kết quả chấm lại' }))
+    expect(await screen.findByLabelText('Điểm sau phúc khảo')).toHaveAttribute('max', '1.5')
+  })
+
   it('Wave 1B: auto-selects appealed submissionId tab, shows per-question scope badge + inline follow-up, and omits Điểm đề xuất when EO rejects', async () => {
     const perQuestionAppeal: Appeal = {
       ...assignedAppeal,
@@ -734,8 +855,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(drawer.queryByRole('button', { name: 'Phần thi' })).toBeNull()
     expect(drawer.queryByText('Lời nói câu 1')).toBeNull()
     expect(drawer.getByText('Lời nói câu 2 bị phúc khảo')).toBeInTheDocument()
-    expect(drawer.getByText('Điểm AI').parentElement).toHaveTextContent('3.30 / 6.00 đ')
-    expect(drawer.getByText('Điểm sau hậu kiểm').parentElement).toHaveTextContent('3.30 / 6.00 đ')
+    expect(drawer.getByText('3.30', { selector: 'span' }).parentElement).toHaveTextContent('Sau hậu kiểm · 3.30 / 6.00 đ')
     expect(drawer.getByText('Giải thích thêm cơ chế Outbox?')).toBeInTheDocument()
     expect(drawer.queryByRole('spinbutton')).not.toBeInTheDocument()
     const openResult = async () => {
@@ -1401,5 +1521,36 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     const confirmDialog = await screen.findByRole('alertdialog')
     expect(confirmDialog).not.toHaveTextContent(/BƯỚC 5/i)
     expect(confirmDialog).toHaveTextContent(/ĐƠN TỒN CŨ/i)
+  })
+
+  it('uses scoreMaximum ?? 10 fallback in validation instead of rendering 0 - null', async () => {
+    mocks.role = 'Instructor'
+    mocks.userId = 'lecturer-2'
+    mocks.list.mockResolvedValue([
+      {
+        ...assignedAppeal,
+        id: 'appeal-max-fallback',
+        submissionId: 'sub-missing-max',
+      },
+    ])
+    mocks.getEvidence.mockResolvedValue(sampleEvidence)
+
+    render(
+      <MemoryRouter initialEntries={['/lecturer/appeals']}>
+        <Routes>
+          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('SE170002')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText(/Điểm đề xuất/i), { target: { value: '11' } })
+    fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
+      target: { value: 'Kiểm tra giới hạn điểm tối đa theo quy chế chấm lại.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Gửi biên bản/ }))
+
+    expect(await screen.findByText('Điểm phải nằm trong khoảng 0 – 10.')).toBeInTheDocument()
+    expect(screen.queryByText(/0 – null/i)).not.toBeInTheDocument()
   })
 })

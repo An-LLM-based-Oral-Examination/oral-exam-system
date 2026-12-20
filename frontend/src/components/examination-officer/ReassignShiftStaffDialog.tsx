@@ -17,6 +17,7 @@ export interface ReassignShiftStaffTarget {
   shiftId: string
   shiftName: string
   roomLab: string
+  shiftStatus?: string | null
   courseId?: string | null
   semesterId?: string | null
   startTime: string
@@ -175,15 +176,19 @@ function ReassignShiftStaffDialogContent({
     onClose()
   }
 
+  const isCompletedShift = (target.shiftStatus ?? '').trim().toLowerCase() === 'completed'
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (pendingRef.current || busy) return
 
-    const nextProctor = proctorUserId.trim()
+    const nextProctor = isCompletedShift
+      ? (target.proctorUserId ?? proctorUserId).trim()
+      : proctorUserId.trim()
     const nextExaminer = examinerUserId.trim()
     const trimmedReason = reason.trim()
 
-    if (!nextProctor) {
+    if (!isCompletedShift && !nextProctor) {
       setError('Vui lòng chọn Giám thị cho ca thi.')
       return
     }
@@ -191,7 +196,7 @@ function ReassignShiftStaffDialogContent({
       setError('Vui lòng chọn Giám khảo cho ca thi.')
       return
     }
-    if (nextProctor === nextExaminer) {
+    if (nextProctor && nextProctor === nextExaminer) {
       setError('Giám thị và Giám khảo trong cùng một phòng thi phải là hai người khác nhau.')
       return
     }
@@ -299,9 +304,12 @@ function ReassignShiftStaffDialogContent({
             Giám thị coi thi *
             <select
               id="reassign-shift-proctor"
-              className={eoUi.selectField}
+              className={cn(
+                eoUi.selectField,
+                isCompletedShift && 'cursor-not-allowed bg-[#F1F5F9] text-[#64748B]',
+              )}
               value={proctorUserId}
-              disabled={busy}
+              disabled={busy || isCompletedShift}
               onChange={(event) => {
                 setProctorUserId(event.target.value)
                 if (error) setError('')
@@ -322,6 +330,11 @@ function ReassignShiftStaffDialogContent({
                 </option>
               ))}
             </select>
+            {isCompletedShift ? (
+              <span className="text-[11px] font-medium text-[#64748B]">
+                Ca thi đã kết thúc: Giám thị coi thi được giữ cố định, chỉ có thể thay đổi Giám khảo hậu kiểm.
+              </span>
+            ) : null}
             {proctorUserId && busySchedule.busyStaffLabels.get(proctorUserId) ? (
               <span className="flex items-start gap-1 text-[11px] font-medium text-amber-800">
                 <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />

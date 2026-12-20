@@ -89,6 +89,24 @@ afterEach(() => {
 })
 
 describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
+  it('distinguishes an absence from a submitted blank exam even at the same score', () => {
+    const props = buildBaseProps([], 0)
+    const { rerender } = render(
+      <OfficialExamScorecardView {...props} ticket={{ ...props.ticket, isAbsent: true }} />,
+    )
+    expect(screen.getByText('Vắng thi')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('không có bài làm')
+    expect(screen.queryByText('Không làm câu nào')).toBeNull()
+
+    rerender(<OfficialExamScorecardView {...props} ticket={{ ...props.ticket, hasNoAnswers: true }} />)
+    expect(screen.getByText('Không làm câu nào')).toBeInTheDocument()
+    expect(screen.queryByText('Vắng thi')).toBeNull()
+
+    rerender(<OfficialExamScorecardView {...props} />)
+    expect(screen.queryByText('Vắng thi')).toBeNull()
+    expect(screen.queryByText('Không làm câu nào')).toBeNull()
+  })
+
   it('renders STIMULUS_MULTI_ORAL sub-items with Ý {index}, prompt, weight, and parent stimulus context', async () => {
     const subItemCards: StudentOfficialExamQuestionScorecard[] = [
       {
@@ -268,14 +286,32 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     expect(screen.queryByText('Ngữ liệu / Đề bài gốc')).not.toBeInTheDocument()
   })
 
-  it('guards against double-counting parentMaxPoints when sub-items repeat the parent slot maxPoints', () => {
+  it('shows weighted scores for standalone and unanswered questions in the appeal dropdown', async () => {
+    const question = {
+      questionId: 'q1', questionTitle: 'Luồng tạo đơn hàng', questionContent: null,
+      questionImageUrl: null, questionImageDescription: null, studentTranscript: null,
+      lecturerOverrideReason: null, strengths: null, weaknesses: null, improvementSuggestions: null,
+      criteriaScores: [], score: 8, maxPoints: 2, weightedScore: 1.6,
+    }
+    render(<OfficialExamScorecardView {...buildBaseProps([
+      question,
+      { ...question, questionId: 'q2', questionTitle: 'Giao tiếp bất đồng bộ', score: 0, weightedScore: null },
+    ])} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Phúc khảo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Phạm vi phúc khảo' }))
+    expect(await screen.findByRole('option', { name: /Câu 1:/ })).toHaveTextContent('Điểm: 1.60/2.00 đ')
+    expect(screen.getByRole('option', { name: /Câu 2:/ })).toHaveTextContent('Điểm: 0.00/2.00 đ')
+  })
+
+  it('guards against double-counting parentMaxPoints when sub-items repeat the parent slot maxPoints', async () => {
     const repeatedParentMaxCards: StudentOfficialExamQuestionScorecard[] = [
       {
         questionId: 'q-stim-dup',
         questionTitle: 'Phân tích tình huống kiến trúc',
         questionContent: 'Hệ thống thanh toán gặp nút thắt cổ chai khi lưu lượng tăng gấp 5 lần.',
-        questionImageUrl: null,
-        questionImageDescription: null,
+        questionImageUrl: '/images/diagram.png',
+        questionImageDescription: 'Sơ đồ thanh toán',
         score: 8.0,
         criteriaScores: [],
         strengths: 'Phân tích đúng nguyên nhân khóa bảng.',
@@ -302,8 +338,8 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
         questionId: 'q-stim-dup',
         questionTitle: 'Phân tích tình huống kiến trúc',
         questionContent: 'Hệ thống thanh toán gặp nút thắt cổ chai khi lưu lượng tăng gấp 5 lần.',
-        questionImageUrl: null,
-        questionImageDescription: null,
+        questionImageUrl: '/images/diagram.png',
+        questionImageDescription: 'Sơ đồ thanh toán',
         score: 8.0,
         criteriaScores: [],
         strengths: 'Giải pháp hàng đợi bất đồng bộ phù hợp.',
@@ -387,6 +423,13 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     render(<OfficialExamScorecardView {...buildBaseProps(repeatedParentMaxCards, 8.0)} />)
 
     // Per-sub-item effective max points scaled by weight (1:3 of 6 -> 1.50 & 4.50; 1:1 of 4 -> 2.00 & 2.00)
+    expect(screen.getByText('4.80/6.00 đ')).toBeInTheDocument()
+    expect(screen.getByText('2 ý')).toBeInTheDocument()
+    expect(screen.queryByRole('img')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ảnh' }))
+    expect(screen.getByRole('img', { name: 'Sơ đồ thanh toán' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Hình ảnh câu hỏi phóng to' })).toBeNull()
     expect(screen.getByText('1.20/1.50 đ')).toBeInTheDocument()
     expect(screen.getByText('3.60/4.50 đ')).toBeInTheDocument()
     const secondSection = screen.getByRole('tab', { name: /Phần 2/ })
@@ -405,12 +448,38 @@ describe('MF-04 v4.1 Student Scorecard (OfficialExamScorecardView)', () => {
     expect(screen.queryByText(/12\.00 đ/)).not.toBeInTheDocument()
     expect(screen.queryByText(/20\.00 đ/)).not.toBeInTheDocument()
     expect(screen.queryByText(/\/8\.00 đ/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Phúc khảo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Phạm vi phúc khảo' }))
+    expect(await screen.findByRole('option', { name: /Câu 1 · Ý 1:/ })).toHaveTextContent('Điểm: 1.20/1.50 đ')
+    expect(screen.getByRole('option', { name: /Câu 1 · Ý 2:/ })).toHaveTextContent('Điểm: 3.60/4.50 đ')
+    expect(screen.getByRole('option', { name: /Câu 2 · Ý 1:/ })).toHaveTextContent('Điểm: 1.80/2.00 đ')
   })
 })
 
 describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('shows the correct participation label on each published zero-score row', async () => {
+    const { ticket } = buildBaseProps([], 0)
+    vi.spyOn(appealsService, 'list').mockResolvedValue([])
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: {
+        officialExamTickets: [
+          { ...ticket, ticketId: 'absent', courseCode: 'SWR302', isAbsent: true },
+          { ...ticket, ticketId: 'blank', courseCode: 'SWD392', hasNoAnswers: true },
+          { ...ticket, ticketId: 'zero', courseCode: 'PRN231' },
+        ],
+      },
+    } as never)
+
+    render(<MemoryRouter initialEntries={['/exam']}><StudentOfficialExamsPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('tab', { name: /Đã có điểm/ }))
+    expect((await screen.findByText('SWR302')).closest('li')).toHaveTextContent('Vắng thi')
+    expect(screen.getByText('SWD392').closest('li')).toHaveTextContent('Không làm câu nào')
+    expect(screen.getByText('PRN231').closest('li')).not.toHaveTextContent(/Vắng thi|Không làm câu nào/)
   })
 
   function buildOfficialGrade(
@@ -673,7 +742,7 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
       })
     })
 
-    // 3. Open Ticket A (no submissionId): select Câu 1 · Ý 3 (flat idx=2) -> prefix MUST be [Câu 1 · Ý 3: ...] NOT [Câu 3 · Ý 3: ...]
+    // 3. Missing sub-item uses its assigned question and item ids.
     fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
     fireEvent.click(detailButtons[0])
     fireEvent.click(await screen.findByRole('button', { name: 'Phúc khảo' }))
@@ -688,11 +757,12 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
       expect(createAppealSpy).toHaveBeenCalledWith({
         ticketId: 'ticket-a',
         submissionId: null,
-        reason: '[Câu 1 · Ý 3: Ý phụ thứ ba] Đề nghị chấm lại phần giải pháp ở ý ba',
+        targetQuestionId: 'q-parent-1', targetItemId: 'item-3',
+        reason: 'Đề nghị chấm lại phần giải pháp ở ý ba',
       })
     })
 
-    // 4. Open Ticket C (no submissionId): select Câu 2 (flat idx=3 after 3 sub-items of Câu 1) -> prefix MUST be [Câu 2: Bài luận CI/CD] NOT [Câu 4: ...]
+    // 4. Missing standalone question uses its assigned question id.
     fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0])
     fireEvent.click(detailButtons[2])
     fireEvent.click(await screen.findByRole('button', { name: 'Phúc khảo' }))
@@ -707,7 +777,8 @@ describe('Wave 2D ExamHistoryPage v4.1 appeal scope, submissionId & state reset'
       expect(createAppealSpy).toHaveBeenCalledWith({
         ticketId: 'ticket-c',
         submissionId: null,
-        reason: '[Câu 2: Bài luận CI/CD] Đề nghị rà soát lại tiêu chí cấu trúc bài luận',
+        targetQuestionId: 'q-parent-2', targetItemId: null,
+        reason: 'Đề nghị rà soát lại tiêu chí cấu trúc bài luận',
       })
     })
 

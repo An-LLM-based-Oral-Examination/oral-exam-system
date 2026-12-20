@@ -284,8 +284,10 @@ export function formatShiftAuditActionLabel(action?: string | null): string {
     case 'EMERGENCY_EXIT_CHALLENGE':
     case 'ISSUE_EMERGENCY_EXIT_CHALLENGE':
     case 'EMERGENCY_EXIT_CHALLENGE_ISSUED':
+    case 'KIOSK_EMERGENCY_EXIT_CHALLENGE_ISSUED':
       return 'Cấp mã thoát khẩn cấp'
     case 'EMERGENCY_EXIT_CHALLENGE_CONSUMED':
+    case 'KIOSK_EMERGENCY_EXIT_CHALLENGE_CONSUMED':
       return 'Đã dùng mã thoát khẩn cấp'
     case 'OVERRIDE_EXAM_SCORE':
     case 'OVERRIDE_SCORE':
@@ -364,18 +366,24 @@ export interface ShiftRoomRecommendation {
 
 export const STANDARD_STUDENTS_PER_ROOM = 24
 const MAX_ROOMS_PER_SHIFT = 3
+type PlannedRoom = {
+  status?: string | null
+  maxSeats?: number | null
+  startTime?: string
+  endTime?: string
+  originalStartTime?: string | null
+  originalEndTime?: string | null
+}
 
-/**
- * Mặc định số bộ đề cần yêu cầu TBM chuẩn bị = số sinh viên tối đa trong 1 phòng thi
- * (vì mỗi thí sinh trong cùng phòng cần 1 bộ đề không trùng nhau).
- */
 export function computeDefaultRequiredExamSets({
+  mode,
   shifts,
   eligibleStudentCount,
   maxStudentsPerRoom = STANDARD_STUDENTS_PER_ROOM,
   recommendedRoomCount,
 }: {
-  shifts?: ReadonlyArray<{ maxSeats?: number | null; status?: string | null }>
+  mode?: import('@/types/officialExam.types').ExamDistributionMode
+  shifts?: ReadonlyArray<PlannedRoom>
   eligibleStudentCount?: number | null
   maxStudentsPerRoom?: number | null
   recommendedRoomCount?: number | null
@@ -384,13 +392,19 @@ export function computeDefaultRequiredExamSets({
     1,
     Math.min(40, Math.floor(Number(maxStudentsPerRoom) || STANDARD_STUDENTS_PER_ROOM)),
   )
-  const activeShiftSeats = (shifts ?? [])
-    .filter((shift) => (shift.status ?? '').trim().toLowerCase() !== 'cancelled')
-    .map((shift) => Math.ceil(Number(shift.maxSeats ?? 0)))
-    .filter((seats) => Number.isFinite(seats) && seats > 0)
-  if (activeShiftSeats.length > 0) {
-    return Math.max(1, Math.min(50, Math.max(...activeShiftSeats)))
+  const slots = new Map<string, number>()
+  for (const room of shifts ?? []) {
+    if ((room.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const seats = Math.ceil(Number(room.maxSeats))
+    if (!Number.isFinite(seats) || seats <= 0) continue
+    const start = room.originalStartTime ?? room.startTime
+    const end = room.originalEndTime ?? room.endTime
+    const slot = mode && mode !== 'LEGACY' && start && end
+      ? [start, end].map(time => Date.parse(time) || time).join('/')
+      : 'shared'
+    slots.set(slot, mode === 'SHARED_PER_SHIFT' ? 1 : Math.max(slots.get(slot) ?? 0, seats))
   }
+  if (slots.size) return [...slots.values()].reduce((sum, count) => sum + count, 0)
 
   const students = Math.floor(Number(eligibleStudentCount ?? 0))
   if (Number.isFinite(students) && students > 0) {
@@ -400,14 +414,18 @@ export function computeDefaultRequiredExamSets({
       minRoomsForCap,
       recommendedRoomCount && recommendedRoomCount > 0 ? Math.floor(recommendedRoomCount) : 0,
     )
-    // Khi cần >= 2 ca (> MAX_ROOMS_PER_SHIFT phòng), các ca trước ca cuối xếp đủ trần roomCap SV/phòng.
-    if (Math.ceil(rooms / MAX_ROOMS_PER_SHIFT) > 1) {
-      return Math.max(1, Math.min(50, roomCap))
+    const slotCount = Math.ceil(rooms / MAX_ROOMS_PER_SHIFT)
+    if (mode === 'SHARED_PER_SHIFT') return slotCount
+    if (slotCount > 1) {
+      if (mode !== 'UNIQUE_PER_STUDENT') return roomCap
+      const previousRooms = (slotCount - 1) * MAX_ROOMS_PER_SHIFT
+      const remainingStudents = students - previousRooms * roomCap
+      return (slotCount - 1) * roomCap + Math.max(1, Math.ceil(remainingStudents / (rooms - previousRooms)))
     }
-    return Math.max(1, Math.min(50, Math.min(roomCap, Math.ceil(students / rooms))))
+    return Math.max(1, Math.min(roomCap, Math.ceil(students / rooms)))
   }
 
-  return Math.max(1, Math.min(50, roomCap))
+  return mode === 'SHARED_PER_SHIFT' ? 1 : roomCap
 }
 
 function formatRoomSplit(students: number, rooms: number): {

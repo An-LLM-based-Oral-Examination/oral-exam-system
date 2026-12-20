@@ -26,6 +26,7 @@ import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDeta
 import { cn } from '@/lib/utils'
 import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
+import { AdminPageHeader } from '@/pages/admin/components/AdminPageHeader'
 import { adminUi } from '@/pages/admin/components/adminUi'
 import { analyticsService } from '@/services/analytics.service'
 import type {
@@ -297,25 +298,47 @@ export function AiCalibrationDashboardPage() {
 
   return (
     <div className={ds.page}>
-      <PageBanner
-        compact
-        eyebrow={eyebrowLabel}
-        icon={Activity}
-        title="Hiệu chuẩn điểm AI"
-        description="Theo dõi độ đồng thuận giữa điểm AI và điểm giảng viên chốt, kiểm định độ tin cậy và phát hiện sớm câu hỏi lệch tiêu chí chấm."
-        extras={
-          data ? (
-            <>
-              <BannerFact icon={Gauge} tone="blue">
-                {totalSamples} bài đã hậu kiểm
-              </BannerFact>
-              <BannerFact icon={Target} tone="green">
-                Phạm vi: {formatScopeLabel(data.effectiveScope)}
-              </BannerFact>
-            </>
-          ) : null
-        }
-      />
+      {isAdmin ? (
+        <AdminPageHeader
+          icon={Activity}
+          title="Hiệu chuẩn điểm AI"
+          description="Đối chiếu điểm AI với giảng viên và phát hiện sớm câu hỏi lệch tiêu chí chấm."
+          meta={
+            data ? (
+              <>
+                <span className={adminUi.badgeInfo}>
+                  <Gauge className="size-3.5" aria-hidden="true" />
+                  {totalSamples} bài đã hậu kiểm
+                </span>
+                <span className={adminUi.badgeSuccess}>
+                  <Target className="size-3.5" aria-hidden="true" />
+                  Phạm vi: {formatScopeLabel(data.effectiveScope)}
+                </span>
+              </>
+            ) : null
+          }
+        />
+      ) : (
+        <PageBanner
+          compact
+          eyebrow={eyebrowLabel}
+          icon={Activity}
+          title="Hiệu chuẩn điểm AI"
+          description="Đối chiếu điểm AI với giảng viên và phát hiện sớm câu hỏi lệch tiêu chí chấm."
+          extras={
+            data ? (
+              <>
+                <BannerFact icon={Gauge} tone="blue">
+                  {totalSamples} bài đã hậu kiểm
+                </BannerFact>
+                <BannerFact icon={Target} tone="green">
+                  Phạm vi: {formatScopeLabel(data.effectiveScope)}
+                </BannerFact>
+              </>
+            ) : null
+          }
+        />
+      )}
 
       {/* Thanh bộ lọc và thao tác */}
       <section
@@ -422,7 +445,7 @@ export function AiCalibrationDashboardPage() {
 
       {/* Trạng thái đang tải lần đầu hoặc làm mới từ trạng thái rỗng */}
       {loading && (!data || data.summary.totalAuditedSamples === 0) ? (
-        <div className={ds.section}>
+        <div className={isAdmin ? adminUi.cardPadded : ds.section}>
           <LoadingState label="Đang tải dữ liệu hiệu chuẩn điểm AI…" className="min-h-64" />
         </div>
       ) : null}
@@ -464,7 +487,11 @@ export function AiCalibrationDashboardPage() {
           description="Chưa ghi nhận bài thi nào được giảng viên hậu kiểm trong phạm vi bộ lọc hiện tại. Hãy đổi bộ lọc hoặc quay lại sau khi hoàn tất hậu kiểm."
           action={
             hasActiveFilter ? (
-              <button type="button" onClick={handleResetFilters} className={ds.outlineButton}>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className={isAdmin ? adminUi.btnSecondary : ds.outlineButton}
+              >
                 Xóa bộ lọc
               </button>
             ) : null
@@ -481,17 +508,17 @@ export function AiCalibrationDashboardPage() {
             className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5"
           >
             {/* 1. QWK */}
-            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
+            <article className={cn('flex flex-col justify-between rounded-2xl border bg-[linear-gradient(180deg,#E7F3FE_0%,#FFFFFF_48%,#FFFFFF_100%)] p-4 shadow-[0_1px_0_rgba(255,255,255,0.96)_inset,0_5px_14px_-6px_rgba(15,40,84,0.14),0_1px_3px_rgba(15,40,84,0.07)]', isAdmin ? 'border-[#4F80B5]' : 'border-[#6E9AC8]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Hệ số đồng thuận QWK
                 </span>
-                <Gauge className="size-4 shrink-0 text-[#4988C4]" aria-hidden="true" />
+                <Gauge className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
               </div>
               <div className="mt-3">
                 {data.summary.qwk !== null ? (
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <strong className="text-2xl font-black tracking-[-0.03em] text-[#0F2854] tabular-nums">
+                    <strong className="text-2xl font-bold tracking-[-0.03em] text-[#0F2854] tabular-nums">
                       {data.summary.qwk.toFixed(3)}
                     </strong>
                     <span className={describeQwk(data.summary.qwk).badgeClass}>
@@ -517,15 +544,15 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 2. MAE */}
-            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
+            <article className={cn('flex flex-col justify-between rounded-2xl border bg-[linear-gradient(180deg,#E7F3FE_0%,#FFFFFF_48%,#FFFFFF_100%)] p-4 shadow-[0_1px_0_rgba(255,255,255,0.96)_inset,0_5px_14px_-6px_rgba(15,40,84,0.14),0_1px_3px_rgba(15,40,84,0.07)]', isAdmin ? 'border-[#4F80B5]' : 'border-[#6E9AC8]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Sai số trung bình (MAE)
                 </span>
-                <Target className="size-4 shrink-0 text-[#4988C4]" aria-hidden="true" />
+                <Target className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
               </div>
               <div className="mt-3">
-                <strong className="text-2xl font-black tracking-[-0.03em] text-[#0F2854] tabular-nums">
+                <strong className="text-2xl font-bold tracking-[-0.03em] text-[#0F2854] tabular-nums">
                   {data.summary.mae.toFixed(2)} điểm
                 </strong>
               </div>
@@ -538,15 +565,15 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 3. Mean Bias */}
-            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
+            <article className={cn('flex flex-col justify-between rounded-2xl border bg-[linear-gradient(180deg,#E7F3FE_0%,#FFFFFF_48%,#FFFFFF_100%)] p-4 shadow-[0_1px_0_rgba(255,255,255,0.96)_inset,0_5px_14px_-6px_rgba(15,40,84,0.14),0_1px_3px_rgba(15,40,84,0.07)]', isAdmin ? 'border-[#4F80B5]' : 'border-[#6E9AC8]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Độ lệch hệ thống
                 </span>
-                <Scale className="size-4 shrink-0 text-[#4988C4]" aria-hidden="true" />
+                <Scale className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
               </div>
               <div className="mt-3">
-                <strong className="text-2xl font-black tracking-[-0.03em] text-[#0F2854] tabular-nums">
+                <strong className="text-2xl font-bold tracking-[-0.03em] text-[#0F2854] tabular-nums">
                   {formatSignedBias(data.summary.meanBias)}
                 </strong>
               </div>
@@ -556,7 +583,7 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 4. Agreement ±0.5 / ±1.0 */}
-            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
+            <article className={cn('flex flex-col justify-between rounded-2xl border bg-[linear-gradient(180deg,#DFF7EC_0%,#FFFFFF_48%,#FFFFFF_100%)] p-4 shadow-[0_1px_0_rgba(255,255,255,0.96)_inset,0_5px_14px_-6px_rgba(15,40,84,0.14),0_1px_3px_rgba(15,40,84,0.07)]', isAdmin ? 'border-[#158A67]' : 'border-[#2E9D7B]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Đồng thuận ±0,5đ / ±1,0đ
@@ -564,7 +591,7 @@ export function AiCalibrationDashboardPage() {
                 <CheckCircle2 className="size-4 shrink-0 text-[#14765e]" aria-hidden="true" />
               </div>
               <div className="mt-3 flex flex-wrap items-baseline gap-2">
-                <strong className="text-2xl font-black tracking-[-0.03em] text-[#0F2854] tabular-nums">
+                <strong className="text-2xl font-bold tracking-[-0.03em] text-[#0F2854] tabular-nums">
                   {formatRatePercent(data.summary.agreementWithin05Rate)}
                 </strong>
                 <span className="text-xs font-semibold text-[#1E3A5F]">(±0,5đ)</span>
@@ -575,15 +602,15 @@ export function AiCalibrationDashboardPage() {
             </article>
 
             {/* 5. Override Rate & Suspicious Rate */}
-            <article className={cn('flex flex-col justify-between rounded-2xl bg-white p-4 shadow-[0_6px_18px_rgba(15,40,84,0.06)]', isAdmin ? 'border-[1.5px] border-[#6392C4]' : 'border border-[#9EB7D2]')}>
+            <article className={cn('flex flex-col justify-between rounded-2xl border bg-[linear-gradient(180deg,#E7F3FE_0%,#FFFFFF_48%,#FFFFFF_100%)] p-4 shadow-[0_1px_0_rgba(255,255,255,0.96)_inset,0_5px_14px_-6px_rgba(15,40,84,0.14),0_1px_3px_rgba(15,40,84,0.07)]', isAdmin ? 'border-[#4F80B5]' : 'border-[#6E9AC8]')}>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs font-bold tracking-[0.04em] text-[#1C4D8D] uppercase">
                   Tỷ lệ sửa điểm
                 </span>
-                <SlidersHorizontal className="size-4 shrink-0 text-[#4988C4]" aria-hidden="true" />
+                <SlidersHorizontal className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
               </div>
               <div className="mt-3">
-                <strong className="text-2xl font-black tracking-[-0.03em] text-[#0F2854] tabular-nums">
+                <strong className="text-2xl font-bold tracking-[-0.03em] text-[#0F2854] tabular-nums">
                   {formatRatePercent(data.summary.overrideRate)}
                 </strong>
               </div>
@@ -670,12 +697,6 @@ export function AiCalibrationDashboardPage() {
                       </div>
                     )
                   })}
-
-                  <p className="rounded-xl border border-[#BDE8F5] bg-[#F4FBFD] px-3.5 py-2.5 text-xs leading-relaxed text-[#1E3A5F]">
-                    Khi nhóm <strong>Tin cậy thấp</strong> có sai số và tỷ lệ sửa điểm cao hơn rõ
-                    rệt so với nhóm <strong>Tin cậy cao</strong>, chỉ số độ tin cậy AI đang hỗ trợ
-                    giảng viên ưu tiên đúng bài cần hậu kiểm.
-                  </p>
                 </div>
               )}
             </SectionPanel>

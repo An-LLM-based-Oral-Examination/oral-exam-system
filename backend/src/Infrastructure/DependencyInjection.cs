@@ -158,6 +158,7 @@ public static class DependencyInjection
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.OpenAi));
         services.AddTransient<IAiGradingService, OralExamination.Infrastructure.Services.DualModelGradingOrchestrator>();
+        services.AddTransient<IAudioNativeGradingService, OralExamination.Infrastructure.Services.DualModelGradingOrchestrator>();
         services.AddHttpClient<OralExamination.Infrastructure.Services.CloudflareWhisperService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Whisper));
@@ -171,6 +172,11 @@ public static class DependencyInjection
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.Gemini));
         services.AddScoped<ISpeechToTextService, OralExamination.Infrastructure.Services.ResilientSpeechToTextService>();
+        services.Configure<OralExamination.Infrastructure.Services.AzureSpeechOptions>(
+            configuration.GetSection(OralExamination.Infrastructure.Services.AzureSpeechOptions.SectionName));
+        services.PostConfigure<OralExamination.Infrastructure.Services.AzureSpeechOptions>(options =>
+            ApplyAzureSpeechConfiguration(options, configuration));
+        services.AddSingleton<IPronunciationAssessmentService, OralExamination.Infrastructure.Services.AzurePronunciationAssessmentService>();
         services.AddHttpClient<ITextToSpeechService, OralExamination.Infrastructure.Services.ResilientTextToSpeechService>(
                 client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan)
             .AddHttpMessageHandler(sp => new ExternalDependencyHttpHandler(sp.GetRequiredService<ExternalDependencyResilience>(), ExternalDependency.GoogleTts));
@@ -188,6 +194,108 @@ public static class DependencyInjection
         services.AddSingleton<IAdminUserSpreadsheetService, OralExamination.Infrastructure.Services.AdminUserSpreadsheetService>();
 
         return services;
+    }
+
+    public static void ApplyAzureSpeechConfiguration(
+        OralExamination.Infrastructure.Services.AzureSpeechOptions options,
+        IConfiguration configuration,
+        Func<string, string?>? getEnvironmentVariable = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(configuration);
+        var envLookup = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+
+        static string? FirstNonBlank(params string?[] candidates)
+        {
+            foreach (var candidate in candidates)
+            {
+                if (!string.IsNullOrWhiteSpace(candidate))
+                {
+                    return candidate.Trim();
+                }
+            }
+
+            return null;
+        }
+
+        string? Resolve(string envKey, string doubleUnderscoreKey, string colonKey) =>
+            FirstNonBlank(
+                envLookup(envKey),
+                configuration[envKey],
+                envLookup(doubleUnderscoreKey),
+                configuration[doubleUnderscoreKey],
+                configuration[colonKey]);
+
+        var enabledRaw = Resolve("AZURE_SPEECH_ENABLED", "AzureSpeech__Enabled", "AzureSpeech:Enabled");
+        if (bool.TryParse(enabledRaw, out var parsedEnabled))
+        {
+            options.Enabled = parsedEnabled;
+        }
+
+        var key1 = Resolve("AZURE_SPEECH_KEY", "AzureSpeech__SubscriptionKey", "AzureSpeech:SubscriptionKey");
+        if (!string.IsNullOrWhiteSpace(key1))
+        {
+            options.SubscriptionKey = key1;
+        }
+
+        var key2 = Resolve("AZURE_SPEECH_KEY_2", "AzureSpeech__SecondarySubscriptionKey", "AzureSpeech:SecondarySubscriptionKey");
+        if (!string.IsNullOrWhiteSpace(key2))
+        {
+            options.SecondarySubscriptionKey = key2;
+        }
+
+        var region = Resolve("AZURE_SPEECH_REGION", "AzureSpeech__Region", "AzureSpeech:Region");
+        if (!string.IsNullOrWhiteSpace(region))
+        {
+            options.Region = region;
+        }
+
+        var secondaryRegion = Resolve("AZURE_SPEECH_REGION_2", "AzureSpeech__SecondaryRegion", "AzureSpeech:SecondaryRegion");
+        if (!string.IsNullOrWhiteSpace(secondaryRegion))
+        {
+            options.SecondaryRegion = secondaryRegion;
+        }
+
+        var locale = Resolve("AZURE_SPEECH_LOCALE", "AzureSpeech__Locale", "AzureSpeech:Locale");
+        if (!string.IsNullOrWhiteSpace(locale))
+        {
+            options.Locale = locale;
+        }
+
+        var timeoutRaw = Resolve("AZURE_SPEECH_TIMEOUT_SECONDS", "AzureSpeech__TimeoutSeconds", "AzureSpeech:TimeoutSeconds");
+        if (int.TryParse(timeoutRaw, out var parsedTimeout))
+        {
+            options.TimeoutSeconds = parsedTimeout;
+        }
+
+        var concurrencyRaw = Resolve("AZURE_SPEECH_MAX_CONCURRENCY", "AzureSpeech__MaxConcurrency", "AzureSpeech:MaxConcurrency");
+        if (int.TryParse(concurrencyRaw, out var parsedConcurrency))
+        {
+            options.MaxConcurrency = parsedConcurrency;
+        }
+
+        var ffmpegPath = Resolve("AZURE_SPEECH_FFMPEG_PATH", "AzureSpeech__FfmpegPath", "AzureSpeech:FfmpegPath");
+        if (!string.IsNullOrWhiteSpace(ffmpegPath))
+        {
+            options.FfmpegPath = ffmpegPath;
+        }
+
+        var prefixesRaw = Resolve(
+            "AZURE_SPEECH_ENABLED_COURSE_PREFIXES",
+            "AzureSpeech__EnabledCoursePrefixes",
+            "AzureSpeech:EnabledCoursePrefixes");
+        if (!string.IsNullOrWhiteSpace(prefixesRaw))
+        {
+            var parsedPrefixes = prefixesRaw
+                .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(prefix => !string.IsNullOrWhiteSpace(prefix))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (parsedPrefixes.Length > 0)
+            {
+                options.EnabledCoursePrefixes = parsedPrefixes;
+            }
+        }
     }
 
     private static string EnsureHighConcurrencyPostgresPool(string connectionString)

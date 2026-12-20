@@ -30,8 +30,10 @@ const RESET_TABLE_LABELS: Record<string, string> = {
   'ai_evaluations(official_exam)': 'Bản ghi chấm điểm AI (thi thật)',
   'dead_letter_queues(official_exam)': 'Hàng đợi chấm lỗi (thi thật)',
   'notifications(official_exam)': 'Thông báo liên quan thi thật',
-  'exam_sets(non-sample)': 'Bộ đề thi chính thức (trừ đề mẫu)',
-  'exam_questions(paper copies & pending inline)': 'Bản sao câu hỏi & câu tạo tay chờ lọc',
+  'exam_sets(non-sample)': 'Bộ đề thi chính thức (trừ đề mẫu & Ngân hàng OFFICIAL)',
+  'exam_sets(non-sample-non-official)': 'Bộ đề thi chính thức (trừ đề mẫu & Ngân hàng OFFICIAL)',
+  'exam_questions(paper copies & pending inline)': 'Bản sao câu hỏi & câu tạo tay chờ/không nhập kho',
+  'exam_questions(paper copies & pending/excluded inline)': 'Bản sao câu hỏi & câu tạo tay chờ/không nhập kho',
 }
 
 function getResetTableLabel(tableName: string): string {
@@ -107,10 +109,9 @@ export function AdminResetExamDataCard({ onResetSuccess }: AdminResetExamDataCar
             <h2 className="mt-0.5 text-[15px] font-bold tracking-[-0.015em] text-[#0F2854]">
               Dọn dữ liệu thi thật (môi trường kiểm thử)
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#3A5A80]">
-              Xóa kỳ thi, ca thi, DSSV, bộ đề đã soạn/bàn giao, vé, bài nộp, điểm chấm, phúc khảo, nhật ký
-              giám sát và hàng đợi lỗi của kỳ thi chính thức để kiểm thử lại từ đầu. Giữ nguyên tài khoản,
-              môn học, CLO, khung đề, ngân hàng câu hỏi, Đề mẫu và lớp học.
+            <p className="mt-1 text-xs leading-relaxed text-[#2B476B]">
+              Xóa kỳ thi, ca thi, DSSV, vé, bài nộp, điểm và phúc khảo thi thật; giữ nguyên tài
+              khoản, môn học, CLO, khung đề, ngân hàng câu hỏi, <strong>Ngân hàng Bộ Đề đã duyệt (OFFICIAL)</strong> và <strong>Đề mẫu</strong>.
             </p>
           </div>
         </div>
@@ -135,7 +136,7 @@ export function AdminResetExamDataCard({ onResetSuccess }: AdminResetExamDataCar
           {isOpen && (
             <form
               onSubmit={(event) => void handleReset(event)}
-              className="eo-step-enter space-y-2.5 rounded-xl border-[1.5px] border-rose-300 bg-rose-50/90 p-4"
+              className="space-y-2.5 rounded-xl border-[1.5px] border-rose-300 bg-rose-50/90 p-4"
             >
               <label className="block text-sm font-semibold text-rose-800" htmlFor="reset-exam-confirm">
                 Hành động không thể hoàn tác. Gõ <code className="font-bold">{status.confirmationPhrase}</code>{' '}
@@ -177,7 +178,7 @@ export function AdminResetExamDataCard({ onResetSuccess }: AdminResetExamDataCar
           {problem && <AdminStateBanner problem={problem} />}
 
           {result && (
-            <div role="status" className="eo-step-enter rounded-xl border-[1.5px] border-emerald-500 bg-emerald-50 p-3.5 text-sm text-emerald-900">
+            <div role="status" className="rounded-xl border-[1.5px] border-emerald-500 bg-emerald-50 p-3.5 text-sm text-emerald-900">
               <p className="font-semibold">
                 Đã dọn {result.totalDeletedRows.toLocaleString('vi-VN')} dòng dữ liệu thi thật.
               </p>

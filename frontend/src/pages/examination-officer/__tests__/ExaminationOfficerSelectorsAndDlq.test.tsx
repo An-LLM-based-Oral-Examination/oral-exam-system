@@ -131,6 +131,7 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
       }),
       makeShift({
         id: 's-ready',
+        gradingFinalizedAt: '2026-11-20T10:00:00Z',
         shiftName: 'Ca Chờ Công Bố',
         status: 'completed',
         isGradesPublished: false,
@@ -184,7 +185,9 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     ).toBeInTheDocument()
   })
 
-  it('MonitorSelector auto-activates Đang diễn ra tab and sorts in_progress -> nearest scheduled -> completed', async () => {
+  it('MonitorSelector auto-activates Đang diễn ra tab and sorts in_progress -> nearest scheduled -> completed', async ({ onTestFinished }) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-06T08:15:00Z'))
+    onTestFinished(() => clock.mockRestore())
     mockGetShifts.mockResolvedValue([
       makeShift({
         id: 'm-done',

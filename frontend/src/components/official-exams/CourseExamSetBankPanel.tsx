@@ -27,6 +27,7 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
+import { useSearchInput } from '@/hooks/useSearchInput'
 import {
   localDateTime,
   PAPER_LABELS,
@@ -86,8 +87,8 @@ export function CourseExamSetBankPanel({
   const [pageNumber, setPageNumber] = useState(1)
   const [statusFilter, setStatusFilter] = useState('')
   const [structureFilter, setStructureFilter] = useState('')
-  const [searchDraft, setSearchDraft] = useState('')
-  const [searchQuery, setSearchQuery] = useState('')
+  const search = useSearchInput(() => setPageNumber(1))
+  const searchQuery = search.query
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -479,8 +480,7 @@ export function CourseExamSetBankPanel({
   }
 
   function resetFilters() {
-    setSearchDraft('')
-    setSearchQuery('')
+    search.reset()
     setStatusFilter('')
     setStructureFilter('')
     setPageNumber(1)
@@ -678,21 +678,9 @@ export function CourseExamSetBankPanel({
           <SearchField
             aria-label="Tìm mã bộ đề trong ngân hàng"
             placeholder="Tìm mã bộ đề…"
-            value={searchDraft}
-            onChange={(e) => {
-              const nextValue = e.target.value
-              setSearchDraft(nextValue)
-              if (nextValue === '' && searchQuery !== '') {
-                setPageNumber(1)
-                setSearchQuery('')
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                setPageNumber(1)
-                setSearchQuery(searchDraft.trim())
-              }
-            }}
+            value={search.draft}
+            onChange={(e) => search.change(e.target.value)}
+            onKeyDown={search.onKeyDown}
           />
         </div>
         <FilterDropMenu
@@ -721,16 +709,6 @@ export function CourseExamSetBankPanel({
             }}
           />
         )}
-        <button
-          type="button"
-          className={cn(ds.outlineButton, 'h-10 px-3 text-xs')}
-          onClick={() => {
-            setPageNumber(1)
-            setSearchQuery(searchDraft.trim())
-          }}
-        >
-          Lọc
-        </button>
       </div>
 
       {error && (

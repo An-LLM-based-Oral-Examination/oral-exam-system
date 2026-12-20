@@ -6,7 +6,7 @@ namespace OralExamination.Application.Common.Interfaces;
 
 /// <summary>
 /// Abstraction interface cho DbContext phục vụ nguyên lý Dependency Inversion trong Clean Architecture.
-/// Định nghĩa đủ 53 DbSets và SaveChangesAsync cho tầng Application.
+/// Định nghĩa đủ 54 DbSets và SaveChangesAsync cho tầng Application.
 /// </summary>
 public interface IApplicationDbContext
 {
@@ -47,8 +47,11 @@ public interface IApplicationDbContext
     DbSet<OfficialExamSession> OfficialExamSessions { get; }
     DbSet<OfficialExamCandidate> OfficialExamCandidates { get; }
     DbSet<RealExamSessionShift> RealExamSessionShifts { get; }
+    DbSet<ExamRecoveryIncident> ExamRecoveryIncidents { get; }
     DbSet<StudentExamTicket> StudentExamTickets { get; }
     DbSet<ExamQuestionSubmission> ExamQuestionSubmissions { get; }
+    DbSet<PronunciationAssessment> PronunciationAssessments =>
+        throw new NotSupportedException("This context does not expose pronunciation assessments.");
     DbSet<ExamAntiCheatLog> ExamAntiCheatLogs { get; }
     DbSet<KioskEmergencyExitChallenge> KioskEmergencyExitChallenges =>
         throw new NotSupportedException("This context does not expose kiosk emergency exit challenges.");
@@ -56,6 +59,7 @@ public interface IApplicationDbContext
     DbSet<LecturerAuditDetail> LecturerAuditDetails { get; }
     DbSet<AppealRequest> AppealRequests { get; }
     DbSet<DeadLetterQueue> DeadLetterQueues { get; }
+    DbSet<PendingRecordingDeletion> PendingRecordingDeletions { get; }
     DbSet<GradingJob> GradingJobs { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<SystemConfig> SystemConfigs { get; }
@@ -77,6 +81,8 @@ public interface IApplicationDbContext
     /// </summary>
     Task<IAsyncDisposable?> BeginShiftAllocationLockScopeAsync(Guid shiftId, CancellationToken cancellationToken = default);
 
+    Task LockRecordingQuotaAsync(Guid sessionId, Guid studentId, CancellationToken ct) => Task.CompletedTask;
+
     Task<T> ExecuteTicketDecisionAsync<T>(Guid ticketId, Func<CancellationToken, Task<T>> decision, CancellationToken cancellationToken = default);
     /// <summary>Serialize and atomically persist a mock start for one student/course/Vietnam day.</summary>
     Task<T> ExecuteMockExamStartAsync<T>(Guid studentId, Guid courseId, DateOnly quotaDate, Func<CancellationToken, Task<T>> start, CancellationToken cancellationToken = default);
@@ -93,6 +99,10 @@ public interface IApplicationDbContext
     /// <summary>Serialize live practice token reservation and single-active-session checks per student.</summary>
     Task<T> ExecuteLivePracticeStartAsync<T>(Guid studentId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
         action(cancellationToken);
+
+    /// <summary>Serialize admin deactivation and role-demotion mutations so concurrent requests cannot eliminate the last active admin.</summary>
+    Task<T> ExecuteAdminPrivilegeMutationAsync<T>(Func<CancellationToken, Task<T>> mutation, CancellationToken cancellationToken = default) =>
+        mutation(cancellationToken);
 
     /// <summary>Atomically reap expired in-progress live_voice sessions for one student without overwriting completed/abandoned rows.</summary>
     async Task<int> ReapExpiredLiveSessionsAtomicAsync(

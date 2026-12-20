@@ -50,6 +50,11 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Giờ kết thúc ca thi phải lớn hơn giờ bắt đầu.");
         }
 
+        if (endTimeUtc <= DateTime.UtcNow)
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Giờ kết thúc ca thi phải ở trong tương lai.");
+        }
+
         if (request.Rooms is null || request.Rooms.Count == 0)
         {
             return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Cần khai báo ít nhất 1 phòng thi cho ca thi.");
@@ -77,10 +82,12 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Mã phòng thi không được vượt quá 50 ký tự.");
             }
 
-            var combinedShiftName = $"{normalizedGroupName} - {trimmedLab}";
+            var combinedShiftName = request.Rooms.Count == 1
+                ? normalizedGroupName
+                : $"{normalizedGroupName} - {trimmedLab}";
             if (combinedShiftName.Length > 100)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Tổng độ dài tên ca và mã phòng thi không được vượt quá 100 ký tự.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("BAD_REQUEST: Tổng độ dài tên ca và tên phòng thi không được vượt quá 100 ký tự.");
             }
 
             if (room.MaxSeats < OfficialExamRules.MinSeat || room.MaxSeats > OfficialExamRules.MaxSeat)
@@ -95,14 +102,14 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                     $"CONFLICT: Mã phòng thi '{trimmedLab}' bị khai báo trùng lặp trong cùng một ca thi.");
             }
 
-            if (room.ProctorUserId.HasValue && room.ProctorUserId.Value == Guid.Empty)
+            if (!room.ProctorUserId.HasValue || room.ProctorUserId.Value == Guid.Empty)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Mã Giám thị không hợp lệ.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Vui lòng chọn Giám thị hợp lệ cho từng phòng thi.");
             }
 
-            if (room.ExaminerUserId.HasValue && room.ExaminerUserId.Value == Guid.Empty)
+            if (!room.ExaminerUserId.HasValue || room.ExaminerUserId.Value == Guid.Empty)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Mã Giám khảo không hợp lệ.");
+                return Result<BatchOpenExamShiftsResponse>.Failure("UNPROCESSABLE: Vui lòng chọn Giám khảo hợp lệ cho từng phòng thi.");
             }
 
             if (room.ProctorUserId.HasValue && room.ExaminerUserId.HasValue
@@ -140,7 +147,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         var session = await context.OfficialExamSessions
             .AsNoTracking()
             .Where(item => item.Id == request.SessionId)
-            .Select(item => new { item.Id, item.Status, item.ExamAttemptType })
+            .Select(item => new { item.Id, item.Status, item.ExamAttemptType, item.SemesterId, item.CourseId, item.ExamStructureId, item.RequiredSetCount, item.ExamDistributionMode })
             .FirstOrDefaultAsync(cancellationToken);
 
         if (session is null)
@@ -153,6 +160,37 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         {
             return Result<BatchOpenExamShiftsResponse>.Failure(
                 "CONFLICT: Không thể mở thêm ca thi cho kỳ thi đã kết thúc hoặc đã hủy.");
+        }
+
+        var semesterWindowError = await OfficialExamSchedulingHelper.ValidateShiftWithinSemesterAsync(
+            context,
+            session.SemesterId,
+            startTimeUtc,
+            endTimeUtc,
+            cancellationToken);
+        if (semesterWindowError is not null)
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure(semesterWindowError);
+        }
+
+        var blueprintDurationMinutes = session.ExamStructureId.HasValue
+            ? await context.ExamStructures.AsNoTracking()
+                .Where(es => es.Id == session.ExamStructureId.Value)
+                .Select(es => (int?)es.DurationMinutes)
+                .FirstOrDefaultAsync(cancellationToken)
+            : await context.ExamStructures.AsNoTracking()
+                .Where(es => es.CourseId == session.CourseId
+                    && es.StructureKind == ExamStructureKind.Official
+                    && es.IsActive)
+                .Select(es => (int?)es.DurationMinutes)
+                .FirstOrDefaultAsync(cancellationToken);
+        var shiftDurationMinutes = (endTimeUtc - startTimeUtc).TotalMinutes;
+        if (blueprintDurationMinutes.HasValue
+            && blueprintDurationMinutes.Value > 0
+            && shiftDurationMinutes < blueprintDurationMinutes.Value)
+        {
+            return Result<BatchOpenExamShiftsResponse>.Failure(
+                $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({blueprintDurationMinutes.Value} phút). Vui lòng kéo dài khung giờ ca thi.");
         }
 
         var proctorIds = request.Rooms!
@@ -184,7 +222,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 || user.Role != UserRole.Proctor)
             {
                 return Result<BatchOpenExamShiftsResponse>.Failure(
-                    "UNPROCESSABLE: Cán bộ coi thi (proctorUserId) bắt buộc phải là tài khoản đang hoạt động có vai trò Giám thị (proctor).");
+                    "UNPROCESSABLE: Tài khoản Giám thị được chọn không hợp lệ hoặc đã ngừng hoạt động.");
             }
         }
 
@@ -195,7 +233,7 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 || user.Role != UserRole.Lecturer)
             {
                 return Result<BatchOpenExamShiftsResponse>.Failure(
-                    "UNPROCESSABLE: Giảng viên chấm thi (examinerUserId) bắt buộc phải là tài khoản đang hoạt động có vai trò Giảng viên (lecturer).");
+                    "UNPROCESSABLE: Tài khoản Giám khảo được chọn không hợp lệ hoặc đã ngừng hoạt động.");
             }
         }
 
@@ -208,56 +246,78 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             .Select(existing => new
             {
                 existing.Id,
+                existing.ShiftName,
                 existing.RoomLab,
+                existing.StartTime,
+                existing.EndTime,
                 existing.ProctorUserId,
                 existing.ExaminerUserId
             })
             .ToListAsync(cancellationToken);
 
-        var occupiedRoomSet = overlappingShifts
-            .Select(item => item.RoomLab.Trim())
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var occupiedStaffSet = overlappingShifts
-            .SelectMany(item => new[] { item.ProctorUserId, item.ExaminerUserId })
-            .Where(id => id.HasValue)
-            .Select(id => id!.Value)
-            .ToHashSet();
-
         foreach (var room in request.Rooms!)
         {
             var trimmedLab = room.RoomLab!.Trim();
-            if (occupiedRoomSet.Contains(trimmedLab))
+            var roomConflict = overlappingShifts.FirstOrDefault(item =>
+                string.Equals(item.RoomLab.Trim(), trimmedLab, StringComparison.OrdinalIgnoreCase));
+            if (roomConflict is not null)
             {
+                var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomConflict.StartTime, roomConflict.EndTime);
                 return Result<BatchOpenExamShiftsResponse>.Failure(
-                    $"CONFLICT: Phòng thi '{trimmedLab}' đã có ca thi khác hoạt động trùng khung giờ đã chọn.");
+                    $"CONFLICT: Phòng thi '{trimmedLab}' đã có ca '{roomConflict.ShiftName}' ({window}). Vui lòng chọn phòng khác hoặc đổi khung giờ.");
             }
 
-            if (room.ProctorUserId.HasValue && occupiedStaffSet.Contains(room.ProctorUserId.Value))
+            if (room.ProctorUserId.HasValue)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure(
-                    $"CONFLICT: Giám thị '{referencedUsers[room.ProctorUserId.Value].FullName}' đã được phân công ca thi khác trùng khung giờ.");
+                var proctorConflict = overlappingShifts.FirstOrDefault(item =>
+                    item.ProctorUserId == room.ProctorUserId.Value || item.ExaminerUserId == room.ProctorUserId.Value);
+                if (proctorConflict is not null)
+                {
+                    var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorConflict.StartTime, proctorConflict.EndTime);
+                    return Result<BatchOpenExamShiftsResponse>.Failure(
+                        $"CONFLICT: Giám thị '{referencedUsers[room.ProctorUserId.Value].FullName}' đang coi/chấm ca '{proctorConflict.ShiftName}' tại {proctorConflict.RoomLab} ({window}). Vui lòng chọn Giám thị khác hoặc đổi khung giờ.");
+                }
             }
 
-            if (room.ExaminerUserId.HasValue && occupiedStaffSet.Contains(room.ExaminerUserId.Value))
+            if (room.ExaminerUserId.HasValue)
             {
-                return Result<BatchOpenExamShiftsResponse>.Failure(
-                    $"CONFLICT: Giám khảo '{referencedUsers[room.ExaminerUserId.Value].FullName}' đã được phân công ca thi khác trùng khung giờ.");
+                var examinerConflict = overlappingShifts.FirstOrDefault(item =>
+                    item.ExaminerUserId == room.ExaminerUserId.Value || item.ProctorUserId == room.ExaminerUserId.Value);
+                if (examinerConflict is not null)
+                {
+                    var window = OfficialExamSchedulingHelper.FormatVietnamTimeRange(examinerConflict.StartTime, examinerConflict.EndTime);
+                    return Result<BatchOpenExamShiftsResponse>.Failure(
+                        $"CONFLICT: Giám khảo '{referencedUsers[room.ExaminerUserId.Value].FullName}' đang chấm/coi ca '{examinerConflict.ShiftName}' tại {examinerConflict.RoomLab} ({window}). Vui lòng chọn Giám khảo khác hoặc đổi khung giờ.");
+                }
             }
         }
 
         var nowUtc = DateTime.UtcNow;
+        if (session.RequiredSetCount is int requested && session.ExamDistributionMode == OralExamination.Domain.Enums.ExamDistributionModes.SharedPerShift)
+        {
+            var rooms = await ExamPaperRules.ActiveRooms(context, [session.Id]).ToListAsync(cancellationToken);
+            var slots = rooms.Select(r => (r.OriginalStart, r.OriginalEnd)).Append((startTimeUtc, endTimeUtc)).Distinct().Count();
+            if (slots > requested)
+                return Result<BatchOpenExamShiftsResponse>.Failure(
+                    $"CONFLICT: Cần ít nhất {slots} bộ đề cho {slots} ca thi. Số bộ đề đã yêu cầu là {requested}.");
+        }
+
         var createdShifts = new List<RealExamSessionShift>(request.Rooms.Count);
         foreach (var room in request.Rooms)
         {
             var trimmedLab = room.RoomLab!.Trim();
+            var shiftName = request.Rooms.Count == 1
+                ? normalizedGroupName
+                : $"{normalizedGroupName} - {trimmedLab}";
             createdShifts.Add(new RealExamSessionShift
             {
                 Id = Guid.NewGuid(),
                 SessionId = session.Id,
-                ShiftName = $"{normalizedGroupName} - {trimmedLab}",
+                ShiftName = shiftName,
                 RoomLab = trimmedLab,
                 MaxSeats = room.MaxSeats,
+                OriginalStartTime = startTimeUtc,
+                OriginalEndTime = endTimeUtc,
                 StartTime = startTimeUtc,
                 EndTime = endTimeUtc,
                 ProctorUserId = room.ProctorUserId,
@@ -333,7 +393,9 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
                 EnforceUniqueDevice: shift.EnforceUniqueDevice,
                 EnableKeyboardLockdown: shift.EnableKeyboardLockdown,
                 EnableFocusMonitoring: shift.EnableFocusMonitoring,
-                PolicyVersion: shift.PolicyVersion))
+                PolicyVersion: shift.PolicyVersion,
+                OriginalStartTime: shift.OriginalStartTime,
+                OriginalEndTime: shift.OriginalEndTime))
             .ToList();
 
         return Result<BatchOpenExamShiftsResponse>.Success(new BatchOpenExamShiftsResponse(

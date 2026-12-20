@@ -1,5 +1,7 @@
+import { groupRows, paperConfig, roleError } from './paperPresentation'
+import type { ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
 import type { ExamQuestionItemDraft } from '@/components/official-exams/QuestionSubItemsEditor'
-import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
+import { isEnglishCourseCode, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import {
   hasValidScorePrecision,
   isSafeQuestionImageUrl,
@@ -30,12 +32,20 @@ import type {
 export type { ExamQuestionItemDraft }
 export type DraftOrigin = 'manual' | 'ai' | 'bank'
 
-export interface SlotQuestionConstraints {
+interface PresentationConstraints {
+  questionTypeCode?: string | null
+  itemGroups?: ItemGroupRule[] | null
+  roleplayRules?: RoleplayRules | null
+}
+export interface SlotQuestionConstraints extends PresentationConstraints {
   archetypeCode?: QuestionArchetype
   gradingMode?: SlotGradingMode | null
   minSubItems?: number
   maxSubItems?: number
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
+  durationSeconds?: number | null
 }
 
 export interface PaperQuestionDraft {
@@ -60,7 +70,7 @@ export interface PaperQuestionDraft {
   bloomLevel: BloomLevel
   rubric: RubricDraft
 }
-export interface QuestionSlot {
+export interface QuestionSlot extends PresentationConstraints {
   difficulty: QuestionDifficulty
   question: PaperQuestionDraft
   step: 1 | 2
@@ -81,14 +91,19 @@ export interface QuestionSlot {
   hasFollowUp?: boolean
   maxFollowUpQuestions?: number
   durationSeconds?: number | null
-  prepSeconds?: number | null
   minSubItems?: number
   maxSubItems?: number
   maxAudioPlays?: number | null
+  maxReRecordings?: number
+  allowRecordingPlayback?: boolean
   allowNotepad?: boolean
   keepStimulusVisible?: boolean
   contextSourceSlotId?: string | null
   contextSourceGlobalOrderIndex?: number | null
+  sectionScoringRuleNotes?: string | null
+  sectionAuthoringGuidelineNotes?: string | null
+  slotScoringRuleNotes?: string | null
+  slotAuthoringGuidelineNotes?: string | null
 }
 export const difficulties: QuestionDifficulty[] = ['easy', 'medium', 'hard']
 export const bloomOptions: BloomLevel[] = [
@@ -139,6 +154,15 @@ export function createEmptySubItems(count: number): ExamQuestionItemDraft[] {
     internalWeightInput: '1',
     promptTtsAudioKey: null,
   }))
+}
+
+export function initialSlotItems(slot: Pick<QuestionSlot, 'minSubItems' | 'itemGroups'>) {
+  const rows = groupRows(slot.itemGroups)
+  return createEmptySubItems(slot.minSubItems ?? 0).map((item, i) =>
+    rows[i]
+      ? { ...item, internalWeight: rows[i].weight, internalWeightInput: String(rows[i].weight) }
+      : item,
+  )
 }
 
 export function mapDtoItemsToDraft(
@@ -222,25 +246,39 @@ export function validateAuthoringConfigJson(raw?: string | null): string | null 
 export function slotToConstraints(
   slot?: Pick<
     QuestionSlot,
-    'archetypeCode' | 'gradingMode' | 'minSubItems' | 'maxSubItems' | 'maxAudioPlays'
+    | keyof PresentationConstraints
+    | 'archetypeCode'
+    | 'gradingMode'
+    | 'minSubItems'
+    | 'maxSubItems'
+    | 'maxAudioPlays'
+    | 'durationSeconds'
   > | null,
 ): SlotQuestionConstraints | undefined {
   if (!slot) return undefined
   if (
+    !slot.questionTypeCode &&
+    !slot.roleplayRules &&
+    !slot.itemGroups &&
     slot.archetypeCode === undefined &&
     slot.gradingMode == null &&
     slot.minSubItems === undefined &&
     slot.maxSubItems === undefined &&
-    slot.maxAudioPlays == null
+    slot.maxAudioPlays == null &&
+    slot.durationSeconds == null
   ) {
     return undefined
   }
   return {
+    questionTypeCode: slot.questionTypeCode,
+    itemGroups: slot.itemGroups,
+    roleplayRules: slot.roleplayRules,
     archetypeCode: slot.archetypeCode,
     gradingMode: slot.gradingMode,
     minSubItems: slot.minSubItems,
     maxSubItems: slot.maxSubItems,
     maxAudioPlays: slot.maxAudioPlays,
+    durationSeconds: slot.durationSeconds ?? null,
   }
 }
 
@@ -262,8 +300,15 @@ export function isStepOneErrorKey(key: string): boolean {
 }
 
 export function slotRequiresAudio(
-  slot?: Pick<QuestionSlot, 'maxAudioPlays'> | null,
+  slot?: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode' | 'archetypeCode'> | null,
 ): boolean {
+  if (
+    slot?.questionTypeCode === 'AUDIO_QA' ||
+    (slot?.archetypeCode && normalizeQuestionArchetype(slot.archetypeCode) === 'AUDIO_PROMPT_ORAL')
+  ) {
+    return false
+  }
+  if (slot?.questionTypeCode === 'LISTENING_SPEAKING') return true
   return typeof slot?.maxAudioPlays === 'number' && slot.maxAudioPlays > 0
 }
 
@@ -274,7 +319,7 @@ export function slotHasSubItemBounds(
 }
 
 export function slotMatchesAudio(
-  slot: Pick<QuestionSlot, 'maxAudioPlays'>,
+  slot: Pick<QuestionSlot, 'maxAudioPlays' | 'questionTypeCode' | 'archetypeCode'>,
   hasAudio?: boolean,
 ): boolean {
   if (!slotRequiresAudio(slot)) return true
@@ -292,7 +337,167 @@ export function slotMatchesSubItems(
   return count >= min && count <= max
 }
 
-export function emptyQuestion(cloId = ''): PaperQuestionDraft {
+export function buildDefaultEnglishRubric(archetype?: QuestionArchetype): RubricDraft {
+  if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
+    return {
+      name: 'Part 1 Cloze Speaking Rubric (PEN)',
+      description: 'Chấm độ chính xác 5 từ mục tiêu (gồm âm cuối -s/-es/-ed) và phát âm.',
+      totalMaxScore: 10,
+      criteria: [
+        {
+          criterionName: 'Word Accuracy & Grammar Endings (-s/-es/-ed)',
+          description:
+            '1.0 điểm cho mỗi từ đọc đúng & rõ; 0.5 điểm nếu thiếu âm cuối -s/-es/-ed; 0 điểm nếu sai từ/bỏ trống.',
+          maxScore: 6,
+          weight: 0.6,
+          bloomLevel: 'Remember',
+          orderIndex: 1,
+        },
+        {
+          criterionName: 'Pronunciation',
+          description: 'Độ chuẩn âm vị, trọng âm từ và khả năng nghe rõ trên 5 từ mục tiêu.',
+          maxScore: 4,
+          weight: 0.4,
+          bloomLevel: 'Remember',
+          orderIndex: 2,
+        },
+      ],
+    }
+  }
+  if (archetype === 'STIMULUS_MULTI_ORAL') {
+    return {
+      name: 'Part 2 Comprehension & Speaking Rubric (PEN)',
+      description: 'Chấm mức độ hiểu nội dung câu hỏi và phát âm rõ ràng.',
+      totalMaxScore: 10,
+      criteria: [
+        {
+          criterionName: 'Comprehension & Answer Accuracy',
+          description: 'Trả lời đúng trọng tâm nội dung bài đọc / bài nghe theo từng câu hỏi.',
+          maxScore: 7,
+          weight: 0.7,
+          bloomLevel: 'Understand',
+          orderIndex: 1,
+        },
+        {
+          criterionName: 'Pronunciation & Intelligibility',
+          description: 'Phát âm dễ hiểu, trọng âm và ngữ điệu rõ ràng.',
+          maxScore: 3,
+          weight: 0.3,
+          bloomLevel: 'Apply',
+          orderIndex: 2,
+        },
+      ],
+    }
+  }
+  if (archetype === 'TEXT_WRITING') {
+    return {
+      name: 'Part 3 Writing Rubric (PEN)',
+      description: '4 tiêu chí chấm bài viết Tiếng Anh theo chuẩn PEN.',
+      totalMaxScore: 10,
+      criteria: [
+        {
+          criterionName: 'Task Achievement',
+          description: 'Đáp ứng đầy đủ yêu cầu đề bài, số từ và ý chính.',
+          maxScore: 2.5,
+          weight: 0.25,
+          bloomLevel: 'Apply',
+          orderIndex: 1,
+        },
+        {
+          criterionName: 'Coherence & Cohesion',
+          description: 'Bố cục mạch lạc, liên kết câu và đoạn tự nhiên.',
+          maxScore: 2.5,
+          weight: 0.25,
+          bloomLevel: 'Apply',
+          orderIndex: 2,
+        },
+        {
+          criterionName: 'Lexical Resource',
+          description: 'Vốn từ phù hợp chủ đề, dùng từ và chính tả chính xác.',
+          maxScore: 2.5,
+          weight: 0.25,
+          bloomLevel: 'Apply',
+          orderIndex: 3,
+        },
+        {
+          criterionName: 'Grammatical Range & Accuracy',
+          description: 'Cấu trúc ngữ pháp đa dạng, chia thì và dấu câu chính xác.',
+          maxScore: 2.5,
+          weight: 0.25,
+          bloomLevel: 'Apply',
+          orderIndex: 4,
+        },
+      ],
+    }
+  }
+  return {
+    name: 'Part 4 Speaking Rubric (PEN)',
+    description: '5 tiêu chí chấm nói Tiếng Anh theo chuẩn PEN (mỗi tiêu chí 2.0 điểm).',
+    totalMaxScore: 10,
+    criteria: [
+      {
+        criterionName: 'Pronunciation',
+        description: 'Âm vị, trọng âm, ngữ điệu và độ rõ ràng.',
+        maxScore: 2,
+        weight: 0.2,
+        bloomLevel: 'Apply',
+        orderIndex: 1,
+      },
+      {
+        criterionName: 'Grammar',
+        description: 'Độ chính xác và đa dạng cấu trúc ngữ pháp.',
+        maxScore: 2,
+        weight: 0.2,
+        bloomLevel: 'Apply',
+        orderIndex: 2,
+      },
+      {
+        criterionName: 'Vocabulary',
+        description: 'Độ phong phú và phù hợp của từ vựng theo ngữ cảnh.',
+        maxScore: 2,
+        weight: 0.2,
+        bloomLevel: 'Apply',
+        orderIndex: 3,
+      },
+      {
+        criterionName: 'Fluency',
+        description: 'Độ trôi chảy, tốc độ nói tự nhiên và ít ngập ngừng.',
+        maxScore: 2,
+        weight: 0.2,
+        bloomLevel: 'Apply',
+        orderIndex: 4,
+      },
+      {
+        criterionName: 'Content / Task Completion',
+        description: 'Mức độ hoàn thành yêu cầu đề bài và triển khai ý.',
+        maxScore: 2,
+        weight: 0.2,
+        bloomLevel: 'Apply',
+        orderIndex: 5,
+      },
+    ],
+  }
+}
+
+export function emptyQuestion(
+  cloId = '',
+  options?: { isEnglishCourse?: boolean; archetypeCode?: QuestionArchetype },
+): PaperQuestionDraft {
+  const defaultRubric = options?.isEnglishCourse
+    ? buildDefaultEnglishRubric(options.archetypeCode)
+    : {
+        name: '',
+        description: '',
+        totalMaxScore: 10,
+        criteria: [1, 2].map((i) => ({
+          criterionName: '',
+          description: '',
+          maxScore: 5,
+          weight: 0.5,
+          bloomLevel: 'Apply' as BloomLevel,
+          orderIndex: i,
+        })),
+      }
   return {
     origin: 'manual',
     title: '',
@@ -302,28 +507,49 @@ export function emptyQuestion(cloId = ''): PaperQuestionDraft {
     imageDescription: '',
     keyPoints: [],
     cloId,
+    archetypeCode: options?.archetypeCode,
     audioObjectKey: null,
     audioPreviewUrl: null,
     hasAudio: false,
     authoringConfigJson: null,
     items: [],
     bloomLevel: 'Apply',
-    rubric: {
-      name: '',
-      description: '',
-      totalMaxScore: 10,
-      criteria: [1, 2].map((i) => ({
-        criterionName: '',
-        description: '',
-        maxScore: 5,
-        weight: 0.5,
-        bloomLevel: 'Apply',
-        orderIndex: i,
-      })),
-    },
+    rubric: defaultRubric,
   }
 }
+function isPristineDefaultEnglishRubric(
+  rubric: RubricDraft,
+  archetypeCode?: QuestionArchetype,
+): boolean {
+  const candidates: RubricDraft[] = archetypeCode
+    ? [buildDefaultEnglishRubric(archetypeCode)]
+    : [
+        buildDefaultEnglishRubric('ORAL_CLOZE_READ_ALOUD'),
+        buildDefaultEnglishRubric('STIMULUS_MULTI_ORAL'),
+        buildDefaultEnglishRubric('TEXT_WRITING'),
+        buildDefaultEnglishRubric('AI_ROLEPLAY'),
+      ]
+  return candidates.some(
+    (tpl) =>
+      rubric.name === tpl.name &&
+      rubric.description === tpl.description &&
+      rubric.criteria.length === tpl.criteria.length &&
+      rubric.criteria.every((c, idx) => {
+        const expected = tpl.criteria[idx]
+        return (
+          c.criterionName === expected.criterionName &&
+          c.description === expected.description &&
+          Math.abs(c.maxScore - expected.maxScore) < 0.001 &&
+          Math.abs(c.weight - expected.weight) < 0.001
+        )
+      }),
+  )
+}
+
 export function touched(q: PaperQuestionDraft) {
+  const hasCustomRubric =
+    !isPristineDefaultEnglishRubric(q.rubric, q.archetypeCode) &&
+    Boolean(q.rubric.name || q.rubric.criteria.some((c) => c.criterionName || c.description))
   return Boolean(
     q.id ||
       q.title ||
@@ -334,10 +560,12 @@ export function touched(q: PaperQuestionDraft) {
       q.authoringConfigJson ||
       (q.items ?? []).some(
         (item) =>
-          item.promptText.trim() || item.expectedAnswer.trim() || item.scoringNotes.trim(),
+          item.promptText.trim() ||
+          item.expectedAnswer.trim() ||
+          item.scoringNotes.trim() ||
+          item.promptTtsAudioKey?.trim(),
       ) ||
-      q.rubric.name ||
-      q.rubric.criteria.some((c) => c.criterionName || c.description),
+      hasCustomRubric,
   )
 }
 export function questionErrors(
@@ -346,6 +574,7 @@ export function questionErrors(
   targetCloId?: string | null,
   targetBloomLevel?: BloomLevel | null,
   slotRules?: SlotQuestionConstraints,
+  options?: { isEnglishCourse?: boolean },
 ) {
   const errors: Record<string, string> = {}
   const isReadOnlyBankQuestion = q.origin === 'bank' && Boolean(q.id || q.originId)
@@ -366,10 +595,10 @@ export function questionErrors(
       errors.cloId = 'Chọn CLO đang hoạt động trong phạm vi được giao.'
     }
   } else if (trimmedCloId) {
-    if (!clos.some((c) => c.id === trimmedCloId && c.isActive)) {
+    if (!options?.isEnglishCourse && !clos.some((c) => c.id === trimmedCloId && c.isActive)) {
       errors.cloId = 'Chọn CLO đang hoạt động trong phạm vi được giao.'
     }
-  } else if (!isReadOnlyBankQuestion) {
+  } else if (!isReadOnlyBankQuestion && !options?.isEnglishCourse) {
     errors.cloId = 'Chọn CLO đang hoạt động trong phạm vi được giao.'
   }
   if (!bloomOptions.includes(q.bloomLevel)) errors.bloomLevel = 'Chọn bậc Bloom hợp lệ.'
@@ -413,6 +642,9 @@ export function questionErrors(
       if (!item.promptText.trim()) {
         errors[`item-${idx}-prompt`] = 'Vui lòng nhập nội dung câu hỏi con.'
       }
+      if (slotRules?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && /\s/u.test(item.promptText.trim())) {
+        errors[`item-${idx}-prompt`] = 'Mỗi mục chỉ chứa một từ.'
+      }
       if (!item.expectedAnswer.trim()) {
         errors[`item-${idx}-expected`] = 'Vui lòng nhập đáp án chuẩn cho câu hỏi con.'
       }
@@ -426,7 +658,30 @@ export function questionErrors(
       }
     })
   }
-  const configError = validateAuthoringConfigJson(q.authoringConfigJson)
+  if (
+    (slotRules?.questionTypeCode === 'AUDIO_QA' ||
+      (slotRules?.archetypeCode &&
+        normalizeQuestionArchetype(slotRules.archetypeCode) === 'AUDIO_PROMPT_ORAL')) &&
+    q.origin !== 'bank'
+  ) {
+    const clips = items.map((i) => i.promptTtsAudioKey?.trim())
+    if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length)
+      errors.items = 'Mỗi câu cần một tệp âm thanh riêng.'
+  }
+  const cloze = slotRules?.itemGroups?.[0]
+  if (cloze?.passageCount) {
+    const parts = q.content.trim().split(/\r?\n[ \t]*\r?\n/)
+    const blanks = [...q.content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
+    if (parts.length !== cloze.passageCount || parts.some(p => !/\[\d+:/.test(p)) ||
+      blanks.length !== cloze.count || blanks.some(([,number,hint],i) => {
+        const target = items[i]?.promptText.trim()
+        return Number(number) !== i+1 || !target || !target.startsWith(hint.replace(/_+$/, '')) ||
+          target.length !== hint.length || target !== items[i]?.expectedAnswer.trim()
+      })) errors.content = 'Mỗi đoạn cần ít nhất một chỗ khuyết. Kiểm tra tổng số từ và thứ tự gợi ý.'
+  }
+  const configError =
+    validateAuthoringConfigJson(paperConfig(q.authoringConfigJson, slotRules?.itemGroups)) ??
+    roleError(q.authoringConfigJson, slotRules?.roleplayRules)
   if (configError) {
     errors.authoringConfig = configError
   }
@@ -614,13 +869,16 @@ export function initialSlots(
         )
       }
       if (matchIndex < 0) {
-        matchIndex = pool.findIndex((q) => isEligibleLegacy(q) && q.difficulty === bpSlot.difficulty)
+        matchIndex = pool.findIndex(
+          (q) => isEligibleLegacy(q) && q.difficulty === bpSlot.difficulty,
+        )
       }
       if (matchIndex >= 0) {
         matchedByIndex[entryIndex] = pool.splice(matchIndex, 1)[0]
       }
     })
 
+    const isEnglish = isEnglishCourseCode(officialBlueprint.courseCode)
     return slotEntries.map(({ section, bpSlot }, entryIndex) => {
       const matched = matchedByIndex[entryIndex]
       const fallbackCloId = bpSlot.cloId ?? clos[0]?.id ?? ''
@@ -628,14 +886,16 @@ export function initialSlots(
       const slotArchetype = bpSlot.archetypeCode
         ? normalizeQuestionArchetype(bpSlot.archetypeCode)
         : undefined
-      const seededItems =
-        (bpSlot.minSubItems ?? 0) > 0 ? createEmptySubItems(bpSlot.minSubItems ?? 0) : []
+      const seededItems = (bpSlot.minSubItems ?? 0) > 0 ? initialSlotItems(bpSlot) : []
       return {
         difficulty: bpSlot.difficulty,
         question: matched
           ? savedQuestion(matched)
           : {
-              ...emptyQuestion(fallbackCloId),
+              ...emptyQuestion(fallbackCloId, {
+                isEnglishCourse: isEnglish,
+                archetypeCode: slotArchetype,
+              }),
               bloomLevel: resolveSlotBloomLevel(slotBloomLevel),
               questionTypeId: bpSlot.questionTypeId,
               archetypeCode: slotArchetype,
@@ -659,14 +919,22 @@ export function initialSlots(
         hasFollowUp: bpSlot.hasFollowUp,
         maxFollowUpQuestions: bpSlot.maxFollowUpQuestions,
         durationSeconds: bpSlot.durationSeconds ?? null,
-        prepSeconds: bpSlot.prepSeconds ?? null,
+        questionTypeCode: bpSlot.questionTypeCode,
+        itemGroups: bpSlot.itemGroups,
+        roleplayRules: bpSlot.roleplayRules,
         minSubItems: bpSlot.minSubItems,
         maxSubItems: bpSlot.maxSubItems,
+        maxReRecordings: bpSlot.maxReRecordings,
+        allowRecordingPlayback: bpSlot.allowRecordingPlayback,
         maxAudioPlays: bpSlot.maxAudioPlays ?? null,
         allowNotepad: bpSlot.allowNotepad,
         keepStimulusVisible: bpSlot.keepStimulusVisible,
         contextSourceSlotId: bpSlot.contextSourceSlotId ?? null,
         contextSourceGlobalOrderIndex: bpSlot.contextSourceGlobalOrderIndex ?? null,
+        sectionScoringRuleNotes: section.scoringRuleNotes ?? null,
+        sectionAuthoringGuidelineNotes: section.authoringGuidelineNotes ?? null,
+        slotScoringRuleNotes: bpSlot.scoringRuleNotes ?? null,
+        slotAuthoringGuidelineNotes: bpSlot.authoringGuidelineNotes ?? null,
       }
     })
   }
@@ -686,7 +954,9 @@ export function paperReady(
   blueprint: ExamBlueprint,
   clos: CourseClo[],
   officialBlueprint?: OfficialBlueprintDto | null,
+  courseCode?: string | null,
 ) {
+  const isEnglish = isEnglishCourseCode(officialBlueprint?.courseCode ?? courseCode)
   const effectiveClos = resolveBlueprintActiveClos(clos, blueprint, officialBlueprint)
   const bpSlots =
     officialBlueprint?.sections && officialBlueprint.sections.length > 0
@@ -697,9 +967,10 @@ export function paperReady(
     paper.questions.length !== expectedTotal ||
     new Set(paper.questions.map((q) => q.sourceQuestionId ?? q.questionId)).size !==
       paper.questions.length ||
-    !difficulties.every(
-      (d) => paper.questions.filter((q) => q.difficulty === d).length === blueprint[`${d}Count`],
-    )
+    (!isEnglish &&
+      !difficulties.every(
+        (d) => paper.questions.filter((q) => q.difficulty === d).length === blueprint[`${d}Count`],
+      ))
   ) {
     return false
   }
@@ -711,7 +982,7 @@ export function paperReady(
       if (q.structureSlotId) {
         if (!matchedSlot || coveredSlotIds.has(matchedSlot.id)) return false
         coveredSlotIds.add(matchedSlot.id)
-        if (matchedSlot.difficulty !== q.difficulty) return false
+        if (!isEnglish && matchedSlot.difficulty !== q.difficulty) return false
         if (q.questionTypeId && matchedSlot.questionTypeId !== q.questionTypeId) return false
       }
       return (
@@ -720,15 +991,21 @@ export function paperReady(
             savedQuestion(q),
             effectiveClos,
             matchedSlot?.cloId,
-            matchedSlot?.bloomLevel,
+            isEnglish ? null : matchedSlot?.bloomLevel,
             slotToConstraints(matchedSlot),
+            { isEnglishCourse: isEnglish },
           ),
         ).length === 0
       )
     })
   }
   return paper.questions.every(
-    (q) => Object.keys(questionErrors(savedQuestion(q), effectiveClos)).length === 0,
+    (q) =>
+      Object.keys(
+        questionErrors(savedQuestion(q), effectiveClos, undefined, undefined, undefined, {
+          isEnglishCourse: isEnglish,
+        }),
+      ).length === 0,
   )
 }
 export function slotMatchesQuestion(
@@ -741,6 +1018,7 @@ export function slotMatchesQuestion(
     requireClo?: boolean
     requireBloom?: boolean
     requireV4Constraints?: boolean
+    ignoreDifficulty?: boolean
   },
   bloomLevel?: BloomLevel | null,
   v4Meta?: {
@@ -752,8 +1030,12 @@ export function slotMatchesQuestion(
   const requireClo = options?.requireClo ?? true
   const requireBloom = options?.requireBloom ?? true
   const requireV4Constraints = options?.requireV4Constraints ?? true
-  if (slot.difficulty !== difficulty) return false
-  if (requireQuestionType && slot.questionTypeId && slot.questionTypeId !== (questionTypeId ?? null)) {
+  if (!options?.ignoreDifficulty && slot.difficulty !== difficulty) return false
+  if (
+    requireQuestionType &&
+    slot.questionTypeId &&
+    slot.questionTypeId !== (questionTypeId ?? null)
+  ) {
     return false
   }
   if (requireClo && slot.targetCloId && slot.targetCloId !== (cloId ?? null)) return false
@@ -833,6 +1115,7 @@ export function canFitBankSelection(
     itemCount?: number
     hasAudio?: boolean
   }>,
+  options?: { ignoreDifficulty?: boolean; ignoreBloom?: boolean },
 ): boolean {
   if (items.length === 0) return true
   if (items.length > slots.length) return false
@@ -849,8 +1132,9 @@ export function canFitBankSelection(
             {
               requireQuestionType: true,
               requireClo: true,
-              requireBloom: true,
+              requireBloom: !options?.ignoreBloom,
               requireV4Constraints: true,
+              ignoreDifficulty: options?.ignoreDifficulty,
             },
             item.bloomLevel,
             {
@@ -872,9 +1156,11 @@ export function canFitBankSelection(
 export function placementPlan(
   slots: QuestionSlot[],
   incoming: { difficulty: QuestionDifficulty; question: PaperQuestionDraft }[],
-  options?: { emptyOnly?: boolean },
+  options?: { emptyOnly?: boolean; ignoreDifficulty?: boolean; ignoreBloom?: boolean },
 ) {
   const emptyOnly = options?.emptyOnly ?? false
+  const ignoreDifficulty = options?.ignoreDifficulty ?? false
+  const ignoreBloom = options?.ignoreBloom ?? false
   const aiIneligibleArchetypes = new Set([
     'ORAL_REPRODUCTION',
     'ORAL_CLOZE_READ_ALOUD',
@@ -897,7 +1183,13 @@ export function placementPlan(
           item.difficulty,
           item.question.questionTypeId,
           item.question.cloId,
-          { requireQuestionType: !isAiDraft, requireClo, requireBloom, requireV4Constraints: true },
+          {
+            requireQuestionType: !isAiDraft,
+            requireClo,
+            requireBloom,
+            requireV4Constraints: true,
+            ignoreDifficulty,
+          },
           item.question.bloomLevel,
           { itemCount, hasAudio },
         )
@@ -913,7 +1205,7 @@ export function placementPlan(
     )
   }
 
-  const strictLists = incoming.map((item) => getCandidates(item, true, true))
+  const strictLists = incoming.map((item) => getCandidates(item, true, !ignoreBloom))
   let assignment = matchBipartite(strictLists, slots.length)
 
   if (

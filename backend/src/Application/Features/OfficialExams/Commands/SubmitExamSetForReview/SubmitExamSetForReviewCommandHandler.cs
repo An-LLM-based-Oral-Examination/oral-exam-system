@@ -61,7 +61,7 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
 
         var examSet = await context.ExamSets
             .Include(es => es.Course).ThenInclude(c => c.AcademicProgram)
-            .Include(es => es.Assignment)
+            .Include(es => es.Assignment).ThenInclude(a => a!.Session)
             .Include(es => es.ExamSetQuestions)
                 .ThenInclude(esq => esq.ExamQuestion).ThenInclude(q => q.Rubric).ThenInclude(r => r.Criteria)
             .FirstOrDefaultAsync(es => es.Id == request.ExamSetId, cancellationToken);
@@ -88,10 +88,17 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         if (!examSet.IsActive)
             return Result.Failure("CONFLICT: Bộ đề đã bị xóa mềm, không thể gửi duyệt.");
 
+        if (examSet.IsSampleSet)
+            return Result.Failure("UNPROCESSABLE: Bộ đề mẫu không đi qua quy trình gửi duyệt.");
+
         if (request.ChangeAssignment)
         {
+            if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
+                return Result.Failure(
+                    "UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
+
             if (actor.Role != UserRole.Lecturer || examSet.IsSampleSet ||
-                examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision) ||
+                examSet.Status != ExamSetStatus.Draft ||
                 await context.OfficialExamSessionSets.AnyAsync(s => s.ExamSetId == examSet.Id, cancellationToken))
                 return Result.Failure(OfficialExamErrors.Forbidden);
 
@@ -118,20 +125,21 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         if (actor.Role == UserRole.Lecturer && !await ExamPaperRules.CanAuthor(context, examSet, request.ActorUserId, request.ActorRole, cancellationToken))
             return Result.Failure(OfficialExamErrors.Forbidden);
 
-        if (examSet.AssignmentId.HasValue)
+        if (examSet.AssignmentId.HasValue
+            && examSet.Assignment is not null
+            && (examSet.Assignment.Deadline <= DateTime.UtcNow
+                || (examSet.Assignment.SessionId.HasValue && examSet.Assignment.Session?.Status != "scheduled")))
         {
-            if (examSet.Status != ExamSetStatus.Draft &&
-                !(request.ChangeAssignment && examSet.Status == ExamSetStatus.NeedsRevision))
-            {
-                return Result.Failure(OfficialExamErrors.ExamSetStatusInvalid);
-            }
+            return Result.Failure("VALIDATION: Phân công soạn đề đã quá hạn nộp hoặc kỳ thi đã đóng.");
         }
-        else if (examSet.Status == ExamSetStatus.Rejected)
+
+        if (examSet.Status is ExamSetStatus.Rejected or ExamSetStatus.NeedsRevision)
         {
             return Result.Failure(
                 "UNPROCESSABLE: EXAM_SET_REJECTED_REQUIRES_EDIT: Bộ đề đã bị trả về/từ chối. Vui lòng chỉnh sửa và lưu lại bản nháp trước khi gửi duyệt lại.");
         }
-        else if (examSet.Status is not (ExamSetStatus.Draft or ExamSetStatus.NeedsRevision))
+
+        if (examSet.Status != ExamSetStatus.Draft)
         {
             return Result.Failure(OfficialExamErrors.ExamSetStatusInvalid);
         }

@@ -66,15 +66,25 @@ public sealed class ProductionSeedPolicyTests
         act.Should().Throw<InvalidOperationException>();
     }
 
-    [Fact]
-    public void AcademicCourseBankImport_DefaultsToTrue_AndAllowsExplicitFalse()
+    [Theory]
+    [InlineData("Development", null, true)]
+    [InlineData("Production", null, false)]
+    [InlineData("Staging", null, false)]
+    [InlineData("Development", "false", false)]
+    [InlineData("Production", "true", true)]
+    [InlineData("Staging", "true", true)]
+    [InlineData("Production", "false", false)]
+    public void AcademicCourseBankImport_DefaultsTrueOnlyInDevelopment_AndHonorsExplicitFlag(
+        string environment,
+        string? value,
+        bool expected)
     {
-        var emptyConfig = new ConfigurationBuilder().Build();
-        DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(emptyConfig).Should().BeTrue();
+        var config = value is null
+            ? new ConfigurationBuilder().Build()
+            : new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["DATABASE_ENABLE_ACADEMIC_IMPORT"] = value }).Build();
 
-        var disabledConfig = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { ["DATABASE_ENABLE_ACADEMIC_IMPORT"] = "false" }).Build();
-        DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(disabledConfig).Should().BeFalse();
+        DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(config, environment).Should().Be(expected);
     }
 
     [Fact]
@@ -82,7 +92,7 @@ public sealed class ProductionSeedPolicyTests
     {
         var invalidConfig = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["DATABASE_ENABLE_ACADEMIC_IMPORT"] = "maybe" }).Build();
-        var actInvalid = () => DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(invalidConfig);
+        var actInvalid = () => DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(invalidConfig, "Production");
         actInvalid.Should().Throw<InvalidOperationException>();
 
         var conflictingConfig = new ConfigurationBuilder().AddInMemoryCollection(
@@ -91,7 +101,7 @@ public sealed class ProductionSeedPolicyTests
                 ["Database:EnableAcademicCourseBankImport"] = "true",
                 ["DATABASE_ENABLE_ACADEMIC_IMPORT"] = "false"
             }).Build();
-        var actConflict = () => DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(conflictingConfig);
+        var actConflict = () => DatabaseSeedPolicy.IsAcademicCourseBankImportEnabled(conflictingConfig, "Development");
         actConflict.Should().Throw<InvalidOperationException>();
     }
 

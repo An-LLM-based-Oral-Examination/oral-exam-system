@@ -60,9 +60,13 @@ public sealed class GetMockExamSessionDetailQueryHandler
         }
 
         var nowUtc = DateTime.UtcNow;
+        var baseDurationForExpiry = session.PausedAt.HasValue
+            ? await MockExamClockHelper.ResolveBaseDurationMinutesAsync(_context, session, cancellationToken)
+            : 0;
         var isExpiredInProgress = string.Equals(session.Status, "in_progress", StringComparison.OrdinalIgnoreCase)
-            && session.PausedAt == null
-            && nowUtc > session.ExpiresAt.AddSeconds(10);
+            && (session.PausedAt == null
+                ? nowUtc > session.ExpiresAt.AddSeconds(10)
+                : MockExamClockHelper.IsSessionExpired(session, nowUtc, baseDurationForExpiry, graceSeconds: 10));
         var isPendingDeferredGrading = string.Equals(session.Status, "submitted", StringComparison.OrdinalIgnoreCase)
             && (!session.TotalScore.HasValue
                 || session.Answers.Any(a => !string.IsNullOrWhiteSpace(a.AnswerText) && a.Status != "graded"));

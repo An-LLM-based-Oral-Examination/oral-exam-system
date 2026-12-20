@@ -990,6 +990,32 @@ public sealed class DualModelGradingOrchestratorTests
     }
 
     [Fact]
+    public async Task TwoWayFailSafe_AiRoleplay_PreservesFollowUpPromptWhenSingleVendorDegrades()
+    {
+        var geminiOkHandler = new StubHttpMessageHandler((_, _, _) => GeminiOk(BuildGradingJson(
+            8.75m, 0.95m, false, "Gemini surviving roleplay feedback",
+            ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+            ("crit-2", 75, 3.75m, "Polymorphism allows a base reference to invoke overridden methods", null))));
+        var openAiOkHandler = new StubHttpMessageHandler((_, _, _) => OpenAiOk(BuildGradingJson(
+            7.50m, 0.94m, false, "OpenAI surviving roleplay feedback",
+            ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+            ("crit-2", 50, 2.5m, "Polymorphism allows a base reference to invoke overridden methods", null))));
+        var failHandler = new StubHttpMessageHandler((_, _, _) =>
+            JsonError(HttpStatusCode.ServiceUnavailable, "Provider outage"));
+
+        var roleplayRequest = CreateCouncilRequest();
+        roleplayRequest.QuestionArchetype = OralExamination.Domain.Enums.QuestionArchetype.AiRoleplay;
+
+        var resOpenAiDown = await CreateOrchestrator(geminiOkHandler, failHandler).GradeAnswerAsync(roleplayRequest);
+        resOpenAiDown.SuspiciousReason.Should().Contain("[DUAL_MODEL_DEGRADED]");
+        resOpenAiDown.FollowUpPrompt.Should().Be("Can you compare compile-time and runtime polymorphism?");
+
+        var resGeminiDown = await CreateOrchestrator(failHandler, openAiOkHandler).GradeAnswerAsync(roleplayRequest);
+        resGeminiDown.SuspiciousReason.Should().Contain("[DUAL_MODEL_DEGRADED_GEMINI_DOWN]");
+        resGeminiDown.FollowUpPrompt.Should().Be("Can you compare compile-time and runtime polymorphism?");
+    }
+
+    [Fact]
     public async Task FeedbackSynthesizer_FallbackChainAndAntiTamper_NeverAltersFinalScoresOrFlags()
     {
         // Subcase A: Gemini synthesizer (gemini-3.5-flash-lite) returns 500 -> falls back to OpenAI (gpt-4.1-mini)
@@ -1839,6 +1865,177 @@ public sealed class DualModelGradingOrchestratorTests
         var ex = await act.Should().ThrowAsync<HttpRequestException>();
 
         ex.Which.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+    }
+
+    [Fact]
+    public async Task Council_FastFailsOverloadedPrimaryModel_AcrossFiveKeys_AndSucceedsOnFallback()
+    {
+        var fiveKeyConfig = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "",
+            ["Gemini:ApiKeys"] = "AIzaFiveKeyOne1111111111,AIzaFiveKeyTwo2222222222,AIzaFiveKeyThree33333333,AIzaFiveKeyFour444444444",
+            ["Gemini:FallbackApiKey"] = "AIzaFiveKeyFallback55555"
+        });
+
+        var stub = new StubHttpMessageHandler((req, _, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("gemini-3.8-flash", StringComparison.Ordinal))
+            {
+                return JsonError(HttpStatusCode.ServiceUnavailable, "503 overloaded primary");
+            }
+
+            if (url.Contains("gemini-3.6-flash", StringComparison.Ordinal))
+            {
+                return JsonError(HttpStatusCode.RequestTimeout, "408 timed-out fallback 1");
+            }
+
+            return GeminiOk(BuildGradingJson(
+                8.75m, 0.91m, false, "Fast-failed to gemini-3.5-flash-lite",
+                ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+                ("crit-2", 75, 3.75m, "Polymorphism allows a base reference to invoke overridden methods", null)));
+        });
+
+        var svc = new GeminiAiGradingService(
+            new HttpClient(stub),
+            fiveKeyConfig,
+            NullLogger<GeminiAiGradingService>.Instance);
+
+        var eval = await svc.GradeCouncilRound1Async(
+            CreateCouncilRequest(),
+            ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
+            35,
+            75,
+            CancellationToken.None);
+
+        eval.ModelUsed.Should().Be("gemini-3.5-flash-lite");
+        eval.Result.Score.Should().Be(8.75m);
+        // Without Polly resilience, 5xx caps at 2 outer attempts (2 total HTTP calls) instead of burning all 5 keys; 408 fast-fails after 1 key.
+        stub.Calls.Count(c => c.Url.Contains("gemini-3.8-flash", StringComparison.Ordinal)).Should().Be(2);
+        stub.Calls.Count(c => c.Url.Contains("gemini-3.6-flash", StringComparison.Ordinal)).Should().Be(1);
+        stub.Calls.Count(c => c.Url.Contains("gemini-3.5-flash-lite", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GeminiCouncil_MalformedHttp200Envelope_RotatesToFallbackModel()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "AIzaMalformedTestKey1111111"
+        });
+
+        var stub = new StubHttpMessageHandler((req, _, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("gemini-3.8-flash", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html><body>502 Bad Gateway</body></html>", Encoding.UTF8, "text/html")
+                };
+            }
+
+            return GeminiOk(BuildGradingJson(
+                8.75m, 0.92m, false, "Rotated after malformed HTTP 200 envelope",
+                ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+                ("crit-2", 75, 3.75m, "Polymorphism allows a base reference to invoke overridden methods", null)));
+        });
+
+        var svc = new GeminiAiGradingService(
+            new HttpClient(stub),
+            config,
+            NullLogger<GeminiAiGradingService>.Instance);
+
+        var eval = await svc.GradeCouncilRound1Async(
+            CreateCouncilRequest(),
+            ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+            35,
+            75,
+            CancellationToken.None);
+
+        eval.ModelUsed.Should().Be("gemini-3.5-flash-lite");
+        eval.Result.Score.Should().Be(8.75m);
+        stub.Calls.Should().Contain(c => c.Url.Contains("gemini-3.8-flash", StringComparison.Ordinal));
+        stub.Calls.Should().Contain(c => c.Url.Contains("gemini-3.5-flash-lite", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GeminiCouncil_StopWithMalformedInnerJson_RotatesToFallbackModel()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["Gemini:ApiKey"] = "AIzaMalformedInnerTestKey111"
+        });
+
+        var stub = new StubHttpMessageHandler((req, _, _) =>
+        {
+            var url = req.RequestUri!.ToString();
+            if (url.Contains("gemini-3.8-flash", StringComparison.Ordinal))
+            {
+                return GeminiOk("{invalid-inner-json-under-stop");
+            }
+
+            return GeminiOk(BuildGradingJson(
+                8.75m, 0.90m, false, "Rotated after STOP invalid inner JSON",
+                ("crit-1", 100, 5.0m, "Encapsulation hides internal state using private fields", null),
+                ("crit-2", 75, 3.75m, "Polymorphism allows a base reference to invoke overridden methods", null)));
+        });
+
+        var svc = new GeminiAiGradingService(
+            new HttpClient(stub),
+            config,
+            NullLogger<GeminiAiGradingService>.Instance);
+
+        var eval = await svc.GradeCouncilRound1Async(
+            CreateCouncilRequest(),
+            ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+            35,
+            75,
+            CancellationToken.None);
+
+        eval.ModelUsed.Should().Be("gemini-3.5-flash-lite");
+        eval.Result.Score.Should().Be(8.75m);
+        stub.Calls.Should().Contain(c => c.Url.Contains("gemini-3.8-flash", StringComparison.Ordinal));
+        stub.Calls.Should().Contain(c => c.Url.Contains("gemini-3.5-flash-lite", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OpenAiJudgeClient_MalformedHttp200Envelope_RotatesToFallbackModel()
+    {
+        var config = BuildConfig(new Dictionary<string, string?>
+        {
+            ["OpenAi:ApiKey"] = "sk-malformed-test-key",
+            ["OpenAi:GradingModel"] = "gpt-5-mini",
+            ["OpenAi:FallbackModels"] = "gpt-4.1-mini"
+        });
+
+        var stub = new StubHttpMessageHandler((_, body, _) =>
+        {
+            if (body.Contains("\"gpt-5-mini\"", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html>proxy gateway error</html>", Encoding.UTF8, "text/html")
+                };
+            }
+
+            return OpenAiOk(BuildGradingJson(
+                7.50m, 0.88m, false, "Rotated to OpenAI fallback after malformed HTTP 200 envelope",
+                ("crit-1", 75, 3.75m, "Encapsulation hides internal state using private fields", null),
+                ("crit-2", 75, 3.75m, "Polymorphism allows a base reference to invoke overridden methods", null)));
+        });
+
+        var client = new OpenAiGradingJudgeClient(
+            new HttpClient(stub),
+            config,
+            NullLogger<OpenAiGradingJudgeClient>.Instance);
+
+        var eval = await client.GradeRound1Async(CreateCouncilRequest(), 35, 75, CancellationToken.None);
+
+        eval.ModelUsed.Should().Be("gpt-4.1-mini");
+        eval.Result.Score.Should().Be(7.50m);
+        stub.Calls.Should().Contain(c => c.Body.Contains("\"gpt-5-mini\"", StringComparison.Ordinal));
+        stub.Calls.Should().Contain(c => c.Body.Contains("\"gpt-4.1-mini\"", StringComparison.Ordinal));
     }
 
     private sealed class OptionCapturingHandler(

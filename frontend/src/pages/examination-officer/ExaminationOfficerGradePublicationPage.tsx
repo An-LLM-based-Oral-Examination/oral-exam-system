@@ -55,6 +55,7 @@ import {
 
 const REVIEWED_TICKET_STATUSES = new Set(['AUDITED', 'PUBLISHED'])
 const INCOMPLETE_TICKET_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
+const SUBMISSION_GRACE_PERIOD_MS = 2 * 60 * 1000
 
 function isKioskAutoLockedPendingReview(item: AuditEvidenceItem): boolean {
   return (
@@ -180,7 +181,7 @@ export function ExaminationOfficerGradePublicationPage() {
   }, [shiftId, load])
 
   const executePublish = async () => {
-    if (actionPendingRef.current || busy || !shiftId) return
+    if (actionPendingRef.current || !canPublish || !shiftId) return
     actionPendingRef.current = true
     setBusy(true)
     setError('')
@@ -321,6 +322,7 @@ export function ExaminationOfficerGradePublicationPage() {
     return evidence.some((item) => item.status.toUpperCase() === 'PUBLISHED')
   }, [evidence, overview, published, shift])
 
+  const gradingFinalized = isAlreadyPublished || Boolean(overview?.gradingFinalizedAt ?? shift?.gradingFinalizedAt)
   const effectiveShiftStatus = (overview?.status ?? shift?.status ?? '').trim().toLowerCase()
   const effectiveEndTime = overview?.endTime ?? shift?.endTime ?? null
   const isShiftEnded = useMemo(() => {
@@ -328,13 +330,13 @@ export function ExaminationOfficerGradePublicationPage() {
     if (effectiveShiftStatus === 'cancelled') return false
     if (!effectiveEndTime) return false
     const endMs = Date.parse(effectiveEndTime)
-    return Number.isFinite(endMs) && referenceNowMs >= endMs
+    return Number.isFinite(endMs) && referenceNowMs >= endMs + SUBMISSION_GRACE_PERIOD_MS
   }, [effectiveEndTime, effectiveShiftStatus, referenceNowMs])
 
   const canMarkAbsent = Boolean(
     !isAlreadyPublished &&
       unmarkedScheduledCount > 0 &&
-      (isShiftEnded || overview?.summary.canMarkAbsent) &&
+      (overview ? Boolean(overview.summary.canMarkAbsent) : isShiftEnded) &&
       typeof officialExamService.markAbsentTickets === 'function',
   )
 
@@ -357,6 +359,9 @@ export function ExaminationOfficerGradePublicationPage() {
       const endMs = effectiveEndTime ? Date.parse(effectiveEndTime) : Number.NaN
       if (!Number.isFinite(endMs) || referenceNowMs < endMs) {
         return 'Ca thi đang diễn ra và chưa tới giờ kết thúc.'
+      }
+      if (referenceNowMs < endMs + SUBMISSION_GRACE_PERIOD_MS) {
+        return 'Ca thi đang trong thời gian ân hạn nộp bài (2 phút sau giờ kết thúc).'
       }
     }
     return null
@@ -388,8 +393,12 @@ export function ExaminationOfficerGradePublicationPage() {
         `Cần Giám khảo chốt điểm toàn bộ ${evidence.length}/${evidence.length} bài (hiện đã chốt ${lockedCount}/${evidence.length}) trước khi công bố điểm.`,
       )
     }
+    if (evidence.length > 0 && !gradingFinalized && unlockedCount === 0) {
+      reasons.push('Giảng viên cần chọn “Hoàn tất hậu kiểm” cho ca này trước khi công bố điểm.')
+    }
     return reasons
   }, [
+    gradingFinalized,
     evidence.length,
     kioskAutoLockedPendingCount,
     lockedCount,
@@ -404,6 +413,7 @@ export function ExaminationOfficerGradePublicationPage() {
     !busy &&
     !loading &&
     !isAlreadyPublished &&
+    gradingFinalized &&
     evidence.length > 0 &&
     ungradedCount === 0 &&
     unlockedCount === 0 &&
@@ -445,9 +455,9 @@ export function ExaminationOfficerGradePublicationPage() {
       },
       {
         key: 'examiner-lock',
-        title: '3. Giám khảo chốt khóa điểm',
+        title: '3. Hoàn tất hậu kiểm toàn ca',
         ready:
-          evidence.length > 0 && unlockedCount === 0 && unresolvedSuspiciousCount === 0,
+          gradingFinalized && evidence.length > 0 && unlockedCount === 0 && unresolvedSuspiciousCount === 0,
         detail:
           evidence.length === 0
             ? 'Chưa có bài chấm'
@@ -455,11 +465,14 @@ export function ExaminationOfficerGradePublicationPage() {
               ? `Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa hậu kiểm`
               : unlockedCount > 0
                 ? `Đã chốt ${lockedCount}/${evidence.length} thí sinh`
-                : `Đã chốt khóa đủ ${lockedCount}/${evidence.length} thí sinh`,
+                : gradingFinalized
+                  ? 'Giảng viên đã hoàn tất hậu kiểm toàn ca'
+                  : 'Chờ giảng viên hoàn tất hậu kiểm toàn ca',
       },
     ],
     [
       effectiveShiftStatus,
+      gradingFinalized,
       evidence.length,
       kioskAutoLockedPendingCount,
       lockedCount,
@@ -574,6 +587,7 @@ export function ExaminationOfficerGradePublicationPage() {
               shiftId: overview.shiftId,
               shiftName: overview.shiftName,
               roomLab: overview.roomLab,
+              shiftStatus: overview.status,
               courseId: overview.courseId,
               semesterId: overview.semesterId ?? undefined,
               startTime: overview.startTime,
@@ -612,7 +626,7 @@ export function ExaminationOfficerGradePublicationPage() {
         />
       ) : null}
 
-      <section className="eo-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <article className={cn(eoUi.statCardStatic, 'group flex-row items-center justify-between gap-3')}>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#3A5A80]">Số bài chấm</p>
@@ -623,7 +637,7 @@ export function ExaminationOfficerGradePublicationPage() {
               <span className="truncate text-xs text-[#416084]">Tổng hồ sơ hậu kiểm trong ca</span>
             </div>
           </div>
-          <span className="eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]">
             <FileBarChart2 className="size-4" strokeWidth={2} aria-hidden="true" />
           </span>
         </article>
@@ -642,10 +656,10 @@ export function ExaminationOfficerGradePublicationPage() {
             </div>
             <span
               className={cn(
-                'eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl text-white',
+                'grid size-9 shrink-0 place-items-center rounded-xl',
                 evidence.length > 0 && lockedCount === evidence.length
-                  ? 'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]'
-                  : 'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] shadow-[0_6px_14px_-4px_rgba(14,116,144,0.42)]',
+                  ? 'bg-[#e8f8f1] text-[#14765e]'
+                  : 'bg-[#E7F3FB] text-[#1C4D8D]',
               )}
             >
               <LockKeyhole className="size-4" strokeWidth={2} aria-hidden="true" />
@@ -654,7 +668,7 @@ export function ExaminationOfficerGradePublicationPage() {
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#D5E6F6]">
             <div
               className={cn(
-                'eo-bar-grow h-full rounded-full transition-[width] duration-300',
+                'h-full rounded-full transition-[width] duration-300',
                 evidence.length > 0 && lockedCount === evidence.length
                   ? 'bg-emerald-600'
                   : 'bg-[#1C4D8D]',
@@ -690,7 +704,7 @@ export function ExaminationOfficerGradePublicationPage() {
           </div>
           <span
             className={cn(
-              'eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl text-white',
+              'grid size-9 shrink-0 place-items-center rounded-xl text-white',
               suspiciousCount > 0
                 ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]'
                 : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
@@ -733,7 +747,7 @@ export function ExaminationOfficerGradePublicationPage() {
           </div>
           <span
             className={cn(
-              'eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl text-white',
+              'grid size-9 shrink-0 place-items-center rounded-xl text-white',
               isAlreadyPublished
                 ? 'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]'
                 : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)]',
@@ -747,7 +761,7 @@ export function ExaminationOfficerGradePublicationPage() {
       {!isAlreadyPublished ? (
         <section
           aria-label="Điều kiện tiên quyết trước khi công bố"
-          className="eo-stagger grid gap-3 md:grid-cols-3"
+          className="grid gap-3 md:grid-cols-3"
         >
           {preflightSteps.map((step) => (
             <div

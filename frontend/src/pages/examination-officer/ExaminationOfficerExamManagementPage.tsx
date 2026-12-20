@@ -31,7 +31,6 @@ import type {
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
 import { eoUi } from '@/components/examination-officer/eoUi'
-import { eoSpotlightHandlers } from '@/components/examination-officer/eoMotion'
 import {
   ExamCardsSkeleton,
   SessionFiveStepProgress,
@@ -1433,7 +1432,7 @@ export function ExaminationOfficerExamManagementPage() {
         0,
       )
       if (totalEffectiveSeats < candidatePreview.validCount) {
-        const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Áp dụng đề xuất" hoặc thêm phòng (tối đa 40 ghế/phòng).`
+        const seatError = `Tổng sức chứa (${totalEffectiveSeats} ghế) chưa đủ để chia ngẫu nhiên ${candidatePreview.validCount} thí sinh trong tệp Excel. Hãy bấm "Theo đề xuất" ở Bước 2 hoặc thêm phòng (tối đa 40 ghế/phòng).`
         setError(seatError)
         return
       }
@@ -1481,7 +1480,9 @@ export function ExaminationOfficerExamManagementPage() {
         : await resolveSession(validatedShifts[0].startTimeLocal)
 
       let shouldAutoAllocateManualCandidates = false
+      let plannedCandidateCount = 0
       if (candidateFile && candidatePreview?.canCommit) {
+        plannedCandidateCount = candidatePreview.validCount
         const importMode: 'REPLACE' | 'APPEND' =
           candidatePreview.mode === 'APPEND'
             ? 'APPEND'
@@ -1498,6 +1499,7 @@ export function ExaminationOfficerExamManagementPage() {
         const manualKey = `${session.id}|${[...manualStudentIds].sort().join(',')}|${[...manualExtraCodes].sort().join(',')}`
         if (committedManualCandidateKeyRef.current === manualKey) {
           shouldAutoAllocateManualCandidates = true
+          plannedCandidateCount = manualCandidateCount
         } else {
           const manualResponse = await officialExamService.addSessionCandidates(session.id, {
             ...(manualStudentIds.length > 0 ? { studentIds: manualStudentIds } : {}),
@@ -1522,6 +1524,7 @@ export function ExaminationOfficerExamManagementPage() {
           }
           committedManualCandidateKeyRef.current = manualKey
           shouldAutoAllocateManualCandidates = resolvedManualCount > 0
+          plannedCandidateCount = resolvedManualCount
         }
       }
 
@@ -1651,27 +1654,40 @@ export function ExaminationOfficerExamManagementPage() {
             shiftItem.rooms.reduce((roomMax, room) => Math.max(roomMax, room.maxSeats), maxVal),
           0,
         )
-        const requiredSetsForAutoAllocate = Math.max(
-          1,
-          Math.min(50, maxPlannedRoomSeats || DEFAULT_SHIFT_CAPACITY),
-        )
+        const seatUpperBound = maxPlannedRoomSeats || DEFAULT_SHIFT_CAPACITY
+        const effectiveRoomDemand =
+          plannedCandidateCount > 0
+            ? Math.min(seatUpperBound, plannedCandidateCount)
+            : seatUpperBound
+        const requiredSetsForAutoAllocate = Math.max(1, Math.min(50, effectiveRoomDemand))
         const effectiveAssignSets =
           shiftForm.assignHandedOverExamSets &&
           (!selectedEligibleCourse ||
             selectedEligibleCourse.handedOverExamSetCount >= requiredSetsForAutoAllocate)
-        const allocation = await officialExamService.autoAllocateStudents(session.id, {
-          shiftIds: createdShiftIds.length > 0 ? createdShiftIds : null,
-          assignHandedOverExamSets: effectiveAssignSets,
-          dryRun: false,
-        })
-        allocatedCount = allocation.newlyAllocatedCount
-        allocatedRooms = allocation.shiftGroups.flatMap((group) =>
-          group.rooms.map((room) => ({
-            roomLab: room.roomLab,
-            assignedNow: room.assignedNow,
-            maxSeats: room.maxSeats,
-          })),
-        )
+        try {
+          const allocation = await officialExamService.autoAllocateStudents(session.id, {
+            shiftIds: createdShiftIds.length > 0 ? createdShiftIds : null,
+            assignHandedOverExamSets: effectiveAssignSets,
+            dryRun: false,
+          })
+          allocatedCount = allocation.newlyAllocatedCount
+          allocatedRooms = allocation.shiftGroups.flatMap((group) =>
+            group.rooms.map((room) => ({
+              roomLab: room.roomLab,
+              assignedNow: room.assignedNow,
+              maxSeats: room.maxSeats,
+            })),
+          )
+        } catch (allocError) {
+          const allocMsg = userMessage(allocError, '')
+          if (/đã được phân bổ phòng thi/i.test(allocMsg)) {
+            toast.info(
+              'Đã tạo phòng thi mới. Toàn bộ thí sinh trong danh sách hiện đã được xếp phòng từ trước — bạn có thể chuyển hoặc thêm thí sinh ở Bước 2.',
+            )
+          } else {
+            throw allocError
+          }
+        }
       }
 
       const totalRooms = validatedShifts.reduce((sum, item) => sum + item.rooms.length, 0)
@@ -1684,6 +1700,7 @@ export function ExaminationOfficerExamManagementPage() {
       )
 
       setCreatedShiftNotice({
+        sessionId: session.id,
         courseCode: selectedCourse.courseCode,
         shiftName: validatedShifts.map((item) => item.shiftName).join(', '),
         roomLab: allLabNames.join(', '),
@@ -1795,7 +1812,7 @@ export function ExaminationOfficerExamManagementPage() {
                 </span>
               </div>
               <p className={eoUi.pageSubtitle}>
-                Quản lý riêng các đợt thi chính thức (Thi lần 1 / Thi lại), thí sinh và ca thi cho môn{' '}
+                Đợt thi (FE / RE), danh sách thí sinh và phòng thi của môn{' '}
                 {selectedCourseWorkspace?.courseCode || 'đã chọn'}.
               </p>
             </div>
@@ -1821,7 +1838,7 @@ export function ExaminationOfficerExamManagementPage() {
               </span>
             </div>
             <p className={eoUi.pageSubtitle}>
-              Chọn một môn học trong học kỳ để vào không gian riêng mở đợt thi (FE / RE), thêm thí sinh và tạo ca thi mà không bị lẫn lộn giữa các môn.
+              Chọn môn học để mở đợt thi (FE / RE), nhập thí sinh và xếp ca thi.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1838,7 +1855,7 @@ export function ExaminationOfficerExamManagementPage() {
       )}
 
       <section className={eoUi.card}>
-        <div className="eo-stagger grid gap-2.5 border-b-[1.5px] border-[#7EAAD6] bg-[linear-gradient(180deg,#DDEBF8_0%,#E8F2FC_100%)] p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2.5 border-b-[1.5px] border-[#7EAAD6] bg-[linear-gradient(180deg,#DDEBF8_0%,#E8F2FC_100%)] p-3.5 sm:grid-cols-2 lg:grid-cols-4">
           {[
             selectedCourseWorkspaceId
               ? {
@@ -1863,10 +1880,9 @@ export function ExaminationOfficerExamManagementPage() {
               label: 'Phòng đã mở',
               value: examSummary.totalRooms,
               icon: CalendarDays,
-              cardClass: 'border-[#42A0BA] bg-[linear-gradient(135deg,#FFFFFF_0%,#E4F7FC_100%)]',
-              iconClass:
-                'bg-[linear-gradient(135deg,#0E7490_0%,#06B6D4_100%)] text-white shadow-[0_6px_14px_-4px_rgba(14,116,144,0.42)]',
-              valueClass: examSummary.totalRooms > 0 ? 'text-[#0B5A70]' : 'text-[#0F2854]',
+              cardClass: 'border-[#9EB7D2] bg-white',
+              iconClass: 'bg-[#E7F3FB] text-[#1C4D8D]',
+              valueClass: examSummary.totalRooms > 0 ? 'text-[#1C4D8D]' : 'text-[#0F2854]',
             },
             {
               label: selectedCourseWorkspaceId ? 'Sắp diễn ra' : 'Đợt thi đã mở',
@@ -1903,7 +1919,7 @@ export function ExaminationOfficerExamManagementPage() {
                   {value}
                 </p>
               </div>
-              <span className={cn('eo-icon-spring grid size-9 shrink-0 place-items-center rounded-xl', iconClass)}>
+              <span className={cn('grid size-9 shrink-0 place-items-center rounded-xl', iconClass)}>
                 <Icon className="size-4" strokeWidth={2} aria-hidden="true" />
               </span>
             </div>
@@ -2012,7 +2028,7 @@ export function ExaminationOfficerExamManagementPage() {
               ) : (
                 <div
                   key={`courses-${semesterFilter}-${courseStatusFilter}`}
-                  className="eo-stagger grid gap-3.5 md:grid-cols-2"
+                  className="grid gap-3.5 md:grid-cols-2"
                 >
                   {visibleCourseWorkspaces.map((course) => {
                     const feSession = course.feSessions[0] ?? null
@@ -2020,7 +2036,6 @@ export function ExaminationOfficerExamManagementPage() {
                     return (
                       <article
                         key={course.courseId}
-                        {...eoSpotlightHandlers}
                         onClick={(event) => {
                           if (shouldIgnoreRowClick(event)) return
                           enterCourseWorkspace(course.courseId)
@@ -2033,7 +2048,7 @@ export function ExaminationOfficerExamManagementPage() {
                         <div className="space-y-3 px-4 pt-3.5 pb-3">
                           <div className="flex items-start gap-3">
                             <span
-                              className="eo-icon-spring mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]"
+                              className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]"
                               aria-hidden="true"
                             >
                               <BookOpen className="size-4" strokeWidth={2} />
@@ -2075,32 +2090,32 @@ export function ExaminationOfficerExamManagementPage() {
                           </div>
 
                           <div className="grid grid-cols-2 gap-2 text-xs">
-                            <div className="rounded-xl border border-[#C6DCF2] bg-[#F5FAFF] px-3 py-2">
-                              <span className="block text-[11px] font-medium text-[#526D8F]">
+                            <div className="rounded-xl border border-[#8AB3DA] bg-[#EBF4FD] px-3 py-2">
+                              <span className="block text-[11px] font-semibold text-[#244369]">
                                 Thi lần 1 (FE)
                               </span>
                               {feSession ? (
-                                <span className="mt-0.5 block truncate font-semibold text-[#0F2854]">
+                                <span className="mt-0.5 block truncate font-bold text-[#0F2854]">
                                   {getSessionStatusMeta(feSession.status).label} ·{' '}
                                   {formatEoDate(feSession.examDate)}
                                 </span>
                               ) : (
-                                <span className="mt-0.5 block font-medium text-[#64748B]">
+                                <span className="mt-0.5 block font-semibold text-[#324D6E]">
                                   Chưa mở
                                 </span>
                               )}
                             </div>
-                            <div className="rounded-xl border border-[#C6DCF2] bg-[#F5FAFF] px-3 py-2">
-                              <span className="block text-[11px] font-medium text-[#526D8F]">
+                            <div className="rounded-xl border border-[#8AB3DA] bg-[#EBF4FD] px-3 py-2">
+                              <span className="block text-[11px] font-semibold text-[#244369]">
                                 Thi lại (RE)
                               </span>
                               {reSession ? (
-                                <span className="mt-0.5 block truncate font-semibold text-[#0F2854]">
+                                <span className="mt-0.5 block truncate font-bold text-[#0F2854]">
                                   {getSessionStatusMeta(reSession.status).label} ·{' '}
                                   {formatEoDate(reSession.examDate)}
                                 </span>
                               ) : (
-                                <span className="mt-0.5 block font-medium text-[#64748B]">
+                                <span className="mt-0.5 block font-semibold text-[#324D6E]">
                                   Chưa mở
                                 </span>
                               )}
@@ -2176,14 +2191,7 @@ export function ExaminationOfficerExamManagementPage() {
                   wrapOptions
                   buttonClassName={eoUi.filterButton}
                 />
-                <button
-                  type="button"
-                  onClick={() => void loadPage()}
-                  disabled={isLoading}
-                  className={cn(eoUi.btnOutline, 'shrink-0')}
-                >
-                  <RefreshCw className={cn('size-4', isLoading && 'animate-spin')} /> Làm mới
-                </button>
+                <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
               </div>
             </div>
 
@@ -2219,7 +2227,7 @@ export function ExaminationOfficerExamManagementPage() {
               ) : (
                 <div
                   key={`${selectedCourseWorkspaceId}-${semesterFilter}-${attemptFilter}`}
-                  className="eo-stagger grid gap-3.5 md:grid-cols-2"
+                  className="grid gap-3.5 md:grid-cols-2"
                 >
                   {visibleSessions.map((session) => {
                     const attemptType = session.examAttemptType === 'RE' ? 'RE' : 'FE'
@@ -2241,7 +2249,6 @@ export function ExaminationOfficerExamManagementPage() {
                     return (
                       <article
                         key={session.id}
-                        {...eoSpotlightHandlers}
                         onClick={(event) => {
                           if (shouldIgnoreRowClick(event)) return
                           navigate(`/examination-officer/exams/${session.id}`)
@@ -2255,7 +2262,7 @@ export function ExaminationOfficerExamManagementPage() {
                           <div className="flex items-start gap-3">
                             <span
                               className={cn(
-                                'eo-icon-spring mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl text-white',
+                                'mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl text-white',
                                 attemptType === 'RE'
                                   ? 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] shadow-[0_5px_12px_-3px_rgba(217,119,6,0.45)]'
                                   : 'bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]',
@@ -2421,6 +2428,10 @@ export function ExaminationOfficerExamManagementPage() {
             : undefined
         }
         onRequestPreparation={handleInlineRequestPreparation}
+        onOpenExistingSession={(targetSessionId) => {
+          closeCreateShift()
+          navigate(`/examination-officer/exams/${targetSessionId}?step=2`)
+        }}
         onClose={closeCreateShift}
         onSubmit={submitShift}
         onSemesterChange={(semesterId) => void handleSemesterChange(semesterId)}
@@ -2430,6 +2441,9 @@ export function ExaminationOfficerExamManagementPage() {
 
       <CreatedShiftSuccessDialog
         notice={createdShiftNotice}
+        onOpenSession={(targetSessionId) =>
+          navigate(`/examination-officer/exams/${targetSessionId}?step=2`)
+        }
         onClose={() => setCreatedShiftNotice(null)}
       />
     </div>

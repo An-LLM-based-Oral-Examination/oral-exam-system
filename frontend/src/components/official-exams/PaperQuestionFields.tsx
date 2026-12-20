@@ -1,3 +1,6 @@
+import { mergeWordLimits } from '@/lib/paperPresentation'
+import { PaperPresentationFields } from './PaperPresentationFields'
+import { SlotGuidelinesBanner } from './SlotGuidelinesBanner'
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import {
   AlertCircle,
@@ -25,12 +28,15 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
+import { ClozePassagesEditor } from './ClozePassagesEditor'
+import { ReadingWordsEditor } from './ReadingWordsEditor'
 import { QuestionSubItemsEditor } from './QuestionSubItemsEditor'
 import { roundWeight } from '@/lib/questionValidation'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import {
   getArchetypeMeta,
   getGradingModeMeta,
+  isEnglishCourseCode,
   normalizeQuestionArchetype,
   parseAuthoringConfig,
 } from '@/lib/mf04V4Archetypes'
@@ -91,18 +97,23 @@ export function PaperQuestionFields({
   onUploading: (uploading: boolean) => void
 }) {
   const q = slot.question
+  const cloze = slot.itemGroups?.[0]?.passageCount
+  const isEnglishCourse = isEnglishCourseCode(courseCode)
   const readOnly = q.origin === 'bank'
   const canEditImage = q.origin === 'manual'
   const slotConstraints = slotToConstraints(slot)
   const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
+  const isTextWriting = resolvedArchetype === 'TEXT_WRITING'
   const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
-  const requiresAudio = hasSlotMaxAudioPlays || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+  const itemAudio = resolvedArchetype === 'AUDIO_PROMPT_ORAL'
+  const requiresAudio = !itemAudio && hasSlotMaxAudioPlays
   const showAudioField =
-    requiresAudio ||
-    (isLanguageCourse(courseCode) &&
-      (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'ORAL_STANDARD')) ||
-    Boolean(q.audioObjectKey?.trim() || q.hasAudio)
+    !itemAudio &&
+    (requiresAudio ||
+      resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      resolvedArchetype === 'ORAL_STANDARD' ||
+      Boolean(q.audioObjectKey?.trim() || q.hasAudio))
   const slotMinItems =
     slot.minSubItems ??
     (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL'
@@ -114,15 +125,26 @@ export function PaperQuestionFields({
       ? 20
       : 0)
   const showSubItemsEditor = slotMaxItems > 0 || (q.items?.length ?? 0) > 0
-  const showWritingConfig =
-    resolvedArchetype === 'TEXT_WRITING' || Boolean(q.authoringConfigJson?.trim())
   const parsedWritingConfig = parseAuthoringConfig(q.authoringConfigJson)
+  const showWritingConfig =
+    isTextWriting ||
+    Boolean(
+      !slot.questionTypeCode &&
+        (parsedWritingConfig.minWords != null || parsedWritingConfig.maxWords != null),
+    )
   const minWordsValue =
     parsedWritingConfig.minWords != null ? String(parsedWritingConfig.minWords) : ''
   const maxWordsValue =
     parsedWritingConfig.maxWords != null ? String(parsedWritingConfig.maxWords) : ''
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
-  const rawValidation = questionErrors(q, clos, slot.targetCloId, slot.bloomLevel, slotConstraints)
+  const rawValidation = questionErrors(
+    q,
+    clos,
+    slot.targetCloId,
+    isEnglishCourse ? null : slot.bloomLevel,
+    slotConstraints,
+    { isEnglishCourse },
+  )
   const validation =
     requiresAudio && !q.audioObjectKey?.trim() && !q.hasAudio && !rawValidation.audioObjectKey
       ? {
@@ -258,7 +280,7 @@ export function PaperQuestionFields({
     <div className="min-w-0 space-y-[10px]">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-bold text-[#0F2854]">Câu {index + 1}</h3>
-        <QuestionDifficultyBadge difficulty={slot.difficulty} />
+        {!isEnglishCourse && <QuestionDifficultyBadge difficulty={slot.difficulty} />}
         {slot.questionTypeName && (
           <span className="inline-flex items-center rounded-full border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-0.5 text-xs font-bold text-[#1C4D8D]">
             {slot.questionTypeName}
@@ -270,11 +292,10 @@ export function PaperQuestionFields({
         {slot.gradingMode && slot.gradingMode !== 'TRANSCRIPT_RUBRIC' && (
           <span className={ds.mutedChip}>{getGradingModeMeta(slot.gradingMode).shortLabel}</span>
         )}
-        {typeof slot.prepSeconds === 'number' && slot.prepSeconds > 0 && (
-          <span className={ds.mutedChip}>Chuẩn bị {slot.prepSeconds}s</span>
-        )}
-        {typeof slot.durationSeconds === 'number' && slot.durationSeconds > 0 && (
-          <span className={ds.mutedChip}>Thời lượng {slot.durationSeconds}s</span>
+        {!isTextWriting && slot.maxReRecordings != null && (
+          <span className={ds.infoChip}>
+            Ghi lại {slot.maxReRecordings} lần · {slot.allowRecordingPlayback === false ? 'Không nghe lại' : 'Được nghe lại'}
+          </span>
         )}
         {hasSlotMaxAudioPlays && (
           <span className={ds.infoChip}>Audio tối đa {slot.maxAudioPlays} lượt</span>
@@ -323,6 +344,13 @@ export function PaperQuestionFields({
           </div>
         )}
       </div>
+      <SlotGuidelinesBanner
+        sectionTitle={slot.sectionTitle}
+        sectionScoringRuleNotes={slot.sectionScoringRuleNotes}
+        sectionAuthoringGuidelineNotes={slot.sectionAuthoringGuidelineNotes}
+        slotScoringRuleNotes={slot.slotScoringRuleNotes}
+        slotAuthoringGuidelineNotes={slot.slotAuthoringGuidelineNotes}
+      />
       <TwoStepProgress
         label={`Tiến độ soạn câu ${index + 1}`}
         step={slot.step}
@@ -347,6 +375,7 @@ export function PaperQuestionFields({
         )}
         {slot.step === 1 ? (
           <>
+            {!isEnglishCourse && (
             <div
               className={cn(
                 'grid min-w-0 gap-2 rounded-2xl border border-[#9EB7D2] bg-white p-[16px] sm:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
@@ -402,6 +431,7 @@ export function PaperQuestionFields({
                 <FieldError message={errors.bloomLevel} />
               </div>
             </div>
+            )}
             <section
               ref={pasteScopeRef}
               onPaste={handleImagePaste}
@@ -427,8 +457,14 @@ export function PaperQuestionFields({
                 />
                 <FieldError message={errors.title} />
               </label>
+              {cloze ? <ClozePassagesEditor passages={cloze} total={slotMinItems} content={q.content} items={q.items ?? []}
+                disabled={busy || readOnly} error={errors.content ?? errors.items}
+                onChange={(content, items) => { touch('content'); touch('items'); update({content,items}) }} /> : <>
               <TextareaField
-                label="Nội dung câu hỏi"
+                label={resolvedArchetype === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
+                  : resolvedArchetype === 'STIMULUS_MULTI_ORAL' && hasSlotMaxAudioPlays ? 'Thông báo hiển thị cho sinh viên'
+                  : resolvedArchetype === 'STIMULUS_MULTI_ORAL' ? 'Nội dung bài đọc'
+                  : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}
                 labelAction={(
                   <button
                     type="button"
@@ -466,6 +502,7 @@ export function PaperQuestionFields({
                   để ngắt nhịp ngắn
                 </p>
               </div>
+              </>}
               <div className="grid min-w-0 gap-y-[10px] [&>*]:min-w-0">
               {(canEditImage || q.imageUrl || !readOnly) && (
               <div className={cn('space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3.5',
@@ -554,7 +591,7 @@ export function PaperQuestionFields({
               )}
               </div>
               )}
-              {showAudioField && (
+              {!itemAudio && showAudioField && (
                 <QuestionAudioStimulusField
                   courseId={courseId}
                   questionId={q.id}
@@ -577,14 +614,34 @@ export function PaperQuestionFields({
                 />
               )}
               </div>
-              {showSubItemsEditor && (
+              <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
+               onChange={json=>update({authoringConfigJson:json})}/>
+              {cloze ? null : showSubItemsEditor && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' ? (
+                <ReadingWordsEditor
+                  items={q.items ?? []}
+                  min={slotMinItems}
+                  max={slotMaxItems}
+                  disabled={busy || readOnly}
+                  errors={errors}
+                  onChange={items => {
+                    touch('items')
+                    update({ items })
+                  }}
+                />
+              ) : showSubItemsEditor && (
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
+                  groups={slot.itemGroups}
+                  itemAudio={itemAudio}
                   minItems={slotMinItems}
                   maxItems={slotMaxItems}
                   slotMaxPoints={slot.maxPoints ?? null}
                   readOnly={readOnly}
                   disabled={busy}
+                  supportsItemAudio={itemAudio || resolvedArchetype === 'STIMULUS_MULTI_ORAL'}
+                  courseId={courseId}
+                  questionId={q.id ?? null}
+                  onUploading={onUploading}
                   errors={errors}
                   onChange={(nextItems) => {
                     touch('items')
@@ -619,7 +676,7 @@ export function PaperQuestionFields({
                           const nextRaw = e.target.value.trim()
                           if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
                           update({
-                            authoringConfigJson: buildWritingConfigJson(nextRaw, maxWordsValue),
+                            authoringConfigJson: mergeWordLimits(q.authoringConfigJson,buildWritingConfigJson(nextRaw, maxWordsValue)),
                           })
                         }}
                         className={cn(
@@ -649,7 +706,7 @@ export function PaperQuestionFields({
                           const nextRaw = e.target.value.trim()
                           if (!NON_NEGATIVE_INT_PATTERN.test(nextRaw)) return
                           update({
-                            authoringConfigJson: buildWritingConfigJson(minWordsValue, nextRaw),
+                            authoringConfigJson: mergeWordLimits(q.authoringConfigJson,buildWritingConfigJson(minWordsValue, nextRaw)),
                           })
                         }}
                         className={cn(

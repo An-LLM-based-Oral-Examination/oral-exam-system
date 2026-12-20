@@ -29,7 +29,7 @@ public class Task09DlqAuthorizationTests
         await using var db = Create(); var actor = DlqTestActors.User(Guid.NewGuid(), role);
         var item = Item(); item.TaskType = taskType;
         db.Users.Add(actor); db.DeadLetterQueues.Add(item); await db.SaveChangesAsync();
-        var result = await new ResolveDlqTaskCommandHandler(db).Handle(new(item.Id, "QA", actor.Id, role), default);
+        var result = await new ResolveDlqTaskCommandHandler(db).Handle(new(item.Id, "Đã xử lý sự cố DLQ qua QA", actor.Id, role), default);
         result.IsSuccess.Should().Be(allowed);
         if (!allowed) item.Status.Should().Be("pending");
     }
@@ -78,7 +78,7 @@ public class Task09DlqAuthorizationTests
         await using var db = Create(); var actor = DlqTestActors.User(Guid.NewGuid(), "admin"); actor.IsActive = active;
         var item = Item(); item.TaskType = "PracticeGrading";
         db.Users.Add(actor); db.DeadLetterQueues.Add(item); await db.SaveChangesAsync();
-        var result = await new ResolveDlqTaskCommandHandler(db).Handle(new(item.Id, "QA", actor.Id, claimedRole), default);
+        var result = await new ResolveDlqTaskCommandHandler(db).Handle(new(item.Id, "Đã xử lý sự cố DLQ qua QA", actor.Id, claimedRole), default);
         result.IsSuccess.Should().Be(!denied);
         if (denied) item.Status.Should().Be("pending");
     }

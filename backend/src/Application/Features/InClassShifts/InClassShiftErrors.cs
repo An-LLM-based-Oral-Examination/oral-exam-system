@@ -37,15 +37,14 @@ public static class InClassShiftErrors
     public const string ShiftMustBeClosedBeforeFinalizing = "Phải đóng ca thi trước khi chốt sổ điểm.";
     public const string PendingGradingBeforeFinalizing = "Chưa thể chốt sổ vì vẫn còn bài chưa nộp đủ hoặc đang chờ chấm điểm.";
 
-    public static bool IsUnprocessablePoolError(string? error)
+    public static bool IsPoolSpecificError(string? error)
     {
         if (string.IsNullOrWhiteSpace(error))
         {
             return false;
         }
 
-        return error.StartsWith("UNPROCESSABLE:", System.StringComparison.OrdinalIgnoreCase)
-            || error == InsufficientQuestionPool
+        return error == InsufficientQuestionPool
             || error == InvalidCourseQuestion
             || error == InvalidCourseClo
             || error == EmptySelectedClos
@@ -55,6 +54,17 @@ public static class InClassShiftErrors
             || error.StartsWith("Ngân hàng môn không đủ câu hỏi hợp lệ", System.StringComparison.Ordinal)
             || error.StartsWith("Các CLO đã chọn chưa có câu hỏi hợp lệ", System.StringComparison.Ordinal)
             || error.StartsWith("Tổng câu hợp lệ của các CLO đã chọn không đủ", System.StringComparison.Ordinal);
+    }
+
+    public static bool IsUnprocessablePoolError(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return false;
+        }
+
+        return error.StartsWith("UNPROCESSABLE:", System.StringComparison.OrdinalIgnoreCase)
+            || IsPoolSpecificError(error);
     }
 }
 

@@ -176,16 +176,15 @@ public sealed class UpdateExamTicketCommandHandlerTests
         transferToRoom2.Value.ExamSetId.Should().Be(setB.Id);
         transferToRoom2.Value.ExamSetCode.Should().Be("DE-02");
 
-        // Move room2 -> room3 where both setA & setB are taken -> clears ExamSetId to null cleanly
+        // A shortage must leave the original room, seat and assigned paper intact.
         var transferToRoom3 = await handler.Handle(
             new UpdateExamTicketCommand(officer.Id, UserRole.ExaminationOfficer, movingTicket.Id, room3.Id, 4),
             CancellationToken.None);
 
-        transferToRoom3.IsSuccess.Should().BeTrue(transferToRoom3.Error);
-        transferToRoom3.Value.ShiftId.Should().Be(room3.Id);
-        transferToRoom3.Value.SeatNumber.Should().Be(4);
-        transferToRoom3.Value.ExamSetId.Should().BeNull();
-        transferToRoom3.Value.ExamSetCode.Should().BeNull();
+        transferToRoom3.IsSuccess.Should().BeFalse();
+        movingTicket.ShiftId.Should().Be(room2.Id);
+        movingTicket.SeatNumber.Should().Be(2);
+        movingTicket.SessionSetId.Should().Be(sessionSetB.Id);
     }
 
     [Fact]
@@ -238,7 +237,7 @@ public sealed class UpdateExamTicketCommandHandlerTests
         var sessionOther = new OfficialExamSession { CourseId = course.Id, SemesterId = semester.Id, Title = "RE", ExamDate = DateOnly.FromDateTime(FixedNowUtc.AddDays(12)), Status = "scheduled", ExamAttemptType = OfficialExamAttemptType.RetakeExam };
 
         var roomPublished = new RealExamSessionShift { SessionId = sessionA.Id, ShiftName = "Pub", RoomLab = "Lab Pub", StartTime = FixedNowUtc.AddDays(5), EndTime = FixedNowUtc.AddDays(5).AddHours(2), MaxSeats = 24, Status = "scheduled", IsExamPublished = true };
-        var roomStarted = new RealExamSessionShift { SessionId = sessionA.Id, ShiftName = "Started", RoomLab = "Lab Started", StartTime = FixedNowUtc.AddMinutes(-5), EndTime = FixedNowUtc.AddHours(2), MaxSeats = 24, Status = "scheduled", IsExamPublished = false };
+        var roomStarted = new RealExamSessionShift { SessionId = sessionA.Id, ShiftName = "Ended", RoomLab = "Lab Ended", StartTime = FixedNowUtc.AddHours(-2), EndTime = FixedNowUtc.AddMinutes(-1), MaxSeats = 24, Status = "scheduled", IsExamPublished = false };
         var roomInProgress = new RealExamSessionShift { SessionId = sessionA.Id, ShiftName = "InProg", RoomLab = "Lab InProg", StartTime = FixedNowUtc.AddDays(5), EndTime = FixedNowUtc.AddDays(5).AddHours(2), MaxSeats = 24, Status = "in_progress", IsExamPublished = false };
         var roomCompleted = new RealExamSessionShift { SessionId = sessionA.Id, ShiftName = "Done", RoomLab = "Lab Done", StartTime = FixedNowUtc.AddDays(5), EndTime = FixedNowUtc.AddDays(5).AddHours(2), MaxSeats = 24, Status = "completed", IsExamPublished = false };
         var roomCancelled = new RealExamSessionShift { SessionId = sessionA.Id, ShiftName = "Cancel", RoomLab = "Lab Cancel", StartTime = FixedNowUtc.AddDays(5), EndTime = FixedNowUtc.AddDays(5).AddHours(2), MaxSeats = 24, Status = "cancelled", IsExamPublished = false };
