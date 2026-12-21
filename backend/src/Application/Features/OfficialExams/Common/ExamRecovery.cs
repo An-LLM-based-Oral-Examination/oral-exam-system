@@ -11,7 +11,7 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 public sealed record IncidentReport(Guid Id, string Kind, DateTimeOffset DetectedAt,
     Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null);
 public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null);
-public sealed record RecoveryDecision(string Action, string Reason);
+public sealed record RecoveryDecision(string Action, string? Reason = null);
 public sealed record RecoveryRequest(Guid ActorId, Guid TargetId, SyncReport? Report = null,
     RecoveryDecision? Decision = null, string? DeviceId = null, string? SessionToken = null, Guid? ShiftId = null, Guid? ResumeId = null) : IRequest<Result<object>>;
 
@@ -325,7 +325,10 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var ticket = await db.StudentExamTickets.Include(t => t.Shift).Include(t => t.SessionSet).SingleAsync(t => t.Id == ticketId, ct);
         var input = req.Decision!;
         if (!eo && (ticket.Shift.ProctorUserId != req.ActorId || input.Action != "FORWARD")) return Fail("FORBIDDEN");
-        if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Trim().Length > 500) return Fail("REASON_REQUIRED");
+        var optionalNote = eo && input.Action is "APPROVE_RESUME" or "DENY_RESUME";
+        var reason = input.Reason?.Trim() ?? string.Empty;
+        if ((!optionalNote && reason.Length == 0) || reason.Length > 500) return Fail("REASON_REQUIRED");
+        input = input with { Reason = reason };
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var i = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == req.TargetId, ct);
         if (i.Kind == "SESSION_INTERRUPTED")
@@ -361,7 +364,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         }
         i.ResolvedBy = req.ActorId;
         i.ResolvedAt = now;
-        i.Reason = input.Reason.Trim();
+        i.Reason = reason;
         db.AuditLogs.Add(new AuditLog {
             EntityName = Entity, EntityId = i.Id, UserId = req.ActorId, CreatedAt = now,
             Action = input.Action, NewValues = JsonSerializer.Serialize(input)

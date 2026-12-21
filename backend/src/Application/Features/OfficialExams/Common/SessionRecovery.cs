@@ -86,7 +86,7 @@ public sealed partial class RecoveryHandler
                 ticket.ResumeState = "RESUME_READY";
                 item.ResolvedAt = now;
                 item.ResolvedBy = actor;
-                item.Reason = action.Reason.Trim();
+                item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
                 break;
             case "DENY_RESUME" when officer && ((item.Status == "FORWARDED" && ticket.ResumeState == "HOLD")
                 || (item.Status == "APPROVED" && ticket.ResumeState == "RESUME_READY")):
@@ -95,7 +95,7 @@ public sealed partial class RecoveryHandler
                 ticket.Status = ExamTicketStatus.Locked;
                 item.ResolvedAt = now;
                 item.ResolvedBy = actor;
-                item.Reason = action.Reason.Trim();
+                item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
                 break;
             default: return Fail("FORBIDDEN");
         }

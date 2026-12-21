@@ -237,6 +237,33 @@ public partial class ResumeAndClozeTests
     }
 
     [Theory]
+    [InlineData("APPROVE_RESUME", null, "RESUME_READY")]
+    [InlineData("DENY_RESUME", "  ", "BLOCKED")]
+    public async Task SessionRecovery_OnlyOfficerCanDecideWithoutNote(string action, string? note, string expectedState)
+    {
+        await using var db = CreateDb();
+        var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
+        var end = start.AddMinutes(30);
+        var seed = await SeedSessionTicketAsync(db, start, end, end, resumeState: "HOLD");
+        var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(4)));
+        var handler = new RecoveryHandler(db, clock);
+        var id = Guid.NewGuid();
+        var report = new IncidentReport(id, "SESSION_INTERRUPTED", clock.GetUtcNow());
+        (await handler.Handle(new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, report),
+            DeviceId: seed.DeviceId, SessionToken: seed.Token), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", note)), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Mic")), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, new string('x', 501))), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeTrue();
+        seed.Ticket.ResumeState.Should().Be(expectedState);
+        var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
+        incident.Reason.Should().BeNull();
+        incident.ResolvedBy.Should().Be(seed.Officer.Id);
+        (await db.AuditLogs.CountAsync(l => l.EntityId == id && l.Action == action)).Should().Be(1);
+    }
+
+    [Theory]
     [InlineData("capture", 4, 960)]
     [InlineData(null, 4, 900)]
     [InlineData("before-sync", 2, 900)]
