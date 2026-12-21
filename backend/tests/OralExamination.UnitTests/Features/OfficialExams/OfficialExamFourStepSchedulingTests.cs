@@ -733,7 +733,9 @@ public sealed class OfficialExamFourStepSchedulingTests
         var courseSingle = new Course { Id = Guid.NewGuid(), Code = "PRN231", Name = "PRN231", SemesterId = semester.Id, IsActive = true };
         var classSingle = new Class { Id = Guid.NewGuid(), Code = "SE1810", Name = "SE1810", JoinCode = "SE1810PRN", CourseId = courseSingle.Id, SemesterId = semester.Id, IsActive = true };
         var structSingle = new ExamStructure { Id = Guid.NewGuid(), CourseId = courseSingle.Id, CreatedBy = officer.Id, Name = "Struct", StructureKind = ExamStructureKind.Official, IsActive = true };
-        var sessionSingle = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseSingle.Id, SemesterId = semester.Id, Title = "PRN231", ExamDate = new DateOnly(2026, 12, 20), Status = "scheduled" };
+        var t0 = DateTime.UtcNow.Date.AddDays(2).AddHours(1);
+        semester.EndDate = DateOnly.FromDateTime(t0.AddDays(10));
+        var sessionSingle = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseSingle.Id, SemesterId = semester.Id, Title = "PRN231", ExamDate = DateOnly.FromDateTime(t0), Status = "scheduled" };
 
         var p1 = CreateUser(UserRole.Proctor, "PR", 1);
         var p2 = CreateUser(UserRole.Proctor, "PR", 2);
@@ -750,7 +752,6 @@ public sealed class OfficialExamFourStepSchedulingTests
         await context.SaveChangesAsync();
 
         var shiftHandler = new BatchOpenExamShiftsCommandHandler(context);
-        var t0 = new DateTime(2026, 12, 20, 1, 0, 0, DateTimeKind.Utc);
         var singleOpen = await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, sessionSingle.Id, "Ca Duy Nhất", t0, t0.AddHours(2),
             new[]
@@ -851,7 +852,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         // Case 2: 40 SV mở Ca 1 (2 phòng = 48 ghế) + Ca 2 (2 phòng = 48 ghế) -> Ca 1 cân bằng [20, 20], Ca 2 dư giữ [0, 0]
         var courseSurplus = new Course { Id = Guid.NewGuid(), Code = "SWR302", Name = "Requirements", SemesterId = semester.Id, IsActive = true };
         var classSurplus = new Class { Id = Guid.NewGuid(), Code = "SE1820", Name = "SE1820", JoinCode = "SE1820SWR", CourseId = courseSurplus.Id, SemesterId = semester.Id, IsActive = true };
-        var sessionSurplus = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseSurplus.Id, SemesterId = semester.Id, Title = "SWR302", ExamDate = new DateOnly(2026, 12, 21), Status = "scheduled" };
+        var sessionSurplus = new OfficialExamSession { Id = Guid.NewGuid(), CourseId = courseSurplus.Id, SemesterId = semester.Id, Title = "SWR302", ExamDate = DateOnly.FromDateTime(t0.AddDays(1)), Status = "scheduled" };
         context.Courses.Add(courseSurplus);
         context.Classes.Add(classSurplus);
         context.OfficialExamSessions.Add(sessionSurplus);
@@ -860,7 +861,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         await context.SaveChangesAsync();
 
         // Mới mở 1 phòng 24 ghế cho 40 SV -> Thiếu 16 ghế (cần mở thêm 1 phòng) -> chặn 422
-        var c1Start = new DateTime(2026, 12, 21, 1, 0, 0, DateTimeKind.Utc);
+        var c1Start = t0.AddDays(1);
         (await shiftHandler.Handle(new BatchOpenExamShiftsCommand(
             officer.Id, sessionSurplus.Id, "Ca 1", c1Start, c1Start.AddHours(2),
             new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-201", MaxSeats = 24, ProctorUserId = p1.Id, ExaminerUserId = e1.Id } }), CancellationToken.None))

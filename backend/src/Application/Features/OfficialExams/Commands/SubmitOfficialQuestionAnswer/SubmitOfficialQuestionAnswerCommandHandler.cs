@@ -130,11 +130,13 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         var slotConfig = OfficialExamHandedOverSetResolver.ResolveSlotConfig(examSetQuestion);
-        if (request.LocalRecordingCount.HasValue || request.ConfirmedTakeNumber.HasValue)
+        if (request.LocalRecordingCount.HasValue || request.ConfirmedTakeNumber.HasValue || request.LocalTakeTimesUtc != null)
         {
             if (request.EnableTakeSelection || request.LocalRecordingCount is not int count ||
                 request.ConfirmedTakeNumber is not int selected || count < 1 ||
-                count - 1 > slotConfig.MaxReRecordings || selected < 1 || selected > count)
+                count - 1 > slotConfig.MaxReRecordings || selected < 1 || selected > count ||
+                request.WrittenAnswerText != null ||
+                (request.LocalTakeTimesUtc != null && request.LocalTakeTimesUtc.Count != count))
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure("VALIDATION: Invalid recording selection.");
         }
         var resolvedTypeId = examSetQuestion.StructureSlot?.QuestionTypeId
@@ -212,8 +214,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 || lease.FollowUpIndex != request.FollowUpIndex
                 || lease.StructureSlotId != slotConfig.StructureSlotId
                 || !string.Equals(lease.DeviceId, request.DeviceId?.Trim(), StringComparison.Ordinal)
-                || preNowUtc < lease.IssuedAtUtc.AddSeconds(-5)
-                || (preNowUtc > lease.ExpiresAtUtc && approval == null))
+                || preNowUtc < lease.IssuedAtUtc.AddSeconds(-5))
             {
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
                     "CONFLICT: RECORDING_LEASE_INVALID_OR_EXPIRED - Quyền truyền bản ghi đã hết hạn hoặc không khớp câu hỏi/thiết bị.");
@@ -250,10 +251,18 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     && s.FollowUpIndex == request.FollowUpIndex,
                 cancellationToken);
 
+        var sameReceipt = preExisting != null &&
+            string.Equals(preExisting.AudioObjectKey ?? preExisting.AudioR2Url, expectedObjectKey, StringComparison.Ordinal) &&
+            string.Equals(preExisting.AudioHashSha256, normalizedSha256, StringComparison.OrdinalIgnoreCase);
+        // An expired lease can retrieve its own verified receipt, never authorize a new write.
+        if (lease != null && preNowUtc > lease.ExpiresAtUtc && approval == null &&
+            (!sameReceipt || preExisting?.AudioVerifiedAt == null))
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
+                "CONFLICT: RECORDING_LEASE_INVALID_OR_EXPIRED - Quyền truyền bản ghi đã hết hạn hoặc không khớp câu hỏi/thiết bị.");
+
         if (preExisting is not null)
         {
-            if (string.Equals(preExisting.AudioObjectKey ?? preExisting.AudioR2Url, expectedObjectKey, StringComparison.Ordinal)
-                && string.Equals(preExisting.AudioHashSha256, normalizedSha256, StringComparison.OrdinalIgnoreCase))
+            if (sameReceipt)
             {
                 var preReplaySectionStates = await context.TicketSectionStates
                     .AsNoTracking()
@@ -292,6 +301,13 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, preExisting, lease?.PreviousCount, preTicket.ShiftId))
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
         }
+
+        // Replay above must still work for a legacy kiosk whose original ACK was lost.
+        if (request.EnableTakeSelection && preExisting?.SelectedTakeNumber is null)
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(
+                "CONFLICT: LOCAL_SELECTION_REQUIRED - Cập nhật Desktop Kiosk để chọn bản ghi trên máy.");
+        if (preExisting != null && request.LocalRecordingCount.HasValue)
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
 
         // Kiểm tra 2-tier Section -> Slot Lock + Grace 5 giây
         var (preClockError, _, _) = await ValidateSectionAndSlotOpenForAnswerAsync(
@@ -487,7 +503,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             QuestionItemId: existing.QuestionItemId, RecordingCount: existing.RecordingCount));
                     }
 
-                    if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId)
+                    if (request.LocalRecordingCount.HasValue || !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId)
                         || existing.GradingJob is not { Status: "pending", WaitForSectionStateId: not null })
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
@@ -614,19 +630,16 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 var canRequestFollowUp = slotConfig.HasFollowUp
                     && submission.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                     && followUpAllowedByClock;
+                if (request.EnableTakeSelection && existing?.SelectedTakeNumber is null)
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
+
                 RecoveryGate.Consume(allowed, nowUtc);
                 await RecoveryGate.AcceptRecording(context, ticket.Id, request.QuestionId, request.QuestionItemId, nowUtc, ct);
-                var retainTakes = part is not null && !isFollowUp && slotConfig.MaxReRecordings > 0 &&
-                    !string.Equals(resolvedArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase) &&
-                    (request.EnableTakeSelection || existing?.SelectedTakeNumber != null);
+                // Only an unfinished server-side choice created before V3 may add a legacy option.
                 if (existing is not null)
                 {
-                    if (retainTakes)
-                    {
-                        if (existing.SelectedTakeNumber is null)
-                            existing.RecordingTakes.Add(RecordingTake.Capture(existing));
-                    }
-                    else if (!string.IsNullOrWhiteSpace(existing.AudioObjectKey)
+                    var retainTakes = existing.SelectedTakeNumber.HasValue;
+                    if (!retainTakes && !string.IsNullOrWhiteSpace(existing.AudioObjectKey)
                         && !string.Equals(existing.AudioObjectKey, expectedObjectKey, StringComparison.Ordinal))
                     {
                         context.PendingRecordingDeletions.Add(new PendingRecordingDeletion
@@ -649,6 +662,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         existing.SelectedTakeNumber = existing.RecordingCount;
                         existing.RecordingTakes.Add(RecordingTake.Capture(existing));
                     }
+                    AuditRecording(existing, request, examSetQuestion.OrderIndex, itemOrderIndex, nowUtc, legacy: true);
                     await DequeueSubmittedRecordingKeyAsync(context, expectedObjectKey, ct);
                     await context.SaveChangesAsync(ct);
                     return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
@@ -657,22 +671,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         RecordingCount: existing.RecordingCount));
                 }
 
-                if (request.LocalRecordingCount is int localCount)
-                {
-                    submission.RecordingCount = localCount;
-                    submission.SelectedTakeNumber = request.ConfirmedTakeNumber;
-                    submission.RecordingFinalized = true;
-                }
-                else if (retainTakes)
-                {
-                    submission.SelectedTakeNumber = 1;
-                    submission.RecordingTakes.Add(RecordingTake.Capture(submission));
-                }
-                else if (request.EnableTakeSelection && slotConfig.MaxReRecordings == 0)
-                {
-                    submission.RecordingFinalized = true;
-                }
+                submission.RecordingCount = request.LocalRecordingCount ?? 1;
+                submission.SelectedTakeNumber = request.ConfirmedTakeNumber ?? 1;
+                submission.RecordingFinalized = true;
                 context.ExamQuestionSubmissions.Add(submission);
+                AuditRecording(submission, request, examSetQuestion.OrderIndex, itemOrderIndex, nowUtc, legacy: false);
                 context.GradingJobs.Add(new GradingJob
                 {
                     WaitForSectionStateId = part?.Id,
@@ -967,6 +970,19 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
     }
 
     /// <summary>Bản ghi âm đã nộp thành công không còn là bản bị bỏ dở: gỡ khỏi hàng đợi xóa R2.</summary>
+    // One transactional receipt per accepted upload. Client times are declarations, not proof.
+    private void AuditRecording(ExamQuestionSubmission answer, SubmitOfficialQuestionAnswerCommand request,
+        int questionOrder, int? itemOrder, DateTime now, bool legacy)
+    {
+        var first = legacy ? answer.RecordingCount : 1;
+        var takes = Enumerable.Range(first, answer.RecordingCount - first + 1)
+            .Select(number => new ReportedTake(number, request.LocalTakeTimesUtc?[number - 1]?.UtcDateTime)).ToArray();
+        var receipt = new RecordingReceipt(answer.Id, questionOrder, itemOrder, answer.FollowUpIndex,
+            answer.RecordingCount, answer.SelectedTakeNumber ?? answer.RecordingCount,
+            answer.RecordingFinalized, legacy, now, takes);
+        context.AuditLogs.Add(receipt.ToLog(request.ActorUserId, answer.TicketId));
+    }
+
     private static async Task DequeueSubmittedRecordingKeyAsync(
         IApplicationDbContext context,
         string objectKey,

@@ -62,7 +62,8 @@ public sealed record SubmitOfficialQuestionAnswerRequest(
     string? RecordingLeaseToken = null,
     bool EnableTakeSelection = false,
     int? LocalRecordingCount = null,
-    int? ConfirmedTakeNumber = null);
+    int? ConfirmedTakeNumber = null,
+    IReadOnlyList<DateTimeOffset?>? LocalTakeTimesUtc = null);
 
 public sealed record SubmitOfficialQuestionAnswerResponse(
     Guid SubmissionId,

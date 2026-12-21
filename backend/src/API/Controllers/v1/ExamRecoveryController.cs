@@ -11,6 +11,7 @@ namespace API.Controllers.v1;
 [Route("api/v1/official-exams")]
 public sealed class ExamRecoveryController(ISender sender) : ControllerBase
 {
+    [DesktopExam]
     [Authorize(Roles = "student")]
     [HttpPost("tickets/{ticketId:guid}/recovery")]
     public Task<IActionResult> Report(Guid ticketId, [FromBody] SyncReport report, CancellationToken ct) =>
@@ -25,6 +26,17 @@ public sealed class ExamRecoveryController(ISender sender) : ControllerBase
     public Task<IActionResult> Decide(Guid incidentId, [FromBody] RecoveryDecision decision, CancellationToken ct) =>
         Execute(incidentId, null, decision, ct);
 
+    [Authorize(Roles = "examination_officer")]
+    [HttpGet("shifts/{shiftId:guid}/tickets/{ticketId:guid}/recording-history")]
+    public async Task<IActionResult> RecordingHistory(Guid shiftId, Guid ticketId, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirst("sub")?.Value ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actor))
+            return Unauthorized();
+        var result = await sender.Send(new RecordingHistoryQuery(actor, shiftId, ticketId), ct);
+        return result.IsSuccess ? Ok(result.Value) : Problem(detail: result.Error,
+            statusCode: result.Error switch { "FORBIDDEN" => 403, "NOT_FOUND" => 404, _ => 409 });
+    }
+
     public sealed record ForwardRequest(Guid TicketId, string Reason);
     public sealed record ResumeRequest(Guid IncidentId);
 
@@ -33,6 +45,7 @@ public sealed class ExamRecoveryController(ISender sender) : ControllerBase
     public Task<IActionResult> Forward(Guid shiftId, [FromBody] ForwardRequest body, CancellationToken ct) =>
         Execute(body.TicketId, null, new RecoveryDecision("FORWARD", body.Reason), ct, shiftId);
 
+    [DesktopExam]
     [Authorize(Roles = "student")]
     [HttpPost("tickets/{ticketId:guid}/resume")]
     public Task<IActionResult> Resume(Guid ticketId, [FromBody] ResumeRequest body, CancellationToken ct) =>
