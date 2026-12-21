@@ -131,6 +131,7 @@ public sealed class KioskHeartbeatCommandHandler(
             && nowUtc > preEffectiveDeadline.Value.AddSeconds(OfficialExamRules.SectionSubmissionGraceSeconds);
 
         var isPublishedInProgressTicket = !currentIsLocked
+            && ticket.ResumeState != "SEALED_SYNC"
             && string.Equals(currentStatus, ExamTicketStatus.InProgress, StringComparison.Ordinal)
             && ticket.ExamStartedAt.HasValue
             && ticket.Shift.IsExamPublished
@@ -170,6 +171,7 @@ public sealed class KioskHeartbeatCommandHandler(
                     }
 
                     if (tracked.IsLocked
+                        || tracked.ResumeState == "SEALED_SYNC"
                         || !string.Equals(tracked.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
                         || !tracked.Shift.IsExamPublished
                         || !string.Equals(tracked.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))

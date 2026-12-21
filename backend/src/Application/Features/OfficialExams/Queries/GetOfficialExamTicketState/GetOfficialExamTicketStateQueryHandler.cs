@@ -93,7 +93,7 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
 
         var isShiftInProgress = string.Equals(ticket.Shift?.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase);
 
-        var canExposeFollowUps = sessionTokenSatisfied
+        var canExposeFollowUps = sessionTokenSatisfied && ticket.ResumeState is not ("SYNC_ONLY" or "SEALED_SYNC")
             && !isKioskLocked
             && isExamPublished
             && isShiftInProgress

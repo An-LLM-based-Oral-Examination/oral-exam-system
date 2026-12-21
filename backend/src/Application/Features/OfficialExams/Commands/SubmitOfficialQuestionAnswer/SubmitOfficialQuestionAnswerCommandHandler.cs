@@ -74,7 +74,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
 
         var preDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            preTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
+            preTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true, allowSealedDelivery: true);
         if (preDeviceError is not null)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preDeviceError);
@@ -275,7 +275,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 var preEffectiveExamDeadline = preTicket.ExamDeadlineUtc.HasValue
                     ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(preTicket, preTicket.Shift)
                     : null;
-                var preCanRequestFollowUp = slotConfig.HasFollowUp
+                var preCanRequestFollowUp = preTicket.ResumeState != "SEALED_SYNC" && slotConfig.HasFollowUp
                     && preExisting.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                     && TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(
                         preReplaySectionStates,
@@ -323,6 +323,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             slotConfig.StructureSlotId,
             preNowUtc,
             cancellationToken);
+        if (preTicket.ResumeState == "SEALED_SYNC" && approval == null)
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SectionLocked);
         if (preClockError is not null && !recordingLeaseIsValid && approval == null)
         {
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preClockError);
@@ -426,7 +428,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
+                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true, allowSealedDelivery: true);
                 if (deviceError is not null)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(deviceError);
@@ -487,7 +489,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         var replayExamDeadline = ticket.ExamDeadlineUtc.HasValue
                             ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
                             : null;
-                        var replayCanRequestFollowUp = slotConfig.HasFollowUp
+                        var replayCanRequestFollowUp = ticket.ResumeState != "SEALED_SYNC" && slotConfig.HasFollowUp
                             && existing.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                             && TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(
                                 replaySectionStates,
@@ -521,6 +523,9 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         || existing.GradingJob is not { Status: "pending", WaitForSectionStateId: not null })
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
+
+                if (ticket.ResumeState == "SEALED_SYNC" && allowed == null)
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SectionLocked);
 
                 var uploadAuthCountAfterVerify = await CountUploadAuthorizationsForAnswerAsync(
                     context,
@@ -641,7 +646,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         lockedSlotStates,
                         slotConfig.StructureSlotId,
                         nowUtc);
-                var canRequestFollowUp = slotConfig.HasFollowUp
+                var canRequestFollowUp = ticket.ResumeState != "SEALED_SYNC" && slotConfig.HasFollowUp
                     && submission.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                     && followUpAllowedByClock;
                 if (request.EnableTakeSelection && existing?.SelectedTakeNumber is null)
@@ -781,7 +786,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 }
 
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
+                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true, allowSealedDelivery: true);
                 if (deviceError is not null)
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(deviceError);
@@ -844,7 +849,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             "RECORDED",
                             CanRequestFollowUp: false,
                             QuestionItemId: existing.QuestionItemId,
-                            WrittenAnswerText: existing.WrittenAnswerText));
+                            WrittenAnswerText: ticket.ResumeState == "SEALED_SYNC" ? null : existing.WrittenAnswerText));
                     }
 
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
@@ -856,7 +861,9 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     slotConfig.StructureSlotId,
                     nowUtc,
                     ct);
-                if ((shiftWindowError ?? clockError) is { } failure && allowed == null &&
+                var deliveryError = shiftWindowError ?? clockError ??
+                    (ticket.ResumeState == "SEALED_SYNC" ? OfficialExamErrors.SectionLocked : null);
+                if (deliveryError is { } failure && allowed == null &&
                     !RecoveryGate.CanFinalizeSavedDraft(ticket, existing, request.WrittenAnswerText, request.DraftVersion,
                         writingSections.FirstOrDefault(s => s.SectionId == slotConfig.SectionId),
                         writingSlots.FirstOrDefault(s => s.SlotId == slotConfig.StructureSlotId), nowUtc))

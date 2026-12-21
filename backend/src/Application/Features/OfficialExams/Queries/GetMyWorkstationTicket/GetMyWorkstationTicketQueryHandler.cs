@@ -123,7 +123,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             && OfficialExamDeviceGuard.VerifySessionToken(request.KioskSessionToken, ticket.DeviceSessionTokenHash);
 
         var canExposeQuestions =
-            sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY")
+            sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
             && !ticket.IsLocked
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
@@ -194,6 +194,23 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         }
 
         var aggregateConfig = OfficialExamHandedOverSetResolver.ResolveTicketAggregateFallback(examSetQuestions);
+
+        // A sealed retry needs routing identifiers, never prompts, media, grading data or previous answers.
+        if (sessionTokenSatisfied && ticket.ResumeState == "SEALED_SYNC" && !ticket.IsLocked &&
+            ticket.Status == ExamTicketStatus.InProgress && ticket.Shift.Status == ExamShiftWindow.InProgress &&
+            ticket.Shift.IsExamPublished)
+        {
+            workstationQuestions = examSetQuestions.Select(esq =>
+            {
+                var sc = OfficialExamHandedOverSetResolver.ResolveSlotConfig(esq, examSetQuestions.Count);
+                return new WorkstationExamQuestionDto(esq.ExamQuestionId, esq.OrderIndex, "—", "—", "—", "—",
+                    StructureSlotId: sc.StructureSlotId, SectionId: sc.SectionId, SectionOrderIndex: sc.SectionOrderIndex,
+                    SlotOrderInSection: sc.SlotOrderInSection, InputMode: sc.InputMode, GradingMode: sc.GradingMode,
+                    ArchetypeCode: sc.ArchetypeCode, MaxReRecordings: sc.MaxReRecordings,
+                    Items: esq.ExamQuestion.Items.OrderBy(item => item.OrderIndex)
+                        .Select(item => new KioskQuestionItemDto(item.Id, item.OrderIndex, "—", 1m)).ToList());
+            }).ToList();
+        }
 
         if (canExposeQuestions && ticket.SessionSet is not null)
         {

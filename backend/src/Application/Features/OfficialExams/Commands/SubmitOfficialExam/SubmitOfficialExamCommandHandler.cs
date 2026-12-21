@@ -56,6 +56,9 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(deviceError);
         }
 
+        if (ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") && !request.FinalizePerTurn)
+            return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
+
         if (ticket.IsLocked)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketLocked);

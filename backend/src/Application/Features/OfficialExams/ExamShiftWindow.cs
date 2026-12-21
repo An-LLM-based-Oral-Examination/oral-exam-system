@@ -49,7 +49,7 @@ public static class ExamShiftWindow
             ? deadline : (shift ?? ticket.Shift).EndTime;
 
     public static bool CanReconnect(StudentExamTicket ticket, DateTime atUtc) =>
-        ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" ||
+        ticket.ResumeState is "HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC" ||
         (ticket.ResumeState == "ACTIVE" && ticket.ExamStartedAt.HasValue && IsOpenStatus(ticket.Shift.Status)) ||
         ContainsWithSubmissionGrace(ticket.Shift, atUtc, EndFor(ticket));
 
