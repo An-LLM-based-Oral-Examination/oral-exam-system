@@ -127,6 +127,30 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
     expect(screen.getByText('2 từ chờ duyệt')).toBeInTheDocument()
   })
 
+  it('allows playback but blocks scoring and locking during the submission grace period', async () => {
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([{
+      id: 'grace', shiftName: 'PEN401', status: 'in_progress',
+      startTime: new Date(Date.now() - 3600000).toISOString(),
+      endTime: new Date(Date.now() - 30000).toISOString(),
+    } as Awaited<ReturnType<typeof officialExamService.getShifts>>[number]])
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([normalizeAuditEvidence({
+      ticketId: 'grace-ticket', studentCode: 'SE180123', fullName: 'Sinh viên PEN401', seatNumber: 1,
+      status: 'AI_GRADED', ticketTotalAiScore: 10,
+      mainSubmissions: [{
+        submissionId: 'word', examQuestionId: 'q', orderIndex: 1, questionItemId: 'item',
+        questionItemOrderIndex: 1, questionItemPrompt: 'customs', transcriptWhisper: 'customs',
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD', answerStatus: 'RECORDED',
+        aiScore: 10, maxPoints: 1, effectiveMaxPoints: 1, requiresPronunciationReview: true,
+      }],
+    })])
+    render(<MemoryRouter><AuditEvidencePage detailShiftId="grace" /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: /Xem bài/i }))
+    expect(await screen.findByText(/Chỉ có thể chấm và chốt điểm/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Nhận dạng: customs/ })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Chấm điểm customs/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Chốt điểm' })).toBeDisabled()
+  })
+
   it('preserves confirmation notice across reloadKey refreshes on the same shift and clears it when shift changes', async () => {
     const candidate = normalizeAuditEvidence({
       ticketId: 't-toast-1',
