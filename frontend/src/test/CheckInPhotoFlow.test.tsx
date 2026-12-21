@@ -325,10 +325,10 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
         'src',
         'https://r2.example.com/proctor-preview.jpg',
       )
-      expect(within(dialog).getByText(/SHA-256: 1234567890ab…cdef/i)).toBeInTheDocument()
+      expect(within(dialog).queryByText(/SHA-256/i)).not.toBeInTheDocument()
     })
 
-    it('shows check-in photo badge and quick Xem ảnh action on ExaminationOfficerShiftMonitorPage', async () => {
+    it('restricts Xem ảnh to the selected seat with a check-in photo on ExaminationOfficerShiftMonitorPage', async () => {
       vi.spyOn(proctorService, 'getShiftAttendance').mockResolvedValue({
         shiftId: 'shift-eo-1',
         shiftName: 'Ca EO 1',
@@ -405,9 +405,11 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
         </MemoryRouter>,
       )
 
-      expect(await screen.findByText('SE180101')).toBeInTheDocument()
-      expect(screen.getByText('Đã chụp ảnh')).toBeInTheDocument()
-      expect(screen.getByText('Chưa có ảnh')).toBeInTheDocument()
+      const firstSeat = await screen.findByRole('button', { name: /SE180101/ })
+      fireEvent.click(screen.getByRole('button', { name: /SE180102/ }))
+      expect(screen.getByText('Chưa chụp ảnh đối chiếu')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Xem ảnh/i })).not.toBeInTheDocument()
+      fireEvent.click(firstSeat)
 
       const viewBtns = screen.getAllByRole('button', { name: /Xem ảnh/i })
       expect(viewBtns).toHaveLength(1)
