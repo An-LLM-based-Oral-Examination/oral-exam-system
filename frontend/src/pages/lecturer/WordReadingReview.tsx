@@ -8,6 +8,7 @@ import { resolveSubItemMaxPointsFromGroup } from '@/lib/mf04V4Archetypes'
 import { cn } from '@/lib/utils'
 import type { AuditEvidenceItem, AuditMainSubmissionItem } from '@/types/officialExam.types'
 import { answerScore } from './reviewWeights'
+import { parseSuspiciousReasons } from './auditStatus'
 
 const QUICK_SCORE_REASONS = [
   'Đọc đúng rõ ràng',
@@ -40,9 +41,7 @@ function buildMissingEndingQuickReason(
   ) {
     details.push(`đọc "${transcriptHint}" thay vì "${targetHint}"`)
   } else if (word.suspiciousReason?.trim()) {
-    const cleaned = word.suspiciousReason
-      .replace(/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, '')
-      .trim()
+    const cleaned = parseSuspiciousReasons(word.suspiciousReason).join('; ')
     if (cleaned) details.push(cleaned)
   }
 
@@ -184,7 +183,7 @@ export function WordReadingReview({
                   {word.isSuspicious && word.suspiciousReason && (
                     <p role="status" className="flex items-start gap-2 rounded-lg border border-[#E8CA8C] bg-[#FFF8E6] px-3 py-2 text-sm font-medium whitespace-pre-wrap wrap-anywhere text-[#6E4200]">
                       <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[#B47812]" />
-                      <span>{word.suspiciousReason.replace(/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, '')}</span>
+                      <span>{parseSuspiciousReasons(word.suspiciousReason).join('\n')}</span>
                     </p>
                   )}
                   <WaveformPlayer compact audioUrl={word.audioR2Url ?? null} hashSha256={word.audioHashSha256 ?? null}

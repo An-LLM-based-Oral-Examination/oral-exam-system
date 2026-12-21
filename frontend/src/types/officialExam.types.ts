@@ -271,6 +271,7 @@ export interface ExamSet {
   structureId: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   sessionId: string | null
   createdBy: string | null
   setCode: string
@@ -425,6 +426,7 @@ export interface ExamShift {
   roomLab: string
   startTime: string
   endTime: string
+  extendedEndTime?: string | null
   proctorUserId: string | null
   examinerUserId: string | null
   examinerName: string | null

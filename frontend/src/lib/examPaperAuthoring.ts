@@ -349,7 +349,7 @@ export function isUnconfiguredLegacyClozeSlot(
 
 const CLOZE_AUTO_PREFIX = 'Part 1 Cloze read-aloud target words answer key:'
 const CLOZE_AUTO_PADDING = ' (Target word pronunciation evaluated per blank item.)'
-const CLOZE_KEY_BLOCK_REGEX = /\[Key:[^\]]*\]/gi
+const CLOZE_KEY_BLOCK_REGEX = /\[\s*(?:[A-Za-z0-9_-]+\s+)?Keys?\s*:[^\]]*\]/gi
 
 export function synthesizeClozeSampleAnswer(
   rawSampleAnswer: string,
@@ -359,7 +359,22 @@ export function synthesizeClozeSampleAnswer(
   const words = (items ?? [])
     .map((item) => item.expectedAnswer.trim() || item.promptText.trim())
     .filter(Boolean)
-  if (words.length === 0) return trimmed
+  if (words.length === 0) {
+    if (!trimmed) return ''
+    const withoutPadding = trimmed.endsWith(CLOZE_AUTO_PADDING)
+      ? trimmed.slice(0, -CLOZE_AUTO_PADDING.length).trimEnd()
+      : trimmed
+    CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
+    const stripped = withoutPadding
+      .replace(CLOZE_KEY_BLOCK_REGEX, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
+    CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
+    if (!stripped || stripped.toLowerCase() === CLOZE_AUTO_PREFIX.toLowerCase()) {
+      return ''
+    }
+    return stripped
+  }
 
   const numbered = words.map((w, i) => `(${i + 1}) ${w}`).join(', ')
   const keyBlock = `[Key: ${numbered}]`
@@ -373,7 +388,17 @@ export function synthesizeClozeSampleAnswer(
     candidate = `${CLOZE_AUTO_PREFIX} ${keyBlock}`
   } else if (CLOZE_KEY_BLOCK_REGEX.test(trimmedCore)) {
     CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
-    candidate = trimmedCore.replace(CLOZE_KEY_BLOCK_REGEX, keyBlock)
+    let replacedFirst = false
+    candidate = trimmedCore
+      .replace(CLOZE_KEY_BLOCK_REGEX, () => {
+        if (!replacedFirst) {
+          replacedFirst = true
+          return keyBlock
+        }
+        return ''
+      })
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
   } else {
     candidate = `${trimmedCore} ${keyBlock}`
   }

@@ -175,6 +175,8 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
             CheckInPhotoPolicy: ticket.Shift.CheckInPhotoPolicy,
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
-            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt));
+            DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
+            ResumeState: ticket.ResumeState,
+            CompensatedSeconds: ticket.CompensatedSeconds));
     }
 }

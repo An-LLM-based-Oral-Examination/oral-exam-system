@@ -5,6 +5,7 @@ import {
   questionParts,
 } from './reviewAnswerUtils'
 import { answerScore } from './reviewWeights'
+import { parseSuspiciousReasons } from './auditStatus'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { CONFIDENCE_THRESHOLD, reviewSections, submissionNeedsAttention } from './reviewSections'
 import { useEffect, useRef, useState } from 'react'
@@ -358,7 +359,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           </p>
         )}
         {submissionNeedsAttention(item) && <p className="rounded-lg bg-[#FFEEF0] px-3 py-2 text-sm font-semibold text-[#8C2836]">
-          {item.suspiciousReason?.replace(/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, '').trim() || (item.confidenceScore != null && item.confidenceScore < CONFIDENCE_THRESHOLD
+          {parseSuspiciousReasons(item.suspiciousReason).join(' · ') || (item.confidenceScore != null && item.confidenceScore < CONFIDENCE_THRESHOLD
             ? 'Độ tin cậy AI thấp. Kiểm tra phát âm hoặc chất lượng ghi âm.' : 'Ý này được đánh dấu cần kiểm tra.')}
         </p>}
         <SubmissionAnswer {...props} activeSub={item} activeMaxPoints={maximum} grouped />

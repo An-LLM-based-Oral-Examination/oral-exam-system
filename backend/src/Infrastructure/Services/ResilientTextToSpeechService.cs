@@ -572,10 +572,11 @@ public class ResilientTextToSpeechService : ITextToSpeechService
             string.Equals(resolvedVoice, DefaultMaleVoice, StringComparison.OrdinalIgnoreCase) &&
             OperatingSystem.IsWindows())
         {
-            var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(plainText, clampedRate);
+            var maleWavBytes = TrySynthesizeWindowsOneCoreMaleVoice(plainText, clampedRate, totalBudgetCts.Token);
             if (maleWavBytes is { Length: > 0 })
             {
                 var isFallback = geminiPrimaryFailed || primaryException is not null || isEdgeInCooldown;
+                StoreInCache(cacheKey, maleWavBytes, "WindowsOneCoreMaleTts", usedFallback: isFallback, contentType: "audio/wav");
                 return new SpeechSynthesisResult(
                     AudioBytes: maleWavBytes,
                     ContentType: "audio/wav",
@@ -989,11 +990,26 @@ public class ResilientTextToSpeechService : ITextToSpeechService
     /// Tổng hợp giọng Nam tiếng Việt thật 100% (Microsoft An - MSTTS_V110_viVN_An) qua Windows Speech OneCore COM
     /// với tốc độ phản hồi cực nhanh (&lt; 80ms) và nhịp đọc dứt khoát chuẩn giám khảo vấn đáp.
     /// </summary>
-    private byte[] TrySynthesizeWindowsOneCoreMaleVoice(string cleanedText, double clampedRate)
+    private byte[] TrySynthesizeWindowsOneCoreMaleVoice(string cleanedText, double clampedRate, CancellationToken cancellationToken = default)
     {
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() || cancellationToken.IsCancellationRequested)
         {
             return [];
+        }
+
+        static void ReleaseComObjectSafe(object? comObj)
+        {
+            if (OperatingSystem.IsWindows() && comObj is not null && System.Runtime.InteropServices.Marshal.IsComObject(comObj))
+            {
+                try
+                {
+                    System.Runtime.InteropServices.Marshal.ReleaseComObject(comObj);
+                }
+                catch
+                {
+                    // Bỏ qua lỗi giải phóng COM RCW.
+                }
+            }
         }
 
         var tempWavPath = Path.Combine(Path.GetTempPath(), $"oral_exam_male_{Guid.NewGuid():N}.wav");
@@ -1001,6 +1017,11 @@ public class ResilientTextToSpeechService : ITextToSpeechService
         {
             lock (WindowsSapiSyncLock)
             {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return [];
+                }
+
                 var voiceType = Type.GetTypeFromProgID("SAPI.SpVoice");
                 var catType = Type.GetTypeFromProgID("SAPI.SpObjectTokenCategory");
                 var streamType = Type.GetTypeFromProgID("SAPI.SpFileStream");
@@ -1009,81 +1030,112 @@ public class ResilientTextToSpeechService : ITextToSpeechService
                     return [];
                 }
 
-                var spVoice = Activator.CreateInstance(voiceType);
-                var spCategory = Activator.CreateInstance(catType);
-                var spFileStream = Activator.CreateInstance(streamType);
-                if (spVoice is null || spCategory is null || spFileStream is null)
-                {
-                    return [];
-                }
-
-                const System.Reflection.BindingFlags invokeMethod = System.Reflection.BindingFlags.InvokeMethod;
-                const System.Reflection.BindingFlags setProperty = System.Reflection.BindingFlags.SetProperty;
-                const System.Reflection.BindingFlags getProperty = System.Reflection.BindingFlags.GetProperty;
-
-                catType.InvokeMember(
-                    "SetId",
-                    invokeMethod,
-                    null,
-                    spCategory,
-                    [@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", false]);
-
-                var tokens = catType.InvokeMember("EnumerateTokens", invokeMethod, null, spCategory, null);
-                if (tokens is null)
-                {
-                    return [];
-                }
-
-                var tokensType = tokens.GetType();
-                var countObj = tokensType.InvokeMember("Count", getProperty, null, tokens, null);
-                int count = countObj is int c ? c : Convert.ToInt32(countObj, CultureInfo.InvariantCulture);
-
+                object? spVoice = null;
+                object? spCategory = null;
+                object? spFileStream = null;
+                object? tokens = null;
                 object? maleToken = null;
-                for (int i = 0; i < count; i++)
-                {
-                    var token = tokensType.InvokeMember("Item", invokeMethod, null, tokens, [i]);
-                    if (token is null)
-                    {
-                        continue;
-                    }
-
-                    var tokenId = Convert.ToString(
-                        token.GetType().InvokeMember("Id", getProperty, null, token, null),
-                        CultureInfo.InvariantCulture) ?? string.Empty;
-
-                    if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase) ||
-                        tokenId.Contains("vi-VN", StringComparison.OrdinalIgnoreCase))
-                    {
-                        maleToken = token;
-                        if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase))
-                        {
-                            break;
-                        }
-                    }
-                }
-
-                if (maleToken is null)
-                {
-                    return [];
-                }
-
-                // Tốc độ đọc SAPI (-10..10): 0.85x -> 1, 1.0x -> 3 (nhanh dứt khoát), 1.15x -> 5
-                int sapiRate = Math.Clamp((int)Math.Round(3 + (clampedRate - 1.0) * 14.0), -2, 8);
-
-                voiceType.InvokeMember("Voice", setProperty, null, spVoice, [maleToken]);
-                voiceType.InvokeMember("Rate", setProperty, null, spVoice, [sapiRate]);
-                voiceType.InvokeMember("Volume", setProperty, null, spVoice, [100]);
-
-                // SSFMCreateForWrite = 3
-                streamType.InvokeMember("Open", invokeMethod, null, spFileStream, [tempWavPath, 3, false]);
                 try
                 {
-                    voiceType.InvokeMember("AudioOutputStream", setProperty, null, spVoice, [spFileStream]);
-                    voiceType.InvokeMember("Speak", invokeMethod, null, spVoice, [cleanedText, 0]);
+                    spVoice = Activator.CreateInstance(voiceType);
+                    spCategory = Activator.CreateInstance(catType);
+                    spFileStream = Activator.CreateInstance(streamType);
+                    if (spVoice is null || spCategory is null || spFileStream is null)
+                    {
+                        return [];
+                    }
+
+                    const System.Reflection.BindingFlags invokeMethod = System.Reflection.BindingFlags.InvokeMethod;
+                    const System.Reflection.BindingFlags setProperty = System.Reflection.BindingFlags.SetProperty;
+                    const System.Reflection.BindingFlags getProperty = System.Reflection.BindingFlags.GetProperty;
+
+                    catType.InvokeMember(
+                        "SetId",
+                        invokeMethod,
+                        null,
+                        spCategory,
+                        [@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices", false]);
+
+                    tokens = catType.InvokeMember("EnumerateTokens", invokeMethod, null, spCategory, null);
+                    if (tokens is null)
+                    {
+                        return [];
+                    }
+
+                    var tokensType = tokens.GetType();
+                    var countObj = tokensType.InvokeMember("Count", getProperty, null, tokens, null);
+                    int count = countObj is int c ? c : Convert.ToInt32(countObj, CultureInfo.InvariantCulture);
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            return [];
+                        }
+
+                        var token = tokensType.InvokeMember("Item", invokeMethod, null, tokens, [i]);
+                        if (token is null)
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            var tokenId = Convert.ToString(
+                                token.GetType().InvokeMember("Id", getProperty, null, token, null),
+                                CultureInfo.InvariantCulture) ?? string.Empty;
+
+                            if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase) ||
+                                tokenId.Contains("vi-VN", StringComparison.OrdinalIgnoreCase))
+                            {
+                                ReleaseComObjectSafe(maleToken);
+                                maleToken = token;
+                                if (tokenId.Contains("viVN_An", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            if (!ReferenceEquals(maleToken, token))
+                            {
+                                ReleaseComObjectSafe(token);
+                            }
+                        }
+                    }
+
+                    if (maleToken is null || cancellationToken.IsCancellationRequested)
+                    {
+                        return [];
+                    }
+
+                    // Tốc độ đọc SAPI (-10..10): 0.85x -> 1, 1.0x -> 3 (nhanh dứt khoát), 1.15x -> 5
+                    int sapiRate = Math.Clamp((int)Math.Round(3 + (clampedRate - 1.0) * 14.0), -2, 8);
+
+                    voiceType.InvokeMember("Voice", setProperty, null, spVoice, [maleToken]);
+                    voiceType.InvokeMember("Rate", setProperty, null, spVoice, [sapiRate]);
+                    voiceType.InvokeMember("Volume", setProperty, null, spVoice, [100]);
+
+                    // SSFMCreateForWrite = 3
+                    streamType.InvokeMember("Open", invokeMethod, null, spFileStream, [tempWavPath, 3, false]);
+                    try
+                    {
+                        voiceType.InvokeMember("AudioOutputStream", setProperty, null, spVoice, [spFileStream]);
+                        voiceType.InvokeMember("Speak", invokeMethod, null, spVoice, [cleanedText, 0]);
+                    }
+                    finally
+                    {
+                        streamType.InvokeMember("Close", invokeMethod, null, spFileStream, null);
+                    }
                 }
                 finally
                 {
-                    streamType.InvokeMember("Close", invokeMethod, null, spFileStream, null);
+                    ReleaseComObjectSafe(spFileStream);
+                    ReleaseComObjectSafe(maleToken);
+                    ReleaseComObjectSafe(tokens);
+                    ReleaseComObjectSafe(spCategory);
+                    ReleaseComObjectSafe(spVoice);
                 }
             }
 

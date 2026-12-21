@@ -561,7 +561,8 @@ public sealed record ExamShiftResponse(
     bool EnableFocusMonitoring = true,
     DateTime? GradingFinalizedAt = null,
     DateTime? OriginalStartTime = null,
-    DateTime? OriginalEndTime = null);
+    DateTime? OriginalEndTime = null,
+    DateTime? ExtendedEndTime = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -1004,7 +1005,9 @@ public sealed record OfficialExamTicketStateResponse(
     string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
-    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
+    string? ResumeState = null,
+    int CompensatedSeconds = 0);
 
 public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
 

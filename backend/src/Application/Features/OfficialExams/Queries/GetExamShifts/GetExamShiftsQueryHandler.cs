@@ -138,7 +138,10 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 sh.EnableKeyboardLockdown,
                 sh.EnableFocusMonitoring,
                 sh.PolicyVersion,
-                AssignedTicketsCount = sh.StudentExamTickets.Count()
+                AssignedTicketsCount = sh.StudentExamTickets.Count(),
+                MaxCompensatedDeadline = sh.StudentExamTickets
+                    .Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+                    .Max(t => t.ExamDeadlineUtc)
             })
             .ToListAsync(cancellationToken);
 
@@ -193,7 +196,10 @@ public sealed class GetExamShiftsQueryHandler(IApplicationDbContext context)
                 sh.EnableFocusMonitoring,
                 GradingFinalizedAt: sh.GradingFinalizedAt,
                 OriginalStartTime: sh.OriginalStartTime,
-                OriginalEndTime: sh.OriginalEndTime);
+                OriginalEndTime: sh.OriginalEndTime,
+                ExtendedEndTime: sh.MaxCompensatedDeadline.HasValue && sh.MaxCompensatedDeadline.Value > sh.EndTime
+                    ? sh.MaxCompensatedDeadline.Value
+                    : sh.EndTime);
         }).ToList();
 
         return Result<List<ExamShiftResponse>>.Success(shifts);

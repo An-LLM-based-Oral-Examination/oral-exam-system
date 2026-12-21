@@ -2,7 +2,9 @@ import {
   type ReviewGroup,
   isKioskAutoLocked,
   isShiftEndedForAudit,
+  getEffectiveShiftEndMs,
   SUBMISSION_GRACE_PERIOD_MS,
+  parseSuspiciousReasons,
   isSuspendedCandidate,
   isAbsentCandidate,
   formatAuditShiftWindow,
@@ -179,8 +181,11 @@ function auditReasons(candidate: AuditEvidenceItem, lowConfidence: boolean) {
   for (const item of [candidate, ...(candidate.mainSubmissions ?? [])]) {
     if (!item.isSuspicious) continue
     if (item.cotTrace?.startsWith('[SYSTEM_FALLBACK]')) reasons.add('Chấm dự phòng')
-    for (const line of item.suspiciousReason?.split('\n') ?? []) {
-      if (!line.trim()) continue
+    const rawSegments = (item.suspiciousReason ?? '')
+      .split(/\r?\n|\s+\|\s+/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+    for (const line of rawSegments) {
       const matches = warningLabels.filter(([pattern]) => pattern.test(line))
       if (!matches.length) reasons.add('Có bất thường')
       for (const [, label] of matches) reasons.add(label)
@@ -436,7 +441,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   const shiftBlocksAudit = Boolean(activeShift) && !shiftEnded
   useEffect(() => {
     if (!activeShift || shiftEnded || activeShift.status.toLowerCase() !== 'in_progress') return
-    const remaining = Date.parse(activeShift.endTime) + SUBMISSION_GRACE_PERIOD_MS - Date.now()
+    const remaining = getEffectiveShiftEndMs(activeShift) + SUBMISSION_GRACE_PERIOD_MS - Date.now()
     if (!Number.isFinite(remaining) || remaining > 2_147_483_647) return
     const timer = window.setTimeout(() => {
       setShiftRefreshKey(key => key + 1)
@@ -687,13 +692,14 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     : (activeCandidate?.confidenceScore ?? null)
   const questionWarning = activeSub ? activeSub.suspiciousReason : activeCandidate?.suspiciousReason
   const ticketWarning = activeSub && activeCandidate?.isSuspicious && activeCandidate.suspiciousReason?.trim()
-  const unassignedWarning = ticketWarning && !mainSubmissions.some(sub =>
-    sub.suspiciousReason?.trim() === ticketWarning) && !/^(AI confidence|Độ tin cậy AI thấp)/i.test(ticketWarning)
-    ? ticketWarning.replace(/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, '') : null
+  const ticketWarningParts = ticketWarning && !mainSubmissions.some(sub =>
+    sub.suspiciousReason?.trim() === ticketWarning)
+    ? parseSuspiciousReasons(ticketWarning).filter((line) => !/^(AI confidence|Độ tin cậy AI thấp)/i.test(line))
+    : []
+  const unassignedWarning = ticketWarningParts.length > 0 ? ticketWarningParts.join(' · ') : null
   const warningDetails = new Set(
-    (questionWarning ?? '').split('\n')
-      .map((line) => line.replace(/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, '').trim())
-      .filter((line) => line && !/^(AI confidence|Độ tin cậy AI thấp)/i.test(line)),
+    parseSuspiciousReasons(questionWarning)
+      .filter((line) => !/^(AI confidence|Độ tin cậy AI thấp)/i.test(line)),
   )
   const lowConfidence = activeConfidence != null && activeConfidence < CONFIDENCE_THRESHOLD
     ? activeConfidence.toLocaleString('vi-VN', { style: 'percent', maximumFractionDigits: 2 })

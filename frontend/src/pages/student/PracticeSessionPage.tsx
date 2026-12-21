@@ -1433,6 +1433,8 @@ export const PracticeSessionPage: React.FC = () => {
       isSessionExpiredRef.current ||
       isSessionExpired ||
       (runtime.config.mode === 'PER_QUESTION' && Boolean(runtime.resolvedAnswer)) ||
+      (runtime.config.mode === 'FULL_SESSION' &&
+        Boolean(currentQuestion && runtime.submittedAnswerIdsByQuestion?.[currentQuestion.questionId])) ||
       Boolean(runtime.pendingSubmission) ||
       Boolean(runtime.pendingAnswerId && !runtime.resolvedAnswer) ||
       Boolean(runtime.fullSessionSubmitted) ||
@@ -1601,6 +1603,8 @@ export const PracticeSessionPage: React.FC = () => {
         isSessionExpiredRef.current ||
           isSessionExpired ||
           (runtime?.config.mode === 'PER_QUESTION' && Boolean(runtime.resolvedAnswer)) ||
+          (runtime?.config.mode === 'FULL_SESSION' &&
+            Boolean(currentQuestion && runtime?.submittedAnswerIdsByQuestion?.[currentQuestion.questionId])) ||
           runtime?.pendingSubmission ||
           (runtime?.pendingAnswerId && !runtime?.resolvedAnswer) ||
           runtime?.fullSessionSubmitted,
@@ -1628,6 +1632,7 @@ export const PracticeSessionPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleSpaceShortcut)
   }, [
     answerInputMode,
+    currentQuestion,
     fullSessionSubmitConfirmation,
     isSessionExpired,
     isSubmitting,
@@ -1637,6 +1642,7 @@ export const PracticeSessionPage: React.FC = () => {
     runtime?.pendingAnswerId,
     runtime?.pendingSubmission,
     runtime?.resolvedAnswer,
+    runtime?.submittedAnswerIdsByQuestion,
     scorecard,
     showBuffer,
     showGradingComplete,
@@ -2476,27 +2482,61 @@ export const PracticeSessionPage: React.FC = () => {
     setSessionNotice('')
 
     try {
+      const currentQuestionId = runtime.questions[runtime.currentQuestionIndex]?.questionId
+      const shouldPreserveCurrentDraft =
+        Boolean(currentQuestionId) &&
+        !isCurrentFullSessionQuestionPersisted &&
+        Boolean(currentAnswerDraft.trim())
+      if (shouldPreserveCurrentDraft && currentQuestionId) {
+        transientDraftsRef.current[currentQuestionId] = currentAnswerDraft
+      }
+
+      const nextDrafts =
+        shouldPreserveCurrentDraft && currentQuestionId
+          ? [
+              ...runtime.drafts.filter((answer) => answer.questionId !== currentQuestionId),
+              {
+                questionId: currentQuestionId,
+                answerText: currentAnswerDraft,
+                isFollowUp: false,
+                parentAnswerId: null,
+              },
+            ]
+          : runtime.drafts
+
       const nextIndex = runtime.currentQuestionIndex + 1
       if (nextIndex >= runtime.questions.length) {
         requestFullSessionSubmitConfirmation('')
         return
       }
 
+      const nextQuestionId = runtime.questions[nextIndex]?.questionId ?? ''
+      const nextAnswerText = nextQuestionId
+        ? findStoredQuestionAnswer(
+            { ...runtime, drafts: nextDrafts },
+            nextQuestionId,
+            allResults,
+            transientDraftsRef.current,
+          )
+        : ''
+
       updateRuntime((current) => ({
         ...current,
+        drafts: nextDrafts,
         currentQuestionIndex: nextIndex,
         activeFollowUp: null,
         pendingAnswerId: null,
         resolvedAnswer: null,
-        draftAnswerText: '',
+        draftAnswerText: nextAnswerText,
+        voiceBaselineTranscript: answerInputMode === 'voice' ? nextAnswerText : '',
         showBuffer: false,
         bufferDeadlineTimestamp: null,
       }))
 
       setScorecard(null)
-      setTranscript('')
-      setVoiceBaselineTranscript('')
-      setTextAnswer('')
+      setTranscript(answerInputMode === 'voice' ? nextAnswerText : '')
+      setVoiceBaselineTranscript(answerInputMode === 'voice' ? nextAnswerText : '')
+      setTextAnswer(answerInputMode === 'text' ? nextAnswerText : '')
       setLatestResult(null)
     } catch (skipError) {
       setPageError(getErrorInfo(skipError).message)
@@ -2556,6 +2596,9 @@ export const PracticeSessionPage: React.FC = () => {
     (runtime.pendingAnswerId && !runtime.resolvedAnswer) || runtime.fullSessionSubmitted,
   )
   const isResolvedPerQuestion = mode === 'PER_QUESTION' && Boolean(runtime.resolvedAnswer)
+  const isCurrentFullSessionQuestionPersisted =
+    mode === 'FULL_SESSION' &&
+    Boolean(currentQuestion && runtime.submittedAnswerIdsByQuestion?.[currentQuestion.questionId])
   const isAnswerLocked =
     isVerifyingSubmission || isWaitingForGrade || isSessionExpired || isResolvedPerQuestion
   const currentAnswerDraft = answerInputMode === 'voice' ? transcript : textAnswer
@@ -2568,12 +2611,19 @@ export const PracticeSessionPage: React.FC = () => {
   const isFinalFullSessionQuestion =
     mode === 'FULL_SESSION' && runtime.currentQuestionIndex >= runtime.questions.length - 1
   const isInputModeLocked =
-    isRecording || isTranscribing || isSubmitting || isAnswerLocked || showBuffer || showGradingCard
+    isRecording ||
+    isTranscribing ||
+    isSubmitting ||
+    isAnswerLocked ||
+    isCurrentFullSessionQuestionPersisted ||
+    showBuffer ||
+    showGradingCard
 
   const canSubmitCurrentAnswer =
     currentAnswerDraft.trim().length >= 10 &&
     !isSubmitting &&
     !isAnswerLocked &&
+    !isCurrentFullSessionQuestionPersisted &&
     !showGradingCard
   const showSignalRFallbackBanner =
     mode === 'PER_QUESTION' && (hubStatus === 'offline' || hubStatus === 'reconnecting')
@@ -3121,7 +3171,12 @@ export const PracticeSessionPage: React.FC = () => {
                     elapsedLabel={formatRecordingDuration(recordingElapsedSeconds)}
                     level={inputLevel}
                     spectrum={inputSpectrum}
-                    disabled={isTranscribing || isSubmitting || isAnswerLocked}
+                    disabled={
+                      isTranscribing ||
+                      isSubmitting ||
+                      isAnswerLocked ||
+                      isCurrentFullSessionQuestionPersisted
+                    }
                     onClick={() => void handleRecording()}
                   />
                   {!isTranscribing && (
@@ -3146,10 +3201,24 @@ export const PracticeSessionPage: React.FC = () => {
                     ? 'border-[#9EB7D2] bg-[#f8fbff] shadow-[0_8px_22px_rgba(31,61,105,0.06)]'
                     : 'border-[#9EB7D2] bg-white',
                   answerInputMode === 'voice' && !currentAnswerDraft.trim() && 'hidden',
-                  answerInputMode === 'voice' && hideRecognizedAnswerHeader && 'hidden',
+                  !isCurrentFullSessionQuestionPersisted &&
+                    answerInputMode === 'voice' &&
+                    hideRecognizedAnswerHeader &&
+                    'hidden',
                   isTextLayout && 'flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-3',
                 )}
               >
+                {isCurrentFullSessionQuestionPersisted && (
+                  <div
+                    role="status"
+                    className="mb-2 flex items-center gap-2 rounded-xl border border-[#b7e4cf] bg-[#eaf8f4] px-3 py-2 text-xs font-semibold text-[#14765e]"
+                  >
+                    <CheckCircle2 className="size-3.5 shrink-0" />
+                    <span>
+                      Câu trả lời này đã được lưu lên máy chủ (chỉ xem lại, không thể sửa đổi).
+                    </span>
+                  </div>
+                )}
                 {!(answerInputMode === 'voice' && hideRecognizedAnswerHeader) && (
                   <div
                     className={cn(
@@ -3256,7 +3325,7 @@ export const PracticeSessionPage: React.FC = () => {
             <div
               className={cn(
                 'flex flex-col gap-2 border-t border-[#9EB7D2] bg-white px-2 py-1.5 sm:flex-row sm:items-center sm:justify-between sm:px-3',
-                !currentAnswerDraft.trim() && 'hidden',
+                (!currentAnswerDraft.trim() || isCurrentFullSessionQuestionPersisted) && 'hidden',
                 'shrink-0',
               )}
             >
@@ -3385,7 +3454,8 @@ export const PracticeSessionPage: React.FC = () => {
                     'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#0F2854] shadow-[0_4px_12px_rgba(31,61,105,0.06)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] enabled:hover:shadow-[0_8px_16px_rgba(15,40,84,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45 motion-reduce:transform-none',
                   )}
                 >
-                  Bỏ qua <ArrowLeft className="size-3.5 rotate-180" />
+                  {isCurrentFullSessionQuestionPersisted ? 'Câu tiếp theo' : 'Bỏ qua'}{' '}
+                  <ArrowLeft className="size-3.5 rotate-180" />
                 </button>
               )}
               {mode === 'FULL_SESSION' && !runtime.fullSessionSubmitted && (

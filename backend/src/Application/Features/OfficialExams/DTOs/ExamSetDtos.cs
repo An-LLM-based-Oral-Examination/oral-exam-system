@@ -16,6 +16,7 @@ public sealed class ExamSetDto
     public int? StructureVersion { get; set; }
     public Guid CourseId { get; set; }
     public string CourseCode { get; set; } = string.Empty;
+    public string? AcademicProgramCode { get; set; }
     public Guid? SessionId { get; set; }
     public Guid? CreatedBy { get; set; }
     public string SetCode { get; set; } = string.Empty;

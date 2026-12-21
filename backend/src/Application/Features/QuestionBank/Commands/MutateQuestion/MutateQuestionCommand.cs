@@ -353,6 +353,7 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
 
         var resolvedSampleAnswer = draft.SampleAnswer?.Trim() ?? string.Empty;
         var isClozeType = false;
+        var wasAlreadyClozeType = false;
         if (isExamQuestion)
         {
             var effectiveTypeId = draft.QuestionTypeId.HasValue && draft.QuestionTypeId.Value != Guid.Empty
@@ -367,6 +368,13 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                         && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud, cancellationToken);
                 if (isClozeType)
                 {
+                    wasAlreadyClozeType = currentQuestionTypeId.HasValue
+                        && currentQuestionTypeId.Value != Guid.Empty
+                        && (currentQuestionTypeId.Value == effectiveTypeId.Value
+                            || await _context.CourseQuestionTypes.AsNoTracking()
+                                .AnyAsync(qt => qt.Id == currentQuestionTypeId.Value
+                                    && qt.CourseId == courseId
+                                    && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud, cancellationToken));
                     var itemWords = draft.Items is not null
                         ? draft.Items.Where(sub => sub is not null).Select(sub => !string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? sub.ExpectedAnswer : sub.PromptText)
                         : currentItems?.OrderBy(i => i.OrderIndex).Select(sub => !string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? sub.ExpectedAnswer : sub.PromptText);
@@ -388,11 +396,9 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(courseInfo?.AcademicProgramCode)
-            || (!string.IsNullOrWhiteSpace(courseInfo?.Code)
-                && (courseInfo.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            courseInfo?.AcademicProgramCode,
+            courseInfo?.Code);
 
         var normalizedDifficulty = string.IsNullOrWhiteSpace(draft.Difficulty)
             ? (isEnglishCourse ? QuestionDifficulty.Medium : string.Empty)
@@ -498,7 +504,9 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             }
         }
 
-        if (draft.Rubric is null && draft.RubricId.HasValue && draft.RubricId.Value != Guid.Empty)
+        var shouldReplaceStaleNonClozeRubric =
+            isClozeType && !wasAlreadyClozeType && currentRubricId.HasValue && draft.RubricId == currentRubricId;
+        if (!shouldReplaceStaleNonClozeRubric && draft.Rubric is null && draft.RubricId.HasValue && draft.RubricId.Value != Guid.Empty)
         {
             var existingRubric = await _context.Rubrics
                 .Include(r => r.Criteria)
@@ -522,7 +530,7 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
 
         if (isClozeType && draft.Rubric is null)
         {
-            if (currentRubricId.HasValue && currentRubricId.Value != Guid.Empty)
+            if (wasAlreadyClozeType && currentRubricId.HasValue && currentRubricId.Value != Guid.Empty)
             {
                 var currentRubric = await _context.Rubrics
                     .Include(r => r.Criteria)

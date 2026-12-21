@@ -278,6 +278,7 @@ function CreateInClassShiftDialog({
   const [hasFollowUp, setHasFollowUp] = useState(false)
   const [maxFollowUpQuestions, setMaxFollowUpQuestions] = useState(2)
   const [poolMode, setPoolMode] = useState<InClassCreatePoolMode>('ALL_COURSE_BANK')
+  const [legacyPoolPendingChoice, setLegacyPoolPendingChoice] = useState(false)
   const [selectedDifficulties, setSelectedDifficulties] = useState<InClassDifficulty[]>([
     'easy',
     'medium',
@@ -329,6 +330,7 @@ function CreateInClassShiftDialog({
       setPoolMode(
         editingShift?.questionPoolMode === 'SELECTED_CLOS' ? 'SELECTED_CLOS' : 'ALL_COURSE_BANK',
       )
+      setLegacyPoolPendingChoice(editingShift?.questionPoolMode === 'SELECTED_POOL')
       setSelectedDifficulties(
         editingShift?.selectedDifficulties?.length
           ? editingShift.selectedDifficulties
@@ -498,7 +500,10 @@ function CreateInClassShiftDialog({
     if (selectedDifficulties.length === 0) {
       next.difficulties = 'Vui lòng chọn ít nhất một mức độ câu hỏi (Dễ, Trung bình hoặc Khó).'
     }
-    if (poolLoadError) {
+    if (legacyPoolPendingChoice) {
+      next.pool =
+        'Ca cũ đang dùng chế độ chọn câu thủ công (SELECTED_POOL). Vui lòng chọn rõ Toàn bộ ngân hàng môn hoặc Theo chuẩn đầu ra (CLO) trước khi lưu.'
+    } else if (poolLoadError) {
       next.pool = 'Chưa tải được thống kê ngân hàng câu hỏi của môn. Hãy tải lại trước khi tạo ca.'
     } else if (!poolStats) {
       next.pool = 'Đang kiểm tra ngân hàng câu hỏi hợp lệ. Vui lòng đợi trong giây lát.'
@@ -669,9 +674,11 @@ function CreateInClassShiftDialog({
     !poolLoadError &&
     Boolean(poolStats) &&
     examMinutesValid &&
-    (poolMode === 'SELECTED_CLOS'
-      ? !cloExceedsQuestionCount
-      : poolEvaluation.isValid)
+    (legacyPoolPendingChoice
+      ? true
+      : poolMode === 'SELECTED_CLOS'
+        ? !cloExceedsQuestionCount
+        : poolEvaluation.isValid)
 
   const showPoolErrors =
     poolMode !== 'SELECTED_CLOS' ||
@@ -1185,9 +1192,20 @@ function CreateInClassShiftDialog({
               </div>
 
               <div className="border-t border-[#CBD8E6] pt-2.5 mb-0">
-                <span className={fieldLabelClass(false)}>
+                <span className={fieldLabelClass(Boolean(fieldErrors.pool && legacyPoolPendingChoice))}>
                   Nguồn câu hỏi <span className="text-[#9f1239]">*</span>
                 </span>
+                {legacyPoolPendingChoice && (
+                  <div
+                    role="status"
+                    className="mt-2 rounded-xl border border-[#efd092] bg-[#fff7e6] px-3 py-2 text-xs leading-relaxed text-[#94600e]"
+                  >
+                    Ca kiểm tra này đang dùng nguồn câu hỏi chọn thủ công kiểu cũ (
+                    <strong>SELECTED_POOL</strong> — không còn hỗ trợ khi lưu cập nhật). Hãy chọn
+                    rõ <strong>Toàn bộ ngân hàng môn</strong> hoặc{' '}
+                    <strong>Theo chuẩn đầu ra (CLO)</strong> bên dưới trước khi lưu.
+                  </div>
+                )}
                 <div
                   role="radiogroup"
                   aria-label="Nguồn câu hỏi"
@@ -1196,7 +1214,7 @@ function CreateInClassShiftDialog({
                   <label
                     className={cn(
                       'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition motion-reduce:transition-none',
-                      poolMode === 'ALL_COURSE_BANK'
+                      !legacyPoolPendingChoice && poolMode === 'ALL_COURSE_BANK'
                         ? 'border-[#1C4D8D] bg-[#1C4D8D]/5'
                         : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                     )}
@@ -1205,8 +1223,9 @@ function CreateInClassShiftDialog({
                       type="radio"
                       name="questionPoolMode"
                       value="ALL_COURSE_BANK"
-                      checked={poolMode === 'ALL_COURSE_BANK'}
+                      checked={!legacyPoolPendingChoice && poolMode === 'ALL_COURSE_BANK'}
                       onChange={() => {
+                        setLegacyPoolPendingChoice(false)
                         setPoolMode('ALL_COURSE_BANK')
                         clearFieldError('pool')
                       }}
@@ -1225,7 +1244,7 @@ function CreateInClassShiftDialog({
                   <label
                     className={cn(
                       'flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition motion-reduce:transition-none',
-                      poolMode === 'SELECTED_CLOS'
+                      !legacyPoolPendingChoice && poolMode === 'SELECTED_CLOS'
                         ? 'border-[#1C4D8D] bg-[#1C4D8D]/5'
                         : 'border-[#7290B0] bg-white hover:border-[#4988C4]',
                     )}
@@ -1234,8 +1253,9 @@ function CreateInClassShiftDialog({
                       type="radio"
                       name="questionPoolMode"
                       value="SELECTED_CLOS"
-                      checked={poolMode === 'SELECTED_CLOS'}
+                      checked={!legacyPoolPendingChoice && poolMode === 'SELECTED_CLOS'}
                       onChange={() => {
+                        setLegacyPoolPendingChoice(false)
                         setPoolMode('SELECTED_CLOS')
                         clearFieldError('pool')
                       }}
@@ -1281,7 +1301,7 @@ function CreateInClassShiftDialog({
                 </div>
               ) : poolStats ? (
                 <div>
-                  {poolMode === 'SELECTED_CLOS' && (
+                  {!legacyPoolPendingChoice && poolMode === 'SELECTED_CLOS' && (
                     <section aria-labelledby="shift-clo-heading" aria-describedby={hasCloError && poolEvaluation.errors.length > 0 ? 'shift-pool-errors' : undefined}
                       aria-invalid={hasCloError || undefined}
                       className={cn('rounded-xl border bg-[#F4FBFD] p-4', hasCloError ? 'border-[#c2415b]' : 'border-[#9EB7D2]')}>

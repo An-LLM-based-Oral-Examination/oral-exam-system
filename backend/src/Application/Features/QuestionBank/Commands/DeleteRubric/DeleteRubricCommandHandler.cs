@@ -71,6 +71,19 @@ public sealed class DeleteRubricCommandHandler(IApplicationDbContext context)
                 "CONFLICT: Không thể xóa Barem Rubric vì đang được tham chiếu bởi câu hỏi trong ngân hàng đề.");
         }
 
+        var isReferencedByOfficialBlueprint = await _context.ExamStructureSections
+                .AsNoTracking()
+                .AnyAsync(sec => sec.RubricId == rubric.Id, cancellationToken)
+            || await _context.ExamStructureSlots
+                .AsNoTracking()
+                .AnyAsync(sl => sl.RubricId == rubric.Id, cancellationToken);
+
+        if (isReferencedByOfficialBlueprint)
+        {
+            return Result.Failure(
+                "CONFLICT: Không thể xóa Barem Rubric vì đang được gắn trên Khung đề thi thật.");
+        }
+
         var now = DateTime.UtcNow;
         rubric.IsActive = false;
 

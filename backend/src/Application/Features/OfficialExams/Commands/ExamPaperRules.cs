@@ -42,12 +42,8 @@ public static class ExamPaperRules
     }
 
     private static bool IsEnglishCourse(Course? course) =>
-        course is not null && (
-            SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
-            || (!string.IsNullOrWhiteSpace(course.Code)
-                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase))));
+        course is not null
+        && SpeechCourseLanguage.IsEnglishAcademicCourse(course.AcademicProgram?.Code, course.Code);
 
     public static async Task<string?> Validate(IApplicationDbContext db, ExamSet set, CancellationToken ct)
     {

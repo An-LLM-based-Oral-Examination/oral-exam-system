@@ -627,6 +627,18 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
             && IsMultimodalAudioRejection(lastTransientStatusCode, lastError))
         {
             response?.Dispose();
+            if (string.IsNullOrWhiteSpace(sanitizedTranscript))
+            {
+                _logger.LogWarning(
+                    "Gemini rejected AUDIO_NATIVE_RUBRIC multimodal audio payload ({StatusCode}: {Error}) while transcript is empty; aborting empty-text fallback so job can retry/DLQ.",
+                    lastTransientStatusCode,
+                    lastError);
+                throw new HttpRequestException(
+                    $"Gemini rejected multimodal audio payload while transcript is empty ({lastTransientStatusCode}): {lastError}",
+                    null,
+                    lastTransientStatusCode ?? System.Net.HttpStatusCode.BadGateway);
+            }
+
             _logger.LogWarning(
                 "Gemini rejected AUDIO_NATIVE_RUBRIC multimodal audio payload ({StatusCode}: {Error}); retrying cleanly with text-only transcript fallback.",
                 lastTransientStatusCode,
@@ -1142,8 +1154,8 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
                 var modelName = ResolveGeminiModelName(targetUrl);
                 var includeThinkingConfig = ShouldIncludeThinkingConfigForModel(modelName);
                 var maxOutputTokens = IsGemini36OrNewer(modelName) || IsGemini35OrFlashLiteLatest(modelName)
-                    ? 6144
-                    : 2048;
+                    ? Math.Max(2048, _councilMaxOutputTokens)
+                    : Math.Min(Math.Max(2048, _councilMaxOutputTokens), 4096);
                 var strippedThinking = false;
 
                 for (var attempt = 0; attempt < 2; attempt++)
@@ -1606,6 +1618,15 @@ LƯU Ý ĐỘ TIN CẬY & BẰNG CHỨNG:
         }
         catch (HttpRequestException ex) when (IsMultimodalAudioRejection(ex.StatusCode, ex.Message))
         {
+            if (string.IsNullOrWhiteSpace(sanitizedTranscript))
+            {
+                _logger.LogWarning(
+                    "Gemini Council rejected AUDIO_NATIVE_RUBRIC multimodal audio payload ({StatusCode}: {Error}) while transcript is empty; aborting empty-text fallback so job can retry/DLQ.",
+                    ex.StatusCode,
+                    ex.Message);
+                throw;
+            }
+
             _logger.LogWarning(
                 "Gemini Council rejected AUDIO_NATIVE_RUBRIC multimodal audio payload ({StatusCode}: {Error}); retrying cleanly with text-only transcript fallback.",
                 ex.StatusCode,

@@ -131,11 +131,7 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
             return false;
         }
 
-        return SpeechCourseLanguage.UsesEnglishStt(courseInfo.ProgramCode)
-            || (!string.IsNullOrWhiteSpace(courseInfo.Code)
-                && (courseInfo.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        return SpeechCourseLanguage.IsEnglishAcademicCourse(courseInfo.ProgramCode, courseInfo.Code);
     }
 
     private static bool IsExamUsageScope(string? usageScope)

@@ -432,12 +432,12 @@ export function isEnglishCourseCode(
 ): boolean {
   if (
     academicProgramCode &&
-    /^(?:ENT|PEN|ENG)(?:\d{3}(?!\d))?$/i.test(academicProgramCode.trim())
+    /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i.test(academicProgramCode.trim())
   ) {
     return true
   }
   if (!courseCode) return false
-  return /^(?:ENT|PEN|ENG)(?:$|\d{3}(?!\d))/i.test(courseCode.trim())
+  return /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i.test(courseCode.trim())
 }
 
 const ENGLISH_AUDIO_NATIVE_STIMULUS_CODES = new Set([

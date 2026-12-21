@@ -1166,9 +1166,19 @@ export function OfficialBlueprintEditorPanel({
         })
         return null
       }
-      if (rubric.criteria.length < 2) {
+      const trimmedRubricDescription = rubric.description?.trim() || ''
+      if (trimmedRubricDescription.length > 500) {
         reportValidationIssue({
-          message: `${scopeLabel}: Barem Rubric phải có ít nhất 2 tiêu chí.`,
+          message: `${scopeLabel}: Mô tả Barem Rubric tối đa 500 ký tự.`,
+          sectionId,
+          slotId,
+          fieldId,
+        })
+        return null
+      }
+      if (rubric.criteria.length < 2 || rubric.criteria.length > 10) {
+        reportValidationIssue({
+          message: `${scopeLabel}: Barem Rubric phải có từ 2 đến 10 tiêu chí.`,
           sectionId,
           slotId,
           fieldId,
@@ -1176,11 +1186,23 @@ export function OfficialBlueprintEditorPanel({
         return null
       }
       let rubricCents = 0
+      const sanitizedCriteria: BlueprintRubricDto['criteria'] = []
       for (let cIdx = 0; cIdx < rubric.criteria.length; cIdx += 1) {
         const c = rubric.criteria[cIdx]
-        if (!c.criterionName.trim() || c.criterionName.trim().length > 200) {
+        const trimmedCritName = c.criterionName.trim()
+        if (!trimmedCritName || trimmedCritName.length > 200) {
           reportValidationIssue({
             message: `${scopeLabel}: Tiêu chí Rubric #${cIdx + 1} chưa có tên hợp lệ.`,
+            sectionId,
+            slotId,
+            fieldId,
+          })
+          return null
+        }
+        const trimmedCritDesc = c.description?.trim() || ''
+        if (trimmedCritDesc.length > 500) {
+          reportValidationIssue({
+            message: `${scopeLabel}: Mô tả tiêu chí "${trimmedCritName}" tối đa 500 ký tự.`,
             sectionId,
             slotId,
             fieldId,
@@ -1190,14 +1212,84 @@ export function OfficialBlueprintEditorPanel({
         const scoreCents = Math.round(Number(c.maxScore) * 100)
         if (!Number.isFinite(scoreCents) || scoreCents <= 0 || scoreCents > 1000) {
           reportValidationIssue({
-            message: `${scopeLabel}: Điểm tối đa tiêu chí "${c.criterionName.trim()}" phải lớn hơn 0 và ≤ 10.00.`,
+            message: `${scopeLabel}: Điểm tối đa tiêu chí "${trimmedCritName}" phải lớn hơn 0 và ≤ 10.00.`,
             sectionId,
             slotId,
             fieldId,
           })
           return null
         }
+
+        const rawBands = c.bandDescriptors ?? []
+        const cleanedBands: Array<{ band: string; descriptor: string }> = []
+        const seenBandLabels = new Set<string>()
+        for (let bIdx = 0; bIdx < rawBands.length; bIdx += 1) {
+          const bandLabel = rawBands[bIdx].band.trim()
+          const bandDesc = rawBands[bIdx].descriptor.trim()
+          if (!bandLabel && !bandDesc) {
+            continue
+          }
+          if (!bandLabel || !bandDesc) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Tiêu chí "${trimmedCritName}" có dòng Band #${bIdx + 1} chưa nhập đủ nhãn Band và mô tả.`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          if (bandLabel.length > 20) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Nhãn Band "${bandLabel}" của tiêu chí "${trimmedCritName}" tối đa 20 ký tự.`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          if (bandDesc.length > 1500) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Mô tả Band "${bandLabel}" của tiêu chí "${trimmedCritName}" tối đa 1500 ký tự.`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          const normalizedLabelKey = bandLabel.toLowerCase()
+          if (seenBandLabels.has(normalizedLabelKey)) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Tiêu chí "${trimmedCritName}" bị trùng nhãn Band "${bandLabel}".`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          seenBandLabels.add(normalizedLabelKey)
+          cleanedBands.push({ band: bandLabel, descriptor: bandDesc })
+        }
+        if (cleanedBands.length > 15) {
+          reportValidationIssue({
+            message: `${scopeLabel}: Tiêu chí "${trimmedCritName}" chỉ hỗ trợ tối đa 15 mức Band.`,
+            sectionId,
+            slotId,
+            fieldId,
+          })
+          return null
+        }
+
         rubricCents += scoreCents
+        sanitizedCriteria.push({
+          id: null,
+          criterionName: trimmedCritName,
+          description: trimmedCritDesc || null,
+          maxScore: Math.round(Number(c.maxScore) * 100) / 100,
+          weight: Math.round((Number(c.maxScore) / 10) * 10000) / 10000,
+          bloomLevel: c.bloomLevel ?? null,
+          orderIndex: cIdx + 1,
+          bandDescriptors: cleanedBands.length > 0 ? cleanedBands : null,
+        })
       }
       if (rubricCents !== 1000) {
         reportValidationIssue({
@@ -1211,23 +1303,9 @@ export function OfficialBlueprintEditorPanel({
       return {
         id: null,
         name: trimmedRubricName,
-        description: rubric.description?.trim() || null,
+        description: trimmedRubricDescription || null,
         totalMaxScore: 10,
-        criteria: rubric.criteria.map((c, cIdx) => {
-          const cleanedBands = (c.bandDescriptors ?? [])
-            .map((b) => ({ band: b.band.trim(), descriptor: b.descriptor.trim() }))
-            .filter((b) => Boolean(b.band && b.descriptor))
-          return {
-            id: null,
-            criterionName: c.criterionName.trim(),
-            description: c.description?.trim() || null,
-            maxScore: Math.round(Number(c.maxScore) * 100) / 100,
-            weight: Math.round((Number(c.maxScore) / 10) * 10000) / 10000,
-            bloomLevel: c.bloomLevel ?? null,
-            orderIndex: cIdx + 1,
-            bandDescriptors: cleanedBands.length > 0 ? cleanedBands : null,
-          }
-        }),
+        criteria: sanitizedCriteria,
       }
     }
 
@@ -2739,7 +2817,7 @@ export function OfficialBlueprintEditorPanel({
                         </div>
                       </div>
 
-                      {section.slots.some(
+                      {isVisible && section.slots.some(
                         (s) =>
                           normalizeQuestionArchetype(allQuestionTypesMap.get(s.questionTypeId)?.archetypeCode) !==
                           'ORAL_CLOZE_READ_ALOUD',
@@ -3967,7 +4045,7 @@ export function OfficialBlueprintEditorPanel({
                                   <summary className="cursor-pointer text-[11px] font-semibold text-[#1C4D8D]">
                                     Barem riêng &amp; ghi chú quy chế cho vị trí này (để trống = kế thừa từ Phần)
                                   </summary>
-                                  {archetype !== 'ORAL_CLOZE_READ_ALOUD' && (
+                                  {isVisible && archetype !== 'ORAL_CLOZE_READ_ALOUD' && (
                                     <div className="mt-2">
                                       <BlueprintSectionRubricEditor
                                         courseId={courseId}

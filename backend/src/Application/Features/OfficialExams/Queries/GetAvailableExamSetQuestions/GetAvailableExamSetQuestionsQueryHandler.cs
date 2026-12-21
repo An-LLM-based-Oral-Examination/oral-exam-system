@@ -80,11 +80,9 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
             return Result<AvailableExamSetQuestionsResponseDto>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(structure.Course.AcademicProgram?.Code)
-            || (!string.IsNullOrWhiteSpace(structure.Course.Code)
-                && (structure.Course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || structure.Course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || structure.Course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            structure.Course.AcademicProgram?.Code,
+            structure.Course.Code);
 
         // Nếu chỉ định SlotId -> tự động khớp Loại câu, Độ khó (trừ Tiếng Anh), CLO, BloomLevel (trừ Tiếng Anh), hành lang sub-items & yêu cầu Audio (v4.1)
         ExamStructureSlot? targetSlot = null;

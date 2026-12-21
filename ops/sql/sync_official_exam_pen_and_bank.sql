@@ -64,12 +64,14 @@ BEGIN
             FROM public.rubrics r
             WHERE r.course_id = p_course_id AND r.is_active = TRUE
               AND (r.name LIKE '%PEN Writing Rubric%' OR r.name LIKE '%Bài Viết Tiếng Anh%')
+              AND NOT EXISTS (SELECT 1 FROM public.exam_questions eq WHERE eq.rubric_id = r.id AND eq.is_paper_copy = TRUE)
+              AND r.name !~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
               AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
               AND NOT EXISTS (
                   SELECT 1 FROM public.rubric_criteria rc
                   WHERE rc.rubric_id = r.id AND rc.criterion_name ILIKE '%pronunciation%'
               )
-            ORDER BY r.created_at
+            ORDER BY r.created_at, r.id
             LIMIT 1;
             IF v_rid IS NOT NULL THEN RETURN v_rid; END IF;
 
@@ -89,8 +91,10 @@ BEGIN
         WHERE r.course_id = p_course_id AND r.is_active = TRUE
           AND r.name NOT LIKE '%Writing%'
           AND r.name NOT LIKE '%Bài Viết%'
+          AND NOT EXISTS (SELECT 1 FROM public.exam_questions eq WHERE eq.rubric_id = r.id AND eq.is_paper_copy = TRUE)
+          AND r.name !~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
           AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
-        ORDER BY (r.name LIKE 'Barem Đánh Giá Vấn Đáp Tiếng Anh%') DESC, r.created_at
+        ORDER BY (r.name LIKE 'Barem Đánh Giá Vấn Đáp Tiếng Anh%') DESC, r.created_at, r.id
         LIMIT 1;
         IF v_rid IS NOT NULL THEN RETURN v_rid; END IF;
 
@@ -110,7 +114,10 @@ BEGIN
     FROM public.rubrics r
     WHERE r.course_id = p_course_id AND r.is_active = TRUE
       AND ((p_is_writing AND r.name LIKE 'Rubric Ngân hàng Thi thật%Tự luận%') OR (NOT p_is_writing AND r.name LIKE 'Rubric Ngân hàng Thi thật%Vấn đáp%'))
+      AND NOT EXISTS (SELECT 1 FROM public.exam_questions eq WHERE eq.rubric_id = r.id AND eq.is_paper_copy = TRUE)
+      AND r.name !~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
       AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
+    ORDER BY r.created_at, r.id
     LIMIT 1;
     IF v_rid IS NOT NULL THEN RETURN v_rid; END IF;
 
@@ -141,7 +148,15 @@ DECLARE
 BEGIN
     SELECT name, description INTO v_src FROM public.rubrics WHERE id = p_source_rubric_id;
     INSERT INTO public.rubrics (id, course_id, name, description, total_max_score, is_active, created_at)
-    VALUES (v_new_id, p_course_id, left(v_src.name || ' (' || p_suffix || ')', 200), v_src.description, 10.00, TRUE, NOW());
+    VALUES (
+        v_new_id,
+        p_course_id,
+        left(btrim(regexp_replace(v_src.name, '\s*\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$', '')) || ' (' || p_suffix || ')', 200),
+        v_src.description,
+        10.00,
+        TRUE,
+        NOW()
+    );
 
     INSERT INTO public.rubric_criteria (id, rubric_id, criterion_name, description, max_score, weight, bloom_level, order_index, band_descriptors_json, created_at)
     SELECT gen_random_uuid(), v_new_id, criterion_name, description, max_score, weight, bloom_level, order_index, band_descriptors_json, NOW()
@@ -270,8 +285,10 @@ BEGIN
         SELECT r.id INTO v_rid
         FROM public.rubrics r
         WHERE r.course_id = p_course_id AND r.is_active = TRUE AND r.name = v_name
+          AND NOT EXISTS (SELECT 1 FROM public.exam_questions eq WHERE eq.rubric_id = r.id AND eq.is_paper_copy = TRUE)
+          AND r.name !~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
           AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
-        ORDER BY r.created_at
+        ORDER BY r.created_at, r.id
         LIMIT 1;
         IF v_rid IS NULL THEN
             v_rid := gen_random_uuid();
@@ -302,8 +319,10 @@ BEGIN
     SELECT r.id INTO v_rid
     FROM public.rubrics r
     WHERE r.course_id = p_course_id AND r.is_active = TRUE AND r.name = v_name
+      AND NOT EXISTS (SELECT 1 FROM public.exam_questions eq WHERE eq.rubric_id = r.id AND eq.is_paper_copy = TRUE)
+      AND r.name !~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
       AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
-    ORDER BY r.created_at
+    ORDER BY r.created_at, r.id
     LIMIT 1;
     IF v_rid IS NULL THEN
         v_rid := gen_random_uuid();
@@ -4621,6 +4640,98 @@ BEGIN
               AND rc.band_descriptors_json IS NULL
               AND src.band_descriptors_json IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id);
+        END LOOP;
+    END;
+
+    -- 7. Repair shared/leaked PaperCopy rubrics across ENT & SE (idempotent, strictly skipping submitted/evaluated questions)
+    DECLARE
+        v_se record;
+        v_se_oral_rid uuid;
+        v_se_write_rid uuid;
+        v_pc record;
+        v_clone_rid uuid;
+        v_suffix text;
+    BEGIN
+        -- 7a. Repoint SE blueprint sections & unsubmitted SE bank questions away from any PaperCopy / cloned rubric
+        FOR v_se IN
+            SELECT id, code FROM public.courses
+            WHERE is_active = TRUE AND code IN ('PRN231', 'SWD392', 'SWR302', 'SWT301')
+            ORDER BY code
+        LOOP
+            v_se_oral_rid  := pg_temp.ensure_course_rubric(v_se.id, v_se.code, FALSE);
+            v_se_write_rid := pg_temp.ensure_course_rubric(v_se.id, v_se.code, TRUE);
+
+            UPDATE public.exam_structure_sections sec
+            SET rubric_id = v_se_oral_rid
+            FROM public.exam_structures es, public.rubrics r
+            WHERE sec.structure_id = es.id
+              AND r.id = sec.rubric_id
+              AND es.course_id = v_se.id
+              AND es.structure_kind = 'OFFICIAL'
+              AND sec.rubric_id IS DISTINCT FROM v_se_oral_rid
+              AND (
+                  r.name ~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
+                  OR EXISTS (SELECT 1 FROM public.exam_questions eq WHERE eq.rubric_id = sec.rubric_id AND eq.is_paper_copy = TRUE)
+              );
+
+            UPDATE public.exam_questions q
+            SET rubric_id = CASE
+                WHEN qt.code IN ('TEXT_WRITING', 'ENGLISH_WRITING') THEN v_se_write_rid
+                ELSE v_se_oral_rid
+            END
+            FROM public.course_question_types qt, public.rubrics r
+            WHERE q.question_type_id = qt.id
+              AND r.id = q.rubric_id
+              AND q.course_id = v_se.id
+              AND q.is_paper_copy = FALSE
+              AND q.is_deleted = FALSE
+              AND (
+                  r.name ~ '\([A-Za-z0-9_-]+\s+Q[0-9]+\)\s*$'
+                  OR EXISTS (SELECT 1 FROM public.exam_questions eq2 WHERE eq2.rubric_id = q.rubric_id AND eq2.is_paper_copy = TRUE)
+              )
+              AND NOT EXISTS (SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id);
+        END LOOP;
+
+        -- 7b. Clone a dedicated rubric for any unsubmitted PaperCopy sharing its rubric_id with blueprint/bank/practice/other PaperCopy
+        FOR v_pc IN
+            SELECT
+                q.id AS question_id,
+                q.course_id,
+                q.rubric_id,
+                (
+                    SELECT COALESCE(s.set_code, 'PAPER') || ' Q' || esq.order_index::text
+                    FROM public.exam_set_questions esq
+                    JOIN public.exam_sets s ON s.id = esq.exam_set_id
+                    WHERE esq.exam_question_id = q.id
+                    ORDER BY s.is_active DESC, esq.order_index
+                    LIMIT 1
+                ) AS set_suffix
+            FROM public.exam_questions q
+            WHERE q.is_paper_copy = TRUE
+              AND q.is_deleted = FALSE
+              AND NOT EXISTS (SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM public.rubric_criteria rc
+                  WHERE rc.rubric_id = q.rubric_id
+                    AND (
+                        EXISTS (SELECT 1 FROM public.ai_evaluation_details aed WHERE aed.criterion_id = rc.id)
+                        OR EXISTS (SELECT 1 FROM public.lecturer_audit_details lad WHERE lad.criterion_id = rc.id)
+                    )
+              )
+              AND (
+                  EXISTS (SELECT 1 FROM public.exam_structure_sections sec WHERE sec.rubric_id = q.rubric_id)
+                  OR EXISTS (SELECT 1 FROM public.exam_structure_slots sl WHERE sl.rubric_id = q.rubric_id)
+                  OR EXISTS (SELECT 1 FROM public.practice_questions pq WHERE pq.rubric_id = q.rubric_id)
+                  OR EXISTS (SELECT 1 FROM public.exam_questions q2 WHERE q2.rubric_id = q.rubric_id AND q2.id <> q.id)
+              )
+            ORDER BY q.created_at, q.id
+        LOOP
+            v_suffix := COALESCE(NULLIF(v_pc.set_suffix, ''), 'PAPER Q' || left(replace(v_pc.question_id::text, '-', ''), 4));
+            v_clone_rid := pg_temp.clone_rubric(v_pc.rubric_id, v_pc.course_id, v_suffix);
+            UPDATE public.exam_questions
+            SET rubric_id = v_clone_rid
+            WHERE id = v_pc.question_id;
         END LOOP;
     END;
 END $$;

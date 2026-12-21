@@ -98,6 +98,7 @@ public static partial class SpeakingRubricExcelParser
 
                 var cols = new List<(int Col, string Name)>();
                 var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int? oversizedHeaderCol = null;
                 for (var c = foundBandCol + 1; c <= maxCol; c++)
                 {
                     if (!cells.TryGetValue((r, c), out var headerText))
@@ -106,8 +107,14 @@ public static partial class SpeakingRubricExcelParser
                     }
 
                     var cleanedHeader = NormalizeCellText(headerText);
-                    if (string.IsNullOrWhiteSpace(cleanedHeader) || cleanedHeader.Length > 200)
+                    if (string.IsNullOrWhiteSpace(cleanedHeader))
                     {
+                        continue;
+                    }
+
+                    if (cleanedHeader.Length > 200)
+                    {
+                        oversizedHeaderCol ??= c;
                         continue;
                     }
 
@@ -117,8 +124,20 @@ public static partial class SpeakingRubricExcelParser
                     }
                 }
 
+                if (oversizedHeaderCol.HasValue && cols.Count >= 1)
+                {
+                    return Result<BlueprintRubricDto>.Failure(
+                        $"UNPROCESSABLE: Tên tiêu chí ở cột #{oversizedHeaderCol.Value} vượt quá giới hạn tối đa 200 ký tự.");
+                }
+
                 if (cols.Count >= 2)
                 {
+                    if (cols.Count > 10)
+                    {
+                        return Result<BlueprintRubricDto>.Failure(
+                            $"UNPROCESSABLE: Bảng Rubric có {cols.Count} tiêu chí, vượt quá giới hạn tối đa 10 tiêu chí.");
+                    }
+
                     headerRow = r;
                     bandCol = foundBandCol;
                     criterionCols = cols;
@@ -187,25 +206,18 @@ public static partial class SpeakingRubricExcelParser
             }
 
             var count = criterionCols.Count;
-            var baseScore = Math.Floor(1000m / count) / 100m;
-            var runningWeightSum = 0m;
+            var baseScoreUnits = 1000 / count;
+            var extraScoreCount = 1000 % count;
+            var baseWeightUnits = 100 / count;
+            var extraWeightCount = 100 % count;
             var criteria = new List<BlueprintRubricCriterionDto>(count);
             for (var i = 0; i < count; i++)
             {
                 var (col, name) = criterionCols[i];
-                var maxScore = i == count - 1
-                    ? 10.00m - baseScore * (count - 1)
-                    : baseScore;
-                decimal weight;
-                if (i == count - 1)
-                {
-                    weight = Math.Clamp(1.00m - runningWeightSum, 0.01m, 1.00m);
-                }
-                else
-                {
-                    weight = Math.Clamp(Math.Round(maxScore / 10.00m, 2, MidpointRounding.AwayFromZero), 0.01m, 1.00m);
-                    runningWeightSum += weight;
-                }
+                var scoreUnits = baseScoreUnits + (i >= count - extraScoreCount ? 1 : 0);
+                var maxScore = scoreUnits / 100m;
+                var weightUnits = baseWeightUnits + (i >= count - extraWeightCount ? 1 : 0);
+                var weight = Math.Clamp(weightUnits / 100m, 0.01m, 1.00m);
                 var bands = bandsPerCriterion[col];
                 var topDescriptor = bands.FirstOrDefault()?.Descriptor;
                 var summaryDesc = !string.IsNullOrWhiteSpace(topDescriptor)

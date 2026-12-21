@@ -498,7 +498,7 @@ export function PaperQuestionFields({
                     update({
                       content,
                       items,
-                      ...(items.length > 0
+                      ...(items.length > 0 || /Keys?\s*:/i.test(q.sampleAnswer)
                         ? { sampleAnswer: synthesizeClozeSampleAnswer(q.sampleAnswer, items) }
                         : {}),
                     })

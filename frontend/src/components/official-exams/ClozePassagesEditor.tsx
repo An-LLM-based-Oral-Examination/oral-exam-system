@@ -164,7 +164,50 @@ export function ClozePassagesEditor({
             onChange={(event) => {
               const nextParts = [...parts]
               nextParts[part] = event.target.value.replace(/\r?\n[ \t]*\r?\n+/g, '\n')
-              save(nextParts.join('\n\n'))
+              const candidateText = nextParts.join('\n\n')
+              const candidateBlanks = [...candidateText.matchAll(marker)]
+              if (blanks.length > 0) {
+                const seenIndices = new Set<number>()
+                let markersValid = candidateBlanks.length === blanks.length
+                if (markersValid) {
+                  for (const m of candidateBlanks) {
+                    const num = Number(m[1])
+                    const hint = m[2]
+                    const existing = items[num - 1]
+                    if (
+                      !existing?.promptText ||
+                      seenIndices.has(num) ||
+                      hint.length !== existing.promptText.length
+                    ) {
+                      markersValid = false
+                      break
+                    }
+                    const prefixPart = hint.replace(/_+$/, '')
+                    if (
+                      prefixPart.length > 0 &&
+                      !existing.promptText.toLowerCase().startsWith(prefixPart.toLowerCase())
+                    ) {
+                      markersValid = false
+                      break
+                    }
+                    seenIndices.add(num)
+                  }
+                }
+                if (!markersValid) {
+                  setSelection(undefined)
+                  setSelectionHint(
+                    'Không sửa trực tiếp ký hiệu [n:___] trong ô văn bản. Hãy bấm nút × trên thẻ từ khuyết bên dưới nếu muốn khôi phục hoặc đổi từ.',
+                  )
+                  return
+                }
+              } else if (candidateBlanks.length > 0) {
+                setSelection(undefined)
+                setSelectionHint(
+                  'Hãy bôi đen từ trong đoạn văn và bấm "Tạo từ khuyết" thay vì gõ tay ký hiệu [n:___].',
+                )
+                return
+              }
+              save(candidateText)
             }}
             onDoubleClick={(event) => {
               const el = event.currentTarget

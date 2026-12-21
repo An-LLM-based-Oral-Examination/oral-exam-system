@@ -17,6 +17,7 @@ public static class PronunciationAssessmentStatuses
     public const string ServiceError = "SERVICE_ERROR";
     public const string ServiceErrorMarker = "[AZURE_PA_SERVICE_ERROR]";
     public const string OversizedAudioMarker = "[AZURE_PA_AUDIO_OVERSIZED]";
+    public const string NoSpeechMarker = "[AZURE_PA_NO_SPEECH]";
 
     /// <summary>
     /// Slot có chạy Azure PA hay không: AUDIO_NATIVE_RUBRIC, CROSS_BLOCK_CHECK hoặc Part 1 đọc từng từ (ORAL_CLOZE_READ_ALOUD)
@@ -52,7 +53,8 @@ public static class PronunciationAssessmentStatuses
         string? gradingStatus,
         string? transcript,
         string? suspiciousReason = null,
-        bool isOversizedAudio = false)
+        bool isOversizedAudio = false,
+        bool isExplicitNoSpeech = false)
     {
         if (hasAssessment)
         {
@@ -85,6 +87,13 @@ public static class PronunciationAssessmentStatuses
                 && suspiciousReason.Contains(ServiceErrorMarker, StringComparison.OrdinalIgnoreCase)))
         {
             return ServiceError;
+        }
+
+        if (isExplicitNoSpeech
+            || (!string.IsNullOrWhiteSpace(suspiciousReason)
+                && suspiciousReason.Contains(NoSpeechMarker, StringComparison.OrdinalIgnoreCase)))
+        {
+            return NoSpeech;
         }
 
         return string.IsNullOrWhiteSpace(transcript) ? NoSpeech : ServiceError;

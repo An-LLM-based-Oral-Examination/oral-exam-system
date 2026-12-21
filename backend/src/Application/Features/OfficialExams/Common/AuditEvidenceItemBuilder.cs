@@ -155,10 +155,19 @@ internal static class AuditEvidenceItemBuilder
                     return own;
                 }
 
-                if (!string.IsNullOrWhiteSpace(criterion?.CriterionName)
-                    && blueprintBandsByName.TryGetValue(criterion.CriterionName.Trim(), out var fallbackByName))
+                if (!string.IsNullOrWhiteSpace(criterion?.CriterionName))
                 {
-                    return fallbackByName;
+                    var trimmedName = criterion.CriterionName.Trim();
+                    if (blueprintBandsByName.TryGetValue(trimmedName, out var fallbackByName))
+                    {
+                        return fallbackByName;
+                    }
+
+                    var alias = MapLegacyCriterionToCefrAlias(trimmedName);
+                    if (alias is not null && blueprintBandsByName.TryGetValue(alias, out var fallbackByAlias))
+                    {
+                        return fallbackByAlias;
+                    }
                 }
 
                 if (!criteriaCountMatchesBlueprint)
@@ -183,6 +192,24 @@ internal static class AuditEvidenceItemBuilder
                     }
                 }
 
+                return null;
+            }
+
+            static string? MapLegacyCriterionToCefrAlias(string criterionName)
+            {
+                if (criterionName.Contains("lexical", StringComparison.OrdinalIgnoreCase)
+                    || criterionName.Contains("vocabulary", StringComparison.OrdinalIgnoreCase))
+                    return "Range";
+                if (criterionName.Contains("grammatical", StringComparison.OrdinalIgnoreCase)
+                    || criterionName.Contains("grammar", StringComparison.OrdinalIgnoreCase))
+                    return "Accuracy";
+                if (criterionName.Contains("fluency", StringComparison.OrdinalIgnoreCase))
+                    return "Fluency";
+                if (criterionName.Contains("coherence", StringComparison.OrdinalIgnoreCase)
+                    || criterionName.Contains("task achievement", StringComparison.OrdinalIgnoreCase))
+                    return "Coherence";
+                if (criterionName.Contains("interaction", StringComparison.OrdinalIgnoreCase))
+                    return "Interaction";
                 return null;
             }
 
@@ -383,6 +410,16 @@ internal static class AuditEvidenceItemBuilder
                     ? QuestionArchetype.GetDefaultGradingMode(statusArchetype)
                     : null);
 
+            var latestEvalCotTrace = sub.AiEvaluations
+                .OrderByDescending(e => e.EvaluatedAt)
+                .Select(e => e.CotTrace)
+                .FirstOrDefault();
+            var isExplicitNoSpeech =
+                (!string.IsNullOrWhiteSpace(latestEvalCotTrace)
+                    && latestEvalCotTrace.Contains(PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(sub.SuspiciousReason)
+                    && sub.SuspiciousReason.Contains(PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase));
+
             var status = PronunciationAssessmentStatuses.Resolve(
                 hasAssessment: sub.PronunciationAssessment is not null,
                 serviceEnabledForCourse: pronunciationServiceEnabled,
@@ -392,7 +429,8 @@ internal static class AuditEvidenceItemBuilder
                 jobStatus: sub.GradingJob?.Status,
                 gradingStatus: sub.GradingStatus,
                 transcript: sub.TranscriptWhisper,
-                suspiciousReason: sub.SuspiciousReason);
+                suspiciousReason: sub.SuspiciousReason,
+                isExplicitNoSpeech: isExplicitNoSpeech);
             pronunciationStatusBySubmissionId[sub.Id] = status;
             return status;
         }

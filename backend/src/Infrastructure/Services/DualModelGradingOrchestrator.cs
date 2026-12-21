@@ -766,8 +766,10 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
 
     private (bool PreferOpenAi, string GeminiModel, string OpenAiModel) ResolveSynthesizerSettings()
     {
-        var configuredFeedbackModel = _configuration?["AiGrading:DualModel:FeedbackModel"]
-            ?? _configuration?["AiGrading__DualModel__FeedbackModel"];
+        var configuredFeedbackModel = !string.IsNullOrWhiteSpace(_options.FeedbackModel)
+            ? _options.FeedbackModel
+            : (_configuration?["AiGrading:DualModel:FeedbackModel"]
+                ?? _configuration?["AiGrading__DualModel__FeedbackModel"]);
         var trimmedFeedbackModel = string.IsNullOrWhiteSpace(configuredFeedbackModel)
             ? null
             : configuredFeedbackModel.Trim();

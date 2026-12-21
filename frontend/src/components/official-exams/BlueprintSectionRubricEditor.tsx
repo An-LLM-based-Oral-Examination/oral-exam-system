@@ -124,6 +124,13 @@ export function BlueprintSectionRubricEditor({
     updateCriterion(critIdx, { bandDescriptors: nextBands })
   }
 
+  const removeBandDescriptor = (critIdx: number, bandIdx: number) => {
+    if (!rubric) return
+    const currentBands = rubric.criteria[critIdx]?.bandDescriptors ?? []
+    const nextBands = currentBands.filter((_, i) => i !== bandIdx)
+    updateCriterion(critIdx, { bandDescriptors: nextBands.length > 0 ? nextBands : null })
+  }
+
   const initCustomRubric = () => {
     onChange({
       id: null,
@@ -355,7 +362,7 @@ export function BlueprintSectionRubricEditor({
               const bands = criterion.bandDescriptors ?? []
               return (
                 <div
-                  key={idx}
+                  key={criterion.id ?? `crit-${criterion.orderIndex}-${idx}`}
                   className="rounded-lg border border-[#D4E2F0] bg-white p-2.5 space-y-2"
                 >
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_96px_auto]">
@@ -450,7 +457,7 @@ export function BlueprintSectionRubricEditor({
                     {bands.length > 0 && (
                       <div className="mt-2 space-y-1.5 border-t border-[#E2ECF5] pt-2">
                         {bands.map((b, bIdx) => (
-                          <div key={`${b.band}-${bIdx}`} className="grid grid-cols-[54px_minmax(0,1fr)] items-start gap-2">
+                          <div key={`${b.band}-${bIdx}`} className="grid grid-cols-[54px_minmax(0,1fr)_auto] items-start gap-2">
                             <span className="mt-1 inline-flex justify-center rounded bg-[#E7F3FB] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#0F2854]">
                               {b.band}
                             </span>
@@ -463,6 +470,17 @@ export function BlueprintSectionRubricEditor({
                               onChange={(e) => updateBandDescriptor(idx, bIdx, e.target.value)}
                               className="w-full rounded-lg border border-[#CBD8E6] bg-white px-2 py-1 text-[11px] leading-relaxed text-[#0F2854] outline-none focus:border-[#4988C4]"
                             />
+                            {!disabled && (
+                              <button
+                                type="button"
+                                aria-label={`Xóa Band ${b.band} của ${criterion.criterionName || `Tiêu chí ${idx + 1}`}`}
+                                title="Xóa mức Band này"
+                                onClick={() => removeBandDescriptor(idx, bIdx)}
+                                className="mt-1 inline-flex size-6 items-center justify-center rounded border border-rose-200 bg-white text-xs font-bold text-rose-600 hover:bg-rose-50"
+                              >
+                                ×
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>

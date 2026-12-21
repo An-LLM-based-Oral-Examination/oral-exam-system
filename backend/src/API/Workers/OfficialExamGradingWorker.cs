@@ -305,6 +305,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
         var audioCapExceeded = false;
         PronunciationAssessmentSnapshot? pronunciationSnapshot = null;
         string? pronunciationServiceErrorReason = null;
+        var pronunciationExplicitNoSpeech = false;
         var pronunciationAttempted = false;
         var courseCode = submission.ExamQuestion?.Course?.Code;
         var academicProgramCode = submission.ExamQuestion?.Course?.AcademicProgram?.Code;
@@ -568,6 +569,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                                 {
                                     audioCapExceeded = true;
                                 }
+                                else if (azureOutcome.FailureKind == PronunciationAssessmentFailureKind.NoSpeech && pronunciationSnapshot is null)
+                                {
+                                    pronunciationExplicitNoSpeech = true;
+                                }
                                 else
                                 {
                                     pronunciationServiceErrorReason = BuildPronunciationServiceErrorReason(azureOutcome);
@@ -772,6 +777,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 {
                     audioCapExceeded = true;
                 }
+                else if (lateAzureOutcome.FailureKind == PronunciationAssessmentFailureKind.NoSpeech && pronunciationSnapshot is null)
+                {
+                    pronunciationExplicitNoSpeech = true;
+                }
                 else
                 {
                     pronunciationServiceErrorReason = MergeSuspiciousReasons(
@@ -837,7 +846,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 score: reading.ContentScore,
                 confidenceScore: sttConfidenceScore,
                 feedback: readingFeedback,
-                cotTrace: null,
+                cotTrace: pronunciationExplicitNoSpeech ? PronunciationAssessmentStatuses.NoSpeechMarker : null,
                 // Khi chưa đủ dữ liệu tự động, không tạo AiEvaluation nên đưa lý do vào SuspiciousReason để GV nhìn thấy trên Evidence Panel.
                 isSuspicious: !reading.ContentScore.HasValue
                     || transcriptTamperSuspected
@@ -846,7 +855,10 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     reading.ContentScore.HasValue ? null : readingFeedback,
                     transcriptTamperReason,
                     pronunciationServiceErrorReason,
-                    oversizedAudioMarkerReason),
+                    oversizedAudioMarkerReason,
+                    !reading.ContentScore.HasValue && pronunciationExplicitNoSpeech
+                        ? PronunciationAssessmentStatuses.NoSpeechMarker
+                        : null),
                 detailSpecs: [],
                 nowUtc: DateTime.UtcNow,
                 pronunciationSnapshot: pronunciationSnapshot,
@@ -898,6 +910,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 isSuspicious: true,
                 suspiciousReason: MergeSuspiciousReasons(
                     pronunciationServiceErrorReason,
+                    oversizedAudioMarkerReason,
                     "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."),
                 detailSpecs: emptyDetailSpecs,
                 nowUtc: emptyNow,
@@ -1077,10 +1090,32 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                 return criterion.BandDescriptorsJson;
             }
 
-            if (!string.IsNullOrWhiteSpace(criterion.CriterionName)
-                && blueprintBandByCriterionName.TryGetValue(criterion.CriterionName.Trim(), out var byName))
+            if (!string.IsNullOrWhiteSpace(criterion.CriterionName))
             {
-                return byName;
+                var trimmedName = criterion.CriterionName.Trim();
+                if (blueprintBandByCriterionName.TryGetValue(trimmedName, out var byName))
+                {
+                    return byName;
+                }
+
+                var alias = trimmedName.Contains("lexical", StringComparison.OrdinalIgnoreCase)
+                        || trimmedName.Contains("vocabulary", StringComparison.OrdinalIgnoreCase)
+                    ? "Range"
+                    : trimmedName.Contains("grammatical", StringComparison.OrdinalIgnoreCase)
+                        || trimmedName.Contains("grammar", StringComparison.OrdinalIgnoreCase)
+                    ? "Accuracy"
+                    : trimmedName.Contains("fluency", StringComparison.OrdinalIgnoreCase)
+                    ? "Fluency"
+                    : trimmedName.Contains("coherence", StringComparison.OrdinalIgnoreCase)
+                        || trimmedName.Contains("task achievement", StringComparison.OrdinalIgnoreCase)
+                    ? "Coherence"
+                    : trimmedName.Contains("interaction", StringComparison.OrdinalIgnoreCase)
+                    ? "Interaction"
+                    : null;
+                if (alias is not null && blueprintBandByCriterionName.TryGetValue(alias, out var byAlias))
+                {
+                    return byAlias;
+                }
             }
 
             if (orderedBlueprintCriteria.Count == orderedCriteria.Count)
@@ -1211,7 +1246,11 @@ public sealed class OfficialExamGradingWorker : BackgroundService
             score: score,
             confidenceScore: result.ConfidenceScore,
             feedback: result.Feedback,
-            cotTrace: result.CotTrace,
+            cotTrace: pronunciationExplicitNoSpeech
+                ? (string.IsNullOrWhiteSpace(result.CotTrace)
+                    ? PronunciationAssessmentStatuses.NoSpeechMarker
+                    : $"{result.CotTrace}\n{PronunciationAssessmentStatuses.NoSpeechMarker}")
+                : result.CotTrace,
             isSuspicious: suspicious,
             suspiciousReason: suspiciousReason,
             detailSpecs: detailSpecs,

@@ -12,7 +12,7 @@ public sealed class IncidentQueueNotification(RequestDelegate next, ILogger<Inci
         if (!HttpMethods.IsPost(context.Request.Method) || context.Response.StatusCode is < 200 or >= 300) return;
         var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
         if (!context.Items.ContainsKey("IncidentReported") && (action?.ControllerName, action?.ActionName) is not
-            (("Proctor", "RecordViolation" or "SuspendTicket") or
+            (("Proctor", "SuspendTicket") or
              ("ExamRecovery", "Forward" or "Decide" or "Resume") or
              ("IncidentCenter", "Report" or "Approve" or "Decide"))) return;
         try

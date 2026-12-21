@@ -77,7 +77,7 @@ public sealed class PromotePaperQuestionsCommandHandler(IApplicationDbContext db
             }
             var rubric = new Rubric { CourseId = q.CourseId, Name = q.Rubric.Name, Description = q.Rubric.Description, TotalMaxScore = q.Rubric.TotalMaxScore,
                 Criteria = q.Rubric.Criteria.Select(r => new RubricCriterion { CriterionName = r.CriterionName, Description = r.Description, MaxScore = r.MaxScore,
-                    Weight = r.Weight, BloomLevel = r.BloomLevel, OrderIndex = r.OrderIndex }).ToList() };
+                    Weight = r.Weight, BloomLevel = r.BloomLevel, OrderIndex = r.OrderIndex, BandDescriptorsJson = r.BandDescriptorsJson }).ToList() };
             var bankId = Guid.NewGuid();
             var bank = new ExamQuestion { Id = bankId, OriginQuestionId = source, CourseId = q.CourseId, CloId = q.CloId, QuestionTypeId = q.QuestionTypeId, RubricId = rubric.Id, Rubric = rubric,
                 Title = q.Title, Content = q.Content, SampleAnswer = q.SampleAnswer, KeyPoints = q.KeyPoints, Difficulty = q.Difficulty, BloomLevel = q.BloomLevel,
