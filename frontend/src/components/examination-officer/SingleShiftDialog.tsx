@@ -1,4 +1,14 @@
-import { computeDefaultRequiredExamSets } from './eoFormatters'
+import {
+  computeDefaultRequiredExamSets,
+  computeMaxAllowedExamSets,
+  buildShiftRoomRecommendation,
+  formatAttemptTypeLabel,
+  formatEoDate,
+  formatPreparationStatusLabel,
+  MAX_MANUAL_CANDIDATES,
+  parseManualStudentCodes,
+  type ShiftRoomRecommendation,
+} from './eoFormatters'
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -45,15 +55,6 @@ import {
   MIN_SHIFT_CAPACITY,
   validateShiftCapacityInput,
 } from '@/lib/shiftCapacity'
-import {
-  buildShiftRoomRecommendation,
-  formatAttemptTypeLabel,
-  formatEoDate,
-  formatPreparationStatusLabel,
-  MAX_MANUAL_CANDIDATES,
-  parseManualStudentCodes,
-  type ShiftRoomRecommendation,
-} from './eoFormatters'
 import {
   collectBusyScheduleForWindow,
   createShiftGroupRow,
@@ -1028,19 +1029,29 @@ function CreateShiftWizardContent({
     sameAttemptSessions.find((session) => (session.status ?? '').trim().toLowerCase() === 'scheduled') ??
     sameAttemptSessions[0]
   const mode = matchingAttemptSession?.examDistributionMode ?? selectedEligibleCourse?.examDistributionMode
+  const plannedRoomsForSetCalc =
+    step === 1 && !hasUserCustomizedShifts
+      ? []
+      : shifts.flatMap((shift) =>
+          shift.rooms.map((room) => ({
+            startTime: shift.startTime,
+            endTime: shift.endTime,
+            maxSeats: validateShiftCapacityInput(room.maxSeats, {
+              defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
+            }).value,
+          })),
+        )
   const requiredSetsNeeded = computeDefaultRequiredExamSets({
     mode,
     eligibleStudentCount: effectiveStudentCount,
-    shifts: step === 1 && !hasUserCustomizedShifts ? [] : shifts.flatMap(shift =>
-      shift.rooms.map(room => ({
-        startTime: shift.startTime,
-        endTime: shift.endTime,
-        maxSeats: validateShiftCapacityInput(room.maxSeats, {
-          defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
-        }).value,
-      })),
-    ),
+    shifts: plannedRoomsForSetCalc,
   })
+  const maxAllowedSets = computeMaxAllowedExamSets({
+    mode,
+    shifts: plannedRoomsForSetCalc,
+    eligibleStudentCount: effectiveStudentCount,
+  })
+  const isSharedPerShiftMode = mode === 'SHARED_PER_SHIFT'
   const handedOverSetCount = matchingAttemptSession?.handedOverSetCount ?? selectedEligibleCourse?.handedOverExamSetCount ?? 0
   const hasInsufficientExamSets =
     Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
@@ -1075,12 +1086,20 @@ function CreateShiftWizardContent({
       setInlinePrepError(q7GateGuidance)
       return
     }
-    const parsedCount = Number(inlinePrepSets)
+    const parsedCount = isSharedPerShiftMode ? requiredSetsNeeded : Number(inlinePrepSets)
     const parsedDeadline = new Date(inlinePrepDeadline)
     const trimmedNotes = inlinePrepNotes.trim()
 
     if (!Number.isInteger(parsedCount) || parsedCount < 1) {
       setInlinePrepError('Số bộ đề cần chuẩn bị phải là số nguyên dương.')
+      return
+    }
+    if (maxAllowedSets !== null && parsedCount > maxAllowedSets) {
+      setInlinePrepError(
+        isSharedPerShiftMode
+          ? `Môn thi áp dụng chế độ dùng chung 1 bộ đề cho mỗi khung ca thi (${maxAllowedSets} bộ đề).`
+          : `Số bộ đề cần chuẩn bị không được vượt quá ${maxAllowedSets} bộ theo sức chứa phòng và số thí sinh hiện tại.`,
+      )
       return
     }
     if (
@@ -1190,6 +1209,40 @@ function CreateShiftWizardContent({
     setStep(2)
   }
 
+  const activeBlueprintDurationMinutes = useMemo(() => {
+    if (
+      typeof existingPreparation?.blueprintDurationMinutes === 'number' &&
+      existingPreparation.blueprintDurationMinutes > 0
+    ) {
+      return existingPreparation.blueprintDurationMinutes
+    }
+    const targetAttempt = (shiftForm.examAttemptType ?? 'FE').trim().toUpperCase()
+    const matchedSession = selectedCourseSessions.find(
+      (s) =>
+        (selectedAttemptSessionId && s.id === selectedAttemptSessionId) ||
+        (!selectedAttemptSessionId && (s.examAttemptType ?? 'FE').trim().toUpperCase() === targetAttempt),
+    )
+    if (
+      typeof matchedSession?.blueprintDurationMinutes === 'number' &&
+      matchedSession.blueprintDurationMinutes > 0
+    ) {
+      return matchedSession.blueprintDurationMinutes
+    }
+    if (
+      typeof selectedEligibleCourse?.activeExamStructureDurationMinutes === 'number' &&
+      selectedEligibleCourse.activeExamStructureDurationMinutes > 0
+    ) {
+      return selectedEligibleCourse.activeExamStructureDurationMinutes
+    }
+    return null
+  }, [
+    existingPreparation?.blueprintDurationMinutes,
+    selectedAttemptSessionId,
+    selectedCourseSessions,
+    selectedEligibleCourse?.activeExamStructureDurationMinutes,
+    shiftForm.examAttemptType,
+  ])
+
   const goFromStep2ToStep3 = () => {
     setStepError('')
     for (let sIdx = 0; sIdx < shifts.length; sIdx += 1) {
@@ -1207,6 +1260,14 @@ function CreateShiftWizardContent({
       if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
         onChangeField('activeShiftId', group.id)
         setStepError(`${prefix}Giờ kết thúc phải sau giờ bắt đầu.`)
+        return
+      }
+      const shiftDurationMinutes = Math.floor((endMs - startMs) / 60_000)
+      if (shiftDurationMinutes < 45) {
+        onChangeField('activeShiftId', group.id)
+        setStepError(
+          `${prefix}Độ dài ca thi (${shiftDurationMinutes} phút) phải tối thiểu 45 phút.`,
+        )
         return
       }
       if (selectedSemester) {
@@ -2248,6 +2309,8 @@ function CreateShiftWizardContent({
                 startTime={activeShift.startTime}
                 endTime={activeShift.endTime}
                 mode="create"
+                minDurationMinutes={45}
+                recommendedDurationMinutes={activeBlueprintDurationMinutes}
                 semesterBounds={
                   selectedSemester
                     ? {
@@ -2841,15 +2904,30 @@ function CreateShiftWizardContent({
                 id="inline-prep-sets"
                 type="number"
                 min={1}
+                max={maxAllowedSets ?? undefined}
                 step={1}
+                readOnly={isSharedPerShiftMode}
                 disabled={inlinePrepBusy}
-                className={eoUi.inputField}
-                value={inlinePrepSets}
+                className={cn(
+                  eoUi.inputField,
+                  isSharedPerShiftMode && 'cursor-not-allowed bg-[#F1F5F9] text-[#475569]',
+                )}
+                value={isSharedPerShiftMode ? String(requiredSetsNeeded) : inlinePrepSets}
                 onChange={(event) => {
+                  if (isSharedPerShiftMode) return
                   setInlinePrepSets(event.target.value)
                   if (inlinePrepError) setInlinePrepError('')
                 }}
               />
+              {isSharedPerShiftMode ? (
+                <span className="text-[11px] font-normal text-[#526D8F]">
+                  Môn thi dùng chung 1 bộ đề cho mọi phòng trong cùng khung ca ({requiredSetsNeeded} khung ca).
+                </span>
+              ) : maxAllowedSets !== null ? (
+                <span className="text-[11px] font-normal text-[#526D8F]">
+                  Từ 1 đến tối đa {maxAllowedSets} bộ đề theo sức chứa và thí sinh dự kiến.
+                </span>
+              ) : null}
             </label>
             <label
               htmlFor="inline-prep-deadline"

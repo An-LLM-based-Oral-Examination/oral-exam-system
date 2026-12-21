@@ -60,9 +60,25 @@ public sealed class ExamRecoveryController(ISender sender) : ControllerBase
             Request.Headers[OfficialExamDeviceGuard.DeviceIdHeaderName].ToString(),
             Request.Headers[OfficialExamDeviceGuard.SessionTokenHeaderName].ToString(), shiftId, resumeId), ct);
         if (!result.IsSuccess)
-            return Problem(detail: result.Error, statusCode: result.Error switch {
-                "FORBIDDEN" => 403, "NOT_FOUND" => 404, _ => 409
-            });
+        {
+            var error = result.Error ?? string.Empty;
+            var statusCode = error switch
+            {
+                "FORBIDDEN" => StatusCodes.Status403Forbidden,
+                "NOT_FOUND" => StatusCodes.Status404NotFound,
+                "INVALID_REQUEST" or "INVALID_COUNT" or "INVALID_INCIDENT" or "INVALID_HASH"
+                    or "INVALID_QUESTION" or "INVALID_ITEM" or "INVALID_DECISION" or "REASON_REQUIRED" => StatusCodes.Status400BadRequest,
+                _ when error.StartsWith("RECORDING_GRANT_LIMIT_EXCEEDED", StringComparison.Ordinal)
+                    || error.StartsWith("UNPROCESSABLE:", StringComparison.Ordinal) => StatusCodes.Status422UnprocessableEntity,
+                _ when error.StartsWith("VALIDATION:", StringComparison.Ordinal) => StatusCodes.Status400BadRequest,
+                _ when error.StartsWith("FORBIDDEN:", StringComparison.Ordinal) => StatusCodes.Status403Forbidden,
+                _ when error.StartsWith("NOT_FOUND:", StringComparison.Ordinal) => StatusCodes.Status404NotFound,
+                _ => StatusCodes.Status409Conflict
+            };
+            if (ProblemDetailsFactory is not null)
+                return Problem(detail: error, statusCode: statusCode);
+            return StatusCode(statusCode, new ProblemDetails { Status = statusCode, Detail = error });
+        }
         return decision == null ? Ok(result.Value) : NoContent();
     }
 }

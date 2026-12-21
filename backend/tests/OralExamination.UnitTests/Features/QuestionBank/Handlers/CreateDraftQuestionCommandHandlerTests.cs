@@ -393,4 +393,94 @@ public class CreateDraftQuestionCommandHandlerTests
         result.Error.Should().Contain("chưa được phân công");
         (await context.ExamQuestions.CountAsync()).Should().Be(0);
     }
+
+    [Theory(DisplayName = "R1 #10 / M1.3: Môn ENT/PEN cho phép bỏ trống CloId, Difficulty và BloomLevel trên cả hai kho và gán mặc định medium/Understand")]
+    [InlineData("ENT303", "practice")]
+    [InlineData("PEN401", "official_exam")]
+    public async Task EnglishCourse_AllowsOptionalCloDifficultyAndBloom_AndDefaultsMediumUnderstand(string courseCode, string usageScope)
+    {
+        using var context = CreateDbContext();
+        var (lecturer, course) = await SeedUserAndCourseAsync(context);
+        course.Code = courseCode;
+        await context.SaveChangesAsync();
+
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            usageScope: usageScope,
+            cloId: null,
+            questionTypeId: usageScope == "official_exam" ? ResolveDefaultQuestionTypeId(context, course.Id) : null) with
+        {
+            Difficulty = "",
+            BloomLevel = ""
+        };
+
+        var validatorResult = new CreateDraftQuestionCommandValidator(context).Validate(command);
+        validatorResult.IsValid.Should().BeTrue();
+
+        var result = await new CreateDraftQuestionCommandHandler(context).Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeTrue(result.Error);
+
+        if (usageScope == "practice")
+        {
+            var pq = await context.PracticeQuestions.SingleAsync(q => q.Id == result.Value);
+            pq.CloId.Should().BeNull();
+            pq.Difficulty.Should().Be(QuestionDifficulty.Medium);
+            pq.BloomLevel.Should().Be(BloomLevel.Understand);
+        }
+        else
+        {
+            var eq = await context.ExamQuestions.SingleAsync(q => q.Id == result.Value);
+            eq.CloId.Should().BeNull();
+            eq.Difficulty.Should().Be(QuestionDifficulty.Medium);
+            eq.BloomLevel.Should().Be(BloomLevel.Understand);
+        }
+    }
+
+    [Fact(DisplayName = "R1 #10 / M1.3: Môn ENT/PEN vẫn từ chối nếu truyền CloId không hợp lệ hoặc không thuộc môn")]
+    public async Task EnglishCourse_RejectsInvalidNonNullCloId()
+    {
+        using var context = CreateDbContext();
+        var (lecturer, course) = await SeedUserAndCourseAsync(context);
+        course.Code = "PEN401";
+        await context.SaveChangesAsync();
+
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            usageScope: "official_exam",
+            cloId: Guid.NewGuid(),
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id)) with
+        {
+            Difficulty = "",
+            BloomLevel = ""
+        };
+
+        var result = await new CreateDraftQuestionCommandHandler(context).Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("CLO");
+    }
+
+    [Fact(DisplayName = "R1 #10 / M1.3: Môn kỹ thuật (không phải ENT/PEN) vẫn bắt buộc CloId, Difficulty và BloomLevel")]
+    public async Task NonEnglishCourse_StillRequiresCloDifficultyAndBloom()
+    {
+        using var context = CreateDbContext();
+        var (lecturer, course) = await SeedUserAndCourseAsync(context);
+
+        var command = CreateCommand(
+            course.Id,
+            lecturer.Id,
+            usageScope: "official_exam",
+            cloId: null,
+            questionTypeId: ResolveDefaultQuestionTypeId(context, course.Id)) with
+        {
+            Difficulty = "",
+            BloomLevel = ""
+        };
+
+        new CreateDraftQuestionCommandValidator(context).Validate(command).IsValid.Should().BeFalse();
+        var result = await new CreateDraftQuestionCommandHandler(context).Handle(command, CancellationToken.None);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("CLO");
+    }
 }

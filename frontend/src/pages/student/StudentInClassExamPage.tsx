@@ -1238,6 +1238,15 @@ export function StudentInClassExamPage() {
             </div>
             )}
 
+            {joinMode === 'resume' && otpError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#c2415b] bg-[#fff7f8] px-3.5 py-2.5 text-sm font-semibold text-[#a43c47]"
+              >
+                {otpError}
+              </div>
+            )}
+
             <div
               className={cn(
                 'rounded-2xl border p-3.5',

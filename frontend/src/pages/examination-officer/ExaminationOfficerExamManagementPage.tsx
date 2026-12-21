@@ -54,6 +54,7 @@ import {
 } from '@/components/examination-officer/SingleShiftDialog'
 import { RequestSemesterPreparationDialog } from '@/components/examination-officer/RequestSemesterPreparationDialog'
 import {
+  computeDefaultRequiredExamSets,
   formatAttemptTypeLabel,
   formatEoDate,
   formatPreparationStatusLabel,
@@ -185,6 +186,13 @@ export function ExaminationOfficerExamManagementPage() {
   const committedManualCandidateKeyRef = useRef<string | null>(null)
   const resolveSessionInFlightRef = useRef<Map<string, Promise<OfficialExamSession>>>(new Map())
   const submitShiftPendingRef = useRef(false)
+  const createdInlineSessionIdsRef = useRef<Set<string>>(new Set())
+  const committedInlinePrepSessionIdsRef = useRef<Set<string>>(new Set())
+  const isCreateShiftOpenRef = useRef(false)
+
+  useEffect(() => {
+    isCreateShiftOpenRef.current = isCreateShiftOpen
+  }, [isCreateShiftOpen])
 
   const activeModalOfferings = useMemo(() => {
     if (modalOfferingsState && modalOfferingsState.semesterId === shiftForm.semesterId) {
@@ -808,7 +816,41 @@ export function ExaminationOfficerExamManagementPage() {
     committedManualCandidateKeyRef.current = null
   }, [])
 
+  const cleanupOrphanInlineSession = useCallback(
+    async (targetSessionId?: string | null) => {
+      const idsToCheck = targetSessionId
+        ? [targetSessionId]
+        : Array.from(createdInlineSessionIdsRef.current)
+      if (idsToCheck.length === 0) return
+
+      for (const id of idsToCheck) {
+        if (!createdInlineSessionIdsRef.current.has(id)) continue
+        const hasPrep =
+          committedInlinePrepSessionIdsRef.current.has(id) ||
+          preparations.some((item) => item.sessionId === id)
+        const hasActiveShift =
+          createdShiftIdByRoomIdRef.current.size > 0 ||
+          shifts.some(
+            (item) =>
+              item.sessionId === id && item.status.trim().toLowerCase() !== 'cancelled',
+          )
+        createdInlineSessionIdsRef.current.delete(id)
+        if (hasPrep || hasActiveShift) continue
+        if (typeof officialExamService.deleteSession !== 'function') continue
+        try {
+          await officialExamService.deleteSession(id, { clearUnallocatedCandidates: true })
+          setSessions((current) => current.filter((item) => item.id !== id))
+          setCandidateSessionId((current) => (current === id ? null : current))
+        } catch {
+          // Bỏ qua nếu đợt thi đã có ràng buộc hoặc đã được xóa trước đó.
+        }
+      }
+    },
+    [preparations, shifts],
+  )
+
   const handleSemesterChange = async (semesterId: string) => {
+    void cleanupOrphanInlineSession()
     const nextSemester = semesters.find((item) => item.id === semesterId)
     const lockedId = selectedCourseWorkspaceId || ''
     setShiftForm({
@@ -856,6 +898,7 @@ export function ExaminationOfficerExamManagementPage() {
   const handleCourseChange = useCallback(
     (courseId: string) => {
       const chosenOffering = activeModalOfferings.find((item) => item.courseId === courseId)
+      void cleanupOrphanInlineSession()
       resetCandidateImport()
       resetCreationProgress()
       setShiftForm((current) => ({
@@ -875,6 +918,7 @@ export function ExaminationOfficerExamManagementPage() {
     },
     [
       activeModalOfferings,
+      cleanupOrphanInlineSession,
       loadCourseLecturers,
       resetCandidateImport,
       resetCreationProgress,
@@ -884,15 +928,19 @@ export function ExaminationOfficerExamManagementPage() {
 
   const handleShiftFormFieldChange = useCallback(
     <K extends keyof CreateShiftFormState>(key: K, value: CreateShiftFormState[K]) => {
-      setShiftForm((current) => {
-        if (key === 'examAttemptType' && value !== current.examAttemptType) {
-          resetCandidateImport()
-          resetCreationProgress()
-        }
-        return { ...current, [key]: value }
-      })
+      if (key === 'examAttemptType' && value !== shiftForm.examAttemptType) {
+        void cleanupOrphanInlineSession()
+        resetCandidateImport()
+        resetCreationProgress()
+      }
+      setShiftForm((current) => ({ ...current, [key]: value }))
     },
-    [resetCandidateImport, resetCreationProgress],
+    [
+      cleanupOrphanInlineSession,
+      resetCandidateImport,
+      resetCreationProgress,
+      shiftForm.examAttemptType,
+    ],
   )
 
   const handleSemesterFilterChange = (nextSemesterId: string) => {
@@ -1026,6 +1074,7 @@ export function ExaminationOfficerExamManagementPage() {
     setIsCreateShiftOpen(false)
     setModalOfferingsState(null)
     setError('')
+    void cleanupOrphanInlineSession()
     resetCandidateImport()
     resetCreationProgress()
     createShiftButtonRef.current?.focus()
@@ -1071,6 +1120,7 @@ export function ExaminationOfficerExamManagementPage() {
         examDate,
       }
       const createdSession = await officialExamService.createSession(payload)
+      createdInlineSessionIdsRef.current.add(createdSession.id)
       setSessions((current) =>
         current.some((item) => item.id === createdSession.id)
           ? current
@@ -1114,6 +1164,9 @@ export function ExaminationOfficerExamManagementPage() {
 
     if (!file) {
       setCandidateImportBusy(false)
+      if (manualSelectedStudents.length === 0 && !manualCodesInput.trim()) {
+        void cleanupOrphanInlineSession()
+      }
       return
     }
     if (!selectedSemester || !selectedCourse) {
@@ -1129,7 +1182,10 @@ export function ExaminationOfficerExamManagementPage() {
         selectedSemester.startDate.slice(0, 10) ||
         getLocalTodayDate()
       const session = await resolveSession(refStart)
-      if (epoch !== candidatePreviewEpochRef.current) return
+      if (epoch !== candidatePreviewEpochRef.current || !isCreateShiftOpenRef.current) {
+        void cleanupOrphanInlineSession(session.id)
+        return
+      }
       setCandidateSessionId(session.id)
       const importMode = resolveCandidateImportMode(session.id)
       const preview = await officialExamService.previewCandidateImport(
@@ -1137,7 +1193,10 @@ export function ExaminationOfficerExamManagementPage() {
         file,
         importMode,
       )
-      if (epoch !== candidatePreviewEpochRef.current) return
+      if (epoch !== candidatePreviewEpochRef.current || !isCreateShiftOpenRef.current) {
+        void cleanupOrphanInlineSession(session.id)
+        return
+      }
       setCandidatePreview(preview)
     } catch (previewError) {
       if (epoch !== candidatePreviewEpochRef.current) return
@@ -1205,7 +1264,17 @@ export function ExaminationOfficerExamManagementPage() {
       shiftForm.shifts[0]?.startTime ||
       resolveDefaultExamDate(input.deadline, selectedSemester, 2)
     const session = selectedAttemptSession ?? (await resolveSession(refStart))
-    const created = await examPreparationService.request(session.id, input)
+    let created: Awaited<ReturnType<typeof examPreparationService.request>>
+    try {
+      created = await examPreparationService.request(session.id, input)
+      committedInlinePrepSessionIdsRef.current.add(session.id)
+      createdInlineSessionIdsRef.current.delete(session.id)
+    } catch (requestFailure) {
+      if (!candidateFile && manualSelectedStudents.length === 0 && !manualCodesInput.trim()) {
+        void cleanupOrphanInlineSession(session.id)
+      }
+      throw requestFailure
+    }
     let refreshedFromServer = false
     if (typeof examPreparationService.list === 'function') {
       try {
@@ -1491,6 +1560,7 @@ export function ExaminationOfficerExamManagementPage() {
         if (committedCandidateKeyRef.current !== candidateKey) {
           await officialExamService.commitCandidateImport(session.id, candidateFile, importMode)
           committedCandidateKeyRef.current = candidateKey
+          createdInlineSessionIdsRef.current.delete(session.id)
         }
       } else if (
         manualCandidateCount > 0 &&
@@ -1523,6 +1593,7 @@ export function ExaminationOfficerExamManagementPage() {
             )
           }
           committedManualCandidateKeyRef.current = manualKey
+          createdInlineSessionIdsRef.current.delete(session.id)
           shouldAutoAllocateManualCandidates = resolvedManualCount > 0
           plannedCandidateCount = resolvedManualCount
         }
@@ -1582,6 +1653,7 @@ export function ExaminationOfficerExamManagementPage() {
           })
           createdAnyRoomInThisAttempt = true
           if (created?.id) {
+            createdInlineSessionIdsRef.current.delete(session.id)
             createdShiftIdByRoomIdRef.current.set(onlyRoom.rowId, created.id)
             createdShiftIds.push(created.id)
           }
@@ -1606,6 +1678,7 @@ export function ExaminationOfficerExamManagementPage() {
             })),
           })
           createdAnyRoomInThisAttempt = true
+          createdInlineSessionIdsRef.current.delete(session.id)
           const returnedShifts = batchResult.shifts ?? []
           pendingRooms.forEach((room, idx) => {
             const matched =
@@ -1636,6 +1709,7 @@ export function ExaminationOfficerExamManagementPage() {
             })
             createdAnyRoomInThisAttempt = true
             if (created?.id) {
+              createdInlineSessionIdsRef.current.delete(session.id)
               createdShiftIdByRoomIdRef.current.set(room.rowId, created.id)
               createdShiftIds.push(created.id)
             }
@@ -1655,15 +1729,33 @@ export function ExaminationOfficerExamManagementPage() {
           0,
         )
         const seatUpperBound = maxPlannedRoomSeats || DEFAULT_SHIFT_CAPACITY
-        const effectiveRoomDemand =
-          plannedCandidateCount > 0
-            ? Math.min(seatUpperBound, plannedCandidateCount)
-            : seatUpperBound
-        const requiredSetsForAutoAllocate = Math.max(1, Math.min(50, effectiveRoomDemand))
+        const resolvedMode =
+          session.examDistributionMode ?? selectedEligibleCourse?.examDistributionMode
+        const plannedRooms = validatedShifts.flatMap((shiftItem) =>
+          shiftItem.rooms.map((room) => ({
+            startTime: shiftItem.startIso,
+            endTime: shiftItem.endIso,
+            maxSeats: room.maxSeats,
+          })),
+        )
+        const requiredSetsForAutoAllocate =
+          plannedRooms.length > 0
+            ? Math.max(
+                1,
+                computeDefaultRequiredExamSets({
+                  mode: resolvedMode,
+                  shifts: plannedRooms,
+                  eligibleStudentCount: plannedCandidateCount,
+                  maxStudentsPerRoom: seatUpperBound,
+                }),
+              )
+            : 1
+        const availableHandedOverSets =
+          session.handedOverSetCount ?? selectedEligibleCourse?.handedOverExamSetCount
         const effectiveAssignSets =
           shiftForm.assignHandedOverExamSets &&
-          (!selectedEligibleCourse ||
-            selectedEligibleCourse.handedOverExamSetCount >= requiredSetsForAutoAllocate)
+          (availableHandedOverSets === undefined ||
+            availableHandedOverSets >= requiredSetsForAutoAllocate)
         try {
           const allocation = await officialExamService.autoAllocateStudents(session.id, {
             shiftIds: createdShiftIds.length > 0 ? createdShiftIds : null,
@@ -2363,6 +2455,7 @@ export function ExaminationOfficerExamManagementPage() {
           semesters[0]?.id
         }
         sessions={sessions}
+        shifts={shifts}
         activeShiftCountBySessionId={activeShiftCountBySessionId}
         preparations={preparations}
         onClose={() => setIsSemesterPrepOpen(false)}

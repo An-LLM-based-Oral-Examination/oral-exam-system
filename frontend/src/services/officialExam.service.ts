@@ -1495,6 +1495,8 @@ function normalizeEligibleCourse(value: unknown): SemesterEligibleExamCourse {
     recommendedRoomCount: readNumber(record, 'recommendedRoomCount') ?? 0,
     activeExamStructureId: readNullableString(record, 'activeExamStructureId'),
     activeExamStructureName: readNullableString(record, 'activeExamStructureName'),
+    activeExamStructureDurationMinutes:
+      readNumber(record, 'activeExamStructureDurationMinutes') ?? null,
     handedOverExamSetCount: readNumber(record, 'handedOverExamSetCount') ?? 0,
     hasFollowUp: readBoolean(record, 'hasFollowUp') ?? false,
     maxFollowUpQuestions: readNumber(record, 'maxFollowUpQuestions') ?? 2,

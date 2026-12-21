@@ -102,7 +102,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             .FirstOrDefaultAsync(s => s.Id == ticket.ShiftId, cancellationToken);
         if (shift is not null)
         {
-            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, DateTime.UtcNow);
+            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(shift, DateTime.UtcNow, ticket);
             if (shiftWindowError is not null && !(request.FinalizePerTurn && ExamShiftWindow.IsOpenStatus(shift.Status)
                 && recoveries.Any(i => i.Kind == "SYNC_TIMEOUT" && (i.Status == "LATE_ALLOWED" || i.ConsumedAt.HasValue))))
             {

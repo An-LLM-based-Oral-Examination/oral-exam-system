@@ -99,6 +99,8 @@ function getLowestConfidence(candidate: AuditEvidenceItem): number | null {
 
 type AuditFilter = ReviewGroup | 'suspended' | 'absent' | 'all'
 
+const WHOLE_TICKET_OVERRIDE_TARGET = '__whole__'
+
 const UNGRADED_LOCK_BLOCK_STATUSES = new Set(['SCHEDULED', 'IN_PROGRESS', 'SUBMITTED'])
 
 const STATUS_META: Record<ExamTicketStatus, { label: string; className: string }> = {
@@ -497,6 +499,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     let suspendedTicketCount = 0
     let pendingAiCount = 0
     let kioskAutoLockedCount = 0
+    let kioskAutoLockedWithSubmissionsCount = 0
 
     for (const candidate of evidence) {
       const statusUpper = candidate.status.toUpperCase()
@@ -514,6 +517,13 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       }
       if (isKioskAutoLocked(candidate)) {
         kioskAutoLockedCount += 1
+        const hasSubmissions =
+          Boolean(candidate.submissionId) ||
+          Boolean(candidate.mainSubmissions?.length) ||
+          Boolean(candidate.audioR2Url?.trim())
+        if (hasSubmissions) {
+          kioskAutoLockedWithSubmissionsCount += 1
+        }
         continue
       }
       if (UNGRADED_LOCK_BLOCK_STATUSES.has(statusUpper) || !hasCompleteScore(candidate)) {
@@ -534,6 +544,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       suspendedTicketCount,
       pendingAiCount,
       kioskAutoLockedCount,
+      kioskAutoLockedWithSubmissionsCount,
     }
   }, [evidence, shiftEnded])
 
@@ -541,8 +552,11 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     if (alreadyPublished) return 'Ca thi đã được Phòng Khảo thí công bố điểm.'
     if (activeShift && !shiftEnded) return 'Ca thi chưa kết thúc nên chưa thể chốt điểm toàn ca.'
     if (gradingFinalized) return 'Ca thi đã hoàn tất hậu kiểm.'
-    if (finalizeStats.kioskAutoLockedCount > 0) {
+    if (!shiftEnded && finalizeStats.kioskAutoLockedCount > 0) {
       return `Còn ${finalizeStats.kioskAutoLockedCount} vé bị Kiosk tự khóa chờ Phòng Khảo thí xử lý.`
+    }
+    if (shiftEnded && finalizeStats.kioskAutoLockedWithSubmissionsCount > 0) {
+      return `Còn ${finalizeStats.kioskAutoLockedWithSubmissionsCount} vé bị Kiosk tự khóa có bài nộp chưa hậu kiểm hoặc chờ Khảo thí đình chỉ/gỡ khóa.`
     }
     if (!embedded && unmarkedScheduledCount > 0) return 'Hãy chốt vắng thi trước khi hoàn tất hậu kiểm.'
     if (pendingWords) return `Còn ${pendingWords} từ đọc chờ giảng viên duyệt phát âm trước khi chốt ca.`
@@ -560,6 +574,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     pendingAuditCount,
     pendingWords,
     finalizeStats.kioskAutoLockedCount,
+    finalizeStats.kioskAutoLockedWithSubmissionsCount,
     finalizeStats.pendingAiCount,
     shiftEnded,
     unmarkedScheduledCount,
@@ -735,6 +750,29 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       !hasCompleteScore(activeCandidate)
     : false
   const activePendingWords = activeCandidate ? pendingPronunciationCount(activeCandidate) : 0
+  const activeHasRealSubmissions = Boolean(
+    activeCandidate &&
+      (Boolean(activeCandidate.submissionId) ||
+        Boolean(
+          activeCandidate.mainSubmissions?.some(
+            (sub) =>
+              sub.answerStatus !== 'MISSING' &&
+              !sub.submissionId.startsWith('missing:'),
+          ),
+        )),
+  )
+  const canEditActiveCandidate = Boolean(
+    canAudit &&
+      activeCandidate &&
+      !activeCandidate.isLocked &&
+      !alreadyPublished &&
+      !shiftBlocksAudit &&
+      !isSuspendedCandidate(activeCandidate) &&
+      !isAbsentOverrideReason(activeCandidate.overrideReason),
+  )
+  const canWholeTicketOverride = Boolean(
+    canEditActiveCandidate && !activeSubmissionId && !activeHasRealSubmissions,
+  )
   const canLockActiveTicket = Boolean(
     activeCandidate &&
       !shiftBlocksAudit &&
@@ -798,6 +836,51 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       }
       setOverrideTarget(null)
       setNotice('Đã lưu điểm hậu kiểm và lý do giải trình.')
+      setReloadKey((key) => key + 1)
+    } catch (overrideError) {
+      setError(getErrorMessage(overrideError))
+    } finally {
+      overridePendingRef.current = false
+      setIsSavingOverride(false)
+    }
+  }
+
+  const saveQuickWordScore = async (submissionId: string, newScore: number, reason: string) => {
+    if (!activeCandidate || !canAudit || overridePendingRef.current) return
+    const targetSub = mainSubmissions.find((sub) => sub.submissionId === submissionId)
+    const targetMaxPoints = targetSub
+      ? resolveSubItemMaxPointsFromGroup(targetSub, mainSubmissions)
+      : activeMaxPoints
+    overridePendingRef.current = true
+    setIsSavingOverride(true)
+    setError('')
+    setNotice('')
+    try {
+      await officialExamService.overrideScore(activeCandidate.ticketId, {
+        submissionId,
+        auditedScore: newScore,
+        overrideReason: reason,
+      })
+      if (embedded) {
+        const finalScore = Math.round(newScore * 100) / 100
+        const weightedFinalScore =
+          targetMaxPoints == null ? null : Math.round(finalScore * targetMaxPoints * 10) / 100
+        setEvidence((current) =>
+          current.map((candidate) =>
+            candidate.ticketId !== activeCandidate.ticketId
+              ? candidate
+              : {
+                  ...candidate,
+                  mainSubmissions: candidate.mainSubmissions?.map((sub) =>
+                    sub.submissionId === submissionId
+                      ? { ...sub, finalScore, weightedFinalScore, requiresPronunciationReview: false }
+                      : sub,
+                  ),
+                },
+          ),
+        )
+      }
+      setNotice('Đã lưu nhanh điểm phát âm.')
       setReloadKey((key) => key + 1)
     } catch (overrideError) {
       setError(getErrorMessage(overrideError))
@@ -917,19 +1000,27 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       {' · '}{activeCandidate.overrideReason || 'Đã xác nhận điểm hậu kiểm.'}
     </p>
   )
-  const overrideForm = activeCandidate && activeSub?.answerStatus !== 'MISSING' && (
+  const isWholeTicketOverride = !activeSubmissionId && !activeHasRealSubmissions
+  const overrideInitialScore = isWholeTicketOverride ? ticketTotalDisplayed : activeDisplayedScore
+  const overrideWeightedScore = embedded
+    ? isWholeTicketOverride
+      ? (ticketTotalFinal ?? ticketTotalAi)
+      : (activeFinalScore != null ? activeWeightedFinal : activeWeightedAi)
+    : null
+  const overrideMaxPoints = isWholeTicketOverride ? 10 : activeMaxPoints
+  const overrideForm = activeCandidate && (activeSub?.answerStatus !== 'MISSING' || overrideTarget === WHOLE_TICKET_OVERRIDE_TARGET || (!activeSubmissionId && !activeHasRealSubmissions)) && (
     <ScoreOverrideForm
-      key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? ''}:${activeDisplayedScore ?? 'none'}:${reloadKey}`}
+      key={`override-${activeCandidate.ticketId}:${activeSubmissionId ?? WHOLE_TICKET_OVERRIDE_TARGET}:${overrideInitialScore ?? 'none'}:${reloadKey}`}
       dialogFormId={embedded ? "audit-score-adjustment" : undefined}
-      initialScore={activeDisplayedScore}
-      weightedScore={embedded ? (activeFinalScore != null ? activeWeightedFinal : activeWeightedAi) : null}
-      maxPoints={activeMaxPoints}
+      initialScore={overrideInitialScore}
+      weightedScore={overrideWeightedScore}
+      maxPoints={overrideMaxPoints}
       sectionLabel={
-        activeSectionTitle
+        !isWholeTicketOverride && activeSectionTitle
           ? formatSectionHeading(activeSectionOrderIndex, activeSectionTitle)
           : null
       }
-      questionTypeName={activeQuestionTypeName}
+      questionTypeName={!isWholeTicketOverride ? activeQuestionTypeName : null}
       isLocked={activeCandidate.isLocked}
       persistenceAvailable
       isSaving={isSavingOverride}
@@ -1631,6 +1722,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                 footer={embedded && canAudit && activeCandidate && !activeCandidate.isLocked && !alreadyPublished && (
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#9EB7D2] bg-white px-4 py-3">
                     {lockBlockedReason && <p className="min-w-0 flex-1 text-xs text-[#1E3A5F]">{lockBlockedReason}</p>}
+                    {canWholeTicketOverride && (
+                      <button type="button" className={ds.outlineButton} disabled={isLocking || isSavingOverride}
+                        onClick={() => setOverrideTarget(WHOLE_TICKET_OVERRIDE_TARGET)}>
+                        <Pencil className="size-4" aria-hidden="true" /> Chấm điểm toàn vé
+                      </button>
+                    )}
                     <button type="button" className={ds.primaryButton} disabled={!canLockActiveTicket || isLocking}
                       title={lockBlockedReason || undefined} onClick={() => setConfirmLockOpen(true)}>
                       <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang chốt…' : 'Chốt điểm'}
@@ -1978,9 +2075,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       onPartChange={setSelectedSubmissionId} key={activeCandidate.ticketId + ':' + scrollKey} activeCandidate={activeCandidate}
                       activeSub={activeSub} activeMaxPoints={activeMaxPoints} mainSubmissions={mainSubmissions} embedded={embedded}
                       showFinal={hasReviewResult(activeCandidate, alreadyPublished)}
-                      onEditPart={canAudit && !activeCandidate.isLocked && !alreadyPublished && !shiftBlocksAudit &&
-                        !isSuspendedCandidate(activeCandidate) && !isAbsentOverrideReason(activeCandidate.overrideReason)
+                      onEditPart={canEditActiveCandidate
                         ? id => { setSelectedSubmissionId(id); setOverrideTarget(id) } : undefined}
+                      onEditWholeTicket={canWholeTicketOverride
+                        ? () => setOverrideTarget(WHOLE_TICKET_OVERRIDE_TARGET) : undefined}
+                      onQuickScore={canEditActiveCandidate ? saveQuickWordScore : undefined}
+                      isSavingQuickScore={isSavingOverride}
                       enableKeyboardShortcuts={!overrideTarget && !confirmLockOpen && !confirmFinalizeOpen && !confirmMarkAbsentOpen && !photoTarget} />
 
                     {!embedded && reviewNote}
@@ -2012,9 +2112,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         </div>
                       ) : shiftBlocksAudit ? null : (
                         embedded ? (
-                          !activeCandidate.isLocked && !alreadyPublished && activeSubmissionId && (
-                            drawerOpen && overrideTarget === activeSubmissionId && (
-                              <FormDialog title={activeSub?.requiresPronunciationReview ? `Xác nhận điểm phát âm · ${activeSub.questionItemPrompt ?? "Từ đang chọn"}` : "Điều chỉnh điểm"} eyebrow="Hậu kiểm bài thi"
+                          canEditActiveCandidate && (activeSubmissionId || overrideTarget === WHOLE_TICKET_OVERRIDE_TARGET) && (
+                            drawerOpen && overrideTarget === (activeSubmissionId ?? WHOLE_TICKET_OVERRIDE_TARGET) && (
+                              <FormDialog title={isWholeTicketOverride ? 'Chấm điểm toàn vé' : activeSub?.requiresPronunciationReview ? `Xác nhận điểm phát âm · ${activeSub.questionItemPrompt ?? "Từ đang chọn"}` : "Điều chỉnh điểm"} eyebrow="Hậu kiểm bài thi"
                                 icon={Pencil} size="sm" nested busy={isSavingOverride}
                                 onClose={() => setOverrideTarget(null)}
                                 headerClassName="py-3" bodyClassName="bg-white p-4" spacing="custom"
@@ -2030,7 +2130,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                   <h3 className="text-sm font-bold wrap-anywhere text-[#0F2854]">
                                     {[activeCandidate.studentCode, activeCandidate.fullName || 'Sinh viên'].filter(Boolean).join(' - ')}
                                   </h3>
-                                  {activeSubLabel && <span className={ds.infoChip}>{activeSubLabel}</span>}
+                                  {(isWholeTicketOverride ? 'Toàn bài' : activeSubLabel) && <span className={ds.infoChip}>{isWholeTicketOverride ? 'Toàn bài' : activeSubLabel}</span>}
                                 </div>
                                 {overrideForm}
                                 {error && <p role="alert" className="mt-2 text-sm font-medium text-[#A32232]">{error}</p>}

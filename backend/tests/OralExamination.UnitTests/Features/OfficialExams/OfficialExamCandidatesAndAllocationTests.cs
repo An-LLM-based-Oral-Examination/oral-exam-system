@@ -123,7 +123,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             Code = "FA26",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = DateOnly.FromDateTime(_retakeStart.AddDays(30)),
+            EndDate = DateOnly.FromDateTime(_retakeStart.AddDays(60)),
             IsActive = true
         };
 
@@ -519,11 +519,12 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             l3Id = l3.Id;
         }
 
+        var futureShiftStart = _retakeStart;
         var openShiftsRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
         {
             shiftGroupName = "Ca 1",
-            startTime = _retakeStart,
-            endTime = _retakeStart.AddHours(2),
+            startTime = futureShiftStart.ToString("O"),
+            endTime = futureShiftStart.AddHours(2).ToString("O"),
             rooms = new[]
             {
                 new { roomLab = "LAB-101", maxSeats = 24, proctorUserId = _proctor.Id, examinerUserId = _lecturer.Id },

@@ -44,7 +44,7 @@ function appealStatusLabel(appeal: Appeal): { text: string; className: string } 
   const status = normalizeAppealStatus(appeal.status)
   if (status === 'SUBMITTED_TO_EXAM_OFFICE') return { text: 'Chờ phân công', className: eoUi.pillWarning }
   if (status === 'ASSIGNED_TO_LECTURER') return { text: 'Đã giao chấm lại', className: eoUi.pillBrand }
-  if (status === 'REGRADED_BY_LECTURER') return { text: 'Chờ cập nhật điểm', className: eoUi.pillBrand }
+  if (status === 'REGRADED_BY_LECTURER') return { text: 'Đơn cũ chờ cập nhật', className: eoUi.pillBrand }
   if (status === 'APPROVED') return { text: 'Đã chốt điểm', className: eoUi.pillSuccess }
   if (status === 'REJECTED') return { text: 'Đã từ chối', className: eoUi.pillDanger }
   if (status === 'CANCELLED') return { text: 'Đã hủy', className: eoUi.pillDanger }
@@ -555,7 +555,7 @@ export function ExaminationOfficerCourseAppealsPage() {
           <section aria-label="Tải giảng viên trong môn" className={cn(eoUi.card, 'p-4')}>
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#0F2854]">
               <Users className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-              Tải giảng viên · {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)} · tối đa 12 SV/GV
+              Tải giảng viên · {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)} · tối đa 12 SV/môn/kỳ &amp; 24 đơn toàn hệ thống
             </div>
             {lecturerChips.length > 0 ? (
               <div className="flex flex-wrap gap-2">
@@ -589,7 +589,7 @@ export function ExaminationOfficerCourseAppealsPage() {
                 ['UNASSIGNED', 'Chờ phân', waitingAssignmentCount],
                 ['ASSIGNED', 'Đã giao', assignedCount],
                 ...(waitingUpdateCount > 0 || filter === 'LEGACY'
-                  ? ([['LEGACY', 'Chờ cập nhật', waitingUpdateCount]] as const)
+                  ? ([['LEGACY', 'Đơn cũ chờ cập nhật', waitingUpdateCount]] as const)
                   : []),
                 ['DONE', 'Hoàn tất', data.appeals.filter((appeal) => ['APPROVED', 'REJECTED', 'CANCELLED'].includes(normalizeAppealStatus(appeal.status))).length],
               ] as const).map(([value, label, count]) => (

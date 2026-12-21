@@ -1,4 +1,6 @@
-import {mergeWordLimits} from '@/lib/paperPresentation'
+import { mergeWordLimits, roleError } from '@/lib/paperPresentation'
+import { ClozePassagesEditor } from '@/components/official-exams/ClozePassagesEditor'
+import { PaperPresentationFields } from '@/components/official-exams/PaperPresentationFields'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
 import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -21,6 +23,7 @@ import {
 } from '@/lib/examPaperAuthoring'
 import {
   getArchetypeMeta,
+  isEnglishCourseCode,
   normalizeQuestionArchetype,
   parseAuthoringConfig,
 } from '@/lib/mf04V4Archetypes'
@@ -211,6 +214,8 @@ function EditQuestionDraftForm({
   const [maxWordsInput, setMaxWordsInput] = useState(
     initialWritingConfig.maxWords != null ? String(initialWritingConfig.maxWords) : '',
   )
+  const [authoringConfigJson, setAuthoringConfigJson] = useState(question.authoringConfigJson ?? '')
+  const isEnglishCourse = isEnglishCourseCode(question.courseCode)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
@@ -357,14 +362,20 @@ function EditQuestionDraftForm({
   const requiresAudioStimulus = false
   const hasExistingAudio = Boolean(audioObjectKey?.trim())
   const showAudioField = supportsAudioStimulus || (isExamScope && hasExistingAudio)
+  const isReadingWordsArchetype = isExamScope && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD'
   const requiresSubItems =
     isExamScope &&
-    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' || resolvedArchetype === 'AUDIO_PROMPT_ORAL')
+    (resolvedArchetype === 'STIMULUS_MULTI_ORAL' ||
+      resolvedArchetype === 'AUDIO_PROMPT_ORAL' ||
+      resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD')
   const showSubItemsEditor = requiresSubItems || (isExamScope && subItems.length > 0)
   const supportsWritingConfig = isExamScope && resolvedArchetype === 'TEXT_WRITING'
   const showWritingConfig =
     supportsWritingConfig ||
     (isExamScope && Boolean(minWordsInput.trim() || maxWordsInput.trim()))
+  const showPresentationFields =
+    isExamScope &&
+    (resolvedArchetype === 'AI_ROLEPLAY' || resolvedArchetype === 'STIMULUS_MULTI_ORAL')
 
   const totalRubricScore = useMemo(
     () =>
@@ -525,10 +536,12 @@ function EditQuestionDraftForm({
       nextErrors.title = 'Tiêu đề không được vượt quá 300 ký tự.'
     }
 
-    if (cloLoadError) {
-      nextErrors.cloId = cloLoadError
-    } else if (availableClos.length > 0 && !availableClos.some((clo) => clo.id === selectedCloId)) {
-      nextErrors.cloId = 'Vui lòng chọn chuẩn đầu ra (CLO) đang hoạt động của môn học.'
+    if (!isEnglishCourse) {
+      if (cloLoadError) {
+        nextErrors.cloId = cloLoadError
+      } else if (availableClos.length > 0 && !availableClos.some((clo) => clo.id === selectedCloId)) {
+        nextErrors.cloId = 'Vui lòng chọn chuẩn đầu ra (CLO) đang hoạt động của môn học.'
+      }
     }
 
     if (isExamScope) {
@@ -599,11 +612,24 @@ function EditQuestionDraftForm({
           nextErrors.items = 'Mỗi câu hỏi con cần một tệp âm thanh riêng biệt.'
         }
       }
+      if (isReadingWordsArchetype) {
+        const blanks = [...content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
+        if (blanks.length === 0 || blanks.length !== subItems.length) {
+          nextErrors.items = 'Vui lòng bôi đen tạo ít nhất 1 chỗ khuyết trong đoạn văn.'
+        } else if (subItems.some((item) => !/^[A-Za-z'-]+$/.test(item.promptText.trim()))) {
+          nextErrors.items =
+            'Mỗi chỗ khuyết chỉ được ẩn đúng 1 từ đơn tiếng Anh (không chứa khoảng trắng).'
+        }
+      }
     }
 
-    if (showWritingConfig) {
-      const configJson = buildWritingWordLimitsJson(minWordsInput, maxWordsInput)
-      const configError = validateAuthoringConfigJson(configJson)
+    if (showWritingConfig || showPresentationFields) {
+      const configJson = showWritingConfig
+        ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+        : authoringConfigJson.trim() || null
+      const configError =
+        validateAuthoringConfigJson(configJson) ??
+        (resolvedArchetype === 'AI_ROLEPLAY' ? roleError(configJson, null) : undefined)
       if (configError) nextErrors.authoringConfig = configError
     }
 
@@ -689,16 +715,20 @@ function EditQuestionDraftForm({
           : {}
       const effectiveAudioKey = showAudioField ? audioObjectKey?.trim() || null : null
       const shouldClearAudio = Boolean(question.audioObjectKey?.trim() && !effectiveAudioKey)
+      const effectiveDifficulty: QuestionDifficulty = isEnglishCourse ? 'medium' : difficulty
+      const effectiveBloomLevel: BloomLevel = isEnglishCourse ? 'Understand' : bloomLevel
       const nextAuthoringConfig = showWritingConfig
-        ? mergeWordLimits(question.authoringConfigJson,buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
-        : question.authoringConfigJson
+        ? mergeWordLimits(authoringConfigJson, buildWritingWordLimitsJson(minWordsInput, maxWordsInput))
+        : showPresentationFields
+          ? authoringConfigJson.trim() || null
+          : null
       const hadAuthoringConfig = Boolean(question.authoringConfigJson?.trim())
       const hadSubItems = (question.items?.length ?? 0) > 0
       const v4Payload = {
         ...(supportsAudioStimulus || shouldClearAudio || Boolean(effectiveAudioKey)
           ? { audioObjectKey: effectiveAudioKey, clearAudio: shouldClearAudio }
           : {}),
-        ...(showWritingConfig || hadAuthoringConfig
+        ...(showWritingConfig || showPresentationFields || hadAuthoringConfig
           ? { authoringConfigJson: nextAuthoringConfig ?? '' }
           : {}),
         ...(showSubItemsEditor || hadSubItems
@@ -711,9 +741,9 @@ function EditQuestionDraftForm({
         content: content.trim(),
         sampleAnswer: sampleAnswer.trim(),
         keyPoints: splitKeyPoints(keyPointsInput),
-        difficulty,
-        bloomLevel,
-        cloId: selectedCloId.trim() ? selectedCloId.trim() : null,
+        difficulty: effectiveDifficulty,
+        bloomLevel: effectiveBloomLevel,
+        cloId: isEnglishCourse ? null : selectedCloId.trim() ? selectedCloId.trim() : null,
         ...(isExamScope && selectedQuestionTypeId.trim()
           ? { questionTypeId: selectedQuestionTypeId.trim() }
           : question.questionTypeId
@@ -729,7 +759,7 @@ function EditQuestionDraftForm({
             criterionName: criterion.criterionName.trim(),
             maxScore: roundScore(criterion.maxScore),
             weight: roundWeight(criterion.maxScore),
-            bloomLevel: criterion.bloomLevel || bloomLevel,
+            bloomLevel: isEnglishCourse ? 'Understand' : criterion.bloomLevel || effectiveBloomLevel,
             description: criterion.description.trim(),
             orderIndex: index + 1,
           })),
@@ -788,81 +818,86 @@ function EditQuestionDraftForm({
       }
     >
       <form id="edit-question-draft-form" noValidate onSubmit={handleSubmit} className="space-y-3">
+        {(!isEnglishCourse || isExamScope) && (
         <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] p-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <span className={fieldLabelClass(false)}>Độ khó</span>
-              <FilterDropMenu
-                label="Chọn độ khó"
-                value={difficulty}
-                onChange={(value) => setDifficulty(value as QuestionDifficulty)}
-                options={DIFFICULTIES}
-                disabled={isSaving}
-                className="mt-1.5 w-full"
-                menuMinWidth={0}
-              />
-            </div>
-            <div>
-              <span className={fieldLabelClass(false)}>Bậc Bloom</span>
-              <FilterDropMenu
-                label="Chọn bậc Bloom"
-                value={bloomLevel}
-                onChange={(value) => {
-                  const nextBloom = value as BloomLevel
-                  setBloomLevel(nextBloom)
-                  setCriteria((current) =>
-                    current.map((item) => ({ ...item, bloomLevel: nextBloom })),
-                  )
-                }}
-                options={BLOOM_LEVELS.map((level) => ({ value: level, label: level }))}
-                disabled={isSaving}
-                className="mt-1.5 w-full"
-                menuMinWidth={0}
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <span className={fieldLabelClass(Boolean(errors.cloId))}>
-                Chuẩn đầu ra (CLO){availableClos.length > 0 ? ' *' : ''}
-              </span>
-              <FilterDropMenu
-                label="Chọn chuẩn đầu ra CLO"
-                value={selectedCloId}
-                onChange={(value) => {
-                  if (availableClos.length > 0 && !value.trim()) return
-                  setSelectedCloId(value)
-                  clearFieldError('cloId')
-                }}
-                options={availableClos.length > 0 ? cloOptions : []}
-                disabled={isSaving || isLoadingClos}
-                invalid={Boolean(errors.cloId)}
-                emptyText={
-                  isLoadingClos
-                    ? 'Đang tải danh sách CLO...'
-                    : cloLoadError || 'Môn học chưa có CLO đang hoạt động.'
-                }
-                wrapOptions
-                menuMinWidth={0}
-                className="mt-1.5 w-full"
-              />
-              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                <FieldError message={errors.cloId || cloLoadError} />
-                {cloLoadError && !isLoadingClos && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsLoadingClos(true)
-                      setCloLoadError('')
-                      clearFieldError('cloId')
-                      setCloReloadTick((tick) => tick + 1)
+            {!isEnglishCourse && (
+              <>
+                <div>
+                  <span className={fieldLabelClass(false)}>Độ khó</span>
+                  <FilterDropMenu
+                    label="Chọn độ khó"
+                    value={difficulty}
+                    onChange={(value) => setDifficulty(value as QuestionDifficulty)}
+                    options={DIFFICULTIES}
+                    disabled={isSaving}
+                    className="mt-1.5 w-full"
+                    menuMinWidth={0}
+                  />
+                </div>
+                <div>
+                  <span className={fieldLabelClass(false)}>Bậc Bloom</span>
+                  <FilterDropMenu
+                    label="Chọn bậc Bloom"
+                    value={bloomLevel}
+                    onChange={(value) => {
+                      const nextBloom = value as BloomLevel
+                      setBloomLevel(nextBloom)
+                      setCriteria((current) =>
+                        current.map((item) => ({ ...item, bloomLevel: nextBloom })),
+                      )
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB]"
-                  >
-                    <RefreshCw className="size-3" />
-                    Tải lại CLO
-                  </button>
-                )}
-              </div>
-            </div>
+                    options={BLOOM_LEVELS.map((level) => ({ value: level, label: level }))}
+                    disabled={isSaving}
+                    className="mt-1.5 w-full"
+                    menuMinWidth={0}
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <span className={fieldLabelClass(Boolean(errors.cloId))}>
+                    Chuẩn đầu ra (CLO){availableClos.length > 0 ? ' *' : ''}
+                  </span>
+                  <FilterDropMenu
+                    label="Chọn chuẩn đầu ra CLO"
+                    value={selectedCloId}
+                    onChange={(value) => {
+                      if (availableClos.length > 0 && !value.trim()) return
+                      setSelectedCloId(value)
+                      clearFieldError('cloId')
+                    }}
+                    options={availableClos.length > 0 ? cloOptions : []}
+                    disabled={isSaving || isLoadingClos}
+                    invalid={Boolean(errors.cloId)}
+                    emptyText={
+                      isLoadingClos
+                        ? 'Đang tải danh sách CLO...'
+                        : cloLoadError || 'Môn học chưa có CLO đang hoạt động.'
+                    }
+                    wrapOptions
+                    menuMinWidth={0}
+                    className="mt-1.5 w-full"
+                  />
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <FieldError message={errors.cloId || cloLoadError} />
+                    {cloLoadError && !isLoadingClos && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsLoadingClos(true)
+                          setCloLoadError('')
+                          clearFieldError('cloId')
+                          setCloReloadTick((tick) => tick + 1)
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-white px-2.5 py-1 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB]"
+                      >
+                        <RefreshCw className="size-3" />
+                        Tải lại CLO
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
             {isExamScope && (
               <div className="sm:col-span-2">
                 <span className={fieldLabelClass(Boolean(errors.questionTypeId))}>
@@ -880,7 +915,8 @@ function EditQuestionDraftForm({
                       (nextArchetype === 'STIMULUS_MULTI_ORAL' || nextArchetype === 'ORAL_STANDARD')
                     const nextSupportsSubItems =
                       nextArchetype === 'STIMULUS_MULTI_ORAL' ||
-                      nextArchetype === 'AUDIO_PROMPT_ORAL'
+                      nextArchetype === 'AUDIO_PROMPT_ORAL' ||
+                      nextArchetype === 'ORAL_CLOZE_READ_ALOUD'
                     const nextSupportsWriting = nextArchetype === 'TEXT_WRITING'
 
                     if (!nextSupportsAudio) {
@@ -898,6 +934,7 @@ function EditQuestionDraftForm({
                       setMinWordsInput('')
                       setMaxWordsInput('')
                     }
+                    setAuthoringConfigJson('')
                     setSubItemErrors({})
                     clearFieldError('questionTypeId', 'audioObjectKey', 'items', 'authoringConfig')
                   }}
@@ -926,6 +963,7 @@ function EditQuestionDraftForm({
             )}
           </div>
         </section>
+        )}
 
         <section
           ref={pasteScopeRef}
@@ -957,25 +995,27 @@ function EditQuestionDraftForm({
             <FieldError message={errors.title} />
           </label>
 
-          <label className="block">
-            <span className={fieldLabelClass(Boolean(errors.content))}>Nội dung câu hỏi</span>
-            <textarea
-              rows={3}
-              value={content}
-              onChange={(event) => {
-                setContent(event.target.value)
-                clearFieldError('content')
-              }}
-              disabled={isSaving}
-              aria-invalid={Boolean(errors.content)}
-              placeholder="Nội dung câu hỏi vấn đáp..."
-              className={cn(
-                'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
-                errors.content && fieldInvalidClass,
-              )}
-            />
-            <FieldError message={errors.content} />
-          </label>
+          {!isReadingWordsArchetype && (
+            <label className="block">
+              <span className={fieldLabelClass(Boolean(errors.content))}>Nội dung câu hỏi</span>
+              <textarea
+                rows={3}
+                value={content}
+                onChange={(event) => {
+                  setContent(event.target.value)
+                  clearFieldError('content')
+                }}
+                disabled={isSaving}
+                aria-invalid={Boolean(errors.content)}
+                placeholder="Nội dung câu hỏi vấn đáp..."
+                className={cn(
+                  'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                  errors.content && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={errors.content} />
+            </label>
+          )}
 
           <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
             <span className={fieldLabelClass(Boolean(errors.imageUrl || errors.imageDescription))}>
@@ -1092,27 +1132,58 @@ function EditQuestionDraftForm({
             />
           )}
 
-          {showSubItemsEditor && (
-            <QuestionSubItemsEditor
-              items={subItems}
-              minItems={requiresSubItems ? 1 : 0}
-              maxItems={20}
+          {showSubItemsEditor &&
+            (isReadingWordsArchetype ? (
+              <ClozePassagesEditor
+                freeform
+                passages={1}
+                total={Math.max(subItems.length, 1)}
+                content={content}
+                items={subItems}
+                disabled={isSaving || isUploadingImage}
+                error={errors.items || errors.content}
+                onChange={(nextContent, nextItems) => {
+                  setContent(nextContent)
+                  setSubItems(nextItems)
+                  setSubItemErrors({})
+                  clearFieldError('items', 'content')
+                }}
+              />
+            ) : (
+              <QuestionSubItemsEditor
+                items={subItems}
+                minItems={requiresSubItems ? 1 : 0}
+                maxItems={20}
+                disabled={isSaving || isUploadingImage}
+                supportsItemAudio={
+                  resolvedArchetype === 'AUDIO_PROMPT_ORAL' ||
+                  resolvedArchetype === 'STIMULUS_MULTI_ORAL'
+                }
+                courseId={question.courseId}
+                questionId={question.id}
+                onUploading={setIsUploadingAudio}
+                errors={{
+                  ...(errors.items ? { items: errors.items } : {}),
+                  ...subItemErrors,
+                }}
+                onChange={(nextItems) => {
+                  setSubItems(nextItems)
+                  setSubItemErrors({})
+                  clearFieldError('items')
+                }}
+              />
+            ))}
+
+          {showPresentationFields && (
+            <PaperPresentationFields
+              archetypeCode={resolvedArchetype}
+              authoringConfigJson={authoringConfigJson}
+              requiresAudio={Boolean(audioObjectKey?.trim())}
               disabled={isSaving || isUploadingImage}
-              supportsItemAudio={
-                resolvedArchetype === 'AUDIO_PROMPT_ORAL' ||
-                resolvedArchetype === 'STIMULUS_MULTI_ORAL'
-              }
-              courseId={question.courseId}
-              questionId={question.id}
-              onUploading={setIsUploadingAudio}
-              errors={{
-                ...(errors.items ? { items: errors.items } : {}),
-                ...subItemErrors,
-              }}
-              onChange={(nextItems) => {
-                setSubItems(nextItems)
-                setSubItemErrors({})
-                clearFieldError('items')
+              error={errors.authoringConfig}
+              onChange={(nextJson) => {
+                setAuthoringConfigJson(nextJson)
+                clearFieldError('authoringConfig')
               }}
             />
           )}

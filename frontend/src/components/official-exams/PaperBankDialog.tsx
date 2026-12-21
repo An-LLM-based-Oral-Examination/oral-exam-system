@@ -1,6 +1,6 @@
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { useEffect, useRef, useState } from 'react'
-import { BookOpen, Check } from 'lucide-react'
+import { BookOpen, Check, Search } from 'lucide-react'
 import { FormDialog, DialogFooter } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
@@ -85,8 +85,9 @@ export function PaperBankDialog({
     !isEnglishCourse && pinnedSlotBlooms.length === 1 ? pinnedSlotBlooms[0] : null
   const bloomFilterOptions =
     pinnedSlotBlooms.length > 0 ? pinnedSlotBlooms : bloomOptions
+  const [searchQuery, setSearchQuery] = useState('')
   const [difficulty, setDifficulty] = useState('')
-  const [questionTypeId, setQuestionTypeId] = useState('')
+  const [questionTypeId, setQuestionTypeId] = useState(() => activeSlot?.questionTypeId ?? '')
   const [bloom, setBloom] = useState(() => singlePinnedBloom ?? '')
   const [cloId, setCloId] = useState('')
   const [page, setPage] = useState(1)
@@ -99,7 +100,9 @@ export function PaperBankDialog({
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const emptySlots = slots.filter((slot) => !touched(slot.question))
-  const [allowReplacement, setAllowReplacement] = useState(() => emptySlots.length === 0)
+  const [allowReplacement, setAllowReplacement] = useState(() =>
+    activeSlot ? touched(activeSlot.question) : emptySlots.length === 0,
+  )
   const targetSlots = allowReplacement ? slots : emptySlots
   useEffect(() => {
     let active = true
@@ -307,6 +310,7 @@ export function PaperBankDialog({
       setBusy(false)
     }
   }
+  const searchNeedle = searchQuery.trim().toLowerCase()
   const matching = (result ?? []).filter((q) => {
     const usageRow = usage?.find((row) => row.questionId === q.id)
     const resolvedTypeId = q.questionTypeId ?? usageRow?.questionTypeId ?? null
@@ -319,7 +323,12 @@ export function PaperBankDialog({
       (!questionTypeId || resolvedTypeId === questionTypeId) &&
       (!cloId || isEnglishCourse || q.cloId === cloId) &&
       (!difficulty || isEnglishCourse || q.difficulty === difficulty) &&
-      (!bloom || isEnglishCourse || q.bloomLevel === bloom)
+      (!bloom || isEnglishCourse || q.bloomLevel === bloom) &&
+      (!searchNeedle ||
+        q.title.toLowerCase().includes(searchNeedle) ||
+        (q.cloCode ?? '').toLowerCase().includes(searchNeedle) ||
+        (q.questionTypeName ?? '').toLowerCase().includes(searchNeedle) ||
+        Boolean(q.items?.some((it) => it.promptText.toLowerCase().includes(searchNeedle))))
     )
   })
   const pageCount = Math.max(1, Math.ceil(matching.length / 8))
@@ -408,6 +417,23 @@ export function PaperBankDialog({
           </ul>
         </details>
       )}
+      <div className="relative mb-2.5">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#4988C4]"
+          aria-hidden="true"
+        />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value)
+            setPage(1)
+          }}
+          placeholder="Tìm nhanh theo tiêu đề, CLO, loại câu hỏi hoặc câu con..."
+          aria-label="Tìm câu hỏi trong ngân hàng"
+          className="w-full rounded-xl border border-[#9EB7D2] bg-white py-2 pr-3 pl-9 text-sm text-[#0F2854] placeholder:text-[#6B87A6] focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/25 focus:outline-none"
+        />
+      </div>
       <div
         className={cn(
           'mb-3 grid min-w-0 items-start gap-2',

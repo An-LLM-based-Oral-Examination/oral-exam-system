@@ -759,6 +759,11 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: /Lưu điểm hậu kiểm/i }))
     expect(screen.getByRole('spinbutton')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Vui lòng nhập điểm từ 0 đến 10.')).toBeInTheDocument()
+    expect(onSaveOverride).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '11' } })
+    fireEvent.click(screen.getByRole('button', { name: /Lưu điểm hậu kiểm/i }))
     expect(screen.getByText('Điểm phải từ 0 đến 10.')).toBeInTheDocument()
     expect(onSaveOverride).not.toHaveBeenCalled()
   })

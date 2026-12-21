@@ -226,6 +226,14 @@ export function ExaminationOfficerShiftMonitorPage() {
   const [environmentPolicyDetails, setEnvironmentPolicyDetails] = useState<KioskEnvironmentPolicy | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setReferenceNowMs(Date.now())
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const loadEpochRef = useRef(0)
   const prevShiftIdRef = useRef(shiftId)
   const activeShiftIdRef = useRef(shiftId)
@@ -461,11 +469,11 @@ export function ExaminationOfficerShiftMonitorPage() {
     if (snapshot.shiftId !== activeShiftIdRef.current) return
     setRecovery(snapshot)
     if (snapshot.reason) setConfirmShiftAction(action => action === 'completed' ? null : action)
-    setUnlockTarget(target =>
-      target && !snapshot.blockedDevices?.has(target.ticketId) && snapshot.blockedDevices
-        ? target
-        : null,
-    )
+    setUnlockTarget((target) => {
+      if (!target) return null
+      if (!snapshot.blockedDevices) return target
+      return snapshot.blockedDevices.has(target.ticketId) ? null : target
+    })
   }, [])
 
   useEffect(() => {
@@ -531,13 +539,17 @@ export function ExaminationOfficerShiftMonitorPage() {
     () => seats.filter((seat) => seat.isOccupied && !seat.setCode?.trim()).length,
     [seats],
   )
+  const shiftEndMs = attendance?.endTime ? Date.parse(attendance.endTime) : Number.NaN
+  const hasShiftEnded = Number.isFinite(shiftEndMs) && shiftEndMs <= referenceNowMs
   const startShiftDisabledReason = !attendance
     ? 'Đang tải dữ liệu ca thi.'
-    : assignedTicketsCount === 0
-      ? 'Ca thi chưa có thí sinh nào được phân bổ vé. Vui lòng phân bổ thí sinh ở Bước 4 trước khi bắt đầu ca.'
-      : occupiedSeatsWithoutExamSetCount > 0
-        ? `Còn ${occupiedSeatsWithoutExamSetCount} thí sinh chưa được phát bộ đề. Vui lòng phát bộ đề ở Bước 4 trước khi bắt đầu ca.`
-        : undefined
+    : hasShiftEnded
+      ? 'Ca thi đã quá giờ kết thúc dự kiến nên không thể bắt đầu. Vui lòng cập nhật lại khung giờ ca thi ở Bước 2.'
+      : assignedTicketsCount === 0
+        ? 'Ca thi chưa có thí sinh nào được phân bổ vé. Vui lòng phân bổ thí sinh ở Bước 4 trước khi bắt đầu ca.'
+        : occupiedSeatsWithoutExamSetCount > 0
+          ? `Còn ${occupiedSeatsWithoutExamSetCount} thí sinh chưa được phát bộ đề. Vui lòng phát bộ đề ở Bước 4 trước khi bắt đầu ca.`
+          : undefined
 
   const executeShiftStatusChange = async () => {
     if (
@@ -707,6 +719,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           officer
           live={normalizedShiftStatus === 'in_progress'}
           onBlock={handleRecovery}
+          onMutated={() => void load()}
         />
       )}
       {normalizedShiftStatus === 'in_progress' && closeBlock && (

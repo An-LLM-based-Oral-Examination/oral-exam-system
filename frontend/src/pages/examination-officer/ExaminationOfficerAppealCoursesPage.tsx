@@ -30,12 +30,16 @@ function getAppealCounts(appeals: Appeal[]) {
       normalizeAppealStatus(appeal.status),
     ),
   ).length
+  const inGrading = activeAppeals.filter(
+    (appeal) => normalizeAppealStatus(appeal.status) === 'ASSIGNED_TO_LECTURER',
+  ).length
   return {
     activeCount: activeAppeals.length,
     cancelledCount: appeals.length - activeAppeals.length,
     waitingAssignment,
     waitingUpdate,
     assigned,
+    inGrading,
   }
 }
 
@@ -46,10 +50,12 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
     counts.waitingAssignment > 0
       ? { label: `Chờ phân: ${counts.waitingAssignment}`, className: eoUi.pillWarning }
       : counts.waitingUpdate > 0
-        ? { label: `Chờ cập nhật: ${counts.waitingUpdate}`, className: eoUi.pillBrand }
+        ? { label: `Đơn cũ chờ cập nhật: ${counts.waitingUpdate}`, className: eoUi.pillBrand }
         : counts.activeCount === 0
           ? { label: `Đã hủy: ${counts.cancelledCount}`, className: eoUi.pillDanger }
-          : { label: 'Đã xong', className: eoUi.pillSuccess }
+          : counts.inGrading > 0
+            ? { label: 'Đã phân công đủ', className: eoUi.pillBrand }
+            : { label: 'Đã xong', className: eoUi.pillSuccess }
 
   return (
     <Link
@@ -228,9 +234,9 @@ export function ExaminationOfficerAppealCoursesPage() {
             ['ALL', 'Tất cả'],
             ['ASSIGNMENT', 'Chờ phân'],
             ...(totalWaitingUpdate > 0 || statusFilter === 'LEGACY'
-              ? ([['LEGACY', 'Chờ cập nhật']] as const)
+              ? ([['LEGACY', 'Đơn cũ chờ cập nhật']] as const)
               : []),
-            ['DONE', 'Đã xong'],
+            ['DONE', 'Đã phân công / Xong'],
           ] as const).map(([value, label]) => (
             <button
               key={value}

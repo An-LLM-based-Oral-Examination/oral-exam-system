@@ -196,21 +196,32 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
     expect(screen.getByTestId('pool-allocation-preview')).toHaveTextContent(/chọn ít nhất một chuẩn đầu ra/i)
     expect(screen.queryByRole('button', { name: 'Bỏ CLO1' })).toBeNull()
 
-    // Cho phép nhiều CLO hơn số câu mỗi SV, đồng thời chặn CLO thiếu câu hợp lệ.
+    // R1 #12: chặn chọn nhiều CLO hơn số câu mỗi SV, đồng thời chặn CLO thiếu câu hợp lệ.
     fireEvent.change(countInput, { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Chọn CLO' }))
     picker = await screen.findByRole('dialog', { name: 'Chọn CLO' })
     expect(within(picker).getByRole('checkbox', { name: /CLO1/i })).not.toBeChecked()
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO1/i }))
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO2/i }))
-    expect(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' })).toBeEnabled()
-    fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO3/i }))
-    expect(within(picker).queryByRole('alert')).toBeNull()
     fireEvent.click(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' }))
-    expect(within(picker).getByRole('alert')).toHaveTextContent('CLO3 chưa có câu phù hợp')
-    fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO3/i }))
+    expect(within(picker).getByRole('alert')).toHaveTextContent(
+      'Số CLO đã chọn (2) không được vượt quá tổng số câu hỏi mỗi sinh viên (1).',
+    )
     fireEvent.click(within(picker).getByRole('button', { name: 'Hủy' }))
 
+    fireEvent.change(countInput, { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn CLO' }))
+    picker = await screen.findByRole('dialog', { name: 'Chọn CLO' })
+    fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO1/i }))
+    fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO2/i }))
+    fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO3/i }))
+    fireEvent.click(within(picker).getByRole('button', { name: 'Xác nhận lựa chọn' }))
+    expect(within(picker).getByRole('alert')).toHaveTextContent('CLO3 chưa có câu phù hợp')
+    fireEvent.click(within(picker).getByRole('button', { name: 'Hủy' }))
+
+    fireEvent.change(countInput, { target: { value: '2' } })
+
+    fireEvent.change(countInput, { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Chọn CLO' }))
     picker = await screen.findByRole('dialog', { name: 'Chọn CLO' })
     fireEvent.click(within(picker).getByRole('checkbox', { name: /CLO1/i }))
@@ -242,7 +253,7 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
     const sentPayload = vi.mocked(inClassShiftService.createShift).mock.calls[0][0]
     expect('selectedQuestionIds' in sentPayload).toBe(false)
     expect(sentPayload.questionPoolMode).toBe('SELECTED_CLOS')
-    expect(sentPayload.totalQuestionsPerStudent).toBe(1)
+    expect(sentPayload.totalQuestionsPerStudent).toBe(2)
     expect(sentPayload.selectedDifficulties).toEqual(['easy', 'medium'])
     expect(sentPayload.selectedCloIds).toEqual(['clo-1', 'clo-2'])
 

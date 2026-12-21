@@ -108,7 +108,7 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
     expect(validSelectedClos.cloPreview.map((c) => c.allocatedCount)).toEqual([2, 1])
   })
 
-  it('accepts more CLOs than questions and rejects pools lacking eligible questions', () => {
+  it('blocks more CLOs than questions (R1 #12) and rejects pools lacking eligible questions', () => {
     const moreClosThanQuestions = evaluateInClassPoolSelection({
       poolStats: samplePoolStats,
       poolMode: 'SELECTED_CLOS',
@@ -116,12 +116,14 @@ describe('MF-05 RC-3 pool selection & service contract', () => {
       selectedDifficulties: ['easy', 'medium'],
       selectedCloIds: ['clo-1', 'clo-2'],
     })
-    expect(moreClosThanQuestions.isValid).toBe(true)
-    expect(moreClosThanQuestions.errors).toEqual([])
+    expect(moreClosThanQuestions.isValid).toBe(false)
+    expect(moreClosThanQuestions.errors).toContain(
+      'Số CLO đã chọn (2) không được vượt quá tổng số câu hỏi mỗi sinh viên (1).',
+    )
     const poolWithEmptyClo = evaluateInClassPoolSelection({
       poolStats: samplePoolStats,
       poolMode: 'SELECTED_CLOS',
-      totalQuestionsPerStudent: 2,
+      totalQuestionsPerStudent: 3,
       selectedDifficulties: ['easy', 'medium'],
       selectedCloIds: ['clo-1', 'clo-2', 'clo-3'],
     })

@@ -662,7 +662,9 @@ function CreateInClassShiftDialog({
     !poolLoading &&
     !poolLoadError &&
     Boolean(poolStats) &&
-    (poolMode === 'SELECTED_CLOS' || (poolEvaluation.isValid && examMinutesValid))
+    (poolMode === 'SELECTED_CLOS'
+      ? selectedCloIds.length <= parsedQuestionCount
+      : poolEvaluation.isValid && examMinutesValid)
 
   const showPoolErrors = poolMode !== 'SELECTED_CLOS' || Boolean(fieldErrors.pool)
   const hasCloError = poolMode === 'SELECTED_CLOS' && Boolean(fieldErrors.pool)
@@ -692,16 +694,32 @@ function CreateInClassShiftDialog({
         ? 'Vui lòng chọn độ khó trong cấu hình đề trước.'
         : questionCountInvalid
           ? 'Số câu mỗi đề phải từ 1 đến 10.'
-          : [
-              draftCloEvaluation.totalAvailable < parsedQuestionCount
-                ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
-                : '',
-              missingCloDifficulties.length > 0
-                ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
-                : emptySelectedClos.length > 0
-                  ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
+          : uniqueDraftCloCount > parsedQuestionCount
+            ? `Số CLO đã chọn (${uniqueDraftCloCount}) không được vượt quá tổng số câu hỏi mỗi sinh viên (${parsedQuestionCount}).`
+            : [
+                draftCloEvaluation.totalAvailable < parsedQuestionCount
+                  ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
                   : '',
-            ].filter(Boolean).join('; ').replace(/^./, (letter) => letter.toUpperCase()) + '.'
+                missingCloDifficulties.length > 0
+                  ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
+                  : emptySelectedClos.length > 0
+                    ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
+                    : '',
+              ].filter(Boolean).join('; ').replace(/^./, (letter) => letter.toUpperCase())
+                ? [
+                    draftCloEvaluation.totalAvailable < parsedQuestionCount
+                      ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
+                      : '',
+                    missingCloDifficulties.length > 0
+                      ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
+                      : emptySelectedClos.length > 0
+                        ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
+                        : '',
+                  ]
+                    .filter(Boolean)
+                    .join('; ')
+                    .replace(/^./, (letter) => letter.toUpperCase()) + '.'
+                : draftCloEvaluation.errors[0] ?? 'Cấu hình CLO chưa hợp lệ.'
   const renderCloList = () => (
     <ul className="space-y-2 p-3.5">
       {poolStats?.clos.map((clo) => {

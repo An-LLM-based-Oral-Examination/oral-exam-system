@@ -809,7 +809,7 @@ export function StudentDashboardPage() {
                 </span>
               </div>
               <Link
-                to={`/history?id=${encodeURIComponent(ticket.ticketId)}`}
+                to={`/exam?id=${encodeURIComponent(ticket.ticketId)}`}
                 className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
               >
                 Xem chi tiết

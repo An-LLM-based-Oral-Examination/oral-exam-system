@@ -34,17 +34,32 @@ export function AutoAllocateWizardDialog({
   onClose,
   onAllocated,
 }: AutoAllocateWizardDialogProps) {
+  const [referenceNowMs] = useState(() => Date.now())
   const scheduledShifts = useMemo(
     () =>
-      shifts.filter(
-        (shift) => shift.status.toLowerCase() === 'scheduled' && !shift.isExamPublished,
-      ),
-    [shifts],
+      shifts.filter((shift) => {
+        if (shift.status.trim().toLowerCase() !== 'scheduled' || shift.isExamPublished) return false
+        const endMs = Date.parse(shift.endTime)
+        return !Number.isFinite(endMs) || endMs > referenceNowMs
+      }),
+    [referenceNowMs, shifts],
   )
+  const expiredUnopenedShiftCount = useMemo(
+    () =>
+      shifts.filter((shift) => {
+        if (shift.status.trim().toLowerCase() !== 'scheduled' || shift.isExamPublished) return false
+        const endMs = Date.parse(shift.endTime)
+        return Number.isFinite(endMs) && endMs <= referenceNowMs
+      }).length,
+    [referenceNowMs, shifts],
+  )
+  const hasHandedOverSets = (estimate?.handedOverExamSetCount ?? 0) > 0
   const [selectedShiftIds, setSelectedShiftIds] = useState<string[]>(() =>
     scheduledShifts.map((shift) => shift.id),
   )
-  const [assignHandedOverExamSets, setAssignHandedOverExamSets] = useState(true)
+  const [assignHandedOverExamSets, setAssignHandedOverExamSets] = useState(() =>
+    (estimate?.handedOverExamSetCount ?? 0) > 0,
+  )
   const [dryRunResult, setDryRunResult] = useState<AutoAllocateStudentsResponse | null>(null)
   const [runningDryRun, setRunningDryRun] = useState(false)
   const [committing, setCommitting] = useState(false)
@@ -99,6 +114,8 @@ export function AutoAllocateWizardDialog({
     [sessionId],
   )
 
+  const effectiveAssignHandedOverExamSets = hasHandedOverSets && assignHandedOverExamSets
+
   useEffect(() => {
     clearAutoDryRunTimer()
     if (!open || effectiveShiftIds.length === 0) {
@@ -110,7 +127,7 @@ export function AutoAllocateWizardDialog({
     }
     autoDryRunTimerRef.current = window.setTimeout(() => {
       autoDryRunTimerRef.current = null
-      void executeDryRun(effectiveShiftIds, assignHandedOverExamSets)
+      void executeDryRun(effectiveShiftIds, effectiveAssignHandedOverExamSets)
     }, 150)
 
     return () => {
@@ -118,8 +135,8 @@ export function AutoAllocateWizardDialog({
       dryRunEpochRef.current += 1
     }
   }, [
-    assignHandedOverExamSets,
     clearAutoDryRunTimer,
+    effectiveAssignHandedOverExamSets,
     effectiveShiftIds,
     executeDryRun,
     open,
@@ -137,7 +154,7 @@ export function AutoAllocateWizardDialog({
 
   const runDryRun = () => {
     clearAutoDryRunTimer()
-    void executeDryRun(effectiveShiftIds, assignHandedOverExamSets)
+    void executeDryRun(effectiveShiftIds, effectiveAssignHandedOverExamSets)
   }
 
   const executeCommit = async () => {
@@ -148,7 +165,7 @@ export function AutoAllocateWizardDialog({
     try {
       const result = await officialExamService.autoAllocateStudents(sessionId, {
         shiftIds: effectiveShiftIds,
-        assignHandedOverExamSets,
+        assignHandedOverExamSets: effectiveAssignHandedOverExamSets,
         dryRun: false,
       })
       setShowCommitConfirm(false)
@@ -216,7 +233,7 @@ export function AutoAllocateWizardDialog({
   }, [dryRunResult, estimate, selectedShifts, shifts, mode])
 
   const insufficientSetsWarning =
-    assignHandedOverExamSets &&
+    effectiveAssignHandedOverExamSets &&
     estimate !== null &&
     requiredSetsPerRoomEstimate > 0 &&
     estimate.handedOverExamSetCount < requiredSetsPerRoomEstimate
@@ -311,8 +328,9 @@ export function AutoAllocateWizardDialog({
             </p>
             {scheduledShifts.length === 0 ? (
               <p className="text-xs text-[#64748B]">
-                Chưa có phòng thi nào ở trạng thái đã lên lịch và chưa mở đề. Hãy tạo thêm phòng
-                trước khi chia phòng.
+                {expiredUnopenedShiftCount > 0
+                  ? `Hiện có ${expiredUnopenedShiftCount} phòng đã quá giờ kết thúc dự kiến nên không thể phân bổ tự động. Hãy cập nhật khung giờ ở Bước 2 hoặc tạo phòng mới.`
+                  : 'Chưa có phòng thi nào ở trạng thái đã lên lịch và chưa mở đề. Hãy tạo thêm phòng trước khi chia phòng.'}
               </p>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -344,18 +362,39 @@ export function AutoAllocateWizardDialog({
               </p>
             ) : null}
 
-            <label className="mt-2 inline-flex cursor-pointer items-center gap-2 pt-2 text-xs font-medium text-[#1C4D8D]">
-              <input
-                type="checkbox"
-                className="accent-[#1C4D8D]"
-                checked={assignHandedOverExamSets}
-                onChange={(event) => {
-                  setAssignHandedOverExamSets(event.target.checked)
-                  setDryRunResult(null)
-                }}
-              />
-              Đồng thời phát bộ đề đã bàn giao cho các phòng
-            </label>
+            {expiredUnopenedShiftCount > 0 && scheduledShifts.length > 0 ? (
+              <p className="text-xs text-[#526D8F]">
+                Đã loại trừ {expiredUnopenedShiftCount} phòng đã quá giờ kết thúc khỏi danh sách mặc định.
+              </p>
+            ) : null}
+
+            <div className="space-y-1 pt-2">
+              <label
+                className={cn(
+                  'inline-flex items-center gap-2 text-xs font-medium',
+                  hasHandedOverSets
+                    ? 'cursor-pointer text-[#1C4D8D]'
+                    : 'cursor-not-allowed text-[#64748B]',
+                )}
+              >
+                <input
+                  type="checkbox"
+                  className="accent-[#1C4D8D]"
+                  disabled={!hasHandedOverSets || committing}
+                  checked={effectiveAssignHandedOverExamSets}
+                  onChange={(event) => {
+                    setAssignHandedOverExamSets(event.target.checked)
+                    setDryRunResult(null)
+                  }}
+                />
+                Đồng thời phát bộ đề đã bàn giao cho các phòng
+              </label>
+              {!hasHandedOverSets ? (
+                <p className="text-[11px] font-medium text-amber-800">
+                  Chưa có bộ đề nào được Trưởng Bộ môn bàn giao (0 bộ đề) — cần nhận bàn giao ở Bước 3 trước khi phát bộ đề.
+                </p>
+              ) : null}
+            </div>
           </div>
 
           {runningDryRun && !dryRunResult ? (

@@ -137,6 +137,7 @@ export function PaperQuestionFields({
   const maxWordsValue =
     parsedWritingConfig.maxWords != null ? String(parsedWritingConfig.maxWords) : ''
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({})
+  const [criterionScoreDrafts, setCriterionScoreDrafts] = useState<Record<number, string>>({})
   const rawValidation = questionErrors(
     q,
     clos,
@@ -465,21 +466,23 @@ export function PaperQuestionFields({
                   : resolvedArchetype === 'STIMULUS_MULTI_ORAL' && hasSlotMaxAudioPlays ? 'Thông báo hiển thị cho sinh viên'
                   : resolvedArchetype === 'STIMULUS_MULTI_ORAL' ? 'Nội dung bài đọc'
                   : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}
-                labelAction={(
-                  <button
-                    type="button"
-                    onClick={() => void handlePreviewTts()}
-                    disabled={!isTestingTts && (!q.content.trim() || busy)}
-                    className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {isTestingTts ? (
-                      <Square className="size-3.5 fill-current" aria-hidden="true" />
-                    ) : (
-                      <Volume2 className="size-3.5" aria-hidden="true" />
-                    )}
-                    {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
-                  </button>
-                )}
+                labelAction={
+                  isTextWriting || itemAudio ? undefined : (
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewTts()}
+                      disabled={!isTestingTts && (!q.content.trim() || busy)}
+                      className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {isTestingTts ? (
+                        <Square className="size-3.5 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="size-3.5" aria-hidden="true" />
+                      )}
+                      {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                    </button>
+                  )
+                }
                 className="h-[calc(3lh+1.25rem+2px)] min-h-0 resize-none overflow-y-auto"
                 onBlur={() => touch('content')}
                 value={q.content}
@@ -489,19 +492,21 @@ export function PaperQuestionFields({
                 onChange={(e) => update({ content: e.target.value })}
                 error={errors.content}
               />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-[#1E3A5F]">
-                  Mẹo đọc TTS: bọc{' '}
-                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
-                    **từ khóa**
-                  </code>{' '}
-                  để AI nhấn giọng, dùng{' '}
-                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
-                    ||
-                  </code>{' '}
-                  để ngắt nhịp ngắn
-                </p>
-              </div>
+              {!isTextWriting && !itemAudio && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[#1E3A5F]">
+                    Mẹo đọc TTS: bọc{' '}
+                    <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                      **từ khóa**
+                    </code>{' '}
+                    để AI nhấn giọng, dùng{' '}
+                    <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                      ||
+                    </code>{' '}
+                    để ngắt nhịp ngắn
+                  </p>
+                </div>
+              )}
               </>}
               <div className="grid min-w-0 gap-y-[10px] [&>*]:min-w-0">
               {(canEditImage || q.imageUrl || !readOnly) && (
@@ -1011,13 +1016,33 @@ export function PaperQuestionFields({
                           )}
                           aria-invalid={scoreHighlighted}
                           onBlur={() => {
+                            const draft = criterionScoreDrafts[i]
+                            setCriterionScoreDrafts((prev) => {
+                              const next = { ...prev }
+                              delete next[i]
+                              return next
+                            })
+                            if (draft !== undefined && !draft.trim()) {
+                              update({
+                                rubric: {
+                                  ...q.rubric,
+                                  criteria: q.rubric.criteria.map((x, n) =>
+                                    n === i ? { ...x, maxScore: 0, weight: 0 } : x,
+                                  ),
+                                },
+                              })
+                            }
                             touch(`criterion-${i}-score`)
                             touch('rubricTotal')
                           }}
-                          value={c.maxScore}
+                          value={criterionScoreDrafts[i] ?? String(c.maxScore)}
                           readOnly={readOnly}
                           onChange={(e) => {
-                            const nextScore = Number(e.target.value)
+                            const raw = e.target.value
+                            setCriterionScoreDrafts((prev) => ({ ...prev, [i]: raw }))
+                            if (!raw.trim()) return
+                            const nextScore = Number(raw)
+                            if (!Number.isFinite(nextScore)) return
                             update({
                               rubric: {
                                 ...q.rubric,

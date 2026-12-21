@@ -93,7 +93,7 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
                 && structure.IsActive)
             .OrderByDescending(structure => structure.Version)
             .ThenByDescending(structure => structure.CreatedAt)
-            .Select(structure => new { structure.Id, structure.CourseId, structure.Name })
+            .Select(structure => new { structure.Id, structure.CourseId, structure.Name, structure.DurationMinutes })
             .ToListAsync(cancellationToken);
 
         var activeStructureByCourse = activeStructures
@@ -228,7 +228,8 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
                 primarySession?.Status,
                 feSummary,
                 reSummary,
-                ExamDistributionMode: ExamDistributionModes.Resolve(course.AcademicProgram?.Code, course.Code)));
+                ExamDistributionMode: ExamDistributionModes.Resolve(course.AcademicProgram?.Code, course.Code),
+                ActiveExamStructureDurationMinutes: activeStructure?.DurationMinutes));
         }
 
         return Result<IReadOnlyList<SemesterEligibleExamCourseDto>>.Success(results);

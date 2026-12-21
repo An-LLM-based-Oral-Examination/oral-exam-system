@@ -108,6 +108,7 @@ export interface ExamPreparation {
   examDistributionMode?: import('./officialExam.types').ExamDistributionMode
   isSetCountEstimate?: boolean
   minimumRequiredSetCount?: number
+  maximumRequiredSetCount?: number | null
   suggestedRequiredSetCount?: number
   activeShiftCount?: number
   maxShiftSeats?: number

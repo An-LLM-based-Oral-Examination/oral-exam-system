@@ -123,7 +123,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             && OfficialExamDeviceGuard.VerifySessionToken(request.KioskSessionToken, ticket.DeviceSessionTokenHash);
 
         var canExposeQuestions =
-            sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED")
+            sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY")
             && !ticket.IsLocked
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
@@ -442,7 +442,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var followUps = canExposeQuestions
             ? await _context.ExamQuestionSubmissions
                 .AsNoTracking()
-                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || s.AudioVerifiedAt != null))
+                .Where(s => s.TicketId == ticket.Id && (s.IsFollowUp || s.GeneratedFollowUpPrompt != null || (s.AudioVerifiedAt != null && (s.RecordingFinalized || s.SelectedTakeNumber == null))))
                 .OrderBy(s => s.SubmittedAt)
                 .ThenBy(s => s.FollowUpIndex)
                 .Select(s => new WorkstationFollowUpItemDto(
@@ -465,7 +465,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 .Where(s => s.TicketId == ticket.Id
                     && s.QuestionItemId != null
                     && s.FollowUpIndex == 0
-                    && s.GradingStatus != "draft")
+                    && s.GradingStatus != "draft"
+                    && (s.RecordingFinalized || s.SelectedTakeNumber == null || !string.IsNullOrWhiteSpace(s.WrittenAnswerText)))
                 .Select(s => s.QuestionItemId!.Value)
                 .Distinct()
                 .ToListAsync(cancellationToken)
@@ -542,6 +543,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             DirectCheckInVerificationStatus: ticket.DirectCheckInVerificationStatus,
             DirectCheckInVerificationRequestedAtUtc: ticket.DirectCheckInVerificationRequestedAt,
             DirectCheckInVerificationConfirmedAtUtc: ticket.DirectCheckInVerificationConfirmedAt,
-            ResumeState: ticket.ResumeState));
+            ResumeState: ticket.ResumeState,
+            CompensatedSeconds: ticket.CompensatedSeconds));
     }
 }

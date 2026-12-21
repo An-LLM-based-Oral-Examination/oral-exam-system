@@ -37,6 +37,7 @@ const actions = {
   FORWARD: 'Chuyển Khảo thí',
   APPROVE_RESUME: 'Cho thi tiếp',
   DENY_RESUME: 'Từ chối và giữ khóa',
+  GRANT_RECORDING: 'Cấp một lượt ghi âm',
   ALLOW_LATE: 'Cho phép gửi trễ',
   RESOLVE: 'Đánh dấu đã xử lý',
 }
@@ -124,24 +125,54 @@ function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: st
   )
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function formatStudentIdentifier(studentCode: string | null | undefined, studentId: string): string {
+  if (studentCode && studentCode.trim()) return studentCode
+  if (studentId && !UUID_PATTERN.test(studentId.trim())) return studentId
+  return 'Thí sinh'
+}
+function formatHistoryActor(action: string): string {
+  switch (action) {
+    case 'RESUME':
+      return 'Sinh viên'
+    case 'FORWARD':
+      return 'Giám thị'
+    case 'APPROVE_RESUME':
+    case 'DENY_RESUME':
+    case 'ALLOW_LATE':
+    case 'RESOLVE':
+      return 'Cán bộ Khảo thí'
+    case 'GRANT_RECORDING':
+      return 'Cán bộ Khảo thí'
+    default:
+      return 'Hệ thống'
+  }
+}
 function outstanding(row: RecoveryTicket) {
   return (
-    Boolean(row.resumeState && row.resumeState !== 'ACTIVE' && row.resumeState !== 'SYNC_ONLY') ||
-    row.incidents.some((i) =>
-      ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED', 'DENIED'].includes(i.status),
-    )
+    Boolean(
+      row.resumeState &&
+        row.resumeState !== 'ACTIVE' &&
+        row.resumeState !== 'SYNC_ONLY' &&
+        row.resumeState !== 'BLOCKED',
+    ) ||
+    row.incidents.some((i) => ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED'].includes(i.status))
   )
 }
 function blocked(row: RecoveryTicket) {
   return (
     (row.resumeState === 'SYNC_ONLY' && row.status === 'IN_PROGRESS') ||
-    row.pendingCount > 0 ||
+    (row.pendingCount > 0 && row.status === 'IN_PROGRESS' && row.resumeState !== 'BLOCKED') ||
     outstanding(row) ||
     (row.lastSyncAt !== null && row.status === 'IN_PROGRESS')
   )
 }
 function received(row: RecoveryTicket) {
-  return !blocked(row) && ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
+  return (
+    !blocked(row) &&
+    row.pendingCount === 0 &&
+    ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
+  )
 }
 
 // Kiosk normally reports every 15 seconds. Three missed reports need attention.
@@ -173,11 +204,17 @@ function delivery(row: RecoveryTicket) {
 function Incident({
   item,
   officer,
+  canGrantRecording,
+  canDenyApproved,
+  usedRecordingGrants,
   disabled,
   refresh,
 }: {
   item: RecoveryIncident
   officer: boolean
+  canGrantRecording: boolean
+  canDenyApproved: boolean
+  usedRecordingGrants: number
   disabled: boolean
   refresh: () => void
 }) {
@@ -185,9 +222,20 @@ function Incident({
   const interrupted = item.kind === 'SESSION_INTERRUPTED'
   if (interrupted) {
     if (officer && item.status === 'FORWARDED') options.push('APPROVE_RESUME', 'DENY_RESUME')
-  } else if (officer && item.status === 'OPEN') {
-    if (item.kind === 'SYNC_TIMEOUT') options.push('ALLOW_LATE')
-    options.push('RESOLVE')
+    else if (officer && item.status === 'APPROVED' && canDenyApproved) {
+      options.push('DENY_RESUME')
+    }
+  } else if (item.status === 'OPEN') {
+    if (
+      (item.kind === 'RECORDING_INTERRUPTED' || item.kind === 'RECORDING_REFUND') &&
+      officer && canGrantRecording
+    ) {
+      options.push('GRANT_RECORDING')
+    }
+    if (officer) {
+      if (item.kind === 'SYNC_TIMEOUT') options.push('ALLOW_LATE')
+      options.push('RESOLVE')
+    }
   } else if (officer && item.status === 'LATE_ALLOWED') {
     options.push('RESOLVE')
   }
@@ -214,22 +262,34 @@ function Incident({
       )}
       <details className="text-xs break-words">
         <summary className="cursor-pointer font-medium">Chi tiết và lịch sử xử lý</summary>
-        <p className="mt-2">Sự cố {item.id}</p>
-        {item.questionId && <p>Câu {item.questionId}</p>}
-        {item.questionItemId && <p>Ý {item.questionItemId}</p>}
-        {item.captureId && <p>Bản ghi {item.captureId}</p>}
-        {item.history.map((event, index) => (
-          <p key={index} className="mt-2">
-            {formatTime(event.at)} · {event.actorId} ·{' '}
-            {event.action === 'RESUME'
-              ? 'Sinh viên vào lại'
-              : Object.hasOwn(actions, event.action)
-                ? actions[event.action as Decision]
-                : event.action}{' '}
-            · {event.reason}
+        {item.questionId ? (
+          <p className="mt-2 text-slate-700">
+            {item.questionItemId
+              ? 'Liên quan đến câu hỏi và ý phụ trong bài thi.'
+              : 'Liên quan đến câu hỏi trong bài thi.'}
           </p>
-        ))}
+        ) : null}
+        {item.history.length === 0 ? (
+          <p className="mt-2 text-slate-600">Chưa có lịch sử xử lý.</p>
+        ) : (
+          item.history.map((event, index) => (
+            <p key={index} className="mt-2">
+              {formatTime(event.at)} · {formatHistoryActor(event.action)} ·{' '}
+              {event.action === 'RESUME'
+                ? 'Sinh viên vào lại'
+                : Object.hasOwn(actions, event.action)
+                  ? actions[event.action as Decision]
+                  : event.action}{' '}
+              · {event.reason}
+            </p>
+          ))
+        )}
       </details>
+      {options.includes('GRANT_RECORDING') && (
+        <p className="text-xs text-slate-700">
+          Đã cấp {usedRecordingGrants} lượt ghi âm cho thí sinh trong ca này.
+        </p>
+      )}
       {options.length > 0 && (
         <DecisionForm
           key={item.status}
@@ -349,8 +409,9 @@ type Props = {
   officer: boolean
   live: boolean
   onBlock?: (value: RecoveryBlock) => void
+  onMutated?: () => Promise<void> | void
 }
-export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Props) {
+export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock, onMutated }: Props) {
   const [selected, setSelected] = useState<string>()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
@@ -359,19 +420,29 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [busy, setBusy] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const request = useRef<AbortController | null>(null)
-  function refresh() {
+  const seenUrgentIncidentIdsRef = useRef<Set<string>>(new Set())
+  const onMutatedRef = useRef(onMutated)
+  useEffect(() => {
+    onMutatedRef.current = onMutated
+  }, [onMutated])
+  function refresh(mutated = false) {
     request.current?.abort()
     setRevision((n) => n + 1)
+    if (mutated) {
+      void onMutatedRef.current?.()
+    }
   }
   useEffect(() => {
     const controller = new AbortController()
     request.current = controller
     const { signal } = controller
     let timer: number | undefined
-    async function load() {
-      setBusy(true)
+    async function load(isBackground = false) {
+      if (!isBackground) {
+        setRefreshing(true)
+      }
       try {
         const data = await readRecovery(shiftId, signal)
         if (signal.aborted) return
@@ -386,6 +457,16 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
         setRows(data)
         setUpdated(new Date().toLocaleTimeString('vi-VN'))
         setError('')
+        const urgentIds = data.flatMap((row) =>
+          row.incidents
+            .filter((inc) => inc.status === 'OPEN' || inc.status === 'FORWARDED')
+            .map((inc) => inc.id),
+        )
+        const hasNewUrgent = urgentIds.some((id) => !seenUrgentIncidentIdsRef.current.has(id))
+        urgentIds.forEach((id) => seenUrgentIncidentIdsRef.current.add(id))
+        if (hasNewUrgent) {
+          setOpen(true)
+        }
         const count = data.filter(blocked).length
         onBlock?.({
           shiftId,
@@ -395,6 +476,7 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
               .filter(
                 (row) =>
                   row.resumeState === 'SYNC_ONLY' ||
+                  row.resumeState === 'BLOCKED' ||
                   received(row) ||
                   outstanding(row) ||
                   row.pendingCount ||
@@ -406,10 +488,12 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
             data
               .filter(
                 (row) =>
-                  stale(row) ||
                   row.pendingCount > 0 ||
                   outstanding(row) ||
-                  row.incidents.some((i) => i.status === 'RECORDING_GRANTED' && !i.consumedAt),
+                  row.resumeState === 'BLOCKED' ||
+                  row.incidents.some(
+                    (i) => i.status === 'DENIED' || (i.status === 'RECORDING_GRANTED' && !i.consumedAt),
+                  ),
               )
               .map((row) => row.ticketId),
           ),
@@ -424,18 +508,31 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
         onBlock?.({ shiftId, reason: message, blockedDevices: null })
       } finally {
         if (!signal.aborted) {
-          setBusy(false)
-          if (live) timer = window.setTimeout(() => void load(), 10000)
+          if (!isBackground) {
+            setRefreshing(false)
+          }
+          if (live) timer = window.setTimeout(() => void load(true), 10000)
         }
       }
     }
-    void load()
+    void load(false)
     return () => {
       controller.abort()
       window.clearTimeout(timer)
     }
   }, [shiftId, live, revision, onBlock])
   const byTicket = new Map(seats.map((s) => [s.ticketId, s]))
+  const usedRecordingGrantsByStudent = new Map<string, number>()
+  for (const row of rows) {
+    for (const inc of row.incidents) {
+      if (inc.status === 'RECORDING_GRANTED') {
+        usedRecordingGrantsByStudent.set(
+          row.studentId,
+          (usedRecordingGrantsByStudent.get(row.studentId) ?? 0) + 1,
+        )
+      }
+    }
+  }
   const pending = rows.filter((r) => r.pendingCount > 0).length
   const unresolved = rows.filter(outstanding).length
   const delayed = rows.filter(stale).length
@@ -492,11 +589,11 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
           type="button"
           size="sm"
           variant="ghost"
-          disabled={busy}
-          onClick={refresh}
+          disabled={refreshing}
+          onClick={() => refresh(false)}
           aria-label="Tải lại tình trạng nhận bài"
         >
-          <RefreshCw className="size-4" />
+          <RefreshCw className={refreshing ? 'size-4 animate-spin' : 'size-4'} />
         </Button>
       </div>
       {error && (
@@ -546,7 +643,7 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                   >
                     <span className="truncate font-semibold">
                       Ghế {row.seatNumber ?? '—'} ·{' '}
-                      {byTicket.get(row.ticketId)?.studentCode ?? row.studentId}
+                      {formatStudentIdentifier(byTicket.get(row.ticketId)?.studentCode, row.studentId)}
                     </span>
                     <span
                       className={
@@ -585,8 +682,8 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                 >
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="font-semibold">
-                      Ghế {row.seatNumber ?? '—'} · {seat?.studentCode ?? row.studentId}{' '}
-                      {seat?.fullName}
+                      Ghế {row.seatNumber ?? '—'} ·{' '}
+                      {formatStudentIdentifier(seat?.studentCode, row.studentId)} {seat?.fullName}
                     </span>
                     <span
                       className={
@@ -623,8 +720,8 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                   {canReport && (
                     <DecisionForm
                       options={['FORWARD']}
-                      disabled={Boolean(error) || busy}
-                      refresh={refresh}
+                      disabled={Boolean(error) || !live}
+                      refresh={() => refresh(true)}
                       submit={(_, reason) =>
                         detected
                           ? decideIncident(detected.id, 'FORWARD', reason)
@@ -639,15 +736,18 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                         key={item.id}
                         item={item}
                         officer={officer}
-                        disabled={Boolean(error) || busy}
-                        refresh={refresh}
+                        canGrantRecording={!row.resumeState || row.resumeState === 'ACTIVE'}
+                        canDenyApproved={row.resumeState === 'RESUME_READY'}
+                        usedRecordingGrants={usedRecordingGrantsByStudent.get(row.studentId) ?? 0}
+                        disabled={Boolean(error) || !live}
+                        refresh={() => refresh(true)}
                       />
                     ))}
                 </article>
               )
             })}
           </div>
-          {!rows.length && !busy && !error && <p>Chưa có vé.</p>}
+          {!rows.length && !refreshing && !error && <p>Chưa có vé.</p>}
         </div>
       )}
     </section>

@@ -328,7 +328,8 @@ public sealed record SemesterEligibleExamCourseDto(
     string? ExistingSessionStatus,
     SemesterCourseAttemptSessionSummaryDto? FeSession = null,
     SemesterCourseAttemptSessionSummaryDto? ReSession = null,
-    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT",
+    int? ActiveExamStructureDurationMinutes = null);
 
 public sealed class BatchCreateOfficialExamSessionCourseItemDto
 {
@@ -961,7 +962,8 @@ public sealed record StudentWorkstationTicketResponse(
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
     DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
     string? ExamDistributionMode = null,
-    string? ResumeState = null);
+    string? ResumeState = null,
+    int CompensatedSeconds = 0);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

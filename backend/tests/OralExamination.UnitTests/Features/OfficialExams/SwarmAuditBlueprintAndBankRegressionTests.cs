@@ -760,11 +760,11 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         await db.SaveChangesAsync();
 
         var workflow = new ExamPreparationCommandHandler(db);
-        var reqFe = await workflow.Handle(new(sessionFe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(1, DateTime.UtcNow.AddDays(3))), default);
+        var reqFe = await workflow.Handle(new(sessionFe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(30, DateTime.UtcNow.AddDays(3))), default);
         reqFe.IsSuccess.Should().BeTrue(reqFe.Error);
         JsonSerializer.Serialize(reqFe.Value).Should().Contain("\"SuggestedRequiredSetCount\":30");
 
-        var reqRe = await workflow.Handle(new(sessionRe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(1, DateTime.UtcNow.AddDays(3))), default);
+        var reqRe = await workflow.Handle(new(sessionRe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(15, DateTime.UtcNow.AddDays(3))), default);
         reqRe.IsSuccess.Should().BeTrue(reqRe.Error);
         JsonSerializer.Serialize(reqRe.Value).Should().Contain("\"SuggestedRequiredSetCount\":15");
 

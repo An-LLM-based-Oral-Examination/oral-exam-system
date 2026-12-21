@@ -88,10 +88,11 @@ public sealed class MarkAbsentTicketsCommandHandler(
                 }
 
                 var now = _clock.GetUtcNow().UtcDateTime;
+                var maxEnd = await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct);
                 var isEnded = string.Equals(shift.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase)
                     || (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
                         && shift.EndTime != default
-                        && now >= OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod));
+                        && now >= maxEnd.Add(ExamShiftWindow.SubmissionGracePeriod));
 
                 if (!isEnded)
                 {

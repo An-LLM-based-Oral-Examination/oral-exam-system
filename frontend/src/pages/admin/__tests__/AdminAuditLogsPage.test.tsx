@@ -251,8 +251,8 @@ describe('AdminAuditLogsPage', () => {
     }
   })
 
-  it('M1: highlights sensitive actions distinctly with Vietnamese labels and avoids multi-page actor fan-out', async () => {
-    vi.mocked(adminService.getUsers).mockResolvedValueOnce({
+  it('M1/R2: highlights sensitive actions distinctly with Vietnamese labels and loads bounded actor pages', async () => {
+    vi.mocked(adminService.getUsers).mockResolvedValue({
       items: [
         {
           id: 'u-1',
@@ -265,10 +265,10 @@ describe('AdminAuditLogsPage', () => {
           updatedAt: '2026-01-01T00:00:00Z',
         },
       ],
-      totalCount: 950,
+      totalCount: 1150,
       page: 1,
       pageSize: 100,
-      totalPages: 10,
+      totalPages: 12,
     })
 
     render(
@@ -280,7 +280,7 @@ describe('AdminAuditLogsPage', () => {
     const roleBadge = (await screen.findAllByText('Đổi vai trò'))[0]
     expect(roleBadge).toHaveClass('bg-purple-50', 'text-purple-800')
     expect(roleBadge).not.toHaveClass('bg-[#edf5fd]')
-    expect(adminService.getUsers).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(adminService.getUsers).toHaveBeenCalledTimes(10))
 
     const statusBadge = screen.getAllByText('Khóa/Mở tài khoản')[0]
     expect(statusBadge).toHaveClass('bg-amber-50', 'text-amber-800')

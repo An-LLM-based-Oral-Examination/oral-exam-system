@@ -54,7 +54,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         }
 
         var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-            ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+            ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(deviceError);
@@ -228,7 +228,7 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                 }
 
                 var lockedDeviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+                    trackedTicket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
                 if (lockedDeviceError is not null)
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(lockedDeviceError);
@@ -274,18 +274,28 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                             && s.AudioVerifiedAt != null,
                         ct);
 
-                if (saved is not null ? !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, saved, request.ExpectedRecordingCount, trackedTicket.ShiftId)
+                var hasUnconsumedGrant = saved is not null && await context.ExamRecoveryIncidents
+                    .AsNoTracking()
+                    .AnyAsync(i => i.TicketId == ticket.Id
+                        && i.QuestionId == request.QuestionId
+                        && i.QuestionItemId == request.QuestionItemId
+                        && i.Status == "RECORDING_GRANTED"
+                        && i.ConsumedAt == null, ct);
+
+                if (saved is not null ? !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, saved, request.ExpectedRecordingCount, trackedTicket.ShiftId, hasUnconsumedGrant)
                     : request.ExpectedRecordingCount.GetValueOrDefault() != 0)
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 }
 
                 var end = lockedEffectiveExamDeadline ?? trackedTicket.Shift!.EndTime;
-                // Late approval can arrive after the original deadline. A fresh key also isolates an
-                // already claimed cleanup job for the abandoned upload from this new transfer.
+                var endUtc = TicketSectionClockHelper.AsUtc(end);
+                var requestAtUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+                var anchor = requestAtUtc > endUtc ? requestAtUtc : endUtc;
                 var issuedAt = _clock.GetUtcNow().UtcDateTime;
-                var abandonedUploadDeleteAfterUtc = (end > issuedAt ? end : issuedAt)
-                    .Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                if (issuedAt > anchor) anchor = issuedAt;
+                var abandonedUploadDeleteAfterUtc = anchor.Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                // Isolate a late transfer from any cleanup job already claimed for the original key.
                 if (late != null && saved is null && recordingLeaseProtector != null)
                     objectKey = $"{originalKey[..^5]}_L{Guid.NewGuid():N}.webm";
                 if (saved is not null)

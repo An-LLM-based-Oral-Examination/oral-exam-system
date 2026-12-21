@@ -118,8 +118,14 @@ function buildAttendance(
     shiftName,
     roomLab: `LAB-${shiftId}`,
     shiftStatus,
-    startTime: '2026-11-20T08:00:00.000Z',
-    endTime: '2026-11-20T09:30:00.000Z',
+    startTime:
+      shiftStatus === 'completed'
+        ? '2026-11-20T08:00:00.000Z'
+        : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    endTime:
+      shiftStatus === 'completed'
+        ? '2026-11-20T09:30:00.000Z'
+        : new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
     totalSeats: 24,
     assignedTicketsCount: seatCount,
     checkedInCount: seatCount,
@@ -900,7 +906,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       const feedSection = await screen.findByRole('complementary', { name: 'Chi tiết thí sinh' })
       for (const expectedLabel of [
         'Phát hiện nhiều màn hình',
-        'Chuyển tab trình duyệt',
+        'Chuyển cửa sổ / tab',
         'Phát hiện điều khiển từ xa',
         'Phát hiện ứng dụng bị cấm',
         'Nghi vấn can thiệp âm thanh',

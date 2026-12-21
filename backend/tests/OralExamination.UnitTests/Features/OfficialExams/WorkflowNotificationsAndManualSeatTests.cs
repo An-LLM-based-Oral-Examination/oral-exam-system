@@ -23,11 +23,11 @@ public sealed class WorkflowNotificationsAndManualSeatTests
             .Options);
 
     [Theory]
-    [InlineData(ExamDistributionModes.SharedPerShift, 2, 2)]
-    [InlineData(ExamDistributionModes.UniquePerStudent, 32, 7)]
-    [InlineData(ExamDistributionModes.Legacy, 20, 4)]
+    [InlineData(ExamDistributionModes.SharedPerShift, 2, 2, 2)]
+    [InlineData(ExamDistributionModes.UniquePerStudent, 32, 7, 32)]
+    [InlineData(ExamDistributionModes.Legacy, 20, 4, 80)]
     public async Task RequestQuantity_SeparatesEstimatedRoomsFromActualTicketsAndTracksOfficerChanges(
-        string mode, int estimated, int actual)
+        string mode, int estimated, int actual, int initialCount)
     {
         await using var db = CreateDb();
         var officer = new User { Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
@@ -52,8 +52,17 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         await db.SaveChangesAsync();
         var workflow = new ExamPreparationCommandHandler(db);
         var deadline = time.AddDays(-1);
+        if (mode != ExamDistributionModes.Legacy)
+        {
+            var overCap = await workflow.Handle(
+                new ExamPreparationCommand(session.Id, officer.Id, officer.Role, PreparationAction.Request,
+                    Request: new(initialCount + 1, deadline, "Reserve")),
+                default);
+            overCap.IsSuccess.Should().BeFalse();
+            overCap.Error.Should().StartWith("VALIDATION:");
+        }
         var request = new ExamPreparationCommand(session.Id, officer.Id, officer.Role, PreparationAction.Request,
-            Request: new(80, deadline, "Reserve"));
+            Request: new(initialCount, deadline, "Reserve"));
         var initial = await workflow.Handle(request, default);
         initial.IsSuccess.Should().BeTrue(initial.Error);
         var estimate = System.Text.Json.JsonSerializer.SerializeToElement(initial.Value);
@@ -75,11 +84,19 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         response.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(actual);
         session.PreparationDeadline.Should().Be(deadline);
         session.PreparationNotes.Should().Be("Reserve");
-        (await db.AuditLogs.SingleAsync(a => a.Action == "UPDATE_PREPARATION_COUNT")).OldValues.Should().Be("80");
-        (await db.Notifications.CountAsync(n => n.UserId == head.Id)).Should().Be(2);
+        if (initialCount != actual)
+        {
+            (await db.AuditLogs.SingleAsync(a => a.Action == "UPDATE_PREPARATION_COUNT")).OldValues.Should().Be(initialCount.ToString());
+            (await db.Notifications.CountAsync(n => n.UserId == head.Id)).Should().Be(2);
+        }
+        else
+        {
+            (await db.AuditLogs.CountAsync(a => a.Action == "UPDATE_PREPARATION_COUNT")).Should().Be(0);
+            (await db.Notifications.CountAsync(n => n.UserId == head.Id)).Should().Be(1);
+        }
         session.HandedOverAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
-        (await workflow.Handle(update with { Request = new(81, deadline) }, default)).IsSuccess.Should().BeFalse();
+        (await workflow.Handle(update with { Request = new(initialCount, deadline) }, default)).IsSuccess.Should().BeFalse();
     }
 
     [Fact]

@@ -1570,7 +1570,7 @@ public class OfficialExamsController : ControllerBase
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
             ResolveKioskVersion(),
-            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: true), cancellationToken);
+            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: Request.Headers["X-Kiosk-Recovery"].ToString() == "2"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
