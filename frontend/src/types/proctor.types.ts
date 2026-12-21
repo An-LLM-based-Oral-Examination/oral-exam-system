@@ -74,6 +74,7 @@ export interface SuspendExamTicketRequest {
 }
 
 export interface RecordProctorViolationRequest {
+  requestSuspension?: boolean
   ticketId?: string | null
   studentId?: string | null
   eventType: string

@@ -14,12 +14,24 @@ namespace OralExamination.API.Hubs;
 
 public interface IAntiCheatClient
 {
+    Task IncidentQueueChanged();
     Task ReceiveAntiCheatAlert(ExamAntiCheatLogDto alert);
 }
 
 [Authorize]
 public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
 {
+    public const string OfficerInbox = "officer:incident-inbox";
+
+    [Authorize(Roles = UserRole.ExaminationOfficer)]
+    public async Task JoinIncidentInbox()
+    {
+        var subject = Context.User?.FindFirstValue("sub") ?? Context.User?.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(subject, out var id) || !await context.Users.AnyAsync(u =>
+            u.Id == id && u.IsActive && u.Role == UserRole.ExaminationOfficer, Context.ConnectionAborted))
+            throw new HubException("FORBIDDEN");
+        await Groups.AddToGroupAsync(Context.ConnectionId, OfficerInbox);
+    }
     /// <summary>
     /// Cho phép Giám thị, Giám khảo, Trưởng bộ môn phụ trách môn hoặc Cán bộ khảo thí đang hoạt động tham gia nhóm theo dõi ca thi realtime.
     /// </summary>

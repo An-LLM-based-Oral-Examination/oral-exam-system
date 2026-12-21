@@ -123,7 +123,7 @@ describe('Word reading review', () => {
   it.each([
     ['PENDING', /Azure đang chấm phát âm/i],
     ['NO_SPEECH', /Không nhận được giọng nói/i],
-    ['SERVICE_ERROR', /Dịch vụ chấm phát âm gặp lỗi/i],
+    ['SERVICE_ERROR', /Chưa có kết quả chấm phát âm/i],
   ] as const)(
     'displays distinct notice for pronunciationAssessmentStatus=%s and keeps audio + manual grading available',
     (status, expectedText) => {

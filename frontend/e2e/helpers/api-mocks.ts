@@ -216,6 +216,11 @@ export function createApiMocksController(
       const parsed = new URL(request.url())
       const path = parsed.pathname.replace(/\/+$/, '')
 
+      // The examination officer layout polls the incident badge on every page.
+      if (method === 'GET' && path === '/api/v1/official-exams/recovery/incidents/summary') {
+        return jsonFulfill(route, 200, [])
+      }
+
       // 1. Auth defaults (refresh-token MUST default to 401 ProblemDetails, never 501!)
       if (path === '/api/v1/auth/refresh-token' && method === 'POST') {
         return route.fulfill({

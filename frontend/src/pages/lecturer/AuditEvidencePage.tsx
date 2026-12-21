@@ -2,6 +2,7 @@ import {
   type ReviewGroup,
   isKioskAutoLocked,
   isShiftEndedForAudit,
+  SUBMISSION_GRACE_PERIOD_MS,
   isSuspendedCandidate,
   isAbsentCandidate,
   formatAuditShiftWindow,
@@ -427,7 +428,18 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     () => sortedShifts.find((shift) => shift.id === routeShiftId) ?? null,
     [routeShiftId, sortedShifts],
   )
-  const shiftEnded = useMemo(() => isShiftEndedForAudit(activeShift), [activeShift])
+  const shiftEnded = isShiftEndedForAudit(activeShift)
+  const shiftBlocksAudit = Boolean(activeShift) && !shiftEnded
+  useEffect(() => {
+    if (!activeShift || shiftEnded || activeShift.status.toLowerCase() !== 'in_progress') return
+    const remaining = Date.parse(activeShift.endTime) + SUBMISSION_GRACE_PERIOD_MS - Date.now()
+    if (!Number.isFinite(remaining) || remaining > 2_147_483_647) return
+    const timer = window.setTimeout(() => {
+      setShiftRefreshKey(key => key + 1)
+      setReloadKey(key => key + 1)
+    }, Math.max(0, remaining) + 100)
+    return () => window.clearTimeout(timer)
+  }, [activeShift, shiftEnded])
   const pendingWords = evidence.reduce((sum, candidate) => sum + pendingPronunciationCount(candidate), 0)
   const pendingAuditCount = countPendingAuditTickets(evidence, activeShift)
 
@@ -733,7 +745,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       : false
   const ticketNeedsAttention = activeCandidate ? needsLecturerAttention(activeCandidate) : false
   const activeIsKioskAutoLocked = activeCandidate ? isKioskAutoLocked(activeCandidate) : false
-  const activeKioskLockBlocksEdit = activeIsKioskAutoLocked && Boolean(activeShift) && !shiftEnded
   const activeIncompleteForLock = activeCandidate
     ? UNGRADED_LOCK_BLOCK_STATUSES.has(activeCandidate.status.toUpperCase()) ||
       !hasCompleteScore(activeCandidate)
@@ -755,7 +766,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       activeCandidate &&
       !activeCandidate.isLocked &&
       !alreadyPublished &&
-      !activeKioskLockBlocksEdit &&
+      !shiftBlocksAudit &&
       !isSuspendedCandidate(activeCandidate) &&
       !isAbsentOverrideReason(activeCandidate.overrideReason),
   )
@@ -764,6 +775,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   )
   const canLockActiveTicket = Boolean(
     activeCandidate &&
+      !shiftBlocksAudit &&
       !alreadyPublished &&
       !activeCandidate.isLocked &&
       !activeIsKioskAutoLocked &&
@@ -772,6 +784,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   )
   const lockBlockedReason = !activeCandidate
     ? ''
+    : shiftBlocksAudit
+      ? 'Chỉ có thể chấm và chốt điểm sau khi ca thi kết thúc và hết hạn nộp bài.'
     : activeCandidate.isLocked
       ? 'Vé thi đã được khóa điểm một chiều.'
       : activeIsKioskAutoLocked
@@ -797,7 +811,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
   }
 
   const saveOverride = async (newScore: number, reason: string) => {
-    if (!activeCandidate || !canAudit || overridePendingRef.current) return
+    if (!activeCandidate || !canAudit || shiftBlocksAudit || overridePendingRef.current) return
     if (activePendingWords && !activeSubmissionId) return
     overridePendingRef.current = true
     setIsSavingOverride(true)
@@ -2096,9 +2110,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         >
                           Ca thi đang diễn ra và vé đang bị Kiosk tự khóa do vi phạm. Vui lòng để Cán bộ Khảo thí mở khóa thiết bị hoặc đình chỉ thi trước khi hậu kiểm.
                         </div>
-                      ) : (
+                      ) : shiftBlocksAudit ? null : (
                         embedded ? (
-                          !activeCandidate.isLocked && !alreadyPublished && !activeKioskLockBlocksEdit && (activeSubmissionId || overrideTarget === WHOLE_TICKET_OVERRIDE_TARGET) && (
+                          canEditActiveCandidate && (activeSubmissionId || overrideTarget === WHOLE_TICKET_OVERRIDE_TARGET) && (
                             drawerOpen && overrideTarget === (activeSubmissionId ?? WHOLE_TICKET_OVERRIDE_TARGET) && (
                               <FormDialog title={isWholeTicketOverride ? 'Chấm điểm toàn vé' : activeSub?.requiresPronunciationReview ? `Xác nhận điểm phát âm · ${activeSub.questionItemPrompt ?? "Từ đang chọn"}` : "Điều chỉnh điểm"} eyebrow="Hậu kiểm bài thi"
                                 icon={Pencil} size="sm" nested busy={isSavingOverride}

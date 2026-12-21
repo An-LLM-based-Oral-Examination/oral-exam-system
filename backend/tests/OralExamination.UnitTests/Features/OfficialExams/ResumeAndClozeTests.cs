@@ -32,7 +32,7 @@ using Xunit;
 
 namespace OralExamination.UnitTests.Features.OfficialExams;
 
-public class ResumeAndClozeTests
+public partial class ResumeAndClozeTests
 {
     [Theory]
     [InlineData("HOLD")]
@@ -98,7 +98,8 @@ public class ResumeAndClozeTests
             DateTime endUtc,
             DateTime examDeadlineUtc,
             string? resumeState = "ACTIVE",
-            string roomLab = "Lab 301")
+            string roomLab = "Lab 301",
+            Action<ExamStructureSection>? configureSections = null)
     {
         var officer = new User { Id = Guid.NewGuid(), Email = $"eo.{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var proctor = new User { Id = Guid.NewGuid(), Email = $"pr.{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Giám thị", Role = UserRole.Proctor, IsActive = true };
@@ -143,6 +144,7 @@ public class ResumeAndClozeTests
         db.ExamStructures.Add(structure);
         db.ExamStructureSections.Add(section);
         db.ExamStructureSlots.Add(slot);
+        configureSections?.Invoke(section);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.Add(question);
         db.ExamQuestionItems.Add(item);
@@ -168,13 +170,13 @@ public class ResumeAndClozeTests
     }
 
     [Fact]
-    public async Task SessionRecovery_OpenSession_BoundsDetectedAtTo45sFloorEvenWithCaptureId_PreservesValidRecentTimestamp()
+    public async Task SessionRecovery_OpenSession_PreservesValidEvidenceEvenAfterDelayedReporting()
     {
         await using var db = CreateDb();
         var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
         var seed = await SeedSessionTicketAsync(db, startUtc, startUtc.AddMinutes(30), startUtc.AddMinutes(30), resumeState: "HOLD");
 
-        // LastSyncAt rất cũ (10 phút trước) -> với CaptureId != null và DetectedAt cũ hơn 45s phải bị chặn về floor = now - 45s
+        // Ghi âm gián đoạn sau lần đồng bộ gần nhất, máy báo lại sau chín phút.
         var now = startUtc.AddMinutes(15);
         seed.Ticket.LastSyncAt = startUtc.AddMinutes(5);
         await db.SaveChangesAsync();
@@ -195,9 +197,9 @@ public class ResumeAndClozeTests
             CancellationToken.None);
         res1.IsSuccess.Should().BeTrue(res1.Error);
         var inc1 = await db.ExamRecoveryIncidents.SingleAsync(i => i.Id == staleCaptureReport.Id);
-        inc1.DetectedAt.Should().Be(now.AddSeconds(-45));
+        inc1.DetectedAt.Should().Be(startUtc.AddMinutes(6));
 
-        // Trường hợp 2: CaptureId != null với DetectedAt hợp lệ (>= floor = now - 45s, cụ thể now - 20s) phải được giữ nguyên
+        // Thời điểm ghi âm gần đây cũng được giữ nguyên.
         var inc2Id = Guid.NewGuid();
         var validDetectedAt = now.AddSeconds(-20);
         var seed2 = await SeedSessionTicketAsync(db, startUtc, startUtc.AddMinutes(30), startUtc.AddMinutes(30), resumeState: "HOLD");
@@ -219,7 +221,7 @@ public class ResumeAndClozeTests
         var inc2 = await db.ExamRecoveryIncidents.SingleAsync(i => i.Id == inc2Id);
         inc2.DetectedAt.Should().Be(validDetectedAt);
 
-        // Trường hợp 3: CaptureId == null và LastSyncAt < now - 45s -> detected = now
+        // Không có ghi âm, tạm dùng thời điểm báo lỗi trước khi giám thị chuyển yêu cầu.
         var seed3 = await SeedSessionTicketAsync(db, startUtc, startUtc.AddMinutes(30), startUtc.AddMinutes(30), resumeState: "HOLD");
         seed3.Ticket.LastSyncAt = startUtc.AddMinutes(5);
         await db.SaveChangesAsync();
@@ -236,10 +238,74 @@ public class ResumeAndClozeTests
         inc3.DetectedAt.Should().Be(now);
     }
 
-    [Fact]
-    public async Task SessionRecovery_Resume_Enforces600sCap_NextShiftOverlapGuard_AllowsParallelRooms_AndClampsSectionSlots()
+    [Theory]
+    [InlineData("APPROVE_RESUME", null, "RESUME_READY")]
+    [InlineData("DENY_RESUME", "  ", "BLOCKED")]
+    public async Task SessionRecovery_OnlyOfficerCanDecideWithoutNote(string action, string? note, string expectedState)
     {
-        // Phần A: Kiểm chứng trần 600s cộng dồn và clamp Section/Slot deadlines
+        await using var db = CreateDb();
+        var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
+        var end = start.AddMinutes(30);
+        var seed = await SeedSessionTicketAsync(db, start, end, end, resumeState: "HOLD");
+        var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(4)));
+        var handler = new RecoveryHandler(db, clock);
+        var id = Guid.NewGuid();
+        var report = new IncidentReport(id, "SESSION_INTERRUPTED", clock.GetUtcNow());
+        (await handler.Handle(new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, report),
+            DeviceId: seed.DeviceId, SessionToken: seed.Token), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", note)), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Mic")), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, new string('x', 501))), default)).IsSuccess.Should().BeFalse();
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeTrue();
+        seed.Ticket.ResumeState.Should().Be(expectedState);
+        var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
+        incident.Reason.Should().BeNull();
+        incident.ResolvedBy.Should().Be(seed.Officer.Id);
+        (await db.AuditLogs.CountAsync(l => l.EntityId == id && l.Action == action)).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("capture", 4, 960)]
+    [InlineData(null, 4, 900)]
+    [InlineData("before-sync", 2, 900)]
+    [InlineData("future", 5, 900)]
+    public async Task SessionRecovery_CompensatesToActualResume_FromValidCaptureOrForward(string? captureId, int minute, int seconds)
+    {
+        await using var db = CreateDb();
+        var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
+        var end = start.AddMinutes(30);
+        var seed = await SeedSessionTicketAsync(db, start, end, end, resumeState: "HOLD");
+        seed.Ticket.LastSyncAt = start.AddMinutes(3);
+        await db.SaveChangesAsync();
+        var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(4).AddSeconds(30)));
+        var handler = new RecoveryHandler(db, clock);
+        var id = Guid.NewGuid();
+        var signal = new IncidentReport(id, "SESSION_INTERRUPTED", new DateTimeOffset(start.AddMinutes(minute)),
+            seed.Question.Id, seed.Item.Id, captureId);
+        var report = new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, signal),
+            DeviceId: seed.DeviceId, SessionToken: seed.Token);
+        (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
+        clock.Advance(TimeSpan.FromSeconds(30)); // 09:05
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Sự cố")), default)).IsSuccess.Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(5)); // 09:10
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new("APPROVE_RESUME", "Đã xác minh")), default)).IsSuccess.Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(10)); // 09:20
+        var resume = report with { ResumeId = id, Report = new SyncReport(0) };
+        (await handler.Handle(resume, default)).IsSuccess.Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        (await handler.Handle(resume, default)).IsSuccess.Should().BeTrue();
+        var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
+        incident.CaptureId.Should().Be(captureId);
+        incident.CompensationSeconds.Should().Be(seconds);
+        seed.Ticket.CompensatedSeconds.Should().Be(seconds);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(seconds));
+    }
+
+    [Fact]
+    public async Task SessionRecovery_Resume_AccumulatesDowntime_NextShiftOverlapGuard_AllowsParallelRooms_AndClampsSectionSlots()
+    {
+        // Phần A: Bù dồn cả các sự cố trước và cập nhật hạn phần, bài.
         await using (var db = CreateDb())
         {
             var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -271,7 +337,7 @@ public class ResumeAndClozeTests
             };
             db.TicketSectionStates.Add(secState);
             db.TicketSlotStates.Add(slotState);
-            seed.Ticket.CompensatedSeconds = 550; // Chỉ còn 50s trong trần 600s
+            seed.Ticket.CompensatedSeconds = 550;
             seed.Ticket.ExamDeadlineUtc = endUtc;
             seed.Ticket.LastSyncAt = startUtc.AddMinutes(10);
             seed.Ticket.ResumeState = "HOLD";
@@ -285,15 +351,15 @@ public class ResumeAndClozeTests
                 DeviceId: seed.DeviceId, SessionToken: seed.Token);
             (await handler.Handle(report, CancellationToken.None)).IsSuccess.Should().BeTrue();
             (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, incId, Decision: new("FORWARD", "Mất điện")), CancellationToken.None)).IsSuccess.Should().BeTrue();
-            clock.Advance(TimeSpan.FromSeconds(100)); // raw = 100s nhưng cap còn 50s
+            clock.Advance(TimeSpan.FromSeconds(100));
             (await handler.Handle(new RecoveryRequest(seed.Officer.Id, incId, Decision: new("APPROVE_RESUME", "Cho thi tiếp")), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
             var resumeRes = await handler.Handle(
                 report with { ResumeId = incId, Report = new SyncReport(0) },
                 CancellationToken.None);
             resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
-            seed.Ticket.CompensatedSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
-            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(50));
+            seed.Ticket.CompensatedSeconds.Should().Be(650);
+            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(100));
             secState.DeadlineUtc.Should().Be(seed.Ticket.ExamDeadlineUtc);
             slotState.DeadlineUtc.Should().Be(secState.DeadlineUtc);
         }
@@ -348,7 +414,7 @@ public class ResumeAndClozeTests
                 DeviceId: seed.DeviceId, SessionToken: seed.Token);
             (await handler.Handle(report, CancellationToken.None)).IsSuccess.Should().BeTrue();
             (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, incId, Decision: new("FORWARD", "Mất mạng")), CancellationToken.None)).IsSuccess.Should().BeTrue();
-            clock.Advance(TimeSpan.FromSeconds(300)); // raw = 300s (hand-off cap 2p = 120s? No, DetectedAt=10:00, ResolvedAt=15:00 -> handoff end=15:00 -> raw=300s!)
+            clock.Advance(TimeSpan.FromSeconds(300));
             (await handler.Handle(new RecoveryRequest(seed.Officer.Id, incId, Decision: new("APPROVE_RESUME", "Duyệt")), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
             var resumeRes = await handler.Handle(report with { ResumeId = incId, Report = new SyncReport(0) }, CancellationToken.None);
@@ -688,7 +754,7 @@ public class ResumeAndClozeTests
     }
 
     [Fact]
-    public async Task Phase2_SyncTimeout_NormalizesUppercaseHash_RefundIgnoresDraft_AndSlotDeadlineClamps()
+    public async Task Phase2_SyncTimeout_NormalizesUppercaseHash_RetiredRefundRejectedEvenWithDraft_AndSlotDeadlineClamps()
     {
         await using var db = CreateDb();
         var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -720,7 +786,6 @@ public class ResumeAndClozeTests
             StartedAt = startUtc,
             DeadlineUtc = slotDeadline
         };
-        // Bản draft TEXT_WRITING không được chặn RECORDING_REFUND
         db.ExamQuestionSubmissions.Add(new ExamQuestionSubmission
         {
             Id = Guid.NewGuid(),
@@ -756,13 +821,12 @@ public class ResumeAndClozeTests
         (await RecoveryGate.Approval(db, seed.Ticket.Id, seed.Question.Id, seed.Item.Id, upperHash, CancellationToken.None))
             .Should().NotBeNull();
 
-        // RECORDING_REFUND không bị chặn bởi bản draft cũ
         var refundRes = await handler.Handle(
             new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
                 new SyncReport(1, new IncidentReport(Guid.NewGuid(), "RECORDING_REFUND", clock.GetUtcNow(), seed.Question.Id, seed.Item.Id, "cap-ref-1")),
                 DeviceId: seed.DeviceId, SessionToken: seed.Token),
             CancellationToken.None);
-        refundRes.IsSuccess.Should().BeTrue(refundRes.Error);
+        refundRes.Error.Should().Be("INVALID_INCIDENT");
     }
 
     [Fact]
@@ -819,7 +883,7 @@ public class ResumeAndClozeTests
     [Theory]
     [InlineData("RECORDING_INTERRUPTED")]
     [InlineData("RECORDING_REFUND")]
-    public async Task Recovery_RecordingIncident_RejectsAnswerFinalized_WhenNonDraftRecordingFinalizedExists(string kind)
+    public async Task Recovery_RecordingIncident_RejectedEvenIfRecordingFinalized(string kind)
     {
         await using var db = CreateDb();
         var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -852,6 +916,6 @@ public class ResumeAndClozeTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be("ANSWER_FINALIZED");
+        result.Error.Should().Be("INVALID_INCIDENT");
     }
 }

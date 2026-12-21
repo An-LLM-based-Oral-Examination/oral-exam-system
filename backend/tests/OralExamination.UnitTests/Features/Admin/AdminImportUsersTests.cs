@@ -521,7 +521,7 @@ public class AdminImportUsersTests
             string fullName,
             string role,
             bool mustChangePassword = false,
-            int authVersion = 1) =>
+            int authVersion = 1, bool desktopKiosk = false) =>
             new("stub-access-token", 900);
     }
 }

@@ -18,7 +18,7 @@ public sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
         _configuration = configuration;
     }
 
-    public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1)
+    public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1, bool desktopKiosk = false)
     {
         var signingKey = AuthConfiguration.JwtSigningKey(_configuration);
         if (string.IsNullOrWhiteSpace(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
@@ -41,6 +41,8 @@ public sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
             new("role", role),
             new("auth_version", authVersion.ToString())
         };
+        if (desktopKiosk)
+            claims.Add(new Claim(AuthTokenDefaults.DesktopClaim, "true"));
         if (mustChangePassword)
         {
             claims.Add(new Claim(AuthTokenDefaults.MustChangePasswordClaim, "true"));

@@ -575,18 +575,12 @@ export interface BulkExamTicketImportCommitResult {
   tickets: ExamTicket[]
 }
 
-export interface KioskRecordingTakeDto {
-  takeNumber: number
-  playbackUrl: string | null
-}
-
 export interface KioskRecordingStateDto {
   questionItemId: string | null
   recordingCount: number
   playbackUrl: string | null
   selectedTakeNumber: number
   isFinalized: boolean
-  takes?: KioskRecordingTakeDto[] | null
 }
 
 export interface WorkstationExamQuestion {

@@ -206,6 +206,7 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     ])
 
     await apiMocks.mockJson('GET', `/api/v1/official-exams/shifts/${shiftId}/recovery`, 200, [])
+    await apiMocks.mockJson('GET', `/api/v1/official-exams/recovery/incidents/room/${shiftId}`, 200, [])
     await page.route(`**/api/v1/proctor/shifts/${shiftId}/attendance`, async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       return route.fulfill({
@@ -305,8 +306,8 @@ test.describe('Area 4 — MF-04 Official Exam End-to-End Flows', () => {
     await details.getByRole('button', { name: 'Có mặt' }).click()
     await expect(page.getByText('Đã điểm danh ghế 1.')).toBeVisible()
 
-    await details.getByRole('button', { name: 'Báo cáo vi phạm' }).click()
-    const report = page.getByRole('dialog', { name: 'Báo cáo vi phạm' })
+    await details.getByRole('button', { name: 'Lập biên bản' }).click()
+    const report = page.getByRole('dialog', { name: 'Lập biên bản' })
     const violationType = report.getByRole('button', { name: 'Loại vi phạm' })
     await violationType.click()
     await page.getByRole('option', { name: 'Thiết bị cấm' }).click()

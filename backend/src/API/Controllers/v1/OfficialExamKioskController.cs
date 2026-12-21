@@ -47,6 +47,7 @@ public sealed class UploadTicketCheckInPhotoFormRequest
 /// Xác thực chặt ràng buộc thiết bị + phiên hoạt động và trả trạng thái khóa/thời gian còn lại từ server.
 /// </summary>
 [ApiController]
+[DesktopExam]
 [Route("api/v1/official-exams")]
 [Authorize(Roles = "student")]
 public sealed class OfficialExamKioskController(
@@ -131,7 +132,8 @@ public sealed class OfficialExamKioskController(
                 request?.Reason ?? SectionCompletionReason.ManualNext,
                 request?.ConfirmUnanswered ?? false,
                 ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
-                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName)),
+                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName),
+                request?.OfflineCompletedAtUtc),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);

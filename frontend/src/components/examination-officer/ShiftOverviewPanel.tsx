@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import {
   Ban,
   ChevronDown,
@@ -27,18 +27,15 @@ import {
 } from './eoFormatters'
 
 type OverviewStudentFilter =
-  | 'all'
-  | 'no-answer'
-  | 'suspended'
-  | 'absent'
-  | 'violation'
-  | 'unfinalized'
+  'all' | 'no-answer' | 'suspended' | 'absent' | 'violation' | 'unfinalized'
 
 export interface ShiftOverviewPanelProps {
   overview: ShiftOverview | null
   loading?: boolean
   error?: string
   canReassignStaff?: boolean
+  monitorOnly?: boolean
+  showOfficerDetails?: boolean
   defaultShowStudentTable?: boolean
   onReassignStaff?: () => void
   onUnsuspendStudent?: (student: ShiftOverviewStudent) => void
@@ -48,11 +45,6 @@ export interface ShiftOverviewPanelProps {
 
 function formatScore(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '—'
-}
-
-function formatDeviceShort(deviceId?: string | null): string {
-  if (!deviceId) return 'Chưa gắn máy'
-  return deviceId.length > 14 ? `${deviceId.slice(0, 12)}…` : deviceId
 }
 
 function renderStudentStatusChip(student: ShiftOverviewStudent) {
@@ -99,6 +91,8 @@ export function ShiftOverviewPanel({
   loading = false,
   error = '',
   canReassignStaff = false,
+  monitorOnly = false,
+  showOfficerDetails = true,
   defaultShowStudentTable = true,
   onReassignStaff,
   onUnsuspendStudent,
@@ -107,6 +101,7 @@ export function ShiftOverviewPanel({
 }: ShiftOverviewPanelProps) {
   const [studentsOpen, setStudentsOpen] = useState(defaultShowStudentTable)
   const [logsOpen, setLogsOpen] = useState(false)
+  const [expandedTicket, setExpandedTicket] = useState<string | null>(null)
   const [studentFilter, setStudentFilter] = useState<OverviewStudentFilter>('all')
 
   const students = useMemo(() => overview?.students ?? [], [overview?.students])
@@ -175,7 +170,12 @@ export function ShiftOverviewPanel({
 
   return (
     <section className={eoUi.card} aria-label="Hồ sơ Tổng hợp Ca thi">
-      <div className={cn(eoUi.cardHeader, 'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between')}>
+      <div
+        className={cn(
+          eoUi.cardHeader,
+          'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between',
+        )}
+      >
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className={eoUi.cardTitle}>Hồ sơ Tổng hợp Ca thi</h2>
@@ -183,10 +183,12 @@ export function ShiftOverviewPanel({
               <span className={eoUi.pillBrand}>{courseAttemptBadge}</span>
             ) : null}
           </div>
-          <p className={cn(eoUi.cardHint, 'truncate tabular-nums')}>
+          <p className={cn(eoUi.cardHint, 'whitespace-normal tabular-nums')}>
             {overview.semesterCode ? `${overview.semesterCode} · ` : ''}
             {overview.courseName || overview.shiftName} · {formatRoomLabLabel(overview.roomLab)} ·{' '}
-            {formatEoTimeRange(overview.startTime, overview.endTime)}
+            <span className="inline-block">
+              {formatEoTimeRange(overview.startTime, overview.endTime)}
+            </span>
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -200,7 +202,7 @@ export function ShiftOverviewPanel({
             <button
               type="button"
               onClick={onReassignStaff}
-              className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+              className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs enabled:hover:translate-y-0')}
             >
               <UserCog className="size-3.5" /> Đổi Giám thị / Giám khảo
             </button>
@@ -208,91 +210,133 @@ export function ShiftOverviewPanel({
         </div>
       </div>
 
-      <div className="grid divide-y divide-[#9ABCE0] border-b-[1.5px] border-[#78A5D4] bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <div className="min-w-0 px-5 py-3">
-          <p className="text-xs font-medium text-[#416084]">Giám thị coi thi</p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
-            {overview.proctorName || 'Chưa phân công'}
-          </p>
-          <p className="truncate text-xs text-[#314D70]">{overview.proctorEmail || '—'}</p>
-        </div>
-        <div className="min-w-0 px-5 py-3">
-          <p className="text-xs font-medium text-[#416084]">Giám khảo hậu kiểm</p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
-            {overview.examinerName || 'Chưa phân công'}
-          </p>
-          <p className="truncate text-xs text-[#314D70]">{overview.examinerEmail || '—'}</p>
-        </div>
-        <div className="min-w-0 px-5 py-3">
-          <p className="text-xs font-medium text-[#416084]">Cán bộ Khảo thí</p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
-            {overview.examOfficerName || 'Phòng Khảo thí'}
-          </p>
-          <p className="truncate text-xs text-[#314D70] tabular-nums">
-            Sức chứa: {summary.totalTickets}/{overview.maxSeats} ghế
-          </p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-3 divide-y divide-[#9ABCE0] border-b-[1.5px] border-[#78A5D4] bg-[#E8F2FC] xl:grid-cols-6 xl:divide-x xl:divide-y-0">
+      <div
+        className={cn(
+          'grid divide-y divide-[#9ABCE0] border-b-[1.5px] border-[#78A5D4] bg-white sm:divide-x sm:divide-y-0',
+          showOfficerDetails ? 'sm:grid-cols-3' : 'sm:grid-cols-2',
+        )}
+      >
         {[
-          { label: 'Tổng SV', value: String(summary.totalTickets), tone: 'text-[#0F2854]' },
           {
-            label: 'Đã chấm / Hậu kiểm',
-            value: String(gradedAndAuditedCount),
-            tone: gradedAndAuditedCount > 0 ? 'text-[#1C4D8D]' : 'text-[#0F2854]',
+            role: 'Giám thị',
+            label: 'Giám thị coi thi',
+            name: overview.proctorName,
+            email: overview.proctorEmail,
           },
           {
-            label: 'Đã chốt điểm',
-            value: `${summary.finalizedCount}/${summary.totalTickets}`,
-            tone: summary.finalizedCount > 0 ? 'text-emerald-700' : 'text-[#0F2854]',
+            role: 'Giám khảo',
+            label: 'Giám khảo hậu kiểm',
+            name: overview.examinerName,
+            email: overview.examinerEmail,
           },
-          { label: 'Vắng thi', value: String(summary.absentCount), tone: 'text-[#314C70]' },
-          {
-            label: 'Đình chỉ',
-            value: String(summary.suspendedCount),
-            tone: summary.suspendedCount > 0 ? 'text-[#B8344B]' : 'text-[#314C70]',
-          },
-          {
-            label: 'Kiosk bị khóa',
-            value: String(summary.violationLockedCount),
-            tone: summary.violationLockedCount > 0 ? 'text-amber-700' : 'text-[#314C70]',
-          },
-        ].map((metric) => (
-          <div key={metric.label} className="px-4 py-2.5">
-            <p className="truncate text-xs font-medium text-[#416084]">{metric.label}</p>
-            <strong className={cn('mt-0.5 block text-base font-semibold tabular-nums', metric.tone)}>
-              {metric.value}
-            </strong>
+        ].map(({ role, label, name, email }) => (
+          <div
+            key={role}
+            className={cn(
+              'min-w-0 px-5 py-3',
+              monitorOnly && 'grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2',
+            )}
+          >
+            <p
+              className={cn(
+                'text-xs font-medium text-[#416084]',
+                monitorOnly && 'row-span-2 text-sm',
+              )}
+            >
+              {monitorOnly ? role + ':' : label}
+            </p>
+            <p
+              className={cn(
+                'truncate text-sm font-semibold text-[#0F2854]',
+                !monitorOnly && 'mt-0.5',
+              )}
+              title={name || undefined}
+            >
+              {name || 'Chưa phân công'}
+            </p>
+            <p className="truncate text-xs text-[#314D70]" title={email || undefined}>
+              {email || '—'}
+            </p>
           </div>
         ))}
+        {showOfficerDetails && (
+          <div className="min-w-0 px-5 py-3">
+            <p className="text-xs font-medium text-[#416084]">Cán bộ Khảo thí</p>
+            <p className="mt-0.5 truncate text-sm font-semibold text-[#0F2854]">
+              {overview.examOfficerName || 'Phòng Khảo thí'}
+            </p>
+            <p className="truncate text-xs text-[#314D70] tabular-nums">
+              Sức chứa: {summary.totalTickets}/{overview.maxSeats} ghế
+            </p>
+          </div>
+        )}
       </div>
 
+      {!monitorOnly && (
+        <div className="flex flex-wrap gap-px border-b border-[#9ABCE0] bg-[#CBDFF3]">
+          {[
+            { label: 'Tổng SV', value: String(summary.totalTickets), tone: 'text-[#0F2854]' },
+            {
+              label: 'Đã chấm / Hậu kiểm',
+              value: String(gradedAndAuditedCount),
+              tone: gradedAndAuditedCount > 0 ? 'text-[#1C4D8D]' : 'text-[#0F2854]',
+            },
+            {
+              label: 'Đã chốt điểm',
+              value: `${summary.finalizedCount}/${summary.totalTickets}`,
+              tone: summary.finalizedCount > 0 ? 'text-emerald-700' : 'text-[#0F2854]',
+            },
+            { label: 'Vắng thi', value: String(summary.absentCount), tone: 'text-[#314C70]' },
+            {
+              label: 'Đình chỉ',
+              value: String(summary.suspendedCount),
+              tone: summary.suspendedCount > 0 ? 'text-[#B8344B]' : 'text-[#314C70]',
+            },
+            {
+              label: 'Kiosk bị khóa',
+              value: String(summary.violationLockedCount),
+              tone: summary.violationLockedCount > 0 ? 'text-amber-700' : 'text-[#314C70]',
+            },
+          ].map((metric) => (
+            <div
+              key={metric.label}
+              className="flex flex-auto items-center justify-between gap-2 bg-[#E8F2FC] px-3 py-2 whitespace-nowrap"
+            >
+              <p className="truncate text-xs font-medium text-[#416084]">{metric.label}</p>
+              <strong className={cn('text-sm font-bold tabular-nums', metric.tone)}>
+                {metric.value}
+              </strong>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-expanded={studentsOpen}
-            onClick={() => setStudentsOpen((prev) => !prev)}
-            className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
-          >
-            <UsersRound className="size-3.5" />
-            {studentsOpen
-              ? `Ẩn danh sách sinh viên (${students.length})`
-              : `Xem danh sách sinh viên (${students.length})`}
-            <ChevronDown
-              className={cn(
-                'size-3.5 transition-transform duration-200 motion-reduce:transition-none',
-                studentsOpen && 'rotate-180',
-              )}
-              aria-hidden="true"
-            />
-          </button>
+          {!monitorOnly && (
+            <button
+              type="button"
+              aria-expanded={studentsOpen}
+              onClick={() => setStudentsOpen((prev) => !prev)}
+              className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+            >
+              <UsersRound className="size-3.5" />
+              {studentsOpen
+                ? `Ẩn danh sách sinh viên (${students.length})`
+                : `Xem danh sách sinh viên (${students.length})`}
+              <ChevronDown
+                className={cn(
+                  'size-3.5 transition-transform duration-200 motion-reduce:transition-none',
+                  studentsOpen && 'rotate-180',
+                )}
+                aria-hidden="true"
+              />
+            </button>
+          )}
           <button
             type="button"
             aria-expanded={logsOpen}
             onClick={() => setLogsOpen((prev) => !prev)}
-            className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+            className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs enabled:hover:translate-y-0')}
           >
             <History className="size-3.5" />
             Nhật ký tác động ca thi ({auditLogs.length})
@@ -306,14 +350,21 @@ export function ShiftOverviewPanel({
           </button>
         </div>
 
-        {studentsOpen ? (
+        {!monitorOnly && studentsOpen ? (
           <div className="eo-step-enter mt-4 space-y-3">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc danh sách sinh viên ca thi">
+            <div
+              className="flex flex-wrap gap-1.5"
+              role="group"
+              aria-label="Lọc danh sách sinh viên ca thi"
+            >
               {(
                 [
                   ['all', `Tất cả (${students.length})`],
                   ['unfinalized', `Chưa chốt (${students.filter((s) => !s.isLocked).length})`],
-                  ['no-answer', `Không làm câu nào (${students.filter((s) => Boolean(s.hasNoAnswers)).length})`],
+                  [
+                    'no-answer',
+                    `Không làm câu nào (${students.filter((s) => Boolean(s.hasNoAnswers)).length})`,
+                  ],
                   ['suspended', `Đình chỉ (${students.filter((s) => s.isSuspended).length})`],
                   ['absent', `Vắng thi (${students.filter((s) => s.isAbsent).length})`],
                   [
@@ -325,7 +376,11 @@ export function ShiftOverviewPanel({
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setStudentFilter(key)}
+                  aria-pressed={studentFilter === key}
+                  onClick={() => {
+                    setStudentFilter(key)
+                    setExpandedTicket(null)
+                  }}
                   className={cn(
                     'rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150',
                     studentFilter === key
@@ -338,20 +393,21 @@ export function ShiftOverviewPanel({
               ))}
             </div>
 
-            <div className={cn(eoUi.innerCard, 'overflow-x-auto')}>
-              <table className="w-full min-w-[900px] text-left text-xs">
-                <thead className={eoUi.tableHead}>
+            <div className={cn(eoUi.innerCard, 'max-h-[min(52dvh,34rem)] overflow-auto')}>
+              <table
+                aria-label="Danh sách sinh viên ca thi"
+                className="w-full min-w-[760px] table-auto text-left text-xs"
+              >
+                <thead
+                  className={cn(eoUi.tableHead, 'sticky top-0 z-10 whitespace-nowrap shadow-sm')}
+                >
                   <tr>
-                    <th className="px-3 py-2.5">STT</th>
-                    <th className="px-3 py-2.5">MSSV</th>
-                    <th className="px-3 py-2.5">Họ tên</th>
-                    <th className="px-3 py-2.5">Bộ đề</th>
-                    <th className="px-3 py-2.5">Trạng thái</th>
-                    <th className="px-3 py-2.5">Thiết bị BYOD</th>
-                    <th className="px-3 py-2.5">Vi phạm</th>
-                    <th className="px-3 py-2.5 text-right">Điểm AI</th>
-                    <th className="px-3 py-2.5 text-right">Điểm cuối</th>
-                    <th className="px-3 py-2.5">Lý do / Ghi chú</th>
+                    <th className="w-16 px-3 py-3">Ghế</th>
+                    <th className="px-3 py-3">Sinh viên</th>
+                    <th className="px-3 py-3">Trạng thái</th>
+                    <th className="px-3 py-3 text-center">Cảnh báo</th>
+                    <th className="px-3 py-3 text-right">Điểm AI</th>
+                    <th className="px-3 py-3 text-right">Điểm cuối</th>
                     {onUnsuspendStudent || onSuspendStudent ? (
                       <th className="px-3 py-2.5 text-right">Thao tác</th>
                     ) : null}
@@ -362,103 +418,141 @@ export function ShiftOverviewPanel({
                     const note = formatStudentNote(student)
                     const canUnsuspend = Boolean(
                       onUnsuspendStudent &&
-                        student.isSuspended &&
-                        !student.isLocked &&
-                        !overview.isGradesPublished,
+                      student.isSuspended &&
+                      !student.isLocked &&
+                      !overview.isGradesPublished,
                     )
                     const normalizedStudentStatus = student.status.trim().toUpperCase()
                     const canSuspend = Boolean(
                       onSuspendStudent &&
-                        !student.isSuspended &&
-                        !student.isAbsent &&
-                        !student.isLocked &&
-                        !overview.isGradesPublished &&
-                        normalizedStudentStatus !== 'SCHEDULED' &&
-                        overview.status.trim().toLowerCase() !== 'cancelled' &&
-                        (student.isViolationLocked ||
-                          (overview.status.trim().toLowerCase() === 'in_progress' &&
-                            normalizedStudentStatus !== 'PUBLISHED')),
+                      !student.isSuspended &&
+                      !student.isAbsent &&
+                      !student.isLocked &&
+                      !overview.isGradesPublished &&
+                      normalizedStudentStatus !== 'SCHEDULED' &&
+                      overview.status.trim().toLowerCase() !== 'cancelled' &&
+                      (student.isViolationLocked ||
+                        (overview.status.trim().toLowerCase() === 'in_progress' &&
+                          normalizedStudentStatus !== 'PUBLISHED')),
                     )
+                    const expanded = expandedTicket === student.ticketId
                     return (
-                      <tr key={student.ticketId} className={eoUi.tableRow}>
-                        <td className="px-3 py-2.5 font-mono font-semibold text-[#0F2854] tabular-nums">
-                          #{String(student.seatNumber).padStart(2, '0')}
-                        </td>
-                        <td className="px-3 py-2.5 font-mono font-medium text-[#0F2854]">
-                          {student.studentCode}
-                        </td>
-                        <td className="px-3 py-2.5 font-medium text-[#0F2854]">
-                          {student.fullName}
-                        </td>
-                        <td className="px-3 py-2.5 font-mono font-medium text-[#1C4D8D]">
-                          {student.examSetCode || '—'}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {renderStudentStatusChip(student)}
-                        </td>
-                        <td
-                          className="px-3 py-2.5 font-mono text-[#314C70]"
-                          title={student.deviceId ?? undefined}
-                        >
-                          <span className="inline-flex items-center gap-1">
-                            <Laptop className="size-3 shrink-0" aria-hidden="true" />
-                            {formatDeviceShort(student.deviceId)}
-                          </span>
-                          {student.deviceUnlockCount > 0 ? (
-                            <span className="mt-0.5 block text-[10px] font-medium text-amber-700">
-                              Mở khóa: {student.deviceUnlockCount} lần
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {student.violationCount > 0 ? (
-                            <span className={cn(eoUi.pillDanger, 'font-mono')}>
-                              <ShieldAlert className="size-3" aria-hidden="true" />
-                              {student.violationCount}
-                            </span>
-                          ) : (
-                            <span className="text-[#526D8F]">0</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-medium text-[#314C70] tabular-nums">
-                          {formatScore(student.aiScore)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-[#0F2854] tabular-nums">
-                          {formatScore(student.finalScore)}
-                        </td>
-                        <td className="max-w-[240px] truncate px-3 py-2.5 text-[#314C70]" title={note}>
-                          {note}
-                        </td>
-                        {onUnsuspendStudent || onSuspendStudent ? (
-                          <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                            {canUnsuspend ? (
-                              <button
-                                type="button"
-                                onClick={() => onUnsuspendStudent?.(student)}
-                                className={cn(eoUi.btnOutline, 'h-7 px-2.5 text-[11px]')}
-                              >
-                                <RotateCcw className="size-3" /> Gỡ đình chỉ
-                              </button>
-                            ) : canSuspend ? (
-                              <button
-                                type="button"
-                                onClick={() => onSuspendStudent?.(student)}
-                                className={cn(eoUi.btnDangerSoft, 'h-7 px-2.5 text-[11px]')}
-                              >
-                                <Ban className="size-3" /> Đình chỉ thi
-                              </button>
+                      <Fragment key={student.ticketId}>
+                        <tr className={cn(eoUi.tableRow, expanded && 'bg-sky-50')}>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-[#0F2854] tabular-nums">
+                            #{String(student.seatNumber).padStart(2, '0')}
+                          </td>
+                          <td className="px-3 py-2">
+                            <button
+                              type="button"
+                              aria-expanded={expanded}
+                              aria-label={
+                                'Chi tiết ' + student.fullName + ' ' + student.studentCode
+                              }
+                              onClick={() => setExpandedTicket(expanded ? null : student.ticketId)}
+                              className="flex w-full items-center gap-2 rounded-md text-left text-[#0F2854] hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-700"
+                            >
+                              <ChevronDown
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-4 shrink-0 text-[#245997] motion-safe:transition-transform',
+                                  !expanded && '-rotate-90',
+                                )}
+                              />
+                              <span>
+                                <span className="block text-sm font-semibold">
+                                  {student.fullName}
+                                </span>
+                                <span className="block font-mono whitespace-nowrap text-slate-600">
+                                  {student.studentCode}
+                                </span>
+                              </span>
+                            </button>
+                          </td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            {renderStudentStatusChip(student)}
+                          </td>
+                          <td className="px-3 py-2 text-center whitespace-nowrap">
+                            {student.violationCount > 0 ? (
+                              <span className={cn(eoUi.pillDanger, 'font-mono')}>
+                                <ShieldAlert className="size-3" aria-hidden="true" />
+                                {student.violationCount}
+                              </span>
                             ) : (
-                              <span className="text-[#8DA6C2]">—</span>
+                              <span className="text-[#526D8F]">0</span>
                             )}
                           </td>
-                        ) : null}
-                      </tr>
+                          <td className="px-3 py-2.5 text-right font-mono font-medium text-[#314C70] tabular-nums">
+                            {formatScore(student.aiScore)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold text-[#0F2854] tabular-nums">
+                            {formatScore(student.finalScore)}
+                          </td>
+
+                          {onUnsuspendStudent || onSuspendStudent ? (
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              {canUnsuspend ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onUnsuspendStudent?.(student)}
+                                  className={cn(eoUi.btnOutline, 'h-7 px-2.5 text-[11px]')}
+                                >
+                                  <RotateCcw className="size-3" /> Gỡ đình chỉ
+                                </button>
+                              ) : canSuspend ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSuspendStudent?.(student)}
+                                  className={cn(eoUi.btnDangerSoft, 'h-7 px-2.5 text-[11px]')}
+                                >
+                                  <Ban className="size-3" /> Đình chỉ thi
+                                </button>
+                              ) : (
+                                <span className="text-[#8DA6C2]">—</span>
+                              )}
+                            </td>
+                          ) : null}
+                        </tr>
+                        {expanded && (
+                          <tr className="bg-slate-50">
+                            <td
+                              colSpan={onUnsuspendStudent || onSuspendStudent ? 7 : 6}
+                              className="px-4 py-3"
+                            >
+                              <dl className="eo-step-enter grid grid-cols-[1fr_1fr_1.5fr] gap-4 text-slate-700">
+                                <div>
+                                  <dt className="mb-1 font-semibold">Bộ đề</dt>
+                                  <dd className="font-mono break-all">
+                                    {student.examSetCode || '—'}
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="mb-1 flex items-center gap-1 font-semibold">
+                                    <Laptop className="size-3.5" />
+                                    Thiết bị BYOD
+                                  </dt>
+                                  <dd className="break-all">
+                                    {student.deviceId || 'Chưa gắn máy'}
+                                  </dd>
+                                  {student.deviceUnlockCount > 0 && (
+                                    <dd>Mở khóa {student.deviceUnlockCount} lần</dd>
+                                  )}
+                                </div>
+                                <div>
+                                  <dt className="mb-1 font-semibold">Lý do / Ghi chú</dt>
+                                  <dd className="break-words whitespace-pre-wrap">{note}</dd>
+                                </div>
+                              </dl>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     )
                   })}
                   {filteredStudents.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={onUnsuspendStudent || onSuspendStudent ? 11 : 10}
+                        colSpan={onUnsuspendStudent || onSuspendStudent ? 7 : 6}
                         className="px-4 py-6 text-center font-medium text-[#1E3A5F]"
                       >
                         Không có thí sinh nào trong bộ lọc này.
@@ -483,7 +577,10 @@ export function ShiftOverviewPanel({
             ) : (
               <ul className="divide-y divide-[#9ABCE0]">
                 {auditLogs.map((log) => (
-                  <li key={log.id} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-start sm:justify-between">
+                  <li
+                    key={log.id}
+                    className="flex flex-col gap-1 py-2 sm:flex-row sm:items-start sm:justify-between"
+                  >
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#0F2854]">
                         {formatShiftAuditActionLabel(log.action)}{' '}

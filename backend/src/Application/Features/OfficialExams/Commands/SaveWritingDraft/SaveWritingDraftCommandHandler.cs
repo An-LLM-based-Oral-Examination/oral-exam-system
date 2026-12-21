@@ -92,7 +92,7 @@ public sealed class SaveWritingDraftCommandHandler(
             request.KioskSessionToken,
             requireSessionToken: true,
             requireBoundDevice: true,
-            requiresExamAccess: true);
+            requiresExamAccess: true, allowSealedDelivery: true);
         if (deviceError is not null)
         {
             return Result<SaveWritingDraftResponse>.Failure(deviceError);
@@ -120,6 +120,8 @@ public sealed class SaveWritingDraftCommandHandler(
             ? await RecoveryGate.Approval(context, ticket.Id, request.QuestionId, request.QuestionItemId,
                 RecoveryGate.WritingHash(string.Empty), cancellationToken)
             : null;
+        if (ticket.ResumeState == "SEALED_SYNC" && emptyApproval == null)
+            return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.SectionLocked);
         if (shiftWindowError is not null && emptyApproval == null)
         {
             return Result<SaveWritingDraftResponse>.Failure(shiftWindowError);

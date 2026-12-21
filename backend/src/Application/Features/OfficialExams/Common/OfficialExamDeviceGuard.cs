@@ -84,9 +84,10 @@ public static partial class OfficialExamDeviceGuard
         bool requireSessionToken,
         bool requireBoundDevice = false,
         bool allowUnlockedPendingRebind = false, bool allowRecovery = false,
-        bool requiresExamAccess = false)
+        bool requiresExamAccess = false, bool allowSealedDelivery = false)
     {
-        if (requiresExamAccess && ticket.ResumeState == "SYNC_ONLY")
+        if (requiresExamAccess && (ticket.ResumeState == "SYNC_ONLY" ||
+            (ticket.ResumeState == "SEALED_SYNC" && !allowSealedDelivery)))
             return "CONFLICT: SESSION_SYNC_ONLY";
         if (!allowRecovery && ticket.ResumeState is ("HOLD" or "BLOCKED" or "RESUME_READY"))
             return "CONFLICT: SESSION_RESUME_REQUIRED";

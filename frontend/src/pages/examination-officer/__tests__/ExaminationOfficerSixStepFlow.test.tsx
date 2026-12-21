@@ -434,9 +434,17 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Rời cửa sổ thi lần 2')).toBeInTheDocument()
+
     expect(await screen.findByText('BYOD-MAC-001')).toBeInTheDocument()
     expect(screen.getByText('VP: 2')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Cảnh báo \(/ })).not.toBeInTheDocument()
+    const eventDetails = screen.getByText('Rời cửa sổ thi lần 2').closest('details')!
+    expect(eventDetails.open).toBe(true)
+    fireEvent.click(eventDetails.querySelector('summary')!)
+    expect(eventDetails.open).toBe(false)
+    fireEvent.click(eventDetails.querySelector('summary')!)
+    expect(eventDetails.open).toBe(true)
+    expect(await screen.findByText('Rời cửa sổ thi lần 2')).toBeInTheDocument()
     unmount()
 
     vi.mocked(officialExamService.getShifts).mockResolvedValue([

@@ -60,7 +60,6 @@ import {
   PracticeLiveSessionPage,
   MockExamPage,
   MockExamSessionPage,
-  OfficialExamPage,
   StudentOfficialExamsPage,
   LecturerExamReviewPage,
 } from '@/routes/AppRoutePages'
@@ -144,7 +143,6 @@ export const appRoutes = createRoutesFromElements(
             <Route path="/practice/live" element={<PracticeLiveSessionPage />} />
             <Route path="/mock-exam" element={<MockExamPage />} />
             <Route path="/exam" element={<StudentOfficialExamsPage />} />
-            <Route path="/exam/kiosk" element={<OfficialExamPage />} />
             <Route path="/student/official-exam" element={<Navigate to="/exam" replace />} />
           </Route>
         </Route>

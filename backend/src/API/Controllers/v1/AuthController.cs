@@ -429,6 +429,7 @@ public class AuthController : ControllerBase
     /// Đổi mật khẩu lần đầu dành riêng cho sinh viên trên Native Desktop Kiosk (MF-04).
     /// Trả refreshToken mới trong JSON body và KHÔNG đặt cookie trình duyệt.
     /// </summary>
+    [DesktopExam]
     [HttpPost("kiosk/change-password")]
     [Authorize(Roles = "student")]
     [EnableRateLimiting("auth-login")]
@@ -498,7 +499,8 @@ public class AuthController : ControllerBase
             && Request.Headers.TryGetValue(OfficialExamDeviceGuard.KioskVersionHeaderName, out var versionValues)
                 ? versionValues.ToString().Trim()
                 : null;
-        if (string.IsNullOrWhiteSpace(rawVersion) || !ValidKioskVersionRegex.IsMatch(rawVersion))
+        if (string.IsNullOrWhiteSpace(rawVersion) || !ValidKioskVersionRegex.IsMatch(rawVersion) ||
+            !rawVersion.StartsWith("desktop-kiosk-", StringComparison.Ordinal))
         {
             return CreateKioskAuthProblem(
                 StatusCodes.Status400BadRequest,
