@@ -301,8 +301,10 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         submission.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
     }
 
-    [Fact]
-    public async Task PerTurnFollowUpFlow_UppercaseKeys_ChecksumHeader_GeneratedPromptOnly_ZeroScoreLeak_AndFinalizeAutoFills()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public async Task PerTurnFollowUpFlow_UppercaseKeys_ChecksumHeader_GeneratedPromptOnly_ZeroScoreLeak_AndFinalizeAutoFills(int? localCount)
     {
         await using var context = CreateDbContext();
         var (_, _, student, shift, ticket, q1, q2, _) = await SeedTwoQuestionExamAsync(context);
@@ -332,16 +334,16 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
 
         // 2. Submit Q1 main answer
         var answerHandler = new SubmitOfficialQuestionAnswerCommandHandler(context, storageMock.Object);
-        var mainSubmit = await answerHandler.Handle(new SubmitOfficialQuestionAnswerCommand(
+        var mainCommand = new SubmitOfficialQuestionAnswerCommand(
             student.Id, ticket.Id, q1.Id, 0, null, mainAuth.Value.ObjectKey, ShaQ1Main,
-            "CQRS tách biệt command và query", "CQRS tách biệt command và query", null, 40, false, DeviceId, SessionToken), CancellationToken.None);
+            "CQRS tách biệt command và query", "CQRS tách biệt command và query", null, 40, false, DeviceId, SessionToken,
+            LocalRecordingCount: localCount, ConfirmedTakeNumber: localCount);
+        var mainSubmit = await answerHandler.Handle(mainCommand, CancellationToken.None);
         mainSubmit.IsSuccess.Should().BeTrue();
         mainSubmit.Value.CanRequestFollowUp.Should().BeTrue();
 
         // Idempotent retry returns exact same submissionId
-        var retryMain = await answerHandler.Handle(new SubmitOfficialQuestionAnswerCommand(
-            student.Id, ticket.Id, q1.Id, 0, null, mainAuth.Value.ObjectKey, ShaQ1Main,
-            "CQRS tách biệt command và query", "CQRS tách biệt command và query", null, 40, false, DeviceId, SessionToken), CancellationToken.None);
+        var retryMain = await answerHandler.Handle(mainCommand, CancellationToken.None);
         retryMain.IsSuccess.Should().BeTrue();
         retryMain.Value.SubmissionId.Should().Be(mainSubmit.Value.SubmissionId);
 
@@ -387,11 +389,17 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         fuAuth.IsSuccess.Should().BeTrue();
         fuAuth.Value.ObjectKey.Should().EndWith("07_SE173001_Q01_FU1.webm");
 
-        var fuSubmit = await answerHandler.Handle(new SubmitOfficialQuestionAnswerCommand(
+        var childCommand = new SubmitOfficialQuestionAnswerCommand(
             student.Id, ticket.Id, q1.Id, 1, mainSubmit.Value.SubmissionId, fuAuth.Value.ObjectKey, ShaQ1Fu1,
             "Dùng eventual consistency khi cần mở rộng độc lập Read DB", "Dùng eventual consistency khi cần mở rộng độc lập Read DB",
-            null, 35, false, DeviceId, SessionToken), CancellationToken.None);
+            null, 35, false, DeviceId, SessionToken, LocalRecordingCount: localCount, ConfirmedTakeNumber: localCount);
+        var fuSubmit = await answerHandler.Handle(childCommand, CancellationToken.None);
         fuSubmit.IsSuccess.Should().BeTrue();
+        var retryChild = await answerHandler.Handle(childCommand, CancellationToken.None);
+        retryChild.IsSuccess.Should().BeTrue();
+        retryChild.Value.SubmissionId.Should().Be(fuSubmit.Value.SubmissionId).And.NotBe(mainSubmit.Value.SubmissionId);
+        (await context.ExamQuestionSubmissions.CountAsync(s => s.TicketId == ticket.Id && s.ParentSubmissionId == mainSubmit.Value.SubmissionId))
+            .Should().Be(1);
 
         var childRow = await context.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == fuSubmit.Value.SubmissionId);
         childRow.IsFollowUp.Should().BeTrue();
