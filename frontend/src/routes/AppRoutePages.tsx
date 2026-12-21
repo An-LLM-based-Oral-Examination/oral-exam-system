@@ -119,13 +119,6 @@ export const MockExamSessionPage = lazy(
     })),
   ),
 )
-export const OfficialExamPage = lazy(
-  withChunkRetry(() =>
-    import('@/pages/student/OfficialExamPage').then((module) => ({
-      default: module.OfficialExamPage,
-    })),
-  ),
-)
 export const StudentOfficialExamsPage = lazy(
   withChunkRetry(() => import('@/pages/student/ExamHistoryPage').then((m) => ({ default: m.StudentOfficialExamsPage }))),
 )

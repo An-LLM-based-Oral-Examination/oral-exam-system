@@ -10,6 +10,7 @@ import { apiClient } from '@/services/api.client'
 import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import { notificationService } from '@/services/notification.service'
 import { officialExamService } from '@/services/officialExam.service'
+import { kioskExamService } from '@/services/kioskExam.service'
 import { appealsService } from '@/services/appeals.service'
 
 function createAuthValue(
@@ -69,6 +70,24 @@ async function renderRoute(path: string, role: UserRole, overrides: Partial<Auth
 }
 
 describe('appRoutes integration RBAC', () => {
+  it('routes legacy student exam links to history without opening a kiosk session', async () => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { officialExamTickets: [] } })
+    vi.spyOn(appealsService, 'list').mockResolvedValue([])
+    vi.spyOn(notificationService, 'list').mockResolvedValue({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      totalCount: 0,
+      unreadCount: 0,
+    })
+    const ticket = vi.spyOn(kioskExamService, 'getCurrentTicket')
+    const router = await renderRoute('/student/official-exam?ticketId=old', 'Student')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/exam'))
+    expect(router.state.location.search).toBe('')
+    expect(await screen.findByText('Bài thi được thực hiện trên ứng dụng desktop.')).toBeInTheDocument()
+    expect(ticket).not.toHaveBeenCalled()
+  })
+
   const forbiddenCases: Array<[UserRole, string]> = [
     ['Instructor', '/department-head/dashboard'],
     ['Instructor', '/examination-officer/dashboard'],
