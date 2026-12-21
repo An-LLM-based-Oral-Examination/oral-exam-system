@@ -2188,6 +2188,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDefaultValue(1)
                         .HasColumnName("order_index");
 
+                    b.Property<Guid?>("RubricId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rubric_id");
+
                     b.Property<string>("ScoringRuleNotes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
@@ -2207,6 +2211,9 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasAlternateKey("Id", "StructureId")
                         .HasName("uq_exam_structure_sections_id_structure");
+
+                    b.HasIndex("RubricId")
+                        .HasDatabaseName("ix_exam_structure_sections_rubric");
 
                     b.HasIndex("StructureId", "OrderIndex")
                         .IsUnique()
@@ -2350,6 +2357,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnType("jsonb")
                         .HasColumnName("roleplay_rules_json");
 
+                    b.Property<Guid?>("RubricId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rubric_id");
+
                     b.Property<string>("ScoringRuleNotes")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
@@ -2383,6 +2394,9 @@ namespace OralExamination.Infrastructure.Migrations
 
                     b.HasIndex("QuestionTypeId")
                         .HasDatabaseName("ix_exam_structure_slots_question_type");
+
+                    b.HasIndex("RubricId")
+                        .HasDatabaseName("ix_exam_structure_slots_rubric");
 
                     b.HasIndex("ContextSourceSlotId", "StructureId")
                         .HasDatabaseName("ix_exam_structure_slots_context_source")
@@ -4591,6 +4605,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<string>("BandDescriptorsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("band_descriptors_json");
+
                     b.Property<string>("BloomLevel")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
@@ -6003,11 +6021,18 @@ namespace OralExamination.Infrastructure.Migrations
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamStructureSection", b =>
                 {
+                    b.HasOne("OralExamination.Domain.Entities.Rubric", "Rubric")
+                        .WithMany()
+                        .HasForeignKey("RubricId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
                         .WithMany("Sections")
                         .HasForeignKey("StructureId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Rubric");
 
                     b.Navigation("Structure");
                 });
@@ -6024,6 +6049,11 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasForeignKey("QuestionTypeId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("OralExamination.Domain.Entities.Rubric", "Rubric")
+                        .WithMany()
+                        .HasForeignKey("RubricId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("OralExamination.Domain.Entities.ExamStructure", "Structure")
                         .WithMany("Slots")
@@ -6051,6 +6081,8 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("ContextSourceSlot");
 
                     b.Navigation("QuestionType");
+
+                    b.Navigation("Rubric");
 
                     b.Navigation("Section");
 

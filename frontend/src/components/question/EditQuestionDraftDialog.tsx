@@ -2,7 +2,7 @@ import { mergeWordLimits, roleError } from '@/lib/paperPresentation'
 import { ClozePassagesEditor } from '@/components/official-exams/ClozePassagesEditor'
 import { PaperPresentationFields } from '@/components/official-exams/PaperPresentationFields'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react'
-import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react'
+import { Check, ImagePlus, LoaderCircle, PencilLine, Plus, RefreshCw, Save, Square, Trash2, Volume2, X } from 'lucide-react'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -19,6 +19,7 @@ import {
   createEmptySubItems,
   mapDtoItemsToDraft,
   serializeQuestionItems,
+  synthesizeClozeSampleAnswer,
   validateAuthoringConfigJson,
 } from '@/lib/examPaperAuthoring'
 import {
@@ -27,6 +28,7 @@ import {
   normalizeQuestionArchetype,
   parseAuthoringConfig,
 } from '@/lib/mf04V4Archetypes'
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -43,6 +45,7 @@ import {
 import { courseCloService } from '@/services/courseClo.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { questionService } from '@/services/question.service'
+import { isSpeechPlaybackCancellation, speechService } from '@/services/speech.service'
 import type { CourseClo } from '@/types/courseClo.types'
 import type { CourseQuestionTypeDto } from '@/types/mf04V3.types'
 import type {
@@ -134,15 +137,23 @@ function createEmptyCriterion(maxScore = 0, bloomLevel: BloomLevel = 'Apply'): C
 }
 
 function mapInitialCriteria(question: QuestionDetail): CriterionEditItem[] {
-  const mapped = question.rubric.criteria.map((criterion) => ({
-    localId: criterion.id || crypto.randomUUID(),
-    criterionName: criterion.criterionName,
-    maxScore: criterion.maxScore,
-    maxScoreInput: String(criterion.maxScore),
-    weight: criterion.maxScore / 10,
-    bloomLevel: criterion.bloomLevel ?? question.bloomLevel,
-    description: criterion.description ?? '',
-  }))
+  const mapped = question.rubric.criteria.map((criterion) => {
+    const bandDescriptors = criterion.bandDescriptors?.length ? criterion.bandDescriptors : undefined
+    const bandDescriptorsJson =
+      criterion.bandDescriptorsJson ??
+      (bandDescriptors ? JSON.stringify(bandDescriptors) : null)
+    return {
+      localId: criterion.id || crypto.randomUUID(),
+      criterionName: criterion.criterionName,
+      maxScore: criterion.maxScore,
+      maxScoreInput: String(criterion.maxScore),
+      weight: criterion.maxScore / 10,
+      bloomLevel: criterion.bloomLevel ?? question.bloomLevel,
+      description: criterion.description ?? '',
+      ...(bandDescriptors ? { bandDescriptors } : {}),
+      ...(bandDescriptorsJson ? { bandDescriptorsJson } : {}),
+    }
+  })
   if (mapped.length >= 2) return mapped
   if (mapped.length === 1) {
     const remaining = Math.max(0, Math.round((10 - mapped[0].maxScore) * 100) / 100)
@@ -215,10 +226,12 @@ function EditQuestionDraftForm({
     initialWritingConfig.maxWords != null ? String(initialWritingConfig.maxWords) : '',
   )
   const [authoringConfigJson, setAuthoringConfigJson] = useState(question.authoringConfigJson ?? '')
-  const isEnglishCourse = isEnglishCourseCode(question.courseCode)
+  const isEnglishCourse = isEnglishCourseCode(question.courseCode, question.academicProgramCode)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const pasteScopeRef = useRef<HTMLElement>(null)
   const isUploadingImageRef = useRef(false)
+  const isTestingTtsRef = useRef(false)
+  const [isTestingTts, setIsTestingTts] = useState(false)
   const isManualSource = (question.source || 'manual').trim().toLowerCase() === 'manual'
 
   const isExamScope =
@@ -376,6 +389,50 @@ function EditQuestionDraftForm({
   const showPresentationFields =
     isExamScope &&
     (resolvedArchetype === 'AI_ROLEPLAY' || resolvedArchetype === 'STIMULUS_MULTI_ORAL')
+  const showTtsPreview =
+    !isReadingWordsArchetype &&
+    resolvedArchetype !== 'TEXT_WRITING' &&
+    resolvedArchetype !== 'AUDIO_PROMPT_ORAL' &&
+    resolvedArchetype !== 'ORAL_REPRODUCTION' &&
+    resolvedArchetype !== 'AI_ROLEPLAY' &&
+    !(resolvedArchetype === 'STIMULUS_MULTI_ORAL' && hasExistingAudio)
+
+  useEffect(() => {
+    return () => {
+      if (isTestingTtsRef.current) {
+        isTestingTtsRef.current = false
+        speechService.stopSpeechPlayback()
+      }
+    }
+  }, [])
+
+  const handlePreviewTts = async () => {
+    if (isTestingTtsRef.current) {
+      isTestingTtsRef.current = false
+      setIsTestingTts(false)
+      speechService.stopSpeechPlayback()
+      return
+    }
+    const text = content.trim()
+    if (!text) return
+    isTestingTtsRef.current = true
+    setIsTestingTts(true)
+    try {
+      await speechService.speak(text, {
+        preferExpressive: true,
+        stylePrompt: isLanguageCourse(question.courseCode, question.academicProgramCode)
+          ? 'ent_natural_stress'
+          : 'examiner_clear',
+      })
+    } catch (ttsError) {
+      if (!isSpeechPlaybackCancellation(ttsError)) {
+        toast.error(userMessage(ttsError, 'Không thể phát thử giọng đọc AI. Vui lòng thử lại.'))
+      }
+    } finally {
+      isTestingTtsRef.current = false
+      setIsTestingTts(false)
+    }
+  }
 
   const totalRubricScore = useMemo(
     () =>
@@ -500,7 +557,7 @@ function EditQuestionDraftForm({
   }
 
   const handleImagePaste = (event: ClipboardEvent<HTMLElement>) => {
-    if (!isManualSource || isSaving || isUploadingImage || isUploadingImageRef.current) return
+    if (isEnglishCourse || !isManualSource || isSaving || isUploadingImage || isUploadingImageRef.current) return
     const file = extractClipboardImageFile(event)
     if (!file) return
     event.preventDefault()
@@ -508,7 +565,7 @@ function EditQuestionDraftForm({
   }
 
   useDocumentImagePaste(
-    isManualSource && !isSaving && !isUploadingImage,
+    !isEnglishCourse && isManualSource && !isSaving && !isUploadingImage,
     pasteScopeRef,
     (file) => {
       void uploadImageFile(file)
@@ -633,39 +690,41 @@ function EditQuestionDraftForm({
       if (configError) nextErrors.authoringConfig = configError
     }
 
-    if (!sampleAnswerIsValid) {
+    if (!isReadingWordsArchetype && !sampleAnswerIsValid) {
       nextErrors.sampleAnswer = 'Câu trả lời mẫu bắt buộc có ít nhất 50 ký tự.'
     }
 
-    const trimmedRubricName = rubricName.trim()
-    if (!trimmedRubricName) {
-      nextErrors.rubricName = 'Vui lòng nhập tên Barem Rubric.'
-    } else if (trimmedRubricName.length > MAX_RUBRIC_NAME_LENGTH) {
-      nextErrors.rubricName = 'Tên Barem Rubric không được vượt quá 200 ký tự.'
-    }
-
-    if (criteria.length < 2) {
-      nextErrors.criteria = 'Barem Rubric phải có ít nhất 2 tiêu chí.'
-    }
-
-    for (const criterion of criteria) {
-      const entry: { name?: string; score?: string } = {}
-      const trimmedCriterionName = criterion.criterionName.trim()
-      if (!trimmedCriterionName) {
-        entry.name = 'Nhập tên tiêu chí.'
-      } else if (trimmedCriterionName.length > MAX_RUBRIC_NAME_LENGTH) {
-        entry.name = 'Tên tiêu chí không được vượt quá 200 ký tự.'
+    if (!isReadingWordsArchetype) {
+      const trimmedRubricName = rubricName.trim()
+      if (!trimmedRubricName) {
+        nextErrors.rubricName = 'Vui lòng nhập tên Barem Rubric.'
+      } else if (trimmedRubricName.length > MAX_RUBRIC_NAME_LENGTH) {
+        nextErrors.rubricName = 'Tên Barem Rubric không được vượt quá 200 ký tự.'
       }
-      if (!Number.isFinite(criterion.maxScore) || criterion.maxScore < 0.01 || criterion.maxScore > 10) {
-        entry.score = 'Điểm tiêu chí phải từ 0.01 đến 10.'
-      } else if (!hasValidScorePrecision(criterion.maxScore)) {
-        entry.score = 'Điểm tiêu chí chỉ hỗ trợ tối đa 2 chữ số thập phân.'
-      }
-      if (entry.name || entry.score) nextCriterionErrors[criterion.localId] = entry
-    }
 
-    if (!rubricIsValid) {
-      nextErrors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.00.'
+      if (criteria.length < 2) {
+        nextErrors.criteria = 'Barem Rubric phải có ít nhất 2 tiêu chí.'
+      }
+
+      for (const criterion of criteria) {
+        const entry: { name?: string; score?: string } = {}
+        const trimmedCriterionName = criterion.criterionName.trim()
+        if (!trimmedCriterionName) {
+          entry.name = 'Nhập tên tiêu chí.'
+        } else if (trimmedCriterionName.length > MAX_RUBRIC_NAME_LENGTH) {
+          entry.name = 'Tên tiêu chí không được vượt quá 200 ký tự.'
+        }
+        if (!Number.isFinite(criterion.maxScore) || criterion.maxScore < 0.01 || criterion.maxScore > 10) {
+          entry.score = 'Điểm tiêu chí phải từ 0.01 đến 10.'
+        } else if (!hasValidScorePrecision(criterion.maxScore)) {
+          entry.score = 'Điểm tiêu chí chỉ hỗ trợ tối đa 2 chữ số thập phân.'
+        }
+        if (entry.name || entry.score) nextCriterionErrors[criterion.localId] = entry
+      }
+
+      if (!rubricIsValid) {
+        nextErrors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.00.'
+      }
     }
 
     return { nextErrors, nextCriterionErrors, nextSubItemErrors }
@@ -736,10 +795,15 @@ function EditQuestionDraftForm({
           : {}),
       }
 
+      const effectiveSampleAnswer =
+        isReadingWordsArchetype && subItems.length > 0
+          ? synthesizeClozeSampleAnswer(sampleAnswer, subItems)
+          : sampleAnswer.trim()
+
       const response = await questionService.updateDraft(question.id, {
         title: title.trim(),
         content: content.trim(),
-        sampleAnswer: sampleAnswer.trim(),
+        sampleAnswer: effectiveSampleAnswer,
         keyPoints: splitKeyPoints(keyPointsInput),
         difficulty: effectiveDifficulty,
         bloomLevel: effectiveBloomLevel,
@@ -751,19 +815,24 @@ function EditQuestionDraftForm({
             : {}),
         ...imagePayload,
         ...v4Payload,
-        rubric: {
-          name: rubricName.trim(),
-          description: rubricDescription.trim() || null,
-          totalMaxScore: 10,
-          criteria: criteria.map((criterion, index) => ({
-            criterionName: criterion.criterionName.trim(),
-            maxScore: roundScore(criterion.maxScore),
-            weight: roundWeight(criterion.maxScore),
-            bloomLevel: isEnglishCourse ? 'Understand' : criterion.bloomLevel || effectiveBloomLevel,
-            description: criterion.description.trim(),
-            orderIndex: index + 1,
-          })),
-        },
+        rubric: isReadingWordsArchetype
+          ? null
+          : {
+              name: rubricName.trim(),
+              description: rubricDescription.trim() || null,
+              totalMaxScore: 10,
+              criteria: criteria.map((criterion, index) => ({
+                criterionName: criterion.criterionName.trim(),
+                maxScore: roundScore(criterion.maxScore),
+                weight: roundWeight(criterion.maxScore),
+                bloomLevel: isEnglishCourse ? 'Understand' : criterion.bloomLevel || effectiveBloomLevel,
+                description: criterion.description.trim(),
+                orderIndex: index + 1,
+                ...(criterion.bandDescriptorsJson
+                  ? { bandDescriptorsJson: criterion.bandDescriptorsJson }
+                  : {}),
+              })),
+            },
       })
       toast.success('Đã lưu câu hỏi và Barem Rubric vào bản nháp.')
       onSaved(response.questionId || question.id)
@@ -924,9 +993,17 @@ function EditQuestionDraftForm({
                       setAudioPreviewUrl(null)
                     }
                     if (nextSupportsSubItems) {
-                      setSubItems((current) =>
-                        current.length > 0 ? current : createEmptySubItems(1),
-                      )
+                      if (nextArchetype === 'ORAL_CLOZE_READ_ALOUD') {
+                        setSubItems((current) =>
+                          current.filter(
+                            (item) => item.promptText.trim() || item.expectedAnswer.trim(),
+                          ),
+                        )
+                      } else {
+                        setSubItems((current) =>
+                          current.length > 0 ? current : createEmptySubItems(1),
+                        )
+                      }
                     } else {
                       setSubItems([])
                     }
@@ -996,27 +1073,60 @@ function EditQuestionDraftForm({
           </label>
 
           {!isReadingWordsArchetype && (
-            <label className="block">
-              <span className={fieldLabelClass(Boolean(errors.content))}>Nội dung câu hỏi</span>
-              <textarea
-                rows={3}
-                value={content}
-                onChange={(event) => {
-                  setContent(event.target.value)
-                  clearFieldError('content')
-                }}
-                disabled={isSaving}
-                aria-invalid={Boolean(errors.content)}
-                placeholder="Nội dung câu hỏi vấn đáp..."
-                className={cn(
-                  'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
-                  errors.content && fieldInvalidClass,
-                )}
-              />
-              <FieldError message={errors.content} />
-            </label>
+            <div className="space-y-1.5">
+              <label className="block">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={fieldLabelClass(Boolean(errors.content))}>Nội dung câu hỏi</span>
+                  {showTtsPreview && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewTts()}
+                      disabled={!isTestingTts && (!content.trim() || isSaving)}
+                      className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 text-xs font-bold text-[#1C4D8D] transition enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      {isTestingTts ? (
+                        <Square className="size-3.5 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="size-3.5" aria-hidden="true" />
+                      )}
+                      {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  value={content}
+                  onChange={(event) => {
+                    setContent(event.target.value)
+                    clearFieldError('content')
+                  }}
+                  disabled={isSaving}
+                  aria-invalid={Boolean(errors.content)}
+                  placeholder="Nội dung câu hỏi vấn đáp..."
+                  className={cn(
+                    'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                    errors.content && fieldInvalidClass,
+                  )}
+                />
+                <FieldError message={errors.content} />
+              </label>
+              {showTtsPreview && (
+                <p className="text-xs text-[#1E3A5F]">
+                  Mẹo đọc TTS: bọc{' '}
+                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                    **từ khóa**
+                  </code>{' '}
+                  để AI nhấn giọng, dùng{' '}
+                  <code className="rounded bg-[#E7F3FB] px-1 font-mono text-[11px] text-[#0F2854]">
+                    ||
+                  </code>{' '}
+                  để ngắt nhịp ngắn
+                </p>
+              )}
+            </div>
           )}
 
+          {(!isEnglishCourse || Boolean(imageUrl)) && (
           <div className="space-y-2 rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3">
             <span className={fieldLabelClass(Boolean(errors.imageUrl || errors.imageDescription))}>
               Hình ảnh minh họa
@@ -1113,6 +1223,7 @@ function EditQuestionDraftForm({
               </div>
             )}
           </div>
+          )}
 
           {showAudioField && (
             <QuestionAudioStimulusField
@@ -1160,6 +1271,8 @@ function EditQuestionDraftForm({
                   resolvedArchetype === 'STIMULUS_MULTI_ORAL'
                 }
                 courseId={question.courseId}
+                courseCode={question.courseCode}
+                academicProgramCode={question.academicProgramCode}
                 questionId={question.id}
                 onUploading={setIsUploadingAudio}
                 errors={{
@@ -1253,40 +1366,49 @@ function EditQuestionDraftForm({
             </div>
           )}
 
-          <label className="block">
-            <span
-              className={cn(
-                'flex items-center justify-between gap-2',
-                fieldLabelClass(Boolean(errors.sampleAnswer)),
-              )}
-            >
-              <span>Câu trả lời mẫu</span>
+          {isReadingWordsArchetype ? (
+            <div className="rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2 text-xs text-[#1E3A5F]">
+              <strong className="text-[#0F2854]">Đáp án chấm phát âm tự động:</strong>{' '}
+              {subItems.length > 0
+                ? `Hệ thống tự trích ${subItems.length} từ khuyết (${subItems.map((it, idx) => `(${idx + 1}) ${it.promptText}`).join(', ')}) làm khóa chấm Azure Speech & hậu kiểm — không cần nhập đáp án mẫu hay Barem Rubric.`
+                : 'Bôi đen ít nhất 1 từ trong đoạn văn ở trên để hệ thống tự sinh danh sách từ mục tiêu.'}
+            </div>
+          ) : (
+            <label className="block">
               <span
                 className={cn(
-                  'text-[11px] font-semibold normal-case',
-                  sampleAnswerIsValid ? 'text-[#14765e]' : 'text-[#b03a46]',
+                  'flex items-center justify-between gap-2',
+                  fieldLabelClass(Boolean(errors.sampleAnswer)),
                 )}
               >
-                {sampleAnswer.trim().length}/50 ký tự tối thiểu
+                <span>Câu trả lời mẫu</span>
+                <span
+                  className={cn(
+                    'text-[11px] font-semibold normal-case',
+                    sampleAnswerIsValid ? 'text-[#14765e]' : 'text-[#b03a46]',
+                  )}
+                >
+                  {sampleAnswer.trim().length}/50 ký tự tối thiểu
+                </span>
               </span>
-            </span>
-            <textarea
-              rows={3}
-              value={sampleAnswer}
-              onChange={(event) => {
-                setSampleAnswer(event.target.value)
-                clearFieldError('sampleAnswer')
-              }}
-              disabled={isSaving}
-              aria-invalid={Boolean(errors.sampleAnswer)}
-              placeholder="Đáp án mẫu chuẩn mực dùng làm cơ sở chấm điểm (tối thiểu 50 ký tự)..."
-              className={cn(
-                'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
-                errors.sampleAnswer && fieldInvalidClass,
-              )}
-            />
-            <FieldError message={errors.sampleAnswer} />
-          </label>
+              <textarea
+                rows={3}
+                value={sampleAnswer}
+                onChange={(event) => {
+                  setSampleAnswer(event.target.value)
+                  clearFieldError('sampleAnswer')
+                }}
+                disabled={isSaving}
+                aria-invalid={Boolean(errors.sampleAnswer)}
+                placeholder="Đáp án mẫu chuẩn mực dùng làm cơ sở chấm điểm (tối thiểu 50 ký tự)..."
+                className={cn(
+                  'mt-1.5 w-full resize-y rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                  errors.sampleAnswer && fieldInvalidClass,
+                )}
+              />
+              <FieldError message={errors.sampleAnswer} />
+            </label>
+          )}
 
           <label className="block">
             <span className={fieldLabelClass(false)}>Ý chính (mỗi dòng một ý)</span>
@@ -1301,6 +1423,12 @@ function EditQuestionDraftForm({
           </label>
         </section>
 
+        {isReadingWordsArchetype ? (
+          <section className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-4 py-3 text-xs text-[#1E3A5F]">
+            <strong className="text-[#0F2854]">Barem chấm phát âm tự động:</strong>{' '}
+            Bài đọc điền khuyết sử dụng tiêu chí chuẩn của Khung đề / ngân hàng để chấm từng từ khuyết và âm cuối (-s/-es/-ed) — không cần chỉnh tay Barem Rubric.
+          </section>
+        ) : (
         <section
           className={cn(
             'rounded-2xl border-2 bg-white p-4',
@@ -1451,6 +1579,7 @@ function EditQuestionDraftForm({
             <FieldError message={errors.rubricTotal} />
           </div>
         </section>
+        )}
       </form>
     </FormDialog>
   )

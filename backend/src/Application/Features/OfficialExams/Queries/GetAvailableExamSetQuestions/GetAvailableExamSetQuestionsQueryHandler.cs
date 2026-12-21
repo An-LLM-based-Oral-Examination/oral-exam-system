@@ -11,6 +11,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Application.Features.QuestionBank;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -82,6 +83,7 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
         var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(structure.Course.AcademicProgram?.Code)
             || (!string.IsNullOrWhiteSpace(structure.Course.Code)
                 && (structure.Course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
+                    || structure.Course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
                     || structure.Course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
 
         // Nếu chỉ định SlotId -> tự động khớp Loại câu, Độ khó (trừ Tiếng Anh), CLO, BloomLevel (trừ Tiếng Anh), hành lang sub-items & yêu cầu Audio (v4.1)
@@ -249,7 +251,9 @@ public sealed class GetAvailableExamSetQuestionsQueryHandler(IApplicationDbConte
         if (targetSlot is not null)
         {
             var minSubItems = targetSlot.MinSubItems;
-            var maxSubItems = targetSlot.MaxSubItems;
+            var maxSubItems = ExamSetStructureValidator.IsUnconfiguredLegacyClozeSlot(targetSlot)
+                ? QuestionAuthoringV4Validator.MaxSubItemsPerQuestion
+                : targetSlot.MaxSubItems;
             questionQuery = questionQuery.Where(q => q.Items.Count() >= minSubItems && q.Items.Count() <= maxSubItems);
 
             if (string.Equals(targetSlot.QuestionType?.Code, "AUDIO_QA", StringComparison.OrdinalIgnoreCase)

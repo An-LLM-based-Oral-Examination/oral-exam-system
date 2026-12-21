@@ -140,14 +140,22 @@ public partial class OralExamDbContext
             entity.Property(e => e.AllowSlotCarryOver).HasColumnName("allow_slot_carry_over").HasDefaultValue(false).IsRequired();
             entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
             entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
+            entity.Property(e => e.RubricId).HasColumnName("rubric_id");
 
             entity.HasIndex(e => new { e.StructureId, e.OrderIndex })
                 .IsUnique()
                 .HasDatabaseName("uq_exam_structure_sections_order");
+            entity.HasIndex(e => e.RubricId)
+                .HasDatabaseName("ix_exam_structure_sections_rubric");
 
             entity.HasOne(e => e.Structure)
                 .WithMany(s => s.Sections)
                 .HasForeignKey(e => e.StructureId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.Rubric)
+                .WithMany()
+                .HasForeignKey(e => e.RubricId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -230,6 +238,7 @@ public partial class OralExamDbContext
                 .IsRequired();
             entity.Property(e => e.ScoringRuleNotes).HasColumnName("scoring_rule_notes").HasMaxLength(2000);
             entity.Property(e => e.AuthoringGuidelineNotes).HasColumnName("authoring_guideline_notes").HasMaxLength(2000);
+            entity.Property(e => e.RubricId).HasColumnName("rubric_id");
 
             entity.HasIndex(e => new { e.SectionId, e.SlotOrderInSection })
                 .IsUnique()
@@ -239,6 +248,7 @@ public partial class OralExamDbContext
                 .HasDatabaseName("uq_exam_structure_slots_global_order");
             entity.HasIndex(e => e.QuestionTypeId).HasDatabaseName("ix_exam_structure_slots_question_type");
             entity.HasIndex(e => e.CloId).HasDatabaseName("ix_exam_structure_slots_clo");
+            entity.HasIndex(e => e.RubricId).HasDatabaseName("ix_exam_structure_slots_rubric");
             entity.HasIndex(e => new { e.ContextSourceSlotId, e.StructureId })
                 .HasFilter("context_source_slot_id IS NOT NULL")
                 .HasDatabaseName("ix_exam_structure_slots_context_source");
@@ -273,6 +283,11 @@ public partial class OralExamDbContext
             entity.HasOne(e => e.Clo)
                 .WithMany()
                 .HasForeignKey(e => e.CloId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne(e => e.Rubric)
+                .WithMany()
+                .HasForeignKey(e => e.RubricId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

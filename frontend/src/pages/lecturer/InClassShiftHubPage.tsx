@@ -657,17 +657,28 @@ function CreateInClassShiftDialog({
     { id: 2 as const, title: 'Cấu hình đề' },
   ]
 
+  const cloExceedsQuestionCount =
+    poolMode === 'SELECTED_CLOS' &&
+    Number.isInteger(parsedQuestionCount) &&
+    parsedQuestionCount >= 1 &&
+    selectedCloIds.length > parsedQuestionCount
+
   const canSubmitStep2 =
     !busy &&
     !poolLoading &&
     !poolLoadError &&
     Boolean(poolStats) &&
+    examMinutesValid &&
     (poolMode === 'SELECTED_CLOS'
-      ? selectedCloIds.length <= parsedQuestionCount
-      : poolEvaluation.isValid && examMinutesValid)
+      ? !cloExceedsQuestionCount
+      : poolEvaluation.isValid)
 
-  const showPoolErrors = poolMode !== 'SELECTED_CLOS' || Boolean(fieldErrors.pool)
-  const hasCloError = poolMode === 'SELECTED_CLOS' && Boolean(fieldErrors.pool)
+  const showPoolErrors =
+    poolMode !== 'SELECTED_CLOS' ||
+    Boolean(fieldErrors.pool) ||
+    cloExceedsQuestionCount
+  const hasCloError =
+    poolMode === 'SELECTED_CLOS' && (Boolean(fieldErrors.pool) || cloExceedsQuestionCount)
 
   const questionCountInvalid =
     Boolean(fieldErrors.questionCount) ||
@@ -686,6 +697,19 @@ function CreateInClassShiftDialog({
     .filter((item) => item.availableInSelectedDifficulties === 0)
     .map((item) => item.cloCode)
   const uniqueDraftCloCount = new Set(draftCloIds).size
+  const cloPoolReasonSummary = [
+    draftCloEvaluation.totalAvailable < parsedQuestionCount
+      ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
+      : '',
+    missingCloDifficulties.length > 0
+      ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
+      : emptySelectedClos.length > 0
+        ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
+        : '',
+  ]
+    .filter(Boolean)
+    .join('; ')
+    .replace(/^./, (letter) => letter.toUpperCase())
   const cloSelectionWarning = draftCloEvaluation.isValid
     ? ''
     : uniqueDraftCloCount === 0
@@ -696,30 +720,9 @@ function CreateInClassShiftDialog({
           ? 'Số câu mỗi đề phải từ 1 đến 10.'
           : uniqueDraftCloCount > parsedQuestionCount
             ? `Số CLO đã chọn (${uniqueDraftCloCount}) không được vượt quá tổng số câu hỏi mỗi sinh viên (${parsedQuestionCount}).`
-            : [
-                draftCloEvaluation.totalAvailable < parsedQuestionCount
-                  ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
-                  : '',
-                missingCloDifficulties.length > 0
-                  ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
-                  : emptySelectedClos.length > 0
-                    ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
-                    : '',
-              ].filter(Boolean).join('; ').replace(/^./, (letter) => letter.toUpperCase())
-                ? [
-                    draftCloEvaluation.totalAvailable < parsedQuestionCount
-                      ? `Chỉ có ${draftCloEvaluation.totalAvailable}/${parsedQuestionCount} câu phù hợp`
-                      : '',
-                    missingCloDifficulties.length > 0
-                      ? `thiếu câu mức ${missingCloDifficulties.join(', ')}`
-                      : emptySelectedClos.length > 0
-                        ? `${emptySelectedClos.join(', ')} chưa có câu phù hợp`
-                        : '',
-                  ]
-                    .filter(Boolean)
-                    .join('; ')
-                    .replace(/^./, (letter) => letter.toUpperCase()) + '.'
-                : draftCloEvaluation.errors[0] ?? 'Cấu hình CLO chưa hợp lệ.'
+            : cloPoolReasonSummary
+              ? `${cloPoolReasonSummary}.`
+              : draftCloEvaluation.errors[0] ?? 'Cấu hình CLO chưa hợp lệ.'
   const renderCloList = () => (
     <ul className="space-y-2 p-3.5">
       {poolStats?.clos.map((clo) => {

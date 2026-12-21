@@ -18,8 +18,34 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
         if (!await OfficialExamAuthorization.IsActiveClaimedActorAsync(context, request.ActorUserId, request.ActorRole,
                 UserRole.ExaminationOfficer, cancellationToken)) return Result.Failure(OfficialExamErrors.Forbidden);
         if (request.ShiftId == Guid.Empty) return Result.Failure("Mã ca thi không được để trống.");
-        return await context.ExecuteShiftMutationAsync(request.ShiftId, true, async ct =>
+
+        var sessionId = await context.RealExamSessionShifts
+            .AsNoTracking()
+            .Where(s => s.Id == request.ShiftId)
+            .Select(s => (Guid?)s.SessionId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (sessionId.HasValue && sessionId.Value != Guid.Empty)
         {
+            return await context.ExecuteOfficialSessionAllocationAsync(
+                sessionId.Value,
+                sessionCt => context.ExecuteShiftMutationAsync(
+                    request.ShiftId,
+                    true,
+                    ct => DeleteLockedAsync(request, ct),
+                    sessionCt),
+                cancellationToken);
+        }
+
+        return await context.ExecuteShiftMutationAsync(
+            request.ShiftId,
+            true,
+            ct => DeleteLockedAsync(request, ct),
+            cancellationToken);
+    }
+
+    private async Task<Result> DeleteLockedAsync(DeleteExamShiftCommand request, CancellationToken ct)
+    {
             var shift = await context.RealExamSessionShifts.FirstOrDefaultAsync(s => s.Id == request.ShiftId, ct);
             if (shift is null) return Result.Failure(OfficialExamErrors.ShiftNotFound);
             var conflict = await ShiftMutationGuard.Conflict(
@@ -30,6 +56,9 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                 allowRevokeUnusedTickets: request.RevokeUnusedTickets,
                 allowPastStartWhenUnopened: request.AllowPastStartIfUnopened);
             if (conflict is not null) return Result.Failure(conflict);
+
+            int? previousRequiredSetCount = null;
+            int? updatedRequiredSetCount = null;
 
             var sessionInfo = await context.OfficialExamSessions
                 .AsNoTracking()
@@ -52,9 +81,29 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                         var maxAllowed = ExamPaperRules.MaxAllowedSets(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
                         if (maxAllowed.HasValue && required > maxAllowed.Value)
                         {
-                            return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                                ? $"UNPROCESSABLE: Xóa ca thi làm số ca còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required})."
-                                : $"UNPROCESSABLE: Xóa ca thi làm trần sức chứa bộ đề còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required}).");
+                            var hasActiveHandover = sessionInfo.HandedOverAt.HasValue
+                                || await context.OfficialExamSessionSets.AsNoTracking()
+                                    .AnyAsync(x => x.SessionId == shift.SessionId && x.RevokedAt == null, ct);
+                            if (sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                && !hasActiveHandover
+                                && maxAllowed.Value >= 1)
+                            {
+                                var trackedSession = await context.OfficialExamSessions
+                                    .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+                                if (trackedSession is not null)
+                                {
+                                    previousRequiredSetCount = trackedSession.RequiredSetCount;
+                                    trackedSession.RequiredSetCount = maxAllowed.Value;
+                                    updatedRequiredSetCount = maxAllowed.Value;
+                                    required = maxAllowed.Value;
+                                }
+                            }
+                            else
+                            {
+                                return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                    ? $"UNPROCESSABLE: Xóa ca thi làm số ca còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required})."
+                                    : $"UNPROCESSABLE: Xóa ca thi làm trần sức chứa bộ đề còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required}).");
+                            }
                         }
 
                         var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
@@ -104,12 +153,18 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                     shift.EndTime,
                     RevokedTicketCount = revokedTicketCount
                 }),
+                NewValues = updatedRequiredSetCount.HasValue
+                    ? JsonSerializer.Serialize(new
+                    {
+                        PreviousRequiredSetCount = previousRequiredSetCount,
+                        NewRequiredSetCount = updatedRequiredSetCount
+                    })
+                    : null,
                 CreatedAt = DateTime.UtcNow
             });
 
             context.RealExamSessionShifts.Remove(shift);
             await context.SaveChangesAsync(ct);
             return Result.Success();
-        }, cancellationToken);
     }
 }

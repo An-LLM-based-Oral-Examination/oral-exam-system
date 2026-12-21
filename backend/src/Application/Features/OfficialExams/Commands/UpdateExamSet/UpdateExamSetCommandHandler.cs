@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
@@ -480,7 +481,14 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
                             ? []
                             : questionRubric.Criteria
                                 .OrderBy(c => c.OrderIndex)
-                                .Select(c => new PaperCriterionDto(c.CriterionName, c.Description, c.MaxScore, c.Weight, c.BloomLevel, c.OrderIndex))
+                                .Select(c => new PaperCriterionDto(
+                                    c.CriterionName,
+                                    c.Description,
+                                    c.MaxScore,
+                                    c.Weight,
+                                    c.BloomLevel,
+                                    c.OrderIndex,
+                                    RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)))
                                 .ToList(),
                         IsDuplicate = false,
                         DuplicateInSets = [],

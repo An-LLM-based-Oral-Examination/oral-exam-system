@@ -308,6 +308,16 @@ function normalizeDualModelGrading(value: unknown): DualModelGradingSummary | nu
 
 function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidenceItem {
   const record = requireRecord(value, 'Chi tiết tiêu chí hậu kiểm không hợp lệ.')
+  const rawBands = field(record, 'bandDescriptors')
+  const bandDescriptors = Array.isArray(rawBands)
+    ? rawBands
+        .filter(isRecord)
+        .map((item) => ({
+          band: readString(item, 'band')?.trim() ?? '',
+          descriptor: readString(item, 'descriptor')?.trim() ?? '',
+        }))
+        .filter((item) => Boolean(item.band && item.descriptor))
+    : undefined
   return {
     criterionId: readString(record, 'criterionId', 'id') ?? '',
     criterionName: readString(record, 'criterionName', 'name') ?? '',
@@ -315,6 +325,7 @@ function normalizeAuditCriterionEvidence(value: unknown): AuditCriterionEvidence
     aiScore: readNullableNumber(record, 'aiScore'),
     auditedScore: readNullableNumber(record, 'auditedScore'),
     comment: readNullableString(record, 'comment', 'lecturerComment'),
+    bandDescriptors: bandDescriptors && bandDescriptors.length > 0 ? bandDescriptors : null,
   }
 }
 
@@ -355,6 +366,8 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
     pronunciationAssessmentStatus: normalizePronunciationAssessmentStatus(
       field(record, 'pronunciationAssessmentStatus'),
     ),
+    clozeMissingEndingScorePercent: readNullableNumber(record, 'clozeMissingEndingScorePercent'),
+    clozeFullCreditAccuracyThreshold: readNullableNumber(record, 'clozeFullCreditAccuracyThreshold'),
     sectionId: readNullableString(record, 'sectionId'),
     sectionOrderIndex: readNullableNumber(record, 'sectionOrderIndex'),
     sectionTitle: readNullableString(record, 'sectionTitle'),
@@ -381,6 +394,7 @@ function normalizeAuditMainSubmission(value: unknown): AuditMainSubmissionItem {
 
 function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceItem {
   const record = requireRecord(value, 'Bằng chứng câu hỏi phụ không hợp lệ.')
+  const rawCriteria = field(record, 'criterionDetails', 'criteriaScores')
   return {
     submissionId: requiredString(record, 'submissionId', 'Bằng chứng câu hỏi phụ thiếu mã bài nộp.', 'id'),
     parentSubmissionId: readNullableString(record, 'parentSubmissionId'),
@@ -395,6 +409,9 @@ function normalizeAuditFollowUpEvidence(value: unknown): AuditFollowUpEvidenceIt
     finalScore: readNullableNumber(record, 'finalScore'),
     cotTrace: readNullableString(record, 'cotTrace', 'aiChainOfThought'),
     dualModelGrading: normalizeDualModelGrading(field(record, 'dualModelGrading')),
+    criterionDetails: Array.isArray(rawCriteria)
+      ? rawCriteria.map(normalizeAuditCriterionEvidence)
+      : undefined,
     pronunciationAssessment: normalizePronunciationAssessment(
       field(record, 'pronunciationAssessment'),
     ),

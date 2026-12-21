@@ -143,13 +143,307 @@ BEGIN
     INSERT INTO public.rubrics (id, course_id, name, description, total_max_score, is_active, created_at)
     VALUES (v_new_id, p_course_id, left(v_src.name || ' (' || p_suffix || ')', 200), v_src.description, 10.00, TRUE, NOW());
 
-    INSERT INTO public.rubric_criteria (id, rubric_id, criterion_name, description, max_score, weight, bloom_level, order_index, created_at)
-    SELECT gen_random_uuid(), v_new_id, criterion_name, description, max_score, weight, bloom_level, order_index, NOW()
+    INSERT INTO public.rubric_criteria (id, rubric_id, criterion_name, description, max_score, weight, bloom_level, order_index, band_descriptors_json, created_at)
+    SELECT gen_random_uuid(), v_new_id, criterion_name, description, max_score, weight, bloom_level, order_index, band_descriptors_json, NOW()
     FROM public.rubric_criteria
     WHERE rubric_id = p_source_rubric_id
     ORDER BY order_index;
 
     RETURN v_new_id;
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.ensure_ent_cefr_rubric(p_course_id uuid, p_course_code text, p_kind text)
+RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE
+    v_rid uuid;
+    v_name text;
+    v_range_bands jsonb := '[
+        {"band":"10","descriptor":"Has a good command of a broad range of language allowing them to select a formulation to express themselves clearly in an appropriate style without having to restrict what they want to say."},
+        {"band":"9","descriptor":"Performance shares features of Bands 8 and 10"},
+        {"band":"8","descriptor":"Has a sufficient range of language to be able to give clear descriptions, express viewpoints on most general topics, without much conspicuous searching for words, using some complex sentence forms to do so."},
+        {"band":"7","descriptor":"Performance shares features of Bands 6 and 8"},
+        {"band":"6","descriptor":"Has enough language to get by, with sufficient vocabulary to express themselves with some hesitation and circum-locutions on familiar topics."},
+        {"band":"5","descriptor":"Performance shares features of Bands 4 and 6"},
+        {"band":"4","descriptor":"Uses basic sentence patterns with memorised phrases, groups of a few words and formulae in order to communicate limited information in simple everyday situations."},
+        {"band":"3","descriptor":"Performance shares features of Bands 2 and 4"},
+        {"band":"2","descriptor":"Has a very basic repertoire of words and simple phrases related to personal details and particular concrete situations."},
+        {"band":"<2","descriptor":"Says (almost) nothing"}
+    ]'::jsonb;
+    v_accuracy_bands jsonb := '[
+        {"band":"10","descriptor":"Consistently maintains a high degree of grammatical accuracy; errors are rare, difficult to spot and generally corrected when they do occur."},
+        {"band":"9","descriptor":"Performance shares features of Bands 8 and 10"},
+        {"band":"8","descriptor":"Shows a relatively high degree of grammatical control. Does not make errors which cause misunderstanding, and can correct most of their mistakes."},
+        {"band":"7","descriptor":"Performance shares features of Bands 6 and 8"},
+        {"band":"6","descriptor":"Uses reasonably accurately a repertoire of frequently used \"routines\" and patterns associated with more predictable situations."},
+        {"band":"5","descriptor":"Performance shares features of Bands 4 and 6"},
+        {"band":"4","descriptor":"Uses some simple structures correctly, but still systematically makes basic mistakes."},
+        {"band":"3","descriptor":"Performance shares features of Bands 2 and 4"},
+        {"band":"2","descriptor":"Shows only limited control of a few simple grammatical structures and sentence patterns in a memorised repertoire."},
+        {"band":"<2","descriptor":"Says (almost) nothing"}
+    ]'::jsonb;
+    v_fluency_bands jsonb := '[
+        {"band":"10","descriptor":"Can express themselves fluently and spontaneously, almost effortlessly."},
+        {"band":"9","descriptor":"Performance shares features of Bands 8 and 10"},
+        {"band":"8","descriptor":"Can produce stretches of language with a fairly even tempo; although they can be hesitant as they search for patterns and expressions, there are few noticeably long pauses."},
+        {"band":"7","descriptor":"Performance shares features of Bands 6 and 8"},
+        {"band":"6","descriptor":"Can keep going comprehensibly, even though pausing for grammatical and lexical planning and repair is very evident, especially in longer stretches of free production."},
+        {"band":"5","descriptor":"Performance shares features of Bands 4 and 6"},
+        {"band":"4","descriptor":"Can make themselves understood in very short utterances, even though pauses, false starts and reformulation are very evident."},
+        {"band":"3","descriptor":"Performance shares features of Bands 2 and 4"},
+        {"band":"2","descriptor":"Can manage very short, isolated, mainly pre-packaged utterances, with much pausing to search for expressions, to articulate less familiar words, and to repair communication."},
+        {"band":"<2","descriptor":"Says (almost) nothing"}
+    ]'::jsonb;
+    v_coherence_bands jsonb := '[
+        {"band":"10","descriptor":"Can produce clear, smoothly-flowing, well-structured speech, showing controlled use of organisational patterns, connectors and cohesive devices."},
+        {"band":"9","descriptor":"Performance shares features of Bands 8 and 10"},
+        {"band":"8","descriptor":"Can use a limited number of cohesive devices to link their utterances into clear, coherent discourse, though there may be some \"jumpiness\" in a long contribution."},
+        {"band":"7","descriptor":"Performance shares features of Bands 6 and 8"},
+        {"band":"6","descriptor":"Can link a series of shorter, discrete simple elements into a connected, linear sequence of points."},
+        {"band":"5","descriptor":"Performance shares features of Bands 4 and 6"},
+        {"band":"4","descriptor":"Can link groups of words with simple connectors like \"and\", \"but\" and \"because\"."},
+        {"band":"3","descriptor":"Performance shares features of Bands 2 and 4"},
+        {"band":"2","descriptor":"Can link words or groups of words with very basic linear connectors like \"and\" or \"then\"."},
+        {"band":"<2","descriptor":"Says (almost) nothing"}
+    ]'::jsonb;
+    v_interaction_bands jsonb := '[
+        {"band":"10","descriptor":"Can select a suitable phrase from a readily available range of discourse functions to preface their remarks in order to get or to keep the floor and to relate their own contributions skilfully to those of their interlocutor."},
+        {"band":"9","descriptor":"Performance shares features of Bands 8 and 10"},
+        {"band":"8","descriptor":"Can initiate discourse, take their turn when appropriate and end conversation when they need to, though they may not always do this elegantly. Can help the discussion along on familiar ground confirming comprehension, inviting others in, etc."},
+        {"band":"7","descriptor":"Performance shares features of Bands 6 and 8"},
+        {"band":"6","descriptor":"Can initiate, maintain and close simple face-to-face conversation on topics that are familiar or of personal interest. Can repeat back part of what someone has said to confirm mutual understanding."},
+        {"band":"5","descriptor":"Performance shares features of Bands 4 and 6"},
+        {"band":"4","descriptor":"Can answer questions and respond to simple statements. Can indicate when they are following but is rarely able to understand enough to keep conversation going of their own accord."},
+        {"band":"3","descriptor":"Performance shares features of Bands 2 and 4"},
+        {"band":"2","descriptor":"Can ask and answer questions about personal details. Can interact in a simple way but communication is totally dependent on repetition, rephrasing and repair."},
+        {"band":"<2","descriptor":"Says (almost) nothing"}
+    ]'::jsonb;
+    v_w_task_bands jsonb := '[
+        {"band":"10","descriptor":"Fully addresses both advantages and disadvantages within the target word range (~150-180 words) with clear, well-developed, and relevant supporting examples."},
+        {"band":"8","descriptor":"Addresses both sides clearly with relevant ideas and appropriate length, though one side may be slightly more developed than the other."},
+        {"band":"6","descriptor":"Covers the prompt adequately with identifiable points on both sides, but some explanations remain general or slightly repetitive."},
+        {"band":"4","descriptor":"Partially addresses the prompt, covers only one side well, or falls noticeably short of the expected word count."},
+        {"band":"2","descriptor":"Minimally related to the topic with very few intelligible ideas."},
+        {"band":"<2","descriptor":"Off-topic or writes (almost) nothing."}
+    ]'::jsonb;
+    v_w_coh_bands jsonb := '[
+        {"band":"10","descriptor":"Clear two-paragraph structure with strong topic sentences, logical progression, and natural, varied cohesive devices."},
+        {"band":"8","descriptor":"Well-organized into two paragraphs with logical flow and effective linking expressions, with only minor mechanical transitions."},
+        {"band":"6","descriptor":"Generally coherent paragraphing with basic connectors, though transitions between some sentences feel abrupt or repetitive."},
+        {"band":"4","descriptor":"Weak paragraph boundaries or unclear idea progression; relies heavily on very simple linkers (\"and\", \"but\", \"so\")."},
+        {"band":"2","descriptor":"Disconnected sentences with little observable organization."},
+        {"band":"<2","descriptor":"No coherent structure or writes (almost) nothing."}
+    ]'::jsonb;
+    v_w_lex_bands jsonb := '[
+        {"band":"10","descriptor":"Wide, precise range of topic-appropriate vocabulary and natural collocations with virtually error-free spelling."},
+        {"band":"8","descriptor":"Sufficient academic and everyday vocabulary with accurate word choice and rare minor spelling slips that do not impede clarity."},
+        {"band":"6","descriptor":"Adequate vocabulary to express main ideas, with some repetition, awkward collocations, or occasional spelling errors."},
+        {"band":"4","descriptor":"Limited, repetitive word choice with frequent spelling or word-form mistakes that occasionally strain comprehension."},
+        {"band":"2","descriptor":"Very basic isolated words with frequent errors that obscure meaning."},
+        {"band":"<2","descriptor":"Insufficient vocabulary or writes (almost) nothing."}
+    ]'::jsonb;
+    v_w_gram_bands jsonb := '[
+        {"band":"10","descriptor":"Uses a wide variety of complex and simple sentence structures accurately with consistent tense, agreement, and punctuation control."},
+        {"band":"8","descriptor":"Mixes simple and complex sentences effectively; occasional minor grammatical or punctuation slips never obscure meaning."},
+        {"band":"6","descriptor":"Produces mostly accurate simple sentences and attempts complex structures with noticeable but non-blocking grammatical errors."},
+        {"band":"4","descriptor":"Relies mainly on basic sentence patterns with frequent tense, agreement, or punctuation errors affecting clarity."},
+        {"band":"2","descriptor":"Severe and persistent grammatical errors make most sentences difficult to follow."},
+        {"band":"<2","descriptor":"No usable sentence control or writes (almost) nothing."}
+    ]'::jsonb;
+BEGIN
+    IF p_kind = 'WRITING' THEN
+        v_rid := pg_temp.ensure_course_rubric(p_course_id, p_course_code, TRUE);
+        UPDATE public.rubric_criteria rc
+        SET band_descriptors_json = CASE
+            WHEN rc.criterion_name ILIKE 'Task Response%' THEN v_w_task_bands
+            WHEN rc.criterion_name ILIKE 'Coherence%' THEN v_w_coh_bands
+            WHEN rc.criterion_name ILIKE 'Lexical%' THEN v_w_lex_bands
+            WHEN rc.criterion_name ILIKE 'Grammatical%' THEN v_w_gram_bands
+            ELSE rc.band_descriptors_json
+        END
+        WHERE rc.rubric_id = v_rid
+          AND rc.band_descriptors_json IS NULL;
+        RETURN v_rid;
+    END IF;
+
+    IF p_kind = 'INTERACTIVE' THEN
+        v_name := 'Speaking Rubric - Interactive (5 tiêu chí) — ' || p_course_code;
+        SELECT r.id INTO v_rid
+        FROM public.rubrics r
+        WHERE r.course_id = p_course_id AND r.is_active = TRUE AND r.name = v_name
+          AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
+        ORDER BY r.created_at
+        LIMIT 1;
+        IF v_rid IS NULL THEN
+            v_rid := gen_random_uuid();
+            INSERT INTO public.rubrics (id, course_id, name, description, total_max_score, is_active, created_at)
+            VALUES (v_rid, p_course_id, v_name, 'Barem chấm nói tương tác chuẩn CEFR (Range, Accuracy, Fluency, Coherence, Interaction — 2.00đ × 5).', 10.00, TRUE, NOW());
+            INSERT INTO public.rubric_criteria (id, rubric_id, criterion_name, description, max_score, weight, bloom_level, order_index, band_descriptors_json, created_at) VALUES
+                (gen_random_uuid(), v_rid, 'Range',       v_range_bands->0->>'descriptor',       2.00, 0.20, NULL, 1, v_range_bands,       NOW()),
+                (gen_random_uuid(), v_rid, 'Accuracy',    v_accuracy_bands->0->>'descriptor',    2.00, 0.20, NULL, 2, v_accuracy_bands,    NOW()),
+                (gen_random_uuid(), v_rid, 'Fluency',     v_fluency_bands->0->>'descriptor',     2.00, 0.20, NULL, 3, v_fluency_bands,     NOW()),
+                (gen_random_uuid(), v_rid, 'Coherence',   v_coherence_bands->0->>'descriptor',   2.00, 0.20, NULL, 4, v_coherence_bands,   NOW()),
+                (gen_random_uuid(), v_rid, 'Interaction', v_interaction_bands->0->>'descriptor', 2.00, 0.20, NULL, 5, v_interaction_bands, NOW());
+        ELSE
+            UPDATE public.rubric_criteria rc
+            SET band_descriptors_json = CASE lower(rc.criterion_name)
+                WHEN 'range' THEN v_range_bands
+                WHEN 'accuracy' THEN v_accuracy_bands
+                WHEN 'fluency' THEN v_fluency_bands
+                WHEN 'coherence' THEN v_coherence_bands
+                WHEN 'interaction' THEN v_interaction_bands
+                ELSE rc.band_descriptors_json
+            END
+            WHERE rc.rubric_id = v_rid AND rc.band_descriptors_json IS NULL;
+        END IF;
+        RETURN v_rid;
+    END IF;
+
+    v_name := 'Speaking Rubric - Monologue (4 tiêu chí) — ' || p_course_code;
+    SELECT r.id INTO v_rid
+    FROM public.rubrics r
+    WHERE r.course_id = p_course_id AND r.is_active = TRUE AND r.name = v_name
+      AND (SELECT COALESCE(sum(rc.max_score), 0) FROM public.rubric_criteria rc WHERE rc.rubric_id = r.id) = 10.00
+    ORDER BY r.created_at
+    LIMIT 1;
+    IF v_rid IS NULL THEN
+        v_rid := gen_random_uuid();
+        INSERT INTO public.rubrics (id, course_id, name, description, total_max_score, is_active, created_at)
+        VALUES (v_rid, p_course_id, v_name, 'Barem chấm nói độc thoại chuẩn CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ × 4).', 10.00, TRUE, NOW());
+        INSERT INTO public.rubric_criteria (id, rubric_id, criterion_name, description, max_score, weight, bloom_level, order_index, band_descriptors_json, created_at) VALUES
+            (gen_random_uuid(), v_rid, 'Range',     v_range_bands->0->>'descriptor',     2.50, 0.25, NULL, 1, v_range_bands,     NOW()),
+            (gen_random_uuid(), v_rid, 'Accuracy',  v_accuracy_bands->0->>'descriptor',  2.50, 0.25, NULL, 2, v_accuracy_bands,  NOW()),
+            (gen_random_uuid(), v_rid, 'Fluency',   v_fluency_bands->0->>'descriptor',   2.50, 0.25, NULL, 3, v_fluency_bands,   NOW()),
+            (gen_random_uuid(), v_rid, 'Coherence', v_coherence_bands->0->>'descriptor', 2.50, 0.25, NULL, 4, v_coherence_bands, NOW());
+    ELSE
+        UPDATE public.rubric_criteria rc
+        SET band_descriptors_json = CASE lower(rc.criterion_name)
+            WHEN 'range' THEN v_range_bands
+            WHEN 'accuracy' THEN v_accuracy_bands
+            WHEN 'fluency' THEN v_fluency_bands
+            WHEN 'coherence' THEN v_coherence_bands
+            ELSE rc.band_descriptors_json
+        END
+        WHERE rc.rubric_id = v_rid AND rc.band_descriptors_json IS NULL;
+    END IF;
+    RETURN v_rid;
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.normalize_cloze_question(p_question_id uuid)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    v_q record;
+    v_words text[];
+    v_body text;
+    v_i integer;
+    v_match text[];
+    v_word text;
+    v_raw_prefix text;
+    v_prefix_len integer;
+    v_hint text;
+    v_norm_sample text;
+    v_items_ok boolean;
+BEGIN
+    SELECT q.id, q.content, q.sample_answer, q.authoring_config_json
+    INTO v_q
+    FROM public.exam_questions q
+    JOIN public.course_question_types qt ON qt.id = q.question_type_id
+    WHERE q.id = p_question_id
+      AND q.is_deleted = FALSE
+      AND qt.code = 'READ_ALOUD_CLOZE'
+      AND NOT EXISTS (
+          SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM public.exam_recovery_incidents eri
+          WHERE eri."QuestionId" = q.id
+             OR eri."QuestionItemId" IN (
+                 SELECT eqi.id FROM public.exam_question_items eqi WHERE eqi.exam_question_id = q.id
+             )
+      );
+
+    IF v_q.id IS NULL THEN
+        RETURN;
+    END IF;
+
+    v_words := regexp_match(
+        COALESCE(v_q.sample_answer, ''),
+        '\[(?:[A-Za-z0-9_-]+\s+)?Key:\s*(?:\([0-9]+\)\s*)?([A-Za-z''-]+),\s*(?:\([0-9]+\)\s*)?([A-Za-z''-]+),\s*(?:\([0-9]+\)\s*)?([A-Za-z''-]+),\s*(?:\([0-9]+\)\s*)?([A-Za-z''-]+),\s*(?:\([0-9]+\)\s*)?([A-Za-z''-]+)\]'
+    );
+    IF v_words IS NULL OR array_length(v_words, 1) <> 5 THEN
+        RETURN;
+    END IF;
+
+    v_body := btrim(COALESCE(v_q.content, ''));
+    IF v_body ~ '^Instructions:' OR v_body !~ '\[1:[A-Za-z''-]*_+\]' THEN
+        v_body := regexp_replace(v_body, '^Instructions:[^\n]*\r?\n[ \t\r\n]*', '');
+        IF (SELECT count(*) FROM regexp_matches(v_body, '\(([0-9]+)\)\s*([A-Za-z''-]*)((?:\s*_)+)', 'g')) = 5 THEN
+            FOR v_i IN 1..5 LOOP
+                v_match := regexp_match(v_body, '\(([0-9]+)\)\s*([A-Za-z''-]*)((?:\s*_)+)');
+                EXIT WHEN v_match IS NULL;
+                v_word := v_words[v_i];
+                v_raw_prefix := COALESCE(v_match[2], '');
+                IF length(v_word) <= 1 THEN
+                    v_prefix_len := 0;
+                ELSIF length(v_raw_prefix) > 0
+                      AND length(v_raw_prefix) < length(v_word)
+                      AND lower(v_word) LIKE lower(v_raw_prefix) || '%' THEN
+                    v_prefix_len := length(v_raw_prefix);
+                ELSE
+                    v_prefix_len := 1;
+                END IF;
+                v_hint := substr(v_word, 1, v_prefix_len) || repeat('_', length(v_word) - v_prefix_len);
+                v_body := regexp_replace(
+                    v_body,
+                    '\(([0-9]+)\)\s*([A-Za-z''-]*)((?:\s*_)+)',
+                    '[' || v_i::text || ':' || v_hint || ']'
+                );
+            END LOOP;
+
+            v_norm_sample := regexp_replace(
+                v_q.sample_answer,
+                '\[(?:[A-Za-z0-9_-]+\s+)?Key:[^\]]*\]',
+                '[Key: (1) ' || v_words[1] || ', (2) ' || v_words[2] || ', (3) ' || v_words[3] || ', (4) ' || v_words[4] || ', (5) ' || v_words[5] || ']'
+            );
+
+            UPDATE public.exam_questions
+            SET content = v_body,
+                sample_answer = v_norm_sample,
+                authoring_config_json = '{"blankCount":5}'::jsonb
+            WHERE id = v_q.id
+              AND (
+                  content IS DISTINCT FROM v_body
+                  OR sample_answer IS DISTINCT FROM v_norm_sample
+                  OR authoring_config_json IS DISTINCT FROM '{"blankCount":5}'::jsonb
+              );
+        END IF;
+    END IF;
+
+    SELECT (
+        count(*) = 5
+        AND bool_and(
+            eqi.order_index BETWEEN 1 AND 5
+            AND eqi.prompt_text = v_words[eqi.order_index]
+            AND eqi.expected_answer = v_words[eqi.order_index]
+            AND eqi.internal_weight = 1.00
+            AND eqi.prompt_tts_audio_key IS NULL
+        )
+    )
+    INTO v_items_ok
+    FROM public.exam_question_items eqi
+    WHERE eqi.exam_question_id = v_q.id;
+
+    IF COALESCE(v_items_ok, FALSE) = FALSE THEN
+        DELETE FROM public.exam_question_items WHERE exam_question_id = v_q.id;
+        FOR v_i IN 1..5 LOOP
+            INSERT INTO public.exam_question_items (
+                id, exam_question_id, order_index, prompt_text, expected_answer, scoring_notes, internal_weight, prompt_tts_audio_key
+            ) VALUES (
+                gen_random_uuid(), v_q.id, v_i, v_words[v_i], v_words[v_i],
+                '100% đúng nguyên từ & rõ; 50% thiếu âm cuối -s/-es/-ed; 0% sai gốc từ.',
+                1.00, NULL
+            );
+        END LOOP;
+    END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION pg_temp.ensure_qtype(
@@ -269,6 +563,9 @@ BEGIN
                 END LOOP;
             END IF;
         END IF;
+        IF p_qtype_code = 'READ_ALOUD_CLOZE' THEN
+            PERFORM pg_temp.normalize_cloze_question(v_qid);
+        END IF;
         RETURN v_qid;
     END IF;
 
@@ -311,6 +608,10 @@ BEGIN
                 (v_item->>'internal_weight')::numeric(6,2), NULL
             );
         END LOOP;
+    END IF;
+
+    IF p_qtype_code = 'READ_ALOUD_CLOZE' THEN
+        PERFORM pg_temp.normalize_cloze_question(v_qid);
     END IF;
 
     RETURN v_qid;
@@ -486,7 +787,10 @@ BEGIN
         IF v_slot_id IS NULL THEN
             RAISE EXCEPTION 'Slot % not found on active structure % for %', v_g, v_sid, p_course_code;
         END IF;
-        IF v_min_sub > 0 AND (
+        IF v_min_sub > 0 AND NOT (
+            EXISTS (SELECT 1 FROM public.course_question_types qt WHERE qt.id = v_qtid AND qt.code = 'READ_ALOUD_CLOZE')
+            AND COALESCE(v_slot_rec->>'sample_answer', '') ~ '\[(?:[A-Za-z0-9_-]+\s+)?Key:'
+        ) AND (
             NOT (v_slot_rec ? 'items')
             OR jsonb_typeof(v_slot_rec->'items') <> 'array'
             OR jsonb_array_length(v_slot_rec->'items') NOT BETWEEN v_min_sub AND v_max_sub
@@ -507,7 +811,19 @@ BEGIN
         WHERE clo.rn = (((v_slot_rec->>'clo_idx')::integer % GREATEST(clo.cnt, 1)) + 1)
         LIMIT 1;
 
-        v_base_rid := pg_temp.ensure_course_rubric(v_cid, p_course_code, COALESCE((v_slot_rec->>'is_writing')::boolean, FALSE));
+        IF p_course_code LIKE 'ENT%' THEN
+            v_base_rid := pg_temp.ensure_ent_cefr_rubric(
+                v_cid,
+                p_course_code,
+                CASE
+                    WHEN COALESCE((v_slot_rec->>'is_writing')::boolean, FALSE) THEN 'WRITING'
+                    WHEN EXISTS (SELECT 1 FROM public.course_question_types qt WHERE qt.id = v_qtid AND qt.code = 'AI_ROLEPLAY') THEN 'INTERACTIVE'
+                    ELSE 'MONOLOGUE'
+                END
+            );
+        ELSE
+            v_base_rid := pg_temp.ensure_course_rubric(v_cid, p_course_code, COALESCE((v_slot_rec->>'is_writing')::boolean, FALSE));
+        END IF;
         v_clone_rid := pg_temp.clone_rubric(v_base_rid, v_cid, p_set_code || ' Q' || v_g::text);
         v_copy_id := gen_random_uuid();
 
@@ -541,6 +857,17 @@ BEGIN
                     (v_item->>'internal_weight')::numeric(6,2), NULL
                 );
             END LOOP;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM public.course_question_types qt WHERE qt.id = v_qtid AND qt.code = 'READ_ALOUD_CLOZE') THEN
+            PERFORM pg_temp.normalize_cloze_question(v_copy_id);
+        END IF;
+
+        IF v_min_sub > 0 AND (
+            SELECT count(*) FROM public.exam_question_items eqi WHERE eqi.exam_question_id = v_copy_id
+        ) NOT BETWEEN v_min_sub AND v_max_sub THEN
+            RAISE EXCEPTION 'Sample set % slot % produced invalid sub-item count (expected %..%) on active structure %',
+                p_set_code, v_g, v_min_sub, v_max_sub, v_sid;
         END IF;
 
         INSERT INTO public.exam_set_questions (id, exam_set_id, structure_slot_id, source_question_id, is_bank_question, exam_question_id, order_index)
@@ -774,6 +1101,8 @@ DECLARE
     v_target_sid uuid;
     v_ref_cnt integer;
     v_write_rid uuid;
+    v_mono_rid uuid;
+    v_inter_rid uuid;
     v_cloze_qt uuid;
     v_read_qt uuid;
     v_listen_qt uuid;
@@ -795,7 +1124,7 @@ BEGIN
         v_head := pg_temp.resolve_actor_for_course(v_cid, FALSE, 0);
 
         -- Ensure all 7/7 QuestionArchetypes are active on every ENT course (keeping legacy types active to protect FK integrity)
-        v_cloze_qt    := pg_temp.ensure_qtype(v_cid, 'READ_ALOUD_CLOZE', 'Đọc to hoàn thành từ khuyết (Part 1)', 'Hoàn thành 5 từ khuyết theo chữ cái đầu trong đoạn văn ngắn rồi bấm Micro đọc số thứ tự kèm từ đã điền (ví dụ: "one [word], two [word]...").', 1, 'ORAL_CLOZE_READ_ALOUD');
+        v_cloze_qt    := pg_temp.ensure_qtype(v_cid, 'READ_ALOUD_CLOZE', 'Đọc to hoàn thành từ khuyết (Part 1)', 'Chọn lần lượt từng ô từ khuyết (1)–(5) theo chữ cái gợi ý trong đoạn văn ngắn và bấm Micro đọc to từng từ hoàn chỉnh.', 1, 'ORAL_CLOZE_READ_ALOUD');
         v_read_qt     := pg_temp.ensure_qtype(v_cid, 'READING_MULTI_ORAL', 'Đọc hiểu & Trả lời miệng 3 câu (Part 2.1)', 'Đọc bài đọc học thuật (giữ nguyên văn bản trên màn hình) và trả lời miệng ngắn gọn 3 câu hỏi con.', 2, 'STIMULUS_MULTI_ORAL');
         v_listen_qt   := pg_temp.ensure_qtype(v_cid, 'LISTENING_SPEAKING', 'Đọc thông báo, Nghe hiểu & Vấn đáp 5 câu (Part 2.2)', 'Đọc thông báo ngắn, nghe hội thoại R2 riêng tư tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi con (3 câu Nghe + 2 câu Tích hợp).', 3, 'STIMULUS_MULTI_ORAL');
         v_write_qt    := pg_temp.ensure_qtype(v_cid, 'ENGLISH_WRITING', 'Viết luận 2 đoạn Ưu – Nhược điểm (Part 3)', 'Viết bài luận ngắn 2 đoạn (~150–180 từ) phân tích ưu và nhược điểm, chấm trực tiếp theo PEN Writing Rubric (không ghi âm).', 4, 'TEXT_WRITING');
@@ -806,8 +1135,10 @@ BEGIN
         v_cue_qt      := pg_temp.ensure_qtype(v_cid, 'CUE_CARD_MULTI', 'Cue Card & Đa câu hỏi Speaking (Dự phòng)', 'Thẻ chủ đề / tình huống PEN kèm bảng nháp và chuỗi câu hỏi gợi ý trả lời miệng.', 9, 'STIMULUS_MULTI_ORAL');
         v_disc_qt     := pg_temp.ensure_qtype(v_cid, 'EXTENDED_DISCUSSION', 'Thảo luận mở rộng & Phản biện (Dự phòng)', 'Câu hỏi phân tích chuyên sâu & phản biện mở rộng có câu hỏi phụ (Follow-up) theo chủ đề PEN.', 10, 'ORAL_STANDARD');
 
-        -- Ensure dedicated PEN Writing Rubric and migrate all ENT TEXT_WRITING bank questions (and unsubmitted active paper copies with legacy 120-250 word config)
-        v_write_rid := pg_temp.ensure_course_rubric(v_cid, v_code, TRUE);
+        -- Ensure dedicated PEN Writing Rubric + CEFR Monologue (4 criteria) + CEFR Interactive (5 criteria) rubrics
+        v_write_rid := pg_temp.ensure_ent_cefr_rubric(v_cid, v_code, 'WRITING');
+        v_mono_rid  := pg_temp.ensure_ent_cefr_rubric(v_cid, v_code, 'MONOLOGUE');
+        v_inter_rid := pg_temp.ensure_ent_cefr_rubric(v_cid, v_code, 'INTERACTIVE');
         UPDATE public.exam_questions q
         SET rubric_id = v_write_rid,
             authoring_config_json = '{"minWords":150,"maxWords":220}'::jsonb
@@ -927,26 +1258,42 @@ BEGIN
         v_sec4 := gen_random_uuid();
         v_slot5 := gen_random_uuid();
 
-        INSERT INTO public.exam_structure_sections (id, structure_id, order_index, title, description, duration_minutes, allow_slot_carry_over, has_strict_slot_timers) VALUES
-            (v_sec1, v_target_sid, 1, 'Part 1: Vocabulary and Grammar (Cloze Read Aloud)', 'Hoàn thành 5 từ khuyết trong mỗi đoạn văn (2 đoạn văn ngắn) rồi bấm Micro đọc số thứ tự kèm từ đã điền (không cần đọc lại cả đoạn). Tổng trọng số 20% (2.00đ).', 5, FALSE, FALSE),
-            (v_sec2, v_target_sid, 2, 'Part 2: Read, Listen and Answer', 'Bài 2.1: Đọc hiểu và trả lời miệng 3 câu hỏi (1.20đ). Bài 2.2: Đọc thông báo, nghe hội thoại R2 tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi (2.80đ). Tổng trọng số 40% (4.00đ).', 17, FALSE, FALSE),
-            (v_sec3, v_target_sid, 3, 'Part 3: Writing (2 Paragraphs — Advantages & Disadvantages)', 'Viết 2 đoạn văn khoảng 150–180 từ phân tích ưu điểm và nhược điểm theo chủ đề bài đọc, chấm trực tiếp theo PEN Writing Rubric (không ghi âm). Tổng trọng số 20% (2.00đ).', 30, FALSE, FALSE),
-            (v_sec4, v_target_sid, 4, 'Part 4: Speaking (Reproduction, Role-play & Follow-up)', 'Bài 4A (0.40đ): Ẩn bài viết Part 3 và trình bày miệng 1 ý đã viết. Bài 4B (0.80đ): Đóng vai theo Cue Card với AI Follow-up. Bài 4C (0.80đ): Trả lời miệng 2 câu hỏi mở rộng. Tổng trọng số 20% (2.00đ).', 8, FALSE, FALSE);
+        INSERT INTO public.exam_structure_sections (
+            id, structure_id, order_index, title, description, duration_minutes, allow_slot_carry_over, has_strict_slot_timers,
+            scoring_rule_notes, authoring_guideline_notes, rubric_id
+        ) VALUES
+            (v_sec1, v_target_sid, 1, 'Part 1: Vocabulary and Grammar (Cloze Read Aloud)', 'Chọn lần lượt từng từ khuyết (1)–(5) trong mỗi đoạn văn (2 đoạn) và bấm Micro đọc to từng từ hoàn chỉnh. Tổng trọng số 20% (2.00đ).', 5, FALSE, FALSE,
+             'Chấm phát âm từng từ khuyết độc lập theo ngưỡng rõ >= 70/100: 100% khi đọc đúng nguyên từ và rõ âm cuối; 50% khi đúng gốc từ nhưng thiếu âm cuối -s/-es/-ed; 0% khi sai từ hoặc không có giọng nói.',
+             'Mỗi đoạn văn có đúng 5 từ khuyết [1:gợi_ý]...[5:gợi_ý] (trọng số bằng nhau), ưu tiên từ có hậu tố -s/-es/-ed để kiểm tra âm cuối.',
+             NULL),
+            (v_sec2, v_target_sid, 2, 'Part 2: Read, Listen and Answer', 'Bài 2.1: Đọc hiểu và trả lời miệng 3 câu hỏi (1.20đ). Bài 2.2: Đọc thông báo, nghe hội thoại R2 tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi (2.80đ). Tổng trọng số 40% (4.00đ).', 17, FALSE, FALSE,
+             'Chấm theo Barem Speaking độc thoại 4 tiêu chí chuẩn CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ/tiêu chí) kết hợp độ chính xác thông tin từ bài đọc/bài nghe.',
+             'Bài 2.1 gồm 3 câu hỏi đọc hiểu; Bài 2.2 gồm tệp nghe R2 private (tối đa 2 lượt) + 3 câu Listening (trọng số 1) + 2 câu Reading & Listening (trọng số 2).',
+             v_mono_rid),
+            (v_sec3, v_target_sid, 3, 'Part 3: Writing (2 Paragraphs — Advantages & Disadvantages)', 'Viết 2 đoạn văn khoảng 150–180 từ phân tích ưu điểm và nhược điểm theo chủ đề bài đọc, chấm trực tiếp theo PEN Writing Rubric (không ghi âm). Tổng trọng số 20% (2.00đ).', 30, FALSE, FALSE,
+             'Chấm theo PEN Writing Rubric 4 tiêu chí (Task Response, Coherence & Cohesion, Lexical Resource, Grammatical Range & Accuracy — 2.50đ/tiêu chí). Không chấm phát âm.',
+             'Yêu cầu rõ 2 đoạn văn phân tích ưu điểm và nhược điểm, dải từ khuyến nghị 150–220 từ.',
+             v_write_rid),
+            (v_sec4, v_target_sid, 4, 'Part 4: Speaking (Reproduction, Role-play & Follow-up)', 'Bài 4A (0.40đ): Ẩn bài viết Part 3 và trình bày miệng 1 ý đã viết. Bài 4B (0.80đ): Đóng vai theo Cue Card với AI Follow-up. Bài 4C (0.80đ): Trả lời miệng 2 câu hỏi mở rộng. Tổng trọng số 20% (2.00đ).', 8, FALSE, FALSE,
+             'Bài 4A & 4C chấm theo Barem Speaking độc thoại 4 tiêu chí CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ/tiêu chí; 4A đối chiếu chéo bài viết Part 3). Bài 4B chấm theo Barem Speaking tương tác 5 tiêu chí CEFR có Interaction (2.00đ/tiêu chí).',
+             '4A tự động ẩn bài viết nguồn Part 3; 4B bắt buộc ghi rõ vai sinh viên, vai giám khảo AI và 2–5 gợi ý; 4C gồm 2 câu hỏi mở rộng chỉ phát âm thanh.',
+             v_mono_rid);
 
         INSERT INTO public.exam_structure_slots (
             id, section_id, structure_id, slot_order_in_section, global_order_index, question_type_id, clo_id,
             difficulty, bloom_level, max_points, input_mode, transcript_buffer_seconds, has_follow_up, max_follow_up_questions,
             allow_notepad, context_source_slot_id, duration_seconds, grading_mode, keep_stimulus_visible, max_audio_plays,
-            max_sub_items, min_sub_items, prep_seconds, item_groups_json, roleplay_rules_json
+            max_sub_items, min_sub_items, prep_seconds, item_groups_json, roleplay_rules_json,
+            max_re_recordings, allow_recording_playback, rubric_id
         ) VALUES
-            (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_cloze_qt,    NULL, 'easy',   NULL, 1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, NULL),
-            (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_cloze_qt,    NULL, 'medium', NULL, 1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, NULL),
-            (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_read_qt,     NULL, 'medium', NULL, 1.20, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 3, 3, NULL, NULL, NULL),
-            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_listen_qt,   NULL, 'medium', NULL, 2.80, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  2,    5, 5, NULL, '[{"code":"LISTEN","label":"Listening","count":3,"weight":1},{"code":"BOTH","label":"Reading and Listening","count":2,"weight":2}]'::jsonb, NULL),
-            (v_slot5,           v_sec3, v_target_sid, 1, 5, v_write_qt,    NULL, 'medium', NULL, 2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'TEXT_RUBRIC',         TRUE,  NULL, 0, 0, NULL, NULL, NULL),
-            (gen_random_uuid(), v_sec4, v_target_sid, 1, 6, v_repro_qt,    NULL, 'medium', NULL, 0.40, 'VoiceOnly', NULL, FALSE, 0, FALSE, v_slot5, NULL, 'CROSS_BLOCK_CHECK',   FALSE, NULL, 0, 0, NULL, NULL, NULL),
-            (gen_random_uuid(), v_sec4, v_target_sid, 2, 7, v_role_qt,     NULL, 'hard',   NULL, 0.80, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, '{"minCues":2,"maxCues":5}'::jsonb),
-            (gen_random_uuid(), v_sec4, v_target_sid, 3, 8, v_audio_qa_qt, NULL, 'hard',   NULL, 0.80, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', FALSE, NULL, 2, 2, NULL, NULL, NULL);
+            (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_cloze_qt,    NULL, 'easy',   NULL, 1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 5, 5, NULL, '[{"code":"CLOZE","label":"Đọc từ khuyết","count":5,"weight":1,"passageCount":1,"missingEndingScorePercent":50,"fullCreditAccuracyThreshold":70,"autoApproveClearMatches":false}]'::jsonb, NULL, 1, TRUE,  NULL),
+            (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_cloze_qt,    NULL, 'medium', NULL, 1.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 5, 5, NULL, '[{"code":"CLOZE","label":"Đọc từ khuyết","count":5,"weight":1,"passageCount":1,"missingEndingScorePercent":50,"fullCreditAccuracyThreshold":70,"autoApproveClearMatches":false}]'::jsonb, NULL, 1, TRUE,  NULL),
+            (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_read_qt,     NULL, 'medium', NULL, 1.20, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 3, 3, NULL, NULL, NULL, 1, TRUE,  NULL),
+            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_listen_qt,   NULL, 'medium', NULL, 2.80, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  2,    5, 5, NULL, '[{"code":"LISTEN","label":"Listening","count":3,"weight":1},{"code":"BOTH","label":"Reading and Listening","count":2,"weight":2}]'::jsonb, NULL, 1, TRUE,  NULL),
+            (v_slot5,           v_sec3, v_target_sid, 1, 5, v_write_qt,    NULL, 'medium', NULL, 2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'TEXT_RUBRIC',         TRUE,  NULL, 0, 0, NULL, NULL, NULL, 0, FALSE, NULL),
+            (gen_random_uuid(), v_sec4, v_target_sid, 1, 6, v_repro_qt,    NULL, 'medium', NULL, 0.40, 'VoiceOnly', NULL, FALSE, 0, FALSE, v_slot5, NULL, 'CROSS_BLOCK_CHECK',   FALSE, NULL, 0, 0, NULL, NULL, NULL, 1, TRUE,  NULL),
+            (gen_random_uuid(), v_sec4, v_target_sid, 2, 7, v_role_qt,     NULL, 'hard',   NULL, 0.80, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', TRUE,  NULL, 0, 0, NULL, NULL, '{"minCues":2,"maxCues":5}'::jsonb, 0, TRUE,  v_inter_rid),
+            (gen_random_uuid(), v_sec4, v_target_sid, 3, 8, v_audio_qa_qt, NULL, 'hard',   NULL, 0.80, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL,    NULL, 'AUDIO_NATIVE_RUBRIC', FALSE, NULL, 2, 2, NULL, NULL, NULL, 1, TRUE,  NULL);
     END LOOP;
 END $$;
 
@@ -1080,6 +1427,115 @@ WHERE sl.structure_id = es.id
       OR sl.clo_id IS NOT NULL
       OR sl.bloom_level IS NOT NULL
   );
+
+-- Idempotent upgrade for active ENT001..ENT503 blueprints: Part 1 Cloze 5-word items, recording policies, CEFR rubrics & scoring rules
+DO $$
+DECLARE
+    v_course record;
+    v_mono_rid uuid;
+    v_inter_rid uuid;
+    v_write_rid uuid;
+    v_cloze_groups jsonb := '[{"code":"CLOZE","label":"Đọc từ khuyết","count":5,"weight":1,"passageCount":1,"missingEndingScorePercent":50,"fullCreditAccuracyThreshold":70,"autoApproveClearMatches":false}]'::jsonb;
+BEGIN
+    FOR v_course IN
+        SELECT id, code FROM public.courses
+        WHERE is_active = TRUE AND code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+        ORDER BY code
+    LOOP
+        v_mono_rid  := pg_temp.ensure_ent_cefr_rubric(v_course.id, v_course.code, 'MONOLOGUE');
+        v_inter_rid := pg_temp.ensure_ent_cefr_rubric(v_course.id, v_course.code, 'INTERACTIVE');
+        v_write_rid := pg_temp.ensure_ent_cefr_rubric(v_course.id, v_course.code, 'WRITING');
+
+        -- Update Part 1..4 descriptions, scoring rules, authoring guidelines & section-level CEFR/Writing rubrics
+        UPDATE public.exam_structure_sections sec
+        SET description = CASE
+                WHEN sec.order_index = 1 THEN 'Chọn lần lượt từng từ khuyết (1)–(5) trong mỗi đoạn văn (2 đoạn) và bấm Micro đọc to từng từ hoàn chỉnh. Tổng trọng số 20% (2.00đ).'
+                ELSE sec.description
+            END,
+            scoring_rule_notes = CASE sec.order_index
+                WHEN 1 THEN 'Chấm phát âm từng từ khuyết độc lập theo ngưỡng rõ >= 70/100: 100% khi đọc đúng nguyên từ và rõ âm cuối; 50% khi đúng gốc từ nhưng thiếu âm cuối -s/-es/-ed; 0% khi sai từ hoặc không có giọng nói.'
+                WHEN 2 THEN 'Chấm theo Barem Speaking độc thoại 4 tiêu chí chuẩn CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ/tiêu chí) kết hợp độ chính xác thông tin từ bài đọc/bài nghe.'
+                WHEN 3 THEN 'Chấm theo PEN Writing Rubric 4 tiêu chí (Task Response, Coherence & Cohesion, Lexical Resource, Grammatical Range & Accuracy — 2.50đ/tiêu chí). Không chấm phát âm.'
+                WHEN 4 THEN 'Bài 4A & 4C chấm theo Barem Speaking độc thoại 4 tiêu chí CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ/tiêu chí; 4A đối chiếu chéo bài viết Part 3). Bài 4B chấm theo Barem Speaking tương tác 5 tiêu chí CEFR có Interaction (2.00đ/tiêu chí).'
+                ELSE sec.scoring_rule_notes
+            END,
+            authoring_guideline_notes = CASE sec.order_index
+                WHEN 1 THEN 'Mỗi đoạn văn có đúng 5 từ khuyết [1:gợi_ý]...[5:gợi_ý] (trọng số bằng nhau), ưu tiên từ có hậu tố -s/-es/-ed để kiểm tra âm cuối.'
+                WHEN 2 THEN 'Bài 2.1 gồm 3 câu hỏi đọc hiểu; Bài 2.2 gồm tệp nghe R2 private (tối đa 2 lượt) + 3 câu Listening (trọng số 1) + 2 câu Reading & Listening (trọng số 2).'
+                WHEN 3 THEN 'Yêu cầu rõ 2 đoạn văn phân tích ưu điểm và nhược điểm, dải từ khuyến nghị 150–220 từ.'
+                WHEN 4 THEN '4A tự động ẩn bài viết nguồn Part 3; 4B bắt buộc ghi rõ vai sinh viên, vai giám khảo AI và 2–5 gợi ý; 4C gồm 2 câu hỏi mở rộng chỉ phát âm thanh.'
+                ELSE sec.authoring_guideline_notes
+            END,
+            rubric_id = CASE sec.order_index
+                WHEN 1 THEN NULL
+                WHEN 2 THEN COALESCE(sec.rubric_id, v_mono_rid)
+                WHEN 3 THEN COALESCE(sec.rubric_id, v_write_rid)
+                WHEN 4 THEN COALESCE(sec.rubric_id, v_mono_rid)
+                ELSE sec.rubric_id
+            END
+        FROM public.exam_structures es
+        WHERE sec.structure_id = es.id
+          AND es.course_id = v_course.id
+          AND es.structure_kind = 'OFFICIAL'
+          AND es.is_active = TRUE
+          AND sec.order_index BETWEEN 1 AND 4;
+
+        -- Upgrade Part 1 Cloze slots (5..5 word items + CLOZE rule + 1 re-recording)
+        UPDATE public.exam_structure_slots sl
+        SET min_sub_items = 5,
+            max_sub_items = 5,
+            item_groups_json = COALESCE(sl.item_groups_json, v_cloze_groups),
+            max_re_recordings = CASE WHEN sl.max_re_recordings = 0 THEN 1 ELSE sl.max_re_recordings END,
+            allow_recording_playback = TRUE,
+            rubric_id = NULL
+        FROM public.exam_structures es
+        JOIN public.course_question_types qt ON qt.course_id = es.course_id AND qt.code = 'READ_ALOUD_CLOZE'
+        WHERE sl.structure_id = es.id
+          AND sl.question_type_id = qt.id
+          AND es.course_id = v_course.id
+          AND es.structure_kind = 'OFFICIAL'
+          AND es.is_active = TRUE
+          AND (
+              sl.min_sub_items <> 5
+              OR sl.max_sub_items <> 5
+              OR sl.item_groups_json IS NULL
+              OR sl.max_re_recordings = 0
+              OR sl.allow_recording_playback = FALSE
+              OR sl.rubric_id IS NOT NULL
+          );
+
+        -- Align recording policies & Part 4B Interactive 5-criteria rubric on remaining ENT slots
+        UPDATE public.exam_structure_slots sl
+        SET max_re_recordings = CASE
+                WHEN qt.code IN ('ENGLISH_WRITING', 'AI_ROLEPLAY') THEN 0
+                WHEN sl.max_re_recordings = 0 THEN 1
+                ELSE sl.max_re_recordings
+            END,
+            allow_recording_playback = CASE
+                WHEN qt.code = 'ENGLISH_WRITING' THEN FALSE
+                ELSE TRUE
+            END,
+            rubric_id = CASE
+                WHEN qt.code = 'AI_ROLEPLAY' THEN COALESCE(sl.rubric_id, v_inter_rid)
+                ELSE sl.rubric_id
+            END
+        FROM public.exam_structures es
+        JOIN public.course_question_types qt ON qt.course_id = es.course_id
+        WHERE sl.structure_id = es.id
+          AND sl.question_type_id = qt.id
+          AND es.course_id = v_course.id
+          AND es.structure_kind = 'OFFICIAL'
+          AND es.is_active = TRUE
+          AND qt.code IN ('READING_MULTI_ORAL', 'LISTENING_SPEAKING', 'ENGLISH_WRITING', 'ORAL_REPRODUCTION', 'AI_ROLEPLAY', 'AUDIO_QA')
+          AND (
+              (qt.code IN ('ENGLISH_WRITING', 'AI_ROLEPLAY') AND sl.max_re_recordings <> 0)
+              OR (qt.code NOT IN ('ENGLISH_WRITING', 'AI_ROLEPLAY') AND sl.max_re_recordings = 0)
+              OR (qt.code = 'ENGLISH_WRITING' AND sl.allow_recording_playback = TRUE)
+              OR (qt.code <> 'ENGLISH_WRITING' AND sl.allow_recording_playback = FALSE)
+              OR (qt.code = 'AI_ROLEPLAY' AND sl.rubric_id IS NULL)
+          );
+    END LOOP;
+END $$;
 
 -- Soft-archive unreferenced legacy ENT sets attached to inactive ENT blueprints (e.g., obsolete 4-slot v1 ENTxxx-PEN-D01..D04)
 -- so Department Head & Exam Office only see active 8-slot PEN401 sets, while preserving any set actively handed over to a session.
@@ -1290,21 +1746,43 @@ BEGIN
         v_sec1 := gen_random_uuid();
         v_sec2 := gen_random_uuid();
 
-        INSERT INTO public.exam_structure_sections (id, structure_id, order_index, title, description, duration_minutes, allow_slot_carry_over, has_strict_slot_timers) VALUES
-            (v_sec1, v_target_sid, 1, v_cfg.sec1_title, v_cfg.sec1_desc, 8, FALSE, FALSE),
-            (v_sec2, v_target_sid, 2, v_cfg.sec2_title, v_cfg.sec2_desc, 12, FALSE, FALSE);
+        INSERT INTO public.exam_structure_sections (id, structure_id, order_index, title, description, duration_minutes, allow_slot_carry_over, has_strict_slot_timers, rubric_id) VALUES
+            (v_sec1, v_target_sid, 1, v_cfg.sec1_title, v_cfg.sec1_desc, 8, FALSE, FALSE, pg_temp.ensure_course_rubric(v_cid, v_cfg.course_code, FALSE)),
+            (v_sec2, v_target_sid, 2, v_cfg.sec2_title, v_cfg.sec2_desc, 12, FALSE, FALSE, pg_temp.ensure_course_rubric(v_cid, v_cfg.course_code, FALSE));
 
         INSERT INTO public.exam_structure_slots (
             id, section_id, structure_id, slot_order_in_section, global_order_index, question_type_id, clo_id,
             difficulty, bloom_level, max_points, input_mode, transcript_buffer_seconds, has_follow_up, max_follow_up_questions,
             allow_notepad, context_source_slot_id, duration_seconds, grading_mode, keep_stimulus_visible, max_audio_plays,
-            max_sub_items, min_sub_items, prep_seconds
+            max_sub_items, min_sub_items, prep_seconds, max_re_recordings, allow_recording_playback
         ) VALUES
-            (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_theory_qt, NULL, 'easy',   'Understand', 2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL),
-            (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_theory_qt, NULL, 'medium', 'Apply',      2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL),
-            (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_scen_qt,   NULL, 'hard',   'Analyze',    3.00, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL),
-            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_case_qt,   NULL, 'medium', 'Apply',      3.00, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 3, 3, NULL);
+            (gen_random_uuid(), v_sec1, v_target_sid, 1, 1, v_theory_qt, NULL, 'easy',   'Understand', 2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL, 1, TRUE),
+            (gen_random_uuid(), v_sec1, v_target_sid, 2, 2, v_theory_qt, NULL, 'medium', 'Apply',      2.00, 'VoiceOnly', NULL, FALSE, 0, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL, 1, TRUE),
+            (gen_random_uuid(), v_sec2, v_target_sid, 1, 3, v_scen_qt,   NULL, 'hard',   'Analyze',    3.00, 'VoiceOnly', NULL, TRUE,  2, FALSE, NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 0, 0, NULL, 1, TRUE),
+            (gen_random_uuid(), v_sec2, v_target_sid, 2, 4, v_case_qt,   NULL, 'medium', 'Apply',      3.00, 'VoiceOnly', NULL, FALSE, 0, TRUE,  NULL, NULL, 'TRANSCRIPT_RUBRIC', TRUE, NULL, 3, 3, NULL, 1, TRUE);
     END LOOP;
+
+    -- Idempotent alignment for existing active SE blueprints: enable 1 re-recording & section rubric
+    UPDATE public.exam_structure_slots sl
+    SET max_re_recordings = CASE WHEN sl.max_re_recordings = 0 THEN 1 ELSE sl.max_re_recordings END,
+        allow_recording_playback = TRUE
+    FROM public.exam_structures es
+    JOIN public.courses c ON c.id = es.course_id
+    WHERE sl.structure_id = es.id
+      AND es.structure_kind = 'OFFICIAL'
+      AND es.is_active = TRUE
+      AND c.code IN ('PRN231', 'SWD392', 'SWR302', 'SWT301')
+      AND (sl.max_re_recordings = 0 OR sl.allow_recording_playback = FALSE);
+
+    UPDATE public.exam_structure_sections sec
+    SET rubric_id = pg_temp.ensure_course_rubric(c.id, c.code, FALSE)
+    FROM public.exam_structures es
+    JOIN public.courses c ON c.id = es.course_id
+    WHERE sec.structure_id = es.id
+      AND es.structure_kind = 'OFFICIAL'
+      AND es.is_active = TRUE
+      AND c.code IN ('PRN231', 'SWD392', 'SWR302', 'SWT301')
+      AND sec.rubric_id IS NULL;
 END $$;
 
 -- Soft-archive unreferenced legacy SE sets attached to inactive SE blueprints (preserving any set actively handed over to a session)
@@ -4075,6 +4553,76 @@ BEGIN
                 OR jsonb_array_length(COALESCE(eq.authoring_config_json->'presentation'->'cues', '[]'::jsonb)) NOT BETWEEN 2 AND 5
             )
       );
+    -- 5. Normalize all unsubmitted READ_ALOUD_CLOZE questions (bank + PaperCopies) to [1:hint]..[5:hint] + 5 exam_question_items
+    DECLARE
+        v_cloze_qid uuid;
+    BEGIN
+        FOR v_cloze_qid IN
+            SELECT q.id
+            FROM public.exam_questions q
+            JOIN public.course_question_types qt ON qt.id = q.question_type_id
+            WHERE qt.code = 'READ_ALOUD_CLOZE'
+              AND q.is_deleted = FALSE
+              AND NOT EXISTS (SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id)
+        LOOP
+            PERFORM pg_temp.normalize_cloze_question(v_cloze_qid);
+        END LOOP;
+    END;
+
+    -- 6. Align unsubmitted ENT bank questions to CEFR Monologue (4 criteria) / Interactive (5 criteria) / PEN Writing (4 criteria + bands)
+    DECLARE
+        v_ent record;
+        v_mono_rid uuid;
+        v_inter_rid uuid;
+        v_write_rid uuid;
+    BEGIN
+        FOR v_ent IN
+            SELECT id, code FROM public.courses
+            WHERE is_active = TRUE AND code IN ('ENT001','ENT104','ENT203','ENT303','ENT403','ENT503')
+        LOOP
+            v_mono_rid  := pg_temp.ensure_ent_cefr_rubric(v_ent.id, v_ent.code, 'MONOLOGUE');
+            v_inter_rid := pg_temp.ensure_ent_cefr_rubric(v_ent.id, v_ent.code, 'INTERACTIVE');
+            v_write_rid := pg_temp.ensure_ent_cefr_rubric(v_ent.id, v_ent.code, 'WRITING');
+
+            UPDATE public.exam_questions q
+            SET rubric_id = CASE
+                WHEN qt.code = 'AI_ROLEPLAY' THEN v_inter_rid
+                WHEN qt.code IN ('ENGLISH_WRITING', 'TEXT_WRITING') THEN v_write_rid
+                ELSE v_mono_rid
+            END
+            FROM public.course_question_types qt
+            WHERE q.question_type_id = qt.id
+              AND q.course_id = v_ent.id
+              AND q.is_paper_copy = FALSE
+              AND q.is_deleted = FALSE
+              AND qt.code IN ('READING_MULTI_ORAL', 'LISTENING_SPEAKING', 'ENGLISH_WRITING', 'ORAL_REPRODUCTION', 'AI_ROLEPLAY', 'AUDIO_QA')
+              AND q.rubric_id IS DISTINCT FROM CASE
+                  WHEN qt.code = 'AI_ROLEPLAY' THEN v_inter_rid
+                  WHEN qt.code IN ('ENGLISH_WRITING', 'TEXT_WRITING') THEN v_write_rid
+                  ELSE v_mono_rid
+              END
+              AND NOT EXISTS (SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id);
+
+            -- Backfill band_descriptors_json onto unsubmitted active PaperCopy criteria matching CEFR/Writing names
+            UPDATE public.rubric_criteria rc
+            SET band_descriptors_json = src.band_descriptors_json
+            FROM public.exam_questions q
+            JOIN public.course_question_types qt ON qt.id = q.question_type_id
+            JOIN public.rubric_criteria src ON src.rubric_id = CASE
+                    WHEN qt.code = 'AI_ROLEPLAY' THEN v_inter_rid
+                    WHEN qt.code IN ('ENGLISH_WRITING', 'TEXT_WRITING') THEN v_write_rid
+                    ELSE v_mono_rid
+                END
+            WHERE rc.rubric_id = q.rubric_id
+              AND lower(src.criterion_name) = lower(rc.criterion_name)
+              AND q.course_id = v_ent.id
+              AND q.is_paper_copy = TRUE
+              AND q.is_deleted = FALSE
+              AND rc.band_descriptors_json IS NULL
+              AND src.band_descriptors_json IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM public.exam_question_submissions sub WHERE sub.exam_question_id = q.id);
+        END LOOP;
+    END;
 END $$;
 
 -- -----------------------------------------------------------------------------

@@ -535,6 +535,7 @@ public partial class OralExamDbContext : DbContext, IApplicationDbContext
             entity.Property(e => e.Weight).HasColumnName("weight").HasPrecision(3, 2).IsRequired();
             entity.Property(e => e.BloomLevel).HasColumnName("bloom_level").HasMaxLength(20);
             entity.Property(e => e.OrderIndex).HasColumnName("order_index").HasDefaultValue(1);
+            entity.Property(e => e.BandDescriptorsJson).HasColumnName("band_descriptors_json").HasColumnType("jsonb");
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.HasIndex(e => e.RubricId).HasDatabaseName("ix_rubric_criteria_rubric");
 

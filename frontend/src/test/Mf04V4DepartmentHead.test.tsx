@@ -1662,4 +1662,99 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
     expect(officialBlueprintService.save).toHaveBeenCalledTimes(1)
   })
+
+  it('applies 1-click PEN 4-Part standard preset, locks AI_ROLEPLAY maxReRecordings to 0, and preserves slot-level Interactive rubric on save', async () => {
+    const qtCloze = makeQuestionType('qt-cloze', 'Đọc từ khuyết (Part 1)', 'ORAL_CLOZE_READ_ALOUD', {
+      code: 'READ_ALOUD_CLOZE',
+    })
+    const qtRead = makeQuestionType('qt-read', 'Đọc hiểu 3 câu (Part 2.1)', 'STIMULUS_MULTI_ORAL', {
+      code: 'READING_MULTI_ORAL',
+    })
+    const qtListen = makeQuestionType('qt-listen', 'Nghe hiểu 5 câu (Part 2.2)', 'STIMULUS_MULTI_ORAL', {
+      code: 'LISTENING_SPEAKING',
+    })
+    const qtWrite = makeQuestionType('qt-write', 'Viết luận 2 đoạn (Part 3)', 'TEXT_WRITING', {
+      code: 'ENGLISH_WRITING',
+    })
+    const qtRepro = makeQuestionType('qt-repro', 'Trình bày lại Part 3 (Part 4A)', 'ORAL_REPRODUCTION', {
+      code: 'ORAL_REPRODUCTION',
+    })
+    const qtRole = makeQuestionType('qt-role', 'Đóng vai AI (Part 4B)', 'AI_ROLEPLAY', {
+      code: 'AI_ROLEPLAY',
+    })
+    const qtAudioQa = makeQuestionType('qt-aqa', 'Nghe & Trả lời 2 câu (Part 4C)', 'AUDIO_PROMPT_ORAL', {
+      code: 'AUDIO_QA',
+    })
+
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
+      qtCloze,
+      qtRead,
+      qtListen,
+      qtWrite,
+      qtRepro,
+      qtRole,
+      qtAudioQa,
+    ])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: false,
+      blueprint: null,
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      createdNewVersion: false,
+      previousStructureId: null,
+      blueprint: makeBlueprint({ courseCode: 'ENT104' }),
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-ent" courseCode="ENT104" />)
+    const presetBtn = await screen.findByRole('button', {
+      name: /Áp mẫu PEN chuẩn \(4 Phần · 8 Vị trí · 60p\)/i,
+    })
+    fireEvent.click(presetBtn)
+
+    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(screen.getByText(/4 Phần · 8\/20 câu · 60\/180 phút/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    await waitFor(() => expect(officialBlueprintService.save).toHaveBeenCalledTimes(1))
+
+    const [, payload] = vi.mocked(officialBlueprintService.save).mock.calls[0]
+    expect(payload.sections).toHaveLength(4)
+    expect(payload.sections.map((s) => s.durationMinutes)).toEqual([5, 17, 30, 8])
+    // Part 1: 2 Cloze slots (5..5 items, 1 re-recording, no section rubric)
+    expect(payload.sections[0].rubric).toBeNull()
+    expect(payload.sections[0].slots[0]).toEqual(
+      expect.objectContaining({
+        minSubItems: 5,
+        maxSubItems: 5,
+        maxReRecordings: 1,
+        allowRecordingPlayback: true,
+      }),
+    )
+    // Part 2: Monologue 4-criteria CEFR rubric
+    expect(payload.sections[1].rubric?.criteria).toHaveLength(4)
+    // Part 3: PEN Writing 4-criteria rubric, maxReRecordings=0, allowRecordingPlayback=false
+    expect(payload.sections[2].rubric?.criteria).toHaveLength(4)
+    expect(payload.sections[2].slots[0]).toEqual(
+      expect.objectContaining({
+        maxReRecordings: 0,
+        allowRecordingPlayback: false,
+      }),
+    )
+    // Part 4: Monologue 4-criteria on Section; Slot 4B (AI_ROLEPLAY) locks maxReRecordings=0 + carries 5-criteria Interactive rubric
+    expect(payload.sections[3].rubric?.criteria).toHaveLength(4)
+    expect(payload.sections[3].slots[1]).toEqual(
+      expect.objectContaining({
+        maxReRecordings: 0,
+        allowRecordingPlayback: true,
+        hasFollowUp: true,
+        maxFollowUpQuestions: 2,
+        rubric: expect.objectContaining({
+          criteria: expect.arrayContaining([
+            expect.objectContaining({ criterionName: 'Interaction' }),
+          ]),
+        }),
+      }),
+    )
+    expect(payload.sections[3].slots[1].rubric?.criteria).toHaveLength(5)
+  })
 })

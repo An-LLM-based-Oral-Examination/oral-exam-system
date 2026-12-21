@@ -48,6 +48,36 @@ export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> 
 export const NETWORK_ERROR_TOAST =
   'Không thể kết nối với máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.'
 
+const AXIOS_TIMEOUT_MESSAGE_REGEX = /timeout of \d+\s*ms exceeded/i
+export const TIMEOUT_ERROR_MESSAGE =
+  'Yêu cầu xử lý quá lâu (hết thời gian chờ). Vui lòng thử lại sau.'
+
+export function isTimeoutError(error: unknown): boolean {
+  const code = extractProblemErrorCode(error)?.toUpperCase()
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') return true
+  if (typeof error === 'string') return AXIOS_TIMEOUT_MESSAGE_REGEX.test(error)
+  if (typeof error === 'object' && error !== null) {
+    if (
+      'detail' in error &&
+      typeof error.detail === 'string' &&
+      AXIOS_TIMEOUT_MESSAGE_REGEX.test(error.detail)
+    ) {
+      return true
+    }
+    if (error instanceof Error && AXIOS_TIMEOUT_MESSAGE_REGEX.test(error.message)) {
+      return true
+    }
+    if (
+      'message' in error &&
+      typeof error.message === 'string' &&
+      AXIOS_TIMEOUT_MESSAGE_REGEX.test(error.message)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export function extractProblemErrorCode(error: unknown): string | null {
   if (typeof error === 'object' && error !== null) {
     if ('code' in error && typeof error.code === 'string' && error.code.trim()) {
@@ -134,6 +164,7 @@ function humanizeTechnicalTerms(detail: string): string {
 
 /** Câu người dùng đọc được. Lỗi mạng và chi tiết nội bộ được thay bằng fallback. */
 export function userMessage(error: unknown, fallback: string) {
+  if (isTimeoutError(error)) return TIMEOUT_ERROR_MESSAGE
   if (isNetworkError(error)) return fallback
   const detail = stripLeadingErrorPrefixes(readDetail(error))
   const mappedDetail = mapKnownErrorCode(detail)
@@ -147,6 +178,7 @@ export function userMessage(error: unknown, fallback: string) {
 }
 
 export function clarifyToastText(message: string) {
+  if (isTimeoutError(message)) return TIMEOUT_ERROR_MESSAGE
   if (isNetworkError(message)) return NETWORK_ERROR_TOAST
   const detail = stripLeadingErrorPrefixes(message)
   const mappedDetail = mapKnownErrorCode(detail)

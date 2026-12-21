@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Commands;
@@ -51,17 +52,17 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
         }
 
-        var examSet = await context.ExamSets
+        var rawExamSet = await context.ExamSets
             .AsNoTracking()
             .AsSplitQuery()
             .Where(es => es.Id == request.ExamSetId)
-            .Select(es => new ExamSetDto
+            .Select(es => new
             {
-                Id = es.Id,
-                AssignmentId = es.AssignmentId,
-                StructureId = es.StructureId,
+                es.Id,
+                es.AssignmentId,
+                es.StructureId,
                 StructureVersion = es.Structure.Version,
-                CourseId = es.CourseId,
+                es.CourseId,
                 CourseCode = es.Course.Code,
                 SessionId = es.IsSampleSet
                     ? (Guid?)null
@@ -72,51 +73,47 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                             .OrderByDescending(ss => ss.HandedOverAt)
                             .Select(ss => (Guid?)ss.SessionId)
                             .FirstOrDefault()),
-                CreatedBy = es.CreatedBy,
-                SetCode = es.SetCode,
-                Status = es.Status,
-                ApprovedBy = es.ApprovedBy,
-                ReviewNotes = es.ReviewNotes,
-                SubmittedAt = es.SubmittedAt,
-                ApprovedAt = es.ApprovedAt,
+                es.CreatedBy,
+                es.SetCode,
+                es.Status,
+                es.ApprovedBy,
+                es.ReviewNotes,
+                es.SubmittedAt,
+                es.ApprovedAt,
                 HandedOverAt = es.SessionSets
                     .Where(ss => ss.RevokedAt == null)
                     .OrderByDescending(ss => ss.HandedOverAt)
                     .Select(ss => (DateTime?)ss.HandedOverAt)
                     .FirstOrDefault(),
-                GeneratedAt = es.GeneratedAt,
-                IsSampleSet = es.IsSampleSet,
-                IsActive = es.IsActive,
-                OverlapSeverity = "NONE",
-                YellowOverlapRatio = 0m,
+                es.GeneratedAt,
+                es.IsSampleSet,
+                es.IsActive,
                 Questions = es.ExamSetQuestions
                     .OrderBy(esq => esq.OrderIndex)
-                    .Select(esq => new ExamSetQuestionItemDto
+                    .Select(esq => new
                     {
                         QuestionId = esq.ExamQuestionId,
                         SourceQuestionId = esq.SourceQuestionId ?? esq.ExamQuestion.OriginQuestionId,
-                        StructureSlotId = esq.StructureSlotId,
-                        SectionId = esq.StructureSlot != null ? esq.StructureSlot.SectionId : null,
-                        SectionOrderIndex = esq.StructureSlot != null ? esq.StructureSlot.Section.OrderIndex : null,
+                        esq.StructureSlotId,
+                        SectionId = esq.StructureSlot != null ? (Guid?)esq.StructureSlot.SectionId : null,
+                        SectionOrderIndex = esq.StructureSlot != null ? (int?)esq.StructureSlot.Section.OrderIndex : null,
                         SectionTitle = esq.StructureSlot != null ? esq.StructureSlot.Section.Title : null,
                         SectionScoringRuleNotes = esq.StructureSlot != null ? esq.StructureSlot.Section.ScoringRuleNotes : null,
                         SectionAuthoringGuidelineNotes = esq.StructureSlot != null ? esq.StructureSlot.Section.AuthoringGuidelineNotes : null,
-                        SlotOrderInSection = esq.StructureSlot != null ? esq.StructureSlot.SlotOrderInSection : null,
+                        SlotOrderInSection = esq.StructureSlot != null ? (int?)esq.StructureSlot.SlotOrderInSection : null,
                         SlotScoringRuleNotes = esq.StructureSlot != null ? esq.StructureSlot.ScoringRuleNotes : null,
                         SlotAuthoringGuidelineNotes = esq.StructureSlot != null ? esq.StructureSlot.AuthoringGuidelineNotes : null,
-                        QuestionTypeId = esq.ExamQuestion.QuestionTypeId,
-                        QuestionTypeName = null,
-                        ArchetypeCode = QuestionArchetype.OralStandard,
-                        MaxPoints = esq.StructureSlot != null ? esq.StructureSlot.MaxPoints : null,
-                        Source = esq.ExamQuestion.Source,
-                        IsBankQuestion = esq.IsBankQuestion,
-                        KeyPoints = esq.ExamQuestion.KeyPoints,
-                        SampleAnswer = esq.ExamQuestion.SampleAnswer,
-                        ImageUrl = esq.ExamQuestion.ImageUrl,
-                        ImageDescription = esq.ExamQuestion.ImageDescription,
-                        AudioObjectKey = esq.ExamQuestion.AudioObjectKey,
+                        QuestionTypeId = (Guid?)esq.ExamQuestion.QuestionTypeId,
+                        MaxPoints = esq.StructureSlot != null ? (decimal?)esq.StructureSlot.MaxPoints : null,
+                        esq.ExamQuestion.Source,
+                        esq.IsBankQuestion,
+                        esq.ExamQuestion.KeyPoints,
+                        esq.ExamQuestion.SampleAnswer,
+                        esq.ExamQuestion.ImageUrl,
+                        esq.ExamQuestion.ImageDescription,
+                        esq.ExamQuestion.AudioObjectKey,
                         HasAudio = esq.ExamQuestion.AudioObjectKey != null && esq.ExamQuestion.AudioObjectKey.Trim() != "",
-                        AuthoringConfigJson = esq.ExamQuestion.AuthoringConfigJson,
+                        esq.ExamQuestion.AuthoringConfigJson,
                         ItemCount = esq.ExamQuestion.Items.Count(),
                         Items = esq.ExamQuestion.Items
                             .OrderBy(i => i.OrderIndex)
@@ -132,27 +129,113 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                         RubricName = esq.ExamQuestion.Rubric.Name,
                         RubricDescription = esq.ExamQuestion.Rubric.Description,
                         TotalMaxScore = esq.ExamQuestion.Rubric.TotalMaxScore,
-                        Criteria = esq.ExamQuestion.Rubric.Criteria.OrderBy(r => r.OrderIndex).Select(r => new PaperCriterionDto(
-                            r.CriterionName, r.Description, r.MaxScore, r.Weight, r.BloomLevel, r.OrderIndex)).ToList(),
-                        OrderIndex = esq.OrderIndex,
-                        Title = esq.ExamQuestion.Title,
-                        Content = esq.ExamQuestion.Content,
-                        BloomLevel = esq.ExamQuestion.BloomLevel,
-                        Difficulty = esq.ExamQuestion.Difficulty,
-                        IsDuplicate = false,
-                        DuplicateInSets = new List<string>(),
-                        OverlapSeverity = "NONE",
-                        BankCurationStatus = esq.ExamQuestion.BankCurationStatus,
-                        CloId = esq.ExamQuestion.CloId
+                        Criteria = esq.ExamQuestion.Rubric.Criteria
+                            .OrderBy(r => r.OrderIndex)
+                            .Select(r => new
+                            {
+                                r.CriterionName,
+                                r.Description,
+                                r.MaxScore,
+                                r.Weight,
+                                r.BloomLevel,
+                                r.OrderIndex,
+                                r.BandDescriptorsJson
+                            })
+                            .ToList(),
+                        esq.OrderIndex,
+                        esq.ExamQuestion.Title,
+                        esq.ExamQuestion.Content,
+                        esq.ExamQuestion.BloomLevel,
+                        esq.ExamQuestion.Difficulty,
+                        esq.ExamQuestion.BankCurationStatus,
+                        esq.ExamQuestion.CloId
                     })
                     .ToList()
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (examSet is null)
+        if (rawExamSet is null)
         {
             return Result<ExamSetDto>.Failure(OfficialExamErrors.ExamSetNotFound);
         }
+
+        var examSet = new ExamSetDto
+        {
+            Id = rawExamSet.Id,
+            AssignmentId = rawExamSet.AssignmentId,
+            StructureId = rawExamSet.StructureId,
+            StructureVersion = rawExamSet.StructureVersion,
+            CourseId = rawExamSet.CourseId,
+            CourseCode = rawExamSet.CourseCode,
+            SessionId = rawExamSet.SessionId,
+            CreatedBy = rawExamSet.CreatedBy,
+            SetCode = rawExamSet.SetCode,
+            Status = rawExamSet.Status,
+            ApprovedBy = rawExamSet.ApprovedBy,
+            ReviewNotes = rawExamSet.ReviewNotes,
+            SubmittedAt = rawExamSet.SubmittedAt,
+            ApprovedAt = rawExamSet.ApprovedAt,
+            HandedOverAt = rawExamSet.HandedOverAt,
+            GeneratedAt = rawExamSet.GeneratedAt,
+            IsSampleSet = rawExamSet.IsSampleSet,
+            IsActive = rawExamSet.IsActive,
+            OverlapSeverity = "NONE",
+            YellowOverlapRatio = 0m,
+            Questions = rawExamSet.Questions
+                .Select(q => new ExamSetQuestionItemDto
+                {
+                    QuestionId = q.QuestionId,
+                    SourceQuestionId = q.SourceQuestionId,
+                    StructureSlotId = q.StructureSlotId,
+                    SectionId = q.SectionId,
+                    SectionOrderIndex = q.SectionOrderIndex,
+                    SectionTitle = q.SectionTitle,
+                    SectionScoringRuleNotes = q.SectionScoringRuleNotes,
+                    SectionAuthoringGuidelineNotes = q.SectionAuthoringGuidelineNotes,
+                    SlotOrderInSection = q.SlotOrderInSection,
+                    SlotScoringRuleNotes = q.SlotScoringRuleNotes,
+                    SlotAuthoringGuidelineNotes = q.SlotAuthoringGuidelineNotes,
+                    QuestionTypeId = q.QuestionTypeId,
+                    QuestionTypeName = null,
+                    ArchetypeCode = QuestionArchetype.OralStandard,
+                    MaxPoints = q.MaxPoints,
+                    Source = q.Source,
+                    IsBankQuestion = q.IsBankQuestion,
+                    KeyPoints = q.KeyPoints,
+                    SampleAnswer = q.SampleAnswer,
+                    ImageUrl = q.ImageUrl,
+                    ImageDescription = q.ImageDescription,
+                    AudioObjectKey = q.AudioObjectKey,
+                    HasAudio = q.HasAudio,
+                    AuthoringConfigJson = q.AuthoringConfigJson,
+                    ItemCount = q.ItemCount,
+                    Items = q.Items,
+                    RubricName = q.RubricName,
+                    RubricDescription = q.RubricDescription,
+                    TotalMaxScore = q.TotalMaxScore,
+                    Criteria = q.Criteria
+                        .Select(r => new PaperCriterionDto(
+                            r.CriterionName,
+                            r.Description,
+                            r.MaxScore,
+                            r.Weight,
+                            r.BloomLevel,
+                            r.OrderIndex,
+                            RubricBandDescriptorHelper.Parse(r.BandDescriptorsJson)))
+                        .ToList(),
+                    OrderIndex = q.OrderIndex,
+                    Title = q.Title,
+                    Content = q.Content,
+                    BloomLevel = q.BloomLevel,
+                    Difficulty = q.Difficulty,
+                    IsDuplicate = false,
+                    DuplicateInSets = new List<string>(),
+                    OverlapSeverity = "NONE",
+                    BankCurationStatus = q.BankCurationStatus,
+                    CloId = q.CloId
+                })
+                .ToList()
+        };
 
         var detailTypeIds = examSet.Questions
             .Where(q => q.QuestionTypeId.HasValue && q.QuestionTypeId.Value != Guid.Empty)

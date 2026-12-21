@@ -1,4 +1,4 @@
-import type { AuditEvidenceItem, ExamShift } from '@/types/officialExam.types'
+import type { AuditEvidenceItem, AuditMainSubmissionItem, ExamShift } from '@/types/officialExam.types'
 import { isAbsentOverrideReason, isSuspendedOverrideReason } from '@/components/examination-officer/eoFormatters'
 import { CONFIDENCE_THRESHOLD, submissionNeedsAttention } from './reviewSections'
 
@@ -186,10 +186,19 @@ export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenc
     evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
 }
 
+export function isRealMainSubmission(
+  sub: Pick<AuditMainSubmissionItem, 'answerStatus' | 'submissionId'>,
+): boolean {
+  return sub.answerStatus !== 'MISSING' && !sub.submissionId.startsWith('missing:')
+}
+
 export function hasCandidateSubmissions(
   candidate: Pick<AuditEvidenceItem, 'submissionId' | 'mainSubmissions'>,
 ): boolean {
-  return Boolean(candidate.submissionId) || Boolean(candidate.mainSubmissions?.length)
+  return (
+    Boolean(candidate.submissionId) ||
+    Boolean(candidate.mainSubmissions?.some((sub) => isRealMainSubmission(sub)))
+  )
 }
 
 export function isZeroSubmissionKioskAutoLocked(
@@ -210,9 +219,21 @@ export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, p
   if (!isKioskAutoLocked(candidate) && !candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
   if (!published && !candidate.isLocked && pendingPronunciationCount(candidate)) return 'attention'
   if (candidate.isManuallyReviewed) return 'reviewed'
-  // Saving the last word must keep this ticket in the drawer until the lecturer locks it.
+  // Saving the last word must keep this ticket in the drawer until the lecturer locks it,
+  // unless Azure PA auto-approved all Cloze items cleanly without any manual edits.
+  const clozedSubs = (candidate.mainSubmissions ?? []).filter(
+    (sub) => sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && sub.questionItemId && sub.answerStatus === 'RECORDED',
+  )
+  const isAutoApprovedCloze =
+    clozedSubs.length > 0 &&
+    pendingPronunciationCount(candidate) === 0 &&
+    !candidate.auditedByName &&
+    !candidate.overrideReason &&
+    (candidate.finalScore == null || candidate.aiScore == null || candidate.finalScore === candidate.aiScore) &&
+    (candidate.pronunciationAssessmentStatus === 'AVAILABLE' ||
+      clozedSubs.every((sub) => sub.pronunciationAssessmentStatus === 'AVAILABLE'))
   if (!published && !candidate.isLocked && ['AI_GRADED', 'AUDITED'].includes(candidate.status.toUpperCase()) &&
-    candidate.mainSubmissions?.some(sub => sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && sub.questionItemId && sub.answerStatus === 'RECORDED')) {
+    clozedSubs.length > 0 && !isAutoApprovedCloze) {
     return 'attention'
   }
   const finalized = candidate.isLocked || published

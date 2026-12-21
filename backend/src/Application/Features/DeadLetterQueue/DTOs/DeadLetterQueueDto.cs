@@ -16,4 +16,10 @@ public class DeadLetterQueueDto
     public string? ResolutionNotes { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
+    public string? StudentCode { get; set; }
+    public Guid? TicketId { get; set; }
+    public Guid? SubmissionId { get; set; }
+    public Guid? ShiftId { get; set; }
+    public string? ShiftName { get; set; }
+    public string? RoomLab { get; set; }
 }

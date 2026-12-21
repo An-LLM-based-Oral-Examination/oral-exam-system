@@ -29,7 +29,6 @@ import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { QuestionImage } from '@/components/question/QuestionImage'
 import { QuestionAudioStimulusField } from './QuestionAudioStimulusField'
 import { ClozePassagesEditor } from './ClozePassagesEditor'
-import { ReadingWordsEditor } from './ReadingWordsEditor'
 import { QuestionSubItemsEditor } from './QuestionSubItemsEditor'
 import { roundWeight } from '@/lib/questionValidation'
 import { extractClipboardImageFile, useDocumentImagePaste } from '@/lib/questionImageClipboard'
@@ -50,6 +49,7 @@ import {
   questionErrors,
   slotRequiresAudio,
   slotToConstraints,
+  synthesizeClozeSampleAnswer,
   type PaperQuestionDraft,
   type QuestionSlot,
 } from '@/lib/examPaperAuthoring'
@@ -72,6 +72,7 @@ function buildWritingConfigJson(minRaw: string, maxRaw: string): string | null {
 export function PaperQuestionFields({
   courseId,
   courseCode,
+  academicProgramCode,
   slot,
   index,
   clos,
@@ -85,6 +86,7 @@ export function PaperQuestionFields({
 }: {
   courseId?: string
   courseCode?: string
+  academicProgramCode?: string | null
   slot: QuestionSlot
   index: number
   clos: CourseClo[]
@@ -98,16 +100,29 @@ export function PaperQuestionFields({
 }) {
   const q = slot.question
   const cloze = slot.itemGroups?.[0]?.passageCount
-  const isEnglishCourse = isEnglishCourseCode(courseCode)
+  const isEnglishCourse = isEnglishCourseCode(courseCode, academicProgramCode)
   const readOnly = q.origin === 'bank'
-  const canEditImage = q.origin === 'manual'
+  const canEditImage = q.origin === 'manual' && !isEnglishCourse
+  const showImageSection = !isEnglishCourse || Boolean(q.imageUrl)
   const slotConstraints = slotToConstraints(slot)
   const resolvedArchetype = normalizeQuestionArchetype(slot.archetypeCode ?? q.archetypeCode)
   const archetypeMeta = getArchetypeMeta(resolvedArchetype)
+  const isClozeArchetype = resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD'
   const isTextWriting = resolvedArchetype === 'TEXT_WRITING'
   const hasSlotMaxAudioPlays = slotRequiresAudio(slot)
   const itemAudio = resolvedArchetype === 'AUDIO_PROMPT_ORAL'
   const requiresAudio = !itemAudio && hasSlotMaxAudioPlays
+  const showTtsPreview =
+    !isTextWriting &&
+    !itemAudio &&
+    !isClozeArchetype &&
+    resolvedArchetype !== 'ORAL_REPRODUCTION' &&
+    resolvedArchetype !== 'AI_ROLEPLAY' &&
+    !(resolvedArchetype === 'STIMULUS_MULTI_ORAL' && hasSlotMaxAudioPlays)
+  const hasLockedBlueprintRubric =
+    !isClozeArchetype && Boolean(slot.blueprintRubric && slot.blueprintRubric.criteria.length >= 2)
+  const hideStepTwoRubric = isClozeArchetype || hasLockedBlueprintRubric
+  const effectiveStep: 1 | 2 = hideStepTwoRubric ? 1 : slot.step
   const showAudioField =
     !itemAudio &&
     (requiresAudio ||
@@ -189,7 +204,9 @@ export function PaperQuestionFields({
     try {
       await speechService.speak(text, {
         preferExpressive: true,
-        stylePrompt: isLanguageCourse(courseCode) ? 'ent_natural_stress' : 'examiner_clear',
+        stylePrompt: isLanguageCourse(courseCode, academicProgramCode)
+          ? 'ent_natural_stress'
+          : 'examiner_clear',
       })
     } catch (ttsError) {
       if (!isSpeechPlaybackCancellation(ttsError)) {
@@ -352,17 +369,19 @@ export function PaperQuestionFields({
         slotScoringRuleNotes={slot.slotScoringRuleNotes}
         slotAuthoringGuidelineNotes={slot.slotAuthoringGuidelineNotes}
       />
-      <TwoStepProgress
-        label={`Tiến độ soạn câu ${index + 1}`}
-        step={slot.step}
-        steps={[
-          { id: 1, title: 'Nội dung' },
-          { id: 2, title: 'Barem rubric' },
-        ]}
-        disabled={busy}
-        canAdvance
-        onStepChange={onStep}
-      />
+      {!hideStepTwoRubric && (
+        <TwoStepProgress
+          label={`Tiến độ soạn câu ${index + 1}`}
+          step={effectiveStep}
+          steps={[
+            { id: 1, title: 'Nội dung' },
+            { id: 2, title: 'Barem rubric' },
+          ]}
+          disabled={busy}
+          canAdvance
+          onStepChange={onStep}
+        />
+      )}
       <fieldset disabled={busy} className="min-w-0 space-y-[10px] disabled:opacity-70">
         {readOnly && (!archetypeMeta.isSimpleStandard || showAudioField || showSubItemsEditor || showWritingConfig) && (
           <div className="flex items-start gap-2 rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2 text-xs text-[#1E3A5F]">
@@ -374,7 +393,7 @@ export function PaperQuestionFields({
             </span>
           </div>
         )}
-        {slot.step === 1 ? (
+        {effectiveStep === 1 ? (
           <>
             {!isEnglishCourse && (
             <div
@@ -458,16 +477,41 @@ export function PaperQuestionFields({
                 />
                 <FieldError message={errors.title} />
               </label>
-              {cloze ? <ClozePassagesEditor passages={cloze} total={slotMinItems} content={q.content} items={q.items ?? []}
-                disabled={busy || readOnly} error={errors.content ?? errors.items}
-                onChange={(content, items) => { touch('content'); touch('items'); update({content,items}) }} /> : <>
+              {isClozeArchetype ? (
+                <ClozePassagesEditor
+                  freeform={!cloze}
+                  passages={cloze ?? 1}
+                  total={
+                    cloze
+                      ? slotMinItems > 0
+                        ? slotMinItems
+                        : Math.max(q.items?.length ?? 0, 1)
+                      : Math.max(q.items?.length ?? 0, 1)
+                  }
+                  content={q.content}
+                  items={q.items ?? []}
+                  disabled={busy || readOnly}
+                  error={errors.content ?? errors.items}
+                  onChange={(content, items) => {
+                    touch('content')
+                    touch('items')
+                    update({
+                      content,
+                      items,
+                      ...(items.length > 0
+                        ? { sampleAnswer: synthesizeClozeSampleAnswer(q.sampleAnswer, items) }
+                        : {}),
+                    })
+                  }}
+                />
+              ) : <>
               <TextareaField
                 label={resolvedArchetype === 'AI_ROLEPLAY' ? 'Tình huống dành cho sinh viên'
                   : resolvedArchetype === 'STIMULUS_MULTI_ORAL' && hasSlotMaxAudioPlays ? 'Thông báo hiển thị cho sinh viên'
                   : resolvedArchetype === 'STIMULUS_MULTI_ORAL' ? 'Nội dung bài đọc'
                   : itemAudio ? 'Mô tả nội bộ (ẩn khi thi)' : 'Nội dung câu hỏi'}
                 labelAction={
-                  isTextWriting || itemAudio ? undefined : (
+                  showTtsPreview ? (
                     <button
                       type="button"
                       onClick={() => void handlePreviewTts()}
@@ -481,7 +525,7 @@ export function PaperQuestionFields({
                       )}
                       {isTestingTts ? 'Dừng nghe thử' : 'Nghe thử TTS'}
                     </button>
-                  )
+                  ) : undefined
                 }
                 className="h-[calc(3lh+1.25rem+2px)] min-h-0 resize-none overflow-y-auto"
                 onBlur={() => touch('content')}
@@ -492,7 +536,7 @@ export function PaperQuestionFields({
                 onChange={(e) => update({ content: e.target.value })}
                 error={errors.content}
               />
-              {!isTextWriting && !itemAudio && (
+              {showTtsPreview && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-[#1E3A5F]">
                     Mẹo đọc TTS: bọc{' '}
@@ -509,7 +553,7 @@ export function PaperQuestionFields({
               )}
               </>}
               <div className="grid min-w-0 gap-y-[10px] [&>*]:min-w-0">
-              {(canEditImage || q.imageUrl || !readOnly) && (
+              {showImageSection && (canEditImage || q.imageUrl || !readOnly) && (
               <div className={cn('space-y-[10px] rounded-xl border border-[#9EB7D2] bg-[#F8FBFE] p-3.5',
                 (imageError || errors.imageUrl) && fieldInvalidClass)}>
                 <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 border-b border-[#DCE8F2] pb-2">
@@ -565,7 +609,9 @@ export function PaperQuestionFields({
                 !readOnly && (
                   <div className="space-y-2">
                     <p className="text-xs text-[#1E3A5F]">
-                      Câu hỏi nguồn AI không hỗ trợ đính kèm hình ảnh.
+                      {isEnglishCourse && q.origin !== 'ai'
+                        ? 'Môn Tiếng Anh không đính kèm thêm ảnh mới (bấm Bỏ ảnh nếu muốn gỡ ảnh cũ).'
+                        : 'Câu hỏi nguồn AI không hỗ trợ đính kèm hình ảnh.'}
                     </p>
                     {(q.imageUrl || q.imageDescription) && (
                       <button
@@ -621,19 +667,7 @@ export function PaperQuestionFields({
               </div>
               <PaperPresentationFields slot={slot} disabled={busy||readOnly} error={errors.authoringConfig}
                onChange={json=>update({authoringConfigJson:json})}/>
-              {cloze ? null : showSubItemsEditor && resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' ? (
-                <ReadingWordsEditor
-                  items={q.items ?? []}
-                  min={slotMinItems}
-                  max={slotMaxItems}
-                  disabled={busy || readOnly}
-                  errors={errors}
-                  onChange={items => {
-                    touch('items')
-                    update({ items })
-                  }}
-                />
-              ) : showSubItemsEditor && (
+              {isClozeArchetype ? null : showSubItemsEditor && (
                 <QuestionSubItemsEditor
                   items={q.items ?? []}
                   groups={slot.itemGroups}
@@ -645,6 +679,8 @@ export function PaperQuestionFields({
                   disabled={busy}
                   supportsItemAudio={itemAudio || resolvedArchetype === 'STIMULUS_MULTI_ORAL'}
                   courseId={courseId}
+                  courseCode={courseCode}
+                  academicProgramCode={academicProgramCode}
                   questionId={q.id ?? null}
                   onUploading={onUploading}
                   errors={errors}
@@ -724,6 +760,38 @@ export function PaperQuestionFields({
                   <FieldError message={errors.authoringConfig} />
                 </div>
               )}
+              {isClozeArchetype ? (
+                <div className="space-y-2">
+                  <div className="rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2 text-xs text-[#1E3A5F]">
+                    <strong className="text-[#0F2854]">Đáp án chấm phát âm tự động:</strong>{' '}
+                    {(q.items?.length ?? 0) > 0
+                      ? `Hệ thống tự trích ${(q.items ?? []).length} từ khuyết (${(q.items ?? []).map((it, idx) => `(${idx + 1}) ${it.promptText}`).join(', ')}) làm khóa chấm Azure Speech & hậu kiểm — không cần nhập đáp án mẫu hay Barem Rubric.`
+                      : 'Bôi đen ít nhất 1 từ trong đoạn văn ở trên để hệ thống tự sinh danh sách từ mục tiêu.'}
+                  </div>
+                  {(q.items?.length ?? 0) === 0 && (
+                    <details className="rounded-xl border border-[#DCE8F2] bg-[#F8FBFE] px-3 py-2">
+                      <summary className="cursor-pointer text-xs font-semibold text-[#1C4D8D]">
+                        Đáp án mẫu (tùy chọn — tự động sinh khi bôi đen từ khuyết)
+                      </summary>
+                      <textarea
+                        rows={2}
+                        value={q.sampleAnswer}
+                        readOnly={readOnly}
+                        onChange={(e) => update({ sampleAnswer: e.target.value })}
+                        placeholder="Chỉ cần nhập nếu không bôi đen từ khuyết ở trên..."
+                        onBlur={() => touch('sampleAnswer')}
+                        aria-label="Đáp án mẫu"
+                        aria-invalid={Boolean(errors.sampleAnswer)}
+                        className={cn(
+                          'mt-2 w-full max-w-full min-w-0 resize-none rounded-xl border border-[#4988C4] bg-white px-3 py-2 text-xs leading-relaxed text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30',
+                          errors.sampleAnswer && fieldInvalidClass,
+                        )}
+                      />
+                      <FieldError message={errors.sampleAnswer} />
+                    </details>
+                  )}
+                </div>
+              ) : (
               <label className="block min-w-0">
                 <span
                   className={cn(
@@ -757,6 +825,8 @@ export function PaperQuestionFields({
                 />
                 <FieldError message={errors.sampleAnswer} />
               </label>
+              )}
+              {!isEnglishCourse && !isClozeArchetype && (
               <details className="min-w-0">
                 <summary className="cursor-pointer text-sm font-semibold text-[#0F2854]">
                   Ý chính (tùy chọn)
@@ -771,7 +841,47 @@ export function PaperQuestionFields({
                   className="mt-1.5 h-[calc(3lh+1.25rem+2px)] w-full max-w-full min-w-0 resize-none overflow-y-auto rounded-xl border border-[#4988C4] bg-white px-3 py-2.5 text-sm leading-relaxed text-[#0F2854] transition outline-none focus:border-[#4988C4] focus:ring-2 focus:ring-[#4988C4]/30"
                 />
               </details>
+              )}
+              {hasLockedBlueprintRubric && slot.blueprintRubric && (
+                <details className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5">
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#0F2854]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Lock className="size-3.5 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                      Barem chấm điểm theo Khung đề TBM: {slot.blueprintRubric.name}
+                    </span>
+                    <span className={ds.successChip}>
+                      {slot.blueprintRubric.criteria.length} tiêu chí · 10.00 đ
+                    </span>
+                  </summary>
+                  <div className="mt-2.5 space-y-1.5 border-t border-[#D4E2F0] pt-2.5 text-xs text-[#1E3A5F]">
+                    {slot.blueprintRubric.criteria.map((c, cIdx) => (
+                      <div key={cIdx} className="rounded-lg border border-[#DCE8F2] bg-white px-2.5 py-1.5">
+                        <div className="flex items-center justify-between gap-2 font-semibold text-[#0F2854]">
+                          <span>{c.criterionName}</span>
+                          <span className="font-mono text-[#1C4D8D]">{c.maxScore.toFixed(2)} đ</span>
+                        </div>
+                        {c.description && <p className="mt-0.5 text-[11px] text-[#49698C]">{c.description}</p>}
+                        {c.bandDescriptors && c.bandDescriptors.length > 0 && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-[11px] font-semibold text-[#1C4D8D]">
+                              Xem mô tả mức Band ({c.bandDescriptors.length} mức)
+                            </summary>
+                            <div className="mt-1 space-y-1 pl-2 text-[11px]">
+                              {c.bandDescriptors.map((b, bIdx) => (
+                                <p key={bIdx}>
+                                  <strong className="font-mono text-[#0F2854]">Band {b.band}:</strong> {b.descriptor}
+                                </p>
+                              ))}
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
             </section>
+            {!hideStepTwoRubric && (
             <div className="mt-0! flex justify-end">
               <button
                 type="button"
@@ -781,6 +891,7 @@ export function PaperQuestionFields({
                 Barem <ArrowRight className="size-4" aria-hidden="true" />
               </button>
             </div>
+            )}
           </>
         ) : (
           <>

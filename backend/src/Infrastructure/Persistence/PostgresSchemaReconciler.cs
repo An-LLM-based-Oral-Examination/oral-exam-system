@@ -755,6 +755,8 @@ $reconcile_post$;
                 ("pronunciation_assessments", "uq_pronunciation_assessments_exam_submission_id", true),
                 ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId_Status", false),
                 ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId", true),
+                ("exam_structure_sections", "ix_exam_structure_sections_rubric", false),
+                ("exam_structure_slots", "ix_exam_structure_slots_rubric", false),
                 ("pending_recording_deletions", "IX_pending_recording_deletions_delete_after_utc", false),
                 ("recording_takes", "IX_recording_takes_object_key", true)
             };
@@ -1005,7 +1007,10 @@ $reconcile_post$;
                 ("student_exam_tickets", "last_sync_at"),
                 ("exam_recovery_incidents", "CompensationSeconds"),
                 ("pending_recording_deletions", "object_key"),
-                ("pending_recording_deletions", "delete_after_utc")
+                ("pending_recording_deletions", "delete_after_utc"),
+                ("exam_structure_sections", "rubric_id"),
+                ("exam_structure_slots", "rubric_id"),
+                ("rubric_criteria", "band_descriptors_json")
             };
             var pr101ColumnsSql = string.Join(", ", requiredPr101Columns.Select(c => $"'{c.Table}.{c.Column}'"));
             cmd.CommandText = $"""

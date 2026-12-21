@@ -377,9 +377,67 @@ export function getDefaultGradingMode(archetype: QuestionArchetype): SlotGrading
   return getArchetypeMeta(archetype).defaultGradingMode
 }
 
-export function isEnglishCourseCode(courseCode?: string | null): boolean {
+export function inferQuestionArchetype(options: {
+  archetypeCode?: unknown
+  questionTypeCode?: string | null
+  itemGroups?: ReadonlyArray<{ passageCount?: number | null }> | null
+  gradingMode?: unknown
+}): QuestionArchetype {
+  const explicit = normalizeNullableQuestionArchetype(options.archetypeCode)
+  if (explicit) return explicit
+
+  const normalizedTypeCode = options.questionTypeCode?.trim().toUpperCase() ?? ''
+  if (normalizedTypeCode === 'READ_ALOUD_CLOZE') return 'ORAL_CLOZE_READ_ALOUD'
+  if (
+    normalizedTypeCode === 'READING_MULTI_ORAL' ||
+    normalizedTypeCode === 'LISTENING_SPEAKING' ||
+    normalizedTypeCode === 'CUE_CARD_MULTI'
+  ) {
+    return 'STIMULUS_MULTI_ORAL'
+  }
+  if (normalizedTypeCode === 'AUDIO_QA') return 'AUDIO_PROMPT_ORAL'
+  if (
+    normalizedTypeCode === 'WRITING' ||
+    normalizedTypeCode === 'TEXT_WRITING' ||
+    normalizedTypeCode === 'ESSAY'
+  ) {
+    return 'TEXT_WRITING'
+  }
+  if (
+    normalizedTypeCode === 'REPRODUCTION' ||
+    normalizedTypeCode === 'ORAL_REPRODUCTION'
+  ) {
+    return 'ORAL_REPRODUCTION'
+  }
+  if (normalizedTypeCode === 'ROLEPLAY' || normalizedTypeCode === 'AI_ROLEPLAY') {
+    return 'AI_ROLEPLAY'
+  }
+
+  if (Array.isArray(options.itemGroups) && options.itemGroups.length > 0) {
+    return options.itemGroups.some((g) => g?.passageCount != null)
+      ? 'ORAL_CLOZE_READ_ALOUD'
+      : 'STIMULUS_MULTI_ORAL'
+  }
+
+  const normalizedGradingMode = normalizeNullableSlotGradingMode(options.gradingMode)
+  if (normalizedGradingMode === 'TEXT_RUBRIC') return 'TEXT_WRITING'
+  if (normalizedGradingMode === 'CROSS_BLOCK_CHECK') return 'ORAL_REPRODUCTION'
+
+  return 'ORAL_STANDARD'
+}
+
+export function isEnglishCourseCode(
+  courseCode?: string | null,
+  academicProgramCode?: string | null,
+): boolean {
+  if (
+    academicProgramCode &&
+    /^(?:ENT|PEN|ENG)(?:\d{3}(?!\d))?$/i.test(academicProgramCode.trim())
+  ) {
+    return true
+  }
   if (!courseCode) return false
-  return /^(ENT|PEN)/i.test(courseCode.trim())
+  return /^(?:ENT|PEN|ENG)(?:$|\d{3}(?!\d))/i.test(courseCode.trim())
 }
 
 const ENGLISH_AUDIO_NATIVE_STIMULUS_CODES = new Set([
@@ -392,6 +450,7 @@ export function getDefaultGradingModeForQuestionType(
   archetype: QuestionArchetype,
   questionTypeCode?: string | null,
   courseCode?: string | null,
+  academicProgramCode?: string | null,
 ): SlotGradingMode {
   if (archetype === 'TEXT_WRITING') return 'TEXT_RUBRIC'
   if (archetype === 'ORAL_REPRODUCTION') return 'CROSS_BLOCK_CHECK'
@@ -404,7 +463,10 @@ export function getDefaultGradingModeForQuestionType(
   }
   if (archetype === 'STIMULUS_MULTI_ORAL') {
     const normalizedCode = questionTypeCode?.trim().toUpperCase() ?? ''
-    if (ENGLISH_AUDIO_NATIVE_STIMULUS_CODES.has(normalizedCode) || isEnglishCourseCode(courseCode)) {
+    if (
+      ENGLISH_AUDIO_NATIVE_STIMULUS_CODES.has(normalizedCode) ||
+      isEnglishCourseCode(courseCode, academicProgramCode)
+    ) {
       return 'AUDIO_NATIVE_RUBRIC'
     }
   }

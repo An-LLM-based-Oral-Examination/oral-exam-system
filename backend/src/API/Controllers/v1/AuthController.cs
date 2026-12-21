@@ -596,6 +596,7 @@ public class AuthController : ControllerBase
             AuthErrors.GoogleTokenInvalid => "GOOGLE_TOKEN_INVALID",
             AuthErrors.GoogleNonceInvalid => "GOOGLE_NONCE_INVALID",
             AuthErrors.CurrentPasswordWrong => "CURRENT_PASSWORD_WRONG",
+            AuthErrors.PasswordUnchanged => "PASSWORD_UNCHANGED",
             _ => "AUTH_FAILED"
         };
         problem.Extensions["traceId"] = HttpContext?.TraceIdentifier;

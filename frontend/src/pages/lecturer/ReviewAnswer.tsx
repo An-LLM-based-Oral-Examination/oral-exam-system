@@ -277,7 +277,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
 }) {
   const { activeSub, mainSubmissions, embedded, onEditPart, onEditWholeTicket, onQuickScore, isSavingQuickScore, targetId, showFinal } = props
   const words = questionParts(activeSub, mainSubmissions)
-  if (embedded && !targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length) {
+  if (!targetId && activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && words.length > 0) {
     return <WordReadingReview candidate={props.activeCandidate} words={words} selected={activeSub} parentQuestion={props.parentQuestion}
       onSelect={props.onPartChange} onEdit={onEditPart} onQuickScore={onQuickScore} isSavingQuickScore={isSavingQuickScore} enableKeyboardShortcuts={props.enableKeyboardShortcuts} />
   }
@@ -358,7 +358,7 @@ export function ReviewAnswer(props: ReviewAnswerProps & {
           </p>
         )}
         {submissionNeedsAttention(item) && <p className="rounded-lg bg-[#FFEEF0] px-3 py-2 text-sm font-semibold text-[#8C2836]">
-          {item.suspiciousReason?.trim() || (item.confidenceScore != null && item.confidenceScore < CONFIDENCE_THRESHOLD
+          {item.suspiciousReason?.replace(/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, '').trim() || (item.confidenceScore != null && item.confidenceScore < CONFIDENCE_THRESHOLD
             ? 'Độ tin cậy AI thấp. Kiểm tra phát âm hoặc chất lượng ghi âm.' : 'Ý này được đánh dấu cần kiểm tra.')}
         </p>}
         <SubmissionAnswer {...props} activeSub={item} activeMaxPoints={maximum} grouped />
@@ -514,6 +514,23 @@ function SubmissionAnswer({
   const activePronunciation = activeSub?.pronunciationAssessment ?? (!mainSubmissions.length ? activeCandidate.pronunciationAssessment : null) ?? null
   const activePronunciationStatus = activeSub ? activeSub.pronunciationAssessmentStatus : activeCandidate.pronunciationAssessmentStatus
   const shownPronunciationStatus = activePronunciationStatus === 'NOT_ENABLED' || unrecorded || activeIsTextWriting ? null : activePronunciationStatus ?? null
+  const clozePartCount = questionParts(activeSub, mainSubmissions).length
+  const clozePaWordCount =
+    activePronunciation?.words && activePronunciation.words.length > 0
+      ? activePronunciation.words.filter(
+          (w) => (w.errorType || '').toLowerCase() !== 'insertion',
+        ).length
+      : 0
+  const clozeWordDivisor = Math.max(clozePaWordCount || clozePartCount, 1)
+  const baseMaxPoints =
+    activeMaxPoints ?? activeSub?.effectiveMaxPoints ?? activeSub?.maxPoints ?? null
+  const resolvedMaxWordPoints =
+    activeSub?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' &&
+    !activeSub.questionItemId &&
+    baseMaxPoints != null &&
+    baseMaxPoints > 0
+      ? Math.round((baseMaxPoints / clozeWordDivisor) * 100) / 100
+      : activeMaxPoints
   if (embedded && activeSub?.answerStatus === 'UNRECORDED' && !activeFollowUps.length && !activeAudioUrl) {
     return <div className="space-y-3">
       {!grouped && activeQuestionContent && <p className="whitespace-pre-wrap">{activeQuestionContent}</p>}
@@ -708,7 +725,9 @@ function SubmissionAnswer({
                   compact={embedded}
                   assessment={activePronunciation}
                   status={shownPronunciationStatus}
-                  maxWordPoints={activeMaxPoints}
+                  maxWordPoints={resolvedMaxWordPoints}
+                  missingEndingScorePercent={activeSub?.clozeMissingEndingScorePercent}
+                  fullCreditAccuracyThreshold={activeSub?.clozeFullCreditAccuracyThreshold}
                   onSeekToMs={
                     activeAudioUrl
                       ? (offsetMs) => {
@@ -853,6 +872,21 @@ function SubmissionAnswer({
                                 {comment}
                               </p>
                             )}
+                            {criterion.bandDescriptors && criterion.bandDescriptors.length > 0 && (
+                              <details className="mt-1.5 rounded-lg border border-[#DCE8F2] bg-[#F8FBFF] px-2.5 py-1">
+                                <summary className="cursor-pointer text-[11px] font-semibold text-[#1C4D8D]">
+                                  Xem mô tả mức Band ({criterion.bandDescriptors.length} mức)
+                                </summary>
+                                <div className="mt-1.5 space-y-1 border-t border-[#DCE8F2] pt-1.5 text-[11px] leading-relaxed text-[#1E3A5F]">
+                                  {criterion.bandDescriptors.map((b, bIdx) => (
+                                    <p key={`${b.band}-${bIdx}`}>
+                                      <strong className="font-mono text-[#0F2854]">Band {b.band}:</strong>{' '}
+                                      {b.descriptor}
+                                    </p>
+                                  ))}
+                                </div>
+                              </details>
+                            )}
                           </td>
                           <td className="py-1.5 pr-5 pl-1.5 text-left align-top text-sm font-bold whitespace-nowrap text-[#1C4D8D] tabular-nums">
                             {scale == null ? <span title="Chưa có trọng số câu hỏi">—</span> : (
@@ -981,7 +1015,7 @@ function SubmissionAnswer({
                       />
                     </div>
                   )}
-                  {(fu.pronunciationAssessment || (fu.audioR2Url && fu.pronunciationAssessmentStatus && fu.pronunciationAssessmentStatus !== 'NOT_ENABLED' && fu.pronunciationAssessmentStatus !== 'AVAILABLE')) && (
+                  {(fu.pronunciationAssessment || (fu.pronunciationAssessmentStatus && fu.pronunciationAssessmentStatus !== 'NOT_ENABLED')) && (
                     <PronunciationAssessmentPanel
                       compact={embedded}
                       assessment={fu.pronunciationAssessment}

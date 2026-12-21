@@ -11,7 +11,7 @@ public sealed record UpdateInClassShiftCommand(
     Guid ActorUserId, Guid ShiftId, string ShiftName, DateTime StartTime, DateTime EndTime,
     string? Description = null, string QuestionPoolMode = "ALL_COURSE_BANK",
     IReadOnlyList<Guid>? SelectedQuestionIds = null, int TotalQuestionsPerStudent = 1,
-    bool HasFollowUp = false, int MaxFollowUpQuestions = 2, bool IsAutoPublishGrades = true,
+    bool HasFollowUp = false, int MaxFollowUpQuestions = 2, bool IsAutoPublishGrades = false,
     int ExamDurationMinutes = 20, IReadOnlyList<string>? SelectedDifficulties = null,
     IReadOnlyList<Guid>? SelectedCloIds = null) : IRequest<Result>;
 
