@@ -148,12 +148,15 @@ function formatHistoryActor(action: string): string {
       return 'Hệ thống'
   }
 }
+function syncOnly(row: RecoveryTicket) {
+  return row.resumeState === 'SYNC_ONLY' || row.resumeState === 'SEALED_SYNC'
+}
 function outstanding(row: RecoveryTicket) {
   return (
     Boolean(
       row.resumeState &&
         row.resumeState !== 'ACTIVE' &&
-        row.resumeState !== 'SYNC_ONLY' &&
+        !syncOnly(row) &&
         row.resumeState !== 'BLOCKED',
     ) ||
     row.incidents.some((i) => ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED'].includes(i.status))
@@ -161,7 +164,7 @@ function outstanding(row: RecoveryTicket) {
 }
 function blocked(row: RecoveryTicket) {
   return (
-    (row.resumeState === 'SYNC_ONLY' && row.status === 'IN_PROGRESS') ||
+    (syncOnly(row) && row.status === 'IN_PROGRESS') ||
     (row.pendingCount > 0 && row.status === 'IN_PROGRESS' && row.resumeState !== 'BLOCKED') ||
     outstanding(row) ||
     (row.lastSyncAt !== null && row.status === 'IN_PROGRESS')
@@ -195,7 +198,7 @@ function delivery(row: RecoveryTicket) {
   if (received(row)) return 'Đã nhận bài'
   if (row.pendingCount) return 'Chờ đồng bộ ' + row.pendingCount + ' mục'
   if (outstanding(row)) return 'Chờ đối soát'
-  if (row.resumeState === 'SYNC_ONLY') return 'Chỉ đồng bộ bài đã khóa'
+  if (syncOnly(row)) return 'Chỉ đồng bộ bài đã khóa'
   if (row.status === 'LOCKED') return 'Đã khóa'
   if (row.status === 'IN_PROGRESS') return stale(row) ? 'Mất cập nhật' : 'Chưa nộp xong'
   return 'Chưa nhận bài'
@@ -475,7 +478,7 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock, onMu
             data
               .filter(
                 (row) =>
-                  row.resumeState === 'SYNC_ONLY' ||
+                  syncOnly(row) ||
                   row.resumeState === 'BLOCKED' ||
                   received(row) ||
                   outstanding(row) ||
@@ -654,7 +657,7 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock, onMu
                     >
                       {error
                         ? 'Chưa xác minh'
-                        : row.resumeState === 'SYNC_ONLY'
+                        : syncOnly(row) && !received(row)
                           ? 'Chỉ đồng bộ'
                           : delivery(row)}
                     </span>

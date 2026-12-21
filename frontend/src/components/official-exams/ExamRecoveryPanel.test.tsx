@@ -278,10 +278,10 @@ describe('Đối soát bài nộp', () => {
     })
     await screen.findByText(label)
   })
-  it('allows sync only without offering resumption, and accepts legacy null state', async () => {
+  it.each(['SYNC_ONLY', 'SEALED_SYNC'])('allows %s without offering resumption, and accepts legacy null state', async (resumeState) => {
     vi.mocked(apiClient.get).mockResolvedValue({
       data: [
-        { ...row, resumeState: 'SYNC_ONLY', incidents: [] },
+        { ...row, resumeState, incidents: [] },
         { ...row, ticketId: 'old', resumeState: null, incidents: [] },
       ],
     })

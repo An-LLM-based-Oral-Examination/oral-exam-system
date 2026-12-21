@@ -34,7 +34,7 @@ const incident = z.object({
 const ticket = z.object({
   ticketId: z.string(),
   examDeadlineUtc: z.string().nullish(),
-  resumeState: z.enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY']).nullish(),
+  resumeState: z.enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY', 'SEALED_SYNC']).nullish(),
   seatNumber: z.number().nullable(),
   studentId: z.string(),
   status: z.string(),
