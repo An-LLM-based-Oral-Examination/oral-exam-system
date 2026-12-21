@@ -191,6 +191,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
 
         var visibleSessions = await db.OfficialExamSessions.AsNoTracking()
             .Include(x => x.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(x => x.Semester)
             .Include(x => x.ExamStructure)
             .Where(x => visible.Contains(x.Id))
@@ -353,6 +354,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                 x.Title,
                 x.CourseId,
                 CourseCode = x.Course.Code,
+                AcademicProgramCode = x.Course.AcademicProgram?.Code,
                 x.SemesterId,
                 SemesterCode = x.Semester?.Code ?? string.Empty,
                 ExamStructureId = x.ExamStructureId ?? effectiveBlueprint?.Id,

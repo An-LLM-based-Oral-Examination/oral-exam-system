@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -21,19 +22,22 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
     private readonly DualModelGradingOptions _options;
     private readonly ILogger<DualModelGradingOrchestrator> _logger;
     private readonly Func<double> _randomSampleProvider;
+    private readonly IConfiguration? _configuration;
 
     public DualModelGradingOrchestrator(
         GeminiAiGradingService geminiService,
         ICrossFamilyJudgeClient crossFamilyJudge,
         IOptions<DualModelGradingOptions> options,
         ILogger<DualModelGradingOrchestrator>? logger = null,
-        Func<double>? randomSampleProvider = null)
+        Func<double>? randomSampleProvider = null,
+        IConfiguration? configuration = null)
     {
         _geminiService = geminiService ?? throw new ArgumentNullException(nameof(geminiService));
         _crossFamilyJudge = crossFamilyJudge ?? throw new ArgumentNullException(nameof(crossFamilyJudge));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? NullLogger<DualModelGradingOrchestrator>.Instance;
         _randomSampleProvider = randomSampleProvider ?? DefaultRandomSampleProvider;
+        _configuration = configuration;
     }
 
     public Task<AiGradingResult> GradeAnswerAsync(
@@ -62,10 +66,13 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         // Step 0A: Backward-compatible passthrough for MF-01/02/05 or when flag/key is disabled.
         if (!request.EnableCrossFamilyCouncil || !_options.Enabled || !_crossFamilyJudge.IsConfigured)
         {
+            var effectiveRequest = request.EnableCrossFamilyCouncil && request.StrictSingleModel
+                ? CloneForSingleModelFallback(request)
+                : request;
             var singleResult = hasAudioNativePayload
-                ? await _geminiService.GradeAudioNativeAsync(request, studentAudioBase64!, studentAudioMimeType!, cancellationToken)
-                : await _geminiService.GradeAnswerAsync(request, cancellationToken);
-            return ApplyPronunciationAzureDiscrepancyGuard(singleResult, request);
+                ? await _geminiService.GradeAudioNativeAsync(effectiveRequest, studentAudioBase64!, studentAudioMimeType!, cancellationToken)
+                : await _geminiService.GradeAnswerAsync(effectiveRequest, cancellationToken);
+            return ApplyPronunciationAzureDiscrepancyGuard(singleResult, effectiveRequest);
         }
 
         // Step 0B: Zero-cost deterministic pre-check (0 LLM calls).
@@ -85,12 +92,15 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             && (string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase)))
         {
+            var fallbackRequest = request.StrictSingleModel
+                ? CloneForSingleModelFallback(request)
+                : request;
             var audioOnlyResult = await _geminiService.GradeAudioNativeAsync(
-                request,
+                fallbackRequest,
                 studentAudioBase64!,
                 studentAudioMimeType!,
                 cancellationToken);
-            var guardedAudioOnly = ApplyPronunciationAzureDiscrepancyGuard(audioOnlyResult, request);
+            var guardedAudioOnly = ApplyPronunciationAzureDiscrepancyGuard(audioOnlyResult, fallbackRequest);
             return new AiGradingResult
             {
                 Score = guardedAudioOnly.Score,
@@ -108,7 +118,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         var isEnglishCourse = CouncilPromptBuilder.IsEnglishCourse(request);
         var attemptTimeout = _options.GetClampedAttemptTimeoutSeconds();
         var totalTimeout = _options.GetClampedTotalTimeoutSeconds();
-        var geminiModels = _options.GetGeminiModelCandidates();
+        var geminiModels = _options.GetGeminiModelCandidates(_configuration);
 
         // Step 1: Parallel Round 1 Blind Grading (Task.WhenAll) + Two-Way Fail-Safe.
         // Judge A (Gemini) receives optional audio-native payload; Judge B (OpenAI) only ever receives transcript-only AiGradingRequest.
@@ -718,16 +728,17 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         if (_options.EnableFeedbackSynthesizer)
         {
             var synthTimeout = _options.GetClampedSynthesizerTimeoutSeconds();
+            var (preferOpenAi, geminiSynthModel, openAiSynthModel) = ResolveSynthesizerSettings();
 
-            if (_options.PreferOpenAiSynthesizer)
+            if (preferOpenAi)
             {
-                var openAiFeedback = await TrySynthesizeWithOpenAiAsync(synthRequest, synthTimeout, cancellationToken);
+                var openAiFeedback = await TrySynthesizeWithOpenAiAsync(synthRequest, openAiSynthModel, synthTimeout, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(openAiFeedback))
                 {
                     return openAiFeedback;
                 }
 
-                var geminiFallback = await TrySynthesizeWithGeminiAsync(synthRequest, synthTimeout, cancellationToken);
+                var geminiFallback = await TrySynthesizeWithGeminiAsync(synthRequest, geminiSynthModel, synthTimeout, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(geminiFallback))
                 {
                     return geminiFallback;
@@ -735,13 +746,13 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             }
             else
             {
-                var geminiFeedback = await TrySynthesizeWithGeminiAsync(synthRequest, synthTimeout, cancellationToken);
+                var geminiFeedback = await TrySynthesizeWithGeminiAsync(synthRequest, geminiSynthModel, synthTimeout, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(geminiFeedback))
                 {
                     return geminiFeedback;
                 }
 
-                var openAiFallback = await TrySynthesizeWithOpenAiAsync(synthRequest, synthTimeout, cancellationToken);
+                var openAiFallback = await TrySynthesizeWithOpenAiAsync(synthRequest, openAiSynthModel, synthTimeout, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(openAiFallback))
                 {
                     return openAiFallback;
@@ -753,8 +764,60 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         return BuildDeterministicMergedFeedback(synthRequest);
     }
 
+    private (bool PreferOpenAi, string GeminiModel, string OpenAiModel) ResolveSynthesizerSettings()
+    {
+        var configuredFeedbackModel = !string.IsNullOrWhiteSpace(_options.FeedbackModel)
+            ? _options.FeedbackModel
+            : (_configuration?["AiGrading:DualModel:FeedbackModel"]
+                ?? _configuration?["AiGrading__DualModel__FeedbackModel"]);
+        var trimmedFeedbackModel = string.IsNullOrWhiteSpace(configuredFeedbackModel)
+            ? null
+            : configuredFeedbackModel.Trim();
+
+        var feedbackIsOpenAi = trimmedFeedbackModel is not null
+            && (trimmedFeedbackModel.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase)
+                || trimmedFeedbackModel.StartsWith("o1", StringComparison.OrdinalIgnoreCase)
+                || trimmedFeedbackModel.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
+                || trimmedFeedbackModel.StartsWith("o4", StringComparison.OrdinalIgnoreCase));
+
+        var preferOpenAi = _options.PreferOpenAiSynthesizer
+            || (feedbackIsOpenAi
+                && string.Equals(_options.SynthesizerOpenAiModel?.Trim(), "gpt-4.1-mini", StringComparison.OrdinalIgnoreCase));
+
+        var geminiModel = !string.IsNullOrWhiteSpace(_options.SynthesizerGeminiModel)
+            ? _options.SynthesizerGeminiModel.Trim()
+            : null;
+        if (trimmedFeedbackModel is not null
+            && !feedbackIsOpenAi
+            && (geminiModel is null || string.Equals(geminiModel, "gemini-3.5-flash-lite", StringComparison.OrdinalIgnoreCase)))
+        {
+            geminiModel = trimmedFeedbackModel;
+        }
+
+        if (string.IsNullOrWhiteSpace(geminiModel))
+        {
+            geminiModel = !string.IsNullOrWhiteSpace(_options.GeminiPrimaryModel)
+                ? _options.GeminiPrimaryModel.Trim()
+                : (_options.GetGeminiModelCandidates(_configuration).FirstOrDefault() ?? "gemini-3.5-flash-lite");
+        }
+
+        var openAiModel = !string.IsNullOrWhiteSpace(_options.SynthesizerOpenAiModel)
+            ? _options.SynthesizerOpenAiModel.Trim()
+            : null;
+        if (trimmedFeedbackModel is not null
+            && feedbackIsOpenAi
+            && (openAiModel is null || string.Equals(openAiModel, "gpt-4.1-mini", StringComparison.OrdinalIgnoreCase)))
+        {
+            openAiModel = trimmedFeedbackModel;
+        }
+
+        openAiModel ??= "gpt-4.1-mini";
+        return (preferOpenAi, geminiModel, openAiModel);
+    }
+
     private async Task<string?> TrySynthesizeWithGeminiAsync(
         FeedbackSynthesisRequest synthRequest,
+        string geminiSynthModel,
         int synthTimeout,
         CancellationToken cancellationToken)
     {
@@ -762,7 +825,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         {
             var geminiFeedback = await _geminiService.SynthesizeFeedbackAsync(
                 synthRequest,
-                _options.SynthesizerGeminiModel,
+                geminiSynthModel,
                 synthTimeout,
                 cancellationToken);
             return string.IsNullOrWhiteSpace(geminiFeedback) ? null : geminiFeedback.Trim();
@@ -780,6 +843,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
 
     private async Task<string?> TrySynthesizeWithOpenAiAsync(
         FeedbackSynthesisRequest synthRequest,
+        string openAiSynthModel,
         int synthTimeout,
         CancellationToken cancellationToken)
     {
@@ -787,7 +851,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         {
             var openAiFeedback = await _crossFamilyJudge.SynthesizeFeedbackAsync(
                 synthRequest,
-                _options.SynthesizerOpenAiModel,
+                openAiSynthModel,
                 synthTimeout,
                 cancellationToken);
             return string.IsNullOrWhiteSpace(openAiFeedback) ? null : openAiFeedback.Trim();
@@ -1051,4 +1115,36 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
 
         return (errorA ?? errorB, statusA ?? statusB ?? HttpStatusCode.ServiceUnavailable);
     }
+
+    private static AiGradingRequest CloneForSingleModelFallback(AiGradingRequest source) => new()
+    {
+        Transcript = source.Transcript,
+        QuestionContent = source.QuestionContent,
+        SampleAnswer = source.SampleAnswer,
+        CourseCode = source.CourseCode,
+        QuestionImageUrl = source.QuestionImageUrl,
+        QuestionImageDescription = source.QuestionImageDescription,
+        QuestionImageBase64 = source.QuestionImageBase64,
+        QuestionImageMimeType = source.QuestionImageMimeType,
+        IsFollowUp = source.IsFollowUp,
+        FollowUpPrompt = source.FollowUpPrompt,
+        FollowUpIndex = source.FollowUpIndex,
+        OriginalAnswerTranscript = source.OriginalAnswerTranscript,
+        PreviousFollowUpPrompts = source.PreviousFollowUpPrompts,
+        Criteria = source.Criteria,
+        ThrowOnTransientFailure = source.ThrowOnTransientFailure,
+        StrictSingleModel = false,
+        EnableBorderlineDualPass = source.EnableBorderlineDualPass,
+        EnableCrossFamilyCouncil = source.EnableCrossFamilyCouncil,
+        SttConfidenceScore = source.SttConfidenceScore,
+        TranscriptEditRatio = source.TranscriptEditRatio,
+        GradingMode = source.GradingMode,
+        QuestionArchetype = source.QuestionArchetype,
+        CrossBlockSourceText = source.CrossBlockSourceText,
+        CrossBlockSourcePrompt = source.CrossBlockSourcePrompt,
+        SlotScoringRuleNotes = source.SlotScoringRuleNotes,
+        ClozeMissingEndingScorePercent = source.ClozeMissingEndingScorePercent,
+        ClozeFullCreditAccuracyThreshold = source.ClozeFullCreditAccuracyThreshold,
+        PronunciationAssessment = source.PronunciationAssessment
+    };
 }

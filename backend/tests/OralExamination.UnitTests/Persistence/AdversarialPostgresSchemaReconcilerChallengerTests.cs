@@ -188,7 +188,8 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261218120022_RecordingTakeChoices",
             "20261218160050_ShiftExamDistribution",
             "20261219061907_ExamRecovery",
-            "20261219083237_TicketResumeApproval");
+            "20261219083237_TicketResumeApproval",
+            "20261221065440_AddBlueprintRubricsAndBandDescriptors");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);

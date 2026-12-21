@@ -716,6 +716,38 @@ $reconcile_post$;
                 }
             }
 
+            // 2c. Kiểm tra 2 Foreign Keys của Migration #25 (AddBlueprintRubricsAndBandDescriptors) đã validated
+            var requiredBlueprintRubricForeignKeys = new[]
+            {
+                "FK_exam_structure_sections_rubrics_rubric_id",
+                "FK_exam_structure_slots_rubrics_rubric_id"
+            };
+            var bpFkNamesSql = string.Join(", ", requiredBlueprintRubricForeignKeys.Select(fk => $"'{fk}'"));
+            cmd.CommandText = $"""
+                SELECT conname FROM pg_constraint
+                WHERE contype = 'f'
+                  AND connamespace = 'public'::regnamespace
+                  AND convalidated = true
+                  AND conname IN ({bpFkNamesSql});
+                """;
+            var foundBpFks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    foundBpFks.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var fk in requiredBlueprintRubricForeignKeys)
+            {
+                if (!foundBpFks.Contains(fk))
+                {
+                    throw new InvalidOperationException(
+                        $"[FAIL CLOSED] Startup Verification Probe: Thiếu Foreign Key '{fk}' của Migration #25!");
+                }
+            }
+
             // 3. Kiểm tra đủ các Unique / Covering / Functional Indexes bắt buộc (indisvalid = true)
             var requiredIndexes = new (string Table, string Index, bool MustBeUnique)[]
             {
@@ -755,6 +787,8 @@ $reconcile_post$;
                 ("pronunciation_assessments", "uq_pronunciation_assessments_exam_submission_id", true),
                 ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId_Status", false),
                 ("exam_recovery_incidents", "IX_exam_recovery_incidents_TicketId", true),
+                ("exam_structure_sections", "ix_exam_structure_sections_rubric", false),
+                ("exam_structure_slots", "ix_exam_structure_slots_rubric", false),
                 ("pending_recording_deletions", "IX_pending_recording_deletions_delete_after_utc", false),
                 ("recording_takes", "IX_recording_takes_object_key", true)
             };
@@ -1005,7 +1039,10 @@ $reconcile_post$;
                 ("student_exam_tickets", "last_sync_at"),
                 ("exam_recovery_incidents", "CompensationSeconds"),
                 ("pending_recording_deletions", "object_key"),
-                ("pending_recording_deletions", "delete_after_utc")
+                ("pending_recording_deletions", "delete_after_utc"),
+                ("exam_structure_sections", "rubric_id"),
+                ("exam_structure_slots", "rubric_id"),
+                ("rubric_criteria", "band_descriptors_json")
             };
             var pr101ColumnsSql = string.Join(", ", requiredPr101Columns.Select(c => $"'{c.Table}.{c.Column}'"));
             cmd.CommandText = $"""
@@ -1030,6 +1067,21 @@ $reconcile_post$;
                     throw new InvalidOperationException(
                         $"[FAIL CLOSED] Startup Verification Probe: Thiếu cột 3NF bắt buộc '{column}' trên bảng '{table}'!");
                 }
+            }
+
+            // 8b. Kiểm tra đúng kiểu jsonb cho rubric_criteria.band_descriptors_json (Migration #25)
+            cmd.CommandText = """
+                SELECT data_type
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'rubric_criteria'
+                  AND column_name = 'band_descriptors_json';
+                """;
+            var bandDescriptorsDataType = await cmd.ExecuteScalarAsync(cancellationToken) as string;
+            if (!string.Equals(bandDescriptorsDataType, "jsonb", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Startup Verification Probe: Cột 'rubric_criteria.band_descriptors_json' phải có kiểu 'jsonb' (hiện tại: '{bandDescriptorsDataType ?? "null"}')!");
             }
 
             // 9. Hàm + trigger validate_exam_distribution (chống trùng bộ đề giữa các phòng/ca ở tầng CSDL, migration ShiftExamDistribution)

@@ -35,7 +35,7 @@ import {
   preparationDate,
   preparationError,
 } from '@/lib/examPreparation'
-import { slotRequiresAudio } from '@/lib/examPaperAuthoring'
+import { isUnconfiguredLegacyClozeSlot, slotRequiresAudio } from '@/lib/examPaperAuthoring'
 import {
   getArchetypeMeta,
   isEnglishCourseCode,
@@ -128,7 +128,13 @@ function checkBlueprintSlotConstraints(
   }
   const minSub = slot.minSubItems ?? 0
   const maxSub = slot.maxSubItems ?? 0
-  if (maxSub > 0 && (q.itemCount < minSub || q.itemCount > maxSub)) {
+  if (isUnconfiguredLegacyClozeSlot(slot)) {
+    if (q.itemCount <= 0) {
+      reasons.push('Cần câu hỏi Cloze có ít nhất 1 từ khuyết')
+    } else if (q.itemCount > 20) {
+      reasons.push(`Vị trí Cloze chỉ hỗ trợ tối đa 20 từ khuyết (hiện có ${q.itemCount})`)
+    }
+  } else if (maxSub > 0 && (q.itemCount < minSub || q.itemCount > maxSub)) {
     reasons.push(
       minSub === maxSub
         ? `Cần đúng ${minSub} câu con (hiện có ${q.itemCount})`
@@ -228,7 +234,10 @@ export function SamplePaperCreateDialog({
   onClose: () => void
   onSaved: () => void
 }) {
-  const isEnglishCourse = isEnglishCourseCode(courseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    courseCode,
+    initialBlueprint?.academicProgramCode,
+  )
   const isEditing = Boolean(initialPaper)
   const initialQuestionIds = useMemo(
     () =>
@@ -1255,6 +1264,8 @@ export function SamplePaperCreateDialog({
 export function SamplePaperViewerDialog({
   paper,
   blueprint,
+  courseCode,
+  academicProgramCode,
   clos,
   canEdit = false,
   canDelete = false,
@@ -1264,6 +1275,8 @@ export function SamplePaperViewerDialog({
 }: {
   paper: ExamPaper
   blueprint?: OfficialBlueprintDto | null
+  courseCode?: string | null
+  academicProgramCode?: string | null
   clos: CourseClo[]
   canEdit?: boolean
   canDelete?: boolean
@@ -1271,7 +1284,10 @@ export function SamplePaperViewerDialog({
   onClose: () => void
   onDeleted?: () => void
 }) {
-  const isEnglishCourse = isEnglishCourseCode(blueprint?.courseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    blueprint?.courseCode ?? courseCode,
+    blueprint?.academicProgramCode ?? academicProgramCode ?? paper.academicProgramCode,
+  )
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')

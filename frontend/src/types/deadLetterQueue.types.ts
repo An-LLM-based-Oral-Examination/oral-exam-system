@@ -9,6 +9,12 @@ export interface DeadLetterQueueTask {
   status: string
   createdAt: string
   resolvedAt: string | null
+  studentCode?: string | null
+  ticketId?: string | null
+  submissionId?: string | null
+  shiftId?: string | null
+  shiftName?: string | null
+  roomLab?: string | null
 }
 
 export interface ReplayDeadLetterQueueResponse {

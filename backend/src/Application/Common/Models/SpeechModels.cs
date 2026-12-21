@@ -31,6 +31,11 @@ public static class SpeechCourseLanguage
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
         TimeSpan.FromMilliseconds(100));
 
+    private static readonly Regex EnglishAcademicCourseCodeRegex = new(
+        @"^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
+
     /// <summary>
     /// Chương trình học tiếng Anh (ENT, ENT27, PEN, PEN27...) dùng STT tiếng Anh; khớp ExamDistributionModes.Resolve.
     /// </summary>
@@ -51,6 +56,24 @@ public static class SpeechCourseLanguage
         !string.IsNullOrWhiteSpace(academicProgramCode)
             ? UsesEnglishStt(academicProgramCode)
             : UsesEnglishStt(courseCode);
+
+    /// <summary>
+    /// Nhận diện môn Tiếng Anh cho luồng soạn đề/ngân hàng (khớp regex ranh giới từ FE isLanguageCourse: ENT/PEN/ENG + 3 chữ số hoặc hậu tố _/-, loại ENW492/ENTERPRISE101/ENT12).
+    /// </summary>
+    public static bool IsEnglishAcademicCourse(string? academicProgramCode, string? courseCode)
+    {
+        if (!string.IsNullOrWhiteSpace(academicProgramCode))
+        {
+            var trimmedProgram = academicProgramCode.Trim();
+            if (UsesEnglishStt(trimmedProgram) || EnglishAcademicCourseCodeRegex.IsMatch(trimmedProgram))
+            {
+                return true;
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(courseCode)
+            && EnglishAcademicCourseCodeRegex.IsMatch(courseCode.Trim());
+    }
 
     public static bool IsEnglishHint(string? vocabularyHint) =>
         string.Equals(vocabularyHint?.Trim(), EnglishHint, StringComparison.OrdinalIgnoreCase);

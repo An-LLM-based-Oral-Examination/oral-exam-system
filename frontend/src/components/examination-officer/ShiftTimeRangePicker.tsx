@@ -422,7 +422,11 @@ export function ShiftTimeRangePicker({
           <span className="text-[11px] font-medium text-[#526781]">
             (
             {[
-              validMinDuration !== null ? `tối thiểu ${validMinDuration}p` : null,
+              validMinDuration !== null
+                ? validRecommendedDuration !== null && validRecommendedDuration < validMinDuration
+                  ? `ca tối thiểu ${validMinDuration}p gồm điểm danh`
+                  : `tối thiểu ${validMinDuration}p`
+                : null,
               validRecommendedDuration !== null ? `Khung đề hiện tại ${validRecommendedDuration}p` : null,
             ]
               .filter(Boolean)

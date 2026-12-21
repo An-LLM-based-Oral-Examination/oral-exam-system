@@ -82,6 +82,14 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
                     .ThenInclude(es => es.ExamSetQuestions)
                         .ThenInclude(esq => esq.StructureSlot)
                             .ThenInclude(sl => sl!.Section)
+                                .ThenInclude(sec => sec!.Rubric)
+                                    .ThenInclude(r => r!.Criteria)
+            .Include(t => t.SessionSet)
+                .ThenInclude(ss => ss!.ExamSet)
+                    .ThenInclude(es => es.ExamSetQuestions)
+                        .ThenInclude(esq => esq.StructureSlot)
+                            .ThenInclude(sl => sl!.Rubric)
+                                .ThenInclude(r => r!.Criteria)
             .Include(t => t.SessionSet)
                 .ThenInclude(ss => ss!.ExamSet)
                     .ThenInclude(es => es.ExamSetQuestions)
@@ -124,6 +132,8 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
                 .AsSplitQuery()
                 .Include(q => q.QuestionType)
                 .Include(q => q.Items)
+                .Include(q => q.Rubric)
+                    .ThenInclude(r => r.Criteria)
                 .Where(q => questionIds.Contains(q.Id))
                 .ToDictionaryAsync(q => q.Id, cancellationToken)
             : new Dictionary<Guid, ExamQuestion>();
@@ -133,12 +143,22 @@ public sealed class GetAppealEvidenceQueryHandler : IRequestHandler<GetAppealEvi
         var pronunciationEnabled = false;
         if (_pronunciationService is not null)
         {
-            var courseCode = await _context.RealExamSessionShifts
+            var courseInfo = await _context.RealExamSessionShifts
                 .AsNoTracking()
                 .Where(s => s.Id == ticket.ShiftId)
-                .Select(s => s.Session != null && s.Session.Course != null ? s.Session.Course.Code : null)
+                .Select(s => new
+                {
+                    CourseCode = s.Session != null && s.Session.Course != null ? s.Session.Course.Code : null,
+                    ProgramCode = s.Session != null && s.Session.Course != null && s.Session.Course.AcademicProgram != null
+                        ? s.Session.Course.AcademicProgram.Code
+                        : null
+                })
                 .FirstOrDefaultAsync(cancellationToken);
-            pronunciationEnabled = _pronunciationService.IsEnabledForCourse(courseCode);
+            pronunciationEnabled = _pronunciationService.IsEnabledForCourse(courseInfo?.CourseCode, courseInfo?.ProgramCode)
+                || (!string.IsNullOrWhiteSpace(courseInfo?.CourseCode)
+                    && _pronunciationService.IsEnabledForCourse(courseInfo.CourseCode))
+                || (!string.IsNullOrWhiteSpace(courseInfo?.ProgramCode)
+                    && _pronunciationService.IsEnabledForCourse(courseInfo.ProgramCode));
         }
 
         var item = await AuditEvidenceItemBuilder.BuildAsync(

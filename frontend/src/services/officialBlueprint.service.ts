@@ -11,14 +11,17 @@ import {
   requireRecord,
   unwrapPayload,
 } from './mf04.response'
-import { normalizeQuestionArchetype, normalizeSlotGradingMode } from '@/lib/mf04V4Archetypes'
+import { inferQuestionArchetype, normalizeSlotGradingMode } from '@/lib/mf04V4Archetypes'
 import type {
   BlueprintInputMode,
+  BlueprintRubricCriterionDto,
+  BlueprintRubricDto,
   OfficialBlueprintDto,
   OfficialBlueprintResponse,
   OfficialBlueprintSectionDto,
   OfficialBlueprintSlotDto,
   OfficialBlueprintVersionSummaryDto,
+  RubricBandDescriptor,
   SaveOfficialBlueprintRequest,
   SaveOfficialBlueprintResponse,
 } from '@/types/mf04V3.types'
@@ -57,9 +60,57 @@ function normalizeInputMode(value: unknown): BlueprintInputMode {
   return 'VoiceWithTranscriptEdit'
 }
 
+function normalizeBandDescriptors(value: unknown): RubricBandDescriptor[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const result: RubricBandDescriptor[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const band = readString(item, 'band')?.trim()
+    const descriptor = readString(item, 'descriptor')?.trim()
+    if (band && descriptor) {
+      result.push({ band, descriptor })
+    }
+  }
+  return result.length > 0 ? result : null
+}
+
+function normalizeBlueprintRubric(value: unknown): BlueprintRubricDto | null {
+  if (!isRecord(value)) return null
+  const rawCriteria = field(value, 'criteria')
+  if (!Array.isArray(rawCriteria) || rawCriteria.length === 0) return null
+  const criteria: BlueprintRubricCriterionDto[] = rawCriteria
+    .filter(isRecord)
+    .map((item, idx) => ({
+      id: readNullableString(item, 'id'),
+      criterionName: readString(item, 'criterionName') ?? '',
+      description: readNullableString(item, 'description'),
+      maxScore: readNumber(item, 'maxScore') ?? 0,
+      weight: readNumber(item, 'weight') ?? 0,
+      bloomLevel: normalizeBloomLevel(readString(item, 'bloomLevel')),
+      orderIndex: readNumber(item, 'orderIndex') ?? idx + 1,
+      bandDescriptors: normalizeBandDescriptors(field(item, 'bandDescriptors')),
+    }))
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+  if (criteria.length === 0) return null
+  return {
+    id: readNullableString(value, 'id'),
+    name: readString(value, 'name') ?? '',
+    description: readNullableString(value, 'description'),
+    totalMaxScore: readNumber(value, 'totalMaxScore') ?? 10,
+    criteria,
+  }
+}
+
 function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
   const record = requireRecord(value, 'Dữ liệu vị trí câu hỏi trong khung đề không hợp lệ.')
-  const archetypeCode = normalizeQuestionArchetype(field(record, 'archetypeCode'))
+  const rawItemGroups = Array.isArray(record.itemGroups) ? record.itemGroups : null
+  const questionTypeCode = readNullableString(record, 'questionTypeCode')
+  const archetypeCode = inferQuestionArchetype({
+    archetypeCode: field(record, 'archetypeCode'),
+    questionTypeCode,
+    itemGroups: rawItemGroups as ReadonlyArray<{ passageCount?: number | null }> | null,
+    gradingMode: field(record, 'gradingMode'),
+  })
   const gradingMode = normalizeSlotGradingMode(field(record, 'gradingMode'), archetypeCode)
   return {
     id: requiredString(record, 'id', 'Vị trí câu hỏi trong khung đề thiếu mã định danh.'),
@@ -79,6 +130,18 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
           label: String(group.label),
           count: Number(group.count),
           weight: Number(group.weight),
+          missingEndingScorePercent:
+            group.missingEndingScorePercent == null
+              ? undefined
+              : Number(group.missingEndingScorePercent),
+          fullCreditAccuracyThreshold:
+            group.fullCreditAccuracyThreshold == null
+              ? undefined
+              : Number(group.fullCreditAccuracyThreshold),
+          autoApproveClearMatches:
+            typeof group.autoApproveClearMatches === 'boolean'
+              ? group.autoApproveClearMatches
+              : undefined,
         }))
       : null,
     roleplayRules:
@@ -113,6 +176,7 @@ function normalizeBlueprintSlot(value: unknown): OfficialBlueprintSlotDto {
     keepStimulusVisible: readBoolean(record, 'keepStimulusVisible') ?? true,
     scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
     authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
+    rubric: normalizeBlueprintRubric(field(record, 'rubric')),
   }
 }
 
@@ -133,6 +197,7 @@ function normalizeBlueprintSection(value: unknown): OfficialBlueprintSectionDto 
     allowSlotCarryOver,
     scoringRuleNotes: readNullableString(record, 'scoringRuleNotes'),
     authoringGuidelineNotes: readNullableString(record, 'authoringGuidelineNotes'),
+    rubric: normalizeBlueprintRubric(field(record, 'rubric')),
     slots: Array.isArray(rawSlots)
       ? rawSlots
           .map(normalizeBlueprintSlot)
@@ -144,10 +209,12 @@ function normalizeBlueprintSection(value: unknown): OfficialBlueprintSectionDto 
 function normalizeOfficialBlueprint(value: unknown): OfficialBlueprintDto {
   const record = requireRecord(value, 'Dữ liệu khung đề thi thật không hợp lệ.')
   const rawSections = field(record, 'sections')
+  const academicProgramCode = readNullableString(record, 'academicProgramCode')
   return {
     id: requiredString(record, 'id', 'Khung đề thi thật thiếu mã định danh.'),
     courseId: requiredString(record, 'courseId', 'Khung đề thi thật thiếu mã môn học.'),
     courseCode: readString(record, 'courseCode') ?? '',
+    ...(academicProgramCode ? { academicProgramCode } : {}),
     name: readString(record, 'name') ?? '',
     structureKind: readString(record, 'structureKind') ?? 'OFFICIAL',
     version: readNumber(record, 'version') ?? 1,
@@ -297,5 +364,27 @@ export const officialBlueprintService = {
       ...(signal ? [{ signal }] : []),
     )
     return normalizeOfficialBlueprint(unwrapPayload(response.data))
+  },
+
+  async parseRubricXlsx(
+    courseId: string,
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<BlueprintRubricDto> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response = await apiClient.post<unknown>(
+      `/courses/${encodeURIComponent(courseId)}/official-blueprint/parse-rubric-xlsx`,
+      formData,
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        ...(signal ? { signal } : {}),
+      },
+    )
+    const parsed = normalizeBlueprintRubric(unwrapPayload(response.data))
+    if (!parsed) {
+      throw new Error('Phản hồi phân tích tệp Excel Rubric không hợp lệ.')
+    }
+    return parsed
   },
 }

@@ -191,6 +191,11 @@ public class ProctorController(ISender sender) : ControllerBase
             return ProctorProblem(result.Error);
         }
 
+        if (request.RequestSuspension && HttpContext is not null)
+        {
+            HttpContext.Items["IncidentReported"] = true;
+        }
+
         return StatusCode(StatusCodes.Status201Created, result.Value);
     }
 

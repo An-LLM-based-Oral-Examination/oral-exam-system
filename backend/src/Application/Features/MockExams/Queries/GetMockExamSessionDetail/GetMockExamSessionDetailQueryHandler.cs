@@ -10,6 +10,7 @@ using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
 using OralExamination.Application.Features.MockExams.Common;
 using OralExamination.Application.Features.MockExams.DTOs;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
@@ -191,7 +192,8 @@ public sealed class GetMockExamSessionDetailQueryHandler
         var mainAnswers = orderedAnswers.Where(a => !a.IsFollowUp).ToList();
         var structureTotalQuestions = await _context.ExamStructures
             .AsNoTracking()
-            .Where(s => s.CourseId == session.CourseId && s.IsActive && s.StructureKind == ExamStructureKind.Mock)
+            .Where(s => s.CourseId == session.CourseId && s.IsActive)
+            .WhereMockOnly(_context)
             .OrderByDescending(s => s.CreatedAt)
             .Select(s => s.TotalQuestions)
             .FirstOrDefaultAsync(cancellationToken);
@@ -299,6 +301,13 @@ public sealed class GetMockExamSessionDetailQueryHandler
             ? Math.Clamp(session.Course is { MaxFollowUpQuestions: > 0 } ? session.Course.MaxFollowUpQuestions : 2, 1, 5)
             : 0;
 
+        var summaryCloCode = string.Join(
+            " · ",
+            mainScores
+                .Select(q => q.CloCode?.Trim())
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+
         var scorecard = new MockExamScorecardDto(
             SessionId: session.Id,
             CourseId: session.CourseId,
@@ -313,6 +322,7 @@ public sealed class GetMockExamSessionDetailQueryHandler
             StartedAt: session.StartedAt,
             SubmittedAt: session.SubmittedAt ?? session.StartedAt,
             Questions: questionScores,
+            CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
             IsGradingPending: isGradingPending,
             TranscriptBufferSeconds: transcriptBufferSeconds,
             MaxFollowUps: maxFollowUps

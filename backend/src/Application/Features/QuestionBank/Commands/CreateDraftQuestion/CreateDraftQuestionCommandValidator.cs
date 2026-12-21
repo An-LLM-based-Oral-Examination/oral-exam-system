@@ -31,7 +31,9 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
         RuleFor(v => v.Content).NotEmpty().WithMessage("Nội dung câu hỏi không được để trống.");
 
         RuleFor(v => v.SampleAnswer)
-            .Must(ans => string.IsNullOrEmpty(ans) || ans.Trim().Length >= 50)
+            .Must((cmd, ans) => string.IsNullOrEmpty(ans)
+                || ans.Trim().Length >= 50
+                || (cmd.Items is { Count: > 0 } && IsClozeQuestionType(cmd.CourseId, cmd.QuestionTypeId)))
             .WithErrorCode(ValidationErrorCodes.UnprocessableEntity)
             .WithMessage("Câu trả lời mẫu (Model Answer) khi cung cấp bắt buộc phải từ 50 ký tự trở lên.");
 
@@ -60,7 +62,8 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
 
         RuleFor(v => v.Rubric)
             .NotNull().WithMessage("Barem Rubric không được để trống.")
-            .When(v => !v.RubricId.HasValue || v.RubricId.Value == Guid.Empty);
+            .When(v => (!v.RubricId.HasValue || v.RubricId.Value == Guid.Empty)
+                && !(IsExamUsageScope(v.UsageScope) && IsClozeQuestionType(v.CourseId, v.QuestionTypeId)));
 
         When(v => v.Rubric != null, () =>
         {
@@ -128,10 +131,27 @@ public sealed class CreateDraftQuestionCommandValidator : AbstractValidator<Crea
             return false;
         }
 
-        return SpeechCourseLanguage.UsesEnglishStt(courseInfo.ProgramCode)
-            || (!string.IsNullOrWhiteSpace(courseInfo.Code)
-                && (courseInfo.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        return SpeechCourseLanguage.IsEnglishAcademicCourse(courseInfo.ProgramCode, courseInfo.Code);
+    }
+
+    private static bool IsExamUsageScope(string? usageScope)
+    {
+        var normalized = string.IsNullOrWhiteSpace(usageScope) ? "exam" : usageScope.Trim().ToLowerInvariant();
+        return normalized is "exam" or "official_exam";
+    }
+
+    private bool IsClozeQuestionType(Guid courseId, Guid? questionTypeId)
+    {
+        if (_context is null || !questionTypeId.HasValue || questionTypeId.Value == Guid.Empty || _context.CourseQuestionTypes is null)
+        {
+            return false;
+        }
+
+        return _context.CourseQuestionTypes
+            .AsNoTracking()
+            .Any(qt => qt.Id == questionTypeId.Value
+                && qt.CourseId == courseId
+                && qt.IsActive
+                && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud);
     }
 }

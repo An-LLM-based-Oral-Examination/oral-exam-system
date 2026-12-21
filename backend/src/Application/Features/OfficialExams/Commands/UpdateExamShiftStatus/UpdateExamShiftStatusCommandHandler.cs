@@ -441,7 +441,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             {
                 AssignedTicketsCount = g.Count(),
                 IsGradesPublished = g.Any(t => t.Status == ExamTicketStatus.Published),
-                GradesPublishedAt = g.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt)
+                GradesPublishedAt = g.Where(t => t.GradesPublishedAt != null).Max(t => t.GradesPublishedAt),
+                MaxCompensatedDeadline = g.Where(t => t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null).Max(t => t.ExamDeadlineUtc)
             })
             .FirstOrDefaultAsync(ct);
 
@@ -491,6 +492,9 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             shift.EnableFocusMonitoring,
             GradingFinalizedAt: shift.GradingFinalizedAt,
             OriginalStartTime: shift.OriginalStartTime,
-            OriginalEndTime: shift.OriginalEndTime);
+            OriginalEndTime: shift.OriginalEndTime,
+            ExtendedEndTime: ticketStats?.MaxCompensatedDeadline is DateTime maxDeadline && maxDeadline > shift.EndTime
+                ? maxDeadline
+                : shift.EndTime);
     }
 }

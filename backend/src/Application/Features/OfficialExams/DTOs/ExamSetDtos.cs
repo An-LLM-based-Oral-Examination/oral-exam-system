@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using OralExamination.Application.Common;
 using OralExamination.Application.Features.OfficialExams.Commands;
 using OralExamination.Application.Features.QuestionBank.DTOs;
 using OralExamination.Domain.Enums;
@@ -15,6 +16,7 @@ public sealed class ExamSetDto
     public int? StructureVersion { get; set; }
     public Guid CourseId { get; set; }
     public string CourseCode { get; set; } = string.Empty;
+    public string? AcademicProgramCode { get; set; }
     public Guid? SessionId { get; set; }
     public Guid? CreatedBy { get; set; }
     public string SetCode { get; set; } = string.Empty;
@@ -139,7 +141,14 @@ public sealed class ApproveExamSetResultDto
     public List<DuplicateExamQuestion> DuplicateUsages { get; set; } = [];
 }
 
-public sealed record PaperCriterionDto(string Name, string? Description, decimal MaxScore, decimal Weight, string? BloomLevel, int OrderIndex);
+public sealed record PaperCriterionDto(
+    string Name,
+    string? Description,
+    decimal MaxScore,
+    decimal Weight,
+    string? BloomLevel,
+    int OrderIndex,
+    IReadOnlyList<RubricBandDescriptorDto>? BandDescriptors = null);
 
 public sealed class ReturnExamSetForRevisionRequest
 {

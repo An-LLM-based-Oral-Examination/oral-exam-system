@@ -51,12 +51,14 @@ public sealed class ExamStructureSlot
     public bool KeepStimulusVisible { get; set; } = true;
     public string? ScoringRuleNotes { get; set; }
     public string? AuthoringGuidelineNotes { get; set; }
+    public Guid? RubricId { get; set; }
 
     public ExamStructureSection Section { get; set; } = null!;
     public ExamStructure Structure { get; set; } = null!;
     public CourseQuestionType QuestionType { get; set; } = null!;
     public CourseClo? Clo { get; set; }
     public ExamStructureSlot? ContextSourceSlot { get; set; }
+    public Rubric? Rubric { get; set; }
     public ICollection<ExamSetQuestion> ExamSetQuestions { get; set; } = new List<ExamSetQuestion>();
     public ICollection<TicketSlotState> TicketSlotStates { get; set; } = new List<TicketSlotState>();
 }

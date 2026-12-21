@@ -14,6 +14,8 @@ interface PronunciationAssessmentPanelProps {
   compact?: boolean
   className?: string
   maxWordPoints?: number | null
+  missingEndingScorePercent?: number | null
+  fullCreditAccuracyThreshold?: number | null
 }
 
 interface StatusNotice {
@@ -73,6 +75,8 @@ export function PronunciationAssessmentPanel({
   compact = false,
   className,
   maxWordPoints,
+  missingEndingScorePercent,
+  fullCreditAccuracyThreshold,
 }: PronunciationAssessmentPanelProps) {
   if (assessment) {
     return (
@@ -82,6 +86,8 @@ export function PronunciationAssessmentPanel({
         compact={compact}
         className={className}
         maxWordPoints={maxWordPoints}
+        missingEndingScorePercent={missingEndingScorePercent}
+        fullCreditAccuracyThreshold={fullCreditAccuracyThreshold}
       />
     )
   }

@@ -97,14 +97,24 @@ public static class SeTerminologyNormalizer
     /// và bộ từ điển SE cốt lõi, giới hạn tối đa theo khuyến nghị của Google Gemini 3.5 Transcribe (mặc định 100 từ).
     /// </summary>
     private static readonly Regex EnglishSubjectCodeRegex = new(
-        @"\b(?:ENT|PEN)\d{3}\b",
+        @"\b(?:ENT|PEN|ENG)\d{3}\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
+
+    private static readonly Regex EnglishProgramCodeExactRegex = new(
+        @"^(?:ENT|PEN|ENG)(?:\d{3})?$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromMilliseconds(100));
 
     public static bool IsEnglishCourseHint(string? vocabularyHint) =>
         !string.IsNullOrWhiteSpace(vocabularyHint) &&
         (string.Equals(vocabularyHint.Trim(), SpeechCourseLanguage.EnglishHint, StringComparison.OrdinalIgnoreCase) ||
-         EnglishSubjectCodeRegex.IsMatch(vocabularyHint));
+         EnglishSubjectCodeRegex.IsMatch(vocabularyHint) ||
+         EnglishProgramCodeExactRegex.IsMatch(vocabularyHint.Trim()));
+
+    public static bool IsEnglishCourseHint(string? courseCode, string? academicProgramCode) =>
+        IsEnglishCourseHint(courseCode) ||
+        (!string.IsNullOrWhiteSpace(academicProgramCode) && EnglishProgramCodeExactRegex.IsMatch(academicProgramCode.Trim()));
 
     public static System.Collections.Generic.IReadOnlyList<string> BuildCustomVocabularyList(string? vocabularyHint, int maxTerms = 100)
     {

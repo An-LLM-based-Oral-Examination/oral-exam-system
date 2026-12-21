@@ -1018,7 +1018,7 @@ public sealed record UpdateInClassShiftRequest(
     string ShiftName, DateTime StartTime, DateTime EndTime, string? Description = null,
     string QuestionPoolMode = "ALL_COURSE_BANK", IReadOnlyList<Guid>? SelectedQuestionIds = null,
     int TotalQuestionsPerStudent = 1, bool HasFollowUp = false, int MaxFollowUpQuestions = 2,
-    bool IsAutoPublishGrades = true, int ExamDurationMinutes = 20,
+    bool IsAutoPublishGrades = false, int ExamDurationMinutes = 20,
     IReadOnlyList<string>? SelectedDifficulties = null, IReadOnlyList<Guid>? SelectedCloIds = null);
 
 public sealed record SubmitInClassAnswerRequest(

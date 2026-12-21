@@ -15,6 +15,7 @@ vi.mock('@/services/inClassShift.service', () => ({
     listShifts: vi.fn(),
     getPoolStats: vi.fn(),
     createShift: vi.fn(),
+    updateShift: vi.fn(),
     activateShift: vi.fn(),
     closeShift: vi.fn(),
     getActivePassword: vi.fn(),
@@ -302,5 +303,53 @@ describe('InClassShiftHubPage (RC-3 New Shift Design)', () => {
       'Ca Lên Lịch Muộn',
       'Ca Đã Chốt',
     ])
+  })
+
+  it('MF-05: warns and blocks silent overwrite when editing a SCHEDULED legacy SELECTED_POOL shift until pool mode is explicitly chosen', async () => {
+    const futureStart = new Date(Date.now() + 60 * 60_000).toISOString()
+    const futureEnd = new Date(Date.now() + 3 * 60 * 60_000).toISOString()
+    const editableLegacyShift: InClassShift = {
+      ...existingLegacyShift,
+      id: 'shift-legacy-scheduled',
+      title: 'Ca cũ chọn câu thủ công',
+      status: 'SCHEDULED',
+      isLocked: false,
+      startTime: futureStart,
+      endTime: futureEnd,
+      questionPoolMode: 'SELECTED_POOL',
+      selectedDifficulties: ['easy', 'medium'],
+    }
+    vi.mocked(inClassShiftService.listShifts).mockResolvedValue([editableLegacyShift])
+    vi.mocked(inClassShiftService.updateShift).mockResolvedValue(undefined)
+
+    render(
+      <MemoryRouter>
+        <InClassShiftHubPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Ca cũ chọn câu thủ công')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Sửa$/i }))
+    await screen.findByDisplayValue('Ca cũ chọn câu thủ công')
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }))
+    await screen.findByText('3 câu')
+
+    expect(screen.getByText(/SELECTED_POOL/i)).toBeInTheDocument()
+    const bankRadio = screen.getByRole('radio', { name: /Toàn bộ ngân hàng môn/i })
+    const cloRadio = screen.getByRole('radio', { name: /Theo chuẩn đầu ra \(CLO\)/i })
+    expect(bankRadio).not.toBeChecked()
+    expect(cloRadio).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu thay đổi/i }))
+    expect(inClassShiftService.updateShift).not.toHaveBeenCalled()
+    expect(screen.getByText(/Vui lòng chọn rõ Toàn bộ ngân hàng môn hoặc Theo chuẩn đầu ra/i)).toBeInTheDocument()
+
+    fireEvent.click(bankRadio)
+    expect(bankRadio).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: /Lưu thay đổi/i }))
+
+    await waitFor(() => {
+      expect(inClassShiftService.updateShift).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -1,10 +1,57 @@
-import type { AuditEvidenceItem, ExamShift } from '@/types/officialExam.types'
+import type { AuditEvidenceItem, AuditMainSubmissionItem, ExamShift } from '@/types/officialExam.types'
 import { isAbsentOverrideReason, isSuspendedOverrideReason } from '@/components/examination-officer/eoFormatters'
 import { CONFIDENCE_THRESHOLD, submissionNeedsAttention } from './reviewSections'
 
 export type ReviewGroup = 'attention' | 'ai-graded' | 'waiting' | 'reviewed'
 
 export const SUBMISSION_GRACE_PERIOD_MS = 2 * 60 * 1000
+
+const INTERNAL_REASON_TAG_FALLBACKS: ReadonlyArray<[RegExp, string]> = [
+  [/\[AZURE_PA_SERVICE_ERROR\]\s*/gi, 'Dịch vụ đánh giá phát âm Azure tạm thời gián đoạn — vui lòng nghe trực tiếp bản ghi âm.'],
+  [/\[AZURE_PA_AUDIO_OVERSIZED\]\s*/gi, 'Tệp ghi âm vượt ngưỡng dung lượng phân tích phát âm tự động — vui lòng nghe trực tiếp bản ghi âm.'],
+  [/\[AZURE_PA_NO_SPEECH\]\s*/gi, 'Không nhận diện được giọng nói trong bản ghi âm.'],
+  [/\[WHISPER_EMPTY_AUDIO_NATIVE_FALLBACK\]\s*/gi, 'Bóc băng STT trống — AI đã chấm trực tiếp từ tệp âm thanh.'],
+  [/\[AZURE_PRONUNCIATION_DELTA\]\s*/gi, 'Điểm phát âm AI lệch lớn so với phân tích phát âm Azure Speech.'],
+  [/\[DUAL_MODEL_DEGRADED_GEMINI_DOWN\]\s*/gi, 'Bài được chấm ở chế độ 1 mô hình dự phòng (Gemini tạm gián đoạn), cần Giảng viên kiểm tra lại.'],
+  [/\[DUAL_MODEL_DEGRADED\]\s*/gi, 'Bài được chấm ở chế độ 1 mô hình dự phòng, cần Giảng viên kiểm tra lại.'],
+  [/\[SYSTEM_FALLBACK\]\s*/gi, 'Bài được chấm bằng cơ chế dự phòng, bắt buộc Giảng viên hậu kiểm.'],
+]
+
+export function parseSuspiciousReasons(raw?: string | null): string[] {
+  if (!raw || !raw.trim()) return []
+  const cleaned: string[] = []
+  const seen = new Set<string>()
+  for (const segment of raw.split(/\r?\n|\s+\|\s+/)) {
+    let text = segment.trim()
+    if (!text) continue
+    let fallbackLabel: string | null = null
+    for (const [pattern, label] of INTERNAL_REASON_TAG_FALLBACKS) {
+      pattern.lastIndex = 0
+      if (pattern.test(text)) {
+        fallbackLabel ??= label
+        pattern.lastIndex = 0
+        text = text.replace(pattern, '').trim()
+      }
+      pattern.lastIndex = 0
+    }
+    const finalLine = text || fallbackLabel || ''
+    if (finalLine && !seen.has(finalLine)) {
+      seen.add(finalLine)
+      cleaned.push(finalLine)
+    }
+  }
+  return cleaned
+}
+
+export function getEffectiveShiftEndMs(shift: Pick<ExamShift, 'endTime' | 'extendedEndTime'> | null): number {
+  if (!shift) return Number.NaN
+  const baseEndMs = Date.parse(shift.endTime)
+  const extendedEndMs = shift.extendedEndTime ? Date.parse(shift.extendedEndTime) : Number.NaN
+  if (Number.isFinite(extendedEndMs) && (!Number.isFinite(baseEndMs) || extendedEndMs > baseEndMs)) {
+    return extendedEndMs
+  }
+  return baseEndMs
+}
 
 export function isKioskAutoLocked(candidate: Pick<AuditEvidenceItem, 'status' | 'isLocked' | 'overrideReason'>) {
   return (
@@ -28,7 +75,7 @@ export function isShiftEndedForAudit(shift: ExamShift | null): boolean {
   ) {
     return true
   }
-  const endMs = Date.parse(shift.endTime)
+  const endMs = getEffectiveShiftEndMs(shift)
   return Number.isFinite(endMs) && endMs + SUBMISSION_GRACE_PERIOD_MS <= Date.now()
 }
 
@@ -186,10 +233,19 @@ export function isPublishedShift(shift: ExamShift | null, evidence: AuditEvidenc
     evidence.some((candidate) => candidate.status.toUpperCase() === 'PUBLISHED')
 }
 
+export function isRealMainSubmission(
+  sub: Pick<AuditMainSubmissionItem, 'answerStatus' | 'submissionId'>,
+): boolean {
+  return sub.answerStatus !== 'MISSING' && !sub.submissionId.startsWith('missing:')
+}
+
 export function hasCandidateSubmissions(
   candidate: Pick<AuditEvidenceItem, 'submissionId' | 'mainSubmissions'>,
 ): boolean {
-  return Boolean(candidate.submissionId) || Boolean(candidate.mainSubmissions?.length)
+  return (
+    Boolean(candidate.submissionId) ||
+    Boolean(candidate.mainSubmissions?.some((sub) => isRealMainSubmission(sub)))
+  )
 }
 
 export function isZeroSubmissionKioskAutoLocked(
@@ -210,9 +266,21 @@ export function reviewGroup(candidate: AuditEvidenceItem, shiftEnded: boolean, p
   if (!isKioskAutoLocked(candidate) && !candidate.hasNoAnswers && !candidate.submissionId && !candidate.mainSubmissions?.length) return null
   if (!published && !candidate.isLocked && pendingPronunciationCount(candidate)) return 'attention'
   if (candidate.isManuallyReviewed) return 'reviewed'
-  // Saving the last word must keep this ticket in the drawer until the lecturer locks it.
+  // Saving the last word must keep this ticket in the drawer until the lecturer locks it,
+  // unless Azure PA auto-approved all Cloze items cleanly without any manual edits.
+  const clozedSubs = (candidate.mainSubmissions ?? []).filter(
+    (sub) => sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && sub.questionItemId && sub.answerStatus === 'RECORDED',
+  )
+  const isAutoApprovedCloze =
+    clozedSubs.length > 0 &&
+    pendingPronunciationCount(candidate) === 0 &&
+    !candidate.auditedByName &&
+    !candidate.overrideReason &&
+    (candidate.finalScore == null || candidate.aiScore == null || candidate.finalScore === candidate.aiScore) &&
+    (candidate.pronunciationAssessmentStatus === 'AVAILABLE' ||
+      clozedSubs.every((sub) => sub.pronunciationAssessmentStatus === 'AVAILABLE'))
   if (!published && !candidate.isLocked && ['AI_GRADED', 'AUDITED'].includes(candidate.status.toUpperCase()) &&
-    candidate.mainSubmissions?.some(sub => sub.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' && sub.questionItemId && sub.answerStatus === 'RECORDED')) {
+    clozedSubs.length > 0 && !isAutoApprovedCloze) {
     return 'attention'
   }
   const finalized = candidate.isLocked || published

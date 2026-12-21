@@ -14,6 +14,29 @@ interface Props {
 }
 
 const marker = /\[([1-9]\d?):([A-Za-z'-]*_+)\]/g
+const sentinelMarker = /\[([1-9]\d?|NEW):([A-Za-z'-]*_+)\]/g
+const leadingOuterNoise = /^[\s.,;:!?()"“”]+/
+const trailingOuterNoise = /[\s.,;:!?()"“”]+$/
+
+function trimWordSelection(
+  text: string,
+  rawStart: number,
+  rawEnd: number,
+): { start: number; end: number; word: string } {
+  if (rawEnd <= rawStart) {
+    return { start: rawStart, end: rawStart, word: '' }
+  }
+  const raw = text.slice(rawStart, rawEnd)
+  const leadLen = raw.match(leadingOuterNoise)?.[0].length ?? 0
+  const trailLen = raw.match(trailingOuterNoise)?.[0].length ?? 0
+  const start = rawStart + leadLen
+  const end = rawEnd - trailLen
+  if (start >= end) {
+    return { start: rawStart, end: rawStart, word: '' }
+  }
+  return { start, end, word: text.slice(start, end) }
+}
+
 export function ClozePassagesEditor({
   passages,
   total,
@@ -44,19 +67,61 @@ export function ClozePassagesEditor({
     setSelectionHint('')
     onChange(normalized, next)
   }
+  function applySelection(part: number, text: string, rawStart: number, rawEnd: number) {
+    if (rawEnd <= rawStart) return
+    const { start, end, word } = trimWordSelection(text, rawStart, rawEnd)
+    if (!word) {
+      setSelection(undefined)
+      setSelectionHint('')
+      return
+    }
+    const insideExistingBlank = text.lastIndexOf('[', start) > text.lastIndexOf(']', start)
+    if (
+      insideExistingBlank ||
+      !/^[A-Za-z'-]+$/.test(word) ||
+      !/[A-Za-z]/.test(word) ||
+      /[A-Za-z'-]/.test((text[start - 1] ?? '') + (text[end] ?? ''))
+    ) {
+      setSelection(undefined)
+      setSelectionHint(
+        insideExistingBlank
+          ? 'Không thể chọn bên trong từ khuyết đã tạo.'
+          : 'Mỗi chỗ khuyết chỉ được ẩn đúng 1 từ đơn (chữ cái tiếng Anh, gạch nối hoặc nháy đơn, không có khoảng trắng).',
+      )
+      return
+    }
+    setSelectionHint('')
+    setSelection({ part, start, word })
+    setPrefix(0)
+  }
   function insert() {
     if (!selection || blanks.length >= maxBlanks) return
     const { part, start, word } = selection
     const text = parts[part]
     if (text.slice(start, start + word.length) !== word) return
-    const hint = word.slice(0, prefix) + '_'.repeat(word.length - prefix)
+    const safePrefix = Math.max(0, Math.min(prefix, word.length - 1))
+    const hint = word.slice(0, safePrefix) + '_'.repeat(word.length - safePrefix)
     const nextParts = [...parts]
-    nextParts[part] =
-      text.slice(0, start) + '[' + (items.length + 1) + ':' + hint + ']' + text.slice(start + word.length)
-    save(nextParts.join('\n\n'), [
-      ...items,
-      { ...createEmptySubItems(1)[0], promptText: word, expectedAnswer: word },
-    ])
+    nextParts[part] = text.slice(0, start) + '[NEW:' + hint + ']' + text.slice(start + word.length)
+    const next: ExamQuestionItemDraft[] = []
+    const normalized = nextParts.join('\n\n').replace(sentinelMarker, (raw, n, h) => {
+      if (n === 'NEW') {
+        next.push({
+          ...createEmptySubItems(1)[0],
+          promptText: word,
+          expectedAnswer: word,
+          orderIndex: next.length + 1,
+        })
+        return '[' + next.length + ':' + h + ']'
+      }
+      const item = items[Number(n) - 1]
+      if (!item?.promptText) return raw
+      next.push({ ...item, orderIndex: next.length + 1 })
+      return '[' + next.length + ':' + h + ']'
+    })
+    setSelection(undefined)
+    setSelectionHint('')
+    onChange(normalized, next)
   }
   function removeBlank(match: RegExpExecArray | RegExpMatchArray) {
     const start = match.index
@@ -75,7 +140,7 @@ export function ClozePassagesEditor({
         <div key={part} className="grid gap-2">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor={`cloze-passage-${part}`} className="text-sm font-semibold">
-              Đoạn {part + 1}
+              {part === 0 ? 'Nội dung câu hỏi · Đoạn 1' : `Đoạn ${part + 1}`}
             </label>
             {freeform && parts.length > 1 && (
               <button
@@ -99,28 +164,64 @@ export function ClozePassagesEditor({
             onChange={(event) => {
               const nextParts = [...parts]
               nextParts[part] = event.target.value.replace(/\r?\n[ \t]*\r?\n+/g, '\n')
-              save(nextParts.join('\n\n'))
-            }}
-            onSelect={(event) => {
-              const { selectionStart: start, selectionEnd: end } = event.currentTarget
-              const word = text.slice(start, end)
-              if (!word) return
-              if (
-                !/^[A-Za-z'-]+$/.test(word) ||
-                /[A-Za-z'-]/.test((text[start - 1] ?? '') + (text[end] ?? '')) ||
-                text.lastIndexOf('[', start) > text.lastIndexOf(']', start)
-              ) {
+              const candidateText = nextParts.join('\n\n')
+              const candidateBlanks = [...candidateText.matchAll(marker)]
+              if (blanks.length > 0) {
+                const seenIndices = new Set<number>()
+                let markersValid = candidateBlanks.length === blanks.length
+                if (markersValid) {
+                  for (const m of candidateBlanks) {
+                    const num = Number(m[1])
+                    const hint = m[2]
+                    const existing = items[num - 1]
+                    if (
+                      !existing?.promptText ||
+                      seenIndices.has(num) ||
+                      hint.length !== existing.promptText.length
+                    ) {
+                      markersValid = false
+                      break
+                    }
+                    const prefixPart = hint.replace(/_+$/, '')
+                    if (
+                      prefixPart.length > 0 &&
+                      !existing.promptText.toLowerCase().startsWith(prefixPart.toLowerCase())
+                    ) {
+                      markersValid = false
+                      break
+                    }
+                    seenIndices.add(num)
+                  }
+                }
+                if (!markersValid) {
+                  setSelection(undefined)
+                  setSelectionHint(
+                    'Không sửa trực tiếp ký hiệu [n:___] trong ô văn bản. Hãy bấm nút × trên thẻ từ khuyết bên dưới nếu muốn khôi phục hoặc đổi từ.',
+                  )
+                  return
+                }
+              } else if (candidateBlanks.length > 0) {
                 setSelection(undefined)
                 setSelectionHint(
-                  text.lastIndexOf('[', start) > text.lastIndexOf(']', start)
-                    ? 'Không thể chọn bên trong từ khuyết đã tạo.'
-                    : 'Mỗi chỗ khuyết chỉ được ẩn đúng 1 từ đơn (chữ cái tiếng Anh, gạch nối hoặc nháy đơn, không có khoảng trắng).',
+                  'Hãy bôi đen từ trong đoạn văn và bấm "Tạo từ khuyết" thay vì gõ tay ký hiệu [n:___].',
                 )
                 return
               }
-              setSelectionHint('')
-              setSelection({ part, start, word })
-              setPrefix(0)
+              save(candidateText)
+            }}
+            onDoubleClick={(event) => {
+              const el = event.currentTarget
+              const rawStart = el.selectionStart
+              const rawEnd = el.selectionEnd
+              const { start, end, word } = trimWordSelection(text, rawStart, rawEnd)
+              if (word && (start !== rawStart || end !== rawEnd)) {
+                el.setSelectionRange(start, end)
+              }
+              applySelection(part, text, start, end)
+            }}
+            onSelect={(event) => {
+              const { selectionStart, selectionEnd } = event.currentTarget
+              applySelection(part, text, selectionStart, selectionEnd)
             }}
           />
           {selection?.part === part && blanks.length < maxBlanks && (

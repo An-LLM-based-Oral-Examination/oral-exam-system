@@ -295,45 +295,72 @@ export function GradeVerificationPage() {
             </div>
 
             <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white shadow-xs">
-              <div className="border-b border-[#CBD8E6] px-6 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD8E6] px-6 py-4">
                 <h3 className="text-sm font-bold text-[#0F2854]">
-                  Bảng điểm đã niêm phong ({result.studentScores.length} thí sinh)
+                  {result.isPiiRedacted && result.studentScores.length === 0
+                    ? `Bảo mật danh sách điểm niêm phong (${result.totalStudents} thí sinh)`
+                    : `Bảng điểm đã niêm phong (${result.studentScores.length} thí sinh)`}
                 </h3>
+                {result.isPiiRedacted ? (
+                  <span className={ds.infoChip}>Đã bảo vệ PII</span>
+                ) : null}
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left text-sm">
-                  <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
-                    <tr>
-                      <th className="px-5 py-3">Ghế</th>
-                      <th className="px-5 py-3">MSSV</th>
-                      <th className="px-5 py-3">Họ và tên</th>
-                      <th className="px-5 py-3">Điểm chính thức</th>
-                      <th className="px-5 py-3">Khóa</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#CBD8E6]">
-                    {result.studentScores.map((row) => (
-                      <tr key={`${row.seatNumber}-${row.studentCode}`}>
-                        <td className="px-5 py-3 font-mono text-xs font-bold text-[#1E3A5F]">
-                          #{row.seatNumber}
-                        </td>
-                        <td className="px-5 py-3 font-semibold text-[#0F2854]">{row.studentCode}</td>
-                        <td className="px-5 py-3 text-[#0F2854]">{row.fullName}</td>
-                        <td className="px-5 py-3 font-bold text-[#0F2854]">
-                          {row.finalScore !== null ? row.finalScore.toFixed(2) : '—'}
-                        </td>
-                        <td className="px-5 py-3">
-                          {row.isLocked ? (
-                            <span className={ds.successChip}>Đã khóa</span>
-                          ) : (
-                            <span className={ds.infoChip}>Chưa khóa</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {result.isPiiRedacted && result.studentScores.length === 0 ? (
+                <div className="space-y-3 px-6 py-5 text-sm text-[#1E3A5F]">
+                  <p>
+                    Chứng thư số SHA-256 và trạng thái khóa một chiều ({result.lockedTicketsCount}/
+                    {result.totalStudents} bài thi) đã được xác thực toàn vẹn. Danh sách họ tên, MSSV
+                    và điểm chi tiết được ẩn ở chế độ tra cứu công khai để bảo vệ thông tin cá nhân thí sinh.
+                  </p>
+                  {!currentUser ? (
+                    <Link to="/login" className={ds.outlineButton}>
+                      Đăng nhập để xem bảng điểm theo phân quyền
+                    </Link>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {result.isPiiRedacted ? (
+                    <div className="border-b border-[#CBD8E6] bg-[#F4FBFD] px-6 py-2.5 text-xs font-medium text-[#1E3A5F]">
+                      Chỉ hiển thị kết quả thuộc tài khoản của bạn để bảo vệ thông tin cá nhân thí sinh khác trong phòng thi.
+                    </div>
+                  ) : null}
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[600px] text-left text-sm">
+                      <thead className="bg-[#F4FBFD] text-xs font-bold text-[#1E3A5F] uppercase">
+                        <tr>
+                          <th className="px-5 py-3">Ghế</th>
+                          <th className="px-5 py-3">MSSV</th>
+                          <th className="px-5 py-3">Họ và tên</th>
+                          <th className="px-5 py-3">Điểm chính thức</th>
+                          <th className="px-5 py-3">Khóa</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#CBD8E6]">
+                        {result.studentScores.map((row) => (
+                          <tr key={`${row.seatNumber}-${row.studentCode}`}>
+                            <td className="px-5 py-3 font-mono text-xs font-bold text-[#1E3A5F]">
+                              #{row.seatNumber}
+                            </td>
+                            <td className="px-5 py-3 font-semibold text-[#0F2854]">{row.studentCode}</td>
+                            <td className="px-5 py-3 text-[#0F2854]">{row.fullName}</td>
+                            <td className="px-5 py-3 font-bold text-[#0F2854]">
+                              {row.finalScore !== null ? row.finalScore.toFixed(2) : '—'}
+                            </td>
+                            <td className="px-5 py-3">
+                              {row.isLocked ? (
+                                <span className={ds.successChip}>Đã khóa</span>
+                              ) : (
+                                <span className={ds.infoChip}>Chưa khóa</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </div>
           </section>
         ) : null}

@@ -277,7 +277,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var ticketSubmissions = hasResumedSessionCapture
             ? await db.ExamQuestionSubmissions.AsNoTracking()
                 .Where(s => s.TicketId == ticket.Id)
-                .Select(s => new { s.ExamQuestionId, s.QuestionItemId, s.SubmittedAt })
+                .Select(s => new { s.ExamQuestionId, s.QuestionItemId, s.SubmittedAt, s.RecordingFinalized })
                 .ToListAsync(ct)
             : [];
         return Result<object>.Success(new {
@@ -293,7 +293,8 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                         && !ticketSubmissions.Any(s =>
                             s.ExamQuestionId == i.QuestionId.Value
                             && s.QuestionItemId == i.QuestionItemId
-                            && TicketSectionClockHelper.AsUtc(s.SubmittedAt) >= TicketSectionClockHelper.AsUtc(i.ConsumedAt.Value)) })
+                            && (s.RecordingFinalized
+                                || TicketSectionClockHelper.AsUtc(s.SubmittedAt) >= TicketSectionClockHelper.AsUtc(i.ConsumedAt.Value))) })
         });
     }
 

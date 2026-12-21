@@ -1,5 +1,9 @@
+using System;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
+using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams.OfficialBlueprints;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -8,6 +12,42 @@ public sealed record WordReadingResult(decimal? ContentScore, string Feedback);
 
 public static partial class WordReadingPolicy
 {
+    public static (bool RequiresReview, string Feedback) EvaluateAutoApproval(
+        WordReadingResult reading,
+        ItemGroupRule? clozeGroupRule,
+        PronunciationAssessmentSnapshot? pronunciationSnapshot,
+        string? pronunciationServiceErrorReason,
+        string wordTarget)
+    {
+        var matchedWord = FindTargetPronunciationWord(pronunciationSnapshot, wordTarget);
+        if (matchedWord?.SuspectedMissingEnding == true)
+        {
+            var missingEndingHint = reading.Feedback.Contains("âm cuối", StringComparison.OrdinalIgnoreCase)
+                ? reading.Feedback
+                : $"Phát hiện nghi thiếu âm cuối (-s/-es/-ed) cho từ '{wordTarget}'. {reading.Feedback}";
+            return (true, missingEndingHint);
+        }
+
+        if (clozeGroupRule?.AutoApproveClearMatches == true
+            && reading.ContentScore == 10m
+            && pronunciationSnapshot is not null
+            && string.IsNullOrWhiteSpace(pronunciationServiceErrorReason)
+            && matchedWord is not null
+            && !matchedWord.SuspectedMissingEnding
+            && !string.Equals(matchedWord.ErrorType, "Omission", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(matchedWord.ErrorType, "Mispronunciation", StringComparison.OrdinalIgnoreCase))
+        {
+            var threshold = clozeGroupRule.FullCreditAccuracyThreshold ?? 70;
+            if (matchedWord.AccuracyScore >= threshold)
+            {
+                return (
+                    false,
+                    $"Đọc đúng từ và phát âm đạt ngưỡng tự duyệt ({matchedWord.AccuracyScore:0}/100 ≥ {threshold}).");
+            }
+        }
+
+        return (true, reading.Feedback);
+    }
     private static readonly string[] Units = ["zero", "one", "two", "three", "four", "five", "six", "seven",
         "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
         "seventeen", "eighteen", "nineteen"];
@@ -21,7 +61,16 @@ public static partial class WordReadingPolicy
         .Matches(value.Normalize().Replace('’', '\'').ToLowerInvariant())
         .Select(m => m.Value).ToArray();
 
-    public static WordReadingResult Evaluate(string word, int order, string? transcript, decimal? confidence)
+    public static WordReadingResult Evaluate(string word, int order, string? transcript, decimal? confidence) =>
+        Evaluate(word, order, transcript, confidence, clozeGroupRule: null, pronunciationSnapshot: null);
+
+    public static WordReadingResult Evaluate(
+        string word,
+        int order,
+        string? transcript,
+        decimal? confidence,
+        ItemGroupRule? clozeGroupRule,
+        PronunciationAssessmentSnapshot? pronunciationSnapshot = null)
     {
         var target = Split(word);
         if (target.Length == 0 || word.Trim().Any(char.IsWhiteSpace))
@@ -60,9 +109,109 @@ public static partial class WordReadingPolicy
         for (var i = 0; i < remaining.Length - target.Length; i += target.Length)
             if (!remaining.Slice(i, target.Length).SequenceEqual(last)) return WrongFormat();
 
-        return last.SequenceEqual(target)
-            ? new(10m, "Đọc đúng từ. Điểm đề xuất chỉ xét nội dung. Giảng viên cần xác nhận phát âm.")
-            : new(0m, "Từ nhận dạng khác từ yêu cầu. Giảng viên cần nghe lại trước khi xác nhận.");
+        var targetWord = target[0];
+        var matchedPronunciation = FindTargetPronunciationWord(pronunciationSnapshot, targetWord);
+        var azureMissingEnding = matchedPronunciation?.SuspectedMissingEnding == true;
+
+        if (last.SequenceEqual(target))
+        {
+            if (azureMissingEnding)
+            {
+                var percent = Math.Clamp(clozeGroupRule?.MissingEndingScorePercent ?? 50, 0, 100);
+                var partialScore = Math.Round(10m * percent / 100m, 2, MidpointRounding.AwayFromZero);
+                return new(
+                    partialScore,
+                    $"Phát âm nghi thiếu âm cuối (-s/-es/-ed/-d) cho từ '{targetWord}' theo phân tích âm học Azure Speech. Đề xuất {percent}% điểm ({partialScore:0.##}/10). Giảng viên cần nghe lại trước khi xác nhận.");
+            }
+
+            return new(10m, "Đọc đúng từ. Điểm đề xuất chỉ xét nội dung. Giảng viên cần xác nhận phát âm.");
+        }
+
+        var hasPolicyContext = clozeGroupRule is not null || pronunciationSnapshot is not null;
+        if (hasPolicyContext && (IsMissingEndingStemMatch(targetWord, last[0]) || azureMissingEnding))
+        {
+            var percent = Math.Clamp(clozeGroupRule?.MissingEndingScorePercent ?? 50, 0, 100);
+            var partialScore = Math.Round(10m * percent / 100m, 2, MidpointRounding.AwayFromZero);
+            return new(
+                partialScore,
+                $"Nghi ngờ thiếu âm cuối (-s/-es/-ed/-d) cho từ '{targetWord}' (nhận dạng: '{last[0]}'). Đề xuất {percent}% điểm ({partialScore:0.##}/10). Giảng viên cần nghe lại trước khi xác nhận.");
+        }
+
+        return new(0m, "Từ nhận dạng khác từ yêu cầu. Giảng viên cần nghe lại trước khi xác nhận.");
+    }
+
+    private static PronunciationWordDetail? FindTargetPronunciationWord(
+        PronunciationAssessmentSnapshot? pronunciationSnapshot,
+        string wordTarget)
+    {
+        if (pronunciationSnapshot?.Words is not { Count: > 0 } || string.IsNullOrWhiteSpace(wordTarget))
+        {
+            return null;
+        }
+
+        var targetTokens = pronunciationSnapshot.Words
+            .Where(w => !string.Equals(w.ErrorType, "Insertion", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return targetTokens.FirstOrDefault(w =>
+                string.Equals(w.Word?.Trim(), wordTarget.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? (targetTokens.Count == 1 ? targetTokens[0] : null);
+    }
+
+    private static bool IsMissingEndingStemMatch(string targetWord, string spokenWord)
+    {
+        if (string.IsNullOrWhiteSpace(targetWord) || string.IsNullOrWhiteSpace(spokenWord) || spokenWord.Length < 2)
+        {
+            return false;
+        }
+
+        if (targetWord.EndsWith("ies", StringComparison.Ordinal)
+            && targetWord.Length > 4
+            && string.Equals(spokenWord, $"{targetWord[..^3]}y", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (targetWord.EndsWith("es", StringComparison.Ordinal)
+            && targetWord.Length > 3
+            && string.Equals(spokenWord, targetWord[..^2], StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (targetWord.EndsWith('s')
+            && targetWord.Length > 2
+            && !targetWord.EndsWith("ss", StringComparison.Ordinal)
+            && string.Equals(spokenWord, targetWord[..^1], StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (targetWord.EndsWith("ied", StringComparison.Ordinal)
+            && targetWord.Length > 4
+            && string.Equals(spokenWord, $"{targetWord[..^3]}y", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (targetWord.EndsWith("ed", StringComparison.Ordinal) && targetWord.Length > 3)
+        {
+            if (string.Equals(spokenWord, targetWord[..^2], StringComparison.Ordinal)
+                || string.Equals(spokenWord, targetWord[..^1], StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (targetWord.Length >= 5
+                && targetWord[^3] == targetWord[^4]
+                && string.Equals(spokenWord, targetWord[..^3], StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return targetWord.EndsWith('d')
+            && targetWord.Length > 2
+            && string.Equals(spokenWord, targetWord[..^1], StringComparison.Ordinal);
     }
 
     private static WordReadingResult WrongFormat() =>

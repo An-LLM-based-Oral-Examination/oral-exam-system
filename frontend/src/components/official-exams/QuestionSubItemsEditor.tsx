@@ -16,6 +16,7 @@ import { groupRows } from '@/lib/paperPresentation'
 import type { ItemGroupRule } from '@/types/mf04V3.types'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
+import { isLanguageCourse } from '@/lib/courseLanguage'
 import { computeSubItemScaledPoints, sanitizeSafeMediaUrl } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
@@ -102,6 +103,8 @@ export interface QuestionSubItemsEditorProps {
   errors?: Record<string, string>
   supportsItemAudio?: boolean
   courseId?: string
+  courseCode?: string | null
+  academicProgramCode?: string | null
   questionId?: string | null
   onUploading?: (uploading: boolean) => void
   onChange: (nextItems: ExamQuestionItemDraft[]) => void
@@ -142,6 +145,8 @@ export function QuestionSubItemsEditor({
   errors = {},
   supportsItemAudio = false,
   courseId,
+  courseCode,
+  academicProgramCode,
   questionId = null,
   onUploading,
   onChange,
@@ -453,8 +458,24 @@ export function QuestionSubItemsEditor({
     playingTtsRowRef.current = rowKey
     setPlayingTtsRow(rowKey)
     setAudioErrorByRow((current) => ({ ...current, [rowKey]: '' }))
+    const trimmedCourseCode = courseCode?.trim() || ''
+    const trimmedProgramCode = academicProgramCode?.trim() || ''
+    const hasCourseContext = Boolean(trimmedCourseCode || trimmedProgramCode)
+    const speakOptions = hasCourseContext
+      ? {
+          ...(trimmedCourseCode ? { courseCode: trimmedCourseCode } : {}),
+          ...(trimmedProgramCode ? { academicProgramCode: trimmedProgramCode } : {}),
+          ...(isLanguageCourse(trimmedCourseCode, trimmedProgramCode)
+            ? { stylePrompt: 'ent_natural_stress', preferExpressive: true }
+            : {}),
+        }
+      : undefined
     try {
-      await speakFn(text)
+      if (speakOptions) {
+        await speakFn(text, speakOptions)
+      } else {
+        await speakFn(text)
+      }
     } catch (ttsError) {
       const isCancelled = isCancelledFn?.(ttsError) ?? false
       if (!isCancelled && mountedRef.current && playingTtsRowRef.current === rowKey) {

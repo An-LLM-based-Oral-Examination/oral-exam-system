@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Domain.Enums;
@@ -137,8 +138,11 @@ public static partial class CouncilPromptBuilder
             activeQuestion);
     }
 
-    [GeneratedRegex(@"<\s*/?\s*(?:PART3_WRITTEN_ANSWER_DATA|student_transcript|SLOT_SCORING_RULE|ACOUSTIC_PRONUNCIATION_REPORT|FEEDBACK_QUESTION|FEEDBACK_DETAILS|ACOUSTIC_SUMMARY|JUDGE_1_FEEDBACK|JUDGE_2_FEEDBACK)\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?:<\s*/?\s*(?:PART3_WRITTEN_ANSWER_DATA|student_transcript|SLOT_SCORING_RULE|ACOUSTIC_PRONUNCIATION_REPORT|FEEDBACK_QUESTION|FEEDBACK_DETAILS|ACOUSTIC_SUMMARY|JUDGE_1_FEEDBACK|JUDGE_2_FEEDBACK)\b[^<>]*>|</?[a-zA-Z_][^<>]*>|<\|[^|>]+\|>|(?m)^\s*#{1,6}\s*|(?<!\w)#{2,6}\s*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex UntrustedPromptDelimiterRegex();
+
+    [GeneratedRegex(@"[\r\n]+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex NewlineCollapseRegex();
 
     public static string StripUntrustedPromptDelimiters(string? text)
     {
@@ -151,6 +155,7 @@ public static partial class CouncilPromptBuilder
         while (true)
         {
             var next = UntrustedPromptDelimiterRegex().Replace(current, string.Empty);
+            next = NewlineCollapseRegex().Replace(next, " ");
             if (string.Equals(next, current, StringComparison.Ordinal))
             {
                 return current;
@@ -159,6 +164,9 @@ public static partial class CouncilPromptBuilder
             current = next;
         }
     }
+
+    public static string SanitizeSingleLinePromptField(string? text) =>
+        StripUntrustedPromptDelimiters(text).Trim();
 
     public static string SanitizeTranscriptForXml(string? transcript) =>
         StripUntrustedPromptDelimiters(transcript);
@@ -471,8 +479,15 @@ public static partial class CouncilPromptBuilder
         return $"\n- QUY CHẾ CHẤM ĐIỂM BẮT BUỘC CỦA PHẦN / VỊ TRÍ (DO TRƯỞNG BỘ MÔN KHÓA TRÊN KHUNG ĐỀ):\n<SLOT_SCORING_RULE>\n{cleanRules}\n</SLOT_SCORING_RULE>";
     }
 
-    private static string ClassifyClozeTargetWordStatus(PronunciationWordDetail word)
+    private static string ClassifyClozeTargetWordStatus(
+        PronunciationWordDetail word,
+        int missingEndingPercent = 50,
+        int fullCreditThreshold = 70)
     {
+        var partialRatio = Math.Clamp(missingEndingPercent, 0, 100) / 100m;
+        var partialLabel = FormattableString.Invariant($"{partialRatio:0.##}/1.0");
+        var threshold = Math.Clamp(fullCreditThreshold, 50, 95);
+
         if (string.Equals(word.ErrorType, "Omission", StringComparison.OrdinalIgnoreCase))
         {
             return "OMISSION/MISPRONOUNCED -> 0.0/1.0";
@@ -480,7 +495,7 @@ public static partial class CouncilPromptBuilder
 
         if (word.SuspectedMissingEnding)
         {
-            return "MISSING_ENDING(-s/-es/-ed) -> 0.5/1.0";
+            return $"MISSING_ENDING(-s/-es/-ed) -> {partialLabel}";
         }
 
         if (word.AccuracyScore < 45m
@@ -489,10 +504,10 @@ public static partial class CouncilPromptBuilder
             return "OMISSION/MISPRONOUNCED -> 0.0/1.0";
         }
 
-        if (word.AccuracyScore < 70m
+        if (word.AccuracyScore < threshold
             || string.Equals(word.ErrorType, "Mispronunciation", StringComparison.OrdinalIgnoreCase))
         {
-            return "LOW_CLARITY -> 0.5/1.0";
+            return $"LOW_CLARITY -> {partialLabel}";
         }
 
         return "OK -> 1.0/1.0";
@@ -534,16 +549,19 @@ public static partial class CouncilPromptBuilder
                 .ToList();
             if (targetWords.Count > 0)
             {
+                var clozePartialPercent = request.ClozeMissingEndingScorePercent ?? 50;
+                var clozeFullThreshold = request.ClozeFullCreditAccuracyThreshold ?? 70;
+                var clozePartialLabel = FormattableString.Invariant($"{Math.Clamp(clozePartialPercent, 0, 100) / 100m:0.##}");
                 sb.AppendLine("ClozeTargetWordBreakdown:");
                 for (var i = 0; i < targetWords.Count; i++)
                 {
                     var w = targetWords[i];
                     var safeWord = StripUntrustedPromptDelimiters(w.Word);
-                    var status = ClassifyClozeTargetWordStatus(w);
+                    var status = ClassifyClozeTargetWordStatus(w, clozePartialPercent, clozeFullThreshold);
                     sb.AppendLine(FormattableString.Invariant($"  #{i + 1} {safeWord} (Accuracy={w.AccuracyScore:0}): {status}"));
                 }
 
-                sb.AppendLine("ClozeRubricAntiDoublePenaltyRule: Đối chiếu từng từ mục tiêu theo thang 1.0 / 0.5 / 0.0 ở trên; TUYỆT ĐỐI KHÔNG trừ kép cùng một lỗi thiếu hậu tố (-s/-es/-ed) trên cả hai tiêu chí Rubric (ví dụ 6.0 + 4.0) — chỉ phản ánh mức trừ 0.5/1.0 một lần thống nhất theo tỷ trọng giữa 2 tiêu chí.");
+                sb.AppendLine($"ClozeRubricAntiDoublePenaltyRule: Đối chiếu từng từ mục tiêu theo thang 1.0 / {clozePartialLabel} / 0.0 ở trên; TUYỆT ĐỐI KHÔNG trừ kép cùng một lỗi thiếu hậu tố (-s/-es/-ed) trên cả hai tiêu chí Rubric (ví dụ 6.0 + 4.0) — chỉ phản ánh mức trừ {clozePartialLabel}/1.0 một lần thống nhất theo tỷ trọng giữa 2 tiêu chí.");
             }
         }
 
@@ -676,10 +694,12 @@ Chỉ trả về JSON thuần túy theo đúng schema: {{ ""Feedback"": ""..."" 
             && string.Equals(req.QuestionArchetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase);
         if (isScriptedCloze)
         {
+            var clozePartialPercent = req.ClozeMissingEndingScorePercent ?? 50;
+            var clozeFullThreshold = req.ClozeFullCreditAccuracyThreshold ?? 70;
             var targets = pa.Words
                 .Where(w => !string.Equals(w.ErrorType, "Insertion", StringComparison.OrdinalIgnoreCase))
                 .Take(20)
-                .Select((w, idx) => FormattableString.Invariant($"#{idx + 1} {StripUntrustedPromptDelimiters(w.Word)}({w.AccuracyScore:0}): {ClassifyClozeTargetWordStatus(w)}"))
+                .Select((w, idx) => FormattableString.Invariant($"#{idx + 1} {StripUntrustedPromptDelimiters(w.Word)}({w.AccuracyScore:0}): {ClassifyClozeTargetWordStatus(w, clozePartialPercent, clozeFullThreshold)}"))
                 .ToList();
             if (targets.Count > 0)
             {
@@ -890,6 +910,41 @@ Chỉ trả về JSON thuần túy theo đúng schema: {{ ""Feedback"": ""..."" 
         return null;
     }
 
+    public static string BuildCriteriaBlock(IReadOnlyList<AiGradingCriterion>? criteria)
+    {
+        if (criteria is null || criteria.Count == 0)
+        {
+            return "  - Chấm theo các tiêu chí trong Barem Rubric đi kèm (tổng 10.0 điểm).";
+        }
+
+        var criteriaSummaryLines = new List<string>(criteria.Count * 2);
+        foreach (var c in criteria)
+        {
+            var safeId = SanitizeSingleLinePromptField(c.Id);
+            var safeName = SanitizeSingleLinePromptField(c.Name);
+            var safeDesc = SanitizeSingleLinePromptField(c.Description);
+            var scaleRule = c.MaxScore <= 5.0m
+                ? $"BandPercent ∈ {{0, 25, 50, 75, 100}} (Score = {c.MaxScore:0.##} * BandPercent / 100)"
+                : $"Chấm theo bước 0.5 từ 0.0 đến {c.MaxScore:0.##} (BandPercent = null)";
+            criteriaSummaryLines.Add(
+                $"- CriterionId=\"{safeId}\" | Name=\"{safeName}\" | MaxScore={c.MaxScore:0.##} | Weight={c.Weight:0.##} | Quy tắc thang điểm: {scaleRule} | Mô tả: {safeDesc}");
+
+            var bandDescriptors = RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson);
+            if (bandDescriptors is { Count: > 0 })
+            {
+                criteriaSummaryLines.Add("  + Bảng mô tả mức Band (CEFR / FPT Speaking Scale):");
+                foreach (var bd in bandDescriptors)
+                {
+                    var safeBand = SanitizeSingleLinePromptField(bd.Band);
+                    var safeBandDesc = SanitizeSingleLinePromptField(bd.Descriptor);
+                    criteriaSummaryLines.Add($"    * Band {safeBand}: {safeBandDesc}");
+                }
+            }
+        }
+
+        return string.Join("\n", criteriaSummaryLines);
+    }
+
     private static string BuildCouncilGradingPrompt(
         AiGradingRequest request,
         CrossFamilyRound2Context? round2Context,
@@ -907,19 +962,7 @@ Chỉ trả về JSON thuần túy theo đúng schema: {{ ""Feedback"": ""..."" 
 
         var transcriptForAi = RedactStudentIdentifiers(sanitizedTranscript);
 
-        var criteriaSummaryLines = new List<string>();
-        if (request.Criteria is { Count: > 0 })
-        {
-            foreach (var c in request.Criteria)
-            {
-                var scaleRule = c.MaxScore <= 5.0m
-                    ? $"BandPercent ∈ {{0, 25, 50, 75, 100}} (Score = {c.MaxScore:0.##} * BandPercent / 100)"
-                    : $"Chấm theo bước 0.5 từ 0.0 đến {c.MaxScore:0.##} (BandPercent = null)";
-                criteriaSummaryLines.Add(
-                    $"- CriterionId=\"{c.Id}\" | Name=\"{c.Name}\" | MaxScore={c.MaxScore:0.##} | Quy tắc thang điểm: {scaleRule} | Mô tả: {c.Description}");
-            }
-        }
-        var criteriaBlock = string.Join("\n", criteriaSummaryLines);
+        var criteriaBlock = BuildCriteriaBlock(request.Criteria);
 
         var keywordSource = $"{request.SampleAnswer} {string.Join(" ", request.Criteria?.Select(c => $"{c.Name} {c.Description}") ?? [])}";
         var technicalKeywords = ExtractTechnicalKeywords(keywordSource).Take(25).ToArray();

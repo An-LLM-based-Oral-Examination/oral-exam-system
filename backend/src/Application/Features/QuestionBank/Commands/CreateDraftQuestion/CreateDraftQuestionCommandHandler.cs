@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
@@ -184,8 +185,26 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             }
         }
 
+        var effectiveSampleAnswer = request.SampleAnswer;
+        var isExamDraft = normalizedScope != "practice";
+        var isClozeDraft = false;
+        if (isExamDraft && request.QuestionTypeId.HasValue && request.QuestionTypeId.Value != Guid.Empty)
+        {
+            isClozeDraft = await _context.CourseQuestionTypes.AsNoTracking()
+                .AnyAsync(qt => qt.Id == request.QuestionTypeId.Value
+                    && qt.CourseId == request.CourseId
+                    && qt.IsActive
+                    && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud, cancellationToken);
+            if (isClozeDraft && request.Items is { Count: > 0 })
+            {
+                effectiveSampleAnswer = ClozeSampleAnswerHelper.EnsureValidClozeSampleAnswer(
+                    request.SampleAnswer,
+                    request.Items.Select(sub => !string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? sub.ExpectedAnswer : sub.PromptText));
+            }
+        }
+
         // Kiểm tra SampleAnswer >= 50 nếu có
-        if (!string.IsNullOrEmpty(request.SampleAnswer) && request.SampleAnswer.Trim().Length < 50)
+        if (!string.IsNullOrEmpty(effectiveSampleAnswer) && effectiveSampleAnswer.Trim().Length < 50)
             return Result<Guid>.Failure("Câu trả lời mẫu (Model Answer) khi cung cấp bắt buộc phải từ 50 ký tự trở lên.");
 
         Rubric rubric;
@@ -215,6 +234,46 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 return Result<Guid>.Failure("Điểm tối đa của từng tiêu chí con trong Barem Rubric chỉ chấp nhận tối đa 2 chữ số thập phân (numeric(4,2)).");
 
             rubric = existingRubric;
+        }
+        else if (isClozeDraft && request.Rubric == null)
+        {
+            var now = DateTime.UtcNow;
+            var autoClozeName = $"Cloze Pronunciation - {trimmedTitle}";
+            rubric = new Rubric
+            {
+                Id = Guid.NewGuid(),
+                CourseId = request.CourseId,
+                Name = autoClozeName.Length > RubricNormalization.MaxNameLength
+                    ? autoClozeName[..RubricNormalization.MaxNameLength]
+                    : autoClozeName,
+                Description = "Rubric mặc định cho Part 1 đọc từ điền khuyết (chấm theo từng từ mục tiêu).",
+                TotalMaxScore = 10.00m,
+                IsActive = true,
+                CreatedAt = now
+            };
+            rubric.Criteria.Add(new RubricCriterion
+            {
+                Id = Guid.NewGuid(),
+                RubricId = rubric.Id,
+                CriterionName = "Target Word Accuracy",
+                Description = "Đọc đúng từ mục tiêu theo chỗ trống.",
+                MaxScore = 6.00m,
+                Weight = 0.60m,
+                OrderIndex = 1,
+                CreatedAt = now
+            });
+            rubric.Criteria.Add(new RubricCriterion
+            {
+                Id = Guid.NewGuid(),
+                RubricId = rubric.Id,
+                CriterionName = "Pronunciation & Final Endings",
+                Description = "Phát âm rõ ràng và đầy đủ âm cuối (-s/-es/-ed).",
+                MaxScore = 4.00m,
+                Weight = 0.40m,
+                OrderIndex = 2,
+                CreatedAt = now
+            });
+            _context.Rubrics.Add(rubric);
         }
         else
         {
@@ -274,6 +333,11 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             {
                 var c = request.Rubric.Criteria[idx];
                 var normalizedWeight = RubricNormalization.NormalizeWeight(c.Weight, c.MaxScore);
+                var (normalizedBandsJson, bandErr) = RubricBandDescriptorHelper.NormalizeRawJson(c.BandDescriptorsJson);
+                if (bandErr is not null)
+                {
+                    return Result<Guid>.Failure($"VALIDATION: {bandErr}");
+                }
 
                 rubric.Criteria.Add(new RubricCriterion
                 {
@@ -283,6 +347,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                     Weight = normalizedWeight,
                     BloomLevel = canonicalCriterionBlooms[idx],
                     OrderIndex = idx + 1,
+                    BandDescriptorsJson = normalizedBandsJson,
                     CreatedAt = DateTime.UtcNow
                 });
             }
@@ -369,7 +434,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 Rubric = rubric,
                 Title = trimmedTitle,
                 Content = trimmedContent,
-                SampleAnswer = request.SampleAnswer,
+                SampleAnswer = effectiveSampleAnswer,
                 KeyPoints = keyPointsJson,
                 Difficulty = canonicalDifficulty,
                 BloomLevel = canonicalBloom,
@@ -403,7 +468,7 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
                 Rubric = rubric,
                 Title = trimmedTitle,
                 Content = trimmedContent,
-                SampleAnswer = request.SampleAnswer,
+                SampleAnswer = effectiveSampleAnswer,
                 KeyPoints = keyPointsJson,
                 Difficulty = canonicalDifficulty,
                 BloomLevel = canonicalBloom,

@@ -366,6 +366,11 @@ public sealed class OfficialExamKioskController(
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         if (form?.Photo is null && HttpContext is not null && Request is not null
             && !string.IsNullOrWhiteSpace(Request.ContentType) && !Request.HasFormContentType)
         {

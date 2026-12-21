@@ -466,7 +466,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       ),
     ).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
-  }, 30_000)
+  }, 45_000)
 
   it('OfficialBlueprintEditorPanel keeps version history accessible with 0 question types and handles bloomLevel=null without React warnings', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})

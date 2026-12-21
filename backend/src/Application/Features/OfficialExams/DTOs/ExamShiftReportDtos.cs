@@ -60,6 +60,7 @@ public sealed class GradeCertificateVerificationDto
     public int TotalStudents { get; init; }
     public int LockedTicketsCount { get; init; }
     public bool IsFullyLocked { get; init; }
+    public bool IsPiiRedacted { get; init; }
     public DateTime VerifiedAtUtc { get; init; }
     public List<VerifiedStudentScoreSummaryDto> StudentScores { get; init; } = new();
 }

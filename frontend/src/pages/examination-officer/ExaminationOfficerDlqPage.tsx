@@ -31,6 +31,8 @@ interface DlqPayloadContext {
   ticketId: string | null
   submissionId: string | null
   jobId: string | null
+  shiftName: string | null
+  roomLab: string | null
 }
 
 function readSafeStringField(record: Record<string, unknown>, ...keys: string[]): string | null {
@@ -43,23 +45,27 @@ function readSafeStringField(record: Record<string, unknown>, ...keys: string[])
   return null
 }
 
-function extractDlqContext(payloadJson: string): DlqPayloadContext {
+function extractDlqContext(task: DeadLetterQueueTask): DlqPayloadContext {
   const empty: DlqPayloadContext = {
-    studentCode: null,
-    ticketId: null,
-    submissionId: null,
+    studentCode: task.studentCode?.trim() || null,
+    ticketId: task.ticketId?.trim() || null,
+    submissionId: task.submissionId?.trim() || null,
     jobId: null,
+    shiftName: task.shiftName?.trim() || null,
+    roomLab: task.roomLab?.trim() || null,
   }
-  if (!payloadJson || !payloadJson.trim()) return empty
+  if (!task.payloadJson || !task.payloadJson.trim()) return empty
   try {
-    const parsed: unknown = JSON.parse(payloadJson)
+    const parsed: unknown = JSON.parse(task.payloadJson)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty
     const record = parsed as Record<string, unknown>
     return {
-      studentCode: readSafeStringField(record, 'studentCode', 'StudentCode'),
-      ticketId: readSafeStringField(record, 'ticketId', 'TicketId'),
-      submissionId: readSafeStringField(record, 'submissionId', 'SubmissionId'),
+      studentCode: empty.studentCode ?? readSafeStringField(record, 'studentCode', 'StudentCode'),
+      ticketId: empty.ticketId ?? readSafeStringField(record, 'ticketId', 'TicketId'),
+      submissionId: empty.submissionId ?? readSafeStringField(record, 'submissionId', 'SubmissionId'),
       jobId: readSafeStringField(record, 'jobId', 'JobId'),
+      shiftName: empty.shiftName ?? readSafeStringField(record, 'shiftName', 'ShiftName'),
+      roomLab: empty.roomLab ?? readSafeStringField(record, 'roomLab', 'RoomLab'),
     }
   } catch {
     return empty
@@ -131,7 +137,7 @@ export function ExaminationOfficerDlqPage() {
     () =>
       tasks.map((task) => ({
         task,
-        context: extractDlqContext(task.payloadJson),
+        context: extractDlqContext(task),
       })),
     [tasks],
   )
@@ -146,6 +152,8 @@ export function ExaminationOfficerDlqPage() {
         formatDlqTaskTypeLabel(task.taskType),
         task.errorMessage,
         context.studentCode ?? '',
+        context.shiftName ?? '',
+        context.roomLab ?? '',
         context.ticketId ?? '',
         context.submissionId ?? '',
         context.jobId ?? '',
@@ -169,7 +177,7 @@ export function ExaminationOfficerDlqPage() {
   )
 
   const resolvingContext = useMemo(
-    () => (resolvingTask ? extractDlqContext(resolvingTask.payloadJson) : null),
+    () => (resolvingTask ? extractDlqContext(resolvingTask) : null),
     [resolvingTask],
   )
 
@@ -407,6 +415,8 @@ export function ExaminationOfficerDlqPage() {
                   {pagedTasks.map(({ task, context }) => {
                     const hasContext = Boolean(
                       context.studentCode ||
+                        context.shiftName ||
+                        context.roomLab ||
                         context.ticketId ||
                         context.submissionId ||
                         context.jobId,
@@ -423,6 +433,11 @@ export function ExaminationOfficerDlqPage() {
                               {context.studentCode ? (
                                 <span className="rounded-full border border-[#4988C4]/30 bg-[#EEF6FD] px-2 py-0.5 font-mono font-semibold text-[#0F2854]">
                                   MSSV: {context.studentCode}
+                                </span>
+                              ) : null}
+                              {context.shiftName || context.roomLab ? (
+                                <span className="rounded-full border border-[#4988C4]/25 bg-[#F4F9FD] px-2 py-0.5 text-[#1E3A5F]">
+                                  {[context.shiftName, context.roomLab].filter(Boolean).join(' · ')}
                                 </span>
                               ) : null}
                               {context.ticketId ? (

@@ -1865,6 +1865,12 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
+        if (User.IsInRole(UserRole.Student)
+            && !User.HasClaim(OralExamination.Application.Common.Auth.AuthTokenDefaults.DesktopClaim, "true"))
+        {
+            return Forbid();
+        }
+
         var resolvedStudentId = request.StudentId is { } requestedStudentId && requestedStudentId != Guid.Empty
             ? requestedStudentId
             : (User.IsInRole(UserRole.Student) ? actorId.Value : Guid.Empty);

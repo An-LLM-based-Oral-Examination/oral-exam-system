@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using OralExamination.Application.Common;
 
 namespace OralExamination.Application.Features.OfficialExams.DTOs;
 
@@ -145,6 +146,7 @@ public sealed class AuditCriterionEvidenceItemDto
     public decimal? AiScore { get; set; }
     public decimal? AuditedScore { get; set; }
     public string? Comment { get; set; }
+    public List<RubricBandDescriptorDto>? BandDescriptors { get; set; }
 }
 
 public sealed class AuditMainSubmissionEvidenceItemDto
@@ -191,6 +193,8 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
     /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
     public string? PronunciationAssessmentStatus { get; set; }
+    public int? ClozeMissingEndingScorePercent { get; set; }
+    public int? ClozeFullCreditAccuracyThreshold { get; set; }
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -233,6 +237,7 @@ public sealed class AuditFollowUpEvidenceItemDto
     public decimal? FinalScore { get; set; }
     public string? CotTrace { get; set; }
     public DualModelGradingSummaryDto? DualModelGrading { get; set; }
+    public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
     public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
     /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
@@ -556,7 +561,8 @@ public sealed record ExamShiftResponse(
     bool EnableFocusMonitoring = true,
     DateTime? GradingFinalizedAt = null,
     DateTime? OriginalStartTime = null,
-    DateTime? OriginalEndTime = null);
+    DateTime? OriginalEndTime = null,
+    DateTime? ExtendedEndTime = null);
 
 public sealed class ConfigureOfficialExamFollowUpRequest
 {
@@ -999,7 +1005,9 @@ public sealed record OfficialExamTicketStateResponse(
     string CheckInPhotoPolicy = OralExamination.Domain.Enums.CheckInPhotoPolicy.Disabled,
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
-    DateTime? DirectCheckInVerificationConfirmedAtUtc = null);
+    DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
+    string? ResumeState = null,
+    int CompensatedSeconds = 0);
 
 public sealed record RequestDirectCheckInVerificationRequest(string? Reason);
 

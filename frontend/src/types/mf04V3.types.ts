@@ -137,12 +137,39 @@ export interface UpdateCourseQuestionTypeRequest {
   archetypeCode?: QuestionArchetype
 }
 
+export interface RubricBandDescriptor {
+  band: string
+  descriptor: string
+}
+
+export interface BlueprintRubricCriterionDto {
+  id?: string | null
+  criterionName: string
+  description?: string | null
+  maxScore: number
+  weight: number
+  bloomLevel?: BloomLevel | null
+  orderIndex: number
+  bandDescriptors?: RubricBandDescriptor[] | null
+}
+
+export interface BlueprintRubricDto {
+  id?: string | null
+  name: string
+  description?: string | null
+  totalMaxScore: number
+  criteria: BlueprintRubricCriterionDto[]
+}
+
 export interface ItemGroupRule {
   passageCount?: number
   code: string
   label: string
   count: number
   weight: number
+  missingEndingScorePercent?: number | null
+  fullCreditAccuracyThreshold?: number | null
+  autoApproveClearMatches?: boolean
 }
 
 export interface RoleplayRules {
@@ -180,6 +207,7 @@ export interface OfficialBlueprintSlotInput extends SlotPresentationRules {
   keepStimulusVisible?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
 }
 
 export interface OfficialBlueprintSectionInput {
@@ -191,6 +219,7 @@ export interface OfficialBlueprintSectionInput {
   allowSlotCarryOver?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
   slots: OfficialBlueprintSlotInput[]
 }
 
@@ -231,6 +260,7 @@ export interface OfficialBlueprintSlotDto extends SlotPresentationRules {
   keepStimulusVisible?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
 }
 
 export interface OfficialBlueprintSectionDto {
@@ -243,6 +273,7 @@ export interface OfficialBlueprintSectionDto {
   allowSlotCarryOver?: boolean
   scoringRuleNotes?: string | null
   authoringGuidelineNotes?: string | null
+  rubric?: BlueprintRubricDto | null
   slots: OfficialBlueprintSlotDto[]
 }
 
@@ -250,6 +281,7 @@ export interface OfficialBlueprintDto {
   id: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   name: string
   structureKind: 'OFFICIAL' | string
   version: number

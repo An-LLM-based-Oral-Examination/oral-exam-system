@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.QuestionBank;
@@ -99,8 +100,16 @@ public sealed class CreateRubricCommandHandler
         }
 
         var canonicalCriterionBlooms = new string?[request.Criteria.Count];
+        var normalizedBandJsons = new string?[request.Criteria.Count];
         for (var i = 0; i < request.Criteria.Count; i++)
         {
+            var (normalizedBandsJson, bandErr) = RubricBandDescriptorHelper.NormalizeRawJson(request.Criteria[i].BandDescriptorsJson);
+            if (bandErr is not null)
+            {
+                return Result<CreateRubricResponseDto>.Failure($"VALIDATION: {bandErr}");
+            }
+            normalizedBandJsons[i] = normalizedBandsJson;
+
             var rawBloom = request.Criteria[i].BloomLevel;
             if (string.IsNullOrWhiteSpace(rawBloom))
             {
@@ -151,6 +160,7 @@ public sealed class CreateRubricCommandHandler
                 Weight = normalizedWeight,
                 BloomLevel = canonicalCriterionBlooms[idx],
                 OrderIndex = c.OrderIndex > 0 ? c.OrderIndex : idx + 1,
+                BandDescriptorsJson = normalizedBandJsons[idx],
                 CreatedAt = now
             });
         }
@@ -182,7 +192,8 @@ public sealed class CreateRubricCommandHandler
                 c.MaxScore,
                 c.Weight,
                 c.BloomLevel,
-                c.OrderIndex
+                c.OrderIndex,
+                RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)
             ))
             .ToList();
 

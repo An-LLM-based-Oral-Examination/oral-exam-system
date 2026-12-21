@@ -27,8 +27,10 @@ import { examPreparationService as service } from '@/services/examPreparation.se
 import { DIFFICULTY_LABELS, preparationError } from '@/lib/examPreparation'
 import { isEnglishCourseCode, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import { roundScore, roundWeight } from '@/lib/questionValidation'
+import { blueprintRubricToDraft } from '@/lib/speakingRubricTemplates'
 import {
   bloomOptions,
+  buildDefaultEnglishRubric,
   initialSlotItems,
   difficulties,
   emptyQuestion,
@@ -45,6 +47,7 @@ import {
   slotMatchesSubItems,
   slotRequiresAudio,
   slotToConstraints,
+  synthesizeClozeSampleAnswer,
   touched,
   type PaperQuestionDraft,
   type QuestionSlot,
@@ -117,6 +120,7 @@ export function ExamPaperAuthoringDialog({
 }: {
   preparation: Pick<ExamPreparation, 'courseId' | 'courseCode' | 'title'> & {
     sessionId?: string | null
+    academicProgramCode?: string | null
   }
   assignment: ExamAuthoringAssignment | null
   blueprint: ExamBlueprint
@@ -127,7 +131,15 @@ export function ExamPaperAuthoringDialog({
   onClose: () => void
   onSaved: () => void
 }) {
-  const isEnglishCourse = isEnglishCourseCode(preparation.courseCode)
+  const effectiveAcademicProgramCode =
+    officialBlueprint?.academicProgramCode ??
+    preparation.academicProgramCode ??
+    paper?.academicProgramCode ??
+    null
+  const isEnglishCourse = isEnglishCourseCode(
+    preparation.courseCode,
+    effectiveAcademicProgramCode,
+  )
   const activeClos = resolveBlueprintActiveClos(clos, blueprint, officialBlueprint)
   const [slots, setSlots] = useState<QuestionSlot[]>(() =>
     initialSlots(blueprint, activeClos, paper, officialBlueprint),
@@ -425,11 +437,24 @@ export function ExamPaperAuthoringDialog({
               Boolean(q.audioObjectKey?.trim() || q.hasAudio))
           const safeAudioObjectKey = slotAllowsAudio ? q.audioObjectKey?.trim() || null : null
           const safeAuthoringConfigJson = paperConfig(q.authoringConfigJson,slots[i].itemGroups)
+          const effectiveSampleAnswer =
+            resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD'
+              ? synthesizeClozeSampleAnswer(q.sampleAnswer, q.items)
+              : q.sampleAnswer.trim()
+          const effectiveRubricSource =
+            resolvedArchetype !== 'ORAL_CLOZE_READ_ALOUD' &&
+            slots[i].blueprintRubric &&
+            slots[i].blueprintRubric!.criteria.length >= 2
+              ? blueprintRubricToDraft(slots[i].blueprintRubric!, q.bloomLevel || 'Apply')
+              : resolvedArchetype === 'ORAL_CLOZE_READ_ALOUD' &&
+                  (!q.rubric.name.trim() || q.rubric.criteria.length < 2)
+                ? buildDefaultEnglishRubric('ORAL_CLOZE_READ_ALOUD')
+                : q.rubric
           const created = await service.createQuestion({
             courseId: preparation.courseId,
             title: q.title.trim(),
             content: q.content.trim(),
-            sampleAnswer: q.sampleAnswer.trim(),
+            sampleAnswer: effectiveSampleAnswer,
             keyPoints: q.keyPoints,
             difficulty: slots[i].difficulty,
             bloomLevel: q.bloomLevel || 'Apply',
@@ -445,17 +470,18 @@ export function ExamPaperAuthoringDialog({
             ...(safeAuthoringConfigJson ? { authoringConfigJson: safeAuthoringConfigJson } : {}),
             ...(serializedItems.length > 0 ? { items: serializedItems } : {}),
             rubric: {
-              ...q.rubric,
-              name: q.rubric.name.trim(),
-              description: q.rubric.description?.trim() || null,
+              ...effectiveRubricSource,
+              name: effectiveRubricSource.name.trim(),
+              description: effectiveRubricSource.description?.trim() || null,
               totalMaxScore: 10,
-              criteria: q.rubric.criteria.map((c, n) => ({
+              criteria: effectiveRubricSource.criteria.map((c, n) => ({
                 ...c,
                 criterionName: c.criterionName.trim(),
                 description: c.description.trim(),
                 maxScore: roundScore(c.maxScore),
                 weight: roundWeight(c.maxScore),
                 orderIndex: n + 1,
+                ...(c.bandDescriptorsJson ? { bandDescriptorsJson: c.bandDescriptorsJson } : {}),
               })),
             },
           })
@@ -562,7 +588,9 @@ export function ExamPaperAuthoringDialog({
                   type="button"
                   className={cn(
                     ds.primaryButton,
-                    'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none enabled:hover:z-10 enabled:hover:translate-y-0 enabled:hover:scale-[1.02] enabled:hover:border-[#0F2854] enabled:hover:bg-[#1C4D8D] enabled:hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
+                    isEnglishCourse
+                      ? 'relative min-h-9 min-w-0 rounded-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none enabled:hover:z-10 enabled:hover:translate-y-0 enabled:hover:scale-[1.02] enabled:hover:border-[#0F2854] enabled:hover:bg-[#1C4D8D] enabled:hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm'
+                      : 'relative min-h-9 min-w-0 rounded-none rounded-l-2xl border border-transparent px-2.5 py-1.5 text-xs shadow-none enabled:hover:z-10 enabled:hover:translate-y-0 enabled:hover:scale-[1.02] enabled:hover:border-[#0F2854] enabled:hover:bg-[#1C4D8D] enabled:hover:shadow-[0_2px_6px_rgba(15,40,84,0.2)] sm:px-3.5 sm:text-sm',
                   )}
                   disabled={blocked || !slots.length}
                   onClick={() => setBank(true)}
@@ -570,6 +598,7 @@ export function ExamPaperAuthoringDialog({
                   <BookOpen className="size-4 shrink-0" />
                   Ngân hàng câu hỏi
                 </button>
+                {!isEnglishCourse && (
                 <button
                   type="button"
                   className={cn(
@@ -591,9 +620,10 @@ export function ExamPaperAuthoringDialog({
                   <Sparkles className="size-4 shrink-0" />
                   Tạo bằng AI ({aiEligibleRemaining.length})
                 </button>
+                )}
               </div>
             </div>
-            {aiDisabledReason && (!activeClos.length || (remaining.length > 0 && aiEligibleRemaining.length === 0)) && (
+            {!isEnglishCourse && aiDisabledReason && (!activeClos.length || (remaining.length > 0 && aiEligibleRemaining.length === 0)) && (
               <p
                 id="authoring-ai-disabled-hint"
                 className="mt-1.5 text-xs font-medium text-[#1E3A5F]"
@@ -841,6 +871,7 @@ export function ExamPaperAuthoringDialog({
                 key={`${index}-${slotVersions[index] ?? 0}`}
                 courseId={preparation.courseId}
                 courseCode={preparation.courseCode}
+                academicProgramCode={effectiveAcademicProgramCode}
                 slot={slot}
                 index={index}
                 clos={activeClos}

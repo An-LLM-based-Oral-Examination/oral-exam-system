@@ -5,7 +5,7 @@ param(
     [int] $Iterations = 3,
     [ValidateSet('Debug', 'Release')]
     [string] $Configuration = 'Release',
-    [string] $ResultsDirectory = (Join-Path $PSScriptRoot '../../TestResults/integration'),
+    [string] $ResultsDirectory = '',
     [switch] $NoBuild,
     [switch] $NoRestore
 )
@@ -14,7 +14,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
-$projectPath = Join-Path $PSScriptRoot '../tests/OralExamination.IntegrationTests/OralExamination.IntegrationTests.csproj'
+$scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+    $PSScriptRoot
+} else {
+    Split-Path -Parent -LiteralPath $MyInvocation.MyCommand.Definition
+}
+if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
+    $ResultsDirectory = Join-Path $scriptDir '../../TestResults/integration'
+}
+
+$projectPath = Join-Path $scriptDir '../tests/OralExamination.IntegrationTests/OralExamination.IntegrationTests.csproj'
 if (-not (Test-Path -LiteralPath $projectPath -PathType Leaf)) {
     throw "Integration test project not found: $projectPath"
 }
