@@ -38,7 +38,9 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     vi.clearAllMocks()
     vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([])
     vi.mocked(officialExamService.getAntiCheatLogs).mockResolvedValue([])
-    vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(new Error('Unavailable'))
+    vi.mocked(officialExamService.getKioskEnvironmentPolicy).mockRejectedValue(
+      new Error('Unavailable'),
+    )
   })
 
   it('hides the previous shift policy immediately when navigating to a shift whose policy is still pending', async () => {
@@ -58,23 +60,37 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
       suspendedCount: 0,
     })
     const getPolicy = vi.mocked(officialExamService.getKioskEnvironmentPolicy)
-    getPolicy.mockResolvedValueOnce({
-      shiftId: 'shift-first',
-      allowMultipleDisplays: true,
-      enforceUniqueDevice: false,
-      enableKeyboardLockdown: false,
-      enableFocusMonitoring: false,
-      checkInPhotoPolicy: 'DISABLED',
-      policyVersion: 77,
-    }).mockImplementationOnce(() => new Promise(() => {}))
+    getPolicy
+      .mockResolvedValueOnce({
+        shiftId: 'shift-first',
+        allowMultipleDisplays: true,
+        enforceUniqueDevice: false,
+        enableKeyboardLockdown: false,
+        enableFocusMonitoring: false,
+        checkInPhotoPolicy: 'DISABLED',
+        policyVersion: 77,
+      })
+      .mockImplementationOnce(() => new Promise(() => {}))
     render(
       <MemoryRouter initialEntries={['/examination-officer/monitor/shift-first']}>
         <Link to="/examination-officer/monitor/shift-next">Chuyển ca</Link>
         <Routes>
-          <Route path="/examination-officer/monitor/:shiftId" element={<ExaminationOfficerShiftMonitorPage />} />
+          <Route
+            path="/examination-officer/monitor/:shiftId"
+            element={<ExaminationOfficerShiftMonitorPage />}
+          />
         </Routes>
       </MemoryRouter>,
     )
+    const trigger = await screen.findByRole('button', { name: 'Hồ sơ & Nhật ký ca' })
+    expect(screen.queryByText('Cấu hình chung')).not.toBeInTheDocument()
+    fireEvent.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Cấu hình chung')).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(trigger)
     expect(await screen.findByText('Phiên bản cấu hình: 77')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('link', { name: 'Chuyển ca' }))
     expect(screen.queryByText('Phiên bản cấu hình: 77')).not.toBeInTheDocument()
@@ -187,11 +203,19 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
 
     expect(await screen.findByText('SE170001')).toBeInTheDocument()
     expect(screen.getByText('SE170004')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ghế 1' }))
     const unlockButtons = screen.getAllByRole('button', { name: 'Mở khóa máy' })
+    const drawer = screen.getByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
+    expect(within(drawer).queryByText(/Cảnh báo phòng/)).not.toBeInTheDocument()
+    fireEvent.click(within(drawer).getByRole('button', { name: /^Cảnh báo/ }))
+    expect(within(drawer).queryByText('Thao tác kỷ luật')).not.toBeInTheDocument()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Lịch sử' }))
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Tổng quan' }))
+    fireEvent.click(within(drawer).getByText('Thao tác kỷ luật'))
     const suspendButtons = screen.getAllByRole('button', { name: 'Đình chỉ thi' })
 
     // Chỉ có đúng ghế #01 (LOCKED & !isSuspended & !isLocked) mở 2 nút này
-    const inspector = screen.getByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
+    let inspector = screen.getByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
     expect(within(inspector).getByText('SV Auto Lock')).toBeInTheDocument()
     expect(unlockButtons).toHaveLength(1)
     expect(suspendButtons).toHaveLength(1)
@@ -199,22 +223,34 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     expect(suspendButtons[0]).toBeEnabled()
 
     // Ghế #02 (isSuspended=true) bị chặn cả Mở khóa máy và Đình chỉ thi
-    fireEvent.click(screen.getByRole('button', { name: /SE170002/ }))
+    fireEvent.click(screen.getByLabelText('Đóng bảng chi tiết'))
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ghế 2' }))
+    inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
     expect(await within(inspector).findByText('SV Đã Đình Chỉ')).toBeInTheDocument()
     expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
-    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+    expect(
+      within(inspector).queryByRole('button', { name: 'Đình chỉ thi' }),
+    ).not.toBeInTheDocument()
 
     // Ghế #03 (SUBMITTED) bị chặn cả Mở khóa máy và Đình chỉ thi
-    fireEvent.click(screen.getByRole('button', { name: /SE170003/ }))
+    fireEvent.click(screen.getByLabelText('Đóng bảng chi tiết'))
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ghế 3' }))
+    inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
     expect(await within(inspector).findByText('SV Đã Nộp')).toBeInTheDocument()
     expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
-    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+    expect(
+      within(inspector).queryByRole('button', { name: 'Đình chỉ thi' }),
+    ).not.toBeInTheDocument()
 
     // Ghế #04 (isLocked=true) bị chặn cả Mở khóa máy và Đình chỉ thi
-    fireEvent.click(screen.getByRole('button', { name: /SE170004/ }))
+    fireEvent.click(screen.getByLabelText('Đóng bảng chi tiết'))
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ghế 4' }))
+    inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
     expect(await within(inspector).findByText('SV Đã Khóa Điểm')).toBeInTheDocument()
     expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
-    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+    expect(
+      within(inspector).queryByRole('button', { name: 'Đình chỉ thi' }),
+    ).not.toBeInTheDocument()
   })
 
   it('issues one-time Kiosk emergency exit challenge with reason validation, countdown, and copy button', async () => {
@@ -273,6 +309,7 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     )
 
     expect(await screen.findByText('SE180999')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ghế 1' }))
     fireEvent.click(screen.getByRole('button', { name: /Cấp mã thoát khẩn cấp/i }))
 
     const dialog = await screen.findByRole('dialog', { name: /Cấp mã thoát khẩn cấp Kiosk/i })
@@ -366,23 +403,29 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
       </MemoryRouter>,
     )
 
-    // Ban đầu Inspector tự chọn ghế ưu tiên #01 (Kiosk tự khóa)
-    const inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem ghế 1' }))
+    let inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
     await waitFor(() => expect(within(inspector).getByText('SV Auto Lock')).toBeInTheDocument())
     await waitFor(() =>
       expect(within(inspector).getByRole('button', { name: 'Mở khóa máy' })).toBeEnabled(),
     )
 
     // Chọn ghế #03 (SE170003 - Đã nộp bài) trên lưới ghế
-    fireEvent.click(screen.getByRole('button', { name: /SE170003/ }))
+    fireEvent.click(screen.getByLabelText('Đóng bảng chi tiết'))
+    fireEvent.click(screen.getByRole('button', { name: 'Xem ghế 3' }))
+    inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
 
     expect(await within(inspector).findByText('SV Đã Nộp')).toBeInTheDocument()
     expect(within(inspector).queryByRole('button', { name: 'Mở khóa máy' })).not.toBeInTheDocument()
 
     // Khi lọc "Đang thi" cho ra 0 ghế, Inspector phải hiển thị trạng thái trống thay vì rơi về ghế ngoài bộ lọc
-    fireEvent.click(screen.getByRole('button', { name: 'Đang thi' }))
-    expect(within(inspector).queryByText('SV Đã Nộp')).not.toBeInTheDocument()
-    expect(within(inspector).queryByRole('button', { name: 'Đình chỉ thi' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Đóng bảng chi tiết'))
+    fireEvent.click(screen.getByRole('button', { name: 'Đang thi 0' }))
+    expect(screen.getByText('Không tìm thấy sinh viên phù hợp')).toBeInTheDocument()
+    expect(screen.queryByText('SV Đã Nộp')).not.toBeInTheDocument()
+    expect(
+      within(inspector).queryByRole('button', { name: 'Đình chỉ thi' }),
+    ).not.toBeInTheDocument()
   })
 
   it('distinguishes hard-locked LOCKED seats (Đã chốt điểm) from Kiosk auto-locked (Kiosk tự khóa) and suspended (Đình chỉ)', async () => {
@@ -452,6 +495,7 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Sơ đồ ghế' }))
     const seatFinal = await screen.findByRole('button', { name: /SE171001/ })
     expect(seatFinal).toHaveTextContent('Đã chốt điểm')
     expect(seatFinal).not.toHaveTextContent('Đình chỉ')

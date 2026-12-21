@@ -217,7 +217,9 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: 'p2' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị trong ca/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows và tổ hợp chuyển ứng dụng/ }))
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /Khóa phím Windows và tổ hợp chuyển ứng dụng/ }),
+    )
     expect(screen.getByRole('checkbox', { name: /Giám sát mất focus/ })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
     fireEvent.click(screen.getByRole('button', { name: /Mở 2 phòng thi/ }))
@@ -434,9 +436,13 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText('Rời cửa sổ thi lần 2')).toBeInTheDocument()
-    expect(await screen.findByText('BYOD-MAC-001')).toBeInTheDocument()
-    expect(screen.getByText('VP: 2')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem ghế 1' }))
+    fireEvent.click(screen.getByText('Thông tin kỹ thuật'))
+    expect(screen.getByText(/BYOD-MAC-001/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Cảnh báo\s*2$/ }))
+    fireEvent.click(screen.getByText(/· 1 lần/))
+    expect(await screen.findByText('Rời cửa sổ thi lần 2')).toBeVisible()
+    expect(screen.queryByText('Kết quả chấm & hậu kiểm')).not.toBeInTheDocument()
     unmount()
 
     vi.mocked(officialExamService.getShifts).mockResolvedValue([
