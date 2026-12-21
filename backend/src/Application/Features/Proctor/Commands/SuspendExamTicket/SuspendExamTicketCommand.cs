@@ -18,7 +18,8 @@ public sealed record SuspendExamTicketCommand(
     Guid ActorUserId,
     Guid TicketId,
     string Reason,
-    int? BlurViolationCount = null) : IRequest<Result<TicketProctorActionResponseDto>>;
+    int? BlurViolationCount = null,
+    Guid? ReviewLogId = null) : IRequest<Result<TicketProctorActionResponseDto>>;
 
 public sealed class SuspendExamTicketCommandHandler
     : IRequestHandler<SuspendExamTicketCommand, Result<TicketProctorActionResponseDto>>
@@ -127,6 +128,12 @@ public sealed class SuspendExamTicketCommandHandler
                 "CONFLICT: Thí sinh chưa điểm danh vào thi (SCHEDULED), không thể đình chỉ vi phạm; hãy chốt vắng thi sau khi đóng ca.");
         }
 
+        // Read under the shift/ticket locks so a dismissed request cannot suspend a ticket.
+        var pending = await DisciplineReview.Pending(_context).Where(l => l.TicketId == ticket.Id)
+            .Select(l => l.Id).ToListAsync(cancellationToken);
+        if (request.ReviewLogId is Guid reviewId && !pending.Contains(reviewId))
+            return Result<TicketProctorActionResponseDto>.Failure("INCIDENT_NOT_OPEN");
+
         var now = DateTime.UtcNow;
         var trimmedReason = request.Reason.Trim();
         var formattedReason = request.BlurViolationCount.HasValue
@@ -210,6 +217,9 @@ public sealed class SuspendExamTicketCommandHandler
             NewValues = formattedReason,
             CreatedAt = now
         });
+
+        foreach (var logId in pending)
+            DisciplineReview.Record(_context, logId, request.ActorUserId, DisciplineReview.Granted, trimmedReason, now);
 
         await _context.SaveChangesAsync(cancellationToken);
 
