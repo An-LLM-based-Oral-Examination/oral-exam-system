@@ -298,14 +298,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     QuestionItemId: preExisting.QuestionItemId, RecordingCount: preExisting.RecordingCount));
             }
 
-            var preHasUnconsumedGrant = await context.ExamRecoveryIncidents
-                .AsNoTracking()
-                .AnyAsync(i => i.TicketId == preTicket.Id
-                    && i.QuestionId == request.QuestionId
-                    && i.QuestionItemId == request.QuestionItemId
-                    && i.Status == "RECORDING_GRANTED"
-                    && i.ConsumedAt == null, cancellationToken);
-            if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, preExisting, lease?.PreviousCount, preTicket.ShiftId, preHasUnconsumedGrant))
+            if (!RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, preExisting, lease?.PreviousCount, preTicket.ShiftId))
                 return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
         }
 
@@ -512,14 +505,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             QuestionItemId: existing.QuestionItemId, RecordingCount: existing.RecordingCount));
                     }
 
-                    var lockedHasUnconsumedGrant = await context.ExamRecoveryIncidents
-                        .AsNoTracking()
-                        .AnyAsync(i => i.TicketId == ticket.Id
-                            && i.QuestionId == request.QuestionId
-                            && i.QuestionItemId == request.QuestionItemId
-                            && i.Status == "RECORDING_GRANTED"
-                            && i.ConsumedAt == null, ct);
-                    if (request.LocalRecordingCount.HasValue || !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId, lockedHasUnconsumedGrant)
+                    if (request.LocalRecordingCount.HasValue || !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, existing, lease?.PreviousCount, ticket.ShiftId)
                         || existing.GradingJob is not { Status: "pending", WaitForSectionStateId: not null })
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
@@ -653,7 +639,6 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
 
                 RecoveryGate.Consume(allowed, nowUtc);
-                await RecoveryGate.AcceptRecording(context, ticket.Id, request.QuestionId, request.QuestionItemId, nowUtc, ct);
                 // Only an unfinished server-side choice created before V3 may add a legacy option.
                 if (existing is not null)
                 {

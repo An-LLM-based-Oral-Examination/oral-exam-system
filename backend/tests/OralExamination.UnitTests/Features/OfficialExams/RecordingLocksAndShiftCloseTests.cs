@@ -1333,100 +1333,35 @@ public sealed class RecordingLocksAndShiftCloseTests
         (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None)).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task Recovery_GrantRecording_AllowsActiveResumeState_UsesCompensatedEndFor_AndGuardsNullSessionSet()
+    [Theory]
+    [InlineData("RECORDING_REFUND", "OPEN")]
+    [InlineData("RECORDING_INTERRUPTED", "RECORDING_GRANTED")]
+    public async Task ArchivedRecordingRequestsCannotGrantOrBlockTickets(string kind, string status)
     {
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
-        var startUtc = now.AddMinutes(-30);
-        var shiftEndUtc = now.AddMinutes(-2); // Đã qua Shift.EndTime!
-        var seed = await SeedOfficialTicketAsync(
-            db, startUtc, shiftEndUtc,
-            shiftStatus: ExamShiftWindow.InProgress,
-            ticketStatus: ExamTicketStatus.InProgress,
-            isLocked: false);
-
-        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = seed.Course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = seed.Officer.Id };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = seed.Course.Id, CreatedBy = seed.Officer.Id, Name = "S", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
-        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 30 };
-        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = section.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = "medium", MaxPoints = 10m };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = seed.Course.Id, StructureId = structure.Id, SetCode = "SET-REC", Status = ExamSetStatus.Official, IsActive = true };
-        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = seed.Session.Id, SemesterId = seed.Semester.Id, CourseId = seed.Course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = seed.Officer.Id, HandedOverAt = now.AddDays(-1) };
-        var esq = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = seed.Question.Id, StructureSlotId = slot.Id, OrderIndex = 1 };
-
-        const string deviceId = "BYOD-GRANT-ACTIVE-0001";
-        var token = OfficialExamDeviceGuard.GenerateSessionToken();
-        seed.Ticket.SessionSetId = sessionSet.Id;
-        seed.Ticket.ResumeState = "ACTIVE";
-        seed.Ticket.CompensatedSeconds = 300;
-        seed.Ticket.ExamStartedAt = startUtc;
-        seed.Ticket.ExamDeadlineUtc = shiftEndUtc.AddSeconds(300); // Còn 3 phút bù giờ hợp lệ
-        seed.Ticket.DeviceId = deviceId;
-        seed.Ticket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(token);
-        seed.Ticket.LastSyncAt = now.AddSeconds(-5);
-
-        db.CourseQuestionTypes.Add(qType);
-        db.ExamStructures.Add(structure);
-        db.ExamStructureSections.Add(section);
-        db.ExamStructureSlots.Add(slot);
-        db.ExamSets.Add(examSet);
-        db.OfficialExamSessionSets.Add(sessionSet);
-        db.ExamSetQuestions.Add(esq);
-        db.TicketSectionStates.Add(new TicketSectionState
+        var seed = await SeedOfficialTicketAsync(db, now.AddMinutes(-10), now.AddMinutes(10),
+            shiftStatus: ExamShiftWindow.InProgress, ticketStatus: ExamTicketStatus.InProgress, isLocked: false);
+        var legacy = new ExamRecoveryIncident
         {
-            Id = Guid.NewGuid(),
-            TicketId = seed.Ticket.Id,
-            SectionId = section.Id,
-            SectionOrderIndex = 1,
-            Status = TicketSectionStatus.InProgress,
-            AllocatedSeconds = 1800,
-            StartedAt = startUtc,
-            DeadlineUtc = seed.Ticket.ExamDeadlineUtc
-        });
+            Id = Guid.NewGuid(), TicketId = seed.Ticket.Id, Kind = kind, Status = status,
+            DetectedAt = now, ReportedAt = now, QuestionId = seed.Question.Id
+        };
+        db.ExamRecoveryIncidents.Add(legacy);
         await db.SaveChangesAsync();
-
-        var handler = new RecoveryHandler(db, new FixedTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
-        var incId = Guid.NewGuid();
-        var reportRes = await handler.Handle(
-            new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
-                new SyncReport(0, new IncidentReport(incId, "RECORDING_INTERRUPTED", new DateTimeOffset(now, TimeSpan.Zero), seed.Question.Id, null, "cap-active-1")),
-                DeviceId: deviceId, SessionToken: token),
-            CancellationToken.None);
-        reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
-
-        // Chỉ Khảo thí cấp lượt dù ResumeState == "ACTIVE" và now > Shift.EndTime (vì nằm trong ExamShiftWindow.EndFor(ticket))
-        var grantRes = await handler.Handle(
-            new RecoveryRequest(seed.Officer.Id, incId, Decision: new("GRANT_RECORDING", "Mic bị ngắt giữa chừng")),
-            CancellationToken.None);
-        grantRes.IsSuccess.Should().BeTrue(grantRes.Error);
-
-        // Giám thị không có quyền cấp lượt.
-        var inc2Id = Guid.NewGuid();
-        (await handler.Handle(
-            new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
-                new SyncReport(0, new IncidentReport(inc2Id, "RECORDING_REFUND", new DateTimeOffset(now, TimeSpan.Zero), seed.Question.Id, null, "cap-active-2")),
-                DeviceId: deviceId, SessionToken: token),
-            CancellationToken.None)).IsSuccess.Should().BeTrue();
-        var overQuotaRes = await handler.Handle(
-            new RecoveryRequest(seed.Proctor.Id, inc2Id, Decision: new("GRANT_RECORDING", "Thử cấp lần 2")),
-            CancellationToken.None);
-        overQuotaRes.IsSuccess.Should().BeFalse();
-        overQuotaRes.Error.Should().Be("FORBIDDEN");
-
-        // ResumeState == HOLD phải chặn report và grant recording
-        seed.Ticket.ResumeState = "HOLD";
-        await db.SaveChangesAsync();
-        var blockedReport = await handler.Handle(
-            new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
-                new SyncReport(0, new IncidentReport(Guid.NewGuid(), "RECORDING_INTERRUPTED", new DateTimeOffset(now, TimeSpan.Zero), seed.Question.Id, null, "cap-hold")),
-                DeviceId: deviceId, SessionToken: token),
-            CancellationToken.None);
-        blockedReport.Error.Should().Be("SESSION_WORKFLOW_REQUIRED");
-
-        var blockedGrant = await handler.Handle(
-            new RecoveryRequest(seed.Officer.Id, inc2Id, Decision: new("GRANT_RECORDING", "Hold")),
-            CancellationToken.None);
-        blockedGrant.Error.Should().Be("FORBIDDEN");
+        var handler = new RecoveryHandler(db);
+        var grant = new RecoveryRequest(seed.Officer.Id, legacy.Id, Decision: new("GRANT_RECORDING", "retired"));
+        (await handler.Handle(grant, default)).Error.Should().Be("NOT_FOUND");
+        (await RecoveryGate.BlocksClose(db, seed.Shift.Id, default)).Should().BeFalse();
+        (await RecoveryGate.BlocksTransfer(db, seed.Ticket.Id, default)).Should().BeFalse();
+        (await db.ExamRecoveryIncidents.SingleAsync()).Status.Should().Be(status);
+        var live = await handler.Handle(new IncidentInbox(seed.Officer.Id), default);
+        live.IsSuccess.Should().BeTrue(live.Error);
+        System.Text.Json.JsonSerializer.Serialize(live.Value).Should().NotContain(legacy.Id.ToString());
+        var archive = await handler.Handle(new IncidentInbox(seed.Officer.Id, History: true), default);
+        archive.IsSuccess.Should().BeTrue(archive.Error);
+        System.Text.Json.JsonSerializer.Serialize(archive.Value).Should().Contain(legacy.Id.ToString())
+            .And.Contain("\"bucket\":\"done\"");
     }
 
     [Fact]
@@ -1515,7 +1450,6 @@ public sealed class RecordingLocksAndShiftCloseTests
     [InlineData("INVALID_ITEM", 400)]
     [InlineData("INVALID_DECISION", 400)]
     [InlineData("REASON_REQUIRED", 400)]
-    [InlineData("RECORDING_GRANT_LIMIT_EXCEEDED: Vượt giới hạn", 422)]
     [InlineData("UNPROCESSABLE: Không hợp lệ", 422)]
     [InlineData("INCIDENT_NOT_OPEN", 409)]
     [InlineData("EXAM_ENDED", 409)]
@@ -1658,7 +1592,7 @@ public sealed class RecordingLocksAndShiftCloseTests
     }
 
     [Fact]
-    public async Task Phase2_RecordingPolicy_UnconsumedGrantAllowsExtraUploadAndSubmit_AndLateAllowedAnchorsDeletionAfterRequestTime()
+    public async Task Phase2_RecordingPolicy_ArchivedGrantCannotExceedLimit_AndLateAllowedAnchorsDeletionAfterRequestTime()
     {
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
@@ -1672,7 +1606,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = seed.Course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = seed.Officer.Id };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = seed.Course.Id, CreatedBy = seed.Officer.Id, Name = "S", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
         var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 30 };
-        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = section.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = "medium", MaxPoints = 10m, MaxReRecordings = 1, InputMode = ExamInputMode.VoiceOnly };
+        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = section.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = "medium", MaxPoints = 10m, MaxReRecordings = 2, InputMode = ExamInputMode.VoiceOnly };
         var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = seed.Course.Id, StructureId = structure.Id, SetCode = "SET-GRANT", Status = ExamSetStatus.Official, IsActive = true };
         var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = seed.Session.Id, SemesterId = seed.Semester.Id, CourseId = seed.Course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = seed.Officer.Id, HandedOverAt = now.AddDays(-1) };
         var esq = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = seed.Question.Id, StructureSlotId = slot.Id, OrderIndex = 1 };
@@ -1696,7 +1630,6 @@ public sealed class RecordingLocksAndShiftCloseTests
             StartedAt = startUtc,
             DeadlineUtc = endUtc
         };
-        // Đã dùng hết MaxReRecordings (RecordingCount == 2 == 1 + 1)
         var oldKey = $"official-exams/{seed.Shift.Id:D}/{seed.Ticket.Id:D}/01_SE180001_Q01_F0_R2.webm";
         var sub = new ExamQuestionSubmission
         {
@@ -1773,7 +1706,6 @@ public sealed class RecordingLocksAndShiftCloseTests
         submitRes.IsSuccess.Should().BeTrue(submitRes.Error);
         submitRes.Value.RecordingCount.Should().Be(3);
 
-        // Sau khi đã tiêu thụ grant -> thử xin lại thêm lượt (ExpectedRecordingCount = 3) phải bị chặn
         var blockedNext = await authHandler.Handle(
             new CreateQuestionAudioUploadAuthorizationCommand(seed.Student.Id, seed.Ticket.Id, seed.Question.Id, 0, hashBase64, deviceId, token, now, ExpectedRecordingCount: 3),
             CancellationToken.None);

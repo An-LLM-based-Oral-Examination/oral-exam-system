@@ -276,15 +276,8 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                             && s.AudioVerifiedAt != null,
                         ct);
 
-                var hasUnconsumedGrant = saved is not null && await context.ExamRecoveryIncidents
-                    .AsNoTracking()
-                    .AnyAsync(i => i.TicketId == ticket.Id
-                        && i.QuestionId == request.QuestionId
-                        && i.QuestionItemId == request.QuestionItemId
-                        && i.Status == "RECORDING_GRANTED"
-                        && i.ConsumedAt == null, ct);
 
-                if (saved is not null ? !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, saved, request.ExpectedRecordingCount, trackedTicket.ShiftId, hasUnconsumedGrant)
+                if (saved is not null ? !RecordingPolicy.CanReplace(slotConfig, resolvedArchetypeCode, saved, request.ExpectedRecordingCount, trackedTicket.ShiftId)
                     : request.ExpectedRecordingCount.GetValueOrDefault() != 0)
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);

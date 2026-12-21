@@ -30,10 +30,10 @@ public static class RecordingPolicy
 
     // A sent conversation turn has already fixed the context for the next prompt.
     public static bool CanReplace(ResolvedSlotRuntimeConfig slot, string archetype,
-        ExamQuestionSubmission saved, int? expectedCount, Guid shiftId, bool hasUnconsumedGrant = false) =>
+        ExamQuestionSubmission saved, int? expectedCount, Guid shiftId) =>
         !saved.RecordingFinalized && !saved.IsFollowUp && saved.AudioVerifiedAt.HasValue && saved.AudioObjectKey is string key &&
         key.StartsWith($"official-exams/{shiftId:D}/{saved.TicketId:D}/", StringComparison.Ordinal) &&
-        saved.RecordingCount == expectedCount && saved.RecordingCount <= slot.MaxReRecordings + (hasUnconsumedGrant ? 1 : 0) &&
+        saved.RecordingCount == expectedCount && saved.RecordingCount <= slot.MaxReRecordings &&
         saved.GradingStatus == "pending" && !saved.GradingStartedAt.HasValue &&
         !saved.AiScore.HasValue && !saved.FinalScore.HasValue &&
         saved.FollowUpGenerationStatus is null && saved.GeneratedFollowUpPrompt is null &&

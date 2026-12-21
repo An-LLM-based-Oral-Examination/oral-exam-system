@@ -243,6 +243,36 @@ public sealed class CompleteTicketSectionCommandHandler(
         }
 
         var blueprintSections = sessionSet?.Structure?.Sections?.OrderBy(s => s.OrderIndex).ToList() ?? [];
+        var completedAt = isTimedOut && targetState.DeadlineUtc.HasValue
+            ? TicketSectionClockHelper.AsUtc(targetState.DeadlineUtc.Value)
+            : nowUtc;
+        if (request.OfflineCompletedAtUtc is { } offline)
+        {
+            // Only the immediate successor may be opened. A client timestamp can shorten,
+            // but never extend, the time the server would allocate upon receipt.
+            var next = orderedStates.ElementAtOrDefault(orderedStates.IndexOf(targetState) + 1);
+            var claimed = offline.UtcDateTime;
+            if (normalizedReason != SectionCompletionReason.ManualNext || !request.ConfirmUnanswered ||
+                targetState.Status != TicketSectionStatus.InProgress || next?.Status != TicketSectionStatus.NotStarted ||
+                next.AllocatedSeconds <= 0 ||
+                !blueprintSections.Any(s => s.Id == targetState.SectionId) ||
+                !blueprintSections.Any(s => s.Id == next.SectionId) ||
+                allSlotStates.Any(s => s.AllocatedSeconds.HasValue &&
+                    (s.SectionStateId == targetState.Id || s.SectionStateId == next.Id)) ||
+                orderedStates.Any(s => s.SectionOrderIndex < targetState.SectionOrderIndex &&
+                    s.Status is not (TicketSectionStatus.Completed or TicketSectionStatus.TimedOut)))
+                return Result<CompleteTicketSectionResponse>.Failure("CONFLICT: OFFLINE_SECTION_NOT_ALLOWED");
+
+            if (ticket.ExamStartedAt is not { } examStart || targetState.StartedAt is not { } start ||
+                targetState.DeadlineUtc is not { } deadline || claimed < TicketSectionClockHelper.AsUtc(examStart) ||
+                claimed < TicketSectionClockHelper.AsUtc(start) || claimed >= TicketSectionClockHelper.AsUtc(deadline) ||
+                claimed >= effectiveExamDeadline || claimed > nowUtc.AddSeconds(2))
+                return Result<CompleteTicketSectionResponse>.Failure("CONFLICT: OFFLINE_SECTION_TIME_INVALID");
+
+            completedAt = TicketSectionClockHelper.MinUtc(claimed, nowUtc);
+            isTimedOut = false;
+        }
+
         if (blueprintSections.Count > 0)
         {
             TicketSlotClockHelper.EnsureSlotStatesForSections(
@@ -261,19 +291,15 @@ public sealed class CompleteTicketSectionCommandHandler(
         // MF-04 v4.1 Luật Đồng hồ 2 tầng: Tầng Section CỨNG TUYỆT ĐỐI — carry-over = 0 giữa các Section!
         const int unusedSeconds = 0;
 
-        var timeoutCursorUtc = isTimedOut && targetState.DeadlineUtc.HasValue
-            ? TicketSectionClockHelper.AsUtc(targetState.DeadlineUtc.Value)
-            : nowUtc;
-
         targetState.Status = isTimedOut ? TicketSectionStatus.TimedOut : TicketSectionStatus.Completed;
-        targetState.CompletedAt = isTimedOut ? timeoutCursorUtc : nowUtc;
+        targetState.CompletedAt = completedAt;
         targetState.CompletionReason = isTimedOut ? SectionCompletionReason.SectionTimeout : SectionCompletionReason.ManualNext;
         targetState.UnusedSecondsCarriedOut = unusedSeconds;
 
         TicketSlotClockHelper.CloseOpenSlotsForSection(
             allSlotStates,
             targetState.Id,
-            isTimedOut ? timeoutCursorUtc : nowUtc,
+            completedAt,
             isSectionTimeout: isTimedOut);
 
         if (nextState is not null)
@@ -282,15 +308,23 @@ public sealed class CompleteTicketSectionCommandHandler(
             // trước khi mở Phần kế tiếp & Slot 1 để không bao giờ kích hoạt 23505 trên partial unique indexes.
             await context.SaveChangesAsync(cancellationToken);
 
-            if (isTimedOut)
+            if (isTimedOut || request.OfflineCompletedAtUtc.HasValue)
             {
+                var resumed = request.OfflineCompletedAtUtc.HasValue && ticket.CompensatedSeconds > 0
+                    ? await context.ExamRecoveryIncidents.AsNoTracking()
+                        .Where(i => i.TicketId == ticket.Id && i.Kind == "SESSION_INTERRUPTED" &&
+                            i.Status == "RESUMED" && i.ConsumedAt != null && i.CompensationSeconds > 0 &&
+                            i.DetectedAt >= completedAt)
+                        .OrderBy(i => i.DetectedAt).ToListAsync(cancellationToken)
+                    : null;
                 TicketSectionClockHelper.FastForwardFollowingSections(
                     orderedStates,
                     targetState.SectionOrderIndex,
-                    timeoutCursorUtc,
+                    completedAt,
                     effectiveExamDeadline,
                     nowUtc,
-                    allSlotStates);
+                    allSlotStates,
+                    resumed);
             }
             else if (nowUtc < effectiveExamDeadline)
             {

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Models;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -69,6 +70,15 @@ public sealed partial class RecoveryHandler
             return Fail("INCIDENT_NOT_OPEN");
         if (ticket.ResumeState == "RESUME_READY" && action.Action != "DENY_RESUME")
             return Fail("INCIDENT_NOT_OPEN");
+        if (action.BatchId.HasValue && officer)
+        {
+            if (action.Action != "APPROVE_RESUME" ||
+                !await db.AuditLogs.AnyAsync(a => a.EntityName == ReviewEntity && a.EntityId == item.Id && a.Action == GroupReport, ct))
+                return Fail("INDIVIDUAL_ONLY");
+            if (await DisciplineReview.Pending(db).AnyAsync(l => l.TicketId == ticket.Id, ct)
+                || await RiskTickets().ContainsAsync(ticket.Id, ct))
+                return Fail("REVIEW_REQUIRED");
+        }
         switch (action.Action)
         {
             case "FORWARD" when !officer && ticket.Shift.ProctorUserId == actor && item.Status == "OPEN":
@@ -100,6 +110,8 @@ public sealed partial class RecoveryHandler
             default: return Fail("FORBIDDEN");
         }
         AuditSession(item.Id, actor, action, now);
+        if (action.BatchId.HasValue)
+            RecordReview(item.Id, actor, officer ? GroupApproval : GroupReport, action.BatchId, now);
         await db.SaveChangesAsync(ct);
         return Result<object>.Success(item.Id);
     }

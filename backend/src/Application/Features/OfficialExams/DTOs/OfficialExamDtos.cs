@@ -657,6 +657,7 @@ public sealed record KioskSectionStateDto(
 
 public sealed class CompleteTicketSectionRequest
 {
+    public DateTimeOffset? OfflineCompletedAtUtc { get; set; }
     public string Reason { get; set; } = OralExamination.Domain.Enums.SectionCompletionReason.ManualNext;
     public bool ConfirmUnanswered { get; set; }
 }

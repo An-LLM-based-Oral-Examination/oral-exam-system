@@ -192,7 +192,7 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
     [Theory]
     [InlineData("RECORDING_INTERRUPTED")]
     [InlineData("RECORDING_REFUND")]
-    public async Task Recovery_BindsDeviceAndRoom_EnforcesOfficerGrantAndAudits(string kind)
+    public async Task Recovery_BindsDeviceAndRoom_RejectsRetiredRecordingReports(string kind)
     {
         var fx = await SeedV4FixtureAsync(sec1StrictTimers: false);
         await using var db = fx.Db;
@@ -207,23 +207,8 @@ public sealed class Mf04V4KioskClockAudioAndWritingTests
             DeviceId: device, SessionToken: login.Value.ActiveSessionToken);
         (await handler.Handle(report with { DeviceId = "other-device-000003" }, default)).Error.Should().Be("FORBIDDEN");
         var first = await handler.Handle(report, default);
-        first.IsSuccess.Should().BeTrue(first.Error);
-        (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
-        (await db.ExamRecoveryIncidents.CountAsync()).Should().Be(1);
-        (await RecoveryGate.BlocksClose(db, fx.Shift.Id, default)).Should().BeTrue();
-        var decision = new RecoveryRequest(fx.Shift.ProctorUserId!.Value, incident.Id,
-            Decision: new RecoveryDecision("GRANT_RECORDING", "Verified"));
-        (await handler.Handle(decision with { ActorId = fx.Lecturer.Id }, default)).Error.Should().Be("FORBIDDEN");
-        (await handler.Handle(decision, default)).Error.Should().Be("FORBIDDEN");
-        decision = decision with { ActorId = fx.Officer.Id };
-        var granted = await handler.Handle(decision, default);
-        granted.IsSuccess.Should().BeTrue(granted.Error);
-        (await handler.Handle(decision, default)).Error.Should().Be("INCIDENT_NOT_OPEN");
-        (await db.AuditLogs.CountAsync(l => l.EntityId == incident.Id)).Should().Be(1);
-        var second = incident with { Id = Guid.NewGuid(), CaptureId = "capture-2" };
-        (await handler.Handle(report with { Report = new SyncReport(1, second) }, default)).IsSuccess.Should().BeTrue();
-        (await handler.Handle(decision with { ActorId = fx.Shift.ProctorUserId!.Value, TargetId = second.Id }, default)).IsSuccess.Should().BeFalse();
-        (await handler.Handle(decision with { ActorId = fx.Officer.Id, TargetId = second.Id }, default)).IsSuccess.Should().BeTrue();
+        first.Error.Should().Be("INVALID_INCIDENT");
+        (await db.ExamRecoveryIncidents.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]

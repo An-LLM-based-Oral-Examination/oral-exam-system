@@ -12,4 +12,5 @@ public sealed record CompleteTicketSectionCommand(
     string Reason,
     bool ConfirmUnanswered,
     string? DeviceId,
-    string? KioskSessionToken) : IRequest<Result<CompleteTicketSectionResponse>>;
+    string? KioskSessionToken,
+    DateTimeOffset? OfflineCompletedAtUtc = null) : IRequest<Result<CompleteTicketSectionResponse>>;

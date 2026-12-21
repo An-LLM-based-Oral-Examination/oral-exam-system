@@ -132,7 +132,8 @@ public sealed class OfficialExamKioskController(
                 request?.Reason ?? SectionCompletionReason.ManualNext,
                 request?.ConfirmUnanswered ?? false,
                 ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
-                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName)),
+                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName),
+                request?.OfflineCompletedAtUtc),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);

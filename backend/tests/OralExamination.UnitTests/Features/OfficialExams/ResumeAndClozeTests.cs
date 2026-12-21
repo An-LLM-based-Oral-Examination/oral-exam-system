@@ -98,7 +98,8 @@ public partial class ResumeAndClozeTests
             DateTime endUtc,
             DateTime examDeadlineUtc,
             string? resumeState = "ACTIVE",
-            string roomLab = "Lab 301")
+            string roomLab = "Lab 301",
+            Action<ExamStructureSection>? configureSections = null)
     {
         var officer = new User { Id = Guid.NewGuid(), Email = $"eo.{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var proctor = new User { Id = Guid.NewGuid(), Email = $"pr.{Guid.NewGuid():N}@fpt.edu.vn", FullName = "Giám thị", Role = UserRole.Proctor, IsActive = true };
@@ -143,6 +144,7 @@ public partial class ResumeAndClozeTests
         db.ExamStructures.Add(structure);
         db.ExamStructureSections.Add(section);
         db.ExamStructureSlots.Add(slot);
+        configureSections?.Invoke(section);
         db.Rubrics.Add(rubric);
         db.ExamQuestions.Add(question);
         db.ExamQuestionItems.Add(item);
@@ -752,7 +754,7 @@ public partial class ResumeAndClozeTests
     }
 
     [Fact]
-    public async Task Phase2_SyncTimeout_NormalizesUppercaseHash_RefundIgnoresDraft_AndSlotDeadlineClamps()
+    public async Task Phase2_SyncTimeout_NormalizesUppercaseHash_RetiredRefundRejectedEvenWithDraft_AndSlotDeadlineClamps()
     {
         await using var db = CreateDb();
         var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -784,7 +786,6 @@ public partial class ResumeAndClozeTests
             StartedAt = startUtc,
             DeadlineUtc = slotDeadline
         };
-        // Bản draft TEXT_WRITING không được chặn RECORDING_REFUND
         db.ExamQuestionSubmissions.Add(new ExamQuestionSubmission
         {
             Id = Guid.NewGuid(),
@@ -820,13 +821,12 @@ public partial class ResumeAndClozeTests
         (await RecoveryGate.Approval(db, seed.Ticket.Id, seed.Question.Id, seed.Item.Id, upperHash, CancellationToken.None))
             .Should().NotBeNull();
 
-        // RECORDING_REFUND không bị chặn bởi bản draft cũ
         var refundRes = await handler.Handle(
             new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
                 new SyncReport(1, new IncidentReport(Guid.NewGuid(), "RECORDING_REFUND", clock.GetUtcNow(), seed.Question.Id, seed.Item.Id, "cap-ref-1")),
                 DeviceId: seed.DeviceId, SessionToken: seed.Token),
             CancellationToken.None);
-        refundRes.IsSuccess.Should().BeTrue(refundRes.Error);
+        refundRes.Error.Should().Be("INVALID_INCIDENT");
     }
 
     [Fact]
@@ -883,7 +883,7 @@ public partial class ResumeAndClozeTests
     [Theory]
     [InlineData("RECORDING_INTERRUPTED")]
     [InlineData("RECORDING_REFUND")]
-    public async Task Recovery_RecordingIncident_RejectsAnswerFinalized_WhenNonDraftRecordingFinalizedExists(string kind)
+    public async Task Recovery_RecordingIncident_RejectedEvenIfRecordingFinalized(string kind)
     {
         await using var db = CreateDb();
         var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -916,6 +916,6 @@ public partial class ResumeAndClozeTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Be("ANSWER_FINALIZED");
+        result.Error.Should().Be("INVALID_INCIDENT");
     }
 }

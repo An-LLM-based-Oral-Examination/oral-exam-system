@@ -14,8 +14,12 @@ public sealed class ExamRecoveryController(ISender sender) : ControllerBase
     [DesktopExam]
     [Authorize(Roles = "student")]
     [HttpPost("tickets/{ticketId:guid}/recovery")]
-    public Task<IActionResult> Report(Guid ticketId, [FromBody] SyncReport report, CancellationToken ct) =>
-        Execute(ticketId, report, null, ct);
+    public Task<IActionResult> Report(Guid ticketId, [FromBody] SyncReport report, CancellationToken ct)
+    {
+        if (report.Incident is { Kind: not "SESSION_INTERRUPTED" } && HttpContext != null)
+            HttpContext.Items["IncidentReported"] = true;
+        return Execute(ticketId, report, null, ct);
+    }
 
     [Authorize(Roles = "proctor,examination_officer")]
     [HttpGet("shifts/{shiftId:guid}/recovery")]
@@ -68,8 +72,7 @@ public sealed class ExamRecoveryController(ISender sender) : ControllerBase
                 "NOT_FOUND" => StatusCodes.Status404NotFound,
                 "INVALID_REQUEST" or "INVALID_COUNT" or "INVALID_INCIDENT" or "INVALID_HASH"
                     or "INVALID_QUESTION" or "INVALID_ITEM" or "INVALID_DECISION" or "REASON_REQUIRED" => StatusCodes.Status400BadRequest,
-                _ when error.StartsWith("RECORDING_GRANT_LIMIT_EXCEEDED", StringComparison.Ordinal)
-                    || error.StartsWith("UNPROCESSABLE:", StringComparison.Ordinal) => StatusCodes.Status422UnprocessableEntity,
+                _ when error.StartsWith("UNPROCESSABLE:", StringComparison.Ordinal) => StatusCodes.Status422UnprocessableEntity,
                 _ when error.StartsWith("VALIDATION:", StringComparison.Ordinal) => StatusCodes.Status400BadRequest,
                 _ when error.StartsWith("FORBIDDEN:", StringComparison.Ordinal) => StatusCodes.Status403Forbidden,
                 _ when error.StartsWith("NOT_FOUND:", StringComparison.Ordinal) => StatusCodes.Status404NotFound,
