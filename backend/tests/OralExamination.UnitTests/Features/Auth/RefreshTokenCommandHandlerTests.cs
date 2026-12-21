@@ -310,7 +310,7 @@ public class RefreshTokenCommandHandlerTests
     {
         public int Calls { get; private set; }
 
-        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1)
+        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1, bool desktopKiosk = false)
         {
             Calls++;
             return new IssuedAccessToken("access-token", 900);

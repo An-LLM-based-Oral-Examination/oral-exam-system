@@ -41,10 +41,11 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
         var tokenHash = HashToken(request.RefreshToken!);
 
         return await _context.ExecuteRefreshTokenRotationAsync(
-            token => RotateTokenAsync(tokenHash, request.RequiredRole, token), cancellationToken);
+            token => RotateTokenAsync(tokenHash, request.RequiredRole,
+                request.RefreshToken!.StartsWith(AuthTokenDefaults.DesktopRefreshPrefix, StringComparison.Ordinal), token), cancellationToken);
     }
 
-    private async Task<Result<RefreshTokenResponse>> RotateTokenAsync(string tokenHash, string? requiredRole, CancellationToken cancellationToken)
+    private async Task<Result<RefreshTokenResponse>> RotateTokenAsync(string tokenHash, string? requiredRole, bool desktopToken, CancellationToken cancellationToken)
     {
         await using var lockScope = await _context.BeginRefreshTokenLockScopeAsync(tokenHash, cancellationToken);
         if (!lockScope.HasLock)
@@ -118,7 +119,11 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
         var user = existingToken.User;
 
         // Token rotation: revoke cái cũ, tạo cái mới
-        var newRawToken = GenerateRawToken();
+        var desktop = requiredRole == OralExamination.Domain.Enums.UserRole.Student;
+        if (desktopToken != desktop)
+            return Result<RefreshTokenResponse>.Failure("Refresh token không hợp lệ.");
+
+        var newRawToken = (desktop ? AuthTokenDefaults.DesktopRefreshPrefix : "") + GenerateRawToken();
         var newTokenHash = HashToken(newRawToken);
 
         existingToken.RevokedAt = DateTime.UtcNow;
@@ -143,7 +148,7 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
             user.FullName,
             user.Role,
             user.MustChangePassword,
-            authVersion: user.AuthVersion);
+            authVersion: user.AuthVersion, desktopKiosk: desktop);
 
         return Result<RefreshTokenResponse>.Success(new RefreshTokenResponse(
             accessToken.Token,

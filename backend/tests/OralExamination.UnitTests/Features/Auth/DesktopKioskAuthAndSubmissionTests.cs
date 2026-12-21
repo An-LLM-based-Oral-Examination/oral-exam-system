@@ -124,6 +124,7 @@ public sealed class DesktopKioskAuthAndSubmissionTests
     [Theory]
     [InlineData(null, ValidKioskVersion, "INVALID_DEVICE_ID")]
     [InlineData("short", ValidKioskVersion, "INVALID_DEVICE_ID")]
+    [InlineData(ValidDeviceId, "web-prototype-2.0.0", "INVALID_KIOSK_VERSION")]
     [InlineData(ValidDeviceId, null, "INVALID_KIOSK_VERSION")]
     [InlineData(ValidDeviceId, "invalid version with spaces", "INVALID_KIOSK_VERSION")]
     public async Task KioskPasswordLogin_MissingOrInvalidKioskHeaders_Returns400WithoutCallingMediator(
@@ -149,7 +150,7 @@ public sealed class DesktopKioskAuthAndSubmissionTests
         var controller = CreateAuthController(
             sender.Object,
             ValidDeviceId,
-            "1.1.9",
+            "desktop-kiosk-1.1.9",
             kioskSecurityOptions: new KioskSecurityOptions
             {
                 EnforceMinimumVersion = true,
@@ -186,12 +187,33 @@ public sealed class DesktopKioskAuthAndSubmissionTests
         controller.Response.Headers.SetCookie.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefreshToken_CannotSwitchBetweenWebAndDesktop(bool desktop)
+    {
+        await using var db = CreateDbContext();
+        var student = await SeedUserAsync(db, "channel-test", UserRole.Student, "ExamplePassword#123", false);
+        var token = (desktop ? OralExamination.Application.Common.Auth.AuthTokenDefaults.DesktopRefreshPrefix : "")
+            + RefreshTokenCommandHandler.GenerateRawToken();
+        db.RefreshTokens.Add(new OralExamination.Domain.Entities.RefreshToken
+        {
+            UserId = student.Id, TokenHash = RefreshTokenCommandHandler.HashToken(token),
+            ExpiresAt = DateTime.UtcNow.AddDays(1), CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+        var handler = new RefreshTokenCommandHandler(db, new StubAccessTokenIssuer(), new RefreshTokenCommandValidator());
+        var result = await handler.Handle(new RefreshTokenCommand(token, desktop ? null : UserRole.Student), default);
+        result.IsSuccess.Should().BeFalse();
+        db.RefreshTokens.Single().RevokedAt.Should().BeNull();
+    }
+
     [Fact]
     public async Task KioskRefreshToken_ValidStudentBodyToken_RotatesAndReturnsNewRefreshTokenWithoutCookie()
     {
         await using var context = CreateDbContext();
         var student = await SeedUserAsync(context, "kiosksv02", UserRole.Student, "PassWord#123", mustChangePassword: false);
-        var initialRawToken = RefreshTokenCommandHandler.GenerateRawToken();
+        var initialRawToken = OralExamination.Application.Common.Auth.AuthTokenDefaults.DesktopRefreshPrefix + RefreshTokenCommandHandler.GenerateRawToken();
         context.RefreshTokens.Add(new OralExamination.Domain.Entities.RefreshToken
         {
             UserId = student.Id,
@@ -737,7 +759,7 @@ public sealed class DesktopKioskAuthAndSubmissionTests
             string fullName,
             string role,
             bool mustChangePassword = false,
-            int authVersion = 1) =>
+            int authVersion = 1, bool desktopKiosk = false) =>
             new($"jwt-{userId:N}-{role}-{authVersion}", AuthTokenDefaults.AccessTokenMinutes * 60);
     }
 }

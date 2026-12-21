@@ -281,7 +281,13 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                 }
 
                 var end = lockedEffectiveExamDeadline ?? trackedTicket.Shift!.EndTime;
-                var abandonedUploadDeleteAfterUtc = end.Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                // Late approval can arrive after the original deadline. A fresh key also isolates an
+                // already claimed cleanup job for the abandoned upload from this new transfer.
+                var issuedAt = _clock.GetUtcNow().UtcDateTime;
+                var abandonedUploadDeleteAfterUtc = (end > issuedAt ? end : issuedAt)
+                    .Add(expiresIn).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds);
+                if (late != null && saved is null && recordingLeaseProtector != null)
+                    objectKey = $"{originalKey[..^5]}_L{Guid.NewGuid():N}.webm";
                 if (saved is not null)
                 {
                     previousCount = saved.RecordingCount;
