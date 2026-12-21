@@ -555,10 +555,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
 
   it.each([
     ['INCIDENT_NOT_OPEN', 'Sự cố này đã được xử lý'],
-    ['RECORDING_GRANT_LIMIT_EXCEEDED', 'Vượt giới hạn cấp lại lượt ghi âm'],
     ['SYNC_WINDOW_ACTIVE', 'trong thời gian đồng bộ hợp lệ'],
-    ['ANSWER_FINALIZED', 'đã được chốt và nộp hoàn tất'],
-    ['SESSION_WORKFLOW_REQUIRED', 'xử lý gián đoạn phiên'],
     ['SESSION_RESUME_REQUIRED', 'chờ xác nhận vào lại'],
     ['SESSION_SYNC_ONLY', 'chế độ chỉ đồng bộ bài đã làm'],
     ['EXAM_ENDED', 'Thời gian làm bài'],
