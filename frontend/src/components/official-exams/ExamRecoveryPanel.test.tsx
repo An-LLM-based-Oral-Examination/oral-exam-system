@@ -52,6 +52,38 @@ describe('Đối soát bài nộp', () => {
     vi.resetAllMocks()
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-20T10:31:15Z'))
   })
+  it('keeps a 24-seat incident decision attached to the selected ticket only', async () => {
+    const data = Array.from({ length: 24 }, (_, i) => ({
+      ...row,
+      ticketId: 'T' + (i + 1),
+      seatNumber: i + 1,
+      resumeState: 'HOLD',
+      incidents: [{ ...incident, id: 'I' + i, status: i === 11 ? 'FORWARDED' : 'OPEN' }],
+    }))
+    vi.mocked(apiClient.get).mockResolvedValue({ data })
+    const target = document.createElement('div')
+    const block = vi.fn()
+    const panel = (ticketId: string) => (
+      <ExamRecoveryPanel
+        shiftId="shift"
+        officer
+        live
+        seats={[]}
+        onBlock={block}
+        focus={{ target, ticketId }}
+      />
+    )
+    const { rerender } = render(panel('T5'))
+    await waitFor(() => expect(target.textContent).toContain('Chờ Giám thị xác minh'))
+    expect(target.textContent).not.toContain('Cho thi tiếp')
+    expect(block.mock.lastCall?.[0].forwarded.size).toBe(1)
+    rerender(panel('T12'))
+    expect(target.textContent).toContain('Cho thi tiếp')
+    expect(target.textContent).toContain('Từ chối và giữ khóa')
+    rerender(panel('T24'))
+    expect(target.textContent).not.toContain('Cho thi tiếp')
+    expect(apiClient.get).toHaveBeenCalledTimes(1)
+  })
   it('does not expose recording history or request it for proctors', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: [row] })
     show()
@@ -66,18 +98,23 @@ describe('Đối soát bài nộp', () => {
     vi.mocked(apiClient.get)
       .mockResolvedValueOnce(room)
       .mockResolvedValueOnce({
-        data: [{
-          submissionId: 'answer',
-          questionOrder: 4,
-          itemOrder: 2,
-          followUpIndex: 0,
-          recordingCount: 2,
-          selectedTakeNumber: 1,
-          finalized: true,
-          legacy: false,
-          acceptedAtUtc: incident.reportedAt,
-          takes: [{ number: 1, clientRecordedAtUtc: incident.detectedAt }, { number: 2, clientRecordedAtUtc: null }],
-        }],
+        data: [
+          {
+            submissionId: 'answer',
+            questionOrder: 4,
+            itemOrder: 2,
+            followUpIndex: 0,
+            recordingCount: 2,
+            selectedTakeNumber: 1,
+            finalized: true,
+            legacy: false,
+            acceptedAtUtc: incident.reportedAt,
+            takes: [
+              { number: 1, clientRecordedAtUtc: incident.detectedAt },
+              { number: 2, clientRecordedAtUtc: null },
+            ],
+          },
+        ],
       })
       .mockResolvedValueOnce(room)
       .mockRejectedValueOnce(new Error('network'))
@@ -88,7 +125,8 @@ describe('Đối soát bài nộp', () => {
     fireEvent.click(toggle)
     await screen.findByText(/Đã chốt lượt 1\/2/)
     expect(apiClient.get).toHaveBeenLastCalledWith(
-      '/official-exams/shifts/shift/tickets/ticket/recording-history', expect.anything(),
+      '/official-exams/shifts/shift/tickets/ticket/recording-history',
+      expect.anything(),
     )
     expect(screen.getByText(/Giờ do máy thi báo/)).toHaveTextContent('Lượt 2 (không có giờ)')
     expect(screen.getByText(/Máy chủ nhận/)).toBeInTheDocument()
@@ -99,7 +137,8 @@ describe('Đối soát bài nộp', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Lịch sử ghi âm' }))
     await screen.findByText('Không tải được lịch sử ghi âm.')
     expect(apiClient.get).toHaveBeenLastCalledWith(
-      '/official-exams/shifts/shift/tickets/next/recording-history', expect.anything(),
+      '/official-exams/shifts/shift/tickets/next/recording-history',
+      expect.anything(),
     )
     fireEvent.click(screen.getByText('Thử lại'))
     await screen.findByText(/Chưa có nhật ký ghi âm/)
@@ -133,7 +172,7 @@ describe('Đối soát bài nộp', () => {
       show(officer)
       if (!officer) {
         await screen.findByText(/Chờ xử lý/)
-        expect(screen.queryByText("Cấp một lượt ghi âm")).toBeNull()
+        expect(screen.queryByText('Cấp một lượt ghi âm')).toBeNull()
         return
       }
       const grantButton = await screen.findByText('Cấp một lượt ghi âm')
@@ -269,27 +308,30 @@ describe('Đối soát bài nộp', () => {
     fireEvent.click(screen.getByLabelText('Tải lại tình trạng nhận bài'))
     await screen.findByText(/Giám thị ghi nhận · Thiết bị tắt/)
     fireEvent.click(screen.getByText(label))
-    expect(screen.getByText('Xác nhận')).toBeDisabled()
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Đã đối chiếu' } })
+    expect(screen.getByText('Ghi chú (không bắt buộc)')).toBeInTheDocument()
+    expect(screen.getByText('Xác nhận')).toBeEnabled()
     fireEvent.click(screen.getByText('Xác nhận'))
     expect(apiClient.post).toHaveBeenCalledWith('/official-exams/recovery/incident/decision', {
       action,
-      reason: 'Đã đối chiếu',
+      reason: '',
     })
     await screen.findByText(label)
   })
-  it.each(['SYNC_ONLY', 'SEALED_SYNC'])('allows %s without offering resumption, and accepts legacy null state', async (resumeState) => {
-    vi.mocked(apiClient.get).mockResolvedValue({
-      data: [
-        { ...row, resumeState, incidents: [] },
-        { ...row, ticketId: 'old', resumeState: null, incidents: [] },
-      ],
-    })
-    const onBlock = show(false, true)
-    await screen.findByText('Chỉ đồng bộ bài đã khóa')
-    expect(screen.queryByText('Chuyển Khảo thí')).toBeNull()
-    expect(onBlock).toHaveBeenLastCalledWith(expect.objectContaining({ receivedCount: 0 }))
-  })
+  it.each(['SYNC_ONLY', 'SEALED_SYNC'])(
+    'allows %s without offering resumption, and accepts legacy null state',
+    async (resumeState) => {
+      vi.mocked(apiClient.get).mockResolvedValue({
+        data: [
+          { ...row, resumeState, incidents: [] },
+          { ...row, ticketId: 'old', resumeState: null, incidents: [] },
+        ],
+      })
+      const onBlock = show(false, true)
+      await screen.findByText('Chỉ đồng bộ bài đã khóa')
+      expect(screen.queryByText('Chuyển Khảo thí')).toBeNull()
+      expect(onBlock).toHaveBeenLastCalledWith(expect.objectContaining({ receivedCount: 0 }))
+    },
+  )
   it('shows compensation once resumed', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({
       data: [
@@ -325,6 +367,9 @@ describe('Đối soát bài nộp', () => {
     fireEvent.click(screen.getByLabelText('Tải lại tình trạng nhận bài'))
     await screen.findByText('Đã nhận bài')
     expect(onBlock).toHaveBeenLastCalledWith({
+      forwarded: new Map(),
+      pending: new Set(),
+      attention: new Set(),
       shiftId: 'shift',
       reason: '',
       blockedDevices: new Set(),
@@ -367,6 +412,9 @@ describe('Đối soát bài nộp', () => {
     const onBlock = show(true)
     await screen.findByText('Đã từ chối vào lại')
     expect(onBlock).toHaveBeenLastCalledWith({
+      forwarded: new Map(),
+      pending: new Set(['ticket']),
+      attention: new Set(),
       shiftId: 'shift',
       reason: '',
       blockedDevices: new Set(['ticket']),
@@ -422,6 +470,9 @@ describe('Đối soát bài nộp', () => {
     const onBlock = show(true)
     await screen.findByText('Mất cập nhật')
     expect(onBlock).toHaveBeenLastCalledWith({
+      forwarded: new Map(),
+      pending: new Set(),
+      attention: new Set(['ticket']),
       shiftId: 'shift',
       reason: expect.stringContaining('Chưa thể kết thúc ca'),
       blockedDevices: new Set(),
