@@ -1,11 +1,11 @@
 import {
   computeDefaultRequiredExamSets,
-  computeMaxAllowedExamSets,
   buildShiftRoomRecommendation,
   formatAttemptTypeLabel,
   formatEoDate,
   formatPreparationStatusLabel,
   MAX_MANUAL_CANDIDATES,
+  MIN_REQUIRED_EXAM_SETS,
   parseManualStudentCodes,
   type ShiftRoomRecommendation,
 } from './eoFormatters'
@@ -59,8 +59,10 @@ import {
   collectBusyScheduleForWindow,
   createShiftGroupRow,
   createShiftRoomRow,
+  findShiftGapConflicts,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
+  MIN_SHIFT_GAP_MINUTES,
   normalizeRoomKey,
   suggestNextShiftTimes,
   type CreateShiftFormState,
@@ -326,6 +328,13 @@ function CreateShiftWizardContent({
   const manuallyEditedRoomStaffRef = useRef<Set<string>>(new Set())
   const autoSelectedSemesterRef = useRef<string>(shiftForm.courseId ? shiftForm.semesterId : '')
   const canManualCandidates = Boolean(onToggleManualStudent || onChangeManualCodesInput)
+  const canConfigureCandidates = Boolean(onSelectCandidateFile || canManualCandidates)
+  const effectiveCandidateEntryMode: 'file' | 'manual' =
+    candidateEntryMode === 'manual' && canManualCandidates
+      ? 'manual'
+      : onSelectCandidateFile
+        ? 'file'
+        : 'manual'
   const canSearchStudents = typeof officialExamService.searchStudents === 'function'
   const parsedManualCodes = useMemo(() => parseManualStudentCodes(manualCodesInput), [manualCodesInput])
   const selectedManualCodeSet = useMemo(
@@ -338,7 +347,22 @@ function CreateShiftWizardContent({
   )
   const manualCandidateCount = manualSelectedStudents.length + extraManualCodes.length
   const hasManualCandidates = !candidateFile && manualCandidateCount > 0
-  const isManualBatchTooLarge = hasManualCandidates && manualCandidateCount > MAX_MANUAL_CANDIDATES
+  const isManualBatchTooLarge = manualCandidateCount > MAX_MANUAL_CANDIDATES
+  const hasValidCandidateFile = Boolean(
+    candidateFile &&
+      !candidateImportBusy &&
+      candidatePreview?.canCommit &&
+      candidatePreview.validCount > 0,
+  )
+  const hasInvalidCandidateFile = Boolean(
+    candidateFile &&
+      !candidateImportBusy &&
+      (!candidatePreview?.canCommit || candidatePreview.validCount <= 0),
+  )
+  const hasValidManualCandidates = manualCandidateCount > 0 && !isManualBatchTooLarge
+  const hasRequiredCandidatesForActiveMode =
+    !canConfigureCandidates ||
+    (effectiveCandidateEntryMode === 'file' ? hasValidCandidateFile : hasValidManualCandidates)
 
   useEffect(() => {
     const trimmed = manualSearchText.trim()
@@ -351,7 +375,7 @@ function CreateShiftWizardContent({
   }, [debouncedManualSearch, manualSearchText])
 
   useEffect(() => {
-    if (!open || step !== 1 || candidateEntryMode !== 'manual' || !canManualCandidates || !canSearchStudents || !selectedCourse) {
+    if (!open || step !== 1 || effectiveCandidateEntryMode !== 'manual' || !canManualCandidates || !canSearchStudents || !selectedCourse) {
       return
     }
     const controller = new AbortController()
@@ -391,8 +415,8 @@ function CreateShiftWizardContent({
   }, [
     canManualCandidates,
     canSearchStudents,
-    candidateEntryMode,
     debouncedManualSearch,
+    effectiveCandidateEntryMode,
     open,
     selectedAttemptSessionId,
     selectedCourse,
@@ -599,7 +623,29 @@ function CreateShiftWizardContent({
     }
   }
 
-  const shiftAnalyses = shifts.map((item, idx) => analyzeShift(item, idx))
+  const shiftGapConflicts = useMemo(
+    () => findShiftGapConflicts(shifts, MIN_SHIFT_GAP_MINUTES),
+    [shifts],
+  )
+  const shiftIdsWithGapConflict = useMemo(() => {
+    const ids = new Set<string>()
+    shiftGapConflicts.forEach((conflict) => {
+      ids.add(conflict.shiftAId)
+      ids.add(conflict.shiftBId)
+    })
+    return ids
+  }, [shiftGapConflicts])
+
+  const shiftAnalyses = shifts.map((item, idx) => {
+    const base = analyzeShift(item, idx)
+    const hasGapConflict = shiftIdsWithGapConflict.has(item.id)
+    return {
+      ...base,
+      hasGapConflict,
+      hasConflict: base.hasConflict || hasGapConflict,
+      isComplete: base.isComplete && !hasGapConflict,
+    }
+  })
   const activeAnalysis = shiftAnalyses[activeShiftIndex]
   const roomValidations = activeAnalysis.roomValidations
   const totalSeatsInShift = activeAnalysis.seatsTotal
@@ -610,30 +656,17 @@ function CreateShiftWizardContent({
   const anyShiftHasConflict = shiftAnalyses.some((item) => item.hasConflict)
   const allMissingItems = shiftAnalyses.flatMap((item) => item.missingItems)
 
-  const overlappingShiftLabels = shifts.reduce<string[]>((acc, other, idx) => {
-    if (other.id === activeShift.id) return acc
-    if (!activeShift.startTime || !activeShift.endTime || !other.startTime || !other.endTime) {
-      return acc
-    }
-    const aStart = new Date(activeShift.startTime).getTime()
-    const aEnd = new Date(activeShift.endTime).getTime()
-    const oStart = new Date(other.startTime).getTime()
-    const oEnd = new Date(other.endTime).getTime()
-    if (
-      Number.isNaN(aStart) ||
-      Number.isNaN(aEnd) ||
-      Number.isNaN(oStart) ||
-      Number.isNaN(oEnd) ||
-      aEnd <= aStart ||
-      oEnd <= oStart
-    ) {
-      return acc
-    }
-    if (aStart < oEnd && oStart < aEnd) {
-      acc.push(other.shiftName.trim() || `Ca ${idx + 1}`)
-    }
-    return acc
-  }, [])
+  const activeShiftGapMessages = useMemo(() => {
+    const messages = shiftGapConflicts
+      .filter((c) => c.shiftAId === activeShift.id || c.shiftBId === activeShift.id)
+      .map((c) => {
+        const otherLabel = c.shiftAId === activeShift.id ? c.shiftBLabel : c.shiftALabel
+        return c.isOverlapping
+          ? `Khung giờ đang trùng với ${otherLabel}. Các ca thi phải cách nhau tối thiểu ${MIN_SHIFT_GAP_MINUTES} phút.`
+          : `Các ca thi phải cách nhau tối thiểu ${MIN_SHIFT_GAP_MINUTES} phút.`
+      })
+    return Array.from(new Set(messages))
+  }, [activeShift.id, shiftGapConflicts])
 
   const resolveLatestActiveShift = (currentShifts: CreateShiftGroupRow[]) => {
     const idx = Math.max(
@@ -1046,27 +1079,12 @@ function CreateShiftWizardContent({
     eligibleStudentCount: effectiveStudentCount,
     shifts: plannedRoomsForSetCalc,
   })
-  const maxAllowedSets = computeMaxAllowedExamSets({
-    mode,
-    shifts: plannedRoomsForSetCalc,
-    eligibleStudentCount: effectiveStudentCount,
-  })
-  const isSharedPerShiftMode = mode === 'SHARED_PER_SHIFT'
   const handedOverSetCount = matchingAttemptSession?.handedOverSetCount ?? selectedEligibleCourse?.handedOverExamSetCount ?? 0
   const hasInsufficientExamSets =
     Boolean(selectedCourse && selectedEligibleCourse) && handedOverSetCount < requiredSetsNeeded
 
-  const isMatchingAttemptNonScheduled = Boolean(
-    matchingAttemptSession &&
-      (matchingAttemptSession.status ?? '').trim().toLowerCase() !== 'scheduled',
-  )
-  const canRequestInlinePreparation = Boolean(
-    selectedSemester && selectedCourse && !isMatchingAttemptNonScheduled,
-  )
-  const q7GateGuidance =
-    isMatchingAttemptNonScheduled
-      ? 'Đợt thi hiện tại không còn ở trạng thái đã lên lịch để gửi yêu cầu chuẩn bị đề.'
-      : 'Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.'
+  const canRequestInlinePreparation = Boolean(selectedSemester && selectedCourse)
+  const q7GateGuidance = 'Vui lòng chọn học kỳ và môn thi trước khi gửi yêu cầu chuẩn bị đề.'
 
   const openInlinePrepDialog = () => {
     if (!canRequestInlinePreparation) return
@@ -1086,20 +1104,12 @@ function CreateShiftWizardContent({
       setInlinePrepError(q7GateGuidance)
       return
     }
-    const parsedCount = isSharedPerShiftMode ? requiredSetsNeeded : Number(inlinePrepSets)
+    const parsedCount = Number(inlinePrepSets)
     const parsedDeadline = new Date(inlinePrepDeadline)
     const trimmedNotes = inlinePrepNotes.trim()
 
-    if (!Number.isInteger(parsedCount) || parsedCount < 1) {
+    if (!Number.isInteger(parsedCount) || parsedCount < MIN_REQUIRED_EXAM_SETS) {
       setInlinePrepError('Số bộ đề cần chuẩn bị phải là số nguyên dương.')
-      return
-    }
-    if (maxAllowedSets !== null && parsedCount > maxAllowedSets) {
-      setInlinePrepError(
-        isSharedPerShiftMode
-          ? `Môn thi áp dụng chế độ dùng chung 1 bộ đề cho mỗi khung ca thi (${maxAllowedSets} bộ đề).`
-          : `Số bộ đề cần chuẩn bị không được vượt quá ${maxAllowedSets} bộ theo sức chứa phòng và số thí sinh hiện tại.`,
-      )
       return
     }
     if (
@@ -1148,24 +1158,13 @@ function CreateShiftWizardContent({
     matchingAttemptSession?.activeShiftCount ?? 0,
   )
   const existingAttemptCandidateCount = matchingAttemptSession?.candidateCount ?? 0
-  const isExistingAttemptLockedOutside = Boolean(
-    matchingAttemptSession &&
-      (existingAttemptRoomCount > 0 ||
-        existingAttemptCandidateCount > 0 ||
-        isMatchingAttemptNonScheduled),
-  )
+  // Khảo thí được phép tạo nhiều đợt thi cho cùng 1 môn trong học kỳ, không khóa theo giới hạn 2 đợt FE/RE.
+  const isExistingAttemptLockedOutside = false
   const alternateAttemptType: 'FE' | 'RE' = shiftForm.examAttemptType === 'RE' ? 'FE' : 'RE'
   const alternateAttemptAlreadyExists = selectedCourseSessions.some(
     (session) => (session.examAttemptType ?? 'FE') === alternateAttemptType,
   )
-  const firstPlannedDate = shifts[0]?.startTime ? shifts[0].startTime.slice(0, 10) : ''
-  const existingSessionDate = matchingScheduledSession?.examDate?.slice(0, 10) ?? ''
-  const willMergeIntoExistingDateSession = Boolean(
-    matchingScheduledSession &&
-      existingSessionDate &&
-      firstPlannedDate &&
-      existingSessionDate !== firstPlannedDate,
-  )
+  const willMergeIntoExistingDateSession = false
 
   const goFromStep1ToStep2 = () => {
     setStepError('')
@@ -1183,24 +1182,41 @@ function CreateShiftWizardContent({
       )
       return
     }
-    if (candidateFile) {
-      if (candidateImportBusy) {
-        setStepError('Đang đọc tệp danh sách thí sinh, vui lòng đợi trong giây lát.')
-        return
+    if (canConfigureCandidates) {
+      if (effectiveCandidateEntryMode === 'file') {
+        if (!candidateFile) {
+          setStepError(
+            canManualCandidates
+              ? 'Vui lòng tải lên tệp Excel/CSV danh sách thí sinh hợp lệ hoặc chuyển sang tab Thêm thủ công trước khi tiếp tục.'
+              : 'Vui lòng tải lên tệp Excel/CSV danh sách thí sinh hợp lệ trước khi tiếp tục.',
+          )
+          return
+        }
+        if (candidateImportBusy) {
+          setStepError('Đang đọc tệp danh sách thí sinh, vui lòng đợi trong giây lát.')
+          return
+        }
+        if (!candidatePreview || !candidatePreview.canCommit || candidatePreview.validCount <= 0) {
+          setStepError(
+            candidateImportError ||
+              'Tệp danh sách thí sinh có dòng lỗi hoặc chưa hợp lệ. Hãy kiểm tra lại hoặc gỡ tệp.',
+          )
+          return
+        }
+      } else {
+        if (manualCandidateCount <= 0) {
+          setStepError(
+            'Vui lòng thêm ít nhất 1 thí sinh (chọn từ danh sách hoặc nhập MSSV) trước khi tiếp tục.',
+          )
+          return
+        }
+        if (isManualBatchTooLarge) {
+          setStepError(
+            `Mỗi lần thêm thủ công tối đa ${MAX_MANUAL_CANDIDATES} thí sinh. Với danh sách lớn hơn, hãy chuyển sang tệp Excel/CSV.`,
+          )
+          return
+        }
       }
-      if (!candidatePreview || !candidatePreview.canCommit || candidatePreview.validCount <= 0) {
-        setStepError(
-          candidateImportError ||
-            'Tệp danh sách thí sinh có dòng lỗi hoặc chưa hợp lệ. Hãy kiểm tra lại hoặc gỡ tệp.',
-        )
-        return
-      }
-    }
-    if (isManualBatchTooLarge) {
-      setStepError(
-        `Mỗi lần thêm thủ công tối đa ${MAX_MANUAL_CANDIDATES} thí sinh. Với danh sách lớn hơn, hãy chuyển sang tệp Excel/CSV.`,
-      )
-      return
     }
     if (!hasUserCustomizedShifts && recommendation.recommendedShifts > 0) {
       applyAllRecommendedShifts(recommendation, { goToStep2: true })
@@ -1359,6 +1375,17 @@ function CreateShiftWizardContent({
       }
     }
 
+    if (shiftGapConflicts.length > 0) {
+      const firstConflict = shiftGapConflicts[0]
+      onChangeField('activeShiftId', firstConflict.shiftBId)
+      setStepError(
+        firstConflict.isOverlapping
+          ? `${firstConflict.shiftBLabel} đang trùng khung giờ với ${firstConflict.shiftALabel}. Các ca thi phải cách nhau tối thiểu ${MIN_SHIFT_GAP_MINUTES} phút.`
+          : `Các ca thi phải cách nhau tối thiểu ${MIN_SHIFT_GAP_MINUTES} phút.`,
+      )
+      return
+    }
+
     if (
       candidateFile &&
       candidatePreview?.canCommit &&
@@ -1390,31 +1417,54 @@ function CreateShiftWizardContent({
       goFromStep2ToStep3()
       return
     }
+    if (!hasRequiredCandidatesForActiveMode) {
+      event.preventDefault()
+      setStep(1)
+      goFromStep1ToStep2()
+      return
+    }
     onSubmit(event)
   }
 
+  const attemptCode = shiftForm.examAttemptType === 'RE' ? 'RE' : 'FE'
+  const isCreatingNewAttempt = !selectedAttemptSessionId
+  const plannedShiftCount = Math.max(1, totalShiftsCount)
   const submitLabel = busy
-    ? 'Đang tạo ca…'
+    ? isCreatingNewAttempt
+      ? 'Đang mở đợt thi…'
+      : 'Đang thêm ca…'
     : !selectedCourse
-      ? 'Chọn môn để tạo ca'
-      : 'Tạo ca thi'
+      ? 'Chọn môn để thiết lập ca/phòng'
+      : isCreatingNewAttempt
+        ? `Mở đợt thi ${attemptCode} và tạo ${plannedShiftCount} ca`
+        : `Thêm ${plannedShiftCount} ca vào đợt thi`
 
   const combinedError = stepError || error
 
   const wizardSteps: Array<{ id: 1 | 2 | 3; label: string }> = [
     { id: 1, label: lockedCourseId ? 'Đợt thi & Thí sinh' : 'Chọn môn & Thí sinh' },
     { id: 2, label: 'Lịch ca & Phòng thi' },
-    { id: 3, label: 'Xác nhận & Tạo' },
+    { id: 3, label: isCreatingNewAttempt ? 'Xác nhận & Mở đợt' : 'Xác nhận & Thêm ca' },
   ]
 
   const step1Missing: string[] = []
   if (!selectedSemester) step1Missing.push('Học kỳ')
   if (!selectedCourse && !lockedCourseId) step1Missing.push('Môn thi')
-  if (candidateFile && !candidateImportBusy && !candidatePreview?.canCommit) {
-    step1Missing.push('tệp danh sách thí sinh hợp lệ')
-  }
-  if (isManualBatchTooLarge) {
-    step1Missing.push(`danh sách thí sinh thủ công tối đa ${MAX_MANUAL_CANDIDATES} SV`)
+  if (canConfigureCandidates) {
+    if (effectiveCandidateEntryMode === 'file') {
+      if (!candidateFile) {
+        step1Missing.push('tệp Excel/CSV danh sách thí sinh')
+      } else if (
+        !candidateImportBusy &&
+        (!candidatePreview?.canCommit || candidatePreview.validCount <= 0)
+      ) {
+        step1Missing.push('tệp danh sách thí sinh hợp lệ')
+      }
+    } else if (manualCandidateCount <= 0) {
+      step1Missing.push('ít nhất 1 thí sinh thủ công')
+    } else if (isManualBatchTooLarge) {
+      step1Missing.push(`danh sách thí sinh thủ công tối đa ${MAX_MANUAL_CANDIDATES} SV`)
+    }
   }
 
   const targetAutoAllocateCount =
@@ -1473,9 +1523,22 @@ function CreateShiftWizardContent({
     }
     return {
       tone: 'green' as const,
-      text: `Bước 3/3 · Tất cả thông tin đã đầy đủ (${totalShiftsCount} ca · ${totalRoomsAllShifts} phòng · ${totalSeatsAllShifts} ghế). Nhấn “Tạo ca thi” để hoàn tất.`,
+      text: `Bước 3/3 · Tất cả thông tin đã đầy đủ (${totalShiftsCount} ca · ${totalRoomsAllShifts} phòng · ${totalSeatsAllShifts} ghế). Nhấn “${submitLabel}” để hoàn tất.`,
     }
   })()
+
+  const dialogTitle = isCreatingNewAttempt
+    ? 'Thiết lập đợt thi và ca/phòng'
+    : 'Thêm ca/phòng vào đợt thi'
+  const courseContext =
+    lockedCourseLabel ||
+    (selectedCourse ? `${selectedCourse.courseCode} — ${selectedCourse.courseName}` : '')
+  const semesterContext = selectedSemester
+    ? `${selectedSemester.name} (${selectedSemester.code})`
+    : ''
+  const dialogContext = [courseContext, semesterContext, `${attemptLabel} (${attemptCode})`]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <>
@@ -1485,13 +1548,9 @@ function CreateShiftWizardContent({
       size="2xl"
       variant="calm"
       maxHeight="max-h-[min(92dvh,860px)]"
-      eyebrow={
-        lockedCourseLabel ||
-        (lockedCourseId && selectedCourse
-          ? `${selectedCourse.courseCode} — ${selectedCourse.courseName}`
-          : 'TẠO CA THI CHÍNH THỨC')
-      }
-      title="Tạo ca thi"
+      contextName={dialogContext || 'TỔ CHỨC KỲ THI'}
+      eyebrow={dialogContext || 'TỔ CHỨC KỲ THI'}
+      title={dialogTitle}
       icon={CalendarDays}
       busy={busy || inlinePrepBusy}
       onClose={() => !busy && !inlinePrepBusy && onClose()}
@@ -1500,7 +1559,7 @@ function CreateShiftWizardContent({
           <div className="text-xs font-medium text-[#475569]">
             {step > 1 || totalShiftsCount > 1 || totalRoomsAllShifts > 1 || candidatePreview ? (
               <span>
-                Tổng:{' '}
+                Sẽ tạo:{' '}
                 <strong className="font-semibold text-[#0F2854] tabular-nums">
                   {totalShiftsCount} ca · {totalRoomsAllShifts} phòng · {totalSeatsAllShifts} ghế
                 </strong>
@@ -1519,8 +1578,8 @@ function CreateShiftWizardContent({
             ) : (
               <span>
                 {lockedCourseId
-                  ? 'Bước 1 / 3 · Chọn học kỳ và đợt thi'
-                  : 'Bước 1 / 3 · Chọn học kỳ, đợt thi và môn thi'}
+                  ? 'Bước 1 / 3 · Chọn học kỳ, đợt thi và danh sách thí sinh'
+                  : 'Bước 1 / 3 · Chọn học kỳ, đợt thi, môn thi và danh sách thí sinh'}
               </span>
             )}
           </div>
@@ -1557,8 +1616,9 @@ function CreateShiftWizardContent({
                       !selectedSemester ||
                       !selectedCourse ||
                       isExistingAttemptLockedOutside ||
-                      Boolean(candidateFile && !candidatePreview?.canCommit) ||
-                      isManualBatchTooLarge
+                      hasInvalidCandidateFile ||
+                      isManualBatchTooLarge ||
+                      !hasRequiredCandidatesForActiveMode
                     }
                     className={eoUi.btnPrimary}
                   >
@@ -1617,7 +1677,9 @@ function CreateShiftWizardContent({
                     !selectedSemester ||
                     !selectedCourse ||
                     anyShiftHasConflict ||
-                    isManualBatchTooLarge
+                    hasInvalidCandidateFile ||
+                    isManualBatchTooLarge ||
+                    !hasRequiredCandidatesForActiveMode
                   }
                   className={eoUi.btnPrimary}
                 >
@@ -1894,20 +1956,19 @@ function CreateShiftWizardContent({
                   </div>
                 ) : null}
 
-                {(onSelectCandidateFile || canManualCandidates) && !isExistingAttemptLockedOutside ? (
+                {canConfigureCandidates && !isExistingAttemptLockedOutside ? (
                   <div className={cn(eoUi.innerCard, 'space-y-3 px-4 py-3.5 text-xs text-[#0F2854]')}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#EAF4FC] text-[#1C4D8D]">
-                          {candidateEntryMode === 'manual' ? (
+                          {effectiveCandidateEntryMode === 'manual' ? (
                             <UserPlus className="size-4" aria-hidden="true" />
                           ) : (
                             <FileSpreadsheet className="size-4" aria-hidden="true" />
                           )}
                         </span>
                         <p className="font-semibold text-[#0F2854]">
-                          Danh sách thí sinh dự thi{' '}
-                          <span className="font-normal text-[#64748B]">(tùy chọn)</span>
+                          Danh sách thí sinh dự thi <span className="text-rose-600">*</span>
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1920,12 +1981,15 @@ function CreateShiftWizardContent({
                             <button
                               type="button"
                               role="tab"
-                              aria-selected={candidateEntryMode === 'file'}
+                              aria-selected={effectiveCandidateEntryMode === 'file'}
                               disabled={busy}
-                              onClick={() => setCandidateEntryMode('file')}
+                              onClick={() => {
+                                setStepError('')
+                                setCandidateEntryMode('file')
+                              }}
                               className={cn(
                                 'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                                candidateEntryMode === 'file'
+                                effectiveCandidateEntryMode === 'file'
                                   ? 'bg-[#1C4D8D] text-white shadow-2xs'
                                   : 'text-[#1C4D8D] hover:bg-white/70',
                               )}
@@ -1935,12 +1999,15 @@ function CreateShiftWizardContent({
                             <button
                               type="button"
                               role="tab"
-                              aria-selected={candidateEntryMode === 'manual'}
+                              aria-selected={effectiveCandidateEntryMode === 'manual'}
                               disabled={busy}
-                              onClick={() => setCandidateEntryMode('manual')}
+                              onClick={() => {
+                                setStepError('')
+                                setCandidateEntryMode('manual')
+                              }}
                               className={cn(
                                 'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                                candidateEntryMode === 'manual'
+                                effectiveCandidateEntryMode === 'manual'
                                   ? 'bg-[#1C4D8D] text-white shadow-2xs'
                                   : 'text-[#1C4D8D] hover:bg-white/70',
                               )}
@@ -1950,7 +2017,7 @@ function CreateShiftWizardContent({
                             </button>
                           </div>
                         ) : null}
-                        {candidateEntryMode === 'file' && onSelectCandidateFile ? (
+                        {effectiveCandidateEntryMode === 'file' && onSelectCandidateFile ? (
                           <>
                             <input
                               ref={candidateFileInputRef}
@@ -1959,6 +2026,7 @@ function CreateShiftWizardContent({
                               className="sr-only"
                               aria-label="Chọn tệp Excel danh sách thí sinh"
                               onChange={(event) => {
+                                setStepError('')
                                 const picked = event.target.files?.[0] ?? null
                                 onSelectCandidateFile(picked)
                                 event.target.value = ''
@@ -1981,7 +2049,10 @@ function CreateShiftWizardContent({
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => onSelectCandidateFile(null)}
+                                onClick={() => {
+                                  setStepError('')
+                                  onSelectCandidateFile(null)
+                                }}
                                 className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
                               >
                                 Gỡ tệp
@@ -1989,13 +2060,16 @@ function CreateShiftWizardContent({
                             ) : null}
                           </>
                         ) : null}
-                        {candidateEntryMode === 'manual' &&
+                        {effectiveCandidateEntryMode === 'manual' &&
                         manualCandidateCount > 0 &&
                         onClearManualCandidates ? (
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={onClearManualCandidates}
+                            onClick={() => {
+                              setStepError('')
+                              onClearManualCandidates()
+                            }}
                             className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
                           >
                             Xóa danh sách ({manualCandidateCount})
@@ -2004,8 +2078,13 @@ function CreateShiftWizardContent({
                       </div>
                     </div>
 
-                    {candidateEntryMode === 'file' ? (
+                    {effectiveCandidateEntryMode === 'file' ? (
                       <>
+                        {!candidateFile && !candidateImportError ? (
+                          <p className="text-[11px] text-[#526D8F]">
+                            Bắt buộc tải lên tệp Excel/CSV có ít nhất 1 thí sinh hợp lệ để tiếp tục sang bước cấu hình ca &amp; phòng.
+                          </p>
+                        ) : null}
                         {candidateFile ? (
                           <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#64748B]">
                             <span className="rounded-md bg-[#EAF4FC] px-2 py-0.5 font-semibold text-[#0F2854]">
@@ -2100,7 +2179,10 @@ function CreateShiftWizardContent({
                                           type="checkbox"
                                           checked={checked}
                                           disabled={busy}
-                                          onChange={() => onToggleManualStudent(student)}
+                                          onChange={() => {
+                                            setStepError('')
+                                            onToggleManualStudent(student)
+                                          }}
                                           className="size-3.5 shrink-0 accent-[#1C4D8D]"
                                         />
                                         <span className="font-mono font-semibold text-[#0F2854]">
@@ -2166,14 +2248,21 @@ function CreateShiftWizardContent({
                               aria-label="Nhập nhanh MSSV khi tạo ca thi"
                               value={manualCodesInput}
                               disabled={busy}
-                              onChange={(event) => onChangeManualCodesInput(event.target.value)}
+                              onChange={(event) => {
+                                setStepError('')
+                                onChangeManualCodesInput(event.target.value)
+                              }}
                               placeholder="VD: SE180001, SE180002, SE180003"
                               className={cn(eoUi.inputField, 'min-h-[56px] py-2 font-mono text-xs')}
                             />
                           </label>
                         ) : null}
 
-                        {manualCandidateCount > 0 ? (
+                        {manualCandidateCount === 0 ? (
+                          <p className="text-[11px] text-[#526D8F]">
+                            Bắt buộc thêm ít nhất 1 thí sinh (chọn từ danh sách hoặc nhập MSSV) để tiếp tục sang bước cấu hình ca &amp; phòng.
+                          </p>
+                        ) : (
                           <div
                             className={
                               isManualBatchTooLarge
@@ -2185,7 +2274,7 @@ function CreateShiftWizardContent({
                               ? `Đã chọn ${manualCandidateCount} thí sinh (vượt tối đa ${MAX_MANUAL_CANDIDATES} SV/lần thêm thủ công). Vui lòng giảm bớt hoặc nhập bằng tệp Excel/CSV.`
                               : `Đã chọn thủ công ${manualCandidateCount} thí sinh · Tự thêm vào đợt thi và chia phòng sau khi tạo.`}
                           </div>
-                        ) : null}
+                        )}
                       </div>
                     )}
                   </div>
@@ -2273,16 +2362,17 @@ function CreateShiftWizardContent({
             </div>
 
             <section className={cn(eoUi.modalSection, 'space-y-3 p-4')}>
-              {overlappingShiftLabels.length > 0 ? (
+              {activeShiftGapMessages.length > 0 ? (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+                  className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
                 >
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                  <p>
-                    Trùng khung giờ với <strong>{overlappingShiftLabels.join(', ')}</strong> — không
-                    dùng trùng phòng hoặc Giám thị.
-                  </p>
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose-600" aria-hidden="true" />
+                  <div className="space-y-0.5">
+                    {activeShiftGapMessages.map((msg, idx) => (
+                      <p key={idx}>{msg}</p>
+                    ))}
+                  </div>
                 </div>
               ) : null}
 
@@ -2899,41 +2989,30 @@ function CreateShiftWizardContent({
               htmlFor="inline-prep-sets"
               className="grid gap-1.5 text-xs font-semibold text-[#334155]"
             >
-              Số bộ đề cần chuẩn bị *
+              <span>
+                Số bộ đề cần chuẩn bị <span className="text-red-600" aria-hidden="true">*</span>
+              </span>
               <input
                 id="inline-prep-sets"
                 type="number"
-                min={1}
-                max={maxAllowedSets ?? undefined}
+                min={MIN_REQUIRED_EXAM_SETS}
                 step={1}
-                readOnly={isSharedPerShiftMode}
                 disabled={inlinePrepBusy}
-                className={cn(
-                  eoUi.inputField,
-                  isSharedPerShiftMode && 'cursor-not-allowed bg-[#F1F5F9] text-[#475569]',
-                )}
-                value={isSharedPerShiftMode ? String(requiredSetsNeeded) : inlinePrepSets}
+                className={eoUi.inputField}
+                value={inlinePrepSets}
                 onChange={(event) => {
-                  if (isSharedPerShiftMode) return
                   setInlinePrepSets(event.target.value)
                   if (inlinePrepError) setInlinePrepError('')
                 }}
               />
-              {isSharedPerShiftMode ? (
-                <span className="text-[11px] font-normal text-[#526D8F]">
-                  Môn thi dùng chung 1 bộ đề cho mọi phòng trong cùng khung ca ({requiredSetsNeeded} khung ca).
-                </span>
-              ) : maxAllowedSets !== null ? (
-                <span className="text-[11px] font-normal text-[#526D8F]">
-                  Từ 1 đến tối đa {maxAllowedSets} bộ đề theo sức chứa và thí sinh dự kiến.
-                </span>
-              ) : null}
             </label>
             <label
               htmlFor="inline-prep-deadline"
               className="grid gap-1.5 text-xs font-semibold text-[#334155]"
             >
-              Hạn bàn giao bộ đề *
+              <span>
+                Hạn bàn giao bộ đề <span className="text-red-600" aria-hidden="true">*</span>
+              </span>
               <input
                 id="inline-prep-deadline"
                 type="datetime-local"
@@ -2957,7 +3036,7 @@ function CreateShiftWizardContent({
               rows={3}
               maxLength={2000}
               disabled={inlinePrepBusy}
-              className={cn(eoUi.textareaField, 'min-h-20 py-2')}
+              className={cn(eoUi.textareaField, 'min-h-20 resize-none py-2')}
               placeholder={`Cần ${requiredSetsNeeded} bộ đề cho đợt thi...`}
               value={inlinePrepNotes}
               onChange={(event) => {
@@ -2985,6 +3064,11 @@ export function CreatedShiftSuccessDialog({
   onClose,
 }: CreatedShiftSuccessDialogProps) {
   if (!notice) return null
+  const attemptCode = notice.attemptType === 'RE' ? 'RE' : 'FE'
+  const shiftCount = Math.max(1, notice.shiftCount ?? 1)
+  const primaryMessage = notice.sessionCreated
+    ? `Đã mở đợt thi ${attemptCode} và tạo ${shiftCount} ca`
+    : `Đã thêm ${shiftCount} ca vào đợt thi ${attemptCode}`
   return (
     <FormDialog
       open
@@ -2993,7 +3077,7 @@ export function CreatedShiftSuccessDialog({
       variant="calm"
       titleId="created-shift-success-title"
       eyebrow="CẬP NHẬT LỊCH THI"
-      title="Tạo ca thi thành công"
+      title={notice.sessionCreated ? 'Đợt thi và ca/phòng đã tạo' : 'Ca/phòng đã thêm'}
       icon={CheckCircle2}
       onClose={onClose}
       footer={
@@ -3008,7 +3092,7 @@ export function CreatedShiftSuccessDialog({
                 onOpenSession(targetId)
               }}
             >
-              Mở chi tiết đợt thi <ArrowRight className="size-4" />
+              Xem chi tiết đợt thi <ArrowRight className="size-4" />
             </button>
           ) : null}
           <button type="button" className={eoUi.btnPrimary} onClick={onClose}>
@@ -3019,9 +3103,12 @@ export function CreatedShiftSuccessDialog({
     >
       <div className="space-y-3">
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-          {notice.allocatedCount && notice.allocatedCount > 0
-            ? `Đã tạo ca thi và chia ngẫu nhiên ${notice.allocatedCount} thí sinh vào các phòng.`
-            : 'Ca thi đã được lưu và sẵn sàng để tiếp tục phân bổ vé thi.'}
+          <p>{primaryMessage}</p>
+          <p className="mt-1 text-xs font-normal text-emerald-700">
+            {notice.allocatedCount && notice.allocatedCount > 0
+              ? `Đã chia ngẫu nhiên ${notice.allocatedCount} thí sinh vào các phòng.`
+              : 'Ca/phòng đã được lưu và sẵn sàng để tiếp tục phân bổ vé thi.'}
+          </p>
         </div>
         {notice.allocatedRooms && notice.allocatedRooms.length > 0 ? (
           <div className={cn(eoUi.innerCard, 'p-3.5 text-xs')}>

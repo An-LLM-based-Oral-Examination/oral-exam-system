@@ -102,3 +102,35 @@ export async function reportInterruption(shiftId: string, ticketId: string, reas
     { ticketId, reason: reason.trim() },
   )
 }
+
+function isSyncOnlyResumeState(resumeState?: string | null): boolean {
+  return resumeState === 'SYNC_ONLY' || resumeState === 'SEALED_SYNC'
+}
+
+export function hasOutstandingRecoveryIncident(row: RecoveryTicket): boolean {
+  return (
+    Boolean(
+      row.resumeState &&
+        row.resumeState !== 'ACTIVE' &&
+        !isSyncOnlyResumeState(row.resumeState) &&
+        row.resumeState !== 'BLOCKED',
+    ) ||
+    row.incidents.some((i) => ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED'].includes(i.status))
+  )
+}
+
+export function isRecoveryTicketBlockingClose(row: RecoveryTicket): boolean {
+  return (
+    (isSyncOnlyResumeState(row.resumeState) && row.status === 'IN_PROGRESS') ||
+    (row.pendingCount > 0 && row.status === 'IN_PROGRESS' && row.resumeState !== 'BLOCKED') ||
+    hasOutstandingRecoveryIncident(row) ||
+    (row.lastSyncAt !== null && row.status === 'IN_PROGRESS')
+  )
+}
+
+export function getShiftCloseBlockReason(rows: readonly RecoveryTicket[]): string {
+  const count = rows.filter(isRecoveryTicketBlockingClose).length
+  return count
+    ? `Chưa thể kết thúc ca. Còn ${count} vé chưa nộp xong, đang đồng bộ hoặc có sự cố.`
+    : ''
+}

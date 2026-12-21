@@ -171,10 +171,68 @@ export function createShiftGroupRow(
   }
 }
 
+export const MIN_SHIFT_GAP_MINUTES = 15
+
+export interface ShiftGapConflict {
+  shiftAId: string
+  shiftAIndex: number
+  shiftALabel: string
+  shiftBId: string
+  shiftBIndex: number
+  shiftBLabel: string
+  actualGapMinutes: number
+  isOverlapping: boolean
+}
+
+export function findShiftGapConflicts(
+  shifts: ReadonlyArray<Pick<CreateShiftGroupRow, 'id' | 'shiftName' | 'startTime' | 'endTime'>>,
+  minGapMinutes = MIN_SHIFT_GAP_MINUTES,
+): ShiftGapConflict[] {
+  const minGapMs = Math.max(0, minGapMinutes) * 60_000
+  const parsed = shifts.map((shift, index) => {
+    const startMs = shift.startTime ? new Date(shift.startTime).getTime() : Number.NaN
+    const endMs = shift.endTime ? new Date(shift.endTime).getTime() : Number.NaN
+    const valid = !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+    return {
+      id: shift.id,
+      index,
+      label: shift.shiftName.trim() || `Ca ${index + 1}`,
+      startMs,
+      endMs,
+      valid,
+    }
+  })
+
+  const conflicts: ShiftGapConflict[] = []
+  for (let i = 0; i < parsed.length; i += 1) {
+    const a = parsed[i]
+    if (!a.valid) continue
+    for (let j = i + 1; j < parsed.length; j += 1) {
+      const b = parsed[j]
+      if (!b.valid) continue
+      const isOverlapping = a.startMs < b.endMs && b.startMs < a.endMs
+      const gapMs = isOverlapping ? 0 : Math.max(a.startMs - b.endMs, b.startMs - a.endMs)
+      if (gapMs < minGapMs) {
+        conflicts.push({
+          shiftAId: a.id,
+          shiftAIndex: a.index,
+          shiftALabel: a.label,
+          shiftBId: b.id,
+          shiftBIndex: b.index,
+          shiftBLabel: b.label,
+          actualGapMinutes: Math.max(0, Math.floor(gapMs / 60_000)),
+          isOverlapping,
+        })
+      }
+    }
+  }
+  return conflicts
+}
+
 export function suggestNextShiftTimes(
   prevStartTime: string,
   prevEndTime: string,
-  gapMinutes = 15,
+  gapMinutes = MIN_SHIFT_GAP_MINUTES,
 ): { startTime: string; endTime: string } {
   if (!prevStartTime || !prevEndTime) return { startTime: '', endTime: '' }
   const prevStart = new Date(prevStartTime)
@@ -256,6 +314,8 @@ export interface AllocatedRoomSummary {
 export interface CreatedShiftNotice {
   sessionId?: string
   courseCode: string
+  attemptType?: 'FE' | 'RE'
+  sessionCreated?: boolean
   shiftName: string
   roomLab: string
   shiftCount?: number
@@ -399,30 +459,42 @@ export async function resolveShiftStaffPools(
   existingShifts: ExamShift[],
   academicProgramId?: string | null,
 ): Promise<{ proctors: ShiftStaffCandidate[]; examiners: ShiftStaffCandidate[] }> {
-  // Nguồn sự thật duy nhất từ Backend: GET /api/v1/official-exams/shift-staff
-  // - Proctors: chỉ tài khoản đang hoạt động có vai trò Giám thị (proctor)
-  // - Examiners: chỉ tài khoản đang hoạt động có vai trò Giảng viên (lecturer), tuyệt đối không gồm Trưởng BM
+  // Nguồn sự thật từ Backend: GET /api/v1/official-exams/shift-staff
+  // - Proctors (Giám thị): mọi Giảng viên (lecturer) ở bất kỳ ngành/môn nào và tài khoản Giám thị (proctor) đang hoạt động
+  // - Examiners (Giám khảo): chỉ Giảng viên (lecturer) thuộc đúng bộ môn của môn thi, không gồm Trưởng BM
   if (typeof officialExamService.getShiftStaff === 'function') {
     const staffResponse = await officialExamService.getShiftStaff({
       courseId: courseId || undefined,
       semesterId: semesterId || undefined,
     })
 
+    const examiners: ShiftStaffCandidate[] = staffResponse.examiners
+      .filter((member) => (member.role ?? '').trim().toLowerCase() === 'lecturer')
+      .map((member) => ({
+        userId: member.userId,
+        fullName: member.fullName,
+        detail: member.detail || member.email || undefined,
+      }))
+
+    const proctorById = new Map<string, ShiftStaffCandidate>()
+    for (const member of staffResponse.proctors) {
+      const normalizedRole = (member.role ?? '').trim().toLowerCase()
+      if (normalizedRole !== 'proctor' && normalizedRole !== 'lecturer') continue
+      proctorById.set(member.userId, {
+        userId: member.userId,
+        fullName: member.fullName,
+        detail: member.detail || member.email || undefined,
+      })
+    }
+    for (const examiner of examiners) {
+      if (!proctorById.has(examiner.userId)) {
+        proctorById.set(examiner.userId, examiner)
+      }
+    }
+
     return {
-      proctors: staffResponse.proctors
-        .filter((member) => (member.role ?? '').trim().toLowerCase() === 'proctor')
-        .map((member) => ({
-          userId: member.userId,
-          fullName: member.fullName,
-          detail: member.detail || member.email || undefined,
-        })),
-      examiners: staffResponse.examiners
-        .filter((member) => (member.role ?? '').trim().toLowerCase() === 'lecturer')
-        .map((member) => ({
-          userId: member.userId,
-          fullName: member.fullName,
-          detail: member.detail || member.email || undefined,
-        })),
+      proctors: Array.from(proctorById.values()),
+      examiners,
     }
   }
 

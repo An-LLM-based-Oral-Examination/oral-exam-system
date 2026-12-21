@@ -209,7 +209,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: 'e1' } })
     fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: 'p1' } })
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 2'), { target: { value: 'e2' } })
-    fireEvent.click(screen.getByRole('button', { name: /Mở 2 phòng thi/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thêm ca và 2 phòng/ }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/đã được phân công ở phòng khác/)
     expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
@@ -220,7 +220,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     fireEvent.click(screen.getByRole('checkbox', { name: /Khóa phím Windows và tổ hợp chuyển ứng dụng/ }))
     expect(screen.getByRole('checkbox', { name: /Giám sát mất focus/ })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: /Giám sát mất focus/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Mở 2 phòng thi/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thêm ca và 2 phòng/ }))
 
     await waitFor(() =>
       expect(officialExamService.batchOpenShifts).toHaveBeenCalledWith(
@@ -537,7 +537,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
     const roomCountInput = screen.getByLabelText('Số lượng phòng') as HTMLInputElement
     expect(roomCountInput.value).toBe('15')
     fireEvent.change(roomCountInput, { target: { value: '25' } })
-    expect(screen.getByRole('button', { name: /Mở 25 phòng thi/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Thêm ca và 25 phòng/ })).toBeInTheDocument()
   })
 
   it('EO-08: renders pagination and requests next page when CandidateRosterImportPanel has >100 candidates', async () => {

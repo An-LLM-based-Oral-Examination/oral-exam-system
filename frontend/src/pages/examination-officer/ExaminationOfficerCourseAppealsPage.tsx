@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, LoaderCircle, RefreshCw, Search, Sparkles, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, Check, LoaderCircle, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
@@ -440,11 +440,6 @@ export function ExaminationOfficerCourseAppealsPage() {
   const validDraftEntries = Object.entries(draftAssignments)
     .filter(([appealId, lecturerId]) => pendingIds.has(appealId) && Boolean(lecturerId))
   const draftCount = validDraftEntries.length
-  const lecturerChips = data.lecturers.map((lecturer) => ({
-    ...lecturer,
-    courseStudentCount: loads.get(lecturer.lecturerId)?.size ?? 0,
-    globalDraftCount: draftCounts.get(lecturer.lecturerId) ?? 0,
-  }))
 
   const displaySession = data.sessions.find((session) => session.semesterId === semesterId) ?? data.sessions[0]
   const pageTitle = courseGroup
@@ -551,31 +546,6 @@ export function ExaminationOfficerCourseAppealsPage() {
               {data.proposalError || `Không tải được danh sách giảng viên cho ${data.loadErrors.length} kỳ thi. Các đơn thuộc những kỳ này tạm thời không thể phân công; hãy thử làm mới.`}
             </div>
           ) : null}
-
-          <section aria-label="Tải giảng viên trong môn" className={cn(eoUi.card, 'p-4')}>
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#0F2854]">
-              <Users className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-              Tải giảng viên · {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)} · tối đa 12 SV/môn/kỳ &amp; 24 đơn toàn hệ thống
-            </div>
-            {lecturerChips.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-              {lecturerChips.map((lecturer) => {
-                  const tone = lecturer.courseStudentCount >= 12 ? 'border-rose-300 bg-rose-50 text-rose-800' : lecturer.courseStudentCount >= 10 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-[#7EAAD6] bg-[#EEF6FD] text-[#153A6B]'
-                  const globalActiveCount = (lecturer.existingActiveCount
-                    ?? MAX_ACTIVE_APPEALS_PER_LECTURER - remainingGlobalQuota(lecturer)) + lecturer.globalDraftCount
-                  return (
-                    <span key={lecturer.lecturerId} className={cn('inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums', tone)}>
-                      <UserRound className="size-3.5" aria-hidden="true" />
-                      {lecturer.lecturerName} · {lecturer.courseStudentCount}/12 SV
-                      {globalActiveCount >= 18 ? <span className="font-normal">· toàn hệ thống {globalActiveCount}/24</span> : null}
-                    </span>
-                  )
-                })}
-              </div>
-            ) : (
-              <p className="text-sm text-[#314D70]">Chưa có giảng viên trong danh sách môn học.</p>
-            )}
-          </section>
 
           <section aria-label="Tìm và lọc đơn phúc khảo" className={cn(eoUi.card, 'flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between sm:p-4')}>
             <label className="relative min-w-0 flex-1 lg:max-w-sm">

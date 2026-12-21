@@ -794,7 +794,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     })
 
     render(
-      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=4']}>
         <Routes>
           <Route
             path="/examination-officer/exams/:sessionId"

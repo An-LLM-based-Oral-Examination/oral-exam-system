@@ -8,11 +8,14 @@ import { examPreparationService } from '@/services/examPreparation.service'
 import {
   createInitialShiftForm,
   createShiftRoomRow,
+  findShiftGapConflicts,
   formatShiftTimeSummaryVi,
   getDefaultShiftWindow,
   getLocalTodayDate,
+  MIN_SHIFT_GAP_MINUTES,
   resolveShiftStaffPools,
   shiftEndPreservingDuration,
+  suggestNextShiftTimes,
 } from '../shiftStaffHelpers'
 import { officialExamService } from '@/services/officialExam.service'
 
@@ -129,6 +132,11 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(spy).toHaveBeenCalledWith({ courseId: 'course-swd', semesterId: 'sem-fa26' })
     expect(pools.proctors).toEqual([
       { userId: 'proctor-real-1', fullName: 'Giám thị Hải', detail: 'haind@fpt.edu.vn' },
+      {
+        userId: 'lec-swd-1',
+        fullName: 'Nguyễn Trọng Tốt',
+        detail: 'GV môn SWD392 · totnt@fpt.edu.vn',
+      },
     ])
     expect(pools.examiners).toEqual([
       {
@@ -454,6 +462,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       error: '',
       offeringsError: '',
       lecturersError: '',
+      onSelectCandidateFile: vi.fn(),
       onClose: vi.fn(),
       onSubmit: vi.fn(),
       onSemesterChange: vi.fn(),
@@ -500,7 +509,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
 
     expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
 
-    // Removing the broken file re-enables Step 1 progression
+    // Removing the broken file still blocks Step 1 progression until a valid file is uploaded
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
@@ -510,7 +519,205 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       />,
     )
 
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    const validFile = new File(['student_code\nSE180001'], 'valid.csv', { type: 'text/csv' })
+    rerender(
+      <CreateSingleShiftDialog
+        {...commonProps}
+        candidateFile={validFile}
+        candidateImportBusy={false}
+        candidatePreview={{
+          sessionId: 'sess-1',
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 1,
+          validCount: 1,
+          invalidCount: 0,
+          duplicateCount: 0,
+          canCommit: true,
+          existingCandidateCount: 0,
+          projectedTotalCandidates: 1,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          issues: [],
+          rows: [],
+        }}
+      />,
+    )
+
     expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled()
+  })
+
+  it('enforces Step 1 required candidates across Excel/CSV and Manual entry modes', () => {
+    const baseForm = createInitialShiftForm()
+    baseForm.semesterId = 'sem-1'
+    baseForm.courseId = 'course-1'
+    const sharedProps = {
+      open: true,
+      busy: false,
+      isLoading: false,
+      isLoadingOfferings: false,
+      isLoadingLecturers: false,
+      semesters: [
+        {
+          id: 'sem-1',
+          code: 'FA26',
+          name: 'Fall 2026',
+          startDate: '2026-09-01',
+          endDate: '2026-12-31',
+          isActive: true,
+        },
+      ],
+      offerings: [
+        {
+          courseOfferingId: 'offering-1',
+          courseId: 'course-1',
+          courseCode: 'PRN231',
+          courseName: 'Back-End .NET',
+          description: null,
+          credits: 3,
+          isCourseActive: true,
+          isSelected: true,
+          semesterId: 'sem-1',
+          academicProgramId: 'prog-se',
+          academicProgramCode: 'SE',
+        },
+      ],
+      selectedSemester: {
+        id: 'sem-1',
+        code: 'FA26',
+        name: 'Fall 2026',
+        startDate: '2026-09-01',
+        endDate: '2026-12-31',
+        isActive: true,
+      },
+      selectedCourse: {
+        courseOfferingId: 'offering-1',
+        courseId: 'course-1',
+        courseCode: 'PRN231',
+        courseName: 'Back-End .NET',
+        description: null,
+        credits: 3,
+        isCourseActive: true,
+        isSelected: true,
+        semesterId: 'sem-1',
+        academicProgramId: 'prog-se',
+        academicProgramCode: 'SE',
+      },
+      selectedCourseSessions: [],
+      proctorOptions: [],
+      examinerOptions: [],
+      shiftForm: baseForm,
+      error: '',
+      offeringsError: '',
+      lecturersError: '',
+      onSelectCandidateFile: vi.fn(),
+      onToggleManualStudent: vi.fn(),
+      onChangeManualCodesInput: vi.fn(),
+      onClose: vi.fn(),
+      onSubmit: vi.fn(),
+      onSemesterChange: vi.fn(),
+      onCourseChange: vi.fn(),
+      onChangeField: vi.fn(),
+    }
+
+    const { rerender } = render(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput=""
+      />,
+    )
+
+    // 1) File mode with no file -> required label (no "(tùy chọn)"), Next button disabled
+    expect(screen.queryByText(/\(tùy chọn\)/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/Bắt buộc tải lên tệp Excel\/CSV/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 2) File mode with valid file -> enabled and advances to Step 2
+    const validFile = new File(['student_code\nSE180001'], 'list.csv', { type: 'text/csv' })
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={validFile}
+        candidatePreview={{
+          sessionId: 'sess-1',
+          examAttemptType: 'FE',
+          mode: 'REPLACE',
+          totalRows: 1,
+          validCount: 1,
+          invalidCount: 0,
+          duplicateCount: 0,
+          canCommit: true,
+          existingCandidateCount: 0,
+          projectedTotalCandidates: 1,
+          maxStudentsPerRoom: 24,
+          recommendedTotalRooms: 1,
+          issues: [],
+          rows: [],
+        }}
+        manualSelectedStudents={[]}
+        manualCodesInput=""
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled()
+
+    // 3) Switch to Manual mode with 0 students -> disabled even if file tab had data
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput=""
+      />,
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /Thêm thủ công/i }))
+    expect(screen.getByText(/Bắt buộc thêm ít nhất 1 thí sinh/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 4) Whitespace/commas only in manualCodesInput -> still 0 students -> disabled
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput={' , , \n '}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 5) Over MAX_MANUAL_CANDIDATES -> disabled
+    const tooManyCodes = Array.from({ length: 201 }, (_, i) => `SE${180000 + i}`).join(',')
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput={tooManyCodes}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled()
+
+    // 6) Exactly 1 manual student -> enabled and transitions to Step 2 without any file
+    rerender(
+      <CreateSingleShiftDialog
+        {...sharedProps}
+        candidateFile={null}
+        candidatePreview={null}
+        manualSelectedStudents={[]}
+        manualCodesInput="SE180001"
+      />,
+    )
+    const nextBtn = screen.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })
+    expect(nextBtn).toBeEnabled()
+    fireEvent.click(nextBtn)
+    expect(screen.getByRole('button', { name: /Tiếp tục: Xem lại/i })).toBeInTheDocument()
   })
 
   it('offers inline TBM exam request on Step 3 of CreateSingleShiftDialog defaulting to max students per room when exam sets are insufficient', async () => {
@@ -886,7 +1093,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       screen.getByRole('dialog', { name: 'Yêu cầu Trưởng Bộ môn làm đề' }),
     ).toBeInTheDocument()
 
-    // Still disables inline request if matching attempt session becomes completed/cancelled
+    // Still allows inline request even when an earlier attempt session is completed/cancelled (unlimited sessions)
     rerender(
       <CreateSingleShiftDialog
         {...commonProps}
@@ -912,28 +1119,28 @@ describe('EO Shift Staff & Time UX Helpers', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
     const requestBtnCompleted = screen.getByRole('button', { name: /Yêu cầu TBM làm đề/i })
-    expect(requestBtnCompleted).toBeDisabled()
+    expect(requestBtnCompleted).toBeEnabled()
     expect(onRequestPreparation).not.toHaveBeenCalled()
   })
 
-  it('groups rooms by original window despite extension and distinguishes legacy, shared and individual modes', () => {
+  it('suggests 1 set for SHARED_PER_SHIFT and largest room capacity/student count for UNIQUE_PER_STUDENT and LEGACY', () => {
     const shifts = [20, 15, 12, 10].map((maxSeats, i) => ({
       maxSeats,
       startTime: '2027-01-12T09:00:00Z',
       endTime: '2027-01-12T11:00:00Z',
       originalEndTime: i < 2 ? '2027-01-12T10:00:00Z' : null,
     }))
-    expect(computeDefaultRequiredExamSets({ shifts, mode: 'SHARED_PER_SHIFT' })).toBe(2)
-    expect(computeDefaultRequiredExamSets({ shifts, mode: 'UNIQUE_PER_STUDENT' })).toBe(32)
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'SHARED_PER_SHIFT' })).toBe(1)
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'UNIQUE_PER_STUDENT' })).toBe(20)
     expect(computeDefaultRequiredExamSets({ shifts, mode: 'LEGACY' })).toBe(20)
     expect(computeDefaultRequiredExamSets({
       shifts: shifts.map(room => ({ ...room, maxSeats: 30 })),
       mode: 'UNIQUE_PER_STUDENT',
-    })).toBe(60)
+    })).toBe(30)
   })
 
-  it('computes default required exam sets accurately across single-shift, multi-shift (>72 students), cancelled shifts, and 0-student boundaries', () => {
-    // 73 students -> 4 rooms across 2 shifts -> Shift 1 packs 24/room -> requires 24 sets (not ceil(73/4)=19!)
+  it('computes default required exam sets from largest room across single-shift, multi-shift, cancelled shifts, and 0-student boundaries', () => {
+    // 73 students -> largest room packs 24 -> suggests 24 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 73,
@@ -941,14 +1148,14 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         recommendedRoomCount: 4,
       }),
     ).toBe(24)
-    // 27 students -> 2 rooms in 1 shift -> balanced 14 + 13 -> requires 14 sets
+    // 27 students -> Room 1 has 24, Room 2 has 3 -> largest room has 24 -> suggests 24 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 27,
         maxStudentsPerRoom: 24,
         recommendedRoomCount: 2,
       }),
-    ).toBe(14)
+    ).toBe(24)
     // 0 students -> defaults to room capacity (24)
     expect(
       computeDefaultRequiredExamSets({
@@ -970,7 +1177,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     ).toBe(16)
   })
 
-  it('balances UNIQUE_PER_STUDENT demand across active shifts when eligibleStudentCount is known (matching BE SetDemand)', () => {
+  it('suggests largest room student count for UNIQUE_PER_STUDENT when eligibleStudentCount is known', () => {
     const slot1 = {
       startTime: '2027-01-12T08:00:00Z',
       endTime: '2027-01-12T09:00:00Z',
@@ -981,7 +1188,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       endTime: '2027-01-12T11:00:00Z',
       status: 'scheduled',
     }
-    // 2 rooms x 24 seats in 1 slot with 10 students -> balanced 5 + 5 -> 5 sets
+    // 2 rooms x 24 seats with 10 students -> Room 1 has 10 -> 10 sets
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
@@ -991,7 +1198,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         ],
         eligibleStudentCount: 10,
       }),
-    ).toBe(5)
+    ).toBe(10)
     // 1 room x 24 seats with 10 students -> 10 sets
     expect(
       computeDefaultRequiredExamSets({
@@ -1008,7 +1215,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         eligibleStudentCount: 25,
       }),
     ).toBe(25)
-    // 2 separate slots (24 + 24 seats) with 30 students -> slot1 fills 24 + slot2 fills 6 -> 30 sets
+    // 2 separate slots (24 + 24 seats) with 30 students -> Room 1 has 24, Room 2 has 6 -> largest room is 24
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
@@ -1018,7 +1225,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         ],
         eligibleStudentCount: 30,
       }),
-    ).toBe(30)
+    ).toBe(24)
   })
 
   it('computes upper-bound exam set caps matching BE MaxAllowedSets', () => {
@@ -1130,12 +1337,13 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     const input = screen.getByLabelText(/Số bộ đề cần chuẩn bị/i) as HTMLInputElement
-    expect(input.value).toBe('1')
-    expect(input).toBeDisabled()
+    expect(input.value).toBe('25')
+    expect(input).not.toBeDisabled()
 
+    fireEvent.change(input, { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu số bộ đề/i }))
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-ent104' }), 1)
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-ent104' }), 5)
     })
     updateSpy.mockRestore()
   })
@@ -1497,5 +1705,44 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(checkbox).toBeChecked()
     expect(screen.getByText(/Tự chia phòng ngẫu nhiên & phát bộ đề đã bàn giao/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Yêu cầu TBM làm đề/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps 15-minute default gap and blocks manual shift gaps shorter than MIN_SHIFT_GAP_MINUTES', () => {
+    expect(MIN_SHIFT_GAP_MINUTES).toBe(15)
+    expect(suggestNextShiftTimes('2026-11-20T08:00', '2026-11-20T09:00')).toEqual({
+      startTime: '2026-11-20T09:15',
+      endTime: '2026-11-20T10:15',
+    })
+
+    // 10-minute gap -> blocked
+    const tooClose = findShiftGapConflicts([
+      { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+      { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:10', endTime: '2026-11-20T10:10' },
+    ])
+    expect(tooClose).toHaveLength(1)
+    expect(tooClose[0].actualGapMinutes).toBe(10)
+    expect(tooClose[0].isOverlapping).toBe(false)
+
+    // Overlapping -> blocked
+    const overlap = findShiftGapConflicts([
+      { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+      { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T08:30', endTime: '2026-11-20T09:30' },
+    ])
+    expect(overlap).toHaveLength(1)
+    expect(overlap[0].isOverlapping).toBe(true)
+
+    // Exactly 15 minutes and > 15 minutes -> allowed
+    expect(
+      findShiftGapConflicts([
+        { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+        { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:15', endTime: '2026-11-20T10:15' },
+      ]),
+    ).toHaveLength(0)
+    expect(
+      findShiftGapConflicts([
+        { id: 's1', shiftName: 'Ca 1', startTime: '2026-11-20T08:00', endTime: '2026-11-20T09:00' },
+        { id: 's2', shiftName: 'Ca 2', startTime: '2026-11-20T09:30', endTime: '2026-11-20T10:30' },
+      ]),
+    ).toHaveLength(0)
   })
 })

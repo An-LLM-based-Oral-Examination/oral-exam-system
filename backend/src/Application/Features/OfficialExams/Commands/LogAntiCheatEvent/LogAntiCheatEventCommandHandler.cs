@@ -113,6 +113,7 @@ public sealed class LogAntiCheatEventCommandHandler(
                     UserRole.Student => ticket.StudentId == actor.Id,
                     UserRole.ExaminationOfficer => true,
                     UserRole.Proctor => shift is not null && shift.ProctorUserId == actor.Id,
+                    UserRole.Lecturer => shift is not null && shift.ProctorUserId == actor.Id,
                     UserRole.DepartmentHead => shift is not null
                         && await OfficialExamAuthorization.OwnsShiftCourseAsync(context, shift, actor.Id, ct),
                     _ => false
@@ -248,7 +249,7 @@ public sealed class LogAntiCheatEventCommandHandler(
                     StudentId = request.StudentId,
                     EventType = normalizedEventType,
                     Severity = effectiveSeverity,
-                    Details = request.Details,
+                    Details = AntiCheatDetailRedactor.Redact(request.Details),
                     ClientEventId = normalizedClientEventId ?? logId.ToString("D"),
                     ViolationCount = violationCount,
                     OccurredAt = now
@@ -347,7 +348,7 @@ public sealed class LogAntiCheatEventCommandHandler(
             StudentName = ticket.Student?.FullName ?? string.Empty,
             EventType = log.EventType,
             Severity = log.Severity,
-            Details = log.Details,
+            Details = AntiCheatDetailRedactor.Redact(log.Details),
             ViolationCount = violationCountOverride ?? log.ViolationCount,
             IsLocked = isLocked,
             MaxViolations = OfficialExamRules.MaxAllowedWindowBlurs,

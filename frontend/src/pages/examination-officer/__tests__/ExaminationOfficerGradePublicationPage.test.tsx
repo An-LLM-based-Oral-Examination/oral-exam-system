@@ -393,4 +393,54 @@ describe('ExaminationOfficerGradePublicationPage', () => {
       }),
     )
   })
+
+  it('blocks grade publication and highlights students with pending pronunciation review', async () => {
+    getAuditEvidence.mockResolvedValue([
+      {
+        ...auditedItem,
+        ticketId: 'ticket-pron-1',
+        studentCode: 'SE170123',
+        fullName: 'Nguyen Thi Pronunciation',
+        isLocked: true,
+        mainSubmissions: [
+          {
+            submissionId: 'sub-pron-1',
+            examQuestionId: 'q-pron-1',
+            orderIndex: 1,
+            questionTitle: 'Word Reading',
+            questionContent: 'Read words aloud',
+            questionImageUrl: null,
+            questionImageDescription: null,
+            audioR2Url: null,
+            audioHashSha256: null,
+            transcriptWhisper: 'apple banana',
+            timestampsWhisper: null,
+            aiScore: 8,
+            confidenceScore: 0.9,
+            isSuspicious: false,
+            suspiciousReason: null,
+            finalScore: 8,
+            cotTrace: null,
+            sectionId: null,
+            sectionOrderIndex: null,
+            sectionTitle: null,
+            questionTypeName: null,
+            maxPoints: 10,
+            weightedAiScore: 8,
+            weightedFinalScore: 8,
+            requiresPronunciationReview: true,
+          },
+        ],
+      },
+    ])
+
+    renderGradePage()
+
+    expect(
+      await screen.findByText(/Còn 1 bài thi chờ Giảng viên duyệt phát âm từng từ/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Chờ duyệt phát âm')).toBeInTheDocument()
+    expect(screen.getByText('Chờ GV duyệt phát âm (1 câu)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeDisabled()
+  })
 })

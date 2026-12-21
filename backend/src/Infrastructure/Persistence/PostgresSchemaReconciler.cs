@@ -764,7 +764,7 @@ $reconcile_post$;
                 ("exam_set_questions", "uq_exam_set_questions_slot", true),
                 ("official_exam_session_sets", "uq_session_sets_semester_exam_set_active", true),
                 ("official_exam_candidates", "uq_official_exam_candidates_session_student", true),
-                ("official_exam_sessions", "uq_official_exam_sessions_semester_course_attempt", true),
+                ("official_exam_sessions", "ix_official_exam_sessions_semester_course_attempt", false),
                 ("student_exam_tickets", "uq_tickets_candidate", true),
                 ("student_exam_tickets", "uq_tickets_shift_session_set", true),
                 ("student_exam_tickets", "uq_student_exam_tickets_exam_code", true),

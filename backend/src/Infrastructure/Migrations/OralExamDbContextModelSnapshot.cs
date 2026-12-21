@@ -3537,8 +3537,7 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("ix_official_exam_sessions_semester");
 
                     b.HasIndex("SemesterId", "CourseId", "ExamAttemptType")
-                        .IsUnique()
-                        .HasDatabaseName("uq_official_exam_sessions_semester_course_attempt");
+                        .HasDatabaseName("ix_official_exam_sessions_semester_course_attempt");
 
                     b.HasIndex("SemesterId", "ExamAttemptType", "ExamDate")
                         .IsDescending(false, false, true)

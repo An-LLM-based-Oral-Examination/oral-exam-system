@@ -92,7 +92,7 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                 var proctor = await _context.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == request.ProctorUserId, ct);
                 if (proctor is null
                     || !proctor.IsActive
-                    || proctor.Role != UserRole.Proctor)
+                    || !OfficialExamStaffRules.IsEligibleProctorRole(proctor.Role))
                 {
                     return Result<ExamShiftResponse>.Failure(OfficialExamErrors.ProctorInvalid);
                 }
@@ -103,6 +103,17 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                     || examiner.Role != UserRole.Lecturer)
                 {
                     return Result<ExamShiftResponse>.Failure("Giảng viên chấm thi phải là giảng viên đang hoạt động.");
+                }
+
+                if (!await OfficialExamStaffRules.IsExaminerEligibleForCourseAsync(
+                    _context,
+                    session.CourseId,
+                    session.SemesterId != Guid.Empty ? session.SemesterId : null,
+                    examiner.Id,
+                    ct))
+                {
+                    return Result<ExamShiftResponse>.Failure(
+                        "UNPROCESSABLE: Giám khảo chấm thi phải là Giảng viên thuộc bộ môn của môn thi này.");
                 }
 
                 var scheduleConflict = await OfficialExamSchedulingHelper.FindShiftScheduleConflictAsync(
@@ -117,36 +128,6 @@ public sealed class OpenExamShiftCommandHandler : IRequestHandler<OpenExamShiftC
                 if (scheduleConflict is not null)
                 {
                     return Result<ExamShiftResponse>.Failure(scheduleConflict);
-                }
-
-                if (session.RequiredSetCount is int requested
-                    && session.ExamDistributionMode is ExamDistributionModes.SharedPerShift or ExamDistributionModes.UniquePerStudent)
-                {
-                    var rooms = await ExamPaperRules.ActiveRooms(_context, [session.Id]).ToListAsync(ct);
-                    rooms.Add(new ExamPaperRules.RoomDemand(
-                        session.Id,
-                        request.MaxSeats,
-                        startTimeUtc,
-                        endTimeUtc,
-                        IsExamPublished: false,
-                        startTimeUtc,
-                        endTimeUtc,
-                        Assigned: 0));
-                    var candidateCount = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
-                        ? await _context.OfficialExamCandidates.AsNoTracking()
-                            .CountAsync(c => c.SessionId == session.Id, ct)
-                        : 0;
-                    var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
-                    var requiredForNewShift = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                        ? demand.Minimum
-                        : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
-                    if (requiredForNewShift > requested)
-                    {
-                        var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                            ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
-                            : $"CONFLICT: Cần ít nhất {requiredForNewShift} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
-                        return Result<ExamShiftResponse>.Failure(message);
-                    }
                 }
 
                 var shift = new RealExamSessionShift

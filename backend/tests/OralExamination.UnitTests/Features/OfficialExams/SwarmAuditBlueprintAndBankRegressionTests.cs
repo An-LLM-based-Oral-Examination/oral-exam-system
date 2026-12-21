@@ -760,25 +760,25 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         await db.SaveChangesAsync();
 
         var workflow = new ExamPreparationCommandHandler(db);
-        var reqFe = await workflow.Handle(new(sessionFe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(30, DateTime.UtcNow.AddDays(3))), default);
+        var reqFe = await workflow.Handle(new(sessionFe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(20, DateTime.UtcNow.AddDays(3))), default);
         reqFe.IsSuccess.Should().BeTrue(reqFe.Error);
-        JsonSerializer.Serialize(reqFe.Value).Should().Contain("\"SuggestedRequiredSetCount\":30");
+        JsonSerializer.Serialize(reqFe.Value).Should().Contain("\"SuggestedRequiredSetCount\":24");
 
         var reqRe = await workflow.Handle(new(sessionRe.Id, officer.Id, officer.Role, PreparationAction.Request, Request: new(15, DateTime.UtcNow.AddDays(3))), default);
         reqRe.IsSuccess.Should().BeTrue(reqRe.Error);
-        JsonSerializer.Serialize(reqRe.Value).Should().Contain("\"SuggestedRequiredSetCount\":15");
+        JsonSerializer.Serialize(reqRe.Value).Should().Contain("\"SuggestedRequiredSetCount\":24");
 
         var prepFe = await new GetExamPreparationQueryHandler(db).Handle(new GetExamPreparationQuery(sessionFe.Id, head.Id, head.Role), default);
         prepFe.IsSuccess.Should().BeTrue(prepFe.Error);
         var prepFeJson = JsonSerializer.Serialize(prepFe.Value);
-        prepFeJson.Should().Contain("\"SuggestedRequiredSetCount\":30");
+        prepFeJson.Should().Contain("\"SuggestedRequiredSetCount\":24");
         prepFeJson.Should().Contain("\"HasShiftDurationMismatch\":true");
 
         // Đợt RE cùng học kỳ không được tính bộ SET-V2-01 đã bàn giao cho FE -> ApprovedSetCount = 0 và Status != READY_FOR_HANDOVER
         var prepRe = await new GetExamPreparationQueryHandler(db).Handle(new GetExamPreparationQuery(sessionRe.Id, head.Id, head.Role), default);
         prepRe.IsSuccess.Should().BeTrue(prepRe.Error);
         var prepReJson = JsonSerializer.Serialize(prepRe.Value);
-        prepReJson.Should().Contain("\"SuggestedRequiredSetCount\":15");
+        prepReJson.Should().Contain("\"SuggestedRequiredSetCount\":24");
         prepReJson.Should().Contain("\"ApprovedSetCount\":0");
         prepReJson.Should().NotContain("\"Status\":\"READY_FOR_HANDOVER\"");
     }

@@ -206,12 +206,20 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         {
             if (!referencedUsers.TryGetValue(proctorId, out var user)
                 || !user.IsActive
-                || user.Role != UserRole.Proctor)
+                || !OfficialExamStaffRules.IsEligibleProctorRole(user.Role))
             {
                 return Result<BatchOpenExamShiftsResponse>.Failure(
                     "UNPROCESSABLE: Tài khoản Giám thị được chọn không hợp lệ hoặc đã ngừng hoạt động.");
             }
         }
+
+        var departmentLecturerIds = examinerIds.Count == 0
+            ? []
+            : await OfficialExamStaffRules.GetDepartmentLecturerIdsForCourseAsync(
+                context,
+                session.CourseId,
+                session.SemesterId != Guid.Empty ? session.SemesterId : null,
+                cancellationToken);
 
         foreach (var examinerId in examinerIds)
         {
@@ -221,6 +229,12 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
             {
                 return Result<BatchOpenExamShiftsResponse>.Failure(
                     "UNPROCESSABLE: Tài khoản Giám khảo được chọn không hợp lệ hoặc đã ngừng hoạt động.");
+            }
+
+            if (departmentLecturerIds.Count > 0 && !departmentLecturerIds.Contains(examinerId))
+            {
+                return Result<BatchOpenExamShiftsResponse>.Failure(
+                    "UNPROCESSABLE: Giám khảo chấm thi phải là Giảng viên thuộc bộ môn của môn thi này.");
             }
         }
 
@@ -280,38 +294,6 @@ public sealed class BatchOpenExamShiftsCommandHandler(IApplicationDbContext cont
         }
 
         var nowUtc = DateTime.UtcNow;
-        if (session.RequiredSetCount is int requested
-            && session.ExamDistributionMode is ExamDistributionModes.SharedPerShift or ExamDistributionModes.UniquePerStudent)
-        {
-            var rooms = await ExamPaperRules.ActiveRooms(context, [session.Id]).ToListAsync(cancellationToken);
-            foreach (var room in request.Rooms!)
-            {
-                rooms.Add(new ExamPaperRules.RoomDemand(
-                    session.Id,
-                    room.MaxSeats,
-                    startTimeUtc,
-                    endTimeUtc,
-                    IsExamPublished: false,
-                    startTimeUtc,
-                    endTimeUtc,
-                    Assigned: 0));
-            }
-            var candidateCount = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
-                ? await context.OfficialExamCandidates.AsNoTracking()
-                    .CountAsync(c => c.SessionId == session.Id, cancellationToken)
-                : 0;
-            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
-            var requiredForNewShifts = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                ? demand.Minimum
-                : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
-            if (requiredForNewShifts > requested)
-            {
-                var message = session.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                    ? $"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề cho {demand.Minimum} ca thi. Số bộ đề đã yêu cầu là {requested}."
-                    : $"CONFLICT: Cần ít nhất {requiredForNewShifts} bộ đề cho chế độ phát đề riêng từng sinh viên (UNIQUE_PER_STUDENT) với lịch thi mới. Số bộ đề đã yêu cầu là {requested}.";
-                return Result<BatchOpenExamShiftsResponse>.Failure(message);
-            }
-        }
 
         var createdShifts = new List<RealExamSessionShift>(request.Rooms.Count);
         foreach (var room in request.Rooms)

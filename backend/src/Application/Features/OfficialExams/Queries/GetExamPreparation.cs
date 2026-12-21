@@ -284,9 +284,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             var maxShiftSeats = shifts.Count > 0 ? shifts.Max(s => s.MaxSeats) : 0;
             var candCount = candidateCountBySession.GetValueOrDefault(x.Id);
             var demand = ExamPaperRules.SetDemand(x.ExamDistributionMode, shifts, candCount);
-            var requiredMinimum = x.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candCount > 0
-                ? Math.Max(demand.Minimum, demand.Suggested)
-                : demand.Minimum;
+            var requiredMinimum = demand.Minimum;
             var maxAllowed = ExamPaperRules.MaxAllowedSets(x.ExamDistributionMode, shifts, candCount);
 
             var sessionIsRevocable = string.Equals(x.Status, "scheduled", StringComparison.OrdinalIgnoreCase)

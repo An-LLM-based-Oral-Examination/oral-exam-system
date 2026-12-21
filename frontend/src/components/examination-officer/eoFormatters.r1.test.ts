@@ -27,7 +27,7 @@ describe('eoFormatters R1 #1/#2/#7 (SHARED_PER_SHIFT vs UNIQUE_PER_STUDENT)', ()
     endTime: '2026-12-21T14:00:00Z',
   }
 
-  it('counts distinct non-cancelled time slots for SHARED_PER_SHIFT regardless of room count', () => {
+  it('suggests 1 exam set for SHARED_PER_SHIFT regardless of room or shift count', () => {
     const shifts = [shiftSlot1Room1, shiftSlot1Room2, shiftSlot2Room1, cancelledSlot]
     expect(
       computeDefaultRequiredExamSets({
@@ -35,7 +35,7 @@ describe('eoFormatters R1 #1/#2/#7 (SHARED_PER_SHIFT vs UNIQUE_PER_STUDENT)', ()
         shifts,
         eligibleStudentCount: 45,
       }),
-    ).toBe(2)
+    ).toBe(1)
 
     expect(
       computeMaxAllowedExamSets({
@@ -46,27 +46,30 @@ describe('eoFormatters R1 #1/#2/#7 (SHARED_PER_SHIFT vs UNIQUE_PER_STUDENT)', ()
     ).toBe(2)
   })
 
-  it('computes balanced per-room peak across distinct time slots for UNIQUE_PER_STUDENT', () => {
+  it('suggests the largest room student count for UNIQUE_PER_STUDENT', () => {
     const shifts = [shiftSlot1Room1, shiftSlot1Room2, shiftSlot2Room1]
-    // 40 SV trên slot 1 (2 phòng × 24 = 48 chỗ) -> 20 bộ đề/phòng (chia đều 20 SV/phòng)
+    // Phòng 1 có 24 SV và Phòng 2 có 10 SV -> gợi ý 24 bộ đề (phòng đông nhất)
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
-        shifts: [shiftSlot1Room1, shiftSlot1Room2],
-        eligibleStudentCount: 40,
+        shifts: [
+          { ...shiftSlot1Room1, assignedTicketsCount: 24 },
+          { ...shiftSlot1Room2, assignedTicketsCount: 10 },
+        ],
+        eligibleStudentCount: 34,
       }),
-    ).toBe(20)
+    ).toBe(24)
 
-    // 60 SV trên 2 khung giờ (slot 1: 48 chỗ -> đỉnh 24; slot 2: 12 SV -> 12) => 36
+    // 60 SV trên 3 phòng (24 + 24 + 12) -> phòng đông nhất là 24 SV -> gợi ý 24
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
         shifts,
         eligibleStudentCount: 60,
       }),
-    ).toBe(36)
+    ).toBe(24)
 
-    // Max allowed = sum of per-slot peak seats (24 + 24 = 48)
+    // Max allowed helper remains intact for reference
     expect(
       computeMaxAllowedExamSets({
         mode: 'UNIQUE_PER_STUDENT',

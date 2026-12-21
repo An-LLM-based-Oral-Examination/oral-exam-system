@@ -277,6 +277,7 @@ internal partial class Program
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamDlqReplayWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.InClassShiftAutoCloseWorker>();
             builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamShiftAutoCloseWorker>();
+            builder.Services.AddHostedService<OralExamination.API.Workers.OfficialExamShiftAutoStartWorker>();
 
             builder.Services.AddOralExamCors(builder.Configuration, builder.Environment);
 

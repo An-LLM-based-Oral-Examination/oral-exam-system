@@ -10,6 +10,7 @@ import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFiel
 import { toast } from '@/components/common/toastStore'
 import { examPreparationService } from '@/services/examPreparation.service'
 import { extractMf04ErrorCode, preparationError } from '@/lib/examPreparation'
+import { MIN_REQUIRED_EXAM_SETS } from './eoFormatters'
 
 interface RequestExamPreparationDialogProps {
   open: boolean
@@ -95,8 +96,8 @@ export function RequestExamPreparationDialog(props: RequestExamPreparationDialog
       ? props.suggestedRequiredSetCount
       : undefined
   const effectiveSuggestedCount = Math.max(
-    1,
-    positiveSuggested ?? props.defaultRequiredSetCount ?? 2,
+    MIN_REQUIRED_EXAM_SETS,
+    positiveSuggested ?? props.defaultRequiredSetCount ?? MIN_REQUIRED_EXAM_SETS,
   )
   return (
     <RequestExamPreparationDialogContent
@@ -106,9 +107,6 @@ export function RequestExamPreparationDialog(props: RequestExamPreparationDialog
       existing={props.existing}
       examDate={props.examDate}
       effectiveSuggestedCount={effectiveSuggestedCount}
-      minRequiredSetCount={props.minRequiredSetCount}
-      maxRequiredSetCount={props.maxRequiredSetCount}
-      distributionMode={props.distributionMode}
       activeShiftCount={props.activeShiftCount}
       onGoToCreateShifts={props.onGoToCreateShifts}
       onClose={props.onClose}
@@ -123,9 +121,6 @@ function RequestExamPreparationDialogContent({
   examDate,
   existing,
   effectiveSuggestedCount,
-  minRequiredSetCount,
-  maxRequiredSetCount,
-  distributionMode,
   activeShiftCount,
   onGoToCreateShifts,
   onClose,
@@ -136,9 +131,6 @@ function RequestExamPreparationDialogContent({
   examDate?: string
   existing?: Pick<ExamPreparation, 'sessionId' | 'notes' | 'deadline' | 'requiredSetCount'> | null
   effectiveSuggestedCount: number
-  minRequiredSetCount?: number | null
-  maxRequiredSetCount?: number | null
-  distributionMode?: ExamDistributionMode
   activeShiftCount?: number
   onGoToCreateShifts?: () => void
   onClose: () => void
@@ -155,51 +147,22 @@ function RequestExamPreparationDialogContent({
   const [busy, setBusy] = useState(false)
   const pendingRef = useRef(false)
 
-  const isSharedCountLocked =
-    distributionMode === 'SHARED_PER_SHIFT' &&
-    typeof maxRequiredSetCount === 'number' &&
-    maxRequiredSetCount > 0 &&
-    (activeShiftCount ?? 0) > 0
-  const effectiveMinCount = Math.max(
-    1,
-    isSharedCountLocked
-      ? maxRequiredSetCount
-      : typeof minRequiredSetCount === 'number' && minRequiredSetCount > 0
-        ? minRequiredSetCount
-        : 1,
-  )
-  const effectiveMaxCount =
-    typeof maxRequiredSetCount === 'number' && maxRequiredSetCount > 0
-      ? Math.max(effectiveMinCount, maxRequiredSetCount)
-      : undefined
   const defaultDeadline = useMemo(() => buildDefaultDeadlineLocal(examDate), [examDate])
-  const requiredSetCount = isSharedCountLocked
-    ? String(maxRequiredSetCount)
-    : (requiredSetCountDraft ?? String(existing?.requiredSetCount ?? effectiveSuggestedCount))
+  const requiredSetCount =
+    requiredSetCountDraft ?? String(existing?.requiredSetCount ?? effectiveSuggestedCount)
   const deadline = deadlineDraft ?? defaultDeadline
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (pendingRef.current) return
 
-    const parsedCount = isSharedCountLocked ? maxRequiredSetCount : Number(requiredSetCount)
+    const parsedCount = Number(requiredSetCount)
     const parsedDeadline = new Date(deadline)
     const trimmedNotes = notes.trim()
 
     let hasError = false
-    if (!Number.isInteger(parsedCount) || parsedCount < effectiveMinCount) {
-      setCountError(
-        effectiveMinCount > 1
-          ? `Số bộ đề cần chuẩn bị phải tối thiểu ${effectiveMinCount} bộ theo các ca và thí sinh hiện tại.`
-          : 'Số bộ đề cần chuẩn bị phải là số nguyên lớn hơn 0.',
-      )
-      hasError = true
-    } else if (effectiveMaxCount !== undefined && parsedCount > effectiveMaxCount) {
-      setCountError(
-        distributionMode === 'SHARED_PER_SHIFT'
-          ? `Môn Tiếng Anh chỉ dùng đúng ${effectiveMaxCount} bộ đề cho ${effectiveMaxCount} ca thi (muốn thêm bộ đề hãy tạo thêm ca thi khác khung giờ).`
-          : `Số bộ đề không được vượt trần ${effectiveMaxCount} bộ theo sức chứa các ca thi hiện tại.`,
-      )
+    if (!Number.isInteger(parsedCount) || parsedCount < MIN_REQUIRED_EXAM_SETS) {
+      setCountError('Số bộ đề cần chuẩn bị phải là số nguyên lớn hơn 0.')
       hasError = true
     } else {
       setCountError('')
@@ -362,39 +325,23 @@ function RequestExamPreparationDialogContent({
             htmlFor="prep-required-sets"
             className={cn('grid gap-1.5', fieldLabelClass(Boolean(countError)))}
           >
-            Số bộ đề cần chuẩn bị *
+            <span>
+              Số bộ đề cần chuẩn bị <span className="text-red-600" aria-hidden="true">*</span>
+            </span>
             <input
               id="prep-required-sets"
               type="number"
-              min={effectiveMinCount}
-              max={effectiveMaxCount}
+              min={MIN_REQUIRED_EXAM_SETS}
               step={1}
-              readOnly={isSharedCountLocked}
-              disabled={busy || isSharedCountLocked}
+              disabled={busy}
               aria-invalid={Boolean(countError)}
-              className={cn(
-                eoUi.inputField,
-                isSharedCountLocked && 'cursor-not-allowed bg-slate-100 text-[#0F2854]',
-                countError && fieldInvalidClass,
-              )}
+              className={cn(eoUi.inputField, countError && fieldInvalidClass)}
               value={requiredSetCount}
               onChange={(event) => {
-                if (isSharedCountLocked) return
                 setRequiredSetCountDraft(event.target.value)
                 if (countError) setCountError('')
               }}
             />
-            {isSharedCountLocked ? (
-              <span className="text-[11px] font-medium text-[#526781]">
-                {existing && existing.requiredSetCount !== maxRequiredSetCount
-                  ? `Hiện đang lưu ${existing.requiredSetCount} bộ đề — bấm "Lưu số bộ đề" để đồng bộ về đúng ${maxRequiredSetCount} bộ theo số ca hiện tại (1 ca = 1 bộ đề).`
-                  : 'Môn Tiếng Anh (SHARED_PER_SHIFT) dùng chung đúng 1 bộ đề cho mỗi ca thi — muốn tăng số bộ đề hãy tạo thêm ca thi ở khung giờ khác.'}
-              </span>
-            ) : effectiveMaxCount !== undefined ? (
-              <span className="text-[11px] font-medium text-[#526781]">
-                Phạm vi hợp lệ theo các ca hiện tại: {effectiveMinCount}–{effectiveMaxCount} bộ đề.
-              </span>
-            ) : null}
             <FieldError message={countError} />
           </label>
 
@@ -403,7 +350,9 @@ function RequestExamPreparationDialogContent({
             htmlFor="prep-deadline"
             className={cn('grid gap-1.5', fieldLabelClass(Boolean(deadlineError)))}
           >
-            Hạn bàn giao bộ đề *
+            <span>
+              Hạn bàn giao bộ đề <span className="text-red-600" aria-hidden="true">*</span>
+            </span>
             <input
               id="prep-deadline"
               type="datetime-local"
@@ -433,7 +382,7 @@ function RequestExamPreparationDialogContent({
             maxLength={2000}
             disabled={busy}
             aria-invalid={Boolean(notesError)}
-            className={cn(eoUi.textareaField, 'min-h-24 py-2', notesError && fieldInvalidClass)}
+            className={cn(eoUi.textareaField, 'min-h-24 resize-none py-2', notesError && fieldInvalidClass)}
             placeholder="Ví dụ: Cần bàn giao trước ngày thi 2 ngày, bao gồm các bộ đề dự phòng…"
             value={notes}
             onChange={(event) => {

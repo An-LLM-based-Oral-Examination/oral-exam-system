@@ -371,10 +371,10 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
         var sessionEntity = model.FindEntityType(typeof(OfficialExamSession))!;
         sessionEntity.FindProperty(nameof(OfficialExamSession.SemesterId))!.IsNullable.Should().BeFalse();
 
-        var attemptUniqueIdx = sessionEntity.GetIndexes()
-            .Single(i => i.GetDatabaseName() == "uq_official_exam_sessions_semester_course_attempt");
-        attemptUniqueIdx.IsUnique.Should().BeTrue();
-        attemptUniqueIdx.GetFilter().Should().BeNull("M4 upgrades partial unique index to unfiltered UNIQUE(semester_id, course_id, exam_attempt_type)");
+        var attemptIdx = sessionEntity.GetIndexes()
+            .Single(i => i.GetDatabaseName() == "ix_official_exam_sessions_semester_course_attempt");
+        attemptIdx.IsUnique.Should().BeFalse();
+        attemptIdx.GetFilter().Should().BeNull();
 
         sessionEntity.GetIndexes()
             .Any(i => i.GetDatabaseName() == "ix_official_exam_sessions_semester_course")

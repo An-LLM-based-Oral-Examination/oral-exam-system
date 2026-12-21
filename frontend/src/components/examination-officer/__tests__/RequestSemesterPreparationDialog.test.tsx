@@ -280,7 +280,7 @@ describe('RequestSemesterPreparationDialog', () => {
     await waitFor(() =>
       expect(examPreparationService.request).toHaveBeenCalledWith(
         'session-no-shifts',
-        expect.objectContaining({ requiredSetCount: 20 }),
+        expect.objectContaining({ requiredSetCount: 24 }),
       ),
     )
     expect(officialExamService.batchCreateSessions).not.toHaveBeenCalled()
@@ -547,7 +547,7 @@ describe('RequestSemesterPreparationDialog', () => {
     await waitFor(() => expect(examPreparationService.request).toHaveBeenCalledTimes(1))
     expect(examPreparationService.request).toHaveBeenCalledWith(
       'session-sched-1',
-      expect.objectContaining({ requiredSetCount: 20 }),
+      expect.objectContaining({ requiredSetCount: 24 }),
     )
   })
 
@@ -777,7 +777,7 @@ describe('RequestSemesterPreparationDialog', () => {
     await waitFor(() =>
       expect(examPreparationService.request).toHaveBeenCalledWith(
         'session-concurrent-1',
-        expect.objectContaining({ requiredSetCount: 20 }),
+        expect.objectContaining({ requiredSetCount: 24 }),
       ),
     )
     expect(onCompleted).toHaveBeenCalledTimes(1)
@@ -938,7 +938,7 @@ describe('RequestSemesterPreparationDialog', () => {
     // HTML5 validity: per-row set-count input label must never be nested inside outer checkbox label
     expect(container.querySelectorAll('label label')).toHaveLength(0)
     expect(screen.getByLabelText('Số bộ đề cho ENT303')).toHaveValue(1)
-    expect(screen.getByLabelText('Số bộ đề cho SWD392')).toHaveValue(20)
+    expect(screen.getByLabelText('Số bộ đề cho SWD392')).toHaveValue(24)
 
     fireEvent.change(screen.getByLabelText(/Hạn bàn giao bộ đề/i), {
       target: { value: '2099-11-15T17:00' },
@@ -952,7 +952,7 @@ describe('RequestSemesterPreparationDialog', () => {
     )
     expect(examPreparationService.request).toHaveBeenCalledWith(
       'session-se-1',
-      expect.objectContaining({ requiredSetCount: 20 }),
+      expect.objectContaining({ requiredSetCount: 24 }),
     )
     expect(onCompleted).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)

@@ -70,22 +70,22 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
         isSelected: true,
       },
     ])
-    vi.mocked(officialExamService.getSessions).mockResolvedValue([
-      {
-        id: 'session-1',
-        courseId: 'course-1',
-        examStructureId: 'structure-1',
-        title: 'PRN231 · Fall 2026 · Thi thật',
-        examDate: '2026-11-20',
-        hasFollowUp: true,
-        maxFollowUpQuestions: 2,
-        examInputMode: 'VoiceWithTranscriptEdit',
-        transcriptBufferSeconds: 60,
-        status: 'SCHEDULED',
-      },
-    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([])
     vi.mocked(officialExamService.getShifts).mockResolvedValue([])
     vi.mocked(officialExamService.getExamStructures).mockResolvedValue([])
+    vi.mocked(officialExamService.createSession).mockResolvedValue({
+      id: 'session-1',
+      courseId: 'course-1',
+      examStructureId: 'structure-1',
+      title: 'PRN231 · Fall 2026 · Thi thật',
+      examDate: '2026-11-20',
+      hasFollowUp: true,
+      maxFollowUpQuestions: 2,
+      examInputMode: 'VoiceWithTranscriptEdit',
+      transcriptBufferSeconds: 60,
+      status: 'SCHEDULED',
+      examAttemptType: 'FE',
+    })
     vi.mocked(courseService.getCourseLecturers).mockResolvedValue([
       {
         lecturerId: 'proctor-1',
@@ -179,13 +179,18 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: /Vào môn thi|Mở kỳ thi/i }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo ca thi' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Tạo ca thi' })
+    fireEvent.click(await screen.findByRole('button', { name: /Xem môn thi/i }))
+    const setupButtons = await screen.findAllByRole('button', {
+      name: /Thiết lập đợt thi (đầu tiên|mới)/i,
+    })
+    fireEvent.click(setupButtons[setupButtons.length - 1])
+    const dialog = await screen.findByRole('dialog', {
+      name: /Thiết lập đợt thi và ca\/phòng|Thêm ca\/phòng vào đợt thi/,
+    })
 
     expect(within(dialog).queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     await waitFor(() =>
-      expect(within(dialog).getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+      expect(within(dialog).getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeDisabled(),
     )
 
     const excelFile = new File(['student_code\nSE190001'], 'candidates35.xlsx', {
@@ -195,6 +200,9 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
       target: { files: [excelFile] },
     })
     expect(await screen.findByText(/Hợp lệ: 35 thí sinh/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+    )
 
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }))
     await waitFor(() =>
@@ -217,7 +225,9 @@ describe('ExaminationOfficerExamManagementPage M4-8 >24 seats (up to 40)', () =>
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
     expect(screen.queryByText(/tối đa 24 ghế\/phòng/)).toBeNull()
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo ca thi' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /Mở đợt thi .* tạo .* ca|Thêm .* ca vào đợt thi/i }),
+    )
 
     await waitFor(() =>
       expect(officialExamService.createShift).toHaveBeenCalledWith(

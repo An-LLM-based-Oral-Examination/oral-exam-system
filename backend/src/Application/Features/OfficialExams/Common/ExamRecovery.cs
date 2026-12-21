@@ -99,7 +99,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             if (role != UserRole.Student) return Fail("FORBIDDEN");
             return await db.ExecuteTicketDecisionAsync(req.TargetId, token => Report(req, token), ct);
         }
-        if (role is not (UserRole.Proctor or UserRole.ExaminationOfficer)) return Fail("FORBIDDEN");
+        if (role is not (UserRole.Proctor or UserRole.Lecturer or UserRole.ExaminationOfficer)) return Fail("FORBIDDEN");
         var eo = role == UserRole.ExaminationOfficer;
         if (req.ShiftId.HasValue && req.Decision?.Action == "FORWARD" && !eo)
             return await db.ExecuteTicketDecisionAsync(req.TargetId, token => ForwardFromRoom(req, token), ct);
