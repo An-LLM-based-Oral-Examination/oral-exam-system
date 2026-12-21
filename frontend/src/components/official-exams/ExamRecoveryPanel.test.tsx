@@ -51,6 +51,58 @@ describe('Đối soát bài nộp', () => {
   beforeEach(() => {
     vi.resetAllMocks()
   })
+  it('does not expose recording history or request it for proctors', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: [row] })
+    show()
+    await screen.findByText('Chuyển Khảo thí')
+    expect(screen.queryByRole('button', { name: 'Lịch sử ghi âm' })).toBeNull()
+    expect(apiClient.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads only the selected seat on demand and keeps history independent of room refresh', async () => {
+    const second = { ...row, ticketId: 'next', seatNumber: 3 }
+    const room = { data: [row, second] }
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce(room)
+      .mockResolvedValueOnce({
+        data: [{
+          submissionId: 'answer',
+          questionOrder: 4,
+          itemOrder: 2,
+          followUpIndex: 0,
+          recordingCount: 2,
+          selectedTakeNumber: 1,
+          finalized: true,
+          legacy: false,
+          acceptedAtUtc: incident.reportedAt,
+          takes: [{ number: 1, clientRecordedAtUtc: incident.detectedAt }, { number: 2, clientRecordedAtUtc: null }],
+        }],
+      })
+      .mockResolvedValueOnce(room)
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ data: [] })
+    show(true)
+    const toggle = await screen.findByRole('button', { name: 'Lịch sử ghi âm' })
+    expect(apiClient.get).toHaveBeenCalledTimes(1)
+    fireEvent.click(toggle)
+    await screen.findByText(/Đã chốt lượt 1\/2/)
+    expect(apiClient.get).toHaveBeenLastCalledWith(
+      '/official-exams/shifts/shift/tickets/ticket/recording-history', expect.anything(),
+    )
+    expect(screen.getByText(/Giờ do máy thi báo/)).toHaveTextContent('Lượt 2 (không có giờ)')
+    expect(screen.getByText(/Máy chủ nhận/)).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Tải lại tình trạng nhận bài'))
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByRole('button', { name: /Ghế 3/ }))
+    expect(screen.queryByText(/Đã chốt lượt/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Lịch sử ghi âm' }))
+    await screen.findByText('Không tải được lịch sử ghi âm.')
+    expect(apiClient.get).toHaveBeenLastCalledWith(
+      '/official-exams/shifts/shift/tickets/next/recording-history', expect.anything(),
+    )
+    fireEvent.click(screen.getByText('Thử lại'))
+    await screen.findByText(/Chưa có nhật ký ghi âm/)
+  })
   it.each([true, false])(
     'never offers a direct grant even for old tickets (%s)',
     async (officer) => {

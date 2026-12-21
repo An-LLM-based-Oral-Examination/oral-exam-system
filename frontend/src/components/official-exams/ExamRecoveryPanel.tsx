@@ -7,6 +7,7 @@ import { userMessage } from '@/lib/userMessage'
 import {
   decideIncident,
   readRecovery,
+  readRecordingHistory,
   reportInterruption,
   type Decision,
   type RecoveryTicket,
@@ -40,6 +41,89 @@ const actions = {
   RESOLVE: 'Đánh dấu đã xử lý',
 }
 const formatTime = (value: string) => new Date(value).toLocaleString('vi-VN')
+
+function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: string }) {
+  const [open, setOpen] = useState(false)
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof readRecordingHistory>>>()
+  const [failed, setFailed] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
+
+  async function load() {
+    const controller = new AbortController()
+    pending.current?.abort()
+    pending.current = controller
+    setOpen(true)
+    setFailed(false)
+    setHistory(undefined)
+    try {
+      const data = await readRecordingHistory(shiftId, ticketId, controller.signal)
+      if (!controller.signal.aborted) setHistory(data)
+    } catch {
+      if (!controller.signal.aborted) setFailed(true)
+    }
+  }
+
+  return (
+    <div className="text-xs">
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          className="cursor-pointer font-semibold text-blue-800"
+          aria-expanded={open}
+          onClick={() => {
+            if (!open) return void load()
+            pending.current?.abort()
+            setOpen(false)
+          }}
+        >
+          <span aria-hidden="true">{open ? '▾' : '▸'} </span>Lịch sử ghi âm
+        </button>
+        {open && (failed || history) && (
+          <button type="button" className="cursor-pointer text-blue-800 underline" onClick={load}>
+            {failed ? 'Thử lại' : 'Cập nhật lịch sử'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-1 rounded-md bg-slate-50 px-2 py-1">
+          {failed ? (
+            <p role="alert">Không tải được lịch sử ghi âm.</p>
+          ) : !history ? (
+            <p role="status">Đang tải lịch sử…</p>
+          ) : !history.length ? (
+            <p>Chưa có nhật ký ghi âm cho vé này.</p>
+          ) : (
+            <ul className="divide-y divide-slate-200">
+              {history.map((entry) => (
+                <li key={entry.submissionId + ':' + entry.acceptedAtUtc} className="space-y-1 py-2">
+                  <strong>
+                    Câu {entry.questionOrder}
+                    {entry.itemOrder != null && ' · Ý ' + entry.itemOrder}
+                    {entry.followUpIndex > 0 && ' · Câu phụ ' + entry.followUpIndex}
+                  </strong>
+                  {' · ' + (entry.finalized ? 'Đã chốt' : 'Đang chọn') +
+                    ' lượt ' + entry.selectedTakeNumber + '/' + entry.recordingCount}
+                  {entry.legacy && ' · Dữ liệu cũ'}
+                  <p>Máy chủ nhận {formatTime(entry.acceptedAtUtc)}</p>
+                  {entry.takes.length > 0 && (
+                    <p className="text-slate-600">
+                      Giờ do máy thi báo — {entry.takes.map((take) =>
+                        'Lượt ' + take.number + ' (' +
+                        (take.clientRecordedAtUtc ? formatTime(take.clientRecordedAtUtc) : 'không có giờ') + ')'
+                      ).join(' · ')}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function outstanding(row: RecoveryTicket) {
   return (
     Boolean(row.resumeState && row.resumeState !== 'ACTIVE' && row.resumeState !== 'SYNC_ONLY') ||
@@ -532,6 +616,9 @@ export function ExamRecoveryPanel({ shiftId, seats, officer, live, onBlock }: Pr
                         <span>Hạn làm bài {formatTime(row.examDeadlineUtc)}</span>
                       )}
                     </div>
+                  )}
+                  {officer && !error && (
+                    <RecordingHistory key={shiftId + row.ticketId} shiftId={shiftId} ticketId={row.ticketId} />
                   )}
                   {canReport && (
                     <DecisionForm

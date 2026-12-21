@@ -44,6 +44,29 @@ const ticket = z.object({
 })
 
 export type RecoveryIncident = z.infer<typeof incident>
+const recordingHistory = z.array(
+  z.object({
+    submissionId: z.string(),
+    questionOrder: z.number().int(),
+    itemOrder: z.number().int().nullish(),
+    followUpIndex: z.number().int(),
+    recordingCount: z.number().int().nonnegative(),
+    selectedTakeNumber: z.number().int(),
+    finalized: z.boolean(),
+    legacy: z.boolean(),
+    acceptedAtUtc: z.string(),
+    takes: z.array(z.object({ number: z.number().int(), clientRecordedAtUtc: z.string().nullish() })),
+  }),
+)
+
+export async function readRecordingHistory(shiftId: string, ticketId: string, signal: AbortSignal) {
+  const response = await apiClient.get<unknown>(
+    `/official-exams/shifts/${encodeURIComponent(shiftId)}/tickets/${encodeURIComponent(ticketId)}/recording-history`,
+    { signal, suppressNetworkToast: true },
+  )
+  return recordingHistory.parse(response.data)
+}
+
 export type RecoveryTicket = z.infer<typeof ticket>
 export type Decision = 'FORWARD' | 'APPROVE_RESUME' | 'DENY_RESUME' | 'ALLOW_LATE' | 'RESOLVE'
 
