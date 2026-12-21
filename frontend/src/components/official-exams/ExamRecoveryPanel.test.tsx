@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import apiClient from '@/services/api.client'
 import { ExamRecoveryPanel } from './ExamRecoveryPanel'
@@ -61,27 +61,19 @@ describe('Đối soát bài nộp', () => {
       incidents: [{ ...incident, id: 'I' + i, status: i === 11 ? 'FORWARDED' : 'OPEN' }],
     }))
     vi.mocked(apiClient.get).mockResolvedValue({ data })
-    const target = document.createElement('div')
-    const block = vi.fn()
-    const panel = (ticketId: string) => (
-      <ExamRecoveryPanel
-        shiftId="shift"
-        officer
-        live
-        seats={[]}
-        onBlock={block}
-        focus={{ target, ticketId }}
-      />
-    )
-    const { rerender } = render(panel('T5'))
-    await waitFor(() => expect(target.textContent).toContain('Chờ Giám thị xác minh'))
-    expect(target.textContent).not.toContain('Cho thi tiếp')
-    expect(block.mock.lastCall?.[0].forwarded.size).toBe(1)
-    rerender(panel('T12'))
-    expect(target.textContent).toContain('Cho thi tiếp')
-    expect(target.textContent).toContain('Từ chối và giữ khóa')
-    rerender(panel('T24'))
-    expect(target.textContent).not.toContain('Cho thi tiếp')
+    show(true, true)
+    const list = await screen.findByRole('group', { name: 'Danh sách ghế' })
+    expect(within(list).getAllByRole('button')).toHaveLength(24)
+    const selectSeat = (number: number) =>
+      fireEvent.click(within(list).getByRole('button', { name: new RegExp(`^Ghế ${number} ·`) }))
+    selectSeat(5)
+    expect(screen.getByRole('article')).toHaveTextContent('Chờ Giám thị xác minh')
+    expect(screen.queryByText('Cho thi tiếp')).toBeNull()
+    selectSeat(12)
+    expect(screen.getByText('Cho thi tiếp')).toBeInTheDocument()
+    expect(screen.getByText('Từ chối và giữ khóa')).toBeInTheDocument()
+    selectSeat(24)
+    expect(screen.queryByText('Cho thi tiếp')).toBeNull()
     expect(apiClient.get).toHaveBeenCalledTimes(1)
   })
   it('does not expose recording history or request it for proctors', async () => {
@@ -147,89 +139,32 @@ describe('Đối soát bài nộp', () => {
     cleanup()
     vi.restoreAllMocks()
   })
-  it.each([
-    { officer: false, kind: 'RECORDING_INTERRUPTED', resumeState: null },
-    { officer: false, kind: 'RECORDING_REFUND', resumeState: 'ACTIVE' },
-    { officer: true, kind: 'RECORDING_INTERRUPTED', resumeState: 'ACTIVE' },
-    { officer: true, kind: 'RECORDING_REFUND', resumeState: null },
-  ] as const)(
-    'allows GRANT_RECORDING when officer=$officer, kind=$kind, resumeState=$resumeState',
-    async ({ officer, kind, resumeState }) => {
-      vi.mocked(apiClient.get)
-        .mockResolvedValueOnce({
-          data: [{ ...row, resumeState, incidents: [{ ...incident, kind }] }],
-        })
-        .mockResolvedValue({
-          data: [
-            {
-              ...row,
-              resumeState,
-              incidents: [{ ...incident, kind, status: 'RECORDING_GRANTED' }],
-            },
-          ],
-        })
-      vi.mocked(apiClient.post).mockResolvedValue({ data: undefined })
-      show(officer)
-      if (!officer) {
-        await screen.findByText(/Chờ xử lý/)
-        expect(screen.queryByText('Cấp một lượt ghi âm')).toBeNull()
-        return
-      }
-      const grantButton = await screen.findByText('Cấp một lượt ghi âm')
-      expect(Boolean(screen.queryByText('Đánh dấu đã xử lý'))).toBe(officer)
-      fireEvent.click(grantButton)
-      expect(screen.getByText('Xác nhận')).toBeDisabled()
-      fireEvent.change(screen.getByRole('textbox'), { target: { value: '  Lỗi micro rõ ràng  ' } })
-      fireEvent.click(screen.getByText('Xác nhận'))
-      expect(apiClient.post).toHaveBeenCalledWith('/official-exams/recovery/incident/decision', {
-        action: 'GRANT_RECORDING',
-        reason: 'Lỗi micro rõ ràng',
-      })
-      await screen.findByText(/Đã cấp lượt ghi âm/)
-    },
-  )
-  it.each([
-    ['HOLD', 'RECORDING_INTERRUPTED', false],
-    ['RESUME_READY', 'RECORDING_REFUND', true],
-    ['BLOCKED', 'RECORDING_INTERRUPTED', false],
-    ['SYNC_ONLY', 'RECORDING_REFUND', true],
-  ] as const)(
-    'hides GRANT_RECORDING when resumeState=%s (kind=%s, officer=%s)',
-    async (resumeState, kind, officer) => {
+  it.each(['OPEN', 'RECORDING_GRANTED'])(
+    'ignores retired recordings with status %s without blocking the room',
+    async (status) => {
       vi.mocked(apiClient.get).mockResolvedValue({
-        data: [{ ...row, resumeState, incidents: [{ ...incident, kind }] }],
+        data: [
+          {
+            ...row,
+            resumeState: 'ACTIVE',
+            incidents: ['RECORDING_INTERRUPTED', 'RECORDING_REFUND'].map((kind) => ({
+              ...incident,
+              kind,
+              status,
+            })),
+          },
+        ],
       })
-      show(officer)
-      await screen.findByText(/Chờ xử lý/)
+      const onBlock = show(true)
+      await waitFor(() =>
+        expect(onBlock).toHaveBeenCalledWith(
+          expect.objectContaining({ blockedDevices: new Set() }),
+        ),
+      )
       expect(screen.queryByText('Cấp một lượt ghi âm')).toBeNull()
-      expect(Boolean(screen.queryByText('Đánh dấu đã xử lý'))).toBe(officer)
+      expect(screen.queryByText('Đánh dấu đã xử lý')).toBeNull()
     },
   )
-  it('displays 422 quota error cleanly inside DecisionForm', async () => {
-    vi.mocked(apiClient.get).mockResolvedValue({
-      data: [
-        {
-          ...row,
-          resumeState: 'ACTIVE',
-          incidents: [{ ...incident, kind: 'RECORDING_INTERRUPTED' }],
-        },
-      ],
-    })
-    vi.mocked(apiClient.post).mockRejectedValue({
-      status: 422,
-      title: 'Không thể xử lý yêu cầu',
-      detail:
-        'RECORDING_GRANT_LIMIT_EXCEEDED: Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
-    })
-    show(true)
-    fireEvent.click(await screen.findByText('Cấp một lượt ghi âm'))
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Xin cấp thêm' } })
-    fireEvent.click(screen.getByText('Xác nhận'))
-    await screen.findByText(
-      'Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
-    )
-    expect(screen.queryByText(/RECORDING_GRANT_LIMIT_EXCEEDED/)).toBeNull()
-  })
   it.each([true, false])(
     'forwards interrupted sessions from the room with a reason, existing report %s',
     async (existing) => {
@@ -306,7 +241,8 @@ describe('Đối soát bài nộp', () => {
     expect(screen.queryByText(label)).toBeNull()
     expect(screen.queryByText('Đánh dấu đã xử lý')).toBeNull()
     fireEvent.click(screen.getByLabelText('Tải lại tình trạng nhận bài'))
-    await screen.findByText(/Giám thị ghi nhận · Thiết bị tắt/)
+    await screen.findByText('Xác minh của Giám thị')
+    expect(screen.getByText(/^Thiết bị tắt/)).toBeInTheDocument()
     fireEvent.click(screen.getByText(label))
     expect(screen.getByText('Ghi chú (không bắt buộc)')).toBeInTheDocument()
     expect(screen.getByText('Xác nhận')).toBeEnabled()
@@ -363,9 +299,9 @@ describe('Đối soát bài nộp', () => {
       .mockResolvedValue({ data: [{ ...row, status: 'SUBMITTED', incidents: [] }] })
     const onBlock = show()
     await screen.findByText('Chờ đồng bộ 1 mục')
-    expect(screen.queryByText('Đã nhận bài')).toBeNull()
+    expect(screen.queryByText('Đã nộp bài')).toBeNull()
     fireEvent.click(screen.getByLabelText('Tải lại tình trạng nhận bài'))
-    await screen.findByText('Đã nhận bài')
+    await screen.findByText('Đã nộp bài')
     expect(onBlock).toHaveBeenLastCalledWith({
       forwarded: new Map(),
       pending: new Set(),
@@ -374,7 +310,7 @@ describe('Đối soát bài nộp', () => {
       reason: '',
       blockedDevices: new Set(),
       receivedCount: 1,
-      delivery: new Map([['ticket', 'Đã nhận bài']]),
+      delivery: new Map([['ticket', 'Đã nộp bài']]),
     })
   })
   it.each([true, false])('limits late approval to officers (officer=%s)', async (officer) => {
@@ -422,6 +358,74 @@ describe('Đối soát bài nộp', () => {
       delivery: new Map([['ticket', 'Đã từ chối vào lại']]),
     })
   })
+  it('removes the confirmation when the student resumes during review', async () => {
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({
+        data: [
+          { ...row, resumeState: 'RESUME_READY', incidents: [{ ...incident, status: 'APPROVED' }] },
+        ],
+      })
+      .mockResolvedValue({
+        data: [
+          {
+            ...row,
+            resumeState: 'ACTIVE',
+            incidents: [{ ...incident, status: 'RESUMED', compensationSeconds: 75 }],
+          },
+        ],
+      })
+    render(
+      <ExamRecoveryPanel
+        shiftId="shift"
+        seats={[]}
+        officer
+        live
+        issueMode
+        focusTicket="ticket"
+        onCloseIssue={vi.fn()}
+      />,
+    )
+    fireEvent.click(await screen.findByText('Thao tác khác'))
+    fireEvent.click(screen.getByText('Thu hồi quyền thi tiếp'))
+    expect(screen.getByText('Xác nhận thu hồi')).toBeEnabled()
+    fireEvent.click(screen.getByText('Làm mới'))
+    await screen.findByText('Đã vào lại')
+    expect(screen.getByText(/Đã bù 1 phút 15 giây/)).toBeInTheDocument()
+    expect(screen.queryByText('Xác nhận thu hồi')).toBeNull()
+    expect(screen.queryByText('Thao tác khác')).toBeNull()
+    expect(apiClient.post).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['OPEN', 'Chờ Giám thị xác minh'],
+    ['FORWARDED', 'Chờ Khảo thí duyệt'],
+    ['DENIED', 'Từ chối, giữ khóa bài'],
+  ])('shows only the appropriate actions for %s in the officer dialog', async (status, label) => {
+    vi.mocked(apiClient.get).mockResolvedValue({
+      data: [
+        {
+          ...row,
+          resumeState: status === 'DENIED' ? 'BLOCKED' : 'HOLD',
+          incidents: [{ ...incident, status }],
+        },
+      ],
+    })
+    render(
+      <ExamRecoveryPanel
+        shiftId="shift"
+        seats={[]}
+        officer
+        live
+        issueMode
+        focusTicket="ticket"
+        onCloseIssue={vi.fn()}
+      />,
+    )
+    await screen.findByText(label)
+    expect(!!screen.queryByText('Cho thi tiếp')).toBe(status === 'FORWARDED')
+    expect(!!screen.queryByText('Từ chối và giữ khóa')).toBe(status === 'FORWARDED')
+    expect(screen.queryByText('Thao tác khác')).toBeNull()
+    expect(screen.queryByText('Lịch sử ghi âm')).toBeNull()
+  })
   it('allows officer to DENY_RESUME on an APPROVED incident when resumeState is RESUME_READY', async () => {
     vi.mocked(apiClient.get)
       .mockResolvedValueOnce({
@@ -444,17 +448,37 @@ describe('Đối soát bài nộp', () => {
         ],
       })
     vi.mocked(apiClient.post).mockResolvedValue({ data: undefined })
-    show(true)
-    const denyButton = await screen.findByText('Từ chối và giữ khóa')
+    render(
+      <ExamRecoveryPanel
+        shiftId="shift"
+        seats={[]}
+        officer
+        live
+        issueMode
+        focusTicket="ticket"
+        onCloseIssue={vi.fn()}
+      />,
+    )
+    const menu = await screen.findByText('Thao tác khác')
+    expect(screen.queryByText('Từ chối và giữ khóa')).toBeNull()
     expect(screen.queryByText('Cho thi tiếp')).toBeNull()
-    fireEvent.click(denyButton)
+    expect(menu.closest('details')?.open).toBe(false)
+    fireEvent.click(menu)
+    fireEvent.click(screen.getByText('Thu hồi quyền thi tiếp'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Vé thi sẽ bị khóa')
+    fireEvent.click(screen.getByText('Hủy'))
+    expect(apiClient.post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Thao tác khác'))
+    fireEvent.click(screen.getByText('Thu hồi quyền thi tiếp'))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hết thời gian vào lại' } })
-    fireEvent.click(screen.getByText('Xác nhận'))
+    expect(apiClient.post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Xác nhận thu hồi'))
     expect(apiClient.post).toHaveBeenCalledWith('/official-exams/recovery/incident/decision', {
       action: 'DENY_RESUME',
       reason: 'Hết thời gian vào lại',
     })
-    await screen.findByText('Đã từ chối vào lại')
+    await screen.findByText('Từ chối, giữ khóa bài')
+    expect(screen.queryByText('Thao tác khác')).toBeNull()
   })
   it('does not include stale ACTIVE tickets in blockedDevices so device unlock stays enabled', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({
@@ -496,13 +520,8 @@ describe('Đối soát bài nộp', () => {
       ],
     })
     show(true, false, false)
-    await screen.findByText('Cấp một lượt ghi âm')
-    for (const label of [
-      'Cấp một lượt ghi âm',
-      'Cho thi tiếp',
-      'Từ chối và giữ khóa',
-      'Cho phép gửi trễ',
-    ]) {
+    await screen.findByText('Cho thi tiếp')
+    for (const label of ['Cho thi tiếp', 'Từ chối và giữ khóa', 'Cho phép gửi trễ']) {
       expect(screen.getByText(label)).toBeDisabled()
     }
     for (const resolveBtn of screen.getAllByText('Đánh dấu đã xử lý')) {

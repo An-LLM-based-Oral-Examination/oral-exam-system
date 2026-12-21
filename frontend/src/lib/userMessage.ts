@@ -23,12 +23,7 @@ export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> 
   FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
   NOT_FOUND: 'Không tìm thấy vé thi hoặc dữ liệu yêu cầu.',
   INCIDENT_NOT_OPEN: 'Sự cố này đã được xử lý hoặc không còn ở trạng thái mở.',
-  RECORDING_GRANT_LIMIT_EXCEEDED:
-    'Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
   SYNC_WINDOW_ACTIVE: 'Máy thi vẫn đang trong thời gian đồng bộ hợp lệ, chưa thể cho phép gửi trễ.',
-  ANSWER_FINALIZED: 'Câu trả lời này đã được chốt và nộp hoàn tất, không thể cấp lại lượt ghi âm.',
-  SESSION_WORKFLOW_REQUIRED:
-    'Phiên thi đang cần xử lý gián đoạn phiên trước khi thao tác lượt ghi âm.',
   SESSION_RESUME_REQUIRED: 'Phiên thi đang tạm giữ chờ xác nhận vào lại phòng thi.',
   SESSION_SYNC_ONLY: 'Phiên thi đang ở chế độ chỉ đồng bộ bài đã làm, không thể thao tác thêm.',
   EXAM_ENDED: 'Thời gian làm bài của ca thi hoặc vé thi đã kết thúc.',

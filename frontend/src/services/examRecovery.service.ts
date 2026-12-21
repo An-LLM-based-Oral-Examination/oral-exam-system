@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import apiClient from './api.client'
 
+export function isArchivedRecording(kind: string) {
+  return kind === 'RECORDING_REFUND' || kind === 'RECORDING_INTERRUPTED'
+}
+
 const incident = z.object({
   id: z.string(),
   kind: z.string(),
@@ -17,7 +21,6 @@ const incident = z.object({
     'DENIED',
     'RESUMED',
     'OPEN',
-    'RECORDING_GRANTED',
     'LATE_ALLOWED',
     'RESOLVED',
   ]),
@@ -34,13 +37,19 @@ const incident = z.object({
 const ticket = z.object({
   ticketId: z.string(),
   examDeadlineUtc: z.string().nullish(),
-  resumeState: z.enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY', 'SEALED_SYNC']).nullish(),
+  resumeState: z
+    .enum(['ACTIVE', 'HOLD', 'BLOCKED', 'RESUME_READY', 'SYNC_ONLY', 'SEALED_SYNC'])
+    .nullish(),
   seatNumber: z.number().nullable(),
   studentId: z.string(),
   status: z.string(),
   pendingCount: z.number().int().nonnegative(),
   lastSyncAt: z.string().nullable(),
-  incidents: z.array(incident),
+  incidents: z.preprocess(
+    (items) =>
+      Array.isArray(items) ? items.filter((item) => !isArchivedRecording(item?.kind)) : items,
+    z.array(incident),
+  ),
 })
 
 export type RecoveryIncident = z.infer<typeof incident>
@@ -55,7 +64,9 @@ const recordingHistory = z.array(
     finalized: z.boolean(),
     legacy: z.boolean(),
     acceptedAtUtc: z.string(),
-    takes: z.array(z.object({ number: z.number().int(), clientRecordedAtUtc: z.string().nullish() })),
+    takes: z.array(
+      z.object({ number: z.number().int(), clientRecordedAtUtc: z.string().nullish() }),
+    ),
   }),
 )
 
@@ -68,13 +79,7 @@ export async function readRecordingHistory(shiftId: string, ticketId: string, si
 }
 
 export type RecoveryTicket = z.infer<typeof ticket>
-export type Decision =
-  | 'FORWARD'
-  | 'APPROVE_RESUME'
-  | 'DENY_RESUME'
-  | 'GRANT_RECORDING'
-  | 'ALLOW_LATE'
-  | 'RESOLVE'
+export type Decision = 'FORWARD' | 'APPROVE_RESUME' | 'DENY_RESUME' | 'ALLOW_LATE' | 'RESOLVE'
 
 export async function readRecovery(shiftId: string, signal: AbortSignal) {
   const result = await apiClient.get<unknown>(

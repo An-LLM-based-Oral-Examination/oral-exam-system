@@ -1,0 +1,52 @@
+.eo-staff-select :is(option, optgroup) {
+  color: #19385d;
+  background: white;
+}
+
+.eo-staff-select option:disabled {
+  color: #64748b;
+}
+
+@supports (appearance: base-select) {
+  .eo-staff-select,
+  .eo-staff-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .eo-staff-select::picker-icon {
+    display: none;
+  }
+
+  .eo-staff-select::picker(select) {
+    max-height: min(19rem, 42dvh);
+    overflow: auto;
+    padding: 0.375rem;
+    border: 1px solid #9dbce0;
+    border-radius: 0.875rem;
+    background: white;
+    box-shadow: 0 12px 32px #102d5226;
+  }
+
+  .eo-staff-select optgroup {
+    color: #506786;
+    font-size: 0.75rem;
+  }
+
+  .eo-staff-select option {
+    padding: 0.625rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .eo-staff-select option:checked {
+    background: #deedff;
+    color: #12488b;
+  }
+
+  .eo-staff-select option:enabled:is(:hover, :focus) {
+    background: #edf5ff;
+  }
+}
