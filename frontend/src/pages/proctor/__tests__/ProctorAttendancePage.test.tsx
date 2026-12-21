@@ -182,7 +182,7 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
       expect(await screen.findByText('PRN231-FA26-01')).toBeInTheDocument()
       expect(screen.queryByText(/BANK-ABCDEF1234567890/)).not.toBeInTheDocument()
       expect(screen.getByText('BYOD-WIN-01')).toBeInTheDocument()
-      expect(within(seats).getByText('VP: 2')).toBeInTheDocument()
+      expect(within(seats).queryByText('VP: 2')).not.toBeInTheDocument()
       expect(screen.getByText(/Mất tiêu điểm màn hình Kiosk/)).toBeInTheDocument()
       expect(screen.getByText(`#${String(totalSeats).padStart(2, '0')}`)).toBeInTheDocument()
       if (totalSeats < 40) {
@@ -438,8 +438,8 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     const room = await screen.findByRole('region', { name: 'Sơ đồ phòng thi' })
     expect(within(room).getByText('Chờ vào thi')).toBeInTheDocument()
     expect(within(room).getByText('Đang làm bài')).toBeInTheDocument()
-    expect(screen.getByText((_, element) => element?.textContent === 'Đang chờ 1')).toBeInTheDocument()
-    expect(screen.getByText((_, element) => element?.textContent === 'Đang làm bài 1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Đang chờ 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Đang làm bài 1' })).toBeInTheDocument()
   })
 
   it('uses the system dialog to confirm direct identity verification', async () => {
@@ -474,7 +474,9 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     expect(within(room).getByText('Cần đối chiếu')).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã đối chiếu' }))
     const dialog = await screen.findByRole('dialog', { name: 'Xác nhận đối chiếu trực tiếp' })
-    expect(within(dialog).getByText(/Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên/)).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên/),
+    ).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText('Ghi chú đối chiếu (không bắt buộc)'), {
       target: { value: 'Đã đối chiếu thẻ sinh viên trực tiếp.' },
     })

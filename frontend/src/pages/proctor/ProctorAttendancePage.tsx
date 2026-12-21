@@ -1,3 +1,5 @@
+import { RoomFilters, RoomClock } from '@/components/official-exams/RoomFilters'
+import { matchesRoomFilter, type RoomFilter } from '@/components/official-exams/roomFilter'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -14,11 +16,13 @@ import {
   RefreshCw,
   ShieldAlert,
   UserCheck,
-  UsersRound,
   UserX,
 } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
-import { ExamRecoveryPanel, type RecoveryBlock } from '@/components/official-exams/ExamRecoveryPanel'
+import {
+  ExamRecoveryPanel,
+  type RecoveryBlock,
+} from '@/components/official-exams/ExamRecoveryPanel'
 import { officialExamService } from '@/services/officialExam.service'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
@@ -60,7 +64,7 @@ function SeatIdentity({ seat, heading = false }: { seat: ProctorSeatItem; headin
   const Name = heading ? 'h2' : 'p'
 
   return (
-    <div className="flex min-w-0 max-w-full items-start gap-3">
+    <div className="flex max-w-full min-w-0 items-start gap-3">
       <span
         aria-label={`Ghế số ${seat.seatNumber}`}
         className="grid min-h-10 min-w-11 shrink-0 place-items-center rounded-xl border border-[#9EB7D2] bg-[#E7F3FC] px-2 font-mono text-sm font-bold text-[#1C4D8D]"
@@ -201,11 +205,21 @@ function attendanceStatusMeta(seat: ProctorSeatItem, recovery?: RecoveryBlock) {
 
   const delivery = seat.ticketId && recovery?.delivery?.get(seat.ticketId)
   if (delivery && (status === 'IN_PROGRESS' || status === 'SUBMITTED')) {
-    return { label: delivery, card: SEAT_CARD_SURFACE,
-      chip: delivery === 'Đã nhận bài' ? 'border-teal-200 bg-teal-50 text-teal-800' : 'border-amber-200 bg-amber-50 text-amber-800' }
+    return {
+      label: delivery,
+      card: SEAT_CARD_SURFACE,
+      chip:
+        delivery === 'Đã nhận bài'
+          ? 'border-teal-200 bg-teal-50 text-teal-800'
+          : 'border-amber-200 bg-amber-50 text-amber-800',
+    }
   }
   if (status === 'SUBMITTED' && !delivery) {
-    return { label: 'Chờ đối soát', chip: 'border-amber-200 bg-amber-50 text-amber-800', card: SEAT_CARD_SURFACE }
+    return {
+      label: 'Chờ đối soát',
+      chip: 'border-amber-200 bg-amber-50 text-amber-800',
+      card: SEAT_CARD_SURFACE,
+    }
   }
 
   if (
@@ -246,7 +260,7 @@ function attendanceStatusMeta(seat: ProctorSeatItem, recovery?: RecoveryBlock) {
   }
 
   return {
-    label: 'Chưa điểm danh',
+    label: status === 'ABSENT' ? 'Vắng' : 'Chưa điểm danh',
     chip: 'border-[#f0d48f] bg-[#fff6df] text-[#8c5a00]',
     card: SEAT_CARD_SURFACE,
   }
@@ -343,6 +357,8 @@ export function ProctorAttendancePage() {
   const [historicalLogs, setHistoricalLogs] = useState<ExamAntiCheatLog[]>([])
   const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
   const [seatSheetOpen, setSeatSheetOpen] = useState(false)
+  const [roomFilter, setRoomFilter] = useState<RoomFilter>('all')
+  const [target, setTarget] = useState<HTMLDivElement | null>(null)
   const [seatQuery, setSeatQuery] = useState('')
   /** ticketId → alert key đã xem; cảnh báo mới hơn sẽ hiện lại trên thẻ. */
   const [acknowledgedAlertByTicket, setAcknowledgedAlertByTicket] = useState<
@@ -354,7 +370,9 @@ export function ProctorAttendancePage() {
   const [violationDetails, setViolationDetails] = useState('')
   const [violationDetailsError, setViolationDetailsError] = useState('')
   const [violationDialogOpen, setViolationDialogOpen] = useState(false)
-  const [directVerificationTarget, setDirectVerificationTarget] = useState<ProctorSeatItem | null>(null)
+  const [directVerificationTarget, setDirectVerificationTarget] = useState<ProctorSeatItem | null>(
+    null,
+  )
   const [directVerificationNote, setDirectVerificationNote] = useState('')
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -401,6 +419,7 @@ export function ProctorAttendancePage() {
             setAcknowledgedAlertByTicket({})
             setSelectedSeatNumber(null)
             setSeatSheetOpen(false)
+            setRoomFilter('all')
             setSeatQuery('')
             setPhotoTarget(null)
             setViolationDialogOpen(false)
@@ -557,14 +576,6 @@ export function ProctorAttendancePage() {
     return map
   }, [mergedAlerts])
 
-  const unreadAlertTicketCount = useMemo(() => {
-    let count = 0
-    for (const [ticketId, alert] of latestAlertByTicket) {
-      if (acknowledgedAlertByTicket[ticketId] !== alertKey(alert)) count += 1
-    }
-    return count
-  }, [acknowledgedAlertByTicket, latestAlertByTicket])
-
   useEffect(() => {
     const media = window.matchMedia?.(WIDE_ROOM_QUERY)
     if (!media) return
@@ -592,17 +603,26 @@ export function ProctorAttendancePage() {
     () => (monitor ? buildRoomSeats(monitor) : []),
     [monitor],
   )
-  const filteredRenderedSeats = useMemo(() => {
+  const unread = (id: string) => {
+    const a = latestAlertByTicket.get(id)
+    return !!a && acknowledgedAlertByTicket[id] !== alertKey(a)
+  }
+  const filteredRenderedSeats = (() => {
     const term = seatQuery.trim().toLowerCase()
-    if (!term) return renderedSeats
+
     const normalizedSeatTerm = term.replace(/^#/, '')
     return renderedSeats.filter((seat) => {
+      if (!matchesRoomFilter(seat, roomFilter, recovery, !!seat.ticketId && unread(seat.ticketId)))
+        return false
+      if (!term) return true
       const seatLabel = String(seat.seatNumber).padStart(2, '0')
       return [seatLabel, String(seat.seatNumber), seat.studentCode, seat.fullName].some((val) =>
-        String(val ?? '').toLowerCase().includes(normalizedSeatTerm),
+        String(val ?? '')
+          .toLowerCase()
+          .includes(normalizedSeatTerm),
       )
     })
-  }, [renderedSeats, seatQuery])
+  })()
 
   const selectedSeat =
     renderedSeats.find((seat) => seat.seatNumber === selectedSeatNumber && isAssignedSeat(seat)) ??
@@ -654,7 +674,10 @@ export function ProctorAttendancePage() {
     actionPendingRef.current = true
     setBusy(true)
     try {
-      await proctorService.confirmDirectCheckInVerification(seat.ticketId, directVerificationNote.trim())
+      await proctorService.confirmDirectCheckInVerification(
+        seat.ticketId,
+        directVerificationNote.trim(),
+      )
       toast.success(`Đã xác nhận đối chiếu trực tiếp cho ghế ${seat.seatNumber}.`)
       await loadAttendanceFor(monitor?.shiftId || shiftId, { force: true })
       setDirectVerificationTarget(null)
@@ -782,15 +805,15 @@ export function ProctorAttendancePage() {
           const canMarkPresent = !busy && !selectedSeat.isCheckedIn && !isSeatAttendanceLocked
           const canUndoCheckIn = Boolean(
             canRecordAttendance &&
-              selectedSeat.ticketId &&
-              selectedSeat.isCheckedIn &&
-              seatStatusUpper === 'IN_PROGRESS' &&
-              !selectedSeat.examStartedAt &&
-              !selectedSeat.submittedAt &&
-              !selectedSeat.deviceId &&
-              !(selectedSeat.deviceUnlockCount && selectedSeat.deviceUnlockCount > 0) &&
-              !selectedSeat.isSuspended &&
-              !isShiftAttendanceClosed,
+            selectedSeat.ticketId &&
+            selectedSeat.isCheckedIn &&
+            seatStatusUpper === 'IN_PROGRESS' &&
+            !selectedSeat.examStartedAt &&
+            !selectedSeat.submittedAt &&
+            !selectedSeat.deviceId &&
+            !(selectedSeat.deviceUnlockCount && selectedSeat.deviceUnlockCount > 0) &&
+            !selectedSeat.isSuspended &&
+            !isShiftAttendanceClosed,
           )
           const violationCount = Math.max(
             selectedSeat.violationCount ?? 0,
@@ -823,18 +846,20 @@ export function ProctorAttendancePage() {
                   {violationCount > 0 ? (
                     <span className={ds.dangerChip}>
                       <ShieldAlert className="size-3.5" aria-hidden="true" />
-                      {violationCount} vi phạm
+                      {violationCount} cảnh báo
                     </span>
                   ) : null}
                 </div>
               </div>
 
+              <div ref={setTarget} className="empty:hidden" />
               <div className="flex flex-col gap-3 p-3.5 lg:min-h-80 lg:flex-1">
                 {selectedSeat.directCheckInVerificationStatus === 'PENDING' ? (
                   <div className="rounded-xl border border-[#e8c781] bg-[#fff9eb] p-3 text-sm text-[#744900]">
                     <strong>Cần đối chiếu trực tiếp</strong>
                     <p className="mt-1">
-                      Lý do: {selectedSeat.directCheckInVerificationReason || 'Camera không khả dụng'}
+                      Lý do:{' '}
+                      {selectedSeat.directCheckInVerificationReason || 'Camera không khả dụng'}
                     </p>
                     <Button
                       type="button"
@@ -853,7 +878,8 @@ export function ProctorAttendancePage() {
                 ) : null}
                 {selectedSeat.directCheckInVerificationStatus === 'CONFIRMED' ? (
                   <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">
-                    Đã xác nhận đối chiếu trực tiếp lúc {formatClock(selectedSeat.directCheckInVerificationConfirmedAtUtc ?? null)}.
+                    Đã xác nhận đối chiếu trực tiếp lúc{' '}
+                    {formatClock(selectedSeat.directCheckInVerificationConfirmedAtUtc ?? null)}.
                   </p>
                 ) : null}
                 {selectedSeat.hasCheckInPhoto && selectedSeat.ticketId && (
@@ -875,60 +901,69 @@ export function ProctorAttendancePage() {
                     Xem ảnh điểm danh
                   </Button>
                 )}
-                <dl className="grid shrink-0 grid-cols-2 gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
-                  <div className="min-w-0">
-                    <dt className="text-xs font-medium text-[#1E3A5F]">Mã đề</dt>
-                    <dd className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-[#0F2854]">
-                      <FileText className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
-                      <span className="[overflow-wrap:anywhere]">
-                        {selectedSeat.examCode || selectedSeat.setCode || '—'}
-                      </span>
-                    </dd>
-                  </div>
-                  <div className="min-w-0">
-                    <dt className="text-xs font-medium text-[#1E3A5F]">Thiết bị</dt>
-                    <dd
-                      className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-[#0F2854]"
-                      title={selectedSeat.deviceId ?? undefined}
-                    >
-                      <Laptop className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
-                      <span
-                        className={cn(
-                          '[overflow-wrap:anywhere]',
-                          selectedSeat.deviceId && 'font-mono',
-                        )}
+                <details>
+                  <summary className="cursor-pointer text-sm font-semibold text-blue-900">
+                    Vé, thiết bị và thời gian
+                  </summary>
+                  <dl className="grid shrink-0 grid-cols-2 gap-3 rounded-xl border border-[#CBD8E6] bg-[#F8FBFD] p-3">
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium">Mã vé</dt>
+                      <dd className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-[#0F2854]">
+                        <FileText className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
+                        <span className="[overflow-wrap:anywhere]">
+                          {selectedSeat.examCode || '—'}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-[#1E3A5F]">Thiết bị</dt>
+                      <dd
+                        className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-[#0F2854]"
+                        title={selectedSeat.deviceId ?? undefined}
                       >
-                        {formatDeviceShort(selectedSeat.deviceId)}
-                      </span>
-                    </dd>
-                  </div>
-                  <div className="min-w-0">
-                    <dt className="text-xs font-medium text-[#1E3A5F]">Điểm danh</dt>
-                    <dd className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#0F2854]">
-                      <Clock3 className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
-                      {formatClock(selectedSeat.checkedInAt)}
-                    </dd>
-                  </div>
-                  <div className="min-w-0">
-                    <dt className="text-xs font-medium text-[#1E3A5F]">Nộp bài</dt>
-                    <dd className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#0F2854]">
-                      <Clock3 className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
-                      {formatClock(selectedSeat.submittedAt)}
-                    </dd>
-                  </div>
-                </dl>
+                        <Laptop className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
+                        <span
+                          className={cn(
+                            '[overflow-wrap:anywhere]',
+                            selectedSeat.deviceId && 'font-mono',
+                          )}
+                        >
+                          {formatDeviceShort(selectedSeat.deviceId)}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-[#1E3A5F]">Điểm danh</dt>
+                      <dd className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#0F2854]">
+                        <Clock3 className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
+                        {formatClock(selectedSeat.checkedInAt)}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-[#1E3A5F]">Nộp bài</dt>
+                      <dd className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-[#0F2854]">
+                        <Clock3 className="size-3.5 shrink-0 text-[#245997]" aria-hidden="true" />
+                        {formatClock(selectedSeat.submittedAt)}
+                      </dd>
+                    </div>
+                  </dl>
+                </details>
 
-                {selectedSeat.suspensionReason ? (() => {
-                  const formattedSuspension = formatSuspensionReason(selectedSeat.suspensionReason)
-                  return (
-                    <p className="shrink-0 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-2 text-xs font-semibold text-[#a43c47]">
-                      {formattedSuspension.startsWith('Đình chỉ') ||
-                      formattedSuspension.startsWith('Đã đình chỉ')
-                        ? formattedSuspension
-                        : `Đình chỉ: ${formattedSuspension}`}
-                    </p>
-                  )
-                })() : null}
+                {selectedSeat.suspensionReason
+                  ? (() => {
+                      const formattedSuspension = formatSuspensionReason(
+                        selectedSeat.suspensionReason,
+                      )
+                      return (
+                        <p className="shrink-0 rounded-xl border border-[#f3c2c8] bg-[#fdecec] px-2.5 py-2 text-xs font-semibold text-[#a43c47]">
+                          {formattedSuspension.startsWith('Đình chỉ') ||
+                          formattedSuspension.startsWith('Đã đình chỉ')
+                            ? formattedSuspension
+                            : `Đình chỉ: ${formattedSuspension}`}
+                        </p>
+                      )
+                    })()
+                  : null}
 
                 {canRecordAttendance && selectedSeat.ticketId && !selectedSeat.isCheckedIn ? (
                   <div className="shrink-0 space-y-1.5">
@@ -1176,26 +1211,19 @@ export function ProctorAttendancePage() {
         </div>
         {monitor ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#9EB7D2] px-3.5 py-2.5 text-xs font-medium text-[#1E3A5F] tabular-nums sm:px-5 sm:text-sm">
-            <span className="inline-flex items-center gap-1.5">
-              <UsersRound className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-              Điểm danh{' '}
-              <strong>
-                {monitor.checkedInCount}/{monitor.assignedTicketsCount}
-              </strong>
-            </span>
-            <span>
-              Đang chờ <strong>{monitor.waitingToStartCount ?? 0}</strong>
-            </span>
-            <span>
-              Đang làm bài <strong>{monitor.inProgressCount}</strong>
-            </span>
-            <span>
-              Đã nhận <strong>{recovery?.receivedCount ?? '—'}</strong>
-            </span>
-            <span className={unreadAlertTicketCount > 0 ? ds.dangerChip : ds.mutedChip}>
-              <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-              Cảnh báo {unreadAlertTicketCount}
-            </span>
+            <RoomFilters
+              seats={monitor.seats}
+              filter={roomFilter}
+              onFilter={(value) => {
+                setRoomFilter(value)
+                setSeatQuery('')
+              }}
+              recovery={recovery}
+              alert={unread}
+            />
+            {monitor.shiftStatus.toLowerCase() === 'in_progress' && (
+              <RoomClock end={shiftHeaderEnd} />
+            )}
           </div>
         ) : null}
       </section>
@@ -1227,6 +1255,7 @@ export function ProctorAttendancePage() {
 
       {monitor && monitor.shiftId === shiftId && (
         <ExamRecoveryPanel
+          focus={{ ticketId: selectedSeat?.ticketId, target }}
           key={shiftId}
           shiftId={shiftId}
           seats={monitor.seats}
@@ -1259,7 +1288,7 @@ export function ProctorAttendancePage() {
           description="Thử làm mới trang hoặc quay lại danh sách ca để chọn lại."
         />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,34%)] lg:items-start">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,30%)] lg:items-start">
           {renderedSeats.length === 0 ? (
             <EmptyState
               icon={Armchair}
@@ -1275,7 +1304,7 @@ export function ProctorAttendancePage() {
                   value={seatQuery}
                   onChange={(event) => setSeatQuery(event.target.value)}
                   placeholder="Tìm số ghế, MSSV hoặc họ tên…"
-                  className="h-9 min-h-9 w-full rounded-xl border border-[#9EB7D2] bg-white pl-9 pr-3 text-xs text-[#0F2854] sm:max-w-xs"
+                  className="h-9 min-h-9 w-full rounded-xl border border-[#9EB7D2] bg-white pr-3 pl-9 text-xs text-[#0F2854] sm:max-w-xs"
                 />
                 {seatQuery.trim() ? (
                   <span className="text-xs font-medium text-[#1E3A5F] tabular-nums">
@@ -1291,131 +1320,123 @@ export function ProctorAttendancePage() {
                   description="Thử tìm theo số ghế, MSSV hoặc họ tên khác."
                 />
               ) : (
-              <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 @min-[27rem]/seats:grid-cols-3 @min-[38rem]/seats:grid-cols-4">
-                {filteredRenderedSeats.map((seat) => {
-                  const seatLabel = `#${String(seat.seatNumber).padStart(2, '0')}`
-                  if (!isAssignedSeat(seat)) {
-                    return (
-                      <div
-                        key={seat.seatNumber}
-                        aria-label={`Ghế trống ${seatLabel}`}
-                        className="flex min-h-20 w-full items-center justify-center rounded-xl border border-dashed border-[#9EB7D2] bg-white/40 p-3 text-[#496482]"
-                      >
-                        <span className="font-mono text-xs font-bold tracking-wide">
-                          {seatLabel}
-                        </span>
-                      </div>
-                    )
-                  }
-
-                  const liveViolations = Math.max(
-                    seat.violationCount ?? 0,
-                    seat.ticketId ? (liveViolationCountByTicket.get(seat.ticketId) ?? 0) : 0,
-                  )
-                  const latestAlert = seat.ticketId
-                    ? (latestAlertByTicket.get(seat.ticketId) ?? null)
-                    : null
-                  const latestKey = latestAlert ? alertKey(latestAlert) : null
-                  const hasUnreadAlert = Boolean(
-                    seat.ticketId &&
-                    latestKey &&
-                    acknowledgedAlertByTicket[seat.ticketId] !== latestKey,
-                  )
-                  const isSelected = selectedSeat?.seatNumber === seat.seatNumber
-                  const statusMeta = attendanceStatusMeta(seat, recovery)
-                  const alertTitle = latestAlert
-                    ? `${formatSeverityLabel(latestAlert.severity)} · ${formatEventTypeLabel(latestAlert.eventType)}`
-                    : undefined
-                  return (
-                    <button
-                      key={seat.seatNumber}
-                      type="button"
-                      title={hasUnreadAlert ? alertTitle : undefined}
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        if (selectedSeatNumber !== seat.seatNumber) {
-                          resetViolationDraft()
-                        }
-                        setSelectedSeatNumber(seat.seatNumber)
-                        setViolationDetailsError('')
-                        acknowledgeSeatAlerts(seat.ticketId)
-                        const wideScreen =
-                          window.matchMedia?.(WIDE_ROOM_QUERY).matches ?? window.innerWidth >= 1024
-                        setSeatSheetOpen(!wideScreen)
-                      }}
-                      className={cn(
-                        'relative flex min-h-20 w-full min-w-0 flex-col justify-center gap-1.5 rounded-xl border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-150 sm:p-3',
-                        'focus-visible:z-[2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
-                        statusMeta.card,
-                        hasUnreadAlert
-                          ? 'border-[#e35d6a] shadow-[inset_0_0_0_1px_rgba(227,93,106,0.35)]'
-                          : isSelected
-                            ? 'border-[#1C4D8D] bg-[#D7ECFA] shadow-[0_8px_20px_rgba(28,77,141,0.22)] ring-1 ring-[#1C4D8D]'
-                            : 'hover:border-[#1C4D8D] hover:bg-[#E7F3FB]',
-                        isSelected && 'z-[1]',
-                      )}
-                    >
-                      <div className="flex min-w-0 items-start justify-between gap-1.5">
-                        <div className="min-w-0">
-                          <p className="truncate text-[13px] leading-tight font-bold text-[#0F2854]">
-                            {seat.fullName || 'Thí sinh'}
-                          </p>
-                          <p className="mt-0.5 font-mono text-[11px] font-semibold break-all text-[#1C4D8D]">
-                            {seat.studentCode || '—'}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {hasUnreadAlert ? (
-                            <span className="inline-flex size-5 items-center justify-center rounded-full border border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]">
-                              <AlertTriangle className="size-3" aria-hidden="true" />
-                              <span className="sr-only">Cảnh báo chưa xem</span>
-                            </span>
-                          ) : null}
-                          <span className="font-mono text-xs font-black text-[#1C4D8D]">
+                <div className="grid grid-cols-2 gap-2 @min-[27rem]/seats:grid-cols-3 @min-[38rem]/seats:grid-cols-4 @min-[54rem]/seats:grid-cols-6">
+                  {filteredRenderedSeats.map((seat) => {
+                    const seatLabel = `#${String(seat.seatNumber).padStart(2, '0')}`
+                    if (!isAssignedSeat(seat)) {
+                      return (
+                        <div
+                          key={seat.seatNumber}
+                          aria-label={`Ghế trống ${seatLabel}`}
+                          className="flex min-h-20 w-full items-center justify-center rounded-xl border border-dashed border-[#9EB7D2] bg-white/40 p-3 text-[#496482]"
+                        >
+                          <span className="font-mono text-xs font-bold tracking-wide">
                             {seatLabel}
                           </span>
                         </div>
-                      </div>
+                      )
+                    }
 
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span
-                          className={cn(
-                            'inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-bold',
-                            statusMeta.chip,
-                          )}
-                        >
-                          {seat.isSuspended ? (
-                            <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                          ) : seat.isCheckedIn ? (
-                            <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <UserX className="size-3 shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{statusMeta.label}</span>
-                        </span>
-                        {liveViolations > 0 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[#f3c2c8] bg-[#fdecec] px-2 py-0.5 text-[10px] font-bold text-[#b8344b]">
-                            <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />
-                            VP: {liveViolations}
+                    const latestAlert = seat.ticketId
+                      ? (latestAlertByTicket.get(seat.ticketId) ?? null)
+                      : null
+                    const latestKey = latestAlert ? alertKey(latestAlert) : null
+                    const hasUnreadAlert = Boolean(
+                      seat.ticketId &&
+                      latestKey &&
+                      acknowledgedAlertByTicket[seat.ticketId] !== latestKey,
+                    )
+                    const isSelected = selectedSeat?.seatNumber === seat.seatNumber
+                    const statusMeta = attendanceStatusMeta(seat, recovery)
+                    const alertTitle = latestAlert
+                      ? `${formatSeverityLabel(latestAlert.severity)} · ${formatEventTypeLabel(latestAlert.eventType)}`
+                      : undefined
+                    return (
+                      <button
+                        key={seat.seatNumber}
+                        type="button"
+                        title={hasUnreadAlert ? alertTitle : (seat.fullName ?? undefined)}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          if (selectedSeatNumber !== seat.seatNumber) {
+                            resetViolationDraft()
+                          }
+                          setSelectedSeatNumber(seat.seatNumber)
+                          setViolationDetailsError('')
+                          acknowledgeSeatAlerts(seat.ticketId)
+                          const wideScreen =
+                            window.matchMedia?.(WIDE_ROOM_QUERY).matches ??
+                            window.innerWidth >= 1024
+                          setSeatSheetOpen(!wideScreen)
+                        }}
+                        className={cn(
+                          'relative flex min-h-20 w-full min-w-0 flex-col justify-center gap-1.5 rounded-xl border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-150 sm:p-3',
+                          'focus-visible:z-[2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none',
+                          statusMeta.card,
+                          hasUnreadAlert
+                            ? 'border-[#e35d6a] shadow-[inset_0_0_0_1px_rgba(227,93,106,0.35)]'
+                            : isSelected
+                              ? 'border-[#1C4D8D] bg-[#D7ECFA] shadow-[0_8px_20px_rgba(28,77,141,0.22)] ring-1 ring-[#1C4D8D]'
+                              : 'hover:border-[#1C4D8D] hover:bg-[#E7F3FB]',
+                          isSelected && 'z-[1]',
+                        )}
+                      >
+                        <div className="flex min-w-0 items-start justify-between gap-1.5">
+                          <div className="min-w-0">
+                            <p className="truncate text-[13px] leading-tight font-bold text-[#0F2854]">
+                              {seat.fullName || 'Thí sinh'}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] font-semibold break-all text-[#1C4D8D]">
+                              {seat.studentCode || '—'}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {hasUnreadAlert ? (
+                              <span className="inline-flex size-5 items-center justify-center rounded-full border border-[#f3c2c8] bg-[#fdecec] text-[#b8344b]">
+                                <AlertTriangle className="size-3" aria-hidden="true" />
+                                <span className="sr-only">Cảnh báo chưa xem</span>
+                              </span>
+                            ) : null}
+                            <span className="font-mono text-xs font-black text-[#1C4D8D]">
+                              {seatLabel}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={cn(
+                              'inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-bold',
+                              statusMeta.chip,
+                            )}
+                          >
+                            {seat.isSuspended ? (
+                              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                            ) : seat.isCheckedIn ? (
+                              <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <UserX className="size-3 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{statusMeta.label}</span>
                           </span>
-                        ) : null}
-                        {seat.directCheckInVerificationStatus === 'PENDING' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                            <UserCheck className="size-3 shrink-0" aria-hidden="true" />
-                            Cần đối chiếu
-                          </span>
-                        ) : null}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
+
+                          {seat.directCheckInVerificationStatus === 'PENDING' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              <UserCheck className="size-3 shrink-0" aria-hidden="true" />
+                              Cần đối chiếu
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
               )}
             </section>
           )}
 
           {seatDetails && !showSeatSheet ? (
-            <div className="relative hidden self-stretch lg:block">
+            <div className="relative hidden min-h-[min(58vh,32rem)] self-stretch lg:block">
               <aside
                 aria-label="Chi tiết thí sinh"
                 className={cn(ds.section, 'absolute inset-0 flex flex-col overflow-y-auto')}
@@ -1454,7 +1475,12 @@ export function ProctorAttendancePage() {
         onClose={closeDirectVerificationDialog}
         footer={
           <DialogFooter variant="calm">
-            <Button type="button" variant="outline" onClick={closeDirectVerificationDialog} disabled={busy}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={closeDirectVerificationDialog}
+              disabled={busy}
+            >
               Hủy
             </Button>
             <Button
@@ -1462,7 +1488,11 @@ export function ProctorAttendancePage() {
               onClick={() => void confirmDirectVerification()}
               disabled={busy || !directVerificationTarget?.ticketId}
             >
-              {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <UserCheck className="size-4" aria-hidden="true" />}
+              {busy ? (
+                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <UserCheck className="size-4" aria-hidden="true" />
+              )}
               {busy ? 'Đang xác nhận…' : 'Xác nhận đã đối chiếu'}
             </Button>
           </DialogFooter>
@@ -1475,7 +1505,8 @@ export function ProctorAttendancePage() {
               {directVerificationTarget?.studentCode}
             </strong>
             <p className="mt-1.5">
-              Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên. Hành động này được lưu vào nhật ký kiểm toán.
+              Chỉ xác nhận sau khi đã đối chiếu đúng sinh viên. Hành động này được lưu vào nhật ký
+              kiểm toán.
             </p>
           </div>
           <TextareaField
