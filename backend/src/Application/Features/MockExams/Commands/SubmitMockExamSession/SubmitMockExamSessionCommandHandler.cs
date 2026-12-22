@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Common;
@@ -1147,11 +1148,9 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 .Select(c => c.Value)
                 .FirstOrDefaultAsync(lockCt);
 
-            var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-                ? Math.Clamp(parsedBuffer, 10, 300)
-                : (trackedSession.Course is { TranscriptBufferSeconds: > 0 }
-                    ? Math.Clamp(trackedSession.Course.TranscriptBufferSeconds, 10, 300)
-                    : 60);
+            var transcriptBufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+                trackedSession.Course?.TranscriptBufferSeconds,
+                sysBufferStr);
 
             var maxFollowUps = trackedSession.HasFollowUp
                 ? Math.Clamp(trackedSession.Course is { MaxFollowUpQuestions: > 0 } ? trackedSession.Course.MaxFollowUpQuestions : 2, 1, 5)
@@ -1180,7 +1179,8 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 Questions: results.Select(r => r.score).ToList(),
                 CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
                 TranscriptBufferSeconds: transcriptBufferSeconds,
-                MaxFollowUps: maxFollowUps
+                MaxFollowUps: maxFollowUps,
+                ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(trackedSession.Course?.ExamInputMode)
             );
 
             return Result<MockExamScorecardDto>.Success(scorecard);

@@ -18,6 +18,7 @@ public sealed class PracticeSessionDetailDto
     public string Status { get; set; } = null!; // "in_progress" | "completed" | "abandoned" | "timed_out"
     public decimal? TotalScore { get; set; }
     public int TranscriptBufferSeconds { get; set; }
+    public string ExamInputMode { get; set; } = "VoiceWithTranscriptEdit";
     public DateTime StartedAt { get; set; }
     public DateTime? EndedAt { get; set; }
     public string? LivePersona { get; set; }

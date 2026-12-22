@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Practice.Common;
@@ -39,6 +40,7 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
         Stream streamToTranscribe = request.FileStream;
         MemoryStream? bufferStream = null;
         bool isUnverifiedSpoofedStream = false;
+        bool isVoiceOnly = false;
 
         try
         {
@@ -76,27 +78,39 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
             SpeechTranscriptionResult? detailed = null;
 
             var sanitizedVocabularyHint = SpeechVocabularyHintSanitizer.Sanitize(request.VocabularyHint);
-            if (_context is not null && request.SessionId is { } sessionId && request.ActorUserId is { } studentId)
+            if (_context is not null && request.SessionId is { } sessionId && sessionId != Guid.Empty)
             {
-                var sessionCourse = await _context.PracticeSessions
+                var sessionQuery = _context.PracticeSessions
                     .AsNoTracking()
-                    .Where(session => session.Id == sessionId && session.StudentId == studentId)
+                    .Where(session => session.Id == sessionId);
+                if (request.ActorUserId is { } studentId && studentId != Guid.Empty)
+                {
+                    sessionQuery = sessionQuery.Where(session => session.StudentId == studentId);
+                }
+
+                var sessionCourse = await sessionQuery
                     .Select(session => new
                     {
                         ProgramCode = session.Course == null || session.Course.AcademicProgram == null
                             ? null
                             : session.Course.AcademicProgram.Code,
-                        CourseCode = session.Course == null ? null : session.Course.Code
+                        CourseCode = session.Course == null ? null : session.Course.Code,
+                        ExamInputMode = session.Course == null ? null : session.Course.ExamInputMode
                     })
                     .FirstOrDefaultAsync(cancellationToken);
 
-                if (SpeechCourseLanguage.UsesEnglishStt(sessionCourse?.ProgramCode, sessionCourse?.CourseCode))
+                isVoiceOnly = CourseLearningPolicyHelper.IsVoiceOnly(sessionCourse?.ExamInputMode);
+
+                if (request.ActorUserId is { } verifiedStudentId && verifiedStudentId != Guid.Empty)
                 {
-                    sanitizedVocabularyHint = SpeechCourseLanguage.EnglishHint;
-                }
-                else if (SpeechCourseLanguage.IsEnglishHint(sanitizedVocabularyHint))
-                {
-                    sanitizedVocabularyHint = null;
+                    if (SpeechCourseLanguage.UsesEnglishStt(sessionCourse?.ProgramCode, sessionCourse?.CourseCode))
+                    {
+                        sanitizedVocabularyHint = SpeechCourseLanguage.EnglishHint;
+                    }
+                    else if (SpeechCourseLanguage.IsEnglishHint(sanitizedVocabularyHint))
+                    {
+                        sanitizedVocabularyHint = null;
+                    }
                 }
             }
 
@@ -148,7 +162,7 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
 
             if (!string.IsNullOrWhiteSpace(normalizedClient) &&
                 !TranscriptHelper.IsServerConfirmedSilence(detailed, sttException) &&
-                (!isUnverifiedSpoofedStream || TranscriptHelper.IsVerifiedServerTranscript(normalizedClient, request.ActorUserId)))
+                ((!isVoiceOnly && !isUnverifiedSpoofedStream) || TranscriptHelper.IsVerifiedServerTranscript(normalizedClient, request.ActorUserId)))
             {
                 await TryRefreshSessionActivityAsync(request, cancellationToken);
                 return Result<UploadAudioPracticeResponse>.Success(
@@ -176,7 +190,7 @@ public sealed class UploadAudioPracticeCommandHandler : IRequestHandler<UploadAu
                 var finalTranscript = TranscriptHelper.NormalizeOrFallback(request.ClientTranscript, normalized);
 
                 if (!string.IsNullOrWhiteSpace(finalTranscript) &&
-                    (!isUnverifiedSpoofedStream || TranscriptHelper.IsVerifiedServerTranscript(finalTranscript, request.ActorUserId)))
+                    ((!isVoiceOnly && !isUnverifiedSpoofedStream) || TranscriptHelper.IsVerifiedServerTranscript(finalTranscript, request.ActorUserId)))
                 {
                     await TryRefreshSessionActivityAsync(request, cancellationToken);
                     return Result<UploadAudioPracticeResponse>.Success(

@@ -127,7 +127,7 @@ public class GetPracticeSessionQueryHandlerTests
         result.Error.Should().Contain("không tồn tại");
     }
 
-    [Fact(DisplayName = "GetPracticeSessionQuery: Ưu tiên đọc TranscriptBufferSeconds từ SystemConfigs của Admin")]
+    [Fact(DisplayName = "GetPracticeSessionQuery: Ưu tiên Course.TranscriptBufferSeconds (> 0) và fallback về SystemConfigs của Admin khi Course = 0")]
     public async Task Handle_Should_Prioritize_SystemConfig_TranscriptBufferSeconds()
     {
         using var context = CreateDbContext();
@@ -172,10 +172,18 @@ public class GetPracticeSessionQueryHandlerTests
         await context.SaveChangesAsync();
 
         var handler = new GetPracticeSessionQueryHandler(context);
-        var result = await handler.Handle(new GetPracticeSessionQuery(session.Id), CancellationToken.None);
+        var courseOverrideResult = await handler.Handle(new GetPracticeSessionQuery(session.Id), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value.TranscriptBufferSeconds.Should().Be(120);
+        courseOverrideResult.IsSuccess.Should().BeTrue();
+        courseOverrideResult.Value.TranscriptBufferSeconds.Should().Be(60);
+
+        // Khi Course.TranscriptBufferSeconds = 0 -> fallback về SystemConfigs["TranscriptBufferSeconds"] = 120
+        course.TranscriptBufferSeconds = 0;
+        await context.SaveChangesAsync();
+
+        var fallbackResult = await handler.Handle(new GetPracticeSessionQuery(session.Id), CancellationToken.None);
+        fallbackResult.IsSuccess.Should().BeTrue();
+        fallbackResult.Value.TranscriptBufferSeconds.Should().Be(120);
     }
 
     [Fact(DisplayName = "GetPracticeSessionQuery: Chỉ trả về các câu hỏi đã phát sinh trong phiên thay vì toàn bộ câu hỏi của môn học")]
