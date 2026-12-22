@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Practice.Common;
@@ -317,11 +318,10 @@ public sealed class GetPracticeSessionQueryHandler(
             .Select(c => c.Value)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var bufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-            ? Math.Clamp(parsedBuffer, 10, 300)
-            : (session.Course != null && session.Course.TranscriptBufferSeconds > 0
-                ? Math.Clamp(session.Course.TranscriptBufferSeconds, 10, 300)
-                : 60);
+        var bufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+            session.Course?.TranscriptBufferSeconds,
+            sysBufferStr);
+        var examInputMode = CourseLearningPolicyHelper.NormalizeExamInputMode(session.Course?.ExamInputMode);
 
         var result = new PracticeSessionDetailDto
         {
@@ -335,6 +335,7 @@ public sealed class GetPracticeSessionQueryHandler(
             Status = session.Status,
             TotalScore = PracticeSessionTimeoutHelper.ResolveSessionTotalScore(session, sessionAnswers),
             TranscriptBufferSeconds = bufferSeconds,
+            ExamInputMode = examInputMode,
             StartedAt = session.StartedAt,
             EndedAt = session.CompletedAt,
             LivePersona = session.LivePersona,

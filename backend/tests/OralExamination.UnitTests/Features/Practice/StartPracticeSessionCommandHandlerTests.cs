@@ -596,13 +596,13 @@ public class StartPracticeSessionCommandHandlerTests
         sessionInDb!.PracticeMode.Should().Be(expectedPracticeMode);
     }
 
-    [Fact(DisplayName = "16. (SystemConfigs Priority) Ưu tiên đọc TranscriptBufferSeconds từ SystemConfig của Admin thay vì Course")]
+    [Fact(DisplayName = "16. (SystemConfigs Fallback) Dùng TranscriptBufferSeconds từ SystemConfig của Admin khi Course.TranscriptBufferSeconds = 0")]
     public async Task Handle_Should_Prioritize_TranscriptBufferSeconds_From_SystemConfig()
     {
         // Arrange
         using var context = CreateDbContext();
         var (course, student) = await SeedBaseDataAsync(context);
-        course.TranscriptBufferSeconds = 60; // Giá trị của Course
+        course.TranscriptBufferSeconds = 0; // Môn học không override -> fallback về SystemConfig
         await SeedQuestionsAsync(context, course.Id, "easy", 3);
 
         // Admin cấu hình thời gian đệm hệ thống = 45 giây
@@ -631,10 +631,10 @@ public class StartPracticeSessionCommandHandlerTests
         // Assert
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().NotBeNull();
-        result.Value!.TranscriptBufferSeconds.Should().Be(45, "Phải ưu tiên cấu hình Admin từ bảng system_configs");
+        result.Value!.TranscriptBufferSeconds.Should().Be(45, "Fallback về cấu hình Admin từ bảng system_configs khi Course.TranscriptBufferSeconds = 0");
     }
 
-    [Fact(DisplayName = "17. (Fallback BufferSeconds) Fallback về Course.TranscriptBufferSeconds khi chưa có cấu hình trong SystemConfigs")]
+    [Fact(DisplayName = "17. (Course Priority) Ưu tiên Course.TranscriptBufferSeconds (> 0) ghi đè cấu hình SystemConfigs của Admin")]
     public async Task Handle_Should_Fallback_TranscriptBufferSeconds_When_Config_Missing()
     {
         // Arrange
@@ -642,6 +642,15 @@ public class StartPracticeSessionCommandHandlerTests
         var (course, student) = await SeedBaseDataAsync(context);
         course.TranscriptBufferSeconds = 90;
         await SeedQuestionsAsync(context, course.Id, "easy", 3);
+
+        // Admin cấu hình thời gian đệm hệ thống = 45 giây nhưng Course override = 90 giây phải thắng
+        context.SystemConfigs.Add(new SystemConfig
+        {
+            Id = Guid.NewGuid(),
+            Key = "TranscriptBufferSeconds",
+            Value = "45",
+            Description = "Cấu hình thời gian đệm mặc định của Admin"
+        });
         await context.SaveChangesAsync();
 
         var handler = new StartPracticeSessionCommandHandler(context);
@@ -660,7 +669,7 @@ public class StartPracticeSessionCommandHandlerTests
         // Assert
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().NotBeNull();
-        result.Value!.TranscriptBufferSeconds.Should().Be(90, "Fallback về cấu hình của Course khi SystemConfig chưa có");
+        result.Value!.TranscriptBufferSeconds.Should().Be(90, "Course.TranscriptBufferSeconds (> 0) phải ưu tiên hơn SystemConfig của Admin");
     }
 
     [Theory(DisplayName = "18. MF-01 Anti-Leak: Cả 3 chế độ (OnDemand, Progressive, SingleDifficulty) chỉ trả về CriterionName, tuyệt đối không lộ Description")]

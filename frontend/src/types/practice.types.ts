@@ -114,6 +114,7 @@ export interface PracticeSessionConfig {
   selectedDifficulties: PracticeDifficulty[]
   questionCount: number | null
   microphoneName: string
+  examInputMode?: ExamInputMode
 }
 
 export interface CourseDto {
@@ -194,6 +195,7 @@ export interface StartPracticeSessionRequest {
 export interface StartPracticeSessionResponse {
   sessionId: string
   transcriptBufferSeconds: number
+  examInputMode?: ExamInputMode
   questions: PracticeQuestion[]
 }
 
@@ -262,6 +264,7 @@ export interface PracticeSessionDetail {
   status: PracticeSessionStatus
   totalScore?: number | null
   transcriptBufferSeconds: number
+  examInputMode?: ExamInputMode
   startedAt: string
   endedAt: string | null
   questions: PracticeQuestion[]
@@ -330,6 +333,7 @@ export interface PracticeRuntimeConfigDto {
   maxPracticeFollowUpQuestions: number
   sessionInactivityTimeoutMinutes: number
   transcriptBufferSeconds: number
+  examInputMode?: ExamInputMode
   courseId?: string | null
   liveEnabled?: boolean
   liveMaxSessionsPerCoursePerDay?: number
