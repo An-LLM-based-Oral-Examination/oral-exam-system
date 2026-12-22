@@ -729,6 +729,58 @@ describe('officialExamService MF-04 contract', () => {
       reason: 'Đã đối soát dữ liệu và đổi sang máy dự phòng.',
       dataReconciliationConfirmed: true,
     })
+
+    post.mockResolvedValueOnce({
+      data: {
+        ticketId,
+        shiftId,
+        studentCode: 'SE170001',
+        seatNumber: 4,
+        previousDeviceId: 'BYOD-OLD-123456789',
+        deviceUnlockCount: 3,
+        unlockedBy: 'eo-1',
+        unlockedAt: '2026-11-20T08:30:00.000Z',
+        reason: 'Gỡ khóa để thí sinh thi tiếp trên thiết bị hiện tại.',
+      },
+    } as never)
+
+    await officialExamService.unlockTicketDevice(
+      ticketId,
+      'Gỡ khóa để thí sinh thi tiếp trên thiết bị hiện tại.',
+      true,
+      false,
+    )
+    expect(post).toHaveBeenLastCalledWith(`/official-exams/tickets/${ticketId}/unlock-device`, {
+      reason: 'Gỡ khóa để thí sinh thi tiếp trên thiết bị hiện tại.',
+      dataReconciliationConfirmed: true,
+      requireDeviceChange: false,
+    })
+
+    post.mockResolvedValueOnce({
+      data: {
+        ticketId,
+        shiftId,
+        studentCode: 'SE170001',
+        seatNumber: 4,
+        previousDeviceId: 'BYOD-OLD-123456789',
+        deviceUnlockCount: 4,
+        unlockedBy: 'eo-1',
+        unlockedAt: '2026-11-20T08:35:00.000Z',
+        reason: 'Chuyển thí sinh sang máy dự phòng mới.',
+      },
+    } as never)
+
+    await officialExamService.unlockTicketDevice(
+      ticketId,
+      'Chuyển thí sinh sang máy dự phòng mới.',
+      false,
+      true,
+    )
+    expect(post).toHaveBeenLastCalledWith(`/official-exams/tickets/${ticketId}/unlock-device`, {
+      reason: 'Chuyển thí sinh sang máy dự phòng mới.',
+      dataReconciliationConfirmed: false,
+      requireDeviceChange: true,
+    })
   })
 
   it('M4-6: does not fabricate feSession from existingSessionId when only reSession exists', async () => {

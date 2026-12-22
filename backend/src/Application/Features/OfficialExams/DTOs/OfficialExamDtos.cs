@@ -836,6 +836,7 @@ public sealed class UnlockExamTicketDeviceRequest
     public bool DataReconciliationConfirmed { get; set; }
     public bool ReconciliationConfirmed { get; set; }
     public string? ReconciliationNote { get; set; }
+    public bool? RequireDeviceChange { get; set; }
 }
 
 public sealed record UnlockExamTicketDeviceResponse(

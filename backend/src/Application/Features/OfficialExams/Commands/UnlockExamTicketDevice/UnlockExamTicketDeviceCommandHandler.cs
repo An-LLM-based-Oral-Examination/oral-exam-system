@@ -115,7 +115,9 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 var previousDeviceId = ticket.DeviceId;
                 var previousStatus = ticket.Status;
                 var previousResumeState = ticket.ResumeState;
-                var deviceChangeRequired = !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase);
+                var defaultRequireDeviceChange = !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(previousResumeState, "BLOCKED", StringComparison.Ordinal);
+                var deviceChangeRequired = request.RequireDeviceChange ?? defaultRequireDeviceChange;
                 var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
                     .AsNoTracking()
                     .Where(l => l.TicketId == ticket.Id)

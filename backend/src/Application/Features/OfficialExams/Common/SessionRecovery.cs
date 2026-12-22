@@ -37,6 +37,14 @@ public sealed partial class RecoveryHandler
             var lastSyncUtc = TicketSectionClockHelper.AsUtc(ticket.LastSyncAt.Value);
             if (detected < lastSyncUtc)
             {
+                if ((lastSyncUtc - detected).TotalSeconds > OfficialExamRules.MaxRecoveryDetectedRollbackSeconds)
+                {
+                    AuditSession(item.Id, ticket.StudentId,
+                        new RecoveryDecision(InvalidCaptureTime,
+                            $"Thời điểm phát hiện sự cố lùi quá {OfficialExamRules.MaxRecoveryDetectedRollbackSeconds} giây so với lần đồng bộ gần nhất. Tính từ lúc giám thị chuyển yêu cầu."), now);
+                    return;
+                }
+
                 detected = lastSyncUtc <= now ? lastSyncUtc : now;
             }
         }
@@ -157,7 +165,11 @@ public sealed partial class RecoveryHandler
         var rawSeconds = Math.Max(0, (int)(now - detectedAt).TotalSeconds);
 
         var maxByNextShift = await SecondsBeforeNextShiftAsync(db, ticket, deadline.Value, ct);
-        var seconds = Math.Min(rawSeconds, maxByNextShift);
+        var priorRecoverySeconds = incidents
+            .Where(i => i.Id != item.Id && i.Kind == "SESSION_INTERRUPTED" && i.CompensationSeconds > 0)
+            .Sum(i => i.CompensationSeconds);
+        var remainingRecoveryCap = Math.Max(0, OfficialExamRules.MaxRecoveryCompensatedSeconds - priorRecoverySeconds);
+        var seconds = Math.Min(rawSeconds, Math.Min(maxByNextShift, remainingRecoveryCap));
 
         var newTicketDeadline = deadline.Value.AddSeconds(seconds);
         ticket.CompensatedSeconds += seconds;

@@ -483,4 +483,89 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
 
     expect(await screen.findByRole('alert')).toBeInTheDocument()
   })
+
+  it('D6: passes ticketStatus and resumeState to UnlockDeviceDialog so LOCKED non-blocked seat defaults to same-device mode', async () => {
+    vi.mocked(proctorService.getShiftAttendance).mockResolvedValue({
+      shiftId: 'shift-mon-d6',
+      shiftName: 'Ca Giám Sát D6',
+      roomLab: 'LAB-105',
+      shiftStatus: 'in_progress',
+      startTime: '2026-11-20T08:00:00.000Z',
+      endTime: '2026-11-20T09:30:00.000Z',
+      totalSeats: 24,
+      assignedTicketsCount: 1,
+      checkedInCount: 1,
+      inProgressCount: 0,
+      submittedCount: 0,
+      suspendedCount: 0,
+      seats: [
+        {
+          seatNumber: 1,
+          ticketId: 'ticket-locked-d6',
+          studentId: 'stu-1',
+          studentCode: 'SE180111',
+          fullName: 'SV Bị Tự Khóa',
+          isOccupied: true,
+          isCheckedIn: true,
+          status: 'LOCKED',
+          isSuspended: false,
+          suspensionReason: null,
+          ipAddress: null,
+          checkedInAt: '2026-11-20T08:01:00.000Z',
+          submittedAt: null,
+          deviceId: 'DEVICE-D6-01',
+          deviceUnlockCount: 0,
+          violationCount: 4,
+        },
+      ],
+    })
+    vi.mocked(officialExamService.unlockTicketDevice).mockResolvedValue({
+      ticketId: 'ticket-locked-d6',
+      shiftId: 'shift-mon-d6',
+      studentCode: 'SE180111',
+      seatNumber: 1,
+      previousDeviceId: 'DEVICE-D6-01',
+      deviceUnlockCount: 1,
+      unlockedBy: 'eo-1',
+      unlockedAt: '2026-11-20T08:12:00.000Z',
+      reason: 'Gỡ khóa cho thí sinh tiếp tục trên thiết bị hiện tại.',
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/monitor/shift-mon-d6']}>
+        <Routes>
+          <Route
+            path="/examination-officer/monitor/:shiftId"
+            element={<ExaminationOfficerShiftMonitorPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const unlockButton = await screen.findByRole('button', { name: 'Mở khóa máy' })
+    await waitFor(() => expect(unlockButton).toBeEnabled())
+    fireEvent.click(unlockButton)
+
+    const dialog = await screen.findByRole('dialog', { name: /Mở khóa thiết bị cho thí sinh/i })
+    expect(
+      within(dialog).getByRole('radio', {
+        name: 'Mở khóa tiếp tục thi trên thiết bị hiện tại',
+      }),
+    ).toBeChecked()
+
+    const reason = 'Gỡ khóa cho thí sinh tiếp tục trên thiết bị hiện tại.'
+    fireEvent.change(within(dialog).getByLabelText(/Lý do mở khóa thiết bị/i), {
+      target: { value: reason },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Xác nhận mở khóa thiết bị/i }))
+
+    await waitFor(() =>
+      expect(officialExamService.unlockTicketDevice).toHaveBeenCalledWith(
+        'ticket-locked-d6',
+        reason,
+        false,
+        false,
+      ),
+    )
+  })
 })

@@ -40,6 +40,13 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             return Result<StudentWorkstationTicketResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<StudentWorkstationTicketResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
         var actor = await _context.Users.AsNoTracking()
             .FirstOrDefaultAsync(user => user.Id == request.ActorUserId, cancellationToken);
         if (actor is null || !actor.IsActive || actor.Role != UserRole.Student)

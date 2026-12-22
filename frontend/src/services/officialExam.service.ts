@@ -2419,12 +2419,16 @@ export const officialExamService = {
     ticketId: string,
     reason: string,
     dataReconciliationConfirmed = false,
+    requireDeviceChange?: boolean,
   ): Promise<UnlockTicketDeviceResponse> {
     const response = await apiClient.post<unknown>(
       `/official-exams/tickets/${encodeURIComponent(ticketId)}/unlock-device`,
       {
         reason: reason.trim(),
         dataReconciliationConfirmed: Boolean(dataReconciliationConfirmed),
+        ...(requireDeviceChange !== undefined
+          ? { requireDeviceChange: Boolean(requireDeviceChange) }
+          : {}),
       },
     )
     const record = requireRecord(
