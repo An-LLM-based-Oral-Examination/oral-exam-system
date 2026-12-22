@@ -98,12 +98,6 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                                     required = maxAllowed.Value;
                                 }
                             }
-                            else
-                            {
-                                return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                                    ? $"UNPROCESSABLE: Xóa ca thi làm số ca còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required})."
-                                    : $"UNPROCESSABLE: Xóa ca thi làm trần sức chứa bộ đề còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required}).");
-                            }
                         }
 
                         var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
