@@ -120,6 +120,13 @@ type ManualFieldErrors = {
 
 const NON_NEGATIVE_INT_PATTERN = /^\d*$/
 const BLOCKED_INTEGER_KEYS = new Set(['-', '+', '.', ',', 'e', 'E'])
+const AI_COMPLEX_EXAM_ARCHETYPES = new Set([
+  'STIMULUS_MULTI_ORAL',
+  'AUDIO_PROMPT_ORAL',
+  'ORAL_CLOZE_READ_ALOUD',
+  'ORAL_REPRODUCTION',
+  'AI_ROLEPLAY',
+])
 
 function buildWritingWordLimitsJson(minRaw: string, maxRaw: string): string | null {
   const minTrim = minRaw.trim()
@@ -399,6 +406,8 @@ export function CreatePracticeQuestionForm({
   const requiresAudioStimulus = false
   const showAudioField = supportsAudioStimulus
   const isReadingWordsArchetype = isExamScope && selectedArchetype === 'ORAL_CLOZE_READ_ALOUD'
+  const isComplexExamAiArchetype =
+    isExamScope && AI_COMPLEX_EXAM_ARCHETYPES.has(selectedArchetype)
   const requiresSubItems =
     isExamScope &&
     (selectedArchetype === 'STIMULUS_MULTI_ORAL' ||
@@ -730,16 +739,18 @@ export function CreatePracticeQuestionForm({
     if (generation) setCourseId(generation.courseId)
     const normalizedCloCode = (question.cloCode ?? '').trim().toLocaleLowerCase()
     setSelectedCloId(
-      findGeneratedClo(question)?.id ??
-        (question.cloId
-          ? availableClos.find((clo) => clo.id === question.cloId)?.id
-          : undefined) ??
-        (normalizedCloCode
-          ? availableClos.find(
-              (clo) => (clo.cloCode ?? '').trim().toLocaleLowerCase() === normalizedCloCode,
-            )?.id
-          : undefined) ??
-        '',
+      isEnglishCourse
+        ? ''
+        : findGeneratedClo(question)?.id ??
+            (question.cloId
+              ? availableClos.find((clo) => clo.id === question.cloId)?.id
+              : undefined) ??
+            (normalizedCloCode
+              ? availableClos.find(
+                  (clo) => (clo.cloCode ?? '').trim().toLocaleLowerCase() === normalizedCloCode,
+                )?.id
+              : undefined) ??
+            '',
     )
     setTitle(question.title)
     setContent(question.content)
@@ -766,6 +777,8 @@ export function CreatePracticeQuestionForm({
     setSavedQuestionId('')
     setImageUrl(null)
     setImageDescription('')
+    setSubItems(requiresSubItems && !isReadingWordsArchetype ? createEmptySubItems(1) : [])
+    setSubItemErrors({})
     if (fileInputRef.current) fileInputRef.current.value = ''
     setManualErrors({})
     setCriterionErrors({})
@@ -845,9 +858,22 @@ export function CreatePracticeQuestionForm({
         }
       }
       if (isReadingWordsArchetype) {
-        const blanks = [...content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
-        if (blanks.length === 0 || blanks.length !== subItems.length) {
+        const blankPattern = /\[([1-9]\d?):([A-Za-z'-]*_+)\]/g
+        const blanks = [...content.matchAll(blankPattern)]
+        const passages = content
+          .trim()
+          .split(/\r?\n[ \t]*\r?\n+/)
+          .map((passage) => passage.trim())
+          .filter(Boolean)
+        const emptyPassageIndex = passages.findIndex(
+          (passage) => !/\[([1-9]\d?):([A-Za-z'-]*_+)\]/.test(passage),
+        )
+        if (blanks.length === 0 || subItems.length === 0) {
           errors.items = 'Vui lòng bôi đen tạo ít nhất 1 chỗ khuyết trong đoạn văn.'
+        } else if (emptyPassageIndex >= 0) {
+          errors.items = `Đoạn văn ${emptyPassageIndex + 1} chưa có chỗ khuyết nào. Mỗi đoạn đọc điền khuyết cần ít nhất 1 chỗ khuyết.`
+        } else if (blanks.length !== subItems.length) {
+          errors.items = 'Số chỗ khuyết trong đoạn văn phải khớp với danh sách từ khuyết.'
         } else if (subItems.some((item) => !/^[A-Za-z'-]+$/.test(item.promptText.trim()))) {
           errors.items =
             'Mỗi chỗ khuyết chỉ được ẩn đúng 1 từ đơn tiếng Anh (không chứa khoảng trắng).'
@@ -1129,8 +1155,6 @@ export function CreatePracticeQuestionForm({
     if (!isUuid(courseId.trim())) errors.courseId = 'Vui lòng chọn môn học hợp lệ.'
     if (!isEnglishCourse && selectedClos.length === 0) {
       errors.clo = 'Chọn ít nhất một CLO của môn học.'
-    } else if (isEnglishCourse && availableClos.length === 0) {
-      errors.clo = 'Môn tiếng Anh chưa có CLO để sinh tự động — vui lòng dùng tab Tạo thủ công.'
     }
     if (isExamScope && !availableQuestionTypes.some((qt) => qt.id === selectedQuestionTypeId)) {
       errors.questionTypeId =
@@ -1176,11 +1200,13 @@ export function CreatePracticeQuestionForm({
       setGeneratedClos(selectedClos)
       setStep(2)
       setSelectedGenerated(
-        new Set(
-          result.questions
-            .filter((question) => getGeneratedQuestionValidity(question))
-            .map((question) => question.tempId),
-        ),
+        isComplexExamAiArchetype
+          ? new Set()
+          : new Set(
+              result.questions
+                .filter((question) => getGeneratedQuestionValidity(question))
+                .map((question) => question.tempId),
+            ),
       )
     } catch (generationError) {
       toast.error(getErrorMessage(generationError))
@@ -1190,7 +1216,13 @@ export function CreatePracticeQuestionForm({
   }
 
   const toggleGeneratedQuestion = (question: GeneratedQuestionDraft) => {
-    if (!getGeneratedQuestionValidity(question) || savedGeneratedIds.has(question.tempId)) return
+    if (
+      isComplexExamAiArchetype ||
+      !getGeneratedQuestionValidity(question) ||
+      savedGeneratedIds.has(question.tempId)
+    ) {
+      return
+    }
     setSelectedGenerated((current) => {
       const next = new Set(current)
       if (next.has(question.tempId)) next.delete(question.tempId)
@@ -1215,6 +1247,12 @@ export function CreatePracticeQuestionForm({
   }
 
   const saveGeneratedDrafts = async () => {
+    if (isComplexExamAiArchetype) {
+      toast.error(
+        'Loại câu hỏi thi thật này yêu cầu câu hỏi con hoặc cấu hình đặc thù. Vui lòng bấm "Chỉnh sửa trước khi lưu" trên từng câu để bổ sung đầy đủ trước khi lưu.',
+      )
+      return
+    }
     if (!generation || selectedGenerated.size === 0 || isSavingGenerated || savingGeneratedRef.current) return
     if (!isUuid(user?.id ?? '')) {
       toast.error(SESSION_INVALID_MESSAGE)
@@ -1609,7 +1647,7 @@ export function CreatePracticeQuestionForm({
           </button>
         ) : (
           <button type="button" onClick={() => void saveGeneratedDrafts()}
-            disabled={dialogBusy || selectedGenerated.size === 0} className={cn(ds.primaryButton, 'border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
+            disabled={dialogBusy || selectedGenerated.size === 0 || isComplexExamAiArchetype} className={cn(ds.primaryButton, 'border border-transparent enabled:hover:border-[#0F2854] enabled:hover:bg-[#0F2854]')}>
             {isSavingGenerated
               ? 'Đang lưu…'
               : isDepartmentHead
@@ -2615,16 +2653,9 @@ export function CreatePracticeQuestionForm({
                     />
                     <FieldError message={aiErrors.numberOfQuestions} />
                   </label>
-                  {availableClos.length === 0 ? (
-                    <div className="rounded-xl border border-[#e7c48a] bg-[#fff8eb] px-3 py-2 text-xs text-[#8d5712]">
-                      Môn tiếng Anh này chưa có CLO để sinh tự động bằng AI — vui lòng chuyển sang
-                      tab <strong>Tạo thủ công</strong>.
-                    </div>
-                  ) : (
-                    <p className="text-xs text-[#1E3A5F]">
-                      Môn tiếng Anh không yêu cầu chọn CLO, Bloom hay phân bổ độ khó thủ công.
-                    </p>
-                  )}
+                  <p className="text-xs text-[#1E3A5F]">
+                    Môn tiếng Anh không yêu cầu chọn CLO, Bloom hay phân bổ độ khó thủ công.
+                  </p>
                   <FieldError message={aiErrors.clo} />
                 </div>
               ) : (
@@ -2753,7 +2784,7 @@ export function CreatePracticeQuestionForm({
                 <button
                   type="button"
                   onClick={() => void saveGeneratedDrafts()}
-                  disabled={selectedGenerated.size === 0 || isSavingGenerated}
+                  disabled={selectedGenerated.size === 0 || isSavingGenerated || isComplexExamAiArchetype}
                   className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#1C4D8D] px-4 text-xs font-bold text-white shadow-[0_8px_20px_rgba(28,77,141,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none border border-transparent enabled:hover:border-[#1C4D8D]"
                 >
                   {isSavingGenerated ? (
@@ -2767,6 +2798,16 @@ export function CreatePracticeQuestionForm({
                 </button>
                 )}
               </div>
+
+              {isComplexExamAiArchetype && (
+                <div
+                  className="mx-4 mt-4 rounded-2xl border border-[#e7c48a] bg-[#fff8eb] p-4 text-xs leading-relaxed font-semibold text-[#8d5712]"
+                  role="alert"
+                >
+                  Loại câu hỏi thi thật này ({selectedArchetypeMeta.label}) yêu cầu câu hỏi con hoặc cấu hình đặc thù nên không thể lưu trực tiếp từ bản nháp phẳng của AI. Hãy bấm{' '}
+                  <strong>Chỉnh sửa trước khi lưu</strong> trên từng câu để bổ sung câu hỏi con/cấu hình rồi lưu.
+                </div>
+              )}
 
               {aiNotice && (
                 <div
@@ -2809,7 +2850,7 @@ export function CreatePracticeQuestionForm({
                           <input
                             type="checkbox"
                             checked={selected}
-                            disabled={!valid || alreadySaved}
+                            disabled={!valid || alreadySaved || isComplexExamAiArchetype}
                             onChange={() => toggleGeneratedQuestion(question)}
                             className="mt-0.5 size-4 accent-[#4988C4] disabled:cursor-not-allowed disabled:opacity-40"
                           />

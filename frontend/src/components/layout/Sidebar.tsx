@@ -100,6 +100,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { label: 'Soạn đề thi', path: '/lecturer/exam-authoring', icon: FilePenLine },
     { group: 'Công tác chấm thi', label: 'Hậu kiểm theo ca', path: ROUTE_PATHS.lecturer.audit, icon: FileCheck2 },
     { group: 'Công tác chấm thi', label: 'Chấm phúc khảo', path: ROUTE_PATHS.lecturer.appeals, icon: ClipboardCheck },
+    { label: 'Ca coi thi', path: ROUTE_PATHS.proctor.shifts, icon: CalendarDays },
   ],
   DepartmentHead: [
     { label: 'Tổng quan', path: ROUTE_PATHS.departmentHead.dashboard, icon: LayoutDashboard, end: true },

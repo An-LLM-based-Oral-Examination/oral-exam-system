@@ -66,7 +66,8 @@ public sealed class GetTicketCheckInPhotoUrlQueryHandler(
             UserRole.Student => ticket.StudentId == actor.Id,
             UserRole.Proctor => ticket.Shift is not null && ticket.Shift.ProctorUserId == actor.Id,
             UserRole.ExaminationOfficer => true,
-            UserRole.Lecturer => (ticket.Shift is not null && ticket.Shift.ExaminerUserId == actor.Id)
+            UserRole.Lecturer => (ticket.Shift is not null
+                    && (ticket.Shift.ExaminerUserId == actor.Id || ticket.Shift.ProctorUserId == actor.Id))
                 || await context.AppealRequests
                     .AsNoTracking()
                     .AnyAsync(

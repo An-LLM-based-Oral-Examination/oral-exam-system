@@ -131,6 +131,21 @@ public sealed class CreateOfficialExamSessionCommandHandler : IRequestHandler<Cr
             ? "Thi lại (RE)"
             : "Thi lần 1 (FE)";
 
+        var duplicateExists = await _context.OfficialExamSessions
+            .AsNoTracking()
+            .AnyAsync(
+                s => s.CourseId == request.CourseId
+                    && s.ExamAttemptType == normalizedAttemptType
+                    && (s.SemesterId == effectiveSemesterId
+                        || (effectiveSemesterId == course.SemesterId && s.SemesterId == Guid.Empty)),
+                cancellationToken);
+
+        if (duplicateExists)
+        {
+            return Result<OfficialExamSessionResponse>.Failure(
+                $"CONFLICT: Môn {course.Code} đã có đợt {attemptDisplayLabel} trong học kỳ này. Nếu muốn tạo lại, vui lòng xóa đợt {attemptDisplayLabel} hiện có trước khi xuất bản mở ca thi.");
+        }
+
         if (request.ExamStructureId.HasValue && request.ExamStructureId.Value != Guid.Empty)
         {
             var structureMatchesCourse = await _context.ExamStructures.AnyAsync(

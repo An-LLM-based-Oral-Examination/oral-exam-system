@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarDays, Clock3, DoorOpen, RefreshCw, Ticket } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift } from '@/types/officialExam.types'
 import { cn } from '@/lib/utils'
@@ -124,8 +125,11 @@ export function ProctorShiftsPage() {
     setLoading(true)
     setError('')
     try {
+      const normalizedRole = canonicalRole(userRole)
       const query =
-        userRole === 'Proctor' || userRole === 'proctor' ? { proctorUserId: userId } : undefined
+        normalizedRole === 'Proctor' || normalizedRole === 'Instructor'
+          ? { proctorUserId: userId }
+          : undefined
       const list = await officialExamService.getShifts(query)
       if (epoch !== epochRef.current) return
       setShifts(sortShifts(Array.isArray(list) ? list : []))

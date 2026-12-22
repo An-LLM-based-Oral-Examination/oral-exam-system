@@ -7,6 +7,7 @@ import { ExaminationOfficerLayout } from '@/layouts/ExaminationOfficerLayout'
 import { RoleRouteErrorBoundary, RouterErrorElement } from '@/components/common/ErrorBoundary'
 import { LegacyRoleRouteLayout } from '@/routes/LegacyRoleRouteLayout'
 import { ProtectedRoute } from '@/routes/ProtectedRoute'
+import { ProctorRouteLayout } from '@/routes/ProctorRouteLayout'
 import { ProfileRouteLayout } from '@/routes/ProfileRouteLayout'
 import { RoleBasedRedirect } from '@/routes/RoleBasedRedirect'
 import {
@@ -365,14 +366,8 @@ export const appRoutes = createRoutesFromElements(
       </Route>
 
       {/* Proctor portal: attendance, seat monitor and anti-cheat violation logging */}
-      <Route element={<ProtectedRoute allowedRoles={['Proctor']} />}>
-        <Route
-          element={
-            <AppLayout
-              showSidebar={false}
-            />
-          }
-        >
+      <Route element={<ProtectedRoute allowedRoles={['Proctor', 'Instructor']} />}>
+        <Route element={<ProctorRouteLayout />}>
           <Route
             element={
               <RoleRouteErrorBoundary portalLabel="Cổng Giám thị">

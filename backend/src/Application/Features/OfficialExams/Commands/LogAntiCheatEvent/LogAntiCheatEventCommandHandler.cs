@@ -36,7 +36,7 @@ public sealed class LogAntiCheatEventCommandHandler(
             .Select(u => new { u.Id, u.Role })
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (actor is null || actor.Role is not (UserRole.Student or UserRole.Proctor or UserRole.DepartmentHead or UserRole.ExaminationOfficer))
+        if (actor is null || actor.Role is not (UserRole.Student or UserRole.Proctor or UserRole.Lecturer or UserRole.DepartmentHead or UserRole.ExaminationOfficer))
         {
             return Result<ExamAntiCheatLogDto>.Failure(
                 "FORBIDDEN: Bạn không có quyền ghi nhận sự kiện an ninh phòng thi.");

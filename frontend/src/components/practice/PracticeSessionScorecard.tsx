@@ -206,9 +206,10 @@ function computeEffectiveQuestionScore(
 
   const avgFu = fuScores.reduce((acc, s) => acc + s, 0) / fuScores.length
   if (avgFu >= mainScore) {
-    return Math.max(mainScore, ...fuScores)
+    return Math.min(10, Math.max(0, Math.round(Math.max(mainScore, ...fuScores) * 100) / 100))
   }
-  return Math.min(10, Math.max(0, Math.round((mainScore * 0.7 + avgFu * 0.3) * 100) / 100))
+  const weighted = Math.round((mainScore * 0.7 + avgFu * 0.3) * 100) / 100
+  return Math.min(10, Math.max(0, Math.max(mainScore, weighted)))
 }
 
 export function PracticeSessionScorecard({ session }: { session: PracticeSessionDetail }) {

@@ -71,7 +71,8 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.TicketLocked);
         }
 
-        if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        var isLobbyScheduledTicket = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.Ordinal);
+        if (!isLobbyScheduledTicket && !string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
@@ -82,16 +83,36 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
         }
 
         var nowUtc = TicketSectionClockHelper.AsUtc(_clock.GetUtcNow().UtcDateTime);
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
-        if (shiftWindowError is not null)
-        {
-            return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
-        }
-
-        if (!ticket.Shift.IsExamPublished
-            || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+        if (ticket.Shift.StartTime != default && nowUtc < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime))
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+        }
+
+        if (isLobbyScheduledTicket)
+        {
+            if (!ticket.Shift.IsExamPublished || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
+            {
+                return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+            }
+
+            if (ticket.Shift.EndTime != default && nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
+            {
+                return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftClosed);
+            }
+        }
+        else
+        {
+            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+            if (shiftWindowError is not null)
+            {
+                return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
+            }
+
+            if (!ticket.Shift.IsExamPublished
+                || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+            }
         }
 
         if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)

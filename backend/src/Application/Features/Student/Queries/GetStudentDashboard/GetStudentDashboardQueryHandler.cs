@@ -80,6 +80,8 @@ public sealed class GetStudentDashboardQueryHandler(
             .AsNoTracking()
             .Include(ps => ps.Answers)
                 .ThenInclude(a => a.AiEvaluations)
+                    .ThenInclude(e => e.Details)
+                        .ThenInclude(d => d.Criterion)
             .AsSplitQuery()
             .Where(ps => ps.StudentId == request.StudentId)
             .ToListAsync(cancellationToken);

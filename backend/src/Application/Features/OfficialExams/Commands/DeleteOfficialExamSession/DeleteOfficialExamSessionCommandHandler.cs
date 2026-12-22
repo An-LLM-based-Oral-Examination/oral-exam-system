@@ -75,9 +75,12 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             .Where(sh => sh.SessionId == session.Id)
             .ToListAsync(cancellationToken);
 
-        if (sessionShifts.Any(sh => !string.Equals(sh.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase)))
+        if (sessionShifts.Any(sh =>
+                sh.IsExamPublished
+                || (!string.Equals(sh.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(sh.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase))))
         {
-            return Result.Failure("CONFLICT: Kỳ thi đã có ca thi phòng Lab đang hoạt động, không thể xóa.");
+            return Result.Failure("CONFLICT: Kỳ thi đã có ca thi đã xuất bản đề hoặc đã mở thi, không thể xóa.");
         }
 
         var sessionShiftIds = sessionShifts.Select(sh => sh.Id).ToList();
@@ -141,8 +144,10 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             context.OfficialExamCandidates.RemoveRange(unallocatedCandidates);
         }
 
-        var deletedCancelledShiftCount = sessionShifts.Count;
-        if (deletedCancelledShiftCount > 0)
+        var deletedCancelledShiftCount = sessionShifts.Count(sh =>
+            string.Equals(sh.Status, ExamShiftWindow.Cancelled, StringComparison.OrdinalIgnoreCase));
+        var deletedDraftShiftCount = sessionShifts.Count - deletedCancelledShiftCount;
+        if (sessionShifts.Count > 0)
         {
             context.RealExamSessionShifts.RemoveRange(sessionShifts);
         }
@@ -159,7 +164,8 @@ public sealed class DeleteOfficialExamSessionCommandHandler(IApplicationDbContex
             session.RequiredSetCount,
             session.PreparationRequestedAt,
             clearedCandidateCount,
-            deletedCancelledShiftCount
+            deletedCancelledShiftCount,
+            deletedDraftShiftCount
         });
 
         var revokedSessionSets = await context.OfficialExamSessionSets

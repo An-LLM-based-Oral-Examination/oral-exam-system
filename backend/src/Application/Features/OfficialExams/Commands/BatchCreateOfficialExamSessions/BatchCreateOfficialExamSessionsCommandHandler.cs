@@ -185,7 +185,6 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
             .AsNoTracking()
             .Where(session =>
                 requestedCourseIds.Contains(session.CourseId)
-                && session.Status.ToLower() == "scheduled"
                 && (session.SemesterId == semester.Id
                     || (session.SemesterId == Guid.Empty && session.Course.SemesterId == semester.Id)))
             .Select(session => new { session.Id, session.CourseId, session.ExamAttemptType, session.Title })
@@ -194,6 +193,20 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
         var existingSessionKeys = existingSessionsInSemester
             .Select(session => (session.CourseId, (session.ExamAttemptType ?? OfficialExamAttemptType.FinalExam).ToUpperInvariant()))
             .ToHashSet();
+
+        var conflictedItems = courseItems
+            .Where(item => existingSessionKeys.Contains((item.CourseId, item.AttemptType)))
+            .ToList();
+
+        if (!request.SkipExisting && conflictedItems.Count > 0)
+        {
+            var conflictedLabels = conflictedItems
+                .Select(item => $"{eligibleCourseMap[item.CourseId].Code} ({item.AttemptType})")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase);
+            return Result<BatchCreateOfficialExamSessionsResponse>.Failure(
+                $"CONFLICT: Đợt thi ({string.Join(", ", conflictedLabels)}) đã tồn tại trong học kỳ {semester.Code}.");
+        }
 
         var activeStructures = await context.ExamStructures
             .AsNoTracking()
@@ -207,7 +220,6 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         var activeStructureByCourse = activeStructures
             .GroupBy(structure => structure.CourseId)
-            .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.First().Id);
 
         var createdEntities = new List<OfficialExamSession>();
@@ -215,7 +227,7 @@ public sealed class BatchCreateOfficialExamSessionsCommandHandler(IApplicationDb
 
         foreach (var item in courseItems)
         {
-            if (request.SkipExisting && existingSessionKeys.Contains((item.CourseId, item.AttemptType)))
+            if (existingSessionKeys.Contains((item.CourseId, item.AttemptType)))
             {
                 continue;
             }

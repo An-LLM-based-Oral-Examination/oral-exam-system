@@ -52,6 +52,12 @@ public sealed class UpdateAcademicProgramCommandHandler(
                 $"CONFLICT: Mã chương trình đào tạo '{normalizedCode}' đã tồn tại trong hệ thống.");
         }
 
+        if (program.IsActive && !request.IsActive && program.Courses.Any(c => c.IsActive))
+        {
+            return Result<AcademicProgramDto>.Failure(
+                "CONFLICT: Không thể vô hiệu hóa ngành đào tạo khi vẫn còn môn học đang hoạt động thuộc ngành này.");
+        }
+
         var oldSummary =
             $"code={program.Code};name={program.Name};departmentHeadUserId={program.DepartmentHeadUserId?.ToString() ?? "null"};isActive={program.IsActive}";
 

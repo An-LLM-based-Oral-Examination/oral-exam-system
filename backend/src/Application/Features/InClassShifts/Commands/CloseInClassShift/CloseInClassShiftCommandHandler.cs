@@ -81,7 +81,7 @@ public sealed class CloseInClassShiftCommandHandler(
                 gradingQueue,
                 cancellationToken,
                 request.ShiftId,
-                respectClosedGrace: false);
+                respectClosedGrace: true);
         }
 
         return outcome.Result;

@@ -472,6 +472,95 @@ public partial class OralExamDbContext
         return true;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, SemaphoreSlim> InMemoryUserAuthLocks = new();
+
+    public Task<T> ExecuteUserAuthMutationAsync<T>(Guid userId,
+        Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
+        {
+            return action(cancellationToken);
+        }
+
+        if (!Database.IsRelational())
+        {
+            return ExecuteInMemoryUserAuthLockAsync(userId, action, cancellationToken);
+        }
+
+        if (Database.CurrentTransaction is not null)
+        {
+            return ExecuteWithinCurrentTransactionUserAuthLockAsync(userId, action, cancellationToken);
+        }
+
+        return ExecuteTransactionLockAsync($"oes:user:auth:{userId:N}", action, cancellationToken);
+    }
+
+    public async Task<IAsyncDisposable?> AcquireUserAuthLockScopeAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty)
+        {
+            return null;
+        }
+
+        if (!Database.IsRelational())
+        {
+            var sem = InMemoryUserAuthLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            await sem.WaitAsync(cancellationToken);
+            return new InMemorySemaphoreReleaser(sem);
+        }
+
+        await Database.ExecuteSqlRawAsync(
+            "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+            [$"oes:user:auth:{userId:N}"],
+            cancellationToken);
+        return null;
+    }
+
+    private async Task<T> ExecuteWithinCurrentTransactionUserAuthLockAsync<T>(
+        Guid userId,
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        await Database.ExecuteSqlRawAsync(
+            "SELECT pg_advisory_xact_lock(hashtextextended({0}, 0))",
+            [$"oes:user:auth:{userId:N}"],
+            cancellationToken);
+        return await action(cancellationToken);
+    }
+
+    private static async Task<T> ExecuteInMemoryUserAuthLockAsync<T>(
+        Guid userId,
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        var sem = InMemoryUserAuthLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        await sem.WaitAsync(cancellationToken);
+        try
+        {
+            return await action(cancellationToken);
+        }
+        finally
+        {
+            sem.Release();
+        }
+    }
+
+    private sealed class InMemorySemaphoreReleaser(SemaphoreSlim semaphore) : IAsyncDisposable
+    {
+        private bool _disposed;
+
+        public ValueTask DisposeAsync()
+        {
+            if (!_disposed)
+            {
+                semaphore.Release();
+                _disposed = true;
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
     public virtual Task<T> ExecuteAdminPrivilegeMutationAsync<T>(
         Func<CancellationToken, Task<T>> mutation,
         CancellationToken cancellationToken = default)

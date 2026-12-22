@@ -202,11 +202,12 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
         var visibleCourseIds = visibleSessions.Select(x => x.CourseId).Distinct().ToList();
         var visibleSemesterIds = visibleSessions.Select(x => x.SemesterId).Distinct().ToList();
 
-        var activeBlueprintsByCourse = (await db.ExamStructures.AsNoTracking()
+        var activeBlueprintByCourse = (await db.ExamStructures.AsNoTracking()
             .Where(s => visibleCourseIds.Contains(s.CourseId) && s.StructureKind == ExamStructureKind.Official && s.IsActive)
             .OrderByDescending(s => s.Version)
             .ToListAsync(ct))
-            .ToLookup(s => s.CourseId);
+            .GroupBy(s => s.CourseId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var shiftsBySession = (await ExamPaperRules.ActiveRooms(db, visibleIds)
             .ToListAsync(ct))
@@ -283,7 +284,9 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             var maxShiftSeats = shifts.Count > 0 ? shifts.Max(s => s.MaxSeats) : 0;
             var candCount = candidateCountBySession.GetValueOrDefault(x.Id);
             var demand = ExamPaperRules.SetDemand(x.ExamDistributionMode, shifts, candCount);
-            var requiredMinimum = demand.Minimum;
+            var requiredMinimum = x.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
             var maxAllowed = ExamPaperRules.MaxAllowedSets(x.ExamDistributionMode, shifts, candCount);
 
             var sessionIsRevocable = string.Equals(x.Status, "scheduled", StringComparison.OrdinalIgnoreCase)
@@ -303,10 +306,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                     sessionIsRevocable && ss.TicketCount == 0))
                 .ToList();
 
-            var available = activeBlueprintsByCourse[x.CourseId];
-            var activeCourseBlueprint = x.ExamStructure is null
-                ? (available.Count() == 1 ? available.Single() : null)
-                : available.FirstOrDefault(v => v.BlueprintGroupId == x.ExamStructure.BlueprintGroupId);
+            var activeCourseBlueprint = activeBlueprintByCourse.GetValueOrDefault(x.CourseId);
             var effectiveBlueprint = x.ExamStructure ?? activeCourseBlueprint;
             int? blueprintVersion = effectiveBlueprint?.Version;
             int? blueprintDurationMinutes = effectiveBlueprint?.DurationMinutes;

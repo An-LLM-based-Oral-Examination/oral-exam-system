@@ -5212,7 +5212,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
           title={
             toggle.isActive
               ? 'Ngừng sử dụng khung đề?'
-              : history.some((v) => v.isActive && groupOf(v) === groupOf(toggle))
+              : versions.some((v) => v.isActive && v.id !== toggle.id)
                 ? 'Kích hoạt phiên bản này?'
                 : 'Kích hoạt khung đề?'
           }
@@ -5221,8 +5221,8 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             ' · Phiên bản ' +
             toggle.version +
             '. ' +
-            (!toggle.isActive && versions.some((v) => v.isActive && groupOf(v) === groupOf(toggle))
-              ? 'Phiên bản này sẽ thay phiên bản đang sử dụng. '
+            (!toggle.isActive && versions.some((v) => v.isActive && v.id !== toggle.id)
+              ? 'Phiên bản này sẽ thay khung đề đang sử dụng của môn học. '
               : '') +
             'Các bộ đề đã tạo vẫn giữ nguyên phiên bản.'
           }

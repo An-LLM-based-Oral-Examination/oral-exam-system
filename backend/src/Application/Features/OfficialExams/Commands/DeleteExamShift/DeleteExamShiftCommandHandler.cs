@@ -71,9 +71,54 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                     .Where(r => r.ShiftId != shift.Id)
                     .ToListAsync(ct);
 
-                if (remainingRooms.Count == 0 && sessionInfo.HandedOverAt.HasValue)
+                if (sessionInfo.RequiredSetCount is int required)
                 {
-                    return Result.Failure("CONFLICT: Không thể xóa ca thi cuối cùng khi kỳ thi đã bàn giao bộ đề.");
+                    var candidateCount = sessionInfo.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
+                        ? await context.OfficialExamCandidates.AsNoTracking().CountAsync(c => c.SessionId == shift.SessionId, ct)
+                        : 0;
+                    if (remainingRooms.Count > 0)
+                    {
+                        var maxAllowed = ExamPaperRules.MaxAllowedSets(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
+                        if (maxAllowed.HasValue && required > maxAllowed.Value)
+                        {
+                            var hasActiveHandover = sessionInfo.HandedOverAt.HasValue
+                                || await context.OfficialExamSessionSets.AsNoTracking()
+                                    .AnyAsync(x => x.SessionId == shift.SessionId && x.RevokedAt == null, ct);
+                            if (sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                && !hasActiveHandover
+                                && maxAllowed.Value >= 1)
+                            {
+                                var trackedSession = await context.OfficialExamSessions
+                                    .FirstOrDefaultAsync(s => s.Id == shift.SessionId, ct);
+                                if (trackedSession is not null)
+                                {
+                                    previousRequiredSetCount = trackedSession.RequiredSetCount;
+                                    trackedSession.RequiredSetCount = maxAllowed.Value;
+                                    updatedRequiredSetCount = maxAllowed.Value;
+                                    required = maxAllowed.Value;
+                                }
+                            }
+                            else
+                            {
+                                return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                                    ? $"UNPROCESSABLE: Xóa ca thi làm số ca còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required})."
+                                    : $"UNPROCESSABLE: Xóa ca thi làm trần sức chứa bộ đề còn lại ({maxAllowed.Value}) thấp hơn số bộ đề đã yêu cầu ({required}).");
+                            }
+                        }
+
+                        var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, remainingRooms, candidateCount);
+                        var requiredMinimum = sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                            ? demand.Minimum
+                            : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
+                        if (requiredMinimum > required)
+                        {
+                            return Result.Failure($"UNPROCESSABLE: Xóa ca thi làm số bộ đề tối thiểu cần thiết ({requiredMinimum}) vượt quá số bộ đề đã yêu cầu ({required}).");
+                        }
+                    }
+                    else if (sessionInfo.HandedOverAt.HasValue)
+                    {
+                        return Result.Failure("CONFLICT: Không thể xóa ca thi cuối cùng khi kỳ thi đã bàn giao bộ đề.");
+                    }
                 }
             }
 

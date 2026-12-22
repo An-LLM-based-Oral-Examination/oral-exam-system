@@ -64,6 +64,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
                 StructureVersion = es.Structure.Version,
                 es.CourseId,
                 CourseCode = es.Course.Code,
+                AcademicProgramCode = es.Course.AcademicProgram != null ? es.Course.AcademicProgram.Code : null,
                 SessionId = es.IsSampleSet
                     ? (Guid?)null
                     : (es.Assignment != null && es.Assignment.SessionId.HasValue
@@ -167,6 +168,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
             StructureVersion = rawExamSet.StructureVersion,
             CourseId = rawExamSet.CourseId,
             CourseCode = rawExamSet.CourseCode,
+            AcademicProgramCode = rawExamSet.AcademicProgramCode,
             SessionId = rawExamSet.SessionId,
             CreatedBy = rawExamSet.CreatedBy,
             SetCode = rawExamSet.SetCode,

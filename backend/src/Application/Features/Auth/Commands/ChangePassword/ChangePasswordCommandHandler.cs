@@ -37,6 +37,16 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             return Result<ChangePasswordResponse>.Failure(validation.Errors[0].ErrorMessage);
         }
 
+        return await _context.ExecuteUserAuthMutationAsync(
+            request.UserId,
+            ct => ChangePasswordSerializedAsync(request, ct),
+            cancellationToken);
+    }
+
+    private async Task<Result<ChangePasswordResponse>> ChangePasswordSerializedAsync(
+        ChangePasswordCommand request,
+        CancellationToken cancellationToken)
+    {
         var user = await _context.Users
             .FirstOrDefaultAsync(item => item.Id == request.UserId, cancellationToken);
 
@@ -67,20 +77,25 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             return Result<ChangePasswordResponse>.Failure(AuthErrors.PasswordUnchanged);
         }
 
+        var nowUtc = DateTime.UtcNow;
         user.PasswordHash = _passwordHasher.Hash(request.NewPassword!);
         user.MustChangePassword = false;
         user.AuthVersion++;
-        user.UpdatedAt = DateTime.UtcNow;
+        user.UpdatedAt = nowUtc;
+
+        var desktop = request.RequiredRole == OralExamination.Domain.Enums.UserRole.Student;
+        var rawRefreshToken = (desktop ? AuthTokenDefaults.DesktopRefreshPrefix : "") + GenerateRawToken();
+        var newRefreshTokenHash = HashToken(rawRefreshToken);
 
         var activeTokens = await _context.RefreshTokens
             .Where(rt => rt.UserId == user.Id && rt.RevokedAt == null)
             .ToListAsync(cancellationToken);
         foreach (var token in activeTokens)
         {
-            token.RevokedAt = DateTime.UtcNow;
+            token.RevokedAt = nowUtc;
+            token.ReplacedByTokenHash = newRefreshTokenHash;
         }
 
-        var desktop = request.RequiredRole == OralExamination.Domain.Enums.UserRole.Student;
         var accessToken = _accessTokenIssuer.Issue(
             user.Id,
             user.Email,
@@ -88,13 +103,12 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             user.Role,
             mustChangePassword: false,
             authVersion: user.AuthVersion, desktopKiosk: desktop);
-        var rawRefreshToken = (desktop ? AuthTokenDefaults.DesktopRefreshPrefix : "") + GenerateRawToken();
         _context.RefreshTokens.Add(new Domain.Entities.RefreshToken
         {
             UserId = user.Id,
-            TokenHash = HashToken(rawRefreshToken),
-            ExpiresAt = DateTime.UtcNow.AddDays(AuthTokenDefaults.RefreshTokenDays),
-            CreatedAt = DateTime.UtcNow
+            TokenHash = newRefreshTokenHash,
+            ExpiresAt = nowUtc.AddDays(AuthTokenDefaults.RefreshTokenDays),
+            CreatedAt = nowUtc
         });
         await _context.SaveChangesAsync(cancellationToken);
 

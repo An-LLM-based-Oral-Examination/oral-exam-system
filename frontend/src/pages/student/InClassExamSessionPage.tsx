@@ -141,6 +141,35 @@ function getErrorMessage(error: unknown) {
   return userMessage(error, 'Không thể xử lý ca thi trên lớp.')
 }
 
+function getErrorStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  const candidate = error as { status?: unknown; response?: { status?: unknown } }
+  if (typeof candidate.status === 'number') return candidate.status
+  if (typeof candidate.response?.status === 'number') return candidate.response.status
+  return undefined
+}
+
+function isDuplicateSubmissionError(error: unknown): boolean {
+  const status = getErrorStatus(error)
+  const message = getErrorMessage(error)
+  const rawCode =
+    typeof error === 'object' && error !== null
+      ? String(
+          (error as { errorCode?: unknown; code?: unknown }).errorCode ??
+            (error as { code?: unknown }).code ??
+            '',
+        )
+      : ''
+  const combined = `${rawCode} ${message}`
+  if (status === 409) {
+    if (/(đã đóng|hết giờ|closed|ended|finalized)/i.test(combined)) {
+      return false
+    }
+    return true
+  }
+  return /duplicate_submission|duplicat|trùng lặp/i.test(combined)
+}
+
 function getRecorderErrorMessage(error: unknown) {
   if (error instanceof DOMException) {
     if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
@@ -220,6 +249,11 @@ export function InClassExamSessionPage() {
     message: string
     failedQuestions: string[]
   } | null>(null)
+  const [pendingFollowUpByQuestion, setPendingFollowUpByQuestion] = useState<
+    Record<string, { submissionId: string; followUpIndex: number; retryable: boolean }>
+  >({})
+  const pendingFollowUpRef = useRef(pendingFollowUpByQuestion)
+  const [isRetryingFollowUp, setIsRetryingFollowUp] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
   const [isStartingRecording, setIsStartingRecording] = useState(false)
   const segmentPromisesRef = useRef<Array<Promise<SttSegmentOutcome>>>([])
@@ -715,6 +749,7 @@ export function InClassExamSessionPage() {
     stopReadingQuestion()
     await settleActiveRecordingBeforeSubmit()
     const answers = collectPendingAnswers()
+    let firstErrorMessage = ''
     for (const item of answers) {
       try {
         await inClassShiftService.submitStudentAnswer(
@@ -734,14 +769,28 @@ export function InClassExamSessionPage() {
         }
         setSubmitted(submittedRef.current)
       } catch (submitError) {
-        saveInClassExamDrafts(activeShift.id, {
-          drafts: draftsRef.current,
-          questionIndex: questionIndexRef.current,
-          submittedKeys: submittedRef.current,
-        })
-        setAnswerError(getErrorMessage(submitError))
-        return false
+        if (isDuplicateSubmissionError(submitError)) {
+          submittedRef.current = {
+            ...submittedRef.current,
+            [item.turnKey]: true,
+            ...(!item.isFollowUp ? { [item.questionId]: true } : {}),
+          }
+          setSubmitted(submittedRef.current)
+          continue
+        }
+        if (!firstErrorMessage) {
+          firstErrorMessage = getErrorMessage(submitError)
+        }
       }
+    }
+    if (firstErrorMessage) {
+      saveInClassExamDrafts(activeShift.id, {
+        drafts: draftsRef.current,
+        questionIndex: questionIndexRef.current,
+        submittedKeys: submittedRef.current,
+      })
+      setAnswerError(firstErrorMessage)
+      return false
     }
     try {
       await inClassShiftService.finishStudentExam(activeShift.id)
@@ -750,11 +799,20 @@ export function InClassExamSessionPage() {
       clearInClassExamSession()
       return true
     } catch (finishError) {
+      const finishStatus = getErrorStatus(finishError)
+      const finishMessage = getErrorMessage(finishError)
+      if (finishStatus === 409 && /(đã nộp|already|hoàn tất|submitted)/i.test(finishMessage)) {
+        markInClassShiftCompleted(activeShift.id)
+        clearInClassExamDrafts(activeShift.id)
+        clearInClassExamSession()
+        return true
+      }
       saveInClassExamDrafts(activeShift.id, {
         drafts: draftsRef.current,
         questionIndex: questionIndexRef.current,
+        submittedKeys: submittedRef.current,
       })
-      setAnswerError(getErrorMessage(finishError))
+      setAnswerError(finishMessage)
       return false
     }
   }, [collectPendingAnswers, settleActiveRecordingBeforeSubmit, stopReadingQuestion])
@@ -971,10 +1029,15 @@ export function InClassExamSessionPage() {
         ? Math.max(0, latestShift.maxFollowUpQuestions || 0)
         : 0
       const reconstructedFollowUps: Record<string, FollowUpTurnState> = {}
+      const reconstructedPendingFollowUps: Record<
+        string,
+        { submissionId: string; followUpIndex: number; retryable: boolean }
+      > = {}
       for (const [qId, latest] of latestRowByQuestion.entries()) {
         const turns = submittedTurnSet.get(qId)
         const pendingPrompt = latest.nextFollowUpPrompt?.trim()
         const nextIndex = latest.turnIndex + 1
+        const latestStatus = (latest.status ?? '').trim().toUpperCase()
         if (
           pendingPrompt &&
           maxFollowUpsForShift > 0 &&
@@ -986,11 +1049,29 @@ export function InClassExamSessionPage() {
             parentSubmissionId: latest.submissionId,
             followUpPrompt: pendingPrompt,
           }
-        } else if (latest.turnIndex > 0) {
-          reconstructedFollowUps[qId] = {
-            followUpIndex: latest.turnIndex,
-            parentSubmissionId: latest.parentSubmissionId ?? null,
-            followUpPrompt: latest.followUpPrompt ?? null,
+        } else {
+          if (latest.turnIndex > 0) {
+            reconstructedFollowUps[qId] = {
+              followUpIndex: latest.turnIndex,
+              parentSubmissionId: latest.parentSubmissionId ?? null,
+              followUpPrompt: latest.followUpPrompt ?? null,
+            }
+          }
+          if (
+            maxFollowUpsForShift > 0 &&
+            nextIndex <= maxFollowUpsForShift &&
+            !turns?.has(nextIndex) &&
+            latest.submissionId &&
+            (latestStatus === 'SUBMITTED' ||
+              latestStatus === 'GRADING' ||
+              latestStatus === 'PENDING' ||
+              latestStatus === '')
+          ) {
+            reconstructedPendingFollowUps[qId] = {
+              submissionId: latest.submissionId,
+              followUpIndex: nextIndex,
+              retryable: true,
+            }
           }
         }
       }
@@ -1024,6 +1105,21 @@ export function InClassExamSessionPage() {
           return merged
         })
       }
+      setPendingFollowUpByQuestion((current) => {
+        const next = { ...current }
+        for (const qId of Object.keys(reconstructedFollowUps)) {
+          if (reconstructedFollowUps[qId].followUpPrompt) {
+            delete next[qId]
+          }
+        }
+        for (const [qId, pending] of Object.entries(reconstructedPendingFollowUps)) {
+          if (!next[qId]) {
+            next[qId] = pending
+          }
+        }
+        pendingFollowUpRef.current = next
+        return next
+      })
       setDrafts((current) => {
         const merged = { ...serverTranscripts }
         for (const [k, v] of Object.entries(current)) {
@@ -1286,10 +1382,63 @@ export function InClassExamSessionPage() {
     const handleRemoteStateEvent = () => {
       void watch()
     }
+    const handleSubmissionGradedEvent = () => {
+      if (cancelled || endedRef.current || remoteCloseHandledRef.current) return
+      const activeShift = shiftRef.current
+      if (!activeShift?.hasFollowUp) return
+      const maxFu = Math.max(0, activeShift.maxFollowUpQuestions || 0)
+      if (maxFu <= 0) return
+      void inClassShiftService
+        .listStudentResults(shiftId)
+        .then((rows) => {
+          if (cancelled || endedRef.current) return
+          const submittedTurnsByQ = new Map<string, Set<number>>()
+          for (const row of rows) {
+            const turnIdx = row.isFollowUp ? row.followUpIndex || 1 : 0
+            const set = submittedTurnsByQ.get(row.questionId) ?? new Set<number>()
+            set.add(turnIdx)
+            submittedTurnsByQ.set(row.questionId, set)
+          }
+          for (const row of rows) {
+            const prompt = row.nextFollowUpPrompt?.trim()
+            const nextIndex = (row.isFollowUp ? row.followUpIndex || 1 : 0) + 1
+            if (
+              prompt &&
+              nextIndex <= maxFu &&
+              !submittedTurnsByQ.get(row.questionId)?.has(nextIndex)
+            ) {
+              setFollowUpTurns((current) => {
+                const existing = current[row.questionId]
+                if (existing && existing.followUpIndex >= nextIndex && existing.followUpPrompt) {
+                  return current
+                }
+                return {
+                  ...current,
+                  [row.questionId]: {
+                    followUpIndex: nextIndex,
+                    parentSubmissionId: row.submissionId,
+                    followUpPrompt: prompt,
+                  },
+                }
+              })
+              setPendingFollowUpByQuestion((current) => {
+                if (!current[row.questionId]) return current
+                const next = { ...current }
+                delete next[row.questionId]
+                pendingFollowUpRef.current = next
+                return next
+              })
+            }
+          }
+        })
+        .catch(() => undefined)
+    }
     if (connection) {
       connection.on('InClassShiftGradesFinalized', handleRemoteStateEvent)
       connection.on('InClassShiftClosed', handleRemoteStateEvent)
       connection.on('ShiftClosed', handleRemoteStateEvent)
+      connection.on('InClassSubmissionGraded', handleSubmissionGradedEvent)
+      connection.on('ReceiveGradingResult', handleSubmissionGradedEvent)
       connection.onreconnected(() => {
         if (cancelled || !connection) return
         void Promise.resolve(connection.invoke('JoinShift', shiftId))
@@ -1340,6 +1489,8 @@ export function InClassExamSessionPage() {
         connection.off('InClassShiftGradesFinalized', handleRemoteStateEvent)
         connection.off('InClassShiftClosed', handleRemoteStateEvent)
         connection.off('ShiftClosed', handleRemoteStateEvent)
+        connection.off('InClassSubmissionGraded', handleSubmissionGradedEvent)
+        connection.off('ReceiveGradingResult', handleSubmissionGradedEvent)
         void Promise.resolve(connection.invoke('LeaveShift', shiftId))
           .catch(() => undefined)
           .finally(() => {
@@ -1498,6 +1649,13 @@ export function InClassExamSessionPage() {
       if (hasPendingFollowUpTurns && response.submissionId) {
         try {
           const nextFu = await inClassShiftService.requestNextFollowUp(shift.id, response.submissionId)
+          setPendingFollowUpByQuestion((current) => {
+            if (!current[question.questionId]) return current
+            const next = { ...current }
+            delete next[question.questionId]
+            pendingFollowUpRef.current = next
+            return next
+          })
           if (nextFu.hasMoreFollowUp && nextFu.followUpPrompt) {
             recordingGenerationRef.current += 1
             setFollowUpTurns((current) => ({
@@ -1514,9 +1672,22 @@ export function InClassExamSessionPage() {
           }
         } catch (followUpError) {
           const message = getErrorMessage(followUpError)
+          setPendingFollowUpByQuestion((current) => {
+            const next = {
+              ...current,
+              [question.questionId]: {
+                submissionId: response.submissionId,
+                followUpIndex: currentTurn.followUpIndex + 1,
+                retryable: true,
+              },
+            }
+            pendingFollowUpRef.current = next
+            return next
+          })
           setAnswerError(
             `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${message}`,
           )
+          return 'FAILED'
         }
       }
 
@@ -1526,6 +1697,43 @@ export function InClassExamSessionPage() {
       return 'FAILED'
     } finally {
       setBusy(false)
+    }
+  }
+
+  const retryPendingFollowUp = async () => {
+    if (!shift || !question || isRetryingFollowUp || busy) return
+    const pending = pendingFollowUpByQuestion[question.questionId]
+    if (!pending?.submissionId) return
+    setIsRetryingFollowUp(true)
+    setAnswerError('')
+    try {
+      const nextFu = await inClassShiftService.requestNextFollowUp(shift.id, pending.submissionId)
+      setPendingFollowUpByQuestion((current) => {
+        if (!current[question.questionId]) return current
+        const next = { ...current }
+        delete next[question.questionId]
+        pendingFollowUpRef.current = next
+        return next
+      })
+      if (nextFu.hasMoreFollowUp && nextFu.followUpPrompt) {
+        recordingGenerationRef.current += 1
+        setFollowUpTurns((current) => ({
+          ...current,
+          [question.questionId]: {
+            followUpIndex: nextFu.followUpIndex,
+            parentSubmissionId: nextFu.parentSubmissionId,
+            followUpPrompt: nextFu.followUpPrompt,
+          },
+        }))
+        setReRecording(false)
+        setSegmentWarning('')
+      }
+    } catch (retryError) {
+      setAnswerError(
+        `Đã lưu câu trả lời chính, nhưng tạm chưa tải được câu hỏi phụ: ${getErrorMessage(retryError)}`,
+      )
+    } finally {
+      setIsRetryingFollowUp(false)
     }
   }
 
@@ -1568,7 +1776,7 @@ export function InClassExamSessionPage() {
     !shouldRequestFollowUp
   const finish = () => {
     setConfirmSubmit(false)
-    if (isInteractionLocked || endedRef.current || secondsLeft <= 0) return
+    if (isInteractionLocked || endedRef.current) return
     endExam('Đã nộp bài. Điểm số và nhận xét sẽ hiển thị sau khi giảng viên chốt bảng điểm ca thi.')
   }
 
@@ -1923,6 +2131,20 @@ export function InClassExamSessionPage() {
                   {answerError || recorder.error}
                 </p>
               )}
+              {question && pendingFollowUpByQuestion[question.questionId] && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                  <span>Câu trả lời đã được lưu. Hệ thống đang chờ câu hỏi phụ cho câu này.</span>
+                  <button
+                    type="button"
+                    data-space-ignore="true"
+                    disabled={isRetryingFollowUp || busy}
+                    onClick={() => void retryPendingFollowUp()}
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-amber-600 bg-white px-3 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    {isRetryingFollowUp ? 'Đang tải câu hỏi phụ...' : 'Thử tải lại câu hỏi phụ'}
+                  </button>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <button
@@ -2001,7 +2223,7 @@ export function InClassExamSessionPage() {
                     type="button"
                     data-space-ignore="true"
                     onClick={() => setConfirmSubmit(true)}
-                    disabled={isInteractionLocked || secondsLeft <= 0}
+                    disabled={isInteractionLocked || leaving}
                     className={
                       isSubmitPrimary
                         ? 'inline-flex min-h-10 items-center justify-center rounded-xl bg-[#1C4D8D] px-5 text-sm font-bold text-white shadow-[0_8px_16px_rgba(36,94,234,0.22)] transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#0F2854] enabled:hover:shadow-[0_12px_22px_rgba(15,40,84,0.28)] disabled:opacity-40 motion-reduce:transform-none'

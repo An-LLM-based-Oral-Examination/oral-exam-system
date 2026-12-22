@@ -294,7 +294,10 @@ internal static class OfficialBlueprintHelpers
         || await db.OfficialExamSessionSets.AsNoTracking().AnyAsync(ss => ss.StructureId == structureId, ct)
         || await db.OfficialExamSessions.AsNoTracking().AnyAsync(o => o.ExamStructureId == structureId, ct)
         || await db.ExamSetQuestions.AsNoTracking().AnyAsync(
-            esq => esq.StructureSlotId.HasValue && esq.StructureSlot != null && esq.StructureSlot.StructureId == structureId, ct)
+            esq => esq.StructureSlotId.HasValue
+                && esq.StructureSlot != null
+                && esq.StructureSlot.StructureId == structureId
+                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet), ct)
         || await db.TicketSectionStates.AsNoTracking().AnyAsync(
             tss => tss.Section != null && tss.Section.StructureId == structureId, ct)
         || await db.TicketSlotStates.AsNoTracking().AnyAsync(
@@ -341,7 +344,10 @@ internal static class OfficialBlueprintHelpers
         referenced.UnionWith(fromSessions);
 
         var fromSlotLinks = await db.ExamSetQuestions.AsNoTracking()
-            .Where(esq => esq.StructureSlotId.HasValue && esq.StructureSlot != null && structureIds.Contains(esq.StructureSlot.StructureId))
+            .Where(esq => esq.StructureSlotId.HasValue
+                && esq.StructureSlot != null
+                && structureIds.Contains(esq.StructureSlot.StructureId)
+                && (esq.ExamSet == null || !esq.ExamSet.IsSampleSet))
             .Select(esq => esq.StructureSlot!.StructureId)
             .Distinct()
             .ToListAsync(ct);
@@ -603,10 +609,10 @@ public sealed class GetActiveOfficialBlueprintQueryHandler(IApplicationDbContext
         var auth = await OfficialBlueprintHelpers.AuthorizeReadCourseAsync(db, request.CourseId, request.ActorUserId, request.ActorRole, ct);
         if (!auth.IsSuccess) return Result<ActiveOfficialBlueprintResponse>.Failure(auth.Error);
 
-        var candidates = await db.ExamStructures.AsNoTracking()
+        var active = await db.ExamStructures.AsNoTracking()
             .Where(s => s.CourseId == auth.Value!.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
-            .Take(2).ToListAsync(ct);
-        var active = candidates.Count == 1 ? candidates[0] : null;
+            .OrderByDescending(s => s.Version)
+            .FirstOrDefaultAsync(ct);
 
         if (active is null)
         {
@@ -809,14 +815,20 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             return Result<SaveOfficialBlueprintResponse>.Failure("UNPROCESSABLE: Một hoặc nhiều Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.");
         }
 
-        var candidates = await db.ExamStructures
-            .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive
-                && (!req.StructureId.HasValue || s.Id == req.StructureId))
-            .Take(2).ToListAsync(ct);
-        if (!req.CreateIndependent && (candidates.Count > 1 || (req.StructureId.HasValue && candidates.Count == 0)))
+        var existingActiveOfficials = await db.ExamStructures
+            .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .OrderByDescending(s => s.Version)
+            .ToListAsync(ct);
+        if (!req.CreateIndependent && req.StructureId.HasValue && !existingActiveOfficials.Any(s => s.Id == req.StructureId.Value))
+        {
             return Result<SaveOfficialBlueprintResponse>.Failure("CONFLICT: Vui lòng chọn lại khung đề đang sử dụng.");
+        }
 
-        var currentActive = req.CreateIndependent ? null : candidates.SingleOrDefault();
+        var currentActive = req.CreateIndependent
+            ? null
+            : (req.StructureId.HasValue
+                ? existingActiveOfficials.First(s => s.Id == req.StructureId.Value)
+                : existingActiveOfficials.FirstOrDefault());
         var existingSlotById = currentActive is null
             ? new Dictionary<Guid, (int GlobalOrderIndex, Guid QuestionTypeId)>()
             : await db.ExamStructureSlots.AsNoTracking()
@@ -1306,17 +1318,26 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             {
                 previousStructureId = latestExisting?.Id ?? currentActive.Id;
                 createdNewVersion = true;
-                useTwoPhaseActivation = previousStructureId.HasValue && currentActive.Id != previousStructureId.Value;
+                useTwoPhaseActivation = (previousStructureId.HasValue && currentActive.Id != previousStructureId.Value)
+                    || existingActiveOfficials.Any(s => s.Id != currentActive.Id);
                 if (!useTwoPhaseActivation)
                 {
                     currentActive.IsActive = false;
                 }
             }
-            else if (latestExisting is not null)
+            else
             {
-                // Giữ nguyên chuỗi tuyến tính version > 1 -> parent_structure_id IS NOT NULL (ck_exam_struct_version_chain)
-                previousStructureId = latestExisting.Id;
-                createdNewVersion = true;
+                if (latestExisting is not null)
+                {
+                    // Giữ nguyên chuỗi tuyến tính version > 1 -> parent_structure_id IS NOT NULL (ck_exam_struct_version_chain)
+                    previousStructureId = latestExisting.Id;
+                    createdNewVersion = true;
+                }
+
+                // Khi tạo khung đề độc lập mới (CreateIndependent) mà môn đã có khung đề OFFICIAL đang hoạt động,
+                // lưu bản mới ở trạng thái tắt rồi chuyển hoạt động nguyên tử qua SwitchActiveOfficialBlueprintVersionAsync
+                // để không vi phạm partial unique index uq_exam_structures_active_official_course.
+                useTwoPhaseActivation = existingActiveOfficials.Count > 0;
             }
 
             targetStructure = new ExamStructure
@@ -1503,8 +1524,67 @@ public sealed class ActivateOfficialBlueprintVersionCommandHandler(IApplicationD
 
         if (command.Disable)
         {
+            if (!target.IsActive)
+            {
+                return Result<OfficialBlueprintDto>.Success(
+                    await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct, course.AcademicProgram?.Code));
+            }
+
+            var hasActiveSession = await db.OfficialExamSessions.AsNoTracking()
+                .AnyAsync(
+                    s => s.ExamStructureId == target.Id
+                        && s.Status.ToLower() != "cancelled"
+                        && s.Status.ToLower() != "completed"
+                        && s.Status.ToLower() != "concluded",
+                    ct);
+            if (hasActiveSession)
+            {
+                return Result<OfficialBlueprintDto>.Failure(
+                    "CONFLICT: BLUEPRINT_IN_USE_BY_ACTIVE_SESSION: Không thể ngừng sử dụng Khung đề đang được gắn cho đợt thi chưa hoàn tất.");
+            }
+
+            var activeAssignments = await db.ExamAuthoringAssignments.AsNoTracking()
+                .Where(a => a.StructureId == target.Id
+                    && (a.Session == null
+                        || (a.Session.Status.ToLower() != "cancelled"
+                            && a.Session.Status.ToLower() != "completed"
+                            && a.Session.Status.ToLower() != "concluded")))
+                .Select(a => new { a.Id, a.SetCount })
+                .ToListAsync(ct);
+
+            if (activeAssignments.Count > 0)
+            {
+                var activeAssignmentIds = activeAssignments.Select(a => a.Id).ToList();
+                var assignmentSets = await db.ExamSets.AsNoTracking()
+                    .Where(e => e.AssignmentId.HasValue
+                        && activeAssignmentIds.Contains(e.AssignmentId.Value)
+                        && e.IsActive)
+                    .Select(e => new { AssignmentId = e.AssignmentId!.Value, e.Status })
+                    .ToListAsync(ct);
+
+                var setsByAssignment = assignmentSets
+                    .GroupBy(x => x.AssignmentId)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                var hasOpenAssignment = activeAssignments.Any(a =>
+                {
+                    var sets = setsByAssignment.GetValueOrDefault(a.Id) ?? [];
+                    var approvedCount = sets.Count(s => s.Status == ExamSetStatus.Official);
+                    var hasInFlightSet = sets.Any(s =>
+                        s.Status is ExamSetStatus.Draft or ExamSetStatus.SubmittedForReview or ExamSetStatus.NeedsRevision);
+                    return approvedCount < a.SetCount || hasInFlightSet;
+                });
+
+                if (hasOpenAssignment)
+                {
+                    return Result<OfficialBlueprintDto>.Failure(
+                        "CONFLICT: BLUEPRINT_IN_USE_BY_ACTIVE_ASSIGNMENT: Không thể ngừng sử dụng Khung đề đang có phân công soạn đề chưa hoàn tất hoặc còn bộ đề chờ duyệt.");
+                }
+            }
+
             await db.DisableOfficialBlueprintAsync(target.Id, ct);
-            return Result<OfficialBlueprintDto>.Success(await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct));
+            return Result<OfficialBlueprintDto>.Success(
+                await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct, course.AcademicProgram?.Code));
         }
 
         if (target.IsActive)

@@ -18,6 +18,7 @@ import {
 } from '@/components/official-exams/ExamRecoveryPanel'
 import { officialExamService } from '@/services/officialExam.service'
 import { useAuth } from '@/hooks/useAuth'
+import { canonicalRole } from '@/routes/routeAccess'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 import type { ExamAntiCheatLog, ExamShift } from '@/types/officialExam.types'
 import type {
@@ -197,8 +198,9 @@ export function ProctorAttendancePage() {
 
   const userId = user?.id
   const userRole = user?.role
-  const canView = Boolean(user && attendanceRoles.includes(user.role))
-  const canRecordAttendance = userRole === 'Proctor'
+  const normalizedRole = userRole ? canonicalRole(userRole) : null
+  const canView = Boolean(normalizedRole && attendanceRoles.includes(normalizedRole))
+  const canRecordAttendance = normalizedRole === 'Proctor' || normalizedRole === 'Instructor'
 
   const resetViolationDraft = useCallback(() => {
     setRequestSuspension(false)
@@ -275,9 +277,13 @@ export function ProctorAttendancePage() {
   }, [])
 
   const activeMonitorStatusUpper = (monitor?.shiftStatus ?? '').trim().toUpperCase()
+  const isShiftReviewPollingActive =
+    activeMonitorStatusUpper === 'IN_PROGRESS' ||
+    activeMonitorStatusUpper === 'COMPLETED' ||
+    activeMonitorStatusUpper === 'CLOSED'
   const reviews = useRoomReviews(
     canRecordAttendance && monitor?.shiftId === shiftId ? shiftId : '',
-    activeMonitorStatusUpper === 'IN_PROGRESS',
+    isShiftReviewPollingActive,
     reload,
   )
   const isMonitorShiftClosed =
@@ -321,7 +327,10 @@ export function ProctorAttendancePage() {
       setLoadingShifts(true)
       setShiftsError('')
       try {
-        const query = userRole === 'Proctor' && userId ? { proctorUserId: userId } : undefined
+        const query =
+          (normalizedRole === 'Proctor' || normalizedRole === 'Instructor') && userId
+            ? { proctorUserId: userId }
+            : undefined
         const list = await officialExamService.getShifts(query)
         if (epoch !== shiftsEpochRef.current) return
         const normalizedList = Array.isArray(list) ? sortProctorShiftsByPriority(list) : []
@@ -346,7 +355,7 @@ export function ProctorAttendancePage() {
         }
       }
     },
-    [loadAttendanceFor, userId, userRole],
+    [loadAttendanceFor, normalizedRole, userId],
   )
 
   useEffect(() => {
@@ -608,14 +617,22 @@ export function ProctorAttendancePage() {
     reviews?.data
       .filter((review) => review.ticketId === selectedSeat?.ticketId)
       .sort((a, b) => Date.parse(b.queuedAt) - Date.parse(a.queuedAt)) ?? []
+  const pendingDisciplineTicketIds = new Set(
+    (reviews?.data ?? [])
+      .filter((review) => review.kind === 'DISCIPLINE' && review.status === 'FORWARDED')
+      .map((review) => review.ticketId),
+  )
+  const hasPendingDisciplineReview = seatReviews.some(
+    (r) => r.kind === 'DISCIPLINE' && r.status === 'FORWARDED',
+  )
   const canRequestSuspension =
-    ['IN_PROGRESS', 'COMPLETED'].includes(activeMonitorStatusUpper) &&
+    ['IN_PROGRESS', 'COMPLETED', 'CLOSED'].includes(activeMonitorStatusUpper) &&
     ['IN_PROGRESS', 'SUBMITTED', 'AI_GRADED', 'AUDITED'].includes(
       selectedSeat?.status?.toUpperCase() ?? '',
     ) &&
     !selectedSeat?.isSuspended &&
     !selectedSeat?.isLocked &&
-    !seatReviews.some((r) => r.kind === 'DISCIPLINE' && r.status === 'FORWARDED')
+    !hasPendingDisciplineReview
 
   function afterIssue() {
     setReload((x) => x + 1)
@@ -767,6 +784,14 @@ export function ProctorAttendancePage() {
                       )
                     })()
                   : null}
+                {hasPendingDisciplineReview && !selectedSeat.isSuspended ? (
+                  <p
+                    role="status"
+                    className="shrink-0 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-900"
+                  >
+                    Đang chờ Khảo thí xem xét đề nghị đình chỉ.
+                  </p>
+                ) : null}
                 <RoomReviews items={seatReviews} />
                 <MonitoringEventList logs={selectedSeatAlerts} />
               </div>
@@ -905,6 +930,14 @@ export function ProctorAttendancePage() {
       >
         {monitor && <RoomStatusFilter items={filters} value={filter} onChange={setFilter} />}
       </RoomMonitorHeader>
+      {pendingDisciplineTicketIds.size > 0 && (
+        <p
+          role="status"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-950"
+        >
+          Có {pendingDisciplineTicketIds.size} đề nghị đình chỉ đang chờ Khảo thí xem xét.
+        </p>
+      )}
       {reviews?.stale && (
         <p role="status" className="text-sm text-amber-900">
           Chưa cập nhật được trạng thái yêu cầu. Vui lòng làm mới phòng thi.
@@ -963,6 +996,7 @@ export function ProctorAttendancePage() {
         <ExamRecoveryPanel
           key={shiftId}
           shiftId={shiftId}
+          shiftEndTimeUtc={monitor.endTime}
           snapshotOnly
           reloadKey={reload}
           seats={monitor.seats}
@@ -1034,6 +1068,12 @@ export function ProctorAttendancePage() {
                   icons: (
                     <>
                       {' '}
+                      {seat.ticketId && pendingDisciplineTicketIds.has(seat.ticketId) && (
+                        <ShieldAlert
+                          className="size-4 shrink-0 text-rose-700"
+                          aria-label="Chờ xem xét đình chỉ"
+                        />
+                      )}
                       {statusMeta.help && (
                         <LifeBuoy
                           className="size-4 shrink-0 text-amber-700"
@@ -1240,7 +1280,11 @@ export function ProctorAttendancePage() {
             }}
             placeholder="Mô tả hành vi vi phạm trong phòng thi..."
           />
-          {(canRequestSuspension || requestSuspension) && (
+          {hasPendingDisciplineReview ? (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs font-medium text-amber-900">
+              Thí sinh này đã có đề nghị đình chỉ đang chờ Khảo thí xem xét.
+            </p>
+          ) : (canRequestSuspension || requestSuspension) && (
             <fieldset className="space-y-2 text-sm text-blue-950" disabled={busy}>
               <legend className="font-semibold">Hình thức xử lý</legend>
               <label className="flex items-center gap-2">

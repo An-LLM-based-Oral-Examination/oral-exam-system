@@ -68,13 +68,13 @@ function createAuthForRole(role: User['role'], loginMethod: User['loginMethod'] 
 }
 
 describe('All-roles profile & password access', () => {
-  it.each(['Student', 'Instructor', 'DepartmentHead', 'ExaminationOfficer', 'Admin'] as const)(
+  it.each(['Student', 'Instructor', 'DepartmentHead', 'ExaminationOfficer', 'Proctor', 'Admin'] as const)(
     'shows the "Hồ sơ & Đổi mật khẩu" Navbar link for %s',
     (role) => {
       render(
         <AuthContext.Provider value={createAuthForRole(role)}>
-          <MemoryRouter initialEntries={['/lecturer/dashboard']}>
-            <Navbar onOpenSidebar={vi.fn()} />
+          <MemoryRouter initialEntries={[role === 'Proctor' ? '/proctor' : '/lecturer/dashboard']}>
+            <Navbar onOpenSidebar={role === 'Proctor' ? undefined : vi.fn()} />
           </MemoryRouter>
         </AuthContext.Provider>,
       )
@@ -84,19 +84,6 @@ describe('All-roles profile & password access', () => {
       expect(screen.getByText('Nguyễn Văn Giảng Viên')).toBeInTheDocument()
     },
   )
-
-  it('shows the Proctor identity without a profile link in the Navbar', () => {
-    render(
-      <AuthContext.Provider value={createAuthForRole('Proctor')}>
-        <MemoryRouter initialEntries={['/proctor']}>
-          <Navbar />
-        </MemoryRouter>
-      </AuthContext.Provider>,
-    )
-
-    expect(screen.getByText('Nguyễn Văn Giảng Viên')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Hồ sơ & Đổi mật khẩu' })).not.toBeInTheDocument()
-  })
 
   it.each([
     ['Instructor', 'app-layout'],

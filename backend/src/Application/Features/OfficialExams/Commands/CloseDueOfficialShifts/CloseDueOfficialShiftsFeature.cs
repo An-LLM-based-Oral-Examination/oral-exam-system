@@ -68,7 +68,7 @@ public sealed class CloseDueOfficialShiftsCommandHandler(
                         return false;
                     }
 
-                    if (await RecoveryGate.BlocksClose(context, shift.Id, ct)) return false;
+                    if (await RecoveryGate.BlocksClose(context, shift.Id, ct, lockNowUtc)) return false;
                     var oldStatus = shift.Status;
                     var finalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
                         context,

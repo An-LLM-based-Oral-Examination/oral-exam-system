@@ -98,10 +98,10 @@ public partial class OralExamDbContext
             entity.HasIndex(e => new { e.CourseId, e.StructureKind, e.IsActive })
                 .HasDatabaseName("ix_exam_structures_course_kind_active");
             entity.Property(e => e.BlueprintGroupId).HasColumnName("blueprint_group_id");
-            entity.HasIndex(e => new { e.CourseId, e.BlueprintGroupId })
+            entity.HasIndex(e => e.CourseId)
                 .IsUnique()
                 .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true")
-                .HasDatabaseName("uq_exam_structures_active_official_group");
+                .HasDatabaseName("uq_exam_structures_active_official_course");
             entity.HasIndex(e => new { e.CourseId, e.BlueprintGroupId, e.Version })
                 .IsUnique()
                 .HasFilter("structure_kind = 'OFFICIAL'")
@@ -930,13 +930,11 @@ public partial class OralExamDbContext
         _allowOfficialBlueprintActivationSwitch = true;
         try
         {
-            var groupId = await ExamStructures.Where(s => s.Id == targetStructureId && s.CourseId == courseId)
-                .Select(s => s.BlueprintGroupId).SingleAsync(cancellationToken);
             var activeOthers = await ExamStructures
                 .Where(s => s.CourseId == courseId
                     && s.StructureKind == ExamStructureKind.Official
                     && s.IsActive
-                    && s.BlueprintGroupId == groupId && s.Id != targetStructureId)
+                    && s.Id != targetStructureId)
                 .ToListAsync(cancellationToken);
 
             var previousIds = activeOthers.Select(s => s.Id).ToList();
@@ -946,7 +944,7 @@ public partial class OralExamDbContext
                 {
                     other.IsActive = false;
                 }
-                // Lưu tắt bản cũ trước để không vi phạm partial unique index uq_exam_structures_active_official_group trên PostgreSQL.
+                // Lưu tắt tất cả bản cũ trước để không vi phạm partial unique index uq_exam_structures_active_official_course trên PostgreSQL.
                 await SaveChangesAsync(cancellationToken);
             }
 

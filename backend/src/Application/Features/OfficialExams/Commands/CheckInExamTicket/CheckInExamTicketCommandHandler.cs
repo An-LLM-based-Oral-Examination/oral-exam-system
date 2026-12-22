@@ -129,9 +129,8 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                         && (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                             || ticket.DeviceUnlockCount > 0
                             || ticket.ExamStartedAt.HasValue);
-                    var inWindow = isRecoveryCheckIn
-                        ? ExamShiftWindow.CanReconnect(ticket, request.AtUtc)
-                        : ExamShiftWindow.Contains(ticket.Shift, request.AtUtc);
+                    var inWindow = ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, request.AtUtc)
+                        || (isRecoveryCheckIn && ExamShiftWindow.CanReconnect(ticket, request.AtUtc));
                     if (!inWindow)
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
@@ -231,7 +230,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                     nowUtc,
                                     ct)
                                 : EmptyClockOutcome();
-                            shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, resumedSync);
+                            shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, resumedSync, nowUtc);
                             var resumed = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                             return Result<ExamTicketResponse>.Success(
                                 EnrichClockResponse(ticket, resumed, rawSessionToken, resumedSync, nowUtc));
@@ -308,7 +307,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                                 nowUtc,
                                 ct)
                             : EmptyClockOutcome();
-                        shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, reboundSync);
+                        shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, reboundSync, nowUtc);
                         var rebound = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                         return Result<ExamTicketResponse>.Success(
                             EnrichClockResponse(ticket, rebound, rawSessionToken, reboundSync, nowUtc));
@@ -386,7 +385,7 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                     // Pre-check chỉ gắn thiết bị và cấp phiên Kiosk. Vé vẫn SCHEDULED cho tới khi
                     // Giám thị xác nhận điểm danh; đồng hồ chỉ khởi chạy khi sinh viên bấm Bắt đầu.
                     var initialSync = EmptyClockOutcome();
-                    shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, initialSync);
+                    shouldExposeMedia = ticket.ResumeState is null && CanExposeMediaForShift(ticket, initialSync, nowUtc);
 
                     var response = AssignExamTicketCommandHandler.ToResponse(ticket, resolvedExamSetId, resolvedExamSetCode);
                     return Result<ExamTicketResponse>.Success(
@@ -434,9 +433,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
         || (string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal)
             && string.Equals(ticket.DirectCheckInVerificationStatus, DirectCheckInVerificationStatus.Confirmed, StringComparison.Ordinal));
 
-    private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync) =>
+    private static bool CanExposeMediaForShift(StudentExamTicket ticket, TicketSectionClockOutcome sync, DateTime nowUtc) =>
         ticket.Shift.IsExamPublished
         && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+        && (ticket.Shift.StartTime == default || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime))
         && !ticket.IsLocked
         && !sync.AutoSubmittedOnTimeout
         && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);

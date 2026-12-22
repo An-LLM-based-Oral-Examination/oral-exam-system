@@ -86,11 +86,9 @@ public sealed class CreateDraftQuestionCommandHandler : IRequestHandler<CreateDr
             }
         }
 
-        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
-            || (!string.IsNullOrWhiteSpace(course.Code)
-                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            course.AcademicProgram?.Code,
+            course.Code);
 
         Guid? resolvedCloId = null;
         if (!request.CloId.HasValue || request.CloId.Value == Guid.Empty)

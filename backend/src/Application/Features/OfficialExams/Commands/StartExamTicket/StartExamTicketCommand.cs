@@ -83,6 +83,12 @@ public sealed class StartExamTicketCommandHandler(
 
                 var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
                 if (!ticket.ExamStartedAt.HasValue
+                    && ticket.Shift.StartTime != default
+                    && nowUtc < OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime))
+                {
+                    return Result<StartExamTicketResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
+                }
+                if (!ticket.ExamStartedAt.HasValue
                     && ticket.Shift.EndTime != default
                     && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
                 {

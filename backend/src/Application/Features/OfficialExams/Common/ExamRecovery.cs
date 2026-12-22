@@ -67,18 +67,44 @@ public static class RecoveryGate
         approval.ConsumedAt = now;
     }
 
-    public static Task<bool> BlocksClose(IApplicationDbContext db, Guid shiftId, CancellationToken ct)
+    public static async Task<bool> BlocksClose(IApplicationDbContext db, Guid shiftId, CancellationToken ct, DateTime? utcNow = null)
     {
         var incidents = db.OperationalIncidents();
-        return db.StudentExamTickets.AnyAsync(t => t.ShiftId == shiftId &&
-            ((t.Status == ExamTicketStatus.InProgress && (t.PendingAnswerCount > 0 || t.LastSyncAt != null)) ||
-             incidents.Any(i => i.TicketId == t.Id &&
-                 (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "LATE_ALLOWED"))), ct);
+        var hasActiveIncidentOrHold = await db.StudentExamTickets.AnyAsync(t => t.ShiftId == shiftId
+            && t.Status == ExamTicketStatus.InProgress
+            && ((t.ResumeState == "HOLD" || t.ResumeState == "RESUME_READY") ||
+                incidents.Any(i => i.TicketId == t.Id &&
+                    (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "LATE_ALLOWED"))), ct);
+        if (hasActiveIncidentOrHold) return true;
+
+        var syncingTickets = await db.StudentExamTickets.AsNoTracking()
+            .Where(t => t.ShiftId == shiftId
+                && t.Status == ExamTicketStatus.InProgress
+                && (t.PendingAnswerCount > 0 || t.LastSyncAt != null || t.ResumeState == "SYNC_ONLY" || t.ResumeState == "SEALED_SYNC"))
+            .Select(t => new { t.CompensatedSeconds, t.ExamDeadlineUtc, ShiftEndTime = t.Shift.EndTime })
+            .ToListAsync(ct);
+        if (syncingTickets.Count == 0) return false;
+
+        var effectiveNow = TicketSectionClockHelper.AsUtc(utcNow ?? DateTime.UtcNow);
+        foreach (var ticket in syncingTickets)
+        {
+            if (ticket.ShiftEndTime == default && !ticket.ExamDeadlineUtc.HasValue) return true;
+            var shiftEnd = ticket.ShiftEndTime != default ? TicketSectionClockHelper.AsUtc(ticket.ShiftEndTime) : DateTime.MinValue;
+            var ticketDeadline = ticket.ExamDeadlineUtc.HasValue ? TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value) : (DateTime?)null;
+            var effectiveEnd = ticket.CompensatedSeconds > 0 && ticketDeadline.HasValue && ticketDeadline.Value > shiftEnd
+                ? ticketDeadline.Value
+                : (ticket.ShiftEndTime != default ? shiftEnd : ticketDeadline!.Value);
+            if (effectiveNow <= effectiveEnd.AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
+                return true;
+        }
+
+        return false;
     }
 
     public static Task<bool> BlocksTransfer(IApplicationDbContext db, Guid ticketId, CancellationToken ct) =>
         db.OperationalIncidents().AnyAsync(i => i.TicketId == ticketId &&
-            (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "DENIED" || i.Status == "LATE_ALLOWED"), ct);
+            ((i.Kind == "SESSION_INTERRUPTED" && (i.Status == "OPEN" || i.Status == "FORWARDED")) ||
+             (i.Kind == "SYNC_TIMEOUT" && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "LATE_ALLOWED"))), ct);
 
     // Legacy recording requests are retained only for audit. V3 restores via SESSION_INTERRUPTED.
     public static IQueryable<ExamRecoveryIncident> OperationalIncidents(this IApplicationDbContext db) =>
@@ -192,12 +218,12 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         }
         if (report.Incident is { Kind: "SESSION_INTERRUPTED" } interruption)
         {
-            if (ticket.ResumeState is not ("HOLD" or "BLOCKED" or "RESUME_READY")) return Fail("SESSION_NOT_HELD");
+            if (ticket.ResumeState is not ("HOLD" or "BLOCKED" or "RESUME_READY" or "SEALED_SYNC")) return Fail("SESSION_NOT_HELD");
             if (interruption.Id == Guid.Empty || interruption.CaptureId?.Length > 128 || interruption.DetectedAt.UtcDateTime > now.AddMinutes(5))
                 return Fail("INVALID_INCIDENT");
             if (await ValidateIncidentQuestionAsync(ticket, interruption.QuestionId, interruption.QuestionItemId, ct) is { } questionError)
                 return Fail(questionError);
-            if (ticket.ResumeState != "BLOCKED")
+            if (ticket.ResumeState is not ("BLOCKED" or "SEALED_SYNC"))
             {
                 var current = PendingSession(incidents);
                 if (current == null)

@@ -89,9 +89,8 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                         || !string.IsNullOrWhiteSpace(item.DeviceId)
                         || item.DeviceUnlockCount > 0
                         || item.ExamStartedAt.HasValue);
-                return hasStartedOnKioskOrBeyond
-                    ? ExamShiftWindow.CanReconnect(item, request.AtUtc)
-                    : ExamShiftWindow.Contains(item.Shift, request.AtUtc);
+                return ExamShiftWindow.ContainsPreShiftCheckInWindow(item.Shift, request.AtUtc)
+                    || (hasStartedOnKioskOrBeyond && ExamShiftWindow.CanReconnect(item, request.AtUtc));
             })
             .ToList();
         if (inWindow.Count == 0)
@@ -122,15 +121,17 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
         var sessionTokenSatisfied = hasBoundDevice
             && OfficialExamDeviceGuard.VerifySessionToken(request.KioskSessionToken, ticket.DeviceSessionTokenHash);
 
+        var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
+        var hasReachedShiftStart = ticket.Shift.StartTime == default
+            || nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime);
         var canExposeQuestions =
             sessionTokenSatisfied && ticket.ResumeState is not ("HOLD" or "RESUME_READY" or "BLOCKED" or "SYNC_ONLY" or "SEALED_SYNC")
             && !ticket.IsLocked
+            && hasReachedShiftStart
             && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
             && ticket.Shift.IsExamPublished
             && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal);
         var hasStartedExam = ticket.ExamStartedAt.HasValue;
-
-        var nowUtc = TicketSectionClockHelper.AsUtc(request.AtUtc);
         var effectiveExamDeadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
         var examSetId = ticket.SessionSet?.ExamSetId;
         string? examSetCode = null;

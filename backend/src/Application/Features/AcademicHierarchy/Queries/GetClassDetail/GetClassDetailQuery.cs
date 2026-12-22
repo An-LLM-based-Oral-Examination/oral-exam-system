@@ -121,11 +121,13 @@ public sealed class GetClassDetailQueryHandler(
             ? passwordProtector?.Unprotect(targetClass.JoinPasswordProtected)
             : null;
 
+        var canRevealJoinCode = isOwningDeptHead || isOwnerLecturer || isAlreadyEnrolled;
+
         var detail = new ClassDetailDto(
             ClassId: targetClass.Id,
             Code: targetClass.Code,
             Name: targetClass.Name,
-            JoinCode: targetClass.JoinCode,
+            JoinCode: canRevealJoinCode ? targetClass.JoinCode : string.Empty,
             CourseId: targetClass.CourseId,
             CourseCode: targetClass.Course!.Code,
             CourseName: targetClass.Course.Name,
