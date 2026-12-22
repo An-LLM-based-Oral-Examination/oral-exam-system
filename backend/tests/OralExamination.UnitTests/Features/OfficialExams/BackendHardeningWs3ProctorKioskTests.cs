@@ -113,14 +113,17 @@ public sealed class BackendHardeningWs3ProctorKioskTests
         reqOk.IsSuccess.Should().BeTrue(reqOk.Error);
         reqOk.Value.Status.Should().Be(DirectCheckInVerificationStatus.Pending);
 
-        // 2. Confirm bị chặn khi ca chưa xuất bản
-        shift.IsExamPublished = false;
+        // 2. Confirm bị chặn khi ca chưa tới cửa sổ điểm danh sớm 15 phút (scheduled trước StartTime - 15m)
+        shift.Status = ExamShiftWindow.Scheduled;
+        shift.StartTime = DateTime.UtcNow.AddMinutes(20);
         await db.SaveChangesAsync();
-        var confirmUnpublished = await confirmHandler.Handle(
+        var confirmTooEarly = await confirmHandler.Handle(
             new ConfirmDirectCheckInVerificationCommand(proctor.Id, ticket.Id, "Đã kiểm tra thẻ SV"),
             CancellationToken.None);
-        confirmUnpublished.IsSuccess.Should().BeFalse();
-        confirmUnpublished.Error.Should().StartWith("CONFLICT:");
+        confirmTooEarly.IsSuccess.Should().BeFalse();
+        confirmTooEarly.Error.Should().StartWith("CONFLICT:");
+        shift.Status = ExamShiftWindow.InProgress;
+        shift.StartTime = DateTime.UtcNow.AddMinutes(-10);
 
         // 3. Confirm bị chặn khi ca đã qua EndTime
         shift.IsExamPublished = true;
@@ -198,7 +201,7 @@ public sealed class BackendHardeningWs3ProctorKioskTests
     // 2. UpdateTicketAttendance: Window [Start-30m, End] & Revert With Lobby DeviceId
     // =========================================================================
 
-    [Fact(DisplayName = "WS3-02: UpdateTicketAttendance kiểm soát cửa sổ [StartTime-30m, EndTime] và cho phép hoàn tác điểm danh khi mới gắn DeviceId ở phòng chờ (ExamStartedAt=null)")]
+    [Fact(DisplayName = "WS3-02: UpdateTicketAttendance kiểm soát cửa sổ [StartTime-15m, EndTime] và cho phép hoàn tác điểm danh khi mới gắn DeviceId ở phòng chờ (ExamStartedAt=null)")]
     public async Task UpdateTicketAttendance_EnforcesAttendanceWindow_AndAllowsRevertWithLobbyDeviceId()
     {
         await using var db = CreateDbContext();
@@ -254,9 +257,9 @@ public sealed class BackendHardeningWs3ProctorKioskTests
         tooLate.IsSuccess.Should().BeFalse();
         tooLate.Error.Should().StartWith("CONFLICT:");
 
-        // 3. Trong cửa sổ [StartTime - 30m, EndTime] (20 phút trước giờ bắt đầu) -> ĐƯỢC PHÉP
-        shift.StartTime = DateTime.UtcNow.AddMinutes(20);
-        shift.EndTime = DateTime.UtcNow.AddMinutes(80);
+        // 3. Trong cửa sổ [StartTime - 15m, EndTime] (10 phút trước giờ bắt đầu) -> ĐƯỢC PHÉP
+        shift.StartTime = DateTime.UtcNow.AddMinutes(10);
+        shift.EndTime = DateTime.UtcNow.AddMinutes(70);
         await db.SaveChangesAsync();
         var markPresent = await handler.Handle(
             new UpdateTicketAttendanceCommand(proctor.Id, ticket.Id, IsPresent: true),

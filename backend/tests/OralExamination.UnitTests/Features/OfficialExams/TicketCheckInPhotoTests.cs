@@ -203,6 +203,9 @@ public sealed class TicketCheckInPhotoTests
         var (student, _, _, _, shift, ticket) = await SeedOfficialScenarioAsync(context, studentCode: "SE18-00/01");
 
         var capturedAt = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        shift.StartTime = capturedAt.UtcDateTime.AddMinutes(-5);
+        shift.EndTime = capturedAt.UtcDateTime.AddMinutes(55);
+        await context.SaveChangesAsync();
         var clock = new FixedClock(capturedAt);
         var expectedKeyPrefix = $"official-exams/shifts/{shift.Id:D}/check-in/07_SE18-0001_{ticket.Id:N}_";
         var expectedSha = Convert.ToHexString(SHA256.HashData(ValidJpegBytes)).ToLowerInvariant();

@@ -86,7 +86,7 @@ public sealed class FinalizeShiftGradingCommandHandler(
                         "CONFLICT: Không thể chốt điểm khi ca thi chưa kết thúc.");
                 }
 
-                if (await RecoveryGate.BlocksClose(context, shift.Id, ct))
+                if (await RecoveryGate.BlocksClose(context, shift.Id, ct, now))
                 {
                     return Result<FinalizeShiftGradingResponseDto>.Failure(
                         "CONFLICT: Ca thi vẫn còn sự cố khôi phục hoặc bài thi đang đồng bộ chưa xử lý xong.");

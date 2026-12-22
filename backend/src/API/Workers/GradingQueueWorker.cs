@@ -948,6 +948,9 @@ public class GradingQueueWorker : BackgroundService
             var sessionEntity = await persistDb.PracticeSessions
                 .Include(s => s.Answers)
                     .ThenInclude(a => a.AiEvaluations)
+                        .ThenInclude(e => e.Details)
+                            .ThenInclude(d => d.Criterion)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(s => s.Id == gradingTask.SessionId, ct);
             if (sessionEntity != null)
             {
@@ -1019,6 +1022,9 @@ public class GradingQueueWorker : BackgroundService
                 var reconcileSession = await reconcileDb.PracticeSessions
                     .Include(s => s.Answers)
                         .ThenInclude(a => a.AiEvaluations)
+                            .ThenInclude(e => e.Details)
+                                .ThenInclude(d => d.Criterion)
+                    .AsSplitQuery()
                     .FirstOrDefaultAsync(s => s.Id == gradingTask.SessionId, cancellationToken);
                 if (reconcileSession != null)
                 {

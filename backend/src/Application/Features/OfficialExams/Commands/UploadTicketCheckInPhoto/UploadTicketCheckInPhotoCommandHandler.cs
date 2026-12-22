@@ -261,21 +261,20 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
 
         if (ticket.Shift is not null)
         {
-            if (string.Equals(ticket.Shift.Status, "completed", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(ticket.Shift.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            if (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
             {
                 return "CONFLICT: SHIFT_CLOSED — Ca thi đã kết thúc hoặc bị hủy, không thể tải ảnh xác thực điểm danh.";
-            }
-
-            if (!ticket.Shift.IsExamPublished)
-            {
-                return "CONFLICT: SHIFT_NOT_PUBLISHED — Ca thi chưa mở phát đề, không thể tải ảnh xác thực điểm danh.";
             }
 
             var nowUtc = _clock.GetUtcNow().UtcDateTime;
             if (ticket.Shift.EndTime != default && nowUtc >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime))
             {
                 return "CONFLICT: SHIFT_CLOSED — Ca thi đã quá giờ kết thúc, không thể tải ảnh xác thực điểm danh.";
+            }
+
+            if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+            {
+                return "CONFLICT: SHIFT_NOT_OPEN — Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), không thể tải ảnh xác thực điểm danh.";
             }
         }
 

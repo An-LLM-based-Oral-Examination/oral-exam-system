@@ -10,6 +10,11 @@ import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
 import { userMessage } from '@/lib/userMessage'
 import {
+  hasOutstandingRecoveryIncident,
+  isRecoveryDeviceTransferBlocked,
+  isRecoveryTicketBlockingClose,
+} from '@/lib/examRecoveryRules'
+import {
   decideIncident,
   readRecovery,
   readRecordingHistory,
@@ -167,28 +172,10 @@ function formatHistoryActor(action: string): string {
 function syncOnly(row: RecoveryTicket) {
   return row.resumeState === 'SYNC_ONLY' || row.resumeState === 'SEALED_SYNC'
 }
-function outstanding(row: RecoveryTicket) {
-  return (
-    Boolean(
-      row.resumeState &&
-      row.resumeState !== 'ACTIVE' &&
-      !syncOnly(row) &&
-      row.resumeState !== 'BLOCKED',
-    ) ||
-    row.incidents.some((i) => ['OPEN', 'LATE_ALLOWED', 'FORWARDED', 'APPROVED'].includes(i.status))
-  )
-}
-function blocked(row: RecoveryTicket) {
-  return (
-    (syncOnly(row) && row.status === 'IN_PROGRESS') ||
-    (row.pendingCount > 0 && row.status === 'IN_PROGRESS' && row.resumeState !== 'BLOCKED') ||
-    outstanding(row) ||
-    (row.lastSyncAt !== null && row.status === 'IN_PROGRESS')
-  )
-}
+const outstanding = hasOutstandingRecoveryIncident
 function received(row: RecoveryTicket) {
   return (
-    !blocked(row) &&
+    !outstanding(row) &&
     row.pendingCount === 0 &&
     ['SUBMITTED', 'AI_GRADED', 'AUDITED', 'PUBLISHED'].includes(row.status)
   )
@@ -487,6 +474,7 @@ export type RecoveryBlock = {
 
 type Props = {
   shiftId: string
+  shiftEndTimeUtc?: string | null
   seats: ProctorSeatItem[]
   officer: boolean
   live: boolean
@@ -504,6 +492,7 @@ type Props = {
 }
 export function ExamRecoveryPanel({
   shiftId,
+  shiftEndTimeUtc,
   seats,
   officer,
   live,
@@ -588,7 +577,9 @@ export function ExamRecoveryPanel({
         if (officer && !issueMode && seen && requests.some((i) => !seen.has(i.id)))
           toast.info('Có yêu cầu mới từ Giám thị.')
         notified.current = new Set(requests.map((i) => i.id))
-        const count = data.filter(blocked).length
+        const count = data.filter((row) =>
+          isRecoveryTicketBlockingClose(row, shiftEndTimeUtc),
+        ).length
         onBlock?.({
           shiftId,
           ...((snapshotOnly || issueMode) && {
@@ -616,13 +607,7 @@ export function ExamRecoveryPanel({
           ),
           blockedDevices: new Set(
             data
-              .filter(
-                (row) =>
-                  row.pendingCount > 0 ||
-                  outstanding(row) ||
-                  row.resumeState === 'BLOCKED' ||
-                  row.incidents.some((i) => i.status === 'DENIED'),
-              )
+              .filter((row) => isRecoveryDeviceTransferBlocked(row))
               .map((row) => row.ticketId),
           ),
           reason: count
@@ -648,7 +633,7 @@ export function ExamRecoveryPanel({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [shiftId, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey])
+  }, [shiftId, shiftEndTimeUtc, live, revision, onBlock, officer, snapshotOnly, issueMode, reloadKey])
   if (snapshotOnly || (issueMode && !focusTicket)) return null
   const byTicket = new Map(seats.map((s) => [s.ticketId, s]))
   const pending = rows.filter((r) => r.pendingCount > 0).length

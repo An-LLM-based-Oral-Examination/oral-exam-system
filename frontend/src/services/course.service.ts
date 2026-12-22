@@ -150,8 +150,16 @@ function normalizeCourseLecturer(value: unknown): CourseLecturer | null {
 export const courseService = {
   async getEnrolledCourses(): Promise<CourseDto[]> {
     const [enrolled, courses] = await Promise.all([classService.listMyClasses(), this.getCourses()])
-    const courseIds = new Set(enrolled.map((item) => item.courseId).filter(Boolean))
-    return courses.filter((course) => courseIds.has(course.id))
+    const activeEnrolled = enrolled.filter(
+      (item) => (item as { semesterIsActive?: boolean | null }).semesterIsActive !== false,
+    )
+    const courseIds = new Set(activeEnrolled.map((item) => item.courseId).filter(Boolean))
+    return courses.filter(
+      (course) =>
+        course.isActive &&
+        (course as CourseDto & { semesterIsActive?: boolean | null }).semesterIsActive !== false &&
+        courseIds.has(course.id),
+    )
   },
 
   async getCourses(): Promise<CourseDto[]> {

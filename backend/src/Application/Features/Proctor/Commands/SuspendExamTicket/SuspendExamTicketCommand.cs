@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
@@ -220,6 +221,34 @@ public sealed class SuspendExamTicketCommandHandler
 
         foreach (var logId in pending)
             DisciplineReview.Record(_context, logId, request.ActorUserId, DisciplineReview.Granted, trimmedReason, now);
+
+        var openRecoveryIncidents = await _context.ExamRecoveryIncidents
+            .Where(i => i.TicketId == ticket.Id
+                && (i.Status == "OPEN" || i.Status == "FORWARDED" || i.Status == "APPROVED" || i.Status == "LATE_ALLOWED"))
+            .ToListAsync(cancellationToken);
+
+        if (openRecoveryIncidents.Count > 0)
+        {
+            const string autoCloseReason = "Tự động đóng do đình chỉ vé thi";
+            var autoCloseDecisionJson = JsonSerializer.Serialize(new RecoveryDecision("RESOLVE", autoCloseReason));
+            foreach (var incident in openRecoveryIncidents)
+            {
+                incident.Status = "RESOLVED";
+                incident.ResolvedBy = request.ActorUserId;
+                incident.ResolvedAt = now;
+                incident.Reason = autoCloseReason;
+                _context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.ActorUserId == Guid.Empty ? null : request.ActorUserId,
+                    Action = "RESOLVE",
+                    EntityName = "exam_recovery_incidents",
+                    EntityId = incident.Id,
+                    NewValues = autoCloseDecisionJson,
+                    CreatedAt = now
+                });
+            }
+        }
 
         await _context.SaveChangesAsync(cancellationToken);
 

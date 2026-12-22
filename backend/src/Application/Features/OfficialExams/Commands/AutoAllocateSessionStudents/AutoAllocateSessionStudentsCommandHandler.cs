@@ -182,6 +182,8 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
                 MaxSeats = shift.MaxSeats,
                 StartTime = shift.StartTime,
                 EndTime = shift.EndTime,
+                GroupStartTime = shift.OriginalStartTime ?? shift.StartTime,
+                GroupEndTime = shift.OriginalEndTime ?? shift.EndTime,
                 AssignedBefore = roomTickets?.Count ?? 0,
                 AvailableSeatNumbers = availableSeats,
                 ExistingExamSetIds = usedSessionSetIds

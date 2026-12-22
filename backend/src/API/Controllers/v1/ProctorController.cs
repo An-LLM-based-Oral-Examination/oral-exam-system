@@ -25,7 +25,7 @@ namespace API.Controllers.v1;
 /// </summary>
 [ApiController]
 [Route("api/v1/proctor")]
-[Authorize(Roles = "proctor,examination_officer")]
+[Authorize(Roles = "proctor,lecturer,examination_officer")]
 public class ProctorController(ISender sender) : ControllerBase
 {
     private readonly ISender _sender = sender;
@@ -62,7 +62,7 @@ public class ProctorController(ISender sender) : ControllerBase
 
     [HttpPost("shifts/{shiftId:guid}/attendance")]
     [HttpPost("shifts/{shiftId:guid}/check-in")]
-    [Authorize(Roles = "proctor")]
+    [Authorize(Roles = "proctor,lecturer")]
     public async Task<IActionResult> UpdateShiftAttendance(
         [FromRoute] Guid shiftId,
         [FromBody] UpdateTicketAttendanceRequest? request = null,
@@ -73,7 +73,7 @@ public class ProctorController(ISender sender) : ControllerBase
     }
 
     [HttpPost("check-in")]
-    [Authorize(Roles = "proctor")]
+    [Authorize(Roles = "proctor,lecturer")]
     public async Task<IActionResult> CheckInByTicketBody(
         [FromBody] UpdateTicketAttendanceRequest? request = null,
         CancellationToken cancellationToken = default)
@@ -84,7 +84,7 @@ public class ProctorController(ISender sender) : ControllerBase
 
     [HttpPut("tickets/{ticketId:guid}/attendance")]
     [HttpPost("tickets/{ticketId:guid}/check-in")]
-    [Authorize(Roles = "proctor")]
+    [Authorize(Roles = "proctor,lecturer")]
     public async Task<IActionResult> UpdateAttendance(
         [FromRoute] Guid ticketId,
         [FromBody] UpdateTicketAttendanceRequest? request = null,
@@ -145,7 +145,7 @@ public class ProctorController(ISender sender) : ControllerBase
     }
 
     [HttpPost("tickets/{ticketId:guid}/direct-check-in-verification/confirm")]
-    [Authorize(Roles = "proctor")]
+    [Authorize(Roles = "proctor,lecturer")]
     [ProducesResponseType(typeof(DirectCheckInVerificationResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> ConfirmDirectCheckInVerification(
         [FromRoute] Guid ticketId,
@@ -161,7 +161,7 @@ public class ProctorController(ISender sender) : ControllerBase
     }
 
     [HttpPost("shifts/{shiftId:guid}/violations")]
-    [Authorize(Roles = "proctor")]
+    [Authorize(Roles = "proctor,lecturer")]
     public async Task<IActionResult> RecordViolation(
         [FromRoute] Guid shiftId,
         [FromBody] RecordProctorViolationRequest request,

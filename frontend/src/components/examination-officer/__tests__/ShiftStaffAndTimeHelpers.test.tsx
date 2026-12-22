@@ -1123,24 +1123,24 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     expect(onRequestPreparation).not.toHaveBeenCalled()
   })
 
-  it('suggests 1 set for SHARED_PER_SHIFT and largest room capacity/student count for UNIQUE_PER_STUDENT and LEGACY', () => {
+  it('computes slot-grouped sets for SHARED_PER_SHIFT, UNIQUE_PER_STUDENT, and LEGACY', () => {
     const shifts = [20, 15, 12, 10].map((maxSeats, i) => ({
       maxSeats,
       startTime: '2027-01-12T09:00:00Z',
       endTime: '2027-01-12T11:00:00Z',
       originalEndTime: i < 2 ? '2027-01-12T10:00:00Z' : null,
     }))
-    expect(computeDefaultRequiredExamSets({ shifts, mode: 'SHARED_PER_SHIFT' })).toBe(1)
-    expect(computeDefaultRequiredExamSets({ shifts, mode: 'UNIQUE_PER_STUDENT' })).toBe(20)
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'SHARED_PER_SHIFT' })).toBe(2)
+    expect(computeDefaultRequiredExamSets({ shifts, mode: 'UNIQUE_PER_STUDENT' })).toBe(32)
     expect(computeDefaultRequiredExamSets({ shifts, mode: 'LEGACY' })).toBe(20)
     expect(computeDefaultRequiredExamSets({
       shifts: shifts.map(room => ({ ...room, maxSeats: 30 })),
       mode: 'UNIQUE_PER_STUDENT',
-    })).toBe(30)
+    })).toBe(60)
   })
 
-  it('computes default required exam sets from largest room across single-shift, multi-shift, cancelled shifts, and 0-student boundaries', () => {
-    // 73 students -> largest room packs 24 -> suggests 24 sets
+  it('computes balanced default required exam sets across single-shift, multi-shift, cancelled shifts, and 0-student boundaries', () => {
+    // 73 students -> multi-shift packs up to 24 per room -> suggests 24 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 73,
@@ -1148,14 +1148,14 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         recommendedRoomCount: 4,
       }),
     ).toBe(24)
-    // 27 students -> Room 1 has 24, Room 2 has 3 -> largest room has 24 -> suggests 24 sets
+    // 27 students -> 2 rooms balanced -> 14 + 13 -> suggests 14 sets
     expect(
       computeDefaultRequiredExamSets({
         eligibleStudentCount: 27,
         maxStudentsPerRoom: 24,
         recommendedRoomCount: 2,
       }),
-    ).toBe(24)
+    ).toBe(14)
     // 0 students -> defaults to room capacity (24)
     expect(
       computeDefaultRequiredExamSets({
@@ -1177,7 +1177,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     ).toBe(16)
   })
 
-  it('suggests largest room student count for UNIQUE_PER_STUDENT when eligibleStudentCount is known', () => {
+  it('balances UNIQUE_PER_STUDENT demand across active shifts when eligibleStudentCount is known (matching BE SetDemand)', () => {
     const slot1 = {
       startTime: '2027-01-12T08:00:00Z',
       endTime: '2027-01-12T09:00:00Z',
@@ -1188,7 +1188,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
       endTime: '2027-01-12T11:00:00Z',
       status: 'scheduled',
     }
-    // 2 rooms x 24 seats with 10 students -> Room 1 has 10 -> 10 sets
+    // 2 rooms x 24 seats in 1 slot with 10 students -> balanced 5 + 5 -> 5 sets
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
@@ -1198,7 +1198,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         ],
         eligibleStudentCount: 10,
       }),
-    ).toBe(10)
+    ).toBe(5)
     // 1 room x 24 seats with 10 students -> 10 sets
     expect(
       computeDefaultRequiredExamSets({
@@ -1215,7 +1215,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         eligibleStudentCount: 25,
       }),
     ).toBe(25)
-    // 2 separate slots (24 + 24 seats) with 30 students -> Room 1 has 24, Room 2 has 6 -> largest room is 24
+    // 2 separate slots (24 + 24 seats) with 30 students -> slot1 fills 24 + slot2 fills 6 -> 30 sets
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
@@ -1225,7 +1225,7 @@ describe('EO Shift Staff & Time UX Helpers', () => {
         ],
         eligibleStudentCount: 30,
       }),
-    ).toBe(24)
+    ).toBe(30)
   })
 
   it('computes upper-bound exam set caps matching BE MaxAllowedSets', () => {
@@ -1337,13 +1337,12 @@ describe('EO Shift Staff & Time UX Helpers', () => {
     )
 
     const input = screen.getByLabelText(/Số bộ đề cần chuẩn bị/i) as HTMLInputElement
-    expect(input.value).toBe('25')
-    expect(input).not.toBeDisabled()
+    expect(input.value).toBe('1')
+    expect(input).toBeDisabled()
 
-    fireEvent.change(input, { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: /Lưu số bộ đề/i }))
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-ent104' }), 5)
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'sess-ent104' }), 1)
     })
     updateSpy.mockRestore()
   })

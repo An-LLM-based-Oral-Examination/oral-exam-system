@@ -1,3 +1,6 @@
+import axios from 'axios'
+import { apiClient, ensureFreshAccessToken } from '@/services/api.client'
+
 export interface VerifiedStudentScoreSummary {
   seatNumber: number
   studentCode: string
@@ -49,20 +52,6 @@ export function isValidCertificateHash(value: string): boolean {
   return SHA256_HEX_REGEX.test(value.trim())
 }
 
-function resolveBaseApiUrl(): string {
-  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
-  return configured || '/api/v1'
-}
-
-function readOptionalAccessToken(): string | null {
-  try {
-    const token = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('access_token') : null
-    return token && token.trim() ? token.trim() : null
-  } catch {
-    return null
-  }
-}
-
 export async function verifyGradeCertificate(
   certificateHash: string,
   signal?: AbortSignal,
@@ -75,41 +64,64 @@ export async function verifyGradeCertificate(
     )
   }
 
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  const accessToken = readOptionalAccessToken()
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`
-  }
+  await ensureFreshAccessToken(30)
 
-  const response = await fetch(
-    `${resolveBaseApiUrl()}/verification/grades/${encodeURIComponent(normalized)}`,
-    {
-      method: 'GET',
-      headers,
-      signal,
-    },
-  )
-
-  if (response.status === 429) {
-    throw new GradeVerificationError(
-      'Bạn đang tra cứu quá nhanh. Vui lòng đợi ít phút rồi thử lại.',
-      429,
+  let rawData: unknown
+  try {
+    const response = await apiClient.get<unknown>(
+      `/verification/grades/${encodeURIComponent(normalized)}`,
+      {
+        signal,
+        headers: { Accept: 'application/json' },
+        suppressNetworkToast: true,
+        _silentAuthFailure: true,
+      },
     )
+    rawData = response.data
+  } catch (error: unknown) {
+    if (
+      axios.isCancel(error) ||
+      (error instanceof Error && (error.name === 'CanceledError' || error.name === 'AbortError')) ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error as { code?: unknown }).code === 'ERR_CANCELED')
+    ) {
+      throw error
+    }
+
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'ERR_NETWORK'
+    ) {
+      throw error
+    }
+
+    if (typeof error === 'object' && error !== null && 'status' in error) {
+      const problem = error as { status?: unknown; detail?: unknown; title?: unknown }
+      const status = typeof problem.status === 'number' ? problem.status : 500
+      if (status === 429) {
+        throw new GradeVerificationError(
+          'Bạn đang tra cứu quá nhanh. Vui lòng đợi ít phút rồi thử lại.',
+          429,
+        )
+      }
+      const detail =
+        (typeof problem.detail === 'string' && problem.detail.trim()) ||
+        (typeof problem.title === 'string' && problem.title.trim()) ||
+        'Chứng thư bảng điểm không hợp lệ hoặc không tồn tại trên hệ thống.'
+      throw new GradeVerificationError(detail, status)
+    }
+
+    throw error
   }
 
-  const contentType = response.headers.get('content-type') ?? ''
   const payload =
-    contentType.includes('application/json') || contentType.includes('+json')
-      ? ((await response.json()) as Record<string, unknown>)
+    typeof rawData === 'object' && rawData !== null && !Array.isArray(rawData)
+      ? (rawData as Record<string, unknown>)
       : null
-
-  if (!response.ok) {
-    const detail =
-      (typeof payload?.detail === 'string' && payload.detail.trim()) ||
-      (typeof payload?.title === 'string' && payload.title.trim()) ||
-      'Chứng thư bảng điểm không hợp lệ hoặc không tồn tại trên hệ thống.'
-    throw new GradeVerificationError(detail, response.status)
-  }
 
   if (!payload) {
     throw new GradeVerificationError('Phản hồi xác thực từ máy chủ không hợp lệ.', 500)

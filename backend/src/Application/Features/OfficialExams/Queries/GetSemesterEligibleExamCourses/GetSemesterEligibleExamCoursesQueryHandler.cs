@@ -98,7 +98,6 @@ public sealed class GetSemesterEligibleExamCoursesQueryHandler(IApplicationDbCon
 
         var activeStructureByCourse = activeStructures
             .GroupBy(structure => structure.CourseId)
-            .Where(group => group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.First());
 
         var sessionsInSemester = await context.OfficialExamSessions

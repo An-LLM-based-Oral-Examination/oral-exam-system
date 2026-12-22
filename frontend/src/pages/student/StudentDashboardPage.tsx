@@ -139,28 +139,50 @@ function formatRelativeCompletion(iso: string | null, now: Date, inProgress: boo
 function buildOverviewStats(
   courses: CourseSummary[],
   history: PracticeHistoryItem[],
+  mockHistory: MockExamHistoryItem[],
   quotas: MockExamQuota[],
   classCount: number,
   now: Date,
 ): OverviewStat[] {
-  const completed = history.filter((item) => item.status === 'completed')
-  const scored = completed.filter(
-    (item): item is PracticeHistoryItem & { averageScore: number } => item.averageScore !== null,
+  const completedPractice = history.filter((item) => item.status === 'completed')
+  const completedMocks = mockHistory.filter((item) =>
+    ['submitted', 'graded', 'completed'].includes(item.status.trim().toLowerCase()),
   )
-  const overallAverage = average(scored.map((item) => item.averageScore))
-  const passingCount = scored.filter((item) => item.averageScore >= 5).length
+  const completedCount = completedPractice.length + completedMocks.length
+  const scored: Array<{ score: number; completedAt: string }> = [
+    ...completedPractice
+      .filter(
+        (item): item is PracticeHistoryItem & { averageScore: number } =>
+          item.averageScore !== null && Number.isFinite(item.averageScore),
+      )
+      .map((item) => ({
+        score: item.averageScore,
+        completedAt: item.endedAt ?? item.startedAt,
+      })),
+    ...completedMocks
+      .filter(
+        (item): item is MockExamHistoryItem & { totalScore: number } =>
+          item.totalScore !== null && Number.isFinite(item.totalScore),
+      )
+      .map((item) => ({
+        score: item.totalScore,
+        completedAt: item.startedAt,
+      })),
+  ]
+  const overallAverage = average(scored.map((item) => item.score))
+  const passingCount = scored.filter((item) => item.score >= 5).length
   const passRate = scored.length > 0 ? Math.round((passingCount / scored.length) * 1000) / 10 : null
 
   const weekMs = 7 * 24 * 60 * 60 * 1000
   const recentScores = scored
-    .filter((item) => now.getTime() - new Date(item.endedAt ?? item.startedAt).getTime() <= weekMs)
-    .map((item) => item.averageScore)
+    .filter((item) => now.getTime() - new Date(item.completedAt).getTime() <= weekMs)
+    .map((item) => item.score)
   const previousScores = scored
     .filter((item) => {
-      const age = now.getTime() - new Date(item.endedAt ?? item.startedAt).getTime()
+      const age = now.getTime() - new Date(item.completedAt).getTime()
       return age > weekMs && age <= weekMs * 2
     })
-    .map((item) => item.averageScore)
+    .map((item) => item.score)
   const recentAverage = average(recentScores)
   const previousAverage = average(previousScores)
   const scoreDelta =
@@ -188,7 +210,7 @@ function buildOverviewStats(
     },
     {
       label: 'Phiên đã hoàn tất',
-      value: padCount(completed.length),
+      value: padCount(completedCount),
       suffix: 'Phiên',
       helper:
         quotaLimit > 0
@@ -645,8 +667,8 @@ export function StudentDashboardPage() {
   }, [loadDashboard])
 
   const overviewStats = useMemo(
-    () => buildOverviewStats(courses, history, quotas, classCount, now),
-    [courses, history, quotas, classCount, now],
+    () => buildOverviewStats(courses, history, mockHistory, quotas, classCount, now),
+    [courses, history, mockHistory, quotas, classCount, now],
   )
   const recentActivities = useMemo(
     () => buildRecentActivities(history, now, mockHistory, shifts ?? []),
@@ -794,7 +816,7 @@ export function StudentDashboardPage() {
 
       <section aria-label="Tóm tắt học tập" className="relative z-10 grid gap-3 md:grid-cols-3">
         {(isLoading
-          ? buildOverviewStats([], [], [], 0, now).map((stat) => ({
+          ? buildOverviewStats([], [], [], [], 0, now).map((stat) => ({
               ...stat,
               value: '…',
               helper: 'Đang đồng bộ dữ liệu...',

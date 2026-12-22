@@ -784,6 +784,7 @@ export function ExaminationOfficerShiftMonitorPage() {
           <ExamRecoveryPanel
             key={shiftId}
             shiftId={shiftId}
+            shiftEndTimeUtc={attendance.endTime}
             seats={attendance.seats}
             officer
             issueMode

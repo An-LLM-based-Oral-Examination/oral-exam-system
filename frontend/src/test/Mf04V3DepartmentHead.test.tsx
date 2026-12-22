@@ -81,6 +81,7 @@ vi.mock('@/services/examPreparation.service', () => ({
     handOver: vi.fn(),
     updateAssignment: vi.fn(),
     deleteAssignment: vi.fn(),
+    switchBlueprintVersion: vi.fn(),
   },
 }))
 
@@ -1681,6 +1682,140 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ thay đổi' }))
     await waitFor(() =>
       expect(officialBlueprintService.activateVersion).toHaveBeenCalledWith('course-1', 'bp-v1'),
+    )
+  })
+
+  it('ExamPreparationDetailPage lists both active and historical blueprint versions sorted active-first and applies historical version in 1 step', async () => {
+    const v1Blueprint = makeBlueprint({
+      id: 'bp-v1',
+      name: 'Khung cũ v1',
+      version: 1,
+      isActive: false,
+      isReferenced: true,
+    })
+    const v2Blueprint = makeBlueprint({
+      id: 'bp-v2',
+      name: 'Khung hiện tại v2',
+      version: 2,
+      isActive: true,
+      isReferenced: false,
+    })
+    const prep = makePreparation({
+      examStructureId: 'bp-v2',
+      blueprintVersion: 2,
+      activeCourseBlueprintId: 'bp-v2',
+      activeCourseBlueprintVersion: 2,
+      activeCourseBlueprintName: 'Khung hiện tại v2',
+      isUsingOutdatedBlueprint: false,
+      handedOverSetCount: 0,
+      handedOverSets: [],
+      status: 'CONFIGURED',
+    })
+
+    vi.mocked(examPreparationService.list).mockResolvedValue([prep])
+    vi.mocked(examPreparationService.papers).mockResolvedValue([])
+    vi.mocked(examPreparationService.blueprint).mockResolvedValue({
+      id: 'bp-v2',
+      name: 'Khung hiện tại v2',
+      totalQuestions: 2,
+      durationMinutes: 20,
+      easyCount: 1,
+      mediumCount: 1,
+      hardCount: 0,
+      cloIds: [],
+    })
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      {
+        id: 'bp-v1',
+        courseId: 'course-1',
+        parentStructureId: null,
+        version: 1,
+        name: 'Khung cũ v1',
+        durationMinutes: 20,
+        requiredSetCount: 2,
+        sectionCount: 1,
+        totalQuestions: 2,
+        isActive: false,
+        isReferenced: true,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: 'bp-v2',
+        courseId: 'course-1',
+        parentStructureId: 'bp-v1',
+        version: 2,
+        name: 'Khung hiện tại v2',
+        durationMinutes: 20,
+        requiredSetCount: 2,
+        sectionCount: 1,
+        totalQuestions: 2,
+        isActive: true,
+        isReferenced: false,
+        createdAt: '2026-12-02T00:00:00Z',
+      },
+    ])
+    vi.mocked(officialBlueprintService.getVersion).mockImplementation(async (_, id) =>
+      id === 'bp-v1' ? v1Blueprint : v2Blueprint,
+    )
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        semesterId: 'sem-1',
+        title: 'Kỳ thi SWP391 FE',
+        examDate: '2099-12-31',
+        examAttemptType: 'FE',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 0,
+        status: 'scheduled',
+      },
+    ])
+    vi.mocked(examPreparationService.switchBlueprintVersion).mockResolvedValue({
+      sessionId: 'session-1',
+      examStructureId: 'bp-v1',
+      blueprintVersion: 1,
+      blueprintName: 'Khung cũ v1',
+      migratedAssignmentCount: 0,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/department-head/exam-structures/session-1']}>
+        <Routes>
+          <Route
+            path="/department-head/exam-structures/:sessionId"
+            element={<ExamPreparationDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem khung đề' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Xem khung đề' })
+    const dropdownTrigger = await within(dialog).findByRole('button', {
+      name: 'Chọn khung đề',
+    })
+    fireEvent.click(dropdownTrigger)
+
+    const options = await screen.findAllByRole('option')
+    expect(options).toHaveLength(2)
+    expect(options[0].textContent).toContain('Khung hiện tại v2 · v2')
+    expect(options[0].textContent).toContain('Đang hoạt động')
+    expect(options[1].textContent).toContain('Khung cũ v1 · v1')
+    expect(options[1].textContent).toContain('Lịch sử')
+
+    fireEvent.click(options[1])
+    const applyButton = await within(dialog).findByRole('button', {
+      name: /Áp dụng v1 cho đợt thi/i,
+    })
+    fireEvent.click(applyButton)
+
+    await waitFor(() =>
+      expect(examPreparationService.switchBlueprintVersion).toHaveBeenCalledWith(
+        'session-1',
+        'bp-v1',
+      ),
     )
   })
 })

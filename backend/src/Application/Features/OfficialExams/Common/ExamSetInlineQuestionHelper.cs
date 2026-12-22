@@ -155,11 +155,9 @@ internal static class ExamSetInlineQuestionHelper
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(courseInfo?.AcademicProgramCode)
-            || (!string.IsNullOrWhiteSpace(courseInfo?.Code)
-                && (courseInfo.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || courseInfo.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            courseInfo?.AcademicProgramCode,
+            courseInfo?.Code);
 
         var allowMissingClo = isEnglishCourse;
 

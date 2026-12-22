@@ -97,17 +97,20 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
 
         var returnedInlineCount = 0;
         var privateSourceIds = new HashSet<Guid>();
+        var directSourceIds = new HashSet<Guid>();
         if (examSet.CreatedBy.HasValue)
         {
             foreach (var esq in examSet.ExamSetQuestions)
             {
                 var q = esq.ExamQuestion;
-                if (q is not null
-                    && !q.IsDeleted
-                    && !esq.IsBankQuestion
+                if (q is null || q.IsDeleted || esq.IsBankQuestion)
+                {
+                    continue;
+                }
+
+                if (q.IsPaperCopy
                     && q.SubmittedBy == examSet.CreatedBy
-                    && q.ApprovalStatus == ApprovalStatus.SubmittedForReview
-                    && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.IsPaperCopy))
+                    && q.ApprovalStatus == ApprovalStatus.SubmittedForReview)
                 {
                     q.ApprovalStatus = ApprovalStatus.NeedsRevision;
                     q.ReviewNotes = trimmedNotes;
@@ -117,6 +120,14 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
                     {
                         privateSourceIds.Add(esq.SourceQuestionId.Value);
                     }
+                }
+                else if (!q.IsPaperCopy
+                    && q.SubmittedBy == examSet.CreatedBy
+                    && q.ApprovalStatus == ApprovalStatus.SubmittedForReview
+                    && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.BankCurationStatus == BankCurationStatus.BankReady))
+                {
+                    privateSourceIds.Add(q.Id);
+                    directSourceIds.Add(q.Id);
                 }
             }
 
@@ -134,9 +145,9 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
                     .Where(esq => esq.ExamSetId != examSet.Id
                         && esq.ExamSet.IsActive
                         && esq.ExamSet.Status == ExamSetStatus.SubmittedForReview
-                        && esq.SourceQuestionId.HasValue
-                        && privateSourceList.Contains(esq.SourceQuestionId.Value))
-                    .Select(esq => esq.SourceQuestionId!.Value)
+                        && ((esq.SourceQuestionId.HasValue && privateSourceList.Contains(esq.SourceQuestionId.Value))
+                            || privateSourceList.Contains(esq.ExamQuestionId)))
+                    .Select(esq => esq.SourceQuestionId ?? esq.ExamQuestionId)
                     .Distinct()
                     .ToListAsync(cancellationToken))
                     .ToHashSet();
@@ -146,7 +157,7 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
                         && q.CourseId == examSet.CourseId
                         && !q.IsPaperCopy
                         && !q.IsDeleted
-                        && q.BankCurationStatus == BankCurationStatus.PendingCuration
+                        && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.BankCurationStatus == BankCurationStatus.BankReady)
                         && q.SubmittedBy == examSet.CreatedBy
                         && q.ApprovalStatus == ApprovalStatus.SubmittedForReview)
                     .ToListAsync(cancellationToken);
@@ -161,6 +172,10 @@ public sealed class ReturnExamSetForRevisionCommandHandler(IApplicationDbContext
                     src.ApprovalStatus = ApprovalStatus.NeedsRevision;
                     src.ReviewNotes = trimmedNotes;
                     src.IsActive = false;
+                    if (directSourceIds.Contains(src.Id))
+                    {
+                        returnedInlineCount++;
+                    }
                 }
             }
         }

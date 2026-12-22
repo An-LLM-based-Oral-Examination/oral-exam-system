@@ -64,7 +64,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
   const hasUpper = /[A-Z]/.test(newPassword)
   const hasLower = /[a-z]/.test(newPassword)
   const hasNumber = /[0-9]/.test(newPassword)
-  const hasSpecial = /[^a-zA-Z0-9]/.test(newPassword)
+  const hasSpecial = /[^a-zA-Z0-9\s]/.test(newPassword)
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -86,6 +86,11 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
       hasError = true
     } else if (newPassword.length > 128) {
       setNewPasswordError('Mật khẩu mới không được vượt quá 128 ký tự.')
+      hasError = true
+    } else if (!hasUpper || !hasLower || !hasNumber || !hasSpecial) {
+      setNewPasswordError(
+        'Mật khẩu mới phải kết hợp chữ in hoa, chữ thường, chữ số và ký tự đặc biệt.',
+      )
       hasError = true
     } else if (newPassword === currentPassword) {
       setNewPasswordError('Mật khẩu mới không được trùng với mật khẩu hiện tại.')
@@ -396,7 +401,7 @@ export function ChangePasswordPage({ onClose, popupLabel = 'Hồ sơ cá nhân' 
               <div>
                 <p className="font-bold text-white">Quản lý bảo mật tài khoản</p>
                 <p className="mt-1 text-[#b8d4f2]">
-                  Mật khẩu mới cần dài tối thiểu 8 ký tự, khác mật khẩu hiện tại; khuyến nghị kết hợp chữ hoa, chữ thường, chữ số và ký tự đặc biệt.
+                  Mật khẩu mới cần dài tối thiểu 8 ký tự, khác mật khẩu hiện tại và bắt buộc kết hợp chữ in hoa, chữ thường, chữ số và ký tự đặc biệt.
                 </p>
               </div>
             </div>

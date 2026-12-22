@@ -42,7 +42,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
         db.RubricCriteria.AddRange(new RubricCriterion { RubricId = a.Rubric.Id, CriterionName = "Concept", MaxScore = 6, Weight = .6m },
             new RubricCriterion { RubricId = a.Rubric.Id, CriterionName = "Example", MaxScore = 4, Weight = .4m, OrderIndex = 2 });
         var question = new ExamQuestion { CourseId = a.Course.Id, CloId = a.Clo.Id, QuestionTypeId = questionType.Id, RubricId = a.Rubric.Id, Title = "Question", Content = "Explain transactions",
-            SampleAnswer = "Explain the transaction boundary and give a complete example.", SubmittedBy = a.Lecturer.Id, Difficulty = "medium", BloomLevel = "Apply", IsActive = false };
+            SampleAnswer = "Explain the transaction boundary and give a complete example.", SubmittedBy = a.Lecturer.Id, Difficulty = "medium", BloomLevel = "Apply", BankCurationStatus = BankCurationStatus.PendingCuration, IsActive = false };
         db.ExamQuestions.Add(question);
         var session = new OfficialExamSession { CourseId = a.Course.Id, SemesterId = a.Course.SemesterId, Title = "Final", ExamDate = new(2026,12,20) };
         db.OfficialExamSessions.Add(session);
@@ -88,7 +88,7 @@ public sealed class ExamPreparationWorkflowPostgresTests(PostgresFixture fixture
                 var source = await db.ExamQuestions.AsNoTracking().SingleAsync(q => q.Id == s.QuestionId);
                 var other = new ExamQuestion { CourseId = source.CourseId, CloId = source.CloId, QuestionTypeId = source.QuestionTypeId, RubricId = source.RubricId,
                     Title = source.Title, Content = source.Content, SampleAnswer = source.SampleAnswer, Difficulty = source.Difficulty,
-                    BloomLevel = source.BloomLevel, SubmittedBy = s.AuthorId, IsActive = false };
+                    BloomLevel = source.BloomLevel, SubmittedBy = s.AuthorId, BankCurationStatus = BankCurationStatus.PendingCuration, IsActive = false };
                 db.ExamQuestions.Add(other); await db.SaveChangesAsync(); questionId = other.Id;
             }
             var created = await new CreateExamSetCommandHandler(db).Handle(new(s.StructureId, s.CourseId, s.SessionId,

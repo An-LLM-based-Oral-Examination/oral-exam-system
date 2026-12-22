@@ -2,6 +2,8 @@ using System.Security.Claims;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
@@ -29,7 +31,7 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
     public Task<IActionResult> Summary(CancellationToken ct) =>
         Run(new IncidentInbox(Actor, Summary: true), ct);
 
-    [Authorize(Roles = UserRole.Proctor)]
+    [Authorize(Roles = $"{UserRole.Proctor},{UserRole.Lecturer}")]
     [HttpGet("room/{shiftId:guid}")]
     public Task<IActionResult> Room(Guid shiftId, CancellationToken ct) =>
         Run(new IncidentInbox(Actor, Room: shiftId), ct);
@@ -44,7 +46,7 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
     public Task<IActionResult> Decide(Guid id, Review request, CancellationToken ct) =>
         Run(new ReviewViolationCommand(Actor, id, request.Suspend, request.Reason?.Trim() ?? ""), ct);
 
-    [Authorize(Roles = UserRole.Proctor)]
+    [Authorize(Roles = $"{UserRole.Proctor},{UserRole.Lecturer}")]
     [HttpPost("room/{shiftId:guid}/report")]
     [Microsoft.AspNetCore.Http.Timeouts.RequestTimeout("expensive")]
     public Task<IActionResult> Report(Guid shiftId, Batch request, CancellationToken ct) =>
@@ -94,6 +96,23 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
                 results[index] = new { id, ok = false, error = "PROCESSING_FAILED" };
             }
         });
+        if (!shiftId.HasValue && HttpContext != null)
+        {
+            await using var lookupScope = scopes.CreateAsyncScope();
+            var db = lookupScope.ServiceProvider.GetService<IApplicationDbContext>();
+            if (db != null)
+            {
+                var affectedShiftIds = await db.ExamRecoveryIncidents.AsNoTracking()
+                    .Where(i => ids.Contains(i.Id))
+                    .Join(db.StudentExamTickets.AsNoTracking(), i => i.TicketId, t => t.Id, (_, t) => t.ShiftId)
+                    .Distinct()
+                    .ToListAsync(ct);
+                if (affectedShiftIds.Count > 0)
+                {
+                    HttpContext.Items["IncidentShiftIds"] = affectedShiftIds;
+                }
+            }
+        }
         return Ok(results);
     }
 }

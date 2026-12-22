@@ -38,8 +38,20 @@ public class InClassShiftMutationTests
         (await db.InClassExamShifts.AnyAsync()).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Delete_EmptyScheduledShiftWithPastStartTime_RemovesIt()
+    {
+        var (db, shift, actor) = await Seed();
+        await using var dispose = db;
+        shift.StartTime = DateTime.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
+
+        var result = await new DeleteInClassShiftCommandHandler(db).Handle(new(actor.Id, shift.Id), default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        (await db.InClassExamShifts.AnyAsync(x => x.Id == shift.Id)).Should().BeFalse();
+    }
+
     [Theory]
-    [InlineData("started")]
     [InlineData("status")]
     [InlineData("locked")]
     [InlineData("finalized")]
@@ -52,7 +64,6 @@ public class InClassShiftMutationTests
         await using var dispose = db;
         var expected = scenario switch
         {
-            "started" => ShiftMutationErrors.AlreadyStarted,
             "status" => ShiftMutationErrors.NotScheduled,
             "locked" => ShiftMutationErrors.Locked,
             "finalized" => ShiftMutationErrors.Finalized,
@@ -62,7 +73,6 @@ public class InClassShiftMutationTests
         };
         switch (scenario)
         {
-            case "started": shift.StartTime = DateTime.UtcNow.AddMinutes(-1); break;
             case "status": shift.Status = "IN_PROGRESS"; break;
             case "locked": shift.IsLocked = true; break;
             case "finalized": shift.FinalizedAt = DateTime.UtcNow; break;

@@ -76,13 +76,16 @@ public sealed class CompleteTicketSectionCommandHandler(
             return Result<CompleteTicketSectionResponse>.Failure(OfficialExamErrors.Forbidden);
         }
 
+        var isSealedOfflineReplay = string.Equals(ticket.ResumeState, "SEALED_SYNC", StringComparison.Ordinal)
+            && request.OfflineCompletedAtUtc.HasValue;
         var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
             ticket,
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
             requireBoundDevice: true,
-            requiresExamAccess: true);
+            requiresExamAccess: true,
+            allowSealedDelivery: request.OfflineCompletedAtUtc.HasValue);
         if (deviceError is not null)
         {
             return Result<CompleteTicketSectionResponse>.Failure(deviceError);
@@ -123,10 +126,44 @@ public sealed class CompleteTicketSectionCommandHandler(
             return Result<CompleteTicketSectionResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
-        if (shiftWindowError is not null)
+        if (isSealedOfflineReplay)
         {
-            return Result<CompleteTicketSectionResponse>.Failure(shiftWindowError);
+            if (!ticket.Shift.IsExamPublished)
+            {
+                return Result<CompleteTicketSectionResponse>.Failure("CONFLICT: Ca thi chưa được mở phát đề.");
+            }
+
+            if (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<CompleteTicketSectionResponse>.Failure(
+                    "CONFLICT: Ca thi đã kết thúc hoặc bị hủy, không thể tiếp tục nộp bài.");
+            }
+
+            var effectiveEndUtc = ExamShiftWindow.EndFor(ticket, ticket.Shift);
+            if (effectiveEndUtc != default
+                && nowUtc > TicketSectionClockHelper.AsUtc(effectiveEndUtc).Add(ExamShiftWindow.SubmissionGracePeriod))
+            {
+                var hasLateApproval = await context.OperationalIncidents()
+                    .AsNoTracking()
+                    .AnyAsync(
+                        i => i.TicketId == ticket.Id
+                            && i.Kind == "SYNC_TIMEOUT"
+                            && i.Status == "LATE_ALLOWED",
+                        cancellationToken);
+                if (!hasLateApproval)
+                {
+                    return Result<CompleteTicketSectionResponse>.Failure(
+                        "CONFLICT: Đã hết thời gian làm bài của ca thi (bao gồm 2 phút ân hạn).");
+                }
+            }
+        }
+        else
+        {
+            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+            if (shiftWindowError is not null)
+            {
+                return Result<CompleteTicketSectionResponse>.Failure(shiftWindowError);
+            }
         }
 
         if (string.Equals(targetState.Status, TicketSectionStatus.NotStarted, StringComparison.Ordinal))

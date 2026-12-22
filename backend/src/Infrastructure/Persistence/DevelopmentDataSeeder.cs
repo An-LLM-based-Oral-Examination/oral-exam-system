@@ -1890,14 +1890,14 @@ public static partial class DevelopmentDataSeeder
             var existing = existingStructures.FirstOrDefault(s => s.Id == structure.Id);
             if (existing == null && structure.Id != StructurePrn231V41Id)
             {
-                existing = existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId && s.BlueprintGroupId == structure.BlueprintGroupId
+                existing = existingStructures.FirstOrDefault(s => s.CourseId == structure.CourseId
                     && s.StructureKind == ExamStructureKind.Official
                     && s.IsActive);
             }
             if (existing == null && structure.Id == StructurePrn231V41Id)
             {
                 var activeParents = existingStructures
-                    .Where(s => s.CourseId == structure.CourseId && s.BlueprintGroupId == structure.BlueprintGroupId
+                    .Where(s => s.CourseId == structure.CourseId
                         && s.StructureKind == ExamStructureKind.Official
                         && s.IsActive)
                     .OrderByDescending(s => s.Version)
@@ -1909,6 +1909,7 @@ public static partial class DevelopmentDataSeeder
                         activeParent.IsActive = false;
                     }
 
+                    structure.BlueprintGroupId = activeParents[0].BlueprintGroupId;
                     structure.ParentStructureId = activeParents[0].Id;
                     structure.Version = activeParents[0].Version + 1;
                 }

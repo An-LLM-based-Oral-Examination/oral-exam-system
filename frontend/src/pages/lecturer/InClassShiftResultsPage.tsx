@@ -400,6 +400,7 @@ export function InClassShiftResultsPage() {
     connection.on('InClassSubmissionGraded', refresh)
     connection.on('ReceiveGradingResult', refresh)
     connection.on('InClassShiftGradesFinalized', refresh)
+    connection.on('InClassShiftClosed', refresh)
     connection.onreconnected(() => {
       reconnectAttempt = 0
       if (!disposed) {
@@ -426,6 +427,7 @@ export function InClassShiftResultsPage() {
       connection.off('InClassSubmissionGraded', refresh)
       connection.off('ReceiveGradingResult', refresh)
       connection.off('InClassShiftGradesFinalized', refresh)
+      connection.off('InClassShiftClosed', refresh)
       void connection.stop().catch(() => undefined)
     }
   }, [load, shiftId])

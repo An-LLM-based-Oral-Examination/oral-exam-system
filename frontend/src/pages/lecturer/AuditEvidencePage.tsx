@@ -147,6 +147,10 @@ function auditReasonChip(reason: string) {
   switch (reason) {
     case 'Chấm dự phòng':
     case 'Lỗi chấm phát âm Azure':
+    case 'Audio quá dung lượng Azure':
+    case 'Azure không nghe thấy giọng nói':
+    case 'Lệch điểm phát âm Azure':
+    case 'Chấm dự phòng từ âm thanh/STT':
     case 'Bản ghi có tiếng ồn':
     case 'Trả lời lạc đề':
     case 'Từ chối trả lời':
@@ -159,6 +163,10 @@ function auditReasonChip(reason: string) {
 const warningLabels: [RegExp, string][] = [
   [/SYSTEM_FALLBACK|chấm.*dự phòng/i, 'Chấm dự phòng'],
   [/AZURE_PA_SERVICE_ERROR/i, 'Lỗi chấm phát âm Azure'],
+  [/AZURE_PA_AUDIO_OVERSIZED/i, 'Audio quá dung lượng Azure'],
+  [/AZURE_PA_NO_SPEECH/i, 'Azure không nghe thấy giọng nói'],
+  [/AZURE_PRONUNCIATION_DELTA/i, 'Lệch điểm phát âm Azure'],
+  [/WHISPER_EMPTY_AUDIO_NATIVE_FALLBACK|AUDIO_NATIVE_FALLBACK_TO_STT/i, 'Chấm dự phòng từ âm thanh/STT'],
   [/COUNCIL_ESCALATED|COUNCIL_R2_DIVERGED|Chênh lệch điểm Round 1|khác ngưỡng đạt\/rớt|chưa hội tụ/i, '2 mô hình lệch điểm'],
   [/ROUND2_PARTIAL_FAILURE/i, 'Vòng 2 gián đoạn'],
   [/DUAL_MODEL_DEGRADED/i, 'Chấm dự phòng 1 mô hình'],

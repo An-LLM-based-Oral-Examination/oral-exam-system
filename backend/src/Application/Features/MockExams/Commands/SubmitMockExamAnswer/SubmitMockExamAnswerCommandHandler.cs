@@ -226,7 +226,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
                         (a.Status == "pending" || string.IsNullOrWhiteSpace(a.AnswerText)));
                     if (existingPending is not null)
                     {
-                        if (!string.IsNullOrWhiteSpace(followUpPlan.NewFollowUpPrompt))
+                        if (string.IsNullOrWhiteSpace(existingPending.PromptText) &&
+                            !string.IsNullOrWhiteSpace(followUpPlan.NewFollowUpPrompt))
                         {
                             existingPending.PromptText = followUpPlan.NewFollowUpPrompt;
                         }
@@ -249,7 +250,11 @@ public sealed class SubmitMockExamAnswerCommandHandler
 
                     if (existingPending is not null)
                     {
-                        existingPending.PromptText = followUpPlan.NewFollowUpPrompt;
+                        if (string.IsNullOrWhiteSpace(existingPending.PromptText))
+                        {
+                            existingPending.PromptText = followUpPlan.NewFollowUpPrompt;
+                        }
+
                         persistedFollowUp = existingPending;
                     }
                     else if (existingFollowUps.Count < GetMaxFollowUps(freshSession))
@@ -633,11 +638,17 @@ public sealed class SubmitMockExamAnswerCommandHandler
             .ThenBy(a => a.Id)
             .ToList();
 
-        // Nếu đang có slot phụ pending (chưa có transcript), làm mới lại câu hỏi phụ theo câu trả lời vừa nộp
+        // Nếu đang có slot phụ pending đã phát câu hỏi trên màn hình, giữ nguyên PromptText ổn định
+        // để sinh viên luôn được chấm đúng câu hỏi phụ đã hiển thị (không ghi đè khi auto-save / sửa transcript).
         var pending = existingFollowUps.FirstOrDefault(a =>
             a.Status == "pending" || string.IsNullOrWhiteSpace(a.AnswerText));
         if (pending is not null && pending.Id != justAnswered.Id)
         {
+            if (!string.IsNullOrWhiteSpace(pending.PromptText))
+            {
+                return new FollowUpComputation(pending.Id, null, null);
+            }
+
             var pendingOrdinal = existingFollowUps.FindIndex(a => a.Id == pending.Id) + 1;
             if (pendingOrdinal <= 0)
             {
@@ -759,6 +770,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
             }
 
             return null;
+        }
+
+        // P0-15: Không ghi đè PromptText của câu hỏi phụ đang chờ đã phát ra màn hình khi sinh viên chỉnh sửa/auto-save câu chính.
+        if (!string.IsNullOrWhiteSpace(pending.PromptText))
+        {
+            return new FollowUpComputation(pending.Id, null, null);
         }
 
         var pendingOrdinal = existingFollowUps.FindIndex(a => a.Id == pending.Id) + 1;

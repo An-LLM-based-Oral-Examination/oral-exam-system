@@ -1195,7 +1195,7 @@ public class AdversarialMockExamTests
         }
     }
 
-    [Fact(DisplayName = "ADV-22: SubmitMockExamAnswer sinh câu hỏi phụ động từ ngữ cảnh câu trả lời của sinh viên (bỏ qua FollowUpPrompt tĩnh) và làm mới khi sửa transcript")]
+    [Fact(DisplayName = "ADV-22: SubmitMockExamAnswer sinh câu hỏi phụ động từ ngữ cảnh câu trả lời của sinh viên (bỏ qua FollowUpPrompt tĩnh) và giữ ổn định prompt khi hiệu đính transcript")]
     public async Task SubmitMockExamAnswer_WhenHasFollowUpIsTrue_GeneratesContextualFollowUpAndRefreshesOnEdit()
     {
         using var context = CreateDbContext();
@@ -1292,7 +1292,7 @@ public class AdversarialMockExamTests
         wholesaleReplaceSubmit.IsSuccess.Should().BeFalse();
         wholesaleReplaceSubmit.Error.Should().Contain("VOICE_FIRST_GATE");
 
-        // Lần 2b: Sinh viên hiệu đính thuật ngữ hợp lệ trên transcript câu chính trước khi trả lời câu phụ -> câu phụ pending được cập nhật theo ngữ cảnh mới
+        // Lần 2b (P0-15): Sinh viên hiệu đính thuật ngữ hợp lệ trên transcript câu chính trước khi trả lời câu phụ -> giữ nguyên PromptText câu phụ đã hiển thị trên màn hình
         var editedSubmit = await handler.Handle(new SubmitMockExamAnswerCommand(
             SessionId: session.Id,
             StudentId: studentId,
@@ -1308,7 +1308,7 @@ public class AdversarialMockExamTests
         editedSubmit.IsSuccess.Should().BeTrue();
         editedSubmit.Value.NeedsFollowUp.Should().BeTrue();
         editedSubmit.Value.FollowUpAnswerId.Should().Be(firstSubmit.Value.FollowUpAnswerId);
-        editedSubmit.Value.FollowUpPrompt.Should().Contain("Dependency Rule");
+        editedSubmit.Value.FollowUpPrompt.Should().Be(firstSubmit.Value.FollowUpPrompt);
     }
 
     [Fact(DisplayName = "ADV-23: SubmitMockExamSession chấm câu hỏi phụ theo ngữ cảnh và tổng hợp điểm tiêu chí vào câu hỏi chính & điểm tổng phiên thi")]

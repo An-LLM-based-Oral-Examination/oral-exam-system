@@ -802,7 +802,14 @@ export function AdminUsersPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={isSelf}
+                              title={
+                                isSelf
+                                  ? 'Không thể tự cấp lại mật khẩu cho tài khoản đang đăng nhập'
+                                  : undefined
+                              }
                               onClick={() => {
+                                if (isSelf) return
                                 setResetPwdUser(item)
                                 setTempPassword('')
                                 setShowResetPassword(false)
@@ -919,7 +926,14 @@ export function AdminUsersPage() {
                       </button>
                       <button
                         type="button"
+                        disabled={isSelf}
+                        title={
+                          isSelf
+                            ? 'Không thể tự cấp lại mật khẩu cho tài khoản đang đăng nhập'
+                            : undefined
+                        }
                         onClick={() => {
+                          if (isSelf) return
                           setResetPwdUser(item)
                           setTempPassword('')
                           setShowResetPassword(false)

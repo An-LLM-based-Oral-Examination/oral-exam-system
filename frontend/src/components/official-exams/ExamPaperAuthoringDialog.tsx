@@ -74,6 +74,14 @@ const AI_INELIGIBLE_ARCHETYPES = new Set([
   'AUDIO_PROMPT_ORAL',
 ])
 
+function readErrorStatus(failure: unknown): number | undefined {
+  if (typeof failure !== 'object' || failure === null) return undefined
+  const record = failure as { status?: unknown; response?: { status?: unknown } }
+  if (typeof record.status === 'number') return record.status
+  if (typeof record.response?.status === 'number') return record.response.status
+  return undefined
+}
+
 function isAudioRequiredForSlot(
   slot: Pick<QuestionSlot, 'maxAudioPlays' | 'archetypeCode' | 'questionTypeCode'>,
   question?: Pick<PaperQuestionDraft, 'archetypeCode'>,
@@ -234,7 +242,7 @@ export function ExamPaperAuthoringDialog({
       !isAudioRequiredForSlot(s) &&
       (!s.archetypeCode || !AI_INELIGIBLE_ARCHETYPES.has(s.archetypeCode)),
   )
-  const aiDisabledReason = !activeClos.length
+  const aiDisabledReason = !isEnglishCourse && !activeClos.length
     ? 'Chưa có CLO hoạt động trong cấu trúc bộ đề nên chưa thể tạo câu bằng AI.'
     : remaining.length === 0
       ? 'Tất cả vị trí trong bộ đề đã có câu hỏi.'
@@ -279,7 +287,7 @@ export function ExamPaperAuthoringDialog({
                 ...item.question,
                 questionTypeId: s.questionTypeId ?? item.question.questionTypeId ?? null,
                 archetypeCode: s.archetypeCode ?? item.question.archetypeCode,
-                cloId: s.targetCloId ?? item.question.cloId,
+                cloId: isEnglishCourse ? '' : s.targetCloId ?? item.question.cloId,
                 bloomLevel: s.bloomLevel ?? item.question.bloomLevel,
                 imageUrl: '',
                 imageDescription: '',
@@ -454,43 +462,79 @@ export function ExamPaperAuthoringDialog({
                   (!q.rubric.name.trim() || q.rubric.criteria.length < 2)
                 ? buildDefaultEnglishRubric('ORAL_CLOZE_READ_ALOUD')
                 : q.rubric
-          const created = await service.createQuestion({
-            courseId: preparation.courseId,
-            title: q.title.trim(),
-            content: q.content.trim(),
-            sampleAnswer: effectiveSampleAnswer,
-            keyPoints: q.keyPoints,
-            difficulty: slots[i].difficulty,
-            bloomLevel: q.bloomLevel || 'Apply',
-            source: q.origin === 'ai' ? 'flm_api' : 'manual',
-            usageScope: 'exam',
-            isPaperPrivate: true,
-            hasFollowUp: false,
-            cloId: q.cloId || activeClos[0]?.id || clos[0]?.id || null,
-            ...(resolvedQuestionTypeId ? { questionTypeId: resolvedQuestionTypeId } : {}),
-            imageUrl: safeImageUrl,
-            imageDescription: safeImageDescription,
-            ...(safeAudioObjectKey ? { audioObjectKey: safeAudioObjectKey } : {}),
-            ...(safeAuthoringConfigJson ? { authoringConfigJson: safeAuthoringConfigJson } : {}),
-            ...(serializedItems.length > 0 ? { items: serializedItems } : {}),
-            rubric: {
-              ...effectiveRubricSource,
-              name: effectiveRubricSource.name.trim(),
-              description: effectiveRubricSource.description?.trim() || null,
-              totalMaxScore: 10,
-              criteria: effectiveRubricSource.criteria.map((c, n) => ({
-                ...c,
-                criterionName: c.criterionName.trim(),
-                description: c.description.trim(),
-                maxScore: roundScore(c.maxScore),
-                weight: roundWeight(c.maxScore),
-                orderIndex: n + 1,
-                ...(c.bandDescriptorsJson ? { bandDescriptorsJson: c.bandDescriptorsJson } : {}),
-              })),
-            },
-          })
-          resolvedQuestionId = created.questionId
-          ids.push(created.questionId)
+          const resolvedCloId = isEnglishCourse
+            ? null
+            : q.cloId || activeClos[0]?.id || clos[0]?.id || null
+          const normalizedRubric = {
+            ...effectiveRubricSource,
+            name: effectiveRubricSource.name.trim(),
+            description: effectiveRubricSource.description?.trim() || null,
+            totalMaxScore: 10,
+            criteria: effectiveRubricSource.criteria.map((c, n) => ({
+              ...c,
+              criterionName: c.criterionName.trim(),
+              description: c.description.trim(),
+              maxScore: roundScore(c.maxScore),
+              weight: roundWeight(c.maxScore),
+              orderIndex: n + 1,
+              ...(c.bandDescriptorsJson ? { bandDescriptorsJson: c.bandDescriptorsJson } : {}),
+            })),
+          }
+          let savedQuestionId: string | undefined
+          if (q.id && q.origin !== 'bank' && typeof questionService.updateDraft === 'function') {
+            try {
+              const updated = await questionService.updateDraft(q.id, {
+                title: q.title.trim(),
+                content: q.content.trim(),
+                sampleAnswer: effectiveSampleAnswer,
+                keyPoints: q.keyPoints,
+                difficulty: slots[i].difficulty,
+                bloomLevel: q.bloomLevel || 'Apply',
+                cloId: resolvedCloId,
+                ...(resolvedQuestionTypeId ? { questionTypeId: resolvedQuestionTypeId } : {}),
+                imageUrl: safeImageUrl,
+                imageDescription: safeImageDescription,
+                clearImage: !safeImageUrl,
+                audioObjectKey: safeAudioObjectKey,
+                clearAudio: !safeAudioObjectKey,
+                authoringConfigJson: safeAuthoringConfigJson,
+                items: serializedItems.length > 0 ? serializedItems : null,
+                rubric: normalizedRubric,
+              })
+              savedQuestionId = updated.questionId || q.id
+            } catch (updateError) {
+              const updateStatus = readErrorStatus(updateError)
+              if (updateStatus !== 404 && updateStatus !== 409) {
+                throw updateError
+              }
+            }
+          }
+          if (!savedQuestionId) {
+            const created = await service.createQuestion({
+              courseId: preparation.courseId,
+              title: q.title.trim(),
+              content: q.content.trim(),
+              sampleAnswer: effectiveSampleAnswer,
+              keyPoints: q.keyPoints,
+              difficulty: slots[i].difficulty,
+              bloomLevel: q.bloomLevel || 'Apply',
+              source: q.origin === 'ai' ? 'flm_api' : 'manual',
+              usageScope: 'exam',
+              isPaperPrivate: true,
+              hasFollowUp: false,
+              cloId: resolvedCloId,
+              ...(resolvedQuestionTypeId ? { questionTypeId: resolvedQuestionTypeId } : {}),
+              imageUrl: safeImageUrl,
+              imageDescription: safeImageDescription,
+              ...(safeAudioObjectKey ? { audioObjectKey: safeAudioObjectKey } : {}),
+              ...(safeAuthoringConfigJson ? { authoringConfigJson: safeAuthoringConfigJson } : {}),
+              ...(serializedItems.length > 0 ? { items: serializedItems } : {}),
+              rubric: normalizedRubric,
+            })
+            savedQuestionId = created.questionId
+          }
+          resolvedQuestionId = savedQuestionId
+          ids.push(savedQuestionId)
           setSlots((current) =>
             current.map((s, n) =>
               n === i
@@ -498,8 +542,8 @@ export function ExamPaperAuthoringDialog({
                     ...s,
                     question: {
                       ...s.question,
-                      id: created.questionId,
-                      originId: created.questionId,
+                      id: savedQuestionId,
+                      originId: s.question.originId ?? savedQuestionId,
                       persisted: true,
                     },
                   }
@@ -1140,10 +1184,13 @@ export function ExamPaperAuthoringDialog({
                           ? {
                               ...s,
                               question: {
-                                ...emptyQuestion(s.targetCloId ?? activeClos[0]?.id ?? '', {
-                                  isEnglishCourse,
-                                  archetypeCode: s.archetypeCode,
-                                }),
+                                ...emptyQuestion(
+                                  isEnglishCourse ? '' : s.targetCloId ?? activeClos[0]?.id ?? '',
+                                  {
+                                    isEnglishCourse,
+                                    archetypeCode: s.archetypeCode,
+                                  },
+                                ),
                                 questionTypeId: s.questionTypeId ?? null,
                                 archetypeCode: s.archetypeCode,
                                 items:

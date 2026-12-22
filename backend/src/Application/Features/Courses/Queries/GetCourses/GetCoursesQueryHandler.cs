@@ -28,6 +28,19 @@ public sealed class GetCoursesQueryHandler : IRequestHandler<GetCoursesQuery, Re
             query = query.Where(c => c.IsActive);
         }
 
+        if (request.SemesterId.HasValue && request.SemesterId.Value != Guid.Empty)
+        {
+            var semesterId = request.SemesterId.Value;
+            query = request.IncludeInactive
+                ? query.Where(c =>
+                    c.SemesterId == semesterId
+                    || _context.CourseOfferings.Any(co => co.CourseId == c.Id && co.SemesterId == semesterId))
+                : query.Where(c =>
+                    _context.CourseOfferings.Any(co => co.CourseId == c.Id && co.SemesterId == semesterId && co.IsEnabled)
+                    || (c.SemesterId == semesterId
+                        && !_context.CourseOfferings.Any(co => co.CourseId == c.Id && co.SemesterId == semesterId)));
+        }
+
         var courses = await query
             .OrderBy(c => c.Code)
             .Select(c => new CourseDto

@@ -38,7 +38,7 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
         var role = await db.Users.Where(u => u.Id == req.Actor && u.IsActive).Select(u => u.Role).SingleOrDefaultAsync(ct);
         if (req.Room.HasValue)
         {
-            if (req.Seen.HasValue || req.Summary || role != UserRole.Proctor || !await db.RealExamSessionShifts.AnyAsync(s =>
+            if (req.Seen.HasValue || req.Summary || !OfficialExamStaffRules.IsEligibleProctorRole(role) || !await db.RealExamSessionShifts.AnyAsync(s =>
                 s.Id == req.Room && s.ProctorUserId == req.Actor, ct)) return Fail("FORBIDDEN");
         }
         else if (role != UserRole.ExaminationOfficer) return Fail("FORBIDDEN");
@@ -53,6 +53,11 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
         var requested = DisciplineReview.Requests(db);
         var discipline = db.ExamAntiCheatLogs.AsNoTracking().Where(l =>
             requested.Any(a => a.EntityId == l.Id));
+        var activeDisciplineTickets = db.StudentExamTickets.AsNoTracking().Where(t =>
+            (t.Shift.Status == ExamShiftWindow.InProgress || t.Shift.Status == ExamShiftWindow.Completed)
+            && !t.IsLocked
+            && t.GradesPublishedAt == null
+            && t.Status != ExamTicketStatus.Published);
         if (req.Seen.HasValue)
         {
             var key = req.Seen.Value;
@@ -74,15 +79,29 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
             var pending = await (from i in recovery join t in tickets on i.TicketId equals t.Id
                 where (i.Status == "FORWARDED" || i.Status == "OPEN") && !t.IsLocked && t.Status == ExamTicketStatus.InProgress
                 select new { i.Id, t.Shift.RoomLab, t.SeatNumber, i.Kind }).ToListAsync(ct);
-            pending.AddRange(await (from l in DisciplineReview.Pending(db) join t in tickets on l.TicketId equals t.Id
+            pending.AddRange(await (from l in DisciplineReview.Pending(db) join t in activeDisciplineTickets on l.TicketId equals t.Id
                 select new { l.Id, t.Shift.RoomLab, t.SeatNumber, Kind = "DISCIPLINE" }).ToListAsync(ct));
             return Result<object>.Success(pending);
         }
 
         var entries = await (from i in recovery join t in tickets on i.TicketId equals t.Id
             select new Entry(i.Id,i.TicketId,i.Kind,i.Status,i.ReportedAt,i.Reason)).ToListAsync(ct);
-        entries.AddRange(await (from l in discipline join t in tickets on l.TicketId equals t.Id
-            select new Entry(l.Id,l.TicketId,"DISCIPLINE","FORWARDED",l.OccurredAt,l.Details)).ToListAsync(ct));
+        if (req.Room.HasValue || req.History)
+        {
+            entries.AddRange(await (from l in discipline join t in tickets on l.TicketId equals t.Id
+                select new Entry(l.Id,l.TicketId,"DISCIPLINE","FORWARDED",l.OccurredAt,l.Details)).ToListAsync(ct));
+        }
+        else
+        {
+            var inProgressDiscipline = await (from l in discipline join t in tickets on l.TicketId equals t.Id
+                select new Entry(l.Id,l.TicketId,"DISCIPLINE","FORWARDED",l.OccurredAt,l.Details)).ToListAsync(ct);
+            entries.AddRange(inProgressDiscipline);
+            var completedPendingDiscipline = await (from l in DisciplineReview.Pending(db)
+                join t in activeDisciplineTickets on l.TicketId equals t.Id
+                where t.Shift.Status == ExamShiftWindow.Completed
+                select new Entry(l.Id,l.TicketId,"DISCIPLINE","FORWARDED",l.OccurredAt,l.Details)).ToListAsync(ct);
+            entries.AddRange(completedPendingDiscipline);
+        }
         var ids = entries.Select(i=>i.Id).ToArray();
         var ticketIds = entries.Select(i=>i.TicketId).Distinct().ToArray();
         var events = (await db.AuditLogs.AsNoTracking().Where(a => a.EntityId.HasValue && ids.Contains(a.EntityId.Value)
@@ -91,12 +110,12 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
             .ToLookup(a=>a.EntityId!.Value);
         var risks = RiskTickets();
         var requests = DisciplineReview.Pending(db).Select(l=>l.TicketId);
-        var byTicket = await tickets.Where(t=>ticketIds.Contains(t.Id)).Select(t=>new {
+        var byTicket = await db.StudentExamTickets.AsNoTracking().Where(t=>ticketIds.Contains(t.Id)).Select(t=>new {
             t.Id,t.ShiftId,t.Shift.ShiftName,t.Shift.RoomLab,t.Shift.SessionId,sessionTitle=t.Shift.Session.Title,
             courseCode=t.Shift.Session.Course.Code,t.Student.FullName,studentCode=t.Student.StudentCode ?? "",
             t.SeatNumber,t.Shift.StartTime,t.Shift.EndTime,shiftStatus=t.Shift.Status,
             proctorId=t.Shift.ProctorUserId,proctorName=t.Shift.ProctorUser==null?null:t.Shift.ProctorUser.FullName,
-            t.IsLocked,t.Status,t.ResumeState, risk=risks.Contains(t.Id),discipline=requests.Contains(t.Id)
+            t.IsLocked,t.Status,t.ResumeState,t.GradesPublishedAt, risk=risks.Contains(t.Id),discipline=requests.Contains(t.Id)
         }).ToDictionaryAsync(t=>t.Id,ct);
         var rows = new List<object>();
         foreach (var entry in entries.OrderBy(i=>events[i.Id].FirstOrDefault(a=>a.Action is "FORWARD" or DisciplineReview.Requested)?.CreatedAt ?? i.At))
@@ -112,8 +131,17 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
                 !canAct || current.Status != "FORWARDED" || t.ResumeState != "HOLD" ? "Vé không còn chờ duyệt" :
                 t.discipline ? "Chờ xem xét đình chỉ" : t.risk ? "Cảnh báo mức cao hoặc nghiêm trọng" : null;
             var bucket = entry.Kind is "RECORDING_INTERRUPTED" or "RECORDING_REFUND" ? "done" : Bucket(current);
+            var isActionableCompletedDiscipline = entry.Kind == "DISCIPLINE"
+                && bucket == "pending"
+                && t.shiftStatus == ExamShiftWindow.Completed
+                && !t.IsLocked
+                && !t.GradesPublishedAt.HasValue
+                && t.Status != ExamTicketStatus.Published;
             if (!req.Room.HasValue && bucket == "pending" && !canAct && entry.Kind != "DISCIPLINE") continue;
-            if (req.History && t.shiftStatus != ExamShiftWindow.InProgress && bucket is "pending" or "waiting") continue;
+            if (!req.Room.HasValue && bucket == "pending" && entry.Kind == "DISCIPLINE"
+                && (t.IsLocked || t.GradesPublishedAt.HasValue || t.Status == ExamTicketStatus.Published || t.shiftStatus == ExamShiftWindow.Cancelled))
+                continue;
+            if (req.History && t.shiftStatus != ExamShiftWindow.InProgress && bucket is "pending" or "waiting" && !isActionableCompletedDiscipline) continue;
             rows.Add(new {
                 entry.Id,entry.TicketId,entry.Kind,current.Status,bucket,t.ShiftId,t.ShiftName,t.RoomLab,t.SessionId,t.sessionTitle,
                 t.courseCode,t.FullName,t.studentCode,t.SeatNumber,t.StartTime,t.EndTime,t.shiftStatus,t.proctorId,t.proctorName,

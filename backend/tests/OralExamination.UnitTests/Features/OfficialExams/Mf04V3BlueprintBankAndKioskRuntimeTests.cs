@@ -283,28 +283,240 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v2Res.Value.Blueprint.Id)).IsActive.Should().BeTrue();
 
+        // Tạo khung đề độc lập mới (CreateIndependent = true) phải tự tắt v2 để bảo toàn luật 1 môn tối đa 1 Khung đề OFFICIAL đang hoạt động
         var other = BuildValidRequest("Khung thi lại");
         other.CreateIndependent = true;
         var independent = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, other, head.Id, head.Role), default);
         independent.IsSuccess.Should().BeTrue(independent.Error);
         independent.Value.Blueprint.Version.Should().Be(1);
         independent.Value.Blueprint.ParentStructureId.Should().BeNull();
+        independent.Value.Blueprint.IsActive.Should().BeTrue();
         var otherId = independent.Value.Blueprint.Id;
-        var activeIds = await db.ExamStructures.Where(s => s.CourseId == course.Id && s.IsActive).Select(s => s.Id).ToListAsync();
-        activeIds.Should().BeEquivalentTo(new[] { otherId, v2Res.Value.Blueprint.Id });
+        var activeIds = await db.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .Select(s => s.Id)
+            .ToListAsync();
+        activeIds.Should().Equal(otherId);
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v2Res.Value.Blueprint.Id)).IsActive.Should().BeFalse();
 
-        var ambiguous = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildValidRequest("Không xác định"), head.Id, head.Role), default);
-        ambiguous.IsSuccess.Should().BeFalse();
+        // Chỉnh sửa trực tiếp không truyền StructureId tự chọn đúng khung đề đang hoạt động duy nhất (otherId)
+        var inPlaceUpdateOther = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildValidRequest("Khung thi lại cập nhật"), head.Id, head.Role), default);
+        inPlaceUpdateOther.IsSuccess.Should().BeTrue(inPlaceUpdateOther.Error);
+        inPlaceUpdateOther.Value.Blueprint.Id.Should().Be(otherId);
 
+        // Kích hoạt lại v1 phải tắt otherId (khác BlueprintGroupId) để chỉ còn đúng 1 khung OFFICIAL đang hoạt động
         var switcher = new ActivateOfficialBlueprintVersionCommandHandler(db);
         var switched = await switcher.Handle(new(course.Id, v1Id, head.Id, head.Role), default);
         switched.IsSuccess.Should().BeTrue(switched.Error);
-        (await db.ExamStructures.Where(s => s.CourseId == course.Id && s.IsActive).Select(s => s.Id).ToListAsync())
-            .Should().BeEquivalentTo(new[] { otherId, v1Id });
-        var disabled = await switcher.Handle(new(course.Id, otherId, head.Id, head.Role, Disable: true), default);
+        (await db.ExamStructures.AsNoTracking()
+            .Where(s => s.CourseId == course.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive)
+            .Select(s => s.Id)
+            .ToListAsync())
+            .Should().Equal(v1Id);
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == otherId)).IsActive.Should().BeFalse();
+
+        // Tắt v1 khi không có kỳ thi/phân công mở phải thành công và trả đủ AcademicProgramCode
+        var disabled = await switcher.Handle(new(course.Id, v1Id, head.Id, head.Role, Disable: true), default);
         disabled.IsSuccess.Should().BeTrue(disabled.Error);
-        (await db.ExamStructures.SingleAsync(s => s.Id == otherId)).IsActive.Should().BeFalse();
-        (await db.ExamStructures.SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeTrue();
+        disabled.Value.IsActive.Should().BeFalse();
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "V3-02B: Luật 1 Khung đề OFFICIAL active/môn — chặn Disable khi đang dùng, SwitchBlueprint lịch sử 1 bước & bỏ qua IsSampleSet lưu trữ")]
+    public async Task SingleActiveOfficialBlueprint_DisableGuards_OneStepHistoricalSwitch_AndSampleSetIgnore()
+    {
+        var (db, head, officer, lecturer, _, sem1, _, course, clo1, typeTheory, typeCode, rubric) = await SeedBaseAsync();
+        await using var _ = db;
+
+        var program = new AcademicProgram { Id = Guid.NewGuid(), Code = "SE", Name = "Software Engineering", DepartmentHeadUserId = head.Id };
+        db.AcademicPrograms.Add(program);
+        course.AcademicProgramId = program.Id;
+        await db.SaveChangesAsync();
+
+        SaveOfficialBlueprintRequest BuildReq(string name) => new()
+        {
+            Name = name,
+            RequiredSetCount = 2,
+            Sections =
+            [
+                new SaveOfficialBlueprintSectionInput
+                {
+                    OrderIndex = 1,
+                    Title = "Phần 1",
+                    DurationMinutes = 20,
+                    Slots =
+                    [
+                        new SaveOfficialBlueprintSlotInput
+                        {
+                            SlotOrderInSection = 1,
+                            QuestionTypeId = typeTheory.Id,
+                            CloId = clo1.Id,
+                            Difficulty = QuestionDifficulty.Medium,
+                            MaxPoints = 5.00m,
+                            InputMode = ExamInputMode.VoiceOnly,
+                            HasFollowUp = false,
+                            MaxFollowUpQuestions = 0
+                        },
+                        new SaveOfficialBlueprintSlotInput
+                        {
+                            SlotOrderInSection = 2,
+                            QuestionTypeId = typeCode.Id,
+                            CloId = clo1.Id,
+                            Difficulty = QuestionDifficulty.Hard,
+                            MaxPoints = 5.00m,
+                            InputMode = ExamInputMode.VoiceOnly,
+                            HasFollowUp = false,
+                            MaxFollowUpQuestions = 0
+                        }
+                    ]
+                }
+            ]
+        };
+
+        var saveHandler = new SaveOfficialBlueprintCommandHandler(db);
+        var switcher = new ActivateOfficialBlueprintVersionCommandHandler(db);
+        var workflow = new ExamPreparationCommandHandler(db);
+
+        // 1. Tạo v1 + gắn 1 Đề mẫu đã lưu trữ (IsSampleSet = true, IsActive = false) cùng ExamSetQuestion trỏ slot v1
+        var v1Res = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildReq("Khung v1"), head.Id, head.Role), default);
+        v1Res.IsSuccess.Should().BeTrue(v1Res.Error);
+        var v1Id = v1Res.Value.Blueprint.Id;
+        var v1Slot1Id = v1Res.Value.Blueprint.Sections[0].Slots[0].Id;
+
+        var sampleQuestion = new ExamQuestion
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            CloId = clo1.Id,
+            QuestionTypeId = typeTheory.Id,
+            RubricId = rubric.Id,
+            Title = "Câu mẫu cũ",
+            Content = "Nội dung câu đề mẫu đã lưu trữ.",
+            SampleAnswer = new string('S', 60),
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Apply,
+            SubmittedBy = head.Id,
+            ApprovalStatus = ApprovalStatus.Approved,
+            IsActive = false,
+            IsPaperCopy = true
+        };
+        var archivedSampleSet = new ExamSet
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            StructureId = v1Id,
+            SetCode = "SAMPLE-OLD-01",
+            Status = ExamSetStatus.Official,
+            IsSampleSet = true,
+            IsActive = false,
+            CreatedBy = head.Id
+        };
+        db.ExamQuestions.Add(sampleQuestion);
+        db.ExamSets.Add(archivedSampleSet);
+        db.ExamSetQuestions.Add(new ExamSetQuestion
+        {
+            Id = Guid.NewGuid(),
+            ExamSetId = archivedSampleSet.Id,
+            ExamQuestionId = sampleQuestion.Id,
+            StructureSlotId = v1Slot1Id,
+            OrderIndex = 1
+        });
+        await db.SaveChangesAsync();
+
+        // P1-22: IsReferencedAsync và ExamPaperProtection phải bỏ qua archived IsSampleSet -> lưu v1 vẫn cập nhật IN-PLACE (không nhảy v2)
+        var inPlaceWithArchivedSample = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildReq("Khung v1 sửa tại chỗ"), head.Id, head.Role), default);
+        inPlaceWithArchivedSample.IsSuccess.Should().BeTrue(inPlaceWithArchivedSample.Error);
+        inPlaceWithArchivedSample.Value.CreatedNewVersion.Should().BeFalse();
+        inPlaceWithArchivedSample.Value.Blueprint.Id.Should().Be(v1Id);
+        inPlaceWithArchivedSample.Value.Blueprint.Version.Should().Be(1);
+        inPlaceWithArchivedSample.Value.Blueprint.IsReferenced.Should().BeFalse();
+
+        // 2. Tạo khung độc lập B (CreateIndependent = true) -> tự tắt v1
+        var reqB = BuildReq("Khung B");
+        reqB.CreateIndependent = true;
+        var bRes = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, reqB, head.Id, head.Role), default);
+        bRes.IsSuccess.Should().BeTrue(bRes.Error);
+        var bId = bRes.Value.Blueprint.Id;
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == bId)).IsActive.Should().BeTrue();
+
+        // 3. Chặn Disable khi đang gắn cho OfficialExamSession chưa hoàn tất
+        var activeSession = new OfficialExamSession
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            SemesterId = sem1.Id,
+            ExamStructureId = bId,
+            Title = "FE PRN231",
+            ExamDate = new DateOnly(2026, 12, 20),
+            Status = "scheduled",
+            ExamAttemptType = OfficialExamAttemptType.FinalExam,
+            CreatedBy = officer.Id,
+            PreparationRequestedBy = officer.Id,
+            PreparationRequestedAt = DateTime.UtcNow,
+            RequiredSetCount = 2,
+            PreparationDeadline = DateTime.UtcNow.AddDays(7)
+        };
+        db.OfficialExamSessions.Add(activeSession);
+        await db.SaveChangesAsync();
+
+        var blockedBySession = await switcher.Handle(new(course.Id, bId, head.Id, head.Role, Disable: true), default);
+        blockedBySession.IsSuccess.Should().BeFalse();
+        blockedBySession.Error.Should().Contain("CONFLICT:");
+        blockedBySession.Error.Should().Contain("BLUEPRINT_IN_USE_BY_ACTIVE_SESSION");
+
+        // 4. SwitchBlueprint 1 bước về lịch sử v1:
+        //    - Khi loại câu hỏi của v1 bị tắt -> chặn CONFLICT: BLUEPRINT_INACTIVE_QUESTION_TYPE
+        typeCode.IsActive = false;
+        await db.SaveChangesAsync();
+        var blockedInactiveType = await workflow.Handle(
+            new ExamPreparationCommand(activeSession.Id, head.Id, head.Role, PreparationAction.SwitchBlueprint, TargetStructureId: v1Id),
+            default);
+        blockedInactiveType.IsSuccess.Should().BeFalse();
+        blockedInactiveType.Error.Should().Contain("BLUEPRINT_INACTIVE_QUESTION_TYPE");
+
+        //    - Bật lại loại câu hỏi -> SwitchBlueprint về v1 trong 1 bước, tự kích hoạt v1 và tắt B
+        typeCode.IsActive = true;
+        await db.SaveChangesAsync();
+        var switchedToHistory = await workflow.Handle(
+            new ExamPreparationCommand(activeSession.Id, head.Id, head.Role, PreparationAction.SwitchBlueprint, TargetStructureId: v1Id),
+            default);
+        switchedToHistory.IsSuccess.Should().BeTrue(switchedToHistory.Error);
+        (await db.OfficialExamSessions.AsNoTracking().SingleAsync(s => s.Id == activeSession.Id)).ExamStructureId.Should().Be(v1Id);
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeTrue();
+        (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == bId)).IsActive.Should().BeFalse();
+
+        // 5. Chặn Disable khi có ExamAuthoringAssignment mở (SessionId = null) chưa đủ số đề OFFICIAL
+        var openBankAssignment = new ExamAuthoringAssignment
+        {
+            Id = Guid.NewGuid(),
+            CourseId = course.Id,
+            SessionId = null,
+            StructureId = v1Id,
+            LecturerId = lecturer.Id,
+            AssignedBy = head.Id,
+            SetCount = 2,
+            Deadline = DateTime.UtcNow.AddDays(5)
+        };
+        activeSession.Status = "completed";
+        db.ExamAuthoringAssignments.Add(openBankAssignment);
+        await db.SaveChangesAsync();
+
+        var blockedByAssignment = await switcher.Handle(new(course.Id, v1Id, head.Id, head.Role, Disable: true), default);
+        blockedByAssignment.IsSuccess.Should().BeFalse();
+        blockedByAssignment.Error.Should().Contain("CONFLICT:");
+        blockedByAssignment.Error.Should().Contain("BLUEPRINT_IN_USE_BY_ACTIVE_ASSIGNMENT");
+
+        // Khi phân công đủ 2 bộ đề OFFICIAL (không còn bản nháp dở) -> Disable thành công và trả đúng AcademicProgramCode = "SE"
+        db.ExamSets.AddRange(
+            new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = v1Id, AssignmentId = openBankAssignment.Id, SetCode = "DONE-01", Status = ExamSetStatus.Official, IsActive = true, CreatedBy = lecturer.Id },
+            new ExamSet { Id = Guid.NewGuid(), CourseId = course.Id, StructureId = v1Id, AssignmentId = openBankAssignment.Id, SetCode = "DONE-02", Status = ExamSetStatus.Official, IsActive = true, CreatedBy = lecturer.Id });
+        await db.SaveChangesAsync();
+
+        var disableOk = await switcher.Handle(new(course.Id, v1Id, head.Id, head.Role, Disable: true), default);
+        disableOk.IsSuccess.Should().BeTrue(disableOk.Error);
+        disableOk.Value.IsActive.Should().BeFalse();
+        disableOk.Value.AcademicProgramCode.Should().Be("SE");
     }
 
     [Fact(DisplayName = "V3-03: ExamSetBank tái sử dụng đa học kỳ, chặn trùng kỳ FE/RE, Strict Gate Q7 (422) và Revoke hoàn tác khi chưa phát vé")]
