@@ -193,12 +193,20 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261221065317_DropUniqueOfficialExamSessionSemesterCourseAttempt",
             "20261221065440_AddBlueprintRubricsAndBandDescriptors",
             "20261222044127_RestoreUniqueOfficialExamSessionSemesterCourseAttempt",
-            "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse");
+            "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse",
+            "20261222143000_FollowUpVoiceWait");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);
         var v4DeltaSql = migrator.GenerateScript(fromMigration: BaselineMigrationId, toMigration: Mf04V4MigrationId);
         var downSql = migrator.GenerateScript(fromMigration: migrations[^1], toMigration: Migration.InitialDatabase);
+        const string beforeVoiceWait = "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse";
+        const string voiceWait = "20261222143000_FollowUpVoiceWait";
+        var voiceWaitUp = migrator.GenerateScript(beforeVoiceWait, voiceWait);
+        var voiceWaitDown = migrator.GenerateScript(voiceWait, beforeVoiceWait);
+
+        voiceWaitUp.Should().Contain("follow_up_compensated_seconds <= 27");
+        voiceWaitDown.Should().Contain("follow_up_compensated_seconds <= 15");
 
         upSql.Should().Contain("CREATE TABLE course_question_types");
         upSql.Should().Contain("CREATE TABLE official_exam_session_sets");

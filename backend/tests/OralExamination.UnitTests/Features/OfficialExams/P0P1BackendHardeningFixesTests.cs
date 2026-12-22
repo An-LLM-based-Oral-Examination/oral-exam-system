@@ -41,8 +41,8 @@ public sealed class P0P1BackendHardeningFixesTests
             .UseInMemoryDatabase($"P0P1Fixes_{Guid.NewGuid():N}")
             .Options);
 
-    [Fact(DisplayName = "P0-R1: FollowUpCompensatedSeconds luôn bị kẹp <= 15s (khớp DB CHECK 23514) ngay cả khi VoiceOnly chạy > 15s")]
-    public async Task GenerateFollowUp_VoiceOnlyOver15Seconds_ClampsCompensatedSecondsTo15()
+    [Fact(DisplayName = "P0-R1: Voice-only compensation includes STT and generation up to 27 seconds")]
+    public async Task GenerateFollowUp_VoiceOnlyIncludesSttAndGenerationWait()
     {
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
@@ -178,7 +178,7 @@ public sealed class P0P1BackendHardeningFixesTests
             Id = Guid.NewGuid(),
             TicketId = ticket.Id,
             ExamQuestionId = question.Id,
-            TranscriptWhisper = "Dependency injection decouples object creation from business logic.",
+            TranscriptWhisper = "",
             FollowUpIndex = 0,
             IsFollowUp = false,
             GradingStatus = "pending",
@@ -217,7 +217,7 @@ public sealed class P0P1BackendHardeningFixesTests
         submission.FollowUpGenerationStartedAt = now.AddSeconds(-28);
         await db.SaveChangesAsync();
 
-        var handler = new GenerateOfficialExamFollowUpCommandHandler(db);
+        var handler = new GenerateOfficialExamFollowUpCommandHandler(db, storageService: Mock.Of<IStorageService>(), speechToTextService: Mock.Of<ISpeechToTextService>());
         var result = await handler.Handle(
             new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, "kiosk-device-r1-0001", rawToken),
             CancellationToken.None);
@@ -227,11 +227,11 @@ public sealed class P0P1BackendHardeningFixesTests
 
         var reloadedSub = await db.ExamQuestionSubmissions.AsNoTracking().SingleAsync(s => s.Id == submission.Id);
         reloadedSub.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
-        reloadedSub.FollowUpCompensatedSeconds.Should().Be(OfficialExamRules.FollowUpCutoffSeconds);
-        reloadedSub.FollowUpCompensatedSeconds.Should().BeLessThanOrEqualTo(15);
+        reloadedSub.FollowUpCompensatedSeconds.Should().Be(27);
+        reloadedSub.FollowUpCompensatedSeconds.Should().BeLessThanOrEqualTo(27);
 
         var reloadedTicket = await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == ticket.Id);
-        reloadedTicket.ExamDeadlineUtc.Should().Be(initialExamDeadline.AddSeconds(15));
+        reloadedTicket.ExamDeadlineUtc.Should().Be(initialExamDeadline.AddSeconds(27));
         GenerateOfficialExamFollowUpCommandHandler.VoiceOnlyTotalBudgetSeconds.Should().Be(27);
     }
 
