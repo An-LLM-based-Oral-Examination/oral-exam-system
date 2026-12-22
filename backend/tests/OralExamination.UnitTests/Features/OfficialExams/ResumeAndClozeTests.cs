@@ -572,14 +572,27 @@ public partial class ResumeAndClozeTests
         var syncToken = sealedOk.Value.ActiveSessionToken!;
         (await db.StudentExamTickets.AsNoTracking().SingleAsync(t => t.Id == seed.Ticket.Id)).ResumeState.Should().Be("SYNC_ONLY");
 
-        // 3. GetMyWorkstationTicket phải ẩn Questions/FollowUps/SubmittedQuestionItemIds khi SYNC_ONLY và trả CompensatedSeconds
+        // 3. GetMyWorkstationTicket chỉ trả masked routing metadata (không lộ nội dung đề/media/draft), giữ Sections masked & SectionStates, ẩn FollowUps/SubmittedQuestionItemIds và trả CompensatedSeconds khi SYNC_ONLY
         trackedTicket.CompensatedSeconds = 120;
         await db.SaveChangesAsync();
         var wsRes = await new GetMyWorkstationTicketQueryHandler(db, new GetMyWorkstationTicketQueryValidator())
             .Handle(new GetMyWorkstationTicketQuery(seed.Student.Id, "127.0.0.1", startUtc.AddMinutes(11), seed.DeviceId, syncToken), CancellationToken.None);
         wsRes.IsSuccess.Should().BeTrue(wsRes.Error);
         wsRes.Value.ResumeState.Should().Be("SYNC_ONLY");
-        wsRes.Value.Questions.Should().BeNull();
+        wsRes.Value.Questions.Should().NotBeNull().And.ContainSingle();
+        var maskedQ = wsRes.Value.Questions![0];
+        maskedQ.QuestionId.Should().Be(seed.Question.Id);
+        maskedQ.Title.Should().Be("—");
+        maskedQ.Content.Should().Be("—");
+        maskedQ.AudioPresignedUrl.Should().BeNull();
+        maskedQ.SavedWritingDraft.Should().BeNull();
+        maskedQ.Items.Should().NotBeNull().And.ContainSingle();
+        maskedQ.Items![0].Id.Should().Be(seed.Item.Id);
+        maskedQ.Items[0].PromptText.Should().Be("—");
+        wsRes.Value.Sections.Should().NotBeNull().And.ContainSingle();
+        wsRes.Value.Sections![0].Title.Should().Be("—");
+        wsRes.Value.Sections[0].Description.Should().BeNull();
+        wsRes.Value.SectionStates.Should().NotBeNull().And.ContainSingle(s => s.SectionId == sec.SectionId);
         wsRes.Value.FollowUps.Should().BeEmpty();
         wsRes.Value.SubmittedQuestionItemIds.Should().BeEmpty();
         wsRes.Value.CompensatedSeconds.Should().Be(120);
@@ -605,7 +618,7 @@ public partial class ResumeAndClozeTests
             new CreateAudioUploadAuthorizationCommand(seed.Student.Id, seed.Ticket.Id, new string('a', 64), startUtc.AddMinutes(11), seed.DeviceId, syncToken), CancellationToken.None))
             .Error.Should().Be("CONFLICT: SESSION_SYNC_ONLY");
         (await new SealOfficialExamAudioCommandHandler(db, stubStorage).Handle(
-            new SealOfficialExamAudioCommand(seed.Student.Id, seed.Ticket.Id, "key.webm", new string('a', 64), seed.DeviceId, syncToken), CancellationToken.None))
+            new SealOfficialExamAudioCommand(seed.Student.Id, seed.Ticket.Id, "127.0.0.1", "key.webm", new string('a', 64), seed.DeviceId, syncToken), CancellationToken.None))
             .Error.Should().Be("CONFLICT: SESSION_SYNC_ONLY");
         (await new SubmitOfficialQuestionAnswerCommandHandler(db, stubStorage).Handle(
             new SubmitOfficialQuestionAnswerCommand(seed.Student.Id, seed.Ticket.Id, seed.Question.Id, 0, null, "key.webm", new string('a', 64), "init", "init", null, 10, false, seed.DeviceId, syncToken), CancellationToken.None))

@@ -554,7 +554,7 @@ public sealed class Wave1Mf04ProductionReadinessTests
         (await RecoveryGate.BlocksTransfer(db, s.Ticket.Id, default)).Should().BeFalse();
 
         var allowed = await unlockHandler.Handle(
-            new UnlockExamTicketDeviceCommand(s.Officer.Id, s.Ticket.Id, "Máy cũ hỏng nguồn, đã duyệt sự cố để đổi máy dự phòng"),
+            new UnlockExamTicketDeviceCommand(s.Officer.Id, s.Ticket.Id, "Máy cũ hỏng nguồn, đã duyệt sự cố để đổi máy dự phòng", ReconciliationConfirmed: true),
             default);
         allowed.IsSuccess.Should().BeTrue(allowed.Error);
         s.Ticket.DeviceId.Should().BeNull();

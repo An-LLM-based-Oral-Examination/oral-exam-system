@@ -280,6 +280,15 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
 
         if (!string.IsNullOrWhiteSpace(ticket.DeviceId) || !string.IsNullOrWhiteSpace(deviceId))
         {
+            var hasNormalizedDeviceId = OfficialExamDeviceGuard.TryNormalizeDeviceId(deviceId, out var normalizedDeviceId);
+            if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+                && hasNormalizedDeviceId
+                && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                    context, ticket, normalizedDeviceId, isSealedRetry: false, cancellationToken))
+            {
+                return OfficialExamErrors.DeviceMismatch;
+            }
+
             var isPreCheckBeforeDeviceLock = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.OrdinalIgnoreCase)
                 && string.IsNullOrWhiteSpace(ticket.DeviceId);
 
@@ -295,8 +304,7 @@ public sealed partial class UploadTicketCheckInPhotoCommandHandler(
                 return deviceError;
             }
 
-            if (string.IsNullOrWhiteSpace(ticket.DeviceId)
-                && OfficialExamDeviceGuard.TryNormalizeDeviceId(deviceId, out var normalizedDeviceId))
+            if (string.IsNullOrWhiteSpace(ticket.DeviceId) && hasNormalizedDeviceId)
             {
                 var deviceInUse = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
                     context, ticket, normalizedDeviceId, cancellationToken);

@@ -126,6 +126,8 @@ public sealed partial class RecoveryHandler
                 item.ResolvedBy = actor;
                 item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
                 break;
+            case "FORWARD" when !officer && ticket.Shift.ProctorUserId == actor && item.Status == "FORWARDED":
+                return Result<object>.Success(item.Id);
             default: return Fail("FORBIDDEN");
         }
         AuditSession(item.Id, actor, action, now);

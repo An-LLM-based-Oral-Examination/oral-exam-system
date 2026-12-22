@@ -98,10 +98,24 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         "CONFLICT: Vé thi hiện chưa được gắn với thiết bị BYOD nào.");
                 }
 
-                if (ticket.PendingAnswerCount > 0 || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
-                    return Result<UnlockExamTicketDeviceResponse>.Failure("CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
+                var isInProgressHold = string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(ticket.ResumeState, "HOLD", StringComparison.Ordinal);
+                if (ticket.PendingAnswerCount > 0 || isInProgressHold || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
+                {
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
+                }
+
+                if (ticket.ExamStartedAt.HasValue && !request.ReconciliationConfirmed)
+                {
+                    return Result<UnlockExamTicketDeviceResponse>.Failure(
+                        "UNPROCESSABLE: DATA_RECONCILIATION_CONFIRMATION_REQUIRED — Vé thi đã bắt đầu làm bài; Cán bộ Khảo thí bắt buộc xác nhận đã đối soát dữ liệu trên thiết bị cũ trước khi mở khóa đổi máy.");
+                }
+
                 var previousDeviceId = ticket.DeviceId;
                 var previousStatus = ticket.Status;
+                var previousResumeState = ticket.ResumeState;
+                var deviceChangeRequired = !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase);
                 var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs
                     .AsNoTracking()
                     .Where(l => l.TicketId == ticket.Id)
@@ -110,6 +124,20 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 var nowUtc = OfficialExamAntiCheatHelper.ResolveUnlockTimestampUtc(
                     currentUtc,
                     latestAntiCheatOccurredAt);
+
+                var relatedIncidents = await context.OperationalIncidents()
+                    .AsNoTracking()
+                    .Where(i => i.TicketId == ticket.Id)
+                    .OrderByDescending(i => i.ReportedAt)
+                    .Select(i => new
+                    {
+                        id = i.Id,
+                        kind = i.Kind,
+                        status = i.Status,
+                        reportedAtUtc = i.ReportedAt,
+                        resolvedAtUtc = i.ResolvedAt
+                    })
+                    .ToListAsync(ct);
 
                 ticket.DeviceId = null;
                 ticket.DeviceLockedAt = null;
@@ -143,9 +171,18 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                     Action = "OFFICIAL_TICKET_DEVICE_UNLOCKED",
                     EntityName = "student_exam_tickets",
                     EntityId = ticket.Id,
-                    OldValues = JsonSerializer.Serialize(new { deviceId = previousDeviceId, status = previousStatus }),
+                    OldValues = JsonSerializer.Serialize(new
+                    {
+                        deviceId = previousDeviceId,
+                        status = previousStatus,
+                        resumeState = previousResumeState,
+                        pendingAnswerCount = ticket.PendingAnswerCount,
+                        lastSyncAtUtc = ticket.LastSyncAt
+                    }),
                     NewValues = JsonSerializer.Serialize(new
                     {
+                        actorUserId = request.ActorUserId,
+                        unlockedAtUtc = nowUtc,
                         ticketId = ticket.Id,
                         shiftId = ticket.ShiftId,
                         studentCode,
@@ -153,10 +190,20 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         previousDeviceId,
                         previousStatus,
                         newStatus = ticket.Status,
+                        previousResumeState,
+                        newResumeState = ticket.ResumeState,
+                        examStarted = ticket.ExamStartedAt.HasValue,
+                        deviceChangeRequired,
                         deviceUnlockCount = ticket.DeviceUnlockCount,
                         reason = trimmedReason,
+                        dataReconciliationConfirmed = request.ReconciliationConfirmed,
                         reconciliationConfirmed = request.ReconciliationConfirmed,
-                        reconciliationNote = trimmedReconciliationNote
+                        reconciliationNote = trimmedReconciliationNote,
+                        reconciliationResult = request.ReconciliationConfirmed ? "CONFIRMED" : "NOT_REQUIRED_PRE_START",
+                        pendingAnswerCountAtUnlock = ticket.PendingAnswerCount,
+                        lastSyncAtUtc = ticket.LastSyncAt,
+                        relatedIncidentIds = relatedIncidents.Select(i => i.id).ToArray(),
+                        relatedIncidents
                     }),
                     CreatedAt = nowUtc
                 });

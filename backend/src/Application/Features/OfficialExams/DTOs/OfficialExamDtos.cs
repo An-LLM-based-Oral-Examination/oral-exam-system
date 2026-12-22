@@ -833,6 +833,7 @@ public sealed class CheckInExamTicketRequest
 public sealed class UnlockExamTicketDeviceRequest
 {
     public string Reason { get; set; } = string.Empty;
+    public bool DataReconciliationConfirmed { get; set; }
     public bool ReconciliationConfirmed { get; set; }
     public string? ReconciliationNote { get; set; }
 }

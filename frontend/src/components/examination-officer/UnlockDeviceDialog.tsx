@@ -10,6 +10,8 @@ import { userMessage } from '@/lib/userMessage'
 
 const MIN_UNLOCK_REASON_LENGTH = 10
 const MAX_UNLOCK_REASON_LENGTH = 500
+const RECONCILIATION_REQUIRED_ERROR =
+  'Vui lòng xác nhận đã đối soát dữ liệu trên máy cũ trước khi mở khóa đổi thiết bị.'
 
 export interface UnlockDeviceTarget {
   ticketId: string
@@ -18,6 +20,8 @@ export interface UnlockDeviceTarget {
   seatNumber: number
   deviceId?: string | null
   deviceUnlockCount?: number
+  hasStartedExam?: boolean
+  examStartedAt?: string | null
 }
 
 interface UnlockDeviceDialogProps {
@@ -47,6 +51,7 @@ function UnlockDeviceDialogContent({
   onUnlocked,
 }: Omit<UnlockDeviceDialogProps, 'target'> & { target: UnlockDeviceTarget }) {
   const [reason, setReason] = useState('')
+  const [reconciliationConfirmed, setReconciliationConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pendingRef = useRef(false)
@@ -54,10 +59,15 @@ function UnlockDeviceDialogContent({
   const trimmedLength = reason.trim().length
   const isLengthInvalid =
     trimmedLength < MIN_UNLOCK_REASON_LENGTH || trimmedLength > MAX_UNLOCK_REASON_LENGTH
+  const requiresReconciliation = Boolean(
+    target.hasStartedExam || target.examStartedAt?.trim(),
+  )
+  const isReconciliationError = error === RECONCILIATION_REQUIRED_ERROR
 
   const handleClose = () => {
     if (pendingRef.current || busy) return
     setReason('')
+    setReconciliationConfirmed(false)
     setError('')
     onClose()
   }
@@ -74,16 +84,25 @@ function UnlockDeviceDialogContent({
       setError(`Lý do mở khóa thiết bị không được vượt quá ${MAX_UNLOCK_REASON_LENGTH} ký tự.`)
       return
     }
+    if (requiresReconciliation && !reconciliationConfirmed) {
+      setError(RECONCILIATION_REQUIRED_ERROR)
+      return
+    }
 
     pendingRef.current = true
     setBusy(true)
     setError('')
     try {
-      const result = await officialExamService.unlockTicketDevice(target.ticketId, trimmed)
+      const result = await officialExamService.unlockTicketDevice(
+        target.ticketId,
+        trimmed,
+        requiresReconciliation ? reconciliationConfirmed : false,
+      )
       toast.success(
         `Đã mở khóa thiết bị cho ${result.studentCode || target.studentCode} (lần mở khóa #${result.deviceUnlockCount}).`,
       )
       setReason('')
+      setReconciliationConfirmed(false)
       await Promise.resolve(onUnlocked(result))
       onClose()
     } catch (submitError) {
@@ -181,7 +200,7 @@ function UnlockDeviceDialogContent({
             className={cn(
               eoUi.textareaField,
               'min-h-24 py-2',
-              error && 'border-rose-400 focus:border-rose-600',
+              Boolean(error) && !isReconciliationError && 'border-rose-400 focus:border-rose-600',
             )}
             placeholder="Ví dụ: Laptop cá nhân của thí sinh bị treo nguồn, Giám thị xác nhận chuyển sang máy dự phòng Lab 301."
             value={reason}
@@ -189,9 +208,48 @@ function UnlockDeviceDialogContent({
               setReason(event.target.value)
               if (error) setError('')
             }}
-            aria-invalid={Boolean(error)}
+            aria-invalid={Boolean(error) && !isReconciliationError}
           />
         </label>
+
+        {requiresReconciliation ? (
+          <div
+            className={cn(
+              'rounded-xl border p-3.5 text-xs',
+              isReconciliationError ? eoUi.focusDanger : eoUi.focusWarn,
+            )}
+          >
+            <div className="flex items-start gap-2.5">
+              <input
+                id="unlock-device-reconciliation"
+                type="checkbox"
+                checked={reconciliationConfirmed}
+                disabled={busy}
+                onChange={(event) => {
+                  setReconciliationConfirmed(event.target.checked)
+                  if (error) setError('')
+                }}
+                aria-invalid={isReconciliationError}
+                aria-describedby="unlock-device-reconciliation-hint"
+                className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-[#9EB7D2] accent-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-60"
+              />
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="unlock-device-reconciliation"
+                  className="block cursor-pointer font-semibold leading-snug text-[#0F2854]"
+                >
+                  Tôi xác nhận đã đối soát dữ liệu bài làm trên thiết bị cũ cùng Giám thị trước khi mở khóa đổi máy.
+                </label>
+                <p
+                  id="unlock-device-reconciliation-hint"
+                  className="leading-relaxed text-[#7A4F0B]"
+                >
+                  Lưu ý: Số câu chờ đồng bộ bằng 0 có thể là báo cáo cũ trước lúc máy mất mạng; cần đối chiếu trực tiếp với Giám thị và máy cũ trước khi xác nhận.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </form>
     </FormDialog>
   )

@@ -116,6 +116,14 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
             return Result<StudentWorkstationTicketResponse>.Failure(deviceError);
         }
 
+        if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+            && OfficialExamDeviceGuard.TryNormalizeDeviceId(request.DeviceId, out var normalizedDeviceId)
+            && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                _context, ticket, normalizedDeviceId, isSealedRetry: false, cancellationToken))
+        {
+            return Result<StudentWorkstationTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
+        }
+
         var hasBoundDevice = !string.IsNullOrWhiteSpace(ticket.DeviceId)
             && !string.IsNullOrWhiteSpace(ticket.DeviceSessionTokenHash);
         var sessionTokenSatisfied = hasBoundDevice
@@ -196,21 +204,61 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
 
         var aggregateConfig = OfficialExamHandedOverSetResolver.ResolveTicketAggregateFallback(examSetQuestions);
 
-        // A sealed retry needs routing identifiers, never prompts, media, grading data or previous answers.
-        if (sessionTokenSatisfied && ticket.ResumeState == "SEALED_SYNC" && !ticket.IsLocked &&
-            ticket.Status == ExamTicketStatus.InProgress && ticket.Shift.Status == ExamShiftWindow.InProgress &&
-            ticket.Shift.IsExamPublished)
+        // A sealed or sync-only retry needs routing identifiers, never prompts, media, grading data or previous answers.
+        if (sessionTokenSatisfied
+            && ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY")
+            && !ticket.IsLocked
+            && hasReachedShiftStart
+            && hasStartedExam
+            && string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal)
+            && string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+            && ticket.Shift.IsExamPublished)
         {
-            workstationQuestions = examSetQuestions.Select(esq =>
+            var maskedQuestions = examSetQuestions.Select(esq =>
             {
                 var sc = OfficialExamHandedOverSetResolver.ResolveSlotConfig(esq, examSetQuestions.Count);
+                var resolvedQuestionType = (esq.StructureSlot is not null && questionTypesById.TryGetValue(esq.StructureSlot.QuestionTypeId, out var slotQt)
+                        ? slotQt
+                        : null)
+                    ?? questionTypesById.GetValueOrDefault(esq.ExamQuestion.QuestionTypeId);
+                var typeCode = resolvedQuestionType?.Code?.Trim().ToUpperInvariant();
+                var resolvedArchetypeCode = resolvedQuestionType?.ArchetypeCode ?? sc.ArchetypeCode;
+                var resolvedGradingMode = esq.StructureSlot is not null && SlotGradingMode.IsValid(esq.StructureSlot.GradingMode)
+                    ? sc.GradingMode
+                    : QuestionArchetype.GetDefaultGradingMode(resolvedArchetypeCode);
                 return new WorkstationExamQuestionDto(esq.ExamQuestionId, esq.OrderIndex, "—", "—", "—", "—",
                     StructureSlotId: sc.StructureSlotId, SectionId: sc.SectionId, SectionOrderIndex: sc.SectionOrderIndex,
-                    SlotOrderInSection: sc.SlotOrderInSection, InputMode: sc.InputMode, GradingMode: sc.GradingMode,
-                    ArchetypeCode: sc.ArchetypeCode, MaxReRecordings: sc.MaxReRecordings,
-                    Items: esq.ExamQuestion.Items.OrderBy(item => item.OrderIndex)
+                    SlotOrderInSection: sc.SlotOrderInSection, InputMode: sc.InputMode, GradingMode: resolvedGradingMode,
+                    ArchetypeCode: resolvedArchetypeCode, MaxReRecordings: sc.MaxReRecordings,
+                    QuestionTypeCode: typeCode,
+                    Items: (esq.ExamQuestion.Items ?? []).OrderBy(item => item.OrderIndex)
                         .Select(item => new KioskQuestionItemDto(item.Id, item.OrderIndex, "—", 1m)).ToList());
             }).ToList();
+            workstationQuestions = maskedQuestions;
+
+            var orderedMaskedSections = (ticket.SessionSet?.Structure?.Sections ?? [])
+                .OrderBy(s => s.OrderIndex)
+                .ToList();
+            kioskSections = orderedMaskedSections
+                .Select(sec => new KioskExamSectionDto(
+                    sec.Id,
+                    sec.OrderIndex,
+                    "—",
+                    null,
+                    sec.DurationMinutes,
+                    maskedQuestions
+                        .Where(q => q.SectionId == sec.Id)
+                        .OrderBy(q => q.SlotOrderInSection)
+                        .ThenBy(q => q.OrderIndex)
+                        .Select(q => q.QuestionId)
+                        .ToList(),
+                    HasStrictSlotTimers: timedSectionIds.Contains(sec.Id),
+                    AllowSlotCarryOver: timedSectionIds.Contains(sec.Id) && sec.AllowSlotCarryOver,
+                    SlotIds: (sec.Slots ?? [])
+                        .OrderBy(sl => sl.SlotOrderInSection)
+                        .Select(sl => sl.Id)
+                        .ToList()))
+                .ToList();
         }
 
         if (canExposeQuestions && ticket.SessionSet is not null)
@@ -280,7 +328,7 @@ public sealed class GetMyWorkstationTicketQueryHandler : IRequestHandler<GetMyWo
                 // Tuyệt đối KHÔNG lộ ExpectedAnswer / ScoringNotes sang Kiosk thí sinh!
                 // Ở Lobby (chưa bấm Bắt đầu — !hasStartedExam), chỉ giữ metadata slot (để questions.length > 0 tương thích Desktop Kiosk v2.0)
                 // và ẩn toàn bộ nội dung đề thi để chống rò rỉ đề trước khi chạy đồng hồ.
-                if (!hasStartedExam || ticket.ResumeState == "SYNC_ONLY")
+                if (!hasStartedExam)
                 {
                     questionDtos.Add(new WorkstationExamQuestionDto(
                         esq.ExamQuestionId,

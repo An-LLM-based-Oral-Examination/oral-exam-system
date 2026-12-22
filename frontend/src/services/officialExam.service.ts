@@ -2415,10 +2415,17 @@ export const officialExamService = {
     return normalizeAcknowledge(response.data)
   },
 
-  async unlockTicketDevice(ticketId: string, reason: string): Promise<UnlockTicketDeviceResponse> {
+  async unlockTicketDevice(
+    ticketId: string,
+    reason: string,
+    dataReconciliationConfirmed = false,
+  ): Promise<UnlockTicketDeviceResponse> {
     const response = await apiClient.post<unknown>(
       `/official-exams/tickets/${encodeURIComponent(ticketId)}/unlock-device`,
-      { reason: reason.trim() },
+      {
+        reason: reason.trim(),
+        dataReconciliationConfirmed: Boolean(dataReconciliationConfirmed),
+      },
     )
     const record = requireRecord(
       unwrapPayload(response.data),
