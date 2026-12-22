@@ -622,6 +622,7 @@ export function createApiMocksController(
           maxPracticeFollowUpQuestions: 2,
           sessionInactivityTimeoutMinutes: 5,
           transcriptBufferSeconds: 60,
+          examInputMode: 'VoiceWithTranscriptEdit',
           courseId: requestedCourseId && requestedCourseId.trim() ? requestedCourseId : null,
         })
       }

@@ -7,6 +7,7 @@ import {
   Award,
   Clock3,
   LoaderCircle,
+  LockKeyhole,
   Mic,
   Settings,
   Volume2,
@@ -21,6 +22,11 @@ import {
   type SttSegmentOutcome,
 } from '@/lib/sttSegments'
 import { cn } from '@/lib/utils'
+import {
+  isVoiceOnlyModeError,
+  normalizeExamInputMode,
+  VOICE_ONLY_MODE_ERROR_MESSAGE,
+} from '@/lib/examInputMode'
 import { renderTtsFormattedPrompt } from '@/lib/ttsPromptFormat'
 import {
   checkTranscriptRevision,
@@ -223,6 +229,9 @@ export function MockExamSessionPage() {
         })
         const stored: StoredMockExamSession = {
           ...resumed,
+          examInputMode: normalizeExamInputMode(
+            resumed.examInputMode ?? existingLocal?.examInputMode,
+          ),
           answers: mergedAnswers,
           activeFollowUp: resumed.activeFollowUp ?? null,
           ...(typeof existingLocal?.furthestQuestionIndex === 'number'
@@ -344,6 +353,13 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     preserveFullTurnAudio: true,
   })
   const [phase, setPhase] = useState<RoomPhase>('exam')
+  const [forcedVoiceOnly, setForcedVoiceOnly] = useState(false)
+  const isVoiceOnly =
+    forcedVoiceOnly || normalizeExamInputMode(session.examInputMode) === 'VoiceOnly'
+  const isVoiceOnlyRef = useRef(isVoiceOnly)
+  useEffect(() => {
+    isVoiceOnlyRef.current = isVoiceOnly
+  }, [isVoiceOnly])
   const [questionIndex, setQuestionIndex] = useState(() => initialQuestionIndex(session))
   const [furthestIndex, setFurthestIndex] = useState(() => initialFurthestIndex(session))
   const clockAnchorRef = useRef<{
@@ -901,9 +917,37 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
     [rememberFollowUpPrompt, replacePlayback, session.maxFollowUps, session.sessionId, updateQueuedFollowUp],
   )
 
+  const handleVoiceOnlyRejection = useCallback(
+    (error: unknown) => {
+      isVoiceOnlyRef.current = true
+      setForcedVoiceOnly(true)
+      const stored = readMockExamSessionById(session.sessionId)
+      if (stored) {
+        saveMockExamSession({ ...stored, examInputMode: 'VoiceOnly' })
+      }
+      setDrafts(() => {
+        const next = Object.fromEntries(
+          Object.entries(answersRef.current).map(([qId, ans]) => [qId, ans.transcript]),
+        )
+        draftsRef.current = next
+        return next
+      })
+      setFollowUpDrafts(() => {
+        const next = Object.fromEntries(
+          Object.entries(followUpAnswersRef.current).map(([aId, ans]) => [aId, ans.transcript]),
+        )
+        followUpDraftsRef.current = next
+        return next
+      })
+      setAnswerError(getMockExamErrorDetail(error, VOICE_ONLY_MODE_ERROR_MESSAGE))
+    },
+    [session.sessionId],
+  )
+
   const persistQuestionTranscript = useCallback(
     (questionId: string) =>
       enqueueDraftPersist(async () => {
+        if (isVoiceOnlyRef.current) return true
         const answer = answersRef.current[questionId]
         const nextTranscript = (draftsRef.current[questionId] ?? '').trim()
         if (!answer) return true
@@ -918,15 +962,24 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           )
           return false
         }
-        await uploadAnswer(questionId, null, answer.timeTakenSeconds, nextTranscript, null, true)
+        try {
+          await uploadAnswer(questionId, null, answer.timeTakenSeconds, nextTranscript, null, true)
+        } catch (error) {
+          if (isVoiceOnlyModeError(error)) {
+            handleVoiceOnlyRejection(error)
+            return false
+          }
+          throw error
+        }
         return true
       }),
-    [enqueueDraftPersist, uploadAnswer],
+    [enqueueDraftPersist, handleVoiceOnlyRejection, uploadAnswer],
   )
 
   const persistFollowUpTranscript = useCallback(
     (answerId: string) =>
       enqueueDraftPersist(async () => {
+        if (isVoiceOnlyRef.current) return true
         const answer = followUpAnswersRef.current[answerId]
         const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
         if (!answer) return true
@@ -941,17 +994,25 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           )
           return false
         }
-        await uploadAnswer(
-          answer.questionId,
-          null,
-          answer.timeTakenSeconds,
-          nextTranscript,
-          answerId,
-          true,
-        )
+        try {
+          await uploadAnswer(
+            answer.questionId,
+            null,
+            answer.timeTakenSeconds,
+            nextTranscript,
+            answerId,
+            true,
+          )
+        } catch (error) {
+          if (isVoiceOnlyModeError(error)) {
+            handleVoiceOnlyRejection(error)
+            return false
+          }
+          throw error
+        }
         return true
       }),
-    [enqueueDraftPersist, uploadAnswer],
+    [enqueueDraftPersist, handleVoiceOnlyRejection, uploadAnswer],
   )
 
   const flushDirtyTranscripts = useCallback(
@@ -961,6 +1022,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           window.clearTimeout(draftSaveTimerRef.current)
           draftSaveTimerRef.current = null
         }
+        if (isVoiceOnlyRef.current) return
         for (const item of session.questions) {
           const answer = answersRef.current[item.id]
           const nextTranscript = (draftsRef.current[item.id] ?? '').trim()
@@ -973,7 +1035,14 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                 'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
             )
           }
-          await uploadAnswer(item.id, null, answer.timeTakenSeconds, nextTranscript, null, true)
+          try {
+            await uploadAnswer(item.id, null, answer.timeTakenSeconds, nextTranscript, null, true)
+          } catch (error) {
+            if (isVoiceOnlyModeError(error)) {
+              handleVoiceOnlyRejection(error)
+            }
+            throw error
+          }
         }
         for (const [answerId, answer] of Object.entries(followUpAnswersRef.current)) {
           const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
@@ -986,21 +1055,29 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                 'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
             )
           }
-          await uploadAnswer(
-            answer.questionId,
-            null,
-            answer.timeTakenSeconds,
-            nextTranscript,
-            answerId,
-            true,
-          )
+          try {
+            await uploadAnswer(
+              answer.questionId,
+              null,
+              answer.timeTakenSeconds,
+              nextTranscript,
+              answerId,
+              true,
+            )
+          } catch (error) {
+            if (isVoiceOnlyModeError(error)) {
+              handleVoiceOnlyRejection(error)
+            }
+            throw error
+          }
         }
       }),
-    [enqueueDraftPersist, session.questions, uploadAnswer],
+    [enqueueDraftPersist, handleVoiceOnlyRejection, session.questions, uploadAnswer],
   )
 
   const scheduleDraftPersist = useCallback(
     (questionId: string) => {
+      if (isVoiceOnlyRef.current) return
       if (draftSaveTimerRef.current !== null) {
         window.clearTimeout(draftSaveTimerRef.current)
       }
@@ -1020,6 +1097,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
 
   const scheduleFollowUpDraftPersist = useCallback(
     (answerId: string) => {
+      if (isVoiceOnlyRef.current) return
       if (draftSaveTimerRef.current !== null) {
         window.clearTimeout(draftSaveTimerRef.current)
       }
@@ -1210,13 +1288,17 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
               ? followUp.answerId
               : null
         await uploadAnswer(questionId, uploadBlob, recordedSeconds, transcript, answerIdForUpload)
-        setTranscriptBuffer({
-          questionId,
-          deadlineMs: Date.now() + configuredBufferSeconds * 1000,
-        })
-        setBufferRemainingSeconds(configuredBufferSeconds)
+        if (!isVoiceOnlyRef.current) {
+          setTranscriptBuffer({
+            questionId,
+            deadlineMs: Date.now() + configuredBufferSeconds * 1000,
+          })
+          setBufferRemainingSeconds(configuredBufferSeconds)
+        }
         if (failedChunkCount > 0) {
-          const chunkWarning = `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
+          const chunkWarning = isVoiceOnlyRef.current
+            ? `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra hoặc ghi âm lại.`
+            : `Có ${failedChunkCount} đoạn ghi âm (20 giây) gặp lỗi kết nối khi nhận diện giọng nói nên nội dung ghi nhận có thể chưa đầy đủ. Phần đã nhận diện vẫn được giữ — vui lòng kiểm tra/chỉnh sửa lại hoặc ghi âm lại.`
           setSegmentWarning(chunkWarning)
         }
       } catch (error) {
@@ -2322,6 +2404,19 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                 {isReadingQuestion ? 'Tắt đọc' : 'Đọc câu hỏi'}
               </button>
             </div>
+            {isVoiceOnly && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-start gap-2.5 rounded-xl border border-[#9EB7D2] bg-[#E7F3FB] px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-[#0F2854]"
+              >
+                <LockKeyhole className="mt-0.5 size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                <span>
+                  Môn học áp dụng chế độ chỉ thu giọng nói — không cho phép chỉnh sửa văn bản bóc
+                  băng, vui lòng ghi âm lại nếu cần.
+                </span>
+              </div>
+            )}
             {activeFollowUp && (
               <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C4D8D]">
                 AI yêu cầu làm rõ thêm trước khi sang câu chính tiếp theo.
@@ -2329,8 +2424,17 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
             )}
             {!activeFollowUp && savedAnswer && queuedFollowUp && (
               <p className="rounded-xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-2.5 text-sm leading-relaxed text-[#1C4D8D]">
-                Hãy kiểm tra và chỉnh sửa câu trả lời chính, rồi chọn{' '}
-                <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
+                {isVoiceOnly ? (
+                  <>
+                    Hãy kiểm tra câu trả lời chính (hoặc ghi âm lại nếu cần), rồi chọn{' '}
+                    <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
+                  </>
+                ) : (
+                  <>
+                    Hãy kiểm tra và chỉnh sửa câu trả lời chính, rồi chọn{' '}
+                    <span className="font-bold">Câu hỏi phụ</span> hoặc bỏ qua để sang câu kế.
+                  </>
+                )}
               </p>
             )}
             <div className="overflow-hidden rounded-2xl border border-[#9EB7D2] bg-white">
@@ -2398,10 +2502,16 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     )}
                   </div>
                   <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                    Nội dung chỉnh sửa được lưu tự động và dùng khi nộp bài.{' '}
-                    {activeBufferDeadlineMs !== null && bufferRemainingSeconds > 0
-                      ? `· Thời gian hiệu đính: còn ${bufferRemainingSeconds}s (tối đa ${configuredBufferSeconds}s).`
-                      : `· Thời gian hiệu đính: ${configuredBufferSeconds}s.`}
+                    {isVoiceOnly ? (
+                      'Văn bản bóc băng chỉ để xem — không thể chỉnh sửa thủ công. Hãy bấm Ghi âm lại nếu cần điều chỉnh.'
+                    ) : (
+                      <>
+                        Nội dung chỉnh sửa được lưu tự động và dùng khi nộp bài.{' '}
+                        {activeBufferDeadlineMs !== null && bufferRemainingSeconds > 0
+                          ? `· Thời gian hiệu đính: còn ${bufferRemainingSeconds}s (tối đa ${configuredBufferSeconds}s).`
+                          : `· Thời gian hiệu đính: ${configuredBufferSeconds}s.`}
+                      </>
+                    )}
                   </p>
                   {savedAnswer || isMicOpenForMain ? (
                     <textarea
@@ -2410,8 +2520,11 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       rows={4}
                       value={drafts[question.id] ?? ''}
                       data-space-ignore="true"
+                      readOnly={isVoiceOnly}
+                      aria-readonly={isVoiceOnly ? 'true' : undefined}
                       disabled={isRecording && isMicOpenForMain}
                       onChange={(event) => {
+                        if (isVoiceOnly) return
                         fitTranscriptTextarea(event.currentTarget)
                         const value = event.target.value
                         setDrafts((current) => {
@@ -2422,6 +2535,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                         scheduleDraftPersist(question.id)
                       }}
                       onBlur={() => {
+                        if (isVoiceOnly) return
                         if (draftSaveTimerRef.current !== null) {
                           window.clearTimeout(draftSaveTimerRef.current)
                           draftSaveTimerRef.current = null
@@ -2436,7 +2550,12 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                           )
                         })
                       }}
-                      className="min-h-[112px] w-full resize-y rounded-2xl border border-[#4988C4] bg-white px-4 py-3 text-[15px] leading-7 font-medium text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
+                      className={cn(
+                        'min-h-[112px] w-full resize-y rounded-2xl border px-4 py-3 text-[15px] leading-7 font-medium outline-none disabled:opacity-60',
+                        isVoiceOnly
+                          ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
+                          : 'border-[#4988C4] bg-white text-[#0F2854] focus:ring-2 focus:ring-[#4988C4]/30',
+                      )}
                     />
                   ) : (
                     <p className="rounded-2xl border border-[#9EB7D2] bg-[#F4FBFD] px-3.5 py-3 text-sm text-[#1E3A5F]">
@@ -2521,8 +2640,11 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                             rows={4}
                             value={fuDraft}
                             data-space-ignore="true"
+                            readOnly={isVoiceOnly}
+                            aria-readonly={isVoiceOnly ? 'true' : undefined}
                             disabled={isRecording && micOpen}
                             onChange={(event) => {
+                              if (isVoiceOnly) return
                               fitTranscriptTextarea(event.currentTarget)
                               const value = event.target.value
                               setFollowUpDrafts((current) => {
@@ -2533,6 +2655,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                               scheduleFollowUpDraftPersist(item.answerId)
                             }}
                             onBlur={() => {
+                              if (isVoiceOnly) return
                               if (draftSaveTimerRef.current !== null) {
                                 window.clearTimeout(draftSaveTimerRef.current)
                                 draftSaveTimerRef.current = null
@@ -2552,7 +2675,12 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                                 },
                               )
                             }}
-                            className="min-h-[112px] w-full resize-y rounded-xl border border-[#4988C4] bg-white px-4 py-3 text-[15px] leading-7 font-medium text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
+                            className={cn(
+                              'min-h-[112px] w-full resize-y rounded-xl border px-4 py-3 text-[15px] leading-7 font-medium outline-none disabled:opacity-60',
+                              isVoiceOnly
+                                ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
+                                : 'border-[#4988C4] bg-white text-[#0F2854] focus:ring-2 focus:ring-[#4988C4]/30',
+                            )}
                           />
                           {micOpen && (
                             <div className="flex flex-col items-center gap-2 pt-1">
@@ -2620,10 +2748,16 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     )}
                 </div>
                 <p className="text-xs leading-relaxed text-[#1E3A5F]">
-                  Nội dung chỉnh sửa được lưu tự động và dùng khi nộp bài.{' '}
-                  {activeBufferDeadlineMs !== null && bufferRemainingSeconds > 0
-                    ? `· Thời gian hiệu đính: còn ${bufferRemainingSeconds}s (tối đa ${configuredBufferSeconds}s).`
-                    : `· Thời gian hiệu đính: ${configuredBufferSeconds}s.`}
+                  {isVoiceOnly ? (
+                    'Văn bản bóc băng chỉ để xem — không thể chỉnh sửa thủ công. Hãy bấm Ghi âm lại nếu cần điều chỉnh.'
+                  ) : (
+                    <>
+                      Nội dung chỉnh sửa được lưu tự động và dùng khi nộp bài.{' '}
+                      {activeBufferDeadlineMs !== null && bufferRemainingSeconds > 0
+                        ? `· Thời gian hiệu đính: còn ${bufferRemainingSeconds}s (tối đa ${configuredBufferSeconds}s).`
+                        : `· Thời gian hiệu đính: ${configuredBufferSeconds}s.`}
+                    </>
+                  )}
                 </p>
                 <textarea
                   id="mock-transcript-active-fu"
@@ -2632,8 +2766,11 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                   rows={4}
                   value={draft}
                   data-space-ignore="true"
+                  readOnly={isVoiceOnly}
+                  aria-readonly={isVoiceOnly ? 'true' : undefined}
                   disabled={isRecording && isMicOpenForFollowUp(activeFollowUp.answerId)}
                   onChange={(event) => {
+                    if (isVoiceOnly) return
                     fitTranscriptTextarea(event.currentTarget)
                     const value = event.target.value
                     const answerId = activeFollowUp.answerId
@@ -2645,6 +2782,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                     scheduleFollowUpDraftPersist(answerId)
                   }}
                   onBlur={() => {
+                    if (isVoiceOnly) return
                     if (draftSaveTimerRef.current !== null) {
                       window.clearTimeout(draftSaveTimerRef.current)
                       draftSaveTimerRef.current = null
@@ -2664,7 +2802,12 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
                       },
                     )
                   }}
-                  className="min-h-[112px] w-full resize-y rounded-2xl border border-[#4988C4] bg-white px-4 py-3 text-[15px] leading-7 font-medium text-[#0F2854] outline-none focus:ring-2 focus:ring-[#4988C4]/30 disabled:opacity-60"
+                  className={cn(
+                    'min-h-[112px] w-full resize-y rounded-2xl border px-4 py-3 text-[15px] leading-7 font-medium outline-none disabled:opacity-60',
+                    isVoiceOnly
+                      ? 'cursor-default border-[#9EB7D2] bg-[#f4f7fb] text-[#1E3A5F]'
+                      : 'border-[#4988C4] bg-white text-[#0F2854] focus:ring-2 focus:ring-[#4988C4]/30',
+                  )}
                 />
                 {isMicOpenForFollowUp(activeFollowUp.answerId) && (
                   <div className="flex flex-col items-center gap-2 pt-1">

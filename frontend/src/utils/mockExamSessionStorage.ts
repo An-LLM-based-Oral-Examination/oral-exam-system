@@ -3,6 +3,7 @@ import type {
   StoredMockExamAnswer,
   StoredMockExamSession,
 } from '@/types/mockExam.types'
+import { normalizeExamInputMode } from '@/lib/examInputMode'
 import { safeJsonParse } from '@/utils/json.utils'
 
 const STORAGE_KEY = 'mf02_mock_exam_sessions'
@@ -224,7 +225,12 @@ function readSessionMap(): Record<string, StoredMockExamSession> {
     if (!isRecord(parsed)) return {}
     const next: Record<string, StoredMockExamSession> = {}
     for (const [key, value] of Object.entries(parsed)) {
-      if (isStoredSession(value)) next[key] = value
+      if (isStoredSession(value)) {
+        next[key] = {
+          ...value,
+          examInputMode: normalizeExamInputMode(value.examInputMode),
+        }
+      }
     }
     return next
   } catch {
@@ -338,7 +344,10 @@ export function listMockExamSessions(): StoredMockExamSession[] {
 
 export function saveMockExamSession(session: StoredMockExamSession) {
   const map = readSessionMap()
-  map[session.sessionId] = session
+  map[session.sessionId] = {
+    ...session,
+    examInputMode: normalizeExamInputMode(session.examInputMode),
+  }
   writeSessionMap(map)
   setLastActiveId(session.sessionId)
 }
