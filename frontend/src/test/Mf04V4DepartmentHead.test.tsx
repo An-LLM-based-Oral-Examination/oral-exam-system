@@ -1510,9 +1510,11 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     const notesTextarea = (await screen.findByLabelText(
       'Hướng dẫn chấm (Tùy chọn)',
     )) as HTMLTextAreaElement
+    expect(await screen.findByText('Tiêu chí chấm chung của phần')).toBeInTheDocument()
     expect(notesTextarea).not.toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: /^Câu 1\s*5\.0đ/ }))
     expect(notesTextarea).toBeVisible()
+    expect(screen.queryByText('Tiêu chí chấm riêng của câu')).not.toBeInTheDocument()
     const detailsEl = notesTextarea.closest('details')
     expect(detailsEl?.open).toBe(true)
 

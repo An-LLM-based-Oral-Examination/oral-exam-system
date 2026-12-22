@@ -78,6 +78,7 @@ export interface QuestionSlot extends PresentationConstraints {
   question: PaperQuestionDraft
   step: 1 | 2
   structureSlotId?: string
+  hasSlotRubric?: boolean
   sectionId?: string
   sectionOrderIndex?: number
   sectionTitle?: string
@@ -1077,6 +1078,7 @@ export function initialSlots(
         sectionAuthoringGuidelineNotes: section.authoringGuidelineNotes ?? null,
         slotScoringRuleNotes: bpSlot.scoringRuleNotes ?? null,
         slotAuthoringGuidelineNotes: bpSlot.authoringGuidelineNotes ?? null,
+        hasSlotRubric: Boolean(bpSlot.rubric),
         blueprintRubric: effectiveBlueprintRubric,
       }
     })

@@ -55,7 +55,6 @@ import type {
 type Course = { id: string; code: string; name: string; offeringIds?: string[] }
 type Props = {
   pendingQueue?: boolean
-  curationLink?: React.ReactNode
   courseId: string
   courseCode: string
   courses?: Course[]
@@ -658,7 +657,6 @@ export function CourseExamSetBankPanel(props: Props) {
             hint="Giao soạn, duyệt và tra cứu bộ đề của bộ môn."
             action={
               <div className="flex flex-wrap items-center gap-2">
-                {props.curationLink}
                 <button
                   type="button"
                   className={ds.primaryButton}

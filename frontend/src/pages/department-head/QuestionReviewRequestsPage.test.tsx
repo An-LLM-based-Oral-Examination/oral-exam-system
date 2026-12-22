@@ -105,11 +105,12 @@ describe('Question review requests', () => {
     mount('/department-head/question-review?status=IN_PROGRESS&course=c1&keyword=An&page=2')
     fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }))
     expect(await screen.findByText('Nguyễn An')).toBeInTheDocument()
-    expect(service.list).toHaveBeenCalledTimes(2)
-    expect(service.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: 'IN_PROGRESS', courseId: 'c1', keyword: 'An', page: 2 }),
-      expect.any(AbortSignal),
-    )
+    const queries = vi.mocked(service.list).mock.calls.map(([query]) => query)
+    const active = { status: 'IN_PROGRESS', courseId: 'c1', keyword: 'An', page: 2 }
+    expect(queries.filter((query) => query.status === active.status)).toEqual([active, active])
+    for (const status of ['PENDING', 'COMPLETED', '']) {
+      expect(queries).toContainEqual({ ...active, status, page: 1 })
+    }
     expect(screen.getByRole('searchbox', { name: 'Tìm yêu cầu' })).toHaveValue('An')
     expect(screen.queryByRole('alert')).toBeNull()
   })

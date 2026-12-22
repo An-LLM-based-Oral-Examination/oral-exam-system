@@ -128,6 +128,7 @@ export default function QuestionReviewRequestsPage() {
     params.get('keyword') ?? '',
   )
   const [courses, setCourses] = useState<Array<{ value: string; label: string }>>([])
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [data, setData] = useState<ReviewRequestPage>()
   const [detail, setDetail] = useState<ReviewRequestDetail>()
   const [loading, setLoading] = useState(true)
@@ -199,6 +200,23 @@ export default function QuestionReviewRequestsPage() {
             return
           }
           setData(result)
+          setStatusCounts({ [status]: result.totalCount })
+          for (const { value } of statuses) {
+            if (value === status) continue
+            void service
+              .list(
+                { courseId: courseId || undefined, status: value, keyword: search.query || undefined, page: 1 },
+                controller.signal,
+              )
+              .then(({ totalCount }) => {
+                if (!controller.signal.aborted) {
+                  setStatusCounts((counts) => ({ ...counts, [value]: totalCount }))
+                }
+              })
+              .catch(() => {
+                // Keep the list usable and leave unavailable counts as a dash.
+              })
+          }
         }
       } catch (failure) {
         if (!controller.signal.aborted) {
@@ -415,7 +433,10 @@ export default function QuestionReviewRequestsPage() {
               <StatusTabs
                 label="Tiến độ xử lý"
                 value={status}
-                options={statuses}
+                options={statuses.map((tab) => ({
+                  ...tab,
+                  count: statusCounts[tab.value] ?? '—',
+                }))}
                 onChange={(value) => changeFilter('status', value)}
               />
             </div>
@@ -474,7 +495,7 @@ export default function QuestionReviewRequestsPage() {
                           ds.listRowHover,
                         )}
                       >
-                        <div className="grid items-center gap-3 @lg:grid-cols-2 @lg:gap-x-5 @min-[58rem]:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)_8rem_clamp(12rem,18cqw,14rem)_max-content] @min-[72rem]:gap-x-7">
+                        <div className="grid items-center gap-3 @lg:grid-cols-2 @lg:gap-x-5 @min-[58rem]:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_9rem_clamp(12rem,18cqw,13rem)_max-content] @min-[72rem]:gap-x-7">
                           <div className="min-w-0 @lg:col-span-2 @min-[58rem]:col-span-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-mono text-xs font-bold text-[#1C4D8D]">
