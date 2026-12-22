@@ -130,7 +130,7 @@ public sealed class OfficialExamSubmissionsController(
             ResolveKioskSessionToken(),
             DateTime.UtcNow,
             effectiveRequest.QuestionItemId,
-            effectiveRequest.ExpectedRecordingCount), cancellationToken);
+            effectiveRequest.ExpectedRecordingCount, effectiveRequest.Seal), cancellationToken);
 
         if (!result.IsSuccess)
         {
@@ -191,7 +191,7 @@ public sealed class OfficialExamSubmissionsController(
             request.DraftVersion,
             request.RecordingLeaseToken,
             request.EnableTakeSelection, request.LocalRecordingCount, request.ConfirmedTakeNumber,
-            request.LocalTakeTimesUtc), cancellationToken);
+            request.LocalTakeTimesUtc, request.Seal), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }

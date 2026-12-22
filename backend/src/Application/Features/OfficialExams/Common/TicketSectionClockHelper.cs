@@ -262,8 +262,10 @@ public static class TicketSectionClockHelper
             if (nextDeadline <= utc)
             {
                 next.Status = TicketSectionStatus.TimedOut;
-                next.StartedAt = null;
-                next.DeadlineUtc = null;
+                // A kiosk may already have answered this entire part offline.
+                // Preserve its authoritative window for sealed delivery without reopening it.
+                next.StartedAt = cursor;
+                next.DeadlineUtc = nextDeadline;
                 next.CompletedAt = nextDeadline;
                 next.CompletionReason = SectionCompletionReason.SectionTimeout;
                 next.UnusedSecondsCarriedOut = 0;

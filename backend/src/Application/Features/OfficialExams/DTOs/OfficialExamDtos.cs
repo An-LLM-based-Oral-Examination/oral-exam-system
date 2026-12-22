@@ -715,6 +715,7 @@ public sealed record ConsumeSlotAudioPlayResponse(
 
 public sealed class SaveWritingDraftRequest
 {
+    public OfflineSeal? Seal { get; init; }
     public Guid? QuestionItemId { get; set; }
     public string? WrittenAnswerText { get; set; }
     public int DraftVersion { get; set; }

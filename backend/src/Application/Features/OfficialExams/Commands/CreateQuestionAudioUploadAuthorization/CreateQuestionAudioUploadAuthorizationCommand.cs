@@ -15,4 +15,5 @@ public sealed record CreateQuestionAudioUploadAuthorizationCommand(
     string? KioskSessionToken,
     DateTime AtUtc,
     Guid? QuestionItemId = null,
-    int? ExpectedRecordingCount = null) : IRequest<Result<OfficialExamAudioUploadAuthorizationResponse>>;
+    int? ExpectedRecordingCount = null,
+    OfflineSeal? Seal = null) : IRequest<Result<OfficialExamAudioUploadAuthorizationResponse>>;

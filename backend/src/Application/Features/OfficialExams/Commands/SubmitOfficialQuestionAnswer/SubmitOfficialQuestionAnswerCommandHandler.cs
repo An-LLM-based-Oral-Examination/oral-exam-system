@@ -99,7 +99,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         var preShiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(preTicket.Shift, preNowUtc, preTicket);
         var proof = request.WrittenAnswerText != null ? RecoveryGate.WritingHash(request.WrittenAnswerText) :
             request.AudioHashSha256?.Trim().ToLowerInvariant();
-        var approval = await RecoveryGate.Approval(context, preTicket.Id, request.QuestionId, request.QuestionItemId, proof, cancellationToken);
+        var approval = await OfflineDelivery.Check(context, preTicket, request.QuestionId, request.QuestionItemId, proof, request.FollowUpIndex == 0 ? request.Seal : null, preNowUtc, cancellationToken);
         if (preShiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(preTicket.Shift.Status) ||
             (approval == null && request.WrittenAnswerText == null && string.IsNullOrWhiteSpace(request.RecordingLeaseToken))))
         {
@@ -444,8 +444,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
                 var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
-                var allowed = await RecoveryGate.Approval(context, ticket.Id, request.QuestionId, request.QuestionItemId,
-                    normalizedSha256, ct);
+                var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
+                    normalizedSha256, request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct);
                 if (shiftWindowError is not null && (!ExamShiftWindow.IsOpenStatus(ticket.Shift.Status) ||
                     (allowed == null && (!recordingLeaseIsValid || nowUtc > lease!.ExpiresAtUtc))))
                 {
@@ -638,7 +638,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 if (request.EnableTakeSelection && existing?.SelectedTakeNumber is null)
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
 
-                RecoveryGate.Consume(allowed, nowUtc);
+                RecoveryGate.Consume(allowed?.Manual, nowUtc);
                 // Only an unfinished server-side choice created before V3 may add a legacy option.
                 if (existing is not null)
                 {
@@ -794,8 +794,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
                 var nowUtc = _clock.GetUtcNow().UtcDateTime;
                 var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
-                var allowed = await RecoveryGate.Approval(context, ticket.Id, request.QuestionId, request.QuestionItemId,
-                    request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), ct);
+                var allowed = await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
+                    request.WrittenAnswerText == null ? null : RecoveryGate.WritingHash(request.WrittenAnswerText), request.FollowUpIndex == 0 ? request.Seal : null, nowUtc, ct);
                 if (shiftWindowError is not null && !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
                 {
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(shiftWindowError);
@@ -871,7 +871,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             OfficialExamErrors.BuildStaleDraftVersionError(request.DraftVersion ?? 0, existing.DraftVersion));
                     }
 
-                    RecoveryGate.Consume(allowed, nowUtc);
+                    RecoveryGate.Consume(allowed?.Manual, nowUtc);
                     var finalText = request.WrittenAnswerText ?? existing.WrittenAnswerText ?? string.Empty;
                     existing.WrittenAnswerText = finalText;
                     existing.TranscriptWhisper = string.Empty;
@@ -944,7 +944,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     SubmittedAt = nowUtc
                 };
 
-                RecoveryGate.Consume(allowed, nowUtc);
+                RecoveryGate.Consume(allowed?.Manual, nowUtc);
                 context.ExamQuestionSubmissions.Add(submission);
                 context.GradingJobs.Add(new GradingJob
                 {
