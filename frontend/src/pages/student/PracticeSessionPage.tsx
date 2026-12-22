@@ -2763,7 +2763,7 @@ export const PracticeSessionPage: React.FC = () => {
                 : `Câu ${currentQuestionNumber}`}
             </span>
             <div
-              className="flex h-1.5 min-w-0 flex-1 gap-1.5"
+              className="flex progress-height min-w-0 flex-1 gap-1.5"
               role="progressbar"
               aria-label="Tiến độ phiên luyện tập"
               aria-valuemin={0}

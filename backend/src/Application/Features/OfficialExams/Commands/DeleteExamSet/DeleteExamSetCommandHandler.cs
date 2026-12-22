@@ -74,10 +74,10 @@ public sealed class DeleteExamSetCommandHandler(IApplicationDbContext context)
         }
 
         var isDeptHead = string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
-        if (examSet.IsSampleSet && !isDeptHead)
+        if (examSet.IsSampleSet)
         {
             return Result.Failure(
-                "FORBIDDEN: Chỉ Trưởng Bộ Môn mới có quyền xóa Bộ Đề Mẫu (Sample Set).");
+                "FORBIDDEN: Đề mẫu đã được lưu trữ.");
         }
 
         var canDeleteExamSet = actor.Role switch

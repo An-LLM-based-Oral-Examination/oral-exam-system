@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones, selectedCardBackgrounds } from '@/design/coloredCardTones'
 import { MicrophoneCheckPanel } from '@/components/common/MicrophoneCheckPanel'
 import { useMicrophoneCheck } from '@/hooks/useMicrophoneCheck'
@@ -129,7 +131,7 @@ const DIFFICULTY_OPTIONS: Array<{
 
 
 function formatPracticeDate(value: string) {
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(new Date(value), {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -137,7 +139,7 @@ function formatPracticeDate(value: string) {
     minute: '2-digit',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(new Date(value))
+  })
 }
 
 function isGuardTerminatedLiveReason(
@@ -299,30 +301,32 @@ export function PracticePage() {
     return () => window.clearTimeout(timer)
   }, [navigate, openPracticeScorecard, searchParams])
 
-  const loadPracticeData = useCallback(async () => {
+  const loadPracticeData = useCallback(async (only?: 'courses' | 'history') => {
     if (!userId) return
     const epoch = ++loadEpochRef.current
     setIsLoadingData(true)
-    setCoursesLoadFailed(false)
-    setHistoryLoadFailed(false)
+    if (only !== 'history') setCoursesLoadFailed(false)
+    if (only !== 'courses') setHistoryLoadFailed(false)
 
     try {
       const [coursesResult, historyResult] = await Promise.allSettled([
-        courseService.getEnrolledCourses(),
-        practiceService.getStudentHistory(userId),
+        only === 'history' ? null : courseService.getEnrolledCourses(),
+        only === 'courses' ? null : practiceService.getStudentHistory(userId),
       ])
       if (loadEpochRef.current !== epoch) return
-      setHistoryLoadFailed(historyResult.status === 'rejected')
-      setPracticeHistory(historyResult.status === 'fulfilled' ? historyResult.value : [])
+      if (only !== 'courses') {
+        setHistoryLoadFailed(historyResult.status === 'rejected')
+        if (historyResult.status === 'fulfilled') setPracticeHistory(historyResult.value ?? [])
+      }
+      if (coursesResult.status === 'fulfilled' && !coursesResult.value) return
 
       if (coursesResult.status === 'rejected') {
         setCourses([])
-        setSelectedCourseId('')
         setCoursesLoadFailed(true)
         return
       }
 
-      const availableCourses = coursesResult.value
+      const availableCourses = coursesResult.value ?? []
       setCourses(availableCourses)
       const requestedCourse = searchParams.get('course')?.trim().toLowerCase()
       const requestedCourseMatch = requestedCourse
@@ -593,7 +597,7 @@ export function PracticePage() {
             {isLoadingData ? (
               <LoadingState label="Đang tải môn học…" className="min-h-10" />
             ) : coursesLoadFailed ? (
-              <EmptyState compact icon={Info} title="Không tải được danh sách môn học" />
+              <ErrorState compact title="Không tải được danh sách môn học" onRetry={() => void loadPracticeData('courses')} />
             ) : courses.length === 0 ? (
               <div role="status" className="flex items-start gap-2.5 rounded-xl border border-[#f3ddb0] bg-[#fff8eb] px-3.5 py-3 text-sm leading-relaxed text-[#8a641e]">
                 <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -949,7 +953,7 @@ export function PracticePage() {
               {isLoadingData ? (
                 <LoadingState label="Đang tải lịch sử…" className="flex-1" />
               ) : historyLoadFailed ? (
-                <EmptyState className="flex-1 justify-center" icon={History} title="Không tải được lịch sử luyện tập" />
+                <ErrorState className="flex-1 justify-center" title="Không tải được lịch sử luyện tập" onRetry={() => void loadPracticeData('history')} />
               ) : practiceHistory.length === 0 ? (
                 <EmptyState className="flex-1 justify-center" icon={History} title="Chưa có phiên luyện tập nào" description="Lịch sử và điểm sẽ hiện sau khi luyện tập." />
               ) : (

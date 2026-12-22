@@ -55,7 +55,7 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
         var rawExamSet = await context.ExamSets
             .AsNoTracking()
             .AsSplitQuery()
-            .Where(es => es.Id == request.ExamSetId)
+            .Where(es => !es.IsSampleSet && es.Id == request.ExamSetId)
             .Select(es => new
             {
                 es.Id,
@@ -344,6 +344,14 @@ public sealed class GetExamSetByIdQueryHandler(IApplicationDbContext context)
 
         if (isDeptHead && !examSet.IsSampleSet)
             examSet.Similarity = await ExamSimilarityRules.Report(context, examSet.Id, cancellationToken);
+
+        else if (isLecturer && examSet.CreatedBy == actor.Id && !examSet.IsSampleSet && examSet.Status != ExamSetStatus.Draft)
+        {
+            // Only expose the aggregate to the author, never the reference paper or its questions.
+            var report = await ExamSimilarityRules.Report(context, examSet.Id, cancellationToken);
+            if (report.ComparedPaper != null)
+                examSet.OverallSimilarityPercent = report.SimilarityPercent;
+        }
 
         return Result<ExamSetDto>.Success(examSet);
     }

@@ -2,7 +2,7 @@ import { Eye, CalendarClock, ClipboardCheck, MapPin } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { reviewCourseFilter } from './reviewCourseFilter'
 import { ReviewHeaderFilters } from './ReviewListFilters'
@@ -115,16 +115,16 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
         </ReviewHeaderFilters>} />
       <div className={ds.listFilters}>
         <StatusTabs label="Trạng thái ca hậu kiểm" value={filter} onChange={(value) => { setFilter(value); setPage(1) }} options={[
-          { value: 'attention', label: 'Chờ hậu kiểm', count: searched.filter(needsAttention).length },
-          { value: 'reviewed', label: 'Đã hậu kiểm', count: searched.filter(reviewed).length },
-          { value: 'published', label: 'Đã công bố', count: searched.filter(published).length },
-          { value: 'all', label: 'Tất cả', count: searched.length },
+          { value: 'attention', label: 'Chờ hậu kiểm', dotClass: 'bg-[#d99a10]', count: searched.filter(needsAttention).length },
+          { value: 'reviewed', label: 'Đã hậu kiểm', dotClass: 'bg-[#16836a]', count: searched.filter(reviewed).length },
+          { value: 'published', label: 'Đã công bố', dotClass: 'bg-[#16836a]', count: searched.filter(published).length },
+          { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: searched.length },
         ]} />
       </div>
-      {loading ? <SectionListLoading label="Đang tải ca hậu kiểm…" /> : failed ? <SectionListError /> : filtered.length === 0 ? (
+      {loading ? <SectionListLoading label="Đang tải ca hậu kiểm…" /> : failed ? <SectionListError title="Không tải được danh sách ca hậu kiểm" onRetry={() => setReload((value) => value + 1)} /> : filtered.length === 0 ? (
         <div className={ds.listState}><EmptyState icon={ClipboardCheck} title={shifts.length ? 'Chưa có ca phù hợp' : 'Chưa có ca thi được phân công nào đã kết thúc'} /></div>
       ) : (
-        <div className={ds.dividedList}>
+        <div className={ds.rowList}>
           {filtered.slice((currentPage - 1) * SECTION_LIST_PAGE_SIZE, currentPage * SECTION_LIST_PAGE_SIZE).map((shift) => {
             const session = sessionsById.get(shift.sessionId)
             const status = getShiftStatusBadgeMeta(shift, allLockedIds.has(shift.id))
@@ -132,7 +132,7 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
             const count = counts[shift.id]
             return (
               <Link key={shift.id} to={`${ROUTE_PATHS.lecturer.audit}/${encodeURIComponent(shift.id)}`}
-                className={cn(ds.dividedListRow, 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 lg:grid-cols-[minmax(0,4.5fr)_minmax(0,3fr)_minmax(10rem,2fr)_auto] lg:gap-5 transition-colors hover:bg-[#F4FBFD]')}>
+                className={cn(ds.dividedListRow, ds.listRowHover, 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 lg:grid-cols-[minmax(0,4.5fr)_minmax(0,3fr)_minmax(10rem,2fr)_auto] lg:gap-5')}>
                 <div className="col-span-2 flex min-w-0 items-center gap-3 lg:col-span-1">
                   <span className={cn(ds.listRowIcon, 'shrink-0')}><ClipboardCheck className="size-5" aria-hidden="true" /></span>
                   <div className="min-w-0 space-y-1">
@@ -161,7 +161,7 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
           })}
         </div>
       )}
-      {pageCount > 1 && <ListPagination compact label="Phân trang ca hậu kiểm" page={currentPage} pageCount={pageCount} onPageChange={setPage} />}
+      {pageCount > 1 && <RowListPagination label="Phân trang ca hậu kiểm" page={currentPage} pageCount={pageCount} onPageChange={setPage} />}
     </section>
   )
 }

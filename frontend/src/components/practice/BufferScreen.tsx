@@ -272,7 +272,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
             </div>
           </div>
 
-          <div className="mt-5 h-2 w-full overflow-hidden rounded-full bg-[#dce6f5]">
+          <div className="mt-5 w-full overflow-hidden rounded-full progress-track">
             <div
               role="progressbar"
               aria-label="Thời gian hiệu đính bản trả lời còn lại"
@@ -285,7 +285,7 @@ export const BufferScreen: React.FC<BufferScreenProps> = ({
                   ? 'bg-rose-500'
                   : timeLeft <= safeDuration / 3
                     ? 'bg-amber-500'
-                    : 'bg-[linear-gradient(90deg,#4988C4,#43bde8)]'
+                    : 'progress-fill'
               }`}
               style={{ width: `${progressPercent}%` }}
             />

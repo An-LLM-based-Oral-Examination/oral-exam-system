@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -76,7 +77,7 @@ function formatDateTimeVi(raw: string): string {
   if (!raw) return '—'
   const parsed = new Date(raw)
   if (Number.isNaN(parsed.getTime())) return raw
-  return parsed.toLocaleString('vi-VN', {
+  return formatViDateTime(parsed, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

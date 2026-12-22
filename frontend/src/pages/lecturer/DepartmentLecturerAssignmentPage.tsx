@@ -1,3 +1,4 @@
+import { useCourseList } from '@/components/official-exams/useCourseList'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, Check, LoaderCircle, Search, UserRoundMinus, UserRoundPlus, UsersRound, X } from 'lucide-react'
@@ -17,7 +18,8 @@ import type {
   LecturerDirectoryItem,
 } from '@/types/lecturerAssignment.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
-import { DialogFooter, FormDialog } from '@/design/overlays'
+import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
+import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
@@ -45,15 +47,17 @@ function matchesLecturerQuery(row: LecturerDirectoryItem, rawQuery: string) {
 }
 
 export function DepartmentLecturerAssignmentPage({
-  courseId,
+  courseId, courseOfferings,
   initialSemesterId = '',
   onSemesterChange,
-  onAssignmentsChanged,
+  onAssignmentsChanged, onCountChange,
 }: {
   courseId?: string
+  courseOfferings?: AssignmentOffering[]
   initialSemesterId?: string
   onSemesterChange?: (semesterId: string) => void
   onAssignmentsChanged?: () => void
+  onCountChange?: (count: number) => void
 } = {}) {
   const { user } = useAuth()
   const allowed = user?.role === 'DepartmentHead'
@@ -93,8 +97,8 @@ export function DepartmentLecturerAssignmentPage({
     if (!allowed) return
     const controller = new AbortController()
     void Promise.all([
-      service.offerings(controller.signal),
-      classService.listSemesters().catch(() => []),
+      courseOfferings ? Promise.resolve(courseOfferings) : service.offerings(controller.signal),
+      courseOfferings ? Promise.resolve([]) : classService.listSemesters().catch(() => []),
     ])
       .then(([rows, semesterList]) => {
         if (controller.signal.aborted) return
@@ -116,7 +120,7 @@ export function DepartmentLecturerAssignmentPage({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [allowed, courseId, reload])
+  }, [allowed, courseId, courseOfferings, reload])
 
   const semesters = useMemo(
     () => [...new Map(offerings.map((row) => [row.semesterId, row.semesterCode])).entries()],
@@ -329,19 +333,28 @@ export function DepartmentLecturerAssignmentPage({
     }
   }
 
+  useEffect(() => {
+    if (!loadingAssignments && !error && visibleOfferings.length === 1) onCountChange?.(assigned.length)
+  }, [assigned.length, error, loadingAssignments, onCountChange, visibleOfferings.length])
+
+  const roster = useCourseList(assigned, 'Tìm theo tên, email...', row => [row.fullName, row.email].join(' '))
   if (!allowed) return <p role="alert">Chỉ Trưởng bộ môn được quản lý phân công giảng viên.</p>
 
   return (
     <div className={courseId ? 'space-y-4' : ds.page}>
-      {!courseId && <header className={cn(ds.section, ds.sectionHeader)}>
-        <div className={ds.sectionTitleRow}>
-          <span className={ds.sectionIconWrap}><UsersRound className={ds.sectionIcon} /></span>
-          <h1 className={ds.sectionTitle}>Phân công giảng viên</h1>
-        </div>
-        <p className={ds.sectionHint}>
-          Chọn học kỳ và môn phụ trách để thêm hoặc gỡ giảng viên đang hoạt động.
-        </p>
-      </header>}
+      {!courseId && (
+        <header className={cn(ds.section, ds.sectionHeader)}>
+          <div className={ds.sectionTitleRow}>
+            <span className={ds.sectionIconWrap}>
+              <UsersRound className={ds.sectionIcon} />
+            </span>
+            <h1 className={ds.sectionTitle}>Phân công</h1>
+          </div>
+          <p className={ds.sectionHint}>
+            Chọn học kỳ và môn phụ trách để thêm hoặc gỡ giảng viên đang hoạt động.
+          </p>
+        </header>
+      )}
       {error && !addOpen && (
         <div
           role="alert"
@@ -359,305 +372,394 @@ export function DepartmentLecturerAssignmentPage({
         </p>
       )}
       {loading ? (
-        <p role="status" className="flex items-center justify-center gap-2 p-5 text-sm text-[#1E3A5F]">
-          <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <p
+          role="status"
+          className="flex items-center justify-center gap-2 p-5 text-sm text-[#1E3A5F]"
+        >
+          <LoaderCircle
+            className="size-4 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
           Đang tải môn phụ trách…
         </p>
       ) : error && offerings.length === 0 ? null : offerings.length === 0 ? (
-        <EmptyState icon={CalendarDays} title={courseId ? 'Môn học chưa được mở trong học kỳ nào' : 'Chưa có môn được mở thuộc phạm vi phụ trách.'} />
+        <EmptyState
+          icon={CalendarDays}
+          title={
+            courseId
+              ? 'Môn học chưa được mở trong học kỳ nào'
+              : 'Chưa có môn được mở thuộc phạm vi phụ trách.'
+          }
+        />
       ) : (
         <>
           {addOpen && !pending && (
-          <FormDialog
-            eyebrow="Chi tiết môn học"
-            title="Thêm phân công"
-            icon={UserRoundPlus}
-            size="sm"
-            onClose={closeAddDialog}
-            footer={<DialogFooter className="bg-white sm:flex-row">
-              <button type="button" className={ds.outlineButton} onClick={closeAddDialog}>Hủy</button>
-              <button
-                type="button"
-                className={ds.primaryButton}
-                disabled={saving || loadingAssignments || selectedList.length === 0}
-                onClick={() =>
-                  selectedList.length > 0 && setPending({ kind: 'add', lecturers: selectedList })
-                }
-              >
-                <UserRoundPlus className="size-3.5" aria-hidden="true" />
-                {selectedList.length > 1
-                  ? `Thêm ${selectedList.length} giảng viên`
-                  : 'Thêm giảng viên'}
-              </button>
-            </DialogFooter>}
-          >
-            <div className="space-y-3">
-            {addError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
-              >
-                {addError}
-              </div>
-            )}
-            <label className="block">
-              <span className={fieldLabelClass(Boolean(searchError))}>Tìm giảng viên</span>
-              <span className="relative mt-1.5 block">
-              <input
-                type="text"
-                maxLength={100}
-                className={cn(ds.field, 'pr-10')}
-                value={search}
-                disabled={saving || loadingAssignments}
-                onChange={(event) => {
-                  const nextValue = event.target.value
-                  const nextTrimmed = nextValue.trim()
-                  setLookup({ search: nextValue, delay: SEARCH_DELAY_MS })
-                  if (nextTrimmed !== trimmedSearch) {
-                    setRemoteSearchState(null)
+            <FormDialog
+              eyebrow={[offering?.courseCode, offering?.semesterCode].filter(Boolean).join(' · ')}
+              busy={saving}
+              title="Thêm phân công"
+              icon={UserRoundPlus}
+              size="sm"
+              onClose={closeAddDialog}
+              footer={
+                <SubmitDialogFooter
+                  form="department-lecturer-assignment-form"
+                  label={
+                    selectedList.length > 1
+                      ? 'Thêm ' + selectedList.length + ' giảng viên'
+                      : 'Thêm giảng viên'
                   }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                  busyLabel="Đang phân công…"
+                  busy={saving}
+                  disabled={loadingAssignments || !selectedList.length}
+                  onCancel={closeAddDialog}
+                />
+              }
+            >
+              <form
+                id="department-lecturer-assignment-form"
+                className="space-y-4"
+                onSubmit={(event) => {
                   event.preventDefault()
-                  if (trimmedSearch.length >= 2 && delay !== 0 && searching) {
-                    setLookup({ search, delay: 0 })
+                  if (!saving && !loadingAssignments && selectedList.length) {
+                    setPending({ kind: 'add', lecturers: selectedList })
                   }
                 }}
-                placeholder="Lọc nhanh theo tên hoặc email giảng viên"
-              />
-              {searching && (
-                <span role="status" className="absolute top-1/2 right-3 -translate-y-1/2">
-                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                  <span className="sr-only">Đang tìm giảng viên</span>
-                </span>
-              )}
-              {!searching && search && (
-                <button
-                  type="button"
-                  aria-label="Xóa tìm kiếm"
-                  disabled={saving || loadingAssignments}
-                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D]"
-                  onClick={() => {
-                    setLookup({ search: '', delay: SEARCH_DELAY_MS })
-                    setRemoteSearchState(null)
-                  }}
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
-              )}
-              </span>
-            </label>
-            {searchError && (
-              <div role="alert" className="space-y-2">
-                <FieldError message={searchError} />
-                {matchedRemote?.error ? (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    onClick={() => {
-                      setRemoteSearchState(null)
-                      setRemoteRetry((n) => n + 1)
-                    }}
-                  >
-                    Thử lại
-                  </button>
-                ) : !matchedRemote && directoryError ? (
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    onClick={() => setDirectoryRetry((n) => n + 1)}
-                  >
-                    Thử lại
-                  </button>
-                ) : null}
-              </div>
-            )}
-            {loadingDirectory ? (
-              <p role="status" className="flex items-center justify-center gap-2 py-4 text-sm text-[#1E3A5F]">
-                <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                Đang tải danh sách giảng viên khả dụng…
-              </p>
-            ) : searchError ? null : available.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-[#1E3A5F]">
-                    Chọn từ danh sách bên dưới ({available.length} giảng viên chưa phân công)
-                    {selectedList.length > 0 ? ` · Đã chọn ${selectedList.length}` : ''}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={saving || loadingAssignments}
-                    onClick={toggleAllVisible}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#4988C4] bg-[#F4FBFD] px-2.5 py-1 text-xs font-bold text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] disabled:opacity-50"
-                  >
-                    {allVisibleSelected ? (
-                      <X className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <Check className="size-3.5" aria-hidden="true" />
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="assignment-search"
+                      className={fieldLabelClass(Boolean(searchError))}
+                    >
+                      Tìm giảng viên
+                    </label>
+                    <span aria-live="polite" className="text-xs font-bold text-[#1C4D8D]">
+                      {selectedList.length > 0 && 'Đã chọn ' + selectedList.length}
+                    </span>
+                  </div>
+                  <div className="relative mt-1.5">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#1E3A5F]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="assignment-search"
+                      type="text"
+                      maxLength={100}
+                      className={cn(ds.field, 'pr-10 pl-9')}
+                      value={search}
+                      disabled={saving || loadingAssignments}
+                      onChange={(event) => {
+                        const nextValue = event.target.value
+                        const nextTrimmed = nextValue.trim()
+                        setLookup({ search: nextValue, delay: SEARCH_DELAY_MS })
+                        if (nextTrimmed !== trimmedSearch) {
+                          setRemoteSearchState(null)
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                        event.preventDefault()
+                        if (trimmedSearch.length >= 2 && delay !== 0 && searching) {
+                          setLookup({ search, delay: 0 })
+                        }
+                      }}
+                      placeholder="Nhập họ tên hoặc email"
+                    />
+                    {searching && (
+                      <span role="status" className="absolute top-1/2 right-3 -translate-y-1/2">
+                        <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                        <span className="sr-only">Đang tìm giảng viên</span>
+                      </span>
                     )}
-                    {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
-                  </button>
-                </div>
-                <div
-                  role="listbox"
-                  aria-multiselectable="true"
-                  aria-label="Giảng viên phù hợp"
-                  className="max-h-56 space-y-1.5 overflow-y-auto"
-                >
-                  {available.map((row) => {
-                    const checked = selectedIds.has(row.id)
-                    return (
+                    {!searching && search && (
                       <button
-                        key={row.id}
                         type="button"
-                        role="option"
-                        aria-label={`${row.fullName} — ${row.email}`}
-                        aria-selected={checked}
+                        aria-label="Xóa tìm kiếm"
                         disabled={saving || loadingAssignments}
-                        onClick={() => toggleLecturer(row)}
-                        className={cn(
-                          'flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition',
-                          checked
-                            ? 'border-[#4988C4] bg-[#E7F3FB]'
-                            : 'border-[#7290B0] bg-[#F8FBFD] enabled:hover:border-[#4988C4]',
-                        )}
+                        className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-[#1E3A5F] enabled:hover:bg-[#E7F3FB] enabled:hover:text-[#1C4D8D]"
+                        onClick={() => {
+                          setLookup({ search: '', delay: SEARCH_DELAY_MS })
+                          setRemoteSearchState(null)
+                        }}
                       >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'grid size-4.5 shrink-0 place-items-center rounded border transition',
-                            checked
-                              ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
-                              : 'border-[#7290B0] bg-white text-transparent',
-                          )}
-                        >
-                          <Check className="size-3" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-bold text-[#0F2854]">{row.fullName}</span>
-                          <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</span>
-                        </span>
+                        <X className="size-4" aria-hidden="true" />
                       </button>
-                    )
-                  })}
+                    )}
+                  </div>
                 </div>
-              </div>
-            ) : !searching && !searchError ? (
-              <EmptyState
-                compact
-                icon={Search}
-                title={
-                  trimmedSearch
-                    ? 'Không có giảng viên phù hợp chưa được phân công.'
-                    : 'Không còn giảng viên khả dụng chưa được phân công.'
-                }
-                description={
-                  trimmedSearch
-                    ? 'Thử tên hoặc email khác hoặc xóa từ khóa để xem toàn bộ danh sách.'
-                    : 'Tất cả giảng viên đang hoạt động trong danh sách đã được phân công môn học này.'
-                }
-              />
-            ) : null}
-            </div>
-          </FormDialog>
+                {searchError && (
+                  <div role="alert" className="space-y-2">
+                    <FieldError message={searchError} />
+                    {matchedRemote?.error ? (
+                      <button
+                        type="button"
+                        className={ds.outlineButton}
+                        onClick={() => {
+                          setRemoteSearchState(null)
+                          setRemoteRetry((n) => n + 1)
+                        }}
+                      >
+                        Thử lại
+                      </button>
+                    ) : !matchedRemote && directoryError ? (
+                      <button
+                        type="button"
+                        className={ds.outlineButton}
+                        onClick={() => setDirectoryRetry((n) => n + 1)}
+                      >
+                        Thử lại
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+                {loadingDirectory ? (
+                  <p
+                    role="status"
+                    className="flex items-center justify-center gap-2 py-4 text-sm text-[#1E3A5F]"
+                  >
+                    <LoaderCircle
+                      className="size-4 animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                    Đang tải danh sách giảng viên khả dụng…
+                  </p>
+                ) : searchError ? null : available.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#1E3A5F]">
+                        Chọn từ danh sách bên dưới ({available.length} giảng viên chưa phân công)
+                      </p>
+                      <button
+                        type="button"
+                        disabled={saving || loadingAssignments}
+                        onClick={toggleAllVisible}
+                        className={cn(ds.outlineButton, ds.listRowAction, 'shrink-0 gap-1.5')}
+                      >
+                        {allVisibleSelected ? (
+                          <X className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Check className="size-3.5" aria-hidden="true" />
+                        )}
+                        {allVisibleSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+                      </button>
+                    </div>
+                    <div
+                      role="listbox"
+                      aria-multiselectable="true"
+                      aria-label="Giảng viên phù hợp"
+                      className={cn(ds.dividedRows, 'max-h-60 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white')}
+                    >
+                      {available.map((row) => {
+                        const checked = selectedIds.has(row.id)
+                        return (
+                          <button
+                            key={row.id}
+                            type="button"
+                            role="option"
+                            aria-label={`${row.fullName} — ${row.email}`}
+                            aria-selected={checked}
+                            disabled={saving || loadingAssignments}
+                            onClick={() => toggleLecturer(row)}
+                            className={cn(
+                              'flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors focus-visible:-outline-offset-2',
+                              checked
+                                ? 'bg-[#D9F1FA] shadow-[inset_3px_0_0_#1C4D8D]'
+                                : 'bg-white enabled:hover:bg-[#EBF5FC]',
+                            )}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'grid size-4.5 shrink-0 place-items-center rounded border transition',
+                                checked
+                                  ? 'border-[#1C4D8D] bg-[#1C4D8D] text-white'
+                                  : 'border-[#7290B0] bg-white text-transparent',
+                              )}
+                            >
+                              <Check className="size-3" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm font-bold wrap-anywhere text-[#0F2854]">
+                                {row.fullName}
+                              </span>
+                              <span className="block text-xs [overflow-wrap:anywhere] text-[#1E3A5F]">
+                                {row.email}
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ) : !searching && !searchError ? (
+                  <EmptyState
+                    compact
+                    icon={Search}
+                    title={
+                      trimmedSearch
+                        ? 'Không có giảng viên phù hợp chưa được phân công.'
+                        : 'Không còn giảng viên khả dụng chưa được phân công.'
+                    }
+                    description={
+                      trimmedSearch
+                        ? 'Thử tên hoặc email khác hoặc xóa từ khóa để xem toàn bộ danh sách.'
+                        : 'Tất cả giảng viên đang hoạt động trong danh sách đã được phân công môn học này.'
+                    }
+                  />
+                ) : null}
+                {addError && (
+                  <p
+                    role="alert"
+                    className="rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
+                  >
+                    {addError}
+                  </p>
+                )}
+              </form>
+            </FormDialog>
           )}
           <section className={ds.section} aria-label="Phân công hiện tại">
-            <div className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-2')}>
+            <div
+              className={cn(ds.sectionHeader, 'flex flex-wrap items-center justify-between gap-2')}
+            >
               <div className={ds.sectionHeading}>
                 <div className={ds.sectionTitleRow}>
-                  <span className={ds.sectionIconWrap}><UsersRound className={ds.sectionIcon} /></span>
+                  <span className={ds.sectionIconWrap}>
+                    <UsersRound className={ds.sectionIcon} />
+                  </span>
                   <h2 className={ds.sectionTitle}>Danh sách giảng viên</h2>
-                  {!loadingAssignments && <span className={ds.sectionBadge}>{assigned.length} giảng viên</span>}
+                  {!loadingAssignments && (
+                    <span className={ds.sectionBadge}>{assigned.length} giảng viên</span>
+                  )}
                 </div>
                 <p className={ds.sectionHint}>Giảng viên được phân công theo học kỳ</p>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="min-w-0">
-                  <FilterDropMenu
-                    label="Học kỳ"
-                    className={ds.filterSemester}
-                    menuMinWidth={ds.filterMenuMinWidth}
-                    wrapOptions
-                    value={semesterId}
-                    options={semesters.map(([value, label]) => ({ value, label }))}
-                    disabled={saving}
-                    onChange={(value) => {
-                      if (value === semesterId) return
-                      resetSelection()
-                      setSemesterId(value)
-                      onSemesterChange?.(value)
-                      setOfferingId('')
-                    }}
-                  />
-                </div>
-                {(!courseId || visibleOfferings.length > 1) && <div className="min-w-0">
-                  <FilterDropMenu
-                    label="Môn học"
-                    className={ds.filterCourse}
-                    menuMinWidth={ds.filterMenuMinWidth}
-                    wrapOptions
-                    value={effectiveOfferingId}
-                    options={visibleOfferings.map((row) => ({ value: row.courseOfferingId, label: `${row.courseCode} — ${row.courseName}` }))}
-                    disabled={saving}
-                    onChange={(value) => {
-                      if (value === effectiveOfferingId) return
-                      resetSelection()
-                      setOfferingId(value)
-                    }}
-                  />
-                </div>}
+                {roster.search}
+                {!courseId && (
+                  <div className="min-w-0">
+                    <FilterDropMenu
+                      label="Học kỳ"
+                      className={ds.filterSemester}
+                      menuMinWidth={ds.filterMenuMinWidth}
+                      wrapOptions
+                      value={semesterId}
+                      options={semesters.map(([value, label]) => ({ value, label }))}
+                      disabled={saving}
+                      onChange={(value) => {
+                        if (value === semesterId) return
+                        resetSelection()
+                        setSemesterId(value)
+                        onSemesterChange?.(value)
+                        setOfferingId('')
+                      }}
+                    />
+                  </div>
+                )}
+                {(!courseId || visibleOfferings.length > 1) && (
+                  <div className="min-w-0">
+                    <FilterDropMenu
+                      label="Môn học"
+                      className={ds.filterCourse}
+                      menuMinWidth={ds.filterMenuMinWidth}
+                      wrapOptions
+                      value={effectiveOfferingId}
+                      options={visibleOfferings.map((row) => ({
+                        value: row.courseOfferingId,
+                        label: `${row.courseCode} — ${row.courseName}`,
+                      }))}
+                      disabled={saving}
+                      onChange={(value) => {
+                        if (value === effectiveOfferingId) return
+                        resetSelection()
+                        setOfferingId(value)
+                      }}
+                    />
+                  </div>
+                )}
                 <RefreshButton onClick={refresh} disabled={saving || loadingAssignments} />
-                <button type="button" className={ds.primaryButton} disabled={disabled} onClick={() => setAddOpen(true)}>
+                <button
+                  type="button"
+                  className={ds.primaryButton}
+                  disabled={disabled}
+                  onClick={() => setAddOpen(true)}
+                >
                   <UserRoundPlus className="size-4" aria-hidden="true" /> Thêm phân công
                 </button>
               </div>
             </div>
-            <div className={cn(ds.sectionBody, !loadingAssignments && assigned.length > 0 && 'pb-0 sm:pb-0')}>
-            {loadingAssignments ? (
-              <p role="status">Đang tải phân công…</p>
-            ) : error && assigned.length === 0 ? null : assigned.length === 0 ? (
-              <EmptyState icon={UsersRound} title="Chưa phân công giảng viên cho môn trong học kỳ này."
-                action={<button type="button" className={ds.primaryButton} disabled={disabled} onClick={() => setAddOpen(true)}>
-                  <UserRoundPlus className="size-4" aria-hidden="true" /> Thêm phân công
-                </button>} />
-            ) : (
-              <ul aria-label="Giảng viên được phân công" className="divide-y divide-[#CBD8E6]">
-                {assigned.map((row) => (
-                  <li
-                    key={row.lecturerId}
-                    className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 transition-colors hover:bg-[#F4FBFD] lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_15rem_auto]"
-                  >
-                    <div className="flex min-w-0 basis-full items-center gap-3">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-sm font-bold text-[#1C4D8D]" aria-hidden="true">
-                      {row.fullName.trim().split(/\s+/).at(-1)?.slice(0, 1).toLocaleUpperCase('vi') || '?'}
-                    </span>
-                      <p className="text-base font-bold [overflow-wrap:anywhere] text-[#0F2854]">{row.fullName}</p>
-                    </div>
-                    <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#1E3A5F]">{row.email}</p>
-                    <RosterDate label="Ngày phân công" value={row.assignedAt} />
+            <div className={loadingAssignments || !roster.rows.length ? ds.sectionBody : undefined}>
+              {loadingAssignments ? (
+                <p role="status">Đang tải phân công…</p>
+              ) : error && assigned.length === 0 ? null : assigned.length === 0 ? (
+                <EmptyState
+                  icon={UsersRound}
+                  title="Chưa phân công giảng viên cho môn trong học kỳ này."
+                  action={
                     <button
                       type="button"
-                      className={cn(ds.dangerOutlineButton, 'ml-auto h-9 shrink-0 px-3 text-xs')}
+                      className={ds.primaryButton}
                       disabled={disabled}
-                      aria-label={`Gỡ phân công ${row.fullName}`}
-                      onClick={() =>
-                        setPending({
-                          kind: 'remove',
-                          lecturer: {
-                            id: row.lecturerId,
-                            fullName: row.fullName,
-                            email: row.email,
-                          },
-                        })
-                      }
+                      onClick={() => setAddOpen(true)}
                     >
-                      <UserRoundMinus className="size-3.5" aria-hidden="true" /> Gỡ
+                      <UserRoundPlus className="size-4" aria-hidden="true" /> Thêm phân công
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  }
+                />
+              ) : !roster.rows.length ? (
+                <EmptyState icon={UsersRound} title="Không tìm thấy giảng viên phù hợp" />
+              ) : (
+                <ul aria-label="Giảng viên được phân công" className={ds.rowList}>
+                  {roster.rows.map((row) => (
+                    <li
+                      key={row.lecturerId}
+                      className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 transition-colors hover:bg-[#EBF5FC] sm:px-5 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_15rem_auto]"
+                    >
+                      <div className="flex min-w-0 basis-full items-center gap-3">
+                        <span
+                          className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F3FB] text-sm font-bold text-[#1C4D8D]"
+                          aria-hidden="true"
+                        >
+                          {row.fullName
+                            .trim()
+                            .split(/\s+/)
+                            .at(-1)
+                            ?.slice(0, 1)
+                            .toLocaleUpperCase('vi') || '?'}
+                        </span>
+                        <p className="text-base font-bold [overflow-wrap:anywhere] text-[#0F2854]">
+                          {row.fullName}
+                        </p>
+                      </div>
+                      <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-[#1E3A5F]">
+                        {row.email}
+                      </p>
+                      <RosterDate label="Ngày phân công" value={row.assignedAt} />
+                      <button
+                        type="button"
+                        className={cn(ds.dangerOutlineButton, 'ml-auto h-9 shrink-0 px-3 text-xs')}
+                        disabled={disabled}
+                        aria-label={`Gỡ phân công ${row.fullName}`}
+                        onClick={() =>
+                          setPending({
+                            kind: 'remove',
+                            lecturer: {
+                              id: row.lecturerId,
+                              fullName: row.fullName,
+                              email: row.email,
+                            },
+                          })
+                        }
+                      >
+                        <UserRoundMinus className="size-3.5" aria-hidden="true" /> Gỡ
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!loadingAssignments && roster.pagination}
             </div>
           </section>
         </>

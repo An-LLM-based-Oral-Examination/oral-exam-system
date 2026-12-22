@@ -3,17 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OfficialBlueprintEditorPanel } from '../OfficialBlueprintEditorPanel'
 import { PaperQuestionFields } from '../PaperQuestionFields'
 import { QuestionSubItemsEditor } from '../QuestionSubItemsEditor'
-import { SamplePaperCreateDialog } from '../SamplePaperDialogs'
 import {
   emptyQuestion,
   placementPlan,
+  slotMatchesSubItems,
   type QuestionSlot,
 } from '@/lib/examPaperAuthoring'
 import { courseCloService } from '@/services/courseClo.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
-import { examPreparationService } from '@/services/examPreparation.service'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
-import { questionService } from '@/services/question.service'
 import { speechService } from '@/services/speech.service'
 import type { CourseQuestionTypeDto, OfficialBlueprintDto } from '@/types/mf04V3.types'
 
@@ -30,137 +28,10 @@ afterEach(() => {
 })
 
 describe('R1 Authoring & Blueprint regression fixes', () => {
-  it('SamplePaperCreateDialog accepts legacy 0/0 Cloze bank questions with items and rejects itemCount === 0', async () => {
-    const clozeTypeId = 'qt-cloze-1'
-    const slotId = 'slot-cloze-1'
-    const blueprint: OfficialBlueprintDto = {
-      id: 'bp-1',
-      courseId: 'course-pen',
-      courseCode: 'PEN401',
-      academicProgramCode: 'PEN',
-      name: 'PEN Blueprint',
-      structureKind: 'OFFICIAL',
-      version: 1,
-      parentStructureId: null,
-      totalQuestions: 1,
-      easyCount: 0,
-      mediumCount: 1,
-      hardCount: 0,
-      durationMinutes: 20,
-      requiredSetCount: 1,
-      isActive: true,
-      isReferenced: false,
-      createdBy: 'head-1',
-      createdAt: '2026-12-20T00:00:00Z',
-      sections: [
-        {
-          id: 'sec-1',
-          orderIndex: 1,
-          title: 'Part 1',
-          description: null,
-          durationMinutes: 10,
-          hasStrictSlotTimers: false,
-          allowSlotCarryOver: false,
-          slots: [
-            {
-              id: slotId,
-              sectionId: 'sec-1',
-              slotOrderInSection: 1,
-              globalOrderIndex: 1,
-              questionTypeId: clozeTypeId,
-              questionTypeName: 'Đọc từ điền khuyết',
-              questionTypeCode: 'READ_ALOUD_CLOZE',
-              archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
-              gradingMode: 'TRANSCRIPT_RUBRIC',
-              cloId: null,
-              cloCode: null,
-              difficulty: 'medium',
-              bloomLevel: 'Understand',
-              maxPoints: 2,
-              inputMode: 'VoiceOnly',
-              transcriptBufferSeconds: null,
-              hasFollowUp: false,
-              maxFollowUpQuestions: 0,
-              minSubItems: 0,
-              maxSubItems: 0,
-              maxReRecordings: 1,
-              allowRecordingPlayback: true,
-              allowNotepad: false,
-              keepStimulusVisible: true,
-              itemGroups: [],
-            },
-          ],
-        },
-      ],
-    }
-
-    vi.spyOn(questionService, 'getQuestions').mockResolvedValueOnce({
-      items: [
-        {
-          id: 'q-cloze-valid',
-          courseId: 'course-pen',
-          courseCode: 'PEN401',
-          title: 'Legacy Cloze Valid',
-          difficulty: 'medium',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'lec-1',
-          approvedBy: 'head-1',
-          totalRubricScore: 10,
-          isActive: true,
-          usageScope: 'exam',
-          questionTypeId: clozeTypeId,
-          questionTypeName: 'Đọc từ điền khuyết',
-          archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
-          hasAudio: false,
-          itemCount: 5,
-          createdAt: '2026-12-20T00:00:00Z',
-        },
-        {
-          id: 'q-cloze-empty',
-          courseId: 'course-pen',
-          courseCode: 'PEN401',
-          title: 'Legacy Cloze Empty',
-          difficulty: 'medium',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'lec-1',
-          approvedBy: 'head-1',
-          totalRubricScore: 10,
-          isActive: true,
-          usageScope: 'exam',
-          questionTypeId: clozeTypeId,
-          questionTypeName: 'Đọc từ điền khuyết',
-          archetypeCode: 'ORAL_CLOZE_READ_ALOUD',
-          hasAudio: false,
-          itemCount: 0,
-          createdAt: '2026-12-20T00:00:00Z',
-        },
-      ],
-      totalCount: 2,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    render(
-      <SamplePaperCreateDialog
-        courseId="course-pen"
-        courseCode="PEN401"
-        structureId="bp-1"
-        blueprint={blueprint}
-        clos={[]}
-        onClose={vi.fn()}
-        onSaved={vi.fn()}
-      />,
-    )
-
-    expect(await screen.findByText('Legacy Cloze Valid')).toBeInTheDocument()
-    const validRadio = screen.getByRole('radio', { name: /Legacy Cloze Valid/i })
-    expect(validRadio).toBeEnabled()
-    expect(screen.queryByRole('radio', { name: /Legacy Cloze Empty/i })).not.toBeInTheDocument()
+  it('accepts legacy 0/0 Cloze bank questions with items and rejects empty answers', () => {
+    const slot = { minSubItems: 0, maxSubItems: 0, archetypeCode: 'ORAL_CLOZE_READ_ALOUD' } as const
+    expect(slotMatchesSubItems(slot, 5)).toBe(true)
+    expect(slotMatchesSubItems(slot, 0)).toBe(false)
   })
 
   it('PaperQuestionFields never passes total={0} to ClozePassagesEditor on legacy 0/0 Cloze slots', () => {
@@ -324,7 +195,6 @@ describe('R1 Authoring & Blueprint regression fixes', () => {
     vi.spyOn(officialBlueprintService, 'listVersions').mockResolvedValueOnce([])
     vi.spyOn(courseQuestionTypeService, 'list').mockResolvedValueOnce([clozeQt])
     vi.spyOn(courseCloService, 'list').mockResolvedValueOnce([])
-    vi.spyOn(examPreparationService, 'papers').mockResolvedValueOnce([])
     const saveSpy = vi.spyOn(officialBlueprintService, 'save').mockResolvedValueOnce({
       blueprint: existingBlueprint,
       createdNewVersion: false,

@@ -254,11 +254,11 @@ public sealed class R1AuthoringAndBandDescriptorsRegressionTests
             structure.Id,
             course.Id,
             null,
-            "SAMPLE-BAND-01",
+            "BANK-BAND-01",
             [bankQ1.Id],
-            head.Id,
-            UserRole.DepartmentHead,
-            IsSampleSet: true,
+            lecturer.Id,
+            UserRole.Lecturer,
+            IsSampleSet: false,
             SlotAssignments: [new ExamSetSlotAssignmentInput(slot.Id, bankQ1.Id)]), CancellationToken.None);
 
         createRes.IsSuccess.Should().BeTrue(createRes.Error);
@@ -269,22 +269,22 @@ public sealed class R1AuthoringAndBandDescriptorsRegressionTests
 
         var updateRes = await new UpdateExamSetCommandHandler(db).Handle(new UpdateExamSetCommand(
             examSetId,
-            "SAMPLE-BAND-01-V2",
+            null,
             [bankQ2.Id],
-            head.Id,
-            UserRole.DepartmentHead,
+            lecturer.Id,
+            UserRole.Lecturer,
             SlotAssignments: [new ExamSetSlotAssignmentInput(slot.Id, bankQ2.Id)]), CancellationToken.None);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
         updateRes.Value!.Questions[0].Criteria[0].BandDescriptors![0].Descriptor.Should().Be("Paper Criterion Band 10.");
 
         var byIdRes = await new GetExamSetByIdQueryHandler(db).Handle(
-            new GetExamSetByIdQuery(examSetId, head.Id, UserRole.DepartmentHead),
+            new GetExamSetByIdQuery(examSetId, lecturer.Id, UserRole.Lecturer),
             CancellationToken.None);
         byIdRes.IsSuccess.Should().BeTrue(byIdRes.Error);
         byIdRes.Value!.Questions[0].Criteria[0].BandDescriptors![0].Descriptor.Should().Be("Paper Criterion Band 10.");
 
         var listRes = await new GetExamSetsQueryHandler(db).Handle(
-            new GetExamSetsQuery(course.Id, ActorUserId: head.Id, ActorRole: UserRole.DepartmentHead),
+            new GetExamSetsQuery(course.Id, ActorUserId: lecturer.Id, ActorRole: UserRole.Lecturer),
             CancellationToken.None);
         listRes.IsSuccess.Should().BeTrue(listRes.Error);
         listRes.Value!.Single().Questions[0].Criteria[0].BandDescriptors![0].Descriptor.Should().Be("Paper Criterion Band 10.");

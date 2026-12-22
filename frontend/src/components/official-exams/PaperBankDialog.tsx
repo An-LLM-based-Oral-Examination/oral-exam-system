@@ -642,7 +642,7 @@ export function PaperBankDialog({
         </div>
       )}
       {!loading && !error && pageCount > 1 && (
-        <ListPagination
+        <ListPagination compact
           label="Phân trang ngân hàng"
           page={currentPage}
           pageCount={pageCount}

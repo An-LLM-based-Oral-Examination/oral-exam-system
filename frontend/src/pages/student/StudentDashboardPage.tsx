@@ -1,9 +1,10 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertTriangle,
   ArrowRight,
   Award,
   CalendarDays,
@@ -15,7 +16,6 @@ import {
   History,
   MapPin,
   Mic2,
-  RefreshCw,
   TrendingUp,
   UsersRound,
   type LucideIcon,
@@ -607,12 +607,6 @@ export function StudentDashboardPage() {
         'Không tải được dữ liệu tổng quan. Vui lòng thử lại.',
       )
       setLoadError(message)
-    } else if (classesResult.status === 'rejected') {
-      const message = userMessage(
-        classesResult.reason,
-        'Không tải được danh sách lớp học. Vui lòng thử lại.',
-      )
-      setLoadError(message)
     } else if (dashboardResult.status === 'rejected') {
       const message = userMessage(
         dashboardResult.reason,
@@ -629,12 +623,6 @@ export function StudentDashboardPage() {
       const message = userMessage(
         mockHistoryResult.reason,
         'Không tải được lịch sử thi thử. Vui lòng thử lại.',
-      )
-      setLoadError(message)
-    } else if (shiftsResult.status === 'rejected') {
-      const message = userMessage(
-        shiftsResult.reason,
-        'Không tải được danh sách ca kiểm tra trên lớp. Vui lòng thử lại.',
       )
       setLoadError(message)
     } else if (semestersResult.status === 'rejected') {
@@ -769,23 +757,7 @@ export function StudentDashboardPage() {
       />
 
       {loadError && !isLoading && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm text-[#a43c47]"
-        >
-          <span className="inline-flex min-w-0 flex-1 items-center gap-2 font-medium">
-            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-            <span>{loadError}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => void loadDashboard()}
-            className={cn(ds.outlineButton, 'h-8 min-h-8 shrink-0 px-3 text-xs')}
-          >
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            Thử lại
-          </button>
-        </div>
+        <ErrorState compact title="Không tải được dữ liệu tổng quan" description={loadError} onRetry={() => void loadDashboard()} />
       )}
 
       {publishedSuspendedTickets.length > 0 && !isLoading && (
@@ -887,7 +859,7 @@ export function StudentDashboardPage() {
                           </span>}
                           <span className="inline-flex items-center gap-1 text-sm font-medium text-[#1E3A5F]">
                             <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
-                            <time dateTime={shift.startTime}>{new Date(shift.startTime).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</time>
+                            <time dateTime={shift.startTime}>{formatViDateTime(new Date(shift.startTime), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
                           </span>
                         </div>
                       </div>
@@ -910,9 +882,11 @@ export function StudentDashboardPage() {
               </div>
             ) : isLoading ? (
               <p role="status" className="text-sm text-[#1E3A5F]">Đang tải lịch kiểm tra và thi…</p>
+            ) : !shifts ? (
+              <ErrorState compact className="min-h-[202px] w-full flex-1 justify-center" title="Không tải được lịch kiểm tra" onRetry={() => void loadDashboard()} />
             ) : (
-              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title={shifts ? 'Chưa có lịch kiểm tra hoặc thi sắp tới' : 'Không tải được lịch kiểm tra'}
-                description={shifts ? 'Lịch kiểm tra và thi chính thức sẽ hiển thị khi bạn được xếp ca.' : 'Tải lại trang để thử lấy lịch ca kiểm tra.'}
+              <EmptyState compact className="min-h-[202px] w-full flex-1 justify-center" icon={CalendarDays} title="Chưa có lịch kiểm tra hoặc thi sắp tới"
+                description="Lịch kiểm tra và thi chính thức sẽ hiển thị khi bạn được xếp ca."
               />
             )}
           </div>
@@ -972,27 +946,25 @@ export function StudentDashboardPage() {
               </div>
             ) : isLoading ? (
               <p role="status" className="text-sm text-[#1E3A5F]">Đang tải phiên học…</p>
+            ) : classesLoadFailed ? (
+              <ErrorState compact className="min-h-[202px] w-full flex-1 justify-center" title="Không tải được danh sách lớp" onRetry={() => void loadDashboard()} />
             ) : (
               <EmptyState
                 compact
                 className="min-h-[202px] w-full flex-1 justify-center"
                 icon={Mic2}
                 title={
-                  classesLoadFailed
-                    ? 'Không tải được danh sách lớp'
-                    : classCount === 0
+                  classCount === 0
                       ? 'Chưa tham gia lớp'
                       : 'Chưa có phiên đang dở'
                 }
                 description={
-                  classesLoadFailed
-                    ? undefined
-                    : classCount === 0
+                  classCount === 0
                       ? 'Tham gia lớp để luyện tập hoặc thi thử.'
                       : 'Bắt đầu luyện tập hoặc thi thử.'
                 }
                 action={
-                  classesLoadFailed ? undefined : classCount === 0 ? (
+                  classCount === 0 ? (
                     <Link to="/classes" className={ds.primaryButton}>Tìm lớp</Link>
                   ) : (
                     <>

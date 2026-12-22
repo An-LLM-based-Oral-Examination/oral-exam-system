@@ -175,7 +175,7 @@ describe('Wave 3 UI/UX regressions', () => {
     expect(table).toHaveClass('table-fixed', 'lg:min-w-0')
 
     expect(screen.getByRole('button', { name: /^Sửa$/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Tắt$/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^(Tắt|Bật)$/i })).toBeNull()
     expect(
       screen.getByRole('button', { name: 'Xóa loại câu hỏi Tình huống thiết kế REST API' }),
     ).toBeInTheDocument()

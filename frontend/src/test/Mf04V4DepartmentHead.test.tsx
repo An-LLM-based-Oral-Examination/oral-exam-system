@@ -181,10 +181,7 @@ function makeBlueprint(overrides: Partial<OfficialBlueprintDto> = {}): OfficialB
         durationMinutes: 10,
         hasStrictSlotTimers: false,
         allowSlotCarryOver: false,
-        slots: [
-          makeSlot(1, { maxPoints: 5 }),
-          makeSlot(2, { maxPoints: 5 }),
-        ],
+        slots: [makeSlot(1, { maxPoints: 5 }), makeSlot(2, { maxPoints: 5 })],
       },
     ],
     ...overrides,
@@ -232,9 +229,14 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       usageCount: 4,
       canDelete: false,
     })
-    const createdType = makeQuestionType('qt-2', 'Đọc thông báo & Nghe hội thoại', 'STIMULUS_MULTI_ORAL', {
-      displayOrder: 2,
-    })
+    const createdType = makeQuestionType(
+      'qt-2',
+      'Đọc thông báo & Nghe hội thoại',
+      'STIMULUS_MULTI_ORAL',
+      {
+        displayOrder: 2,
+      },
+    )
 
     vi.mocked(courseQuestionTypeService.list)
       .mockResolvedValueOnce([inUseType])
@@ -258,16 +260,15 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     // Create dialog lists all 7 standard archetypes and submits STIMULUS_MULTI_ORAL
     fireEvent.click(screen.getByRole('button', { name: 'Thêm loại câu hỏi' }))
     const createDialog = await screen.findByRole('dialog', { name: 'Thêm loại câu hỏi mới' })
-    const archetypeSelect = within(createDialog).getByLabelText(
-      /Kiểu bài học thuật chuẩn/i,
-    ) as HTMLSelectElement
-    expect(archetypeSelect.options).toHaveLength(7)
-    expect(archetypeSelect.value).toBe('ORAL_STANDARD')
+    const archetypeSelect = within(createDialog).getByRole('button', { name: 'Dạng câu hỏi' })
+    expect(archetypeSelect).toHaveTextContent('Vấn đáp chuẩn')
 
     fireEvent.change(within(createDialog).getByLabelText(/Tên loại câu hỏi/i), {
       target: { value: 'Đọc thông báo & Nghe hội thoại' },
     })
-    fireEvent.change(archetypeSelect, { target: { value: 'STIMULUS_MULTI_ORAL' } })
+    fireEvent.click(archetypeSelect)
+    expect(await screen.findAllByRole('option')).toHaveLength(7)
+    fireEvent.click(screen.getByRole('option', { name: 'Ngữ liệu & Nhiều câu con' }))
     expect(
       within(createDialog).getByText(/Bài đọc, tình huống hoặc file nghe R2/i),
     ).toBeInTheDocument()
@@ -287,12 +288,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     // Editing an in-use question type warns proactively & surfaces clean 409 QUESTION_TYPE_ARCHETYPE_IN_USE error
     fireEvent.click(screen.getAllByRole('button', { name: 'Sửa' })[0])
     const editDialog = await screen.findByRole('dialog', { name: 'Cập nhật loại câu hỏi' })
-    expect(
-      within(editDialog).getByText(/đang được tham chiếu \(4 lượt\)/i),
-    ).toBeInTheDocument()
-    fireEvent.change(within(editDialog).getByLabelText(/Kiểu bài học thuật chuẩn/i), {
-      target: { value: 'TEXT_WRITING' },
-    })
+    expect(within(editDialog).getByText(/đang được tham chiếu \(4 lượt\)/i)).toBeInTheDocument()
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Dạng câu hỏi' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Viết bài luận văn bản' }))
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
 
     expect(await within(editDialog).findByRole('alert')).toHaveTextContent(
@@ -313,9 +311,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           durationMinutes: 2, // 120 seconds budget
           hasStrictSlotTimers: true,
           allowSlotCarryOver: false,
-          slots: [
-            makeSlot(1, { maxPoints: 10, durationSeconds: 120 }),
-          ],
+          slots: [makeSlot(1, { maxPoints: 10, durationSeconds: 120 })],
         },
       ],
     })
@@ -329,9 +325,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
           durationMinutes: 2,
           hasStrictSlotTimers: true,
           allowSlotCarryOver: false,
-          slots: [
-            makeSlot(1, { maxPoints: 10, durationSeconds: 45 }),
-          ],
+          slots: [makeSlot(1, { maxPoints: 10, durationSeconds: 45 })],
         },
       ],
     })
@@ -346,23 +340,21 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
     // Explicit absolute hard-timer section hint
-    expect(
-      screen.getByText(/Phần thi là đồng hồ cứng tuyệt đối — không chuyển giờ dư sang Phần sau/i),
-    ).toBeInTheDocument()
+    expect(screen.getAllByTitle(/Thời gian dư không được chuyển/)[0]).toBeInTheDocument()
     // Single-question ORAL_STANDARD slots hide sub-item corridor, media controls, and removed per-slot/prep timers.
     expect(screen.queryByLabelText('Tối thiểu')).toBeNull()
     expect(screen.queryByLabelText('Tối đa')).toBeNull()
-    expect(screen.queryByText(/Kèm tệp âm thanh ngữ liệu/i)).toBeNull()
+    expect(screen.queryByText(/Yêu cầu âm thanh/i)).toBeNull()
     expect(screen.queryByLabelText(/Thời lượng cứng vị trí/i)).toBeNull()
     expect(screen.queryByLabelText(/Đồng hồ cứng theo từng Vị trí — Phần 1/i)).toBeNull()
     expect(screen.queryByLabelText(/Chuyển giờ dư sang Vị trí tiếp theo trong Phần 1/i)).toBeNull()
     expect(screen.queryByLabelText(/Thời gian chuẩn bị/i)).toBeNull()
 
     // Section-level 2-tier scoring rules and authoring guidelines are configurable by TBM
-    const scoringRuleInput = screen.getByLabelText(/Quy chế chấm điểm chung của Phần/i)
-    const authoringGuideInput = screen.getByLabelText(/Quy chuẩn soạn đề \/ Phân bổ độ khó/i)
+    const scoringRuleInput = screen.getByLabelText(/Hướng dẫn chấm điểm/i)
+    const authoringGuideInput = screen.getByLabelText(/Hướng dẫn soạn đề/i)
     fireEvent.change(scoringRuleInput, {
       target: { value: '1.0 khi đúng từ & rõ; 0.5 khi thiếu âm cuối -s/-es/-ed.' },
     })
@@ -371,7 +363,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
 
     // Save enforces Part-only timing (hasStrictSlotTimers=false, durationSeconds=null, prepSeconds=null) + sends Section rules
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -491,27 +483,25 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
 
     // STIMULUS_MULTI_ORAL (TRANSCRIPT_RUBRIC) has interactive Chế độ trả lời select;
     // TEXT_WRITING locks TEXT_RUBRIC (không ghi âm); ORAL_REPRODUCTION locks mandatory VoiceOnly (no select, no follow-up, no sub-items).
     expect(screen.getAllByLabelText('Chế độ trả lời')).toHaveLength(1)
-    expect(screen.getByText(/Cách chấm khóa: Chấm bài viết trực tiếp \+ Rubric/i)).toBeInTheDocument()
-    expect(screen.getByText('Bắt buộc ghi âm (VoiceOnly)')).toBeInTheDocument()
-    expect(screen.queryByLabelText(/Câu hỏi phụ/i)).toBeNull()
+    expect(screen.getAllByLabelText('Phương thức chấm')).toHaveLength(1)
+    expect(screen.queryByText(/VoiceOnly/)).toBeNull()
+    expect(screen.queryByText(/Câu hỏi phụ/i)).toBeNull()
 
     // STIMULUS_MULTI_ORAL: toggle Audio R2 & Notepad
-    fireEvent.click(screen.getByLabelText(/Kèm tệp âm thanh ngữ liệu/i))
-    expect(
-      screen.getByText(/Bật Audio yêu cầu câu chọn từ Ngân hàng phải có file nghe R2/i),
-    ).toBeInTheDocument()
+    fireEvent.click(screen.getByText(/Yêu cầu âm thanh/i))
+    expect(screen.getByLabelText(/Số lượt nghe tối đa/i)).toBeEnabled()
     fireEvent.change(screen.getByLabelText(/Số lượt nghe tối đa/i), { target: { value: '2' } })
-    fireEvent.click(screen.getByLabelText(/Bật bảng nháp/i))
+    fireEvent.click(screen.getByText(/Dùng bảng nháp/i))
 
     // STIMULUS_MULTI_ORAL blocks minSubItems = 0
     const minSubInputs = screen.getAllByLabelText('Tối thiểu')
     fireEvent.change(minSubInputs[0], { target: { value: '0' } })
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /bắt buộc hành lang câu hỏi con từ 1 đến 20/i,
     )
@@ -521,23 +511,24 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     fireEvent.change(minSubInputs[0], { target: { value: '3' } })
 
     // ORAL_REPRODUCTION (Phần 3) must pick a prior section (DAG: only Câu 1 and Câu 2).
-    const sourceSelect = screen.getByLabelText(
-      /Vị trí nguồn đối chiếu/i,
-    ) as HTMLSelectElement
-    const optionTexts = Array.from(sourceSelect.options).map((o) => o.textContent ?? '')
+    const sourceSelect = screen.getByLabelText(/Vị trí nguồn đối chiếu/i) as HTMLButtonElement
+    fireEvent.click(sourceSelect)
+    const optionTexts = (await screen.findAllByRole('option')).map((o) => o.textContent ?? '')
     expect(optionTexts).toHaveLength(3) // placeholder + Slot 1 + Slot 2
     expect(optionTexts.some((t) => t.includes('Câu 1'))).toBe(true)
     expect(optionTexts.some((t) => t.includes('Câu 2'))).toBe(true)
     expect(optionTexts.some((t) => t.includes('Câu 3'))).toBe(false)
 
+    fireEvent.click(sourceSelect)
     // Saving without selecting source slot is blocked
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/bắt buộc chọn Vị trí nguồn/i)
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
     // Select Phần 2 (TEXT_WRITING) as context source -> save succeeds with contextSourceGlobalOrderIndex: 2.
-    fireEvent.change(sourceSelect, { target: { value: 'slot-2' } })
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(sourceSelect)
+    fireEvent.click(await screen.findByRole('option', { name: /Câu 2/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
 
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
@@ -584,13 +575,12 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     )
 
     // Wait for reload after save, then verify switching ORAL_REPRODUCTION -> ORAL_STANDARD resets gradingMode & context source
-    await waitFor(() =>
-      expect(officialBlueprintService.getActive).toHaveBeenCalledTimes(2),
-    )
-    const qtSelects = screen.getAllByLabelText('Loại câu hỏi *') as HTMLSelectElement[]
-    fireEvent.change(qtSelects[2], { target: { value: 'qt-oral' } })
+    await waitFor(() => expect(officialBlueprintService.getActive).toHaveBeenCalledTimes(2))
+    const qtSelects = screen.getAllByLabelText('Loại câu hỏi') as HTMLButtonElement[]
+    fireEvent.click(qtSelects[2])
+    fireEvent.click(await screen.findByRole('option', { name: /Vấn đáp chuẩn/ }))
     expect(screen.queryByLabelText(/Vị trí nguồn đối chiếu/i)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenLastCalledWith(
         'course-1',
@@ -618,10 +608,11 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     )
 
     // Adding a new Section creates one new Slot.
-    fireEvent.click(screen.getByRole('button', { name: 'Đang hiện: Điểm (10đ)' }))
-    expect(screen.getByText('Tổng tỷ trọng: 100.0% / 100.0%')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Thêm Phần thi mới' }))
-    expect(screen.getByText(/4\/20 câu/)).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Đơn vị điểm'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Phần trăm' }))
+    expect(screen.getByText('Tổng tỷ trọng: 100.0% / 100%')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm phần' }))
+    expect(screen.getByText(/4 câu/)).toBeInTheDocument()
   }, 15_000)
 
   it('ExamPreparationDetailPage read-only blueprint modal renders v4.1 section timers and slot chips cleanly', async () => {
@@ -740,11 +731,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
 
     fireEvent.click(await screen.findByRole('button', { name: 'Xem khung đề' }))
     const dialog = await screen.findByRole('dialog', {
-      name: /Khung đề v1: Khung đề đa kỹ năng PEN401/,
+      name: 'Xem khung đề',
     })
-    expect(
-      within(dialog).queryByText('Đồng hồ cứng vị trí · Chuyển giờ dư trong Phần'),
-    ).toBeNull()
+    expect(await within(dialog).findByRole('heading', { name: 'Khung đề đa kỹ năng PEN401' })).toBeVisible()
+    expect(within(dialog).queryByText('Đồng hồ cứng vị trí · Chuyển giờ dư trong Phần')).toBeNull()
     expect(within(dialog).queryByText('Giờ cứng 300s')).toBeNull()
     expect(within(dialog).queryByText('Chuẩn bị 60s')).toBeNull()
     expect(within(dialog).getByText(/Quy chế chấm chung Phần 1/i)).toBeInTheDocument()
@@ -842,18 +832,20 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT303" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
 
     // Prep timer input is removed completely under Part-only timing policy
     expect(screen.queryByLabelText(/Thời gian chuẩn bị/i)).toBeNull()
 
     // Switch Slot 1 from STIMULUS_MULTI_ORAL to ORAL_STANDARD
-    const qtSelects = screen.getAllByLabelText('Loại câu hỏi *') as HTMLSelectElement[]
-    fireEvent.change(qtSelects[0], { target: { value: 'qt-oral' } })
+    const qtSelects = screen.getAllByLabelText('Loại câu hỏi') as HTMLButtonElement[]
+    fireEvent.click(qtSelects[0])
+    fireEvent.click(await screen.findByRole('option', { name: /Vấn đáp chuẩn/ }))
     expect(screen.queryByLabelText(/Thời gian chuẩn bị/i)).toBeNull()
 
     // Toggle to percent mode and type decimal percentages 12.5% and 0.5% (preserving trailing dot during typing)
-    fireEvent.click(screen.getByRole('button', { name: 'Đang hiện: Điểm (10đ)' }))
+    fireEvent.click(screen.getByLabelText('Đơn vị điểm'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Phần trăm' }))
     const pctInputs = screen.getAllByLabelText('Tỷ trọng (%) *') as HTMLInputElement[]
     expect(pctInputs).toHaveLength(3)
 
@@ -872,9 +864,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(pctInputs[1].value).toBe('0.5')
 
     fireEvent.change(pctInputs[2], { target: { value: '87' } })
-    expect(screen.getByText('Tổng tỷ trọng: 100.0% / 100.0%')).toBeInTheDocument()
+    expect(screen.getByText('Tổng tỷ trọng: 100.0% / 100%')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -944,7 +936,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
 
     // Trigger delete -> 409 with pure Vietnamese detail (no literal "đang được sử dụng"/"tham chiếu")
     fireEvent.click(screen.getByRole('button', { name: 'Xóa loại câu hỏi Phân tích tình huống' }))
-    const confirmDialog = await screen.findByRole('alertdialog', { name: 'Xác nhận xóa loại câu hỏi' })
+    const confirmDialog = await screen.findByRole('alertdialog', {
+      name: 'Xác nhận xóa loại câu hỏi',
+    })
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xóa loại câu hỏi' }))
 
     expect(
@@ -960,9 +954,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     ).toBeInTheDocument()
     expect(within(editDialog).queryByText(/\(0 lượt\)/)).toBeNull()
 
-    fireEvent.change(within(editDialog).getByLabelText(/Kiểu bài học thuật chuẩn/i), {
-      target: { value: 'TEXT_WRITING' },
-    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Dạng câu hỏi' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Viết bài luận văn bản' }))
     fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
 
     await waitFor(() => {
@@ -975,22 +968,42 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
   })
 
   it('PEN401 English Archetype Policy: Cloze/AudioQA/Roleplay lock VoiceOnly, hide irrelevant sub-items/follow-up/buffer controls, and switching STIMULUS_MULTI_ORAL to AUDIO_NATIVE_RUBRIC locks VoiceOnly', async () => {
-    const qtCloze = makeQuestionType('qt-cloze', 'Đọc to hoàn thành từ khuyết (Part 1)', 'ORAL_CLOZE_READ_ALOUD', {
-      code: 'READ_ALOUD_CLOZE',
-      displayOrder: 1,
-    })
-    const qtRead = makeQuestionType('qt-read', 'Đọc hiểu & Trả lời miệng 3 câu (Part 2.1)', 'STIMULUS_MULTI_ORAL', {
-      code: 'READING_MULTI_ORAL',
-      displayOrder: 2,
-    })
-    const qtRoleplay = makeQuestionType('qt-rp', 'Đóng vai tình huống theo Cue Card (Part 4B)', 'AI_ROLEPLAY', {
-      code: 'AI_ROLEPLAY',
-      displayOrder: 3,
-    })
-    const qtAudioQa = makeQuestionType('qt-aqa', 'Nghe & Trả lời 2 câu hỏi mở rộng (Part 4C)', 'AUDIO_PROMPT_ORAL', {
-      code: 'AUDIO_QA',
-      displayOrder: 4,
-    })
+    const qtCloze = makeQuestionType(
+      'qt-cloze',
+      'Đọc to hoàn thành từ khuyết (Part 1)',
+      'ORAL_CLOZE_READ_ALOUD',
+      {
+        code: 'READ_ALOUD_CLOZE',
+        displayOrder: 1,
+      },
+    )
+    const qtRead = makeQuestionType(
+      'qt-read',
+      'Đọc hiểu & Trả lời miệng 3 câu (Part 2.1)',
+      'STIMULUS_MULTI_ORAL',
+      {
+        code: 'READING_MULTI_ORAL',
+        displayOrder: 2,
+      },
+    )
+    const qtRoleplay = makeQuestionType(
+      'qt-rp',
+      'Đóng vai tình huống theo Cue Card (Part 4B)',
+      'AI_ROLEPLAY',
+      {
+        code: 'AI_ROLEPLAY',
+        displayOrder: 3,
+      },
+    )
+    const qtAudioQa = makeQuestionType(
+      'qt-aqa',
+      'Nghe & Trả lời 2 câu hỏi mở rộng (Part 4C)',
+      'AUDIO_PROMPT_ORAL',
+      {
+        code: 'AUDIO_QA',
+        displayOrder: 4,
+      },
+    )
 
     vi.mocked(courseQuestionTypeService.list).mockResolvedValue([
       qtCloze,
@@ -1078,7 +1091,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT001" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
 
     expect(screen.getAllByLabelText('Tối thiểu')).toHaveLength(2)
     expect(screen.getAllByLabelText('Tối đa')).toHaveLength(2)
@@ -1087,32 +1100,50 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     const recordings = screen.getByLabelText('Số lần ghi âm lại mỗi từ')
     expect(recordings).toHaveValue(1)
     fireEvent.change(recordings, { target: { value: '0' } })
-    const playback = screen.getAllByLabelText('Cho phép nghe lại bản ghi của mình')
+    const playback = screen.getAllByText('Nghe lại bản ghi')
     expect(playback).toHaveLength(4)
-    expect(playback[0]).toBeChecked()
+    expect(playback[0]).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(playback[0])
 
     // Only Slot 3 (AI_ROLEPLAY) renders Câu hỏi phụ checkbox — Cloze, Reading, AudioQA do NOT!
-    expect(screen.getAllByLabelText(/Câu hỏi phụ/i)).toHaveLength(1)
+    expect(screen.getAllByText(/^Câu hỏi phụ$/i)).toHaveLength(1)
 
     // Cloze, Roleplay, AudioQA lock VoiceOnly (3 locked boxes); only Slot 2 (currently TRANSCRIPT_RUBRIC) has Chế độ trả lời select + buffer input
-    expect(screen.getAllByText('Bắt buộc ghi âm (VoiceOnly)')).toHaveLength(3)
+    expect(screen.queryByText(/VoiceOnly/)).toBeNull()
     expect(screen.getAllByLabelText('Chế độ trả lời')).toHaveLength(1)
-    expect(screen.getAllByLabelText('Sửa nhận diện (giây)')).toHaveLength(1)
+    const buffers = screen.getAllByLabelText('Thời gian sửa (giây)')
+    expect(buffers.filter((field) => !field.hasAttribute('disabled'))).toHaveLength(1)
+    expect(buffers.length).toBeGreaterThan(1)
 
     // Cloze hides Giữ ngữ liệu checkbox (only Reading & Roleplay have it -> 2 checkboxes)
-    expect(screen.getAllByLabelText(/Giữ ngữ liệu khi trả lời/i)).toHaveLength(2)
+    const materialSwitches = screen.getAllByText('Hiện tài liệu khi trả lời')
+    expect(materialSwitches).toHaveLength(2)
+    for (const toggle of materialSwitches) {
+      expect(toggle).toHaveAttribute(
+        'title',
+        'Cho phép sinh viên tiếp tục xem đoạn văn, hình ảnh hoặc nội dung tham khảo trong khi ghi âm.',
+      )
+    }
     // AudioQA shows locked hidden-text badge
-    expect(screen.getByText(/Ẩn đề chữ · Chỉ phát clip âm thanh câu hỏi/i)).toBeInTheDocument()
+    expect(
+      screen.getByText('Sinh viên chỉ nghe câu hỏi, không xem nội dung văn bản.'),
+    ).toBeInTheDocument()
 
     // Switch Slot 2 (READING_MULTI_ORAL) gradingMode -> AUDIO_NATIVE_RUBRIC: immediately locks VoiceOnly and hides select + buffer!
-    const gradingSelects = screen.getAllByLabelText('Cách chấm điểm') as HTMLSelectElement[]
-    fireEvent.change(gradingSelects[0], { target: { value: 'AUDIO_NATIVE_RUBRIC' } })
+    const gradingSelects = screen.getAllByLabelText('Phương thức chấm') as HTMLButtonElement[]
+    fireEvent.click(gradingSelects[0])
+    expect(await screen.findByRole('option', { name: /Chấm theo văn bản/ })).toHaveTextContent(
+      'AI chấm nội dung bản chép lời',
+    )
+    const audioOption = screen.getByRole('option', { name: /Chấm theo âm thanh/ })
+    expect(audioOption).toHaveTextContent('AI dùng bản ghi và bản chép lời')
+    fireEvent.click(audioOption)
     expect(screen.queryByLabelText('Chế độ trả lời')).toBeNull()
-    expect(screen.queryByLabelText('Sửa nhận diện (giây)')).toBeNull()
-    expect(screen.getAllByText('Bắt buộc ghi âm (VoiceOnly)')).toHaveLength(4)
+    for (const buffer of screen.getAllByLabelText('Thời gian sửa (giây)'))
+      expect(buffer).toBeDisabled()
+    expect(screen.queryByText(/VoiceOnly/)).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -1131,7 +1162,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                   allowRecordingPlayback: false,
                   minSubItems: 5,
                   maxSubItems: 5,
-                  itemGroups: [expect.objectContaining({ code: 'CLOZE', count: 5, passageCount: 2 })],
+                  itemGroups: [
+                    expect.objectContaining({ code: 'CLOZE', count: 5, passageCount: 2 }),
+                  ],
                 }),
                 expect.objectContaining({
                   slotOrderInSection: 2,
@@ -1344,21 +1377,21 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     const { unmount } = render(
       <OfficialBlueprintEditorPanel courseId="course-1" courseCode="ENT001" />,
     )
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
 
     // English course hides CLO, Difficulty, Bloom selectors and uses Part-level duration only
     expect(screen.queryByLabelText('CLO mục tiêu')).toBeNull()
     expect(screen.queryByLabelText('Độ khó')).toBeNull()
     expect(screen.queryByLabelText('Mức Bloom')).toBeNull()
     expect(screen.queryByLabelText(/Thời lượng cứng vị trí/i)).toBeNull()
-    expect(screen.getAllByLabelText(/Quy chế chấm điểm chung của Phần/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByLabelText(/Hướng dẫn chấm điểm/i).length).toBeGreaterThanOrEqual(1)
 
     // Switch to Part 4 tab cleanly
     fireEvent.click(screen.getByRole('button', { name: /Part 4: Speaking/i }))
-    expect(screen.getAllByLabelText('Loại câu hỏi *').length).toBeGreaterThanOrEqual(3)
+    expect(screen.getAllByLabelText('Loại câu hỏi').length).toBeGreaterThanOrEqual(3)
 
     // Save sends null cloId, null bloomLevel, and Part-only timing (hasStrictSlotTimers=false, durationSeconds=null)
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -1388,9 +1421,21 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
               orderIndex: 3,
               hasStrictSlotTimers: false,
               slots: expect.arrayContaining([
-                expect.objectContaining({ slotOrderInSection: 1, durationSeconds: null, prepSeconds: null }),
-                expect.objectContaining({ slotOrderInSection: 2, durationSeconds: null, prepSeconds: null }),
-                expect.objectContaining({ slotOrderInSection: 3, durationSeconds: null, prepSeconds: null }),
+                expect.objectContaining({
+                  slotOrderInSection: 1,
+                  durationSeconds: null,
+                  prepSeconds: null,
+                }),
+                expect.objectContaining({
+                  slotOrderInSection: 2,
+                  durationSeconds: null,
+                  prepSeconds: null,
+                }),
+                expect.objectContaining({
+                  slotOrderInSection: 3,
+                  durationSeconds: null,
+                  prepSeconds: null,
+                }),
               ]),
             }),
           ]),
@@ -1417,7 +1462,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
             durationMinutes: 10,
             hasStrictSlotTimers: false,
             allowSlotCarryOver: false,
-            slots: [makeSlot(1, { id: 'slot-se-1', sectionId: 'sec-se', questionTypeId: 'qt-oral' })],
+            slots: [
+              makeSlot(1, { id: 'slot-se-1', sectionId: 'sec-se', questionTypeId: 'qt-oral' }),
+            ],
           },
         ],
       }),
@@ -1460,7 +1507,12 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-notes" courseCode="SWP391" />)
-    const notesTextarea = (await screen.findByLabelText('Quy chế chấm riêng (bổ sung)')) as HTMLTextAreaElement
+    const notesTextarea = (await screen.findByLabelText(
+      'Hướng dẫn chấm (Tùy chọn)',
+    )) as HTMLTextAreaElement
+    expect(notesTextarea).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^Câu 1\s*5\.0đ/ }))
+    expect(notesTextarea).toBeVisible()
     const detailsEl = notesTextarea.closest('details')
     expect(detailsEl?.open).toBe(true)
 
@@ -1567,7 +1619,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     const { unmount } = render(
       <OfficialBlueprintEditorPanel courseId="course-1" courseCode="PEN401" />,
     )
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
 
     // 1. Preview version dialog renders Cloze passageCount chip cleanly
     fireEvent.click(screen.getByRole('button', { name: /Lịch sử phiên bản \(1\)/i }))
@@ -1579,12 +1631,12 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     fireEvent.click(within(previewDialog).getByRole('button', { name: 'Đóng' }))
 
     // 2. Switching slot to ORAL_CLOZE_READ_ALOUD initializes from meta.defaultMinSubItems (1)
-    fireEvent.change(screen.getByLabelText('Loại câu hỏi *'), {
-      target: { value: 'qt-cloze' },
-    })
+    fireEvent.click(screen.getByLabelText('Loại câu hỏi'))
+    fireEvent.click(await screen.findByRole('option', { name: /Đọc to điền khuyết/ }))
+
     expect(screen.getByLabelText('Số đoạn văn')).toHaveValue(1)
     expect(screen.getByLabelText('Tổng số từ khuyết')).toHaveValue(1)
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
         'course-1',
@@ -1595,7 +1647,9 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
                 expect.objectContaining({
                   minSubItems: 1,
                   maxSubItems: 1,
-                  itemGroups: [expect.objectContaining({ code: 'CLOZE', count: 1, passageCount: 1 })],
+                  itemGroups: [
+                    expect.objectContaining({ code: 'CLOZE', count: 1, passageCount: 1 }),
+                  ],
                 }),
               ],
             }),
@@ -1653,10 +1707,8 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(await screen.findByLabelText('Số đoạn văn')).toHaveValue(3)
     expect(document.querySelector('[id^="slot-min-sub-"]')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Số đoạn phải từ 1 đến tổng số từ.',
-    )
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Số đoạn phải từ 1 đến tổng số từ.')
     await waitFor(() => {
       expect(document.activeElement?.id).toMatch(/^slot-cloze-passageCount-/)
     })
@@ -1711,10 +1763,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     })
     fireEvent.click(presetBtn)
 
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
-    expect(screen.getByText(/4 Phần · 8\/20 câu · 60\/180 phút/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10(?:\.0+)? \/ 10đ/)).toBeInTheDocument()
+    for (const label of ['4 phần', '8 câu', '60 phút']) expect(screen.getAllByText(label).length).toBeGreaterThan(0)
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() => expect(officialBlueprintService.save).toHaveBeenCalledTimes(1))
 
     const [, payload] = vi.mocked(officialBlueprintService.save).mock.calls[0]

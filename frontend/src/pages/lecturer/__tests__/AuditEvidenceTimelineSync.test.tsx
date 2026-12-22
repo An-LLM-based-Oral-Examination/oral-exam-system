@@ -86,6 +86,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
       .mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
     vi.mocked(officialExamService.overrideScore).mockResolvedValueOnce({ auditedScore: 8.2 } as Awaited<ReturnType<typeof officialExamService.overrideScore>>)
     render(<MemoryRouter><AuditEvidencePage detailShiftId="shift-1" /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bài' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Chỉnh điểm' }))
     fireEvent.change(await screen.findByLabelText('Điểm sau hậu kiểm'), { target: { value: '1.8' } })
@@ -124,6 +125,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
       return { shiftId: shift.id, finalizedAt, alreadyFinalizedCount: 1, finalizedCount: 0, totalTickets: 1, message: 'Đã hoàn tất' }
     })
     render(<MemoryRouter><AuditEvidencePage detailShiftId={shift.id} /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText('Chờ hoàn tất')).toBeInTheDocument()
     expect(officialExamService.finalizeShiftGrading).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất hậu kiểm' }))
@@ -282,6 +284,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(
       await screen.findByRole('heading', { name: 'Lê Thanh Hậu Kiểm' }),
     ).toBeInTheDocument()
@@ -395,6 +398,7 @@ describe('AuditEvidencePage Smart Evidence Timeline 2-way sync (Phase 2)', () =>
         </MemoryRouter>,
       )
 
+      fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
       expect(
         await screen.findByRole('heading', { name: 'Nguyễn Văn Đồng Bộ' }),
       ).toBeInTheDocument()

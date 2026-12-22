@@ -1,3 +1,4 @@
+import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { DialogScope } from '@/design/DialogContext'
@@ -71,6 +72,7 @@ export function AppLayout({
   }, [])
 
   return (
+    <WorkspaceNavigation>
     <div className={cn('min-h-dvh text-[#0F2854]', canvasClassName ?? 'bg-[#EFF4F9]')}>
       <a
         href="#portal-main-content"
@@ -118,5 +120,6 @@ export function AppLayout({
         </main>
       </div>
     </div>
+    </WorkspaceNavigation>
   )
 }

@@ -117,11 +117,12 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
             if (!updating && !session.ExamStructureId.HasValue)
             {
-                var activeBlueprintId = await db.ExamStructures.AsNoTracking()
+                var activeBlueprintIds = await db.ExamStructures.AsNoTracking()
                     .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive)
                     .OrderByDescending(s => s.Version)
                     .Select(s => (Guid?)s.Id)
-                    .FirstOrDefaultAsync(ct);
+                    .Take(2).ToListAsync(ct);
+                var activeBlueprintId = activeBlueprintIds.Count == 1 ? activeBlueprintIds[0] : null;
                 if (activeBlueprintId.HasValue)
                 {
                     session.ExamStructureId = activeBlueprintId.Value;
@@ -249,10 +250,16 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var oldReusePercent = session.ReusePercent;
             session.ReusePercent = b.ReusePercent;
 
-            var activeOfficial = await db.ExamStructures
-                .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive)
-                .OrderByDescending(s => s.Version)
-                .FirstOrDefaultAsync(ct);
+            var selectedGroup = await db.ExamStructures.Where(s => s.Id == session.ExamStructureId
+                    && s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official)
+                .Select(s => (Guid?)s.BlueprintGroupId).FirstOrDefaultAsync(ct);
+            var candidates = await db.ExamStructures
+                .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official && s.IsActive
+                    && (!selectedGroup.HasValue || s.BlueprintGroupId == selectedGroup))
+                .Take(2).ToListAsync(ct);
+            if (candidates.Count > 1 || (selectedGroup.HasValue && candidates.Count == 0))
+                return Fail("CONFLICT: Vui lòng chọn khung đề đang sử dụng.");
+            var activeOfficial = candidates.SingleOrDefault();
 
             var canUpdateInPlace = b.UpdateInPlace && activeOfficial is not null
                 && !await IsStructureReferencedAsync(activeOfficial.Id, session.Id, ct);
@@ -361,7 +368,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 return Result<object>.Success(new { StructureId = activeOfficial.Id, UpdatedInPlace = true });
             }
 
-            var latestExisting = await db.ExamStructures.AsNoTracking()
+            var groupId = activeOfficial?.BlueprintGroupId ?? Guid.NewGuid();
+            var latestExisting = await db.ExamStructures.AsNoTracking().Where(s => s.BlueprintGroupId == groupId)
                 .Where(s => s.CourseId == session.CourseId && s.StructureKind == ExamStructureKind.Official)
                 .OrderByDescending(s => s.Version)
                 .Select(s => new { s.Id, s.Version })
@@ -378,6 +386,7 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
 
             var structure = new ExamStructure
             {
+                BlueprintGroupId = groupId,
                 Id = Guid.NewGuid(),
                 CourseId = session.CourseId,
                 CreatedBy = c.ActorId,
@@ -420,6 +429,9 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             {
                 return Fail("NOT_FOUND: BLUEPRINT_NOT_FOUND: Không tìm thấy phiên bản Khung đề thi thật thuộc môn học này.");
             }
+
+            if (!targetStructure.IsActive && session.ExamStructureId != targetStructure.Id)
+                return Fail("CONFLICT: Khung đề đã ngừng sử dụng.");
 
             var targetSlotCount = await db.ExamStructureSlots.AsNoTracking()
                 .CountAsync(sl => sl.StructureId == targetStructure.Id, ct);

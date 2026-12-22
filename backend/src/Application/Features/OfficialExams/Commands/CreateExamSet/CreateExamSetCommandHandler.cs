@@ -34,26 +34,8 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
                 db, r.CourseId, r.ActorUserId, r.ActorRole, allowExaminationOfficer: false, ct))
             return Result<ExamSetDto>.Failure(OfficialExamErrors.Forbidden);
 
-        var isDeptHead = string.Equals(r.ActorRole, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
-        if (isDeptHead && !r.IsSampleSet)
-        {
-            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt và quản lý bộ đề mẫu.");
-        }
-
-        if (isDeptHead && r.InlineManualQuestions is { Count: > 0 })
-        {
-            return Result<ExamSetDto>.Failure("FORBIDDEN: Câu hỏi thi thật do giảng viên soạn; bộ đề mẫu chỉ dùng câu hỏi đã có.");
-        }
-
-        if (r.IsSampleSet && !isDeptHead)
-        {
-            return Result<ExamSetDto>.Failure("FORBIDDEN: Chỉ Trưởng Bộ Môn mới có quyền tạo Bộ Đề Mẫu (Sample Set).");
-        }
-
-        if (r.IsSampleSet && r.AssignmentId.HasValue)
-        {
-            return Result<ExamSetDto>.Failure("VALIDATION: Bộ Đề Mẫu không gắn với phân công soạn đề.");
-        }
+        if (r.IsSampleSet || r.ActorRole == UserRole.DepartmentHead)
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Chỉ giảng viên được tạo bộ đề thi thật.");
 
         var structure = await db.ExamStructures
             .AsNoTracking()
@@ -67,6 +49,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
         {
             return Result<ExamSetDto>.Failure(OfficialExamErrors.StructureNotFound);
         }
+
 
         if (structure.StructureKind != ExamStructureKind.Official)
         {
@@ -91,7 +74,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
 
             effectiveSessionId = assignment.SessionId;
         }
-        else if (!r.IsSampleSet && !structure.IsActive)
+        else if (!structure.IsActive)
         {
             return Result<ExamSetDto>.Failure("VALIDATION: Bộ đề chủ động mới phải soạn theo phiên bản Khung đề OFFICIAL đang hoạt động.");
         }
@@ -107,44 +90,21 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             effectiveSessionId = r.SessionId.Value;
         }
 
-        if (r.IsSampleSet && await db.ExamSets.AsNoTracking().AnyAsync(
-            x => x.StructureId == structure.Id && x.IsSampleSet && x.IsActive && x.Status != ExamSetStatus.Rejected, ct))
+        var code = string.Empty;
+        for (var attempt = 0; attempt < 8; attempt++)
         {
-            return Result<ExamSetDto>.Failure("CONFLICT: Mỗi phiên bản Khung đề chỉ được có tối đa 1 Bộ Đề Mẫu (Sample Set) đang hoạt động.");
+            var candidate = $"BANK-{Convert.ToHexString(RandomNumberGenerator.GetBytes(12))}";
+            if (!await db.ExamSets.AsNoTracking().AnyAsync(
+                    x => x.CourseId == r.CourseId && x.IsActive && x.SetCode == candidate, ct))
+            {
+                code = candidate;
+                break;
+            }
         }
 
-        string code;
-        if (r.IsSampleSet)
+        if (code.Length == 0)
         {
-            code = r.SetCode?.Trim().ToUpperInvariant() ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(code) || code.Length > 50)
-            {
-                return Result<ExamSetDto>.Failure("VALIDATION: Nhập mã bộ đề tối đa 50 ký tự.");
-            }
-
-            if (await db.ExamSets.AsNoTracking().AnyAsync(x => x.CourseId == r.CourseId && x.IsActive && x.SetCode == code, ct))
-            {
-                return Result<ExamSetDto>.Failure("CONFLICT: Mã bộ đề đã tồn tại trong môn học.");
-            }
-        }
-        else
-        {
-            code = string.Empty;
-            for (var attempt = 0; attempt < 8; attempt++)
-            {
-                var candidate = $"BANK-{Convert.ToHexString(RandomNumberGenerator.GetBytes(12))}";
-                if (!await db.ExamSets.AsNoTracking().AnyAsync(
-                        x => x.CourseId == r.CourseId && x.IsActive && x.SetCode == candidate, ct))
-                {
-                    code = candidate;
-                    break;
-                }
-            }
-
-            if (code.Length == 0)
-            {
-                return Result<ExamSetDto>.Failure("CONFLICT: Không thể cấp mã bộ đề duy nhất. Vui lòng thử lại.");
-            }
+            return Result<ExamSetDto>.Failure("CONFLICT: Không thể cấp mã bộ đề duy nhất. Vui lòng thử lại.");
         }
 
         var now = DateTime.UtcNow;
@@ -209,10 +169,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             CourseId = r.CourseId,
             CreatedBy = r.ActorUserId,
             SetCode = code,
-            Status = r.IsSampleSet ? ExamSetStatus.Official : ExamSetStatus.Draft,
-            ApprovedBy = r.IsSampleSet ? r.ActorUserId : null,
-            ApprovedAt = r.IsSampleSet ? now : null,
-            IsSampleSet = r.IsSampleSet,
+            Status = ExamSetStatus.Draft,
             IsActive = true,
             GeneratedAt = now
         };
@@ -313,7 +270,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             StructureVersion = structure.Version,
             CourseId = set.CourseId,
             CourseCode = structure.Course.Code,
-            SessionId = set.IsSampleSet ? null : effectiveSessionId,
+            SessionId = effectiveSessionId,
             CreatedBy = set.CreatedBy,
             SetCode = set.SetCode,
             Status = set.Status,

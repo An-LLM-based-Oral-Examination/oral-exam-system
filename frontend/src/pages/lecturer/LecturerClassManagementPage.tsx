@@ -1,10 +1,11 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { pickCurrentSemester } from '@/lib/semester'
 import { useSearchInput } from '@/hooks/useSearchInput'
 import { ClassCapacity } from '@/components/common/ClassCapacity'
-import { CompactPagination } from '@/components/common/CompactPagination'
+import { ListPagination } from '@/components/common/ListPagination'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -257,11 +258,11 @@ export function LecturerClassManagementPage() {
               </button>
             </div>
         </div>
-        <div className={ds.sectionBody}>
+        <div className={cn(ds.sectionBody, classPageCount > 1 && 'pb-0')}>
           {loading ? (
             <LoadingState label="Đang tải lớp…" />
           ) : error && visibleClasses.length === 0 ? (
-            <EmptyState icon={UsersRound} title="Không tải được danh sách lớp" />
+            <ErrorState title="Không tải được danh sách lớp" onRetry={() => void load(semesterId)} />
           ) : visibleClasses.length === 0 ? (
             <EmptyState
               icon={UsersRound}
@@ -275,7 +276,7 @@ export function LecturerClassManagementPage() {
               )}
             />
           ) : (
-            <div className="space-y-5">
+            <div>
               <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {pageClasses.map((item) => (
                   <li key={item.id}>
@@ -283,12 +284,14 @@ export function LecturerClassManagementPage() {
                   </li>
                 ))}
               </ul>
-              <CompactPagination
-                label="Phân trang lớp học của tôi"
-                page={currentClassPage}
-                pageCount={classPageCount}
-                onPageChange={setClassPage}
-              />
+              {classPageCount > 1 && (
+                <ListPagination compact
+                  label="Phân trang lớp học của tôi"
+                  page={currentClassPage}
+                  pageCount={classPageCount}
+                  onPageChange={setClassPage}
+                />
+              )}
             </div>
           )}
         </div>

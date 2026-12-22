@@ -238,6 +238,7 @@ function normalizeOfficialBlueprint(value: unknown): OfficialBlueprintDto {
 function normalizeBlueprintVersionSummary(value: unknown): OfficialBlueprintVersionSummaryDto {
   const record = requireRecord(value, 'Dữ liệu phiên bản khung đề không hợp lệ.')
   return {
+    blueprintGroupId: readString(record, 'blueprintGroupId') ?? undefined,
     id: requiredString(record, 'id', 'Phiên bản khung đề thiếu mã định danh.'),
     courseId: requiredString(record, 'courseId', 'Phiên bản khung đề thiếu mã môn học.'),
     name: readString(record, 'name') ?? '',
@@ -280,6 +281,8 @@ export const officialBlueprintService = {
     signal?: AbortSignal,
   ): Promise<SaveOfficialBlueprintResponse> {
     const payload: SaveOfficialBlueprintRequest = {
+      structureId: input.structureId,
+      createIndependent: input.createIndependent,
       name: input.name,
       sections: input.sections.map((section) => {
         const hasStrictSlotTimers = section.hasStrictSlotTimers
@@ -353,6 +356,9 @@ export const officialBlueprintService = {
     return normalizeOfficialBlueprint(unwrapPayload(response.data))
   },
 
+  async deactivateVersion(courseId: string, structureId: string) {
+    await apiClient.post(`/courses/${encodeURIComponent(courseId)}/official-blueprint/versions/${encodeURIComponent(structureId)}/deactivate`, {})
+  },
   async activateVersion(
     courseId: string,
     structureId: string,

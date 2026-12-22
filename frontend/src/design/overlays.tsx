@@ -1,3 +1,4 @@
+import { drawerButtons } from '@/design/drawerButtons'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { X, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -498,7 +499,7 @@ function SideDrawerContent({
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {actions}
-                <OverlayCloseButton onClose={onClose} busy={busy} />
+                <OverlayCloseButton className={drawerButtons.icon} onClose={onClose} busy={busy} />
               </div>
             </div>
           )}

@@ -15,6 +15,7 @@ import {
 import { groupRows } from '@/lib/paperPresentation'
 import type { ItemGroupRule } from '@/types/mf04V3.types'
 import { FieldError } from '@/components/common/formField'
+import { RequiredMark } from '@/components/common/RequiredMark'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { isLanguageCourse } from '@/lib/courseLanguage'
 import { computeSubItemScaledPoints, sanitizeSafeMediaUrl } from '@/lib/mf04V4Archetypes'
@@ -628,7 +629,7 @@ export function QuestionSubItemsEditor({
                     <div className="grid min-w-0 gap-x-2 gap-y-1.5 lg:grid-cols-2">
                       <label className="block min-w-0">
                         <span className={fieldLabelClass(Boolean(promptErr))}>
-                          Nội dung <span className="text-[#c2415b]">*</span>
+                          Nội dung<RequiredMark />
                         </span>
                         <textarea
                           rows={2}
@@ -649,7 +650,7 @@ export function QuestionSubItemsEditor({
 
                       <label className="block min-w-0">
                         <span className={fieldLabelClass(Boolean(expectedErr))}>
-                          Đáp án chuẩn <span className="text-[#c2415b]">*</span>
+                          Đáp án chuẩn<RequiredMark />
                         </span>
                         <textarea
                           rows={2}
@@ -697,7 +698,7 @@ export function QuestionSubItemsEditor({
 
                       <label className="block min-w-0">
                         <span className={fieldLabelClass(Boolean(weightErr))}>
-                          Trọng số <span className="text-[#c2415b]">*</span>
+                          Trọng số<RequiredMark />
                         </span>
                         <input
                           type="number"
@@ -743,8 +744,7 @@ export function QuestionSubItemsEditor({
                               aria-hidden="true"
                             />
                             <span className="text-[11px] font-bold text-[#0F2854]">
-                              Âm thanh câu con (R2 Private)
-                              {itemAudio && <span className="ml-0.5 text-[#c2415b]">*</span>}
+                              Âm thanh câu con (R2 Private){itemAudio && <RequiredMark />}
                             </span>
                             {itemAudioKey && (
                               <span

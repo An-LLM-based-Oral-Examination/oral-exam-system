@@ -282,6 +282,29 @@ public sealed class Mf04V3BlueprintBankAndKioskRuntimeTests
 
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeFalse();
         (await db.ExamStructures.AsNoTracking().SingleAsync(s => s.Id == v2Res.Value.Blueprint.Id)).IsActive.Should().BeTrue();
+
+        var other = BuildValidRequest("Khung thi lại");
+        other.CreateIndependent = true;
+        var independent = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, other, head.Id, head.Role), default);
+        independent.IsSuccess.Should().BeTrue(independent.Error);
+        independent.Value.Blueprint.Version.Should().Be(1);
+        independent.Value.Blueprint.ParentStructureId.Should().BeNull();
+        var otherId = independent.Value.Blueprint.Id;
+        var activeIds = await db.ExamStructures.Where(s => s.CourseId == course.Id && s.IsActive).Select(s => s.Id).ToListAsync();
+        activeIds.Should().BeEquivalentTo(new[] { otherId, v2Res.Value.Blueprint.Id });
+
+        var ambiguous = await saveHandler.Handle(new SaveOfficialBlueprintCommand(course.Id, BuildValidRequest("Không xác định"), head.Id, head.Role), default);
+        ambiguous.IsSuccess.Should().BeFalse();
+
+        var switcher = new ActivateOfficialBlueprintVersionCommandHandler(db);
+        var switched = await switcher.Handle(new(course.Id, v1Id, head.Id, head.Role), default);
+        switched.IsSuccess.Should().BeTrue(switched.Error);
+        (await db.ExamStructures.Where(s => s.CourseId == course.Id && s.IsActive).Select(s => s.Id).ToListAsync())
+            .Should().BeEquivalentTo(new[] { otherId, v1Id });
+        var disabled = await switcher.Handle(new(course.Id, otherId, head.Id, head.Role, Disable: true), default);
+        disabled.IsSuccess.Should().BeTrue(disabled.Error);
+        (await db.ExamStructures.SingleAsync(s => s.Id == otherId)).IsActive.Should().BeFalse();
+        (await db.ExamStructures.SingleAsync(s => s.Id == v1Id)).IsActive.Should().BeTrue();
     }
 
     [Fact(DisplayName = "V3-03: ExamSetBank tái sử dụng đa học kỳ, chặn trùng kỳ FE/RE, Strict Gate Q7 (422) và Revoke hoàn tác khi chưa phát vé")]

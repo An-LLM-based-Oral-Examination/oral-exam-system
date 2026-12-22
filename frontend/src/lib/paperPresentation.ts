@@ -85,13 +85,12 @@ export function rulesError(groups: ItemGroupRule[], roles?: RoleplayRules | null
       roles.minCues > roles.maxCues)
   )
     return 'Số gợi ý phải từ 0 đến 10, tối thiểu không vượt quá tối đa.'
-  if (
-    groups.some(
-      (g) =>
-        !/^[A-Z][A-Z0-9_]{0,39}$/.test(g.code) || !g.label.trim() || g.label.trim().length > 100,
-    )
-  )
-    return 'Điền tên và mã nhóm. Mã bắt đầu bằng chữ in hoa, chỉ gồm chữ in hoa, số và dấu gạch dưới.'
+  if (groups.some((g) => !g.label.trim())) return 'Nhập tên nhóm.'
+  if (groups.some((g) => g.label.trim().length > 100)) return 'Tên nhóm tối đa 100 ký tự.'
+  if (groups.some((g) => !g.code)) return 'Nhập mã nhóm.'
+  if (groups.some((g) => g.code.length > 40)) return 'Mã nhóm tối đa 40 ký tự.'
+  if (groups.some((g) => !/^[A-Z][A-Z0-9_]*$/.test(g.code)))
+    return 'Mã bắt đầu bằng chữ hoa, chỉ dùng A–Z, 0–9 và _.'
   if (
     new Set(groups.map((g) => g.code)).size !== groups.length ||
     new Set(groups.map((g) => g.label.trim().toLowerCase())).size !== groups.length

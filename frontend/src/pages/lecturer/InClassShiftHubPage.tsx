@@ -1,7 +1,7 @@
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { DateField, ClockField } from '@/components/common/DateTimeFields'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { SearchField } from '@/components/common/SearchField'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -63,38 +63,32 @@ type StatusFilter = 'ALL' | InClassShiftStatus
 const STATUS_FILTERS: Array<{
   value: StatusFilter
   label: string
-  countIdleClass: string
   dotClass: string
 }> = [
   {
     value: 'ALL',
     label: 'Tất cả',
-    countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-    dotClass: 'bg-[#1C4D8D]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'SCHEDULED',
     label: 'Chờ kích hoạt',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'ACTIVE',
     label: 'Đang diễn ra',
-    countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-    dotClass: 'bg-[#1a9a72]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'CLOSED',
     label: 'Đã kết thúc',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#7a8aa0]',
   },
   {
     value: 'FINALIZED',
     label: 'Đã chốt',
-    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
-    dotClass: 'bg-[#7a8aa0]',
+    dotClass: 'bg-[#16836a]',
   },
 ]
 
@@ -979,7 +973,7 @@ function CreateInClassShiftDialog({
                   {selectedClass?.name || 'Chưa chọn lớp'}
                   {selectedClass?.courseCode ? ` · ${selectedClass.courseCode}` : ''}
                   {timeValid
-                    ? ` · ${startClock} ${startDateKey.split('-').reverse().join('/')} – ${endClock} ${endDateKey.split('-').reverse().join('/')}`
+                    ? ` · ${startClock} · ${startDateKey.split('-').reverse().join('/')} – ${endClock} · ${endDateKey.split('-').reverse().join('/')}`
                     : ''}
                 </p>
               </div>
@@ -1608,7 +1602,7 @@ export function InClassShiftHubPage({
         </div>
 
         <div className={embedded ? undefined : ds.sectionBody}>
-          {!loading && loadError && <SectionListError />}
+          {!loading && loadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => setReloadKey((key) => key + 1)} />}
           {loading ? (
             <SectionListLoading label="Đang tải danh sách ca..." />
           ) : loadError && filtered.length === 0 ? null : filtered.length === 0 ? (
@@ -1628,13 +1622,13 @@ export function InClassShiftHubPage({
           ) : (
             <ul
               aria-label="Danh sách ca kiểm tra"
-              className={embedded ? ds.dividedList : 'divide-y divide-[#CBD8E6] overflow-hidden rounded-2xl border border-[#9EB7D2]'}
+              className={embedded ? ds.rowList : cn(ds.dividedRows, 'overflow-hidden rounded-2xl border border-[#9EB7D2]')}
             >
               {visibleShifts.map((shift) => {
                 const start = formatShiftPoint(shift.startTime)
                 const end = formatShiftPoint(shift.endTime)
                 const endLabel = start && end && toDateKey(end) !== toDateKey(start)
-                  ? `${formatShiftDate(end)} ${formatShiftClock(end)}`
+                  ? `${formatShiftDate(end)} · ${formatShiftClock(end)}`
                   : end
                     ? formatShiftClock(end)
                     : ''
@@ -1659,9 +1653,10 @@ export function InClassShiftHubPage({
                   }}
                   className={cn(
                     'cursor-pointer',
+                    ds.listRowHover,
                     embedded
                       ? cn(ds.dividedListRow, 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:items-center xl:gap-6')
-                      : 'flex flex-col gap-3 bg-white px-4 py-4 transition hover:bg-[#EBF5FC] sm:flex-row sm:items-center sm:justify-between sm:px-5',
+                      : 'flex flex-col gap-3 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
                   )}
                 >
                   {embedded && (
@@ -1804,8 +1799,8 @@ export function InClassShiftHubPage({
             </ul>
           )}
         </div>
-        {embedded && !loading && filtered.length > 0 && (
-          <ListPagination compact
+        {embedded && !loading && filtered.length > 0 && pageCount > 1 && (
+          <RowListPagination
               label="Phân trang danh sách ca kiểm tra"
               page={currentPage}
               pageCount={pageCount}

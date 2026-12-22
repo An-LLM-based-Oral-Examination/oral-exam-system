@@ -1,73 +1,108 @@
-import { CircleCheck, Files } from 'lucide-react'
-import { cn } from '@/lib/utils'
-import { similarityTone } from '@/lib/examPreparation'
+import type { ReactNode } from 'react'
+import { ChevronDown, Files } from 'lucide-react'
+import { SimilarityBadge } from './SimilarityBadge'
 import type { PaperSimilarityReport } from '@/types/examPreparation.types'
 
-export function PaperSimilarityPanel({
-  report,
-  questionId,
-}: {
-  report: PaperSimilarityReport
-  questionId?: string
-}) {
-  const high = report.similarityPercent >= 70
-  const match = report.questions.find((q) => q.questionId === questionId)?.matches[0]
+export function OverallSimilarity({ percent }: { percent: number }) {
   return (
     <section
       aria-label="Tương đồng bộ đề"
-      className={cn('min-w-0 rounded-xl border p-3', similarityTone(report.similarityPercent))}
+      className="ml-auto flex shrink-0 items-center gap-2 text-sm font-bold whitespace-nowrap text-[#0F2854]"
     >
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2 text-sm font-bold">
-          {high ? (
-            <Files className="size-4 shrink-0" />
-          ) : (
-            <CircleCheck className="size-4 shrink-0" />
-          )}
-          Tương đồng bộ đề
-        </div>
-        <span className="shrink-0 rounded-lg bg-white px-3 py-1 text-lg font-bold tabular-nums">
-          {report.similarityPercent}%
-        </span>
-      </div>
-      {!report.comparedPaper ? (
-        <p className="mt-1 text-xs">Chưa có bộ đề đã duyệt phù hợp để đối chiếu.</p>
-      ) : high ? (
-        <>
-          <p className="mt-2 text-sm font-semibold wrap-anywhere">
+      <span className="inline-flex items-center gap-2">
+        <Files className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+        Tương đồng cả đề
+      </span>
+      <span className="[&>span]:text-lg [&>span]:leading-6 [&>span]:font-extrabold">
+        <SimilarityBadge percent={percent} />
+      </span>
+    </section>
+  )
+}
+
+export function PaperSimilarityPanel({ report }: { report: PaperSimilarityReport }) {
+  const compared = report.comparedPaper
+  if (!compared) {
+    return (
+      <p className="basis-full text-xs text-[#49698C]">
+        Chưa có bộ đề đã duyệt phù hợp để đối chiếu.
+      </p>
+    )
+  }
+  return (
+    <>
+      <OverallSimilarity percent={report.similarityPercent} />
+      {report.similarityPercent >= 70 && (
+        <div className="min-w-0 basis-full text-xs wrap-anywhere">
+          <span className="font-semibold">
             {report.similarityPercent >= 80 ? 'Tương đồng rất cao' : 'Tương đồng cao'} ·{' '}
-            {report.comparedPaper.setCode}
-          </p>
-          <p className="mt-1 text-xs wrap-anywhere">
-            {report.comparedPaper.sessionTitle} · {report.comparedPaper.semesterCode}
-          </p>
-          <details
-            key={`${report.comparedPaper.examSetId}-${questionId}`}
-            className="mt-3 border-t border-current/15 pt-2"
-          >
-            <summary className="cursor-pointer text-sm font-bold">Xem câu đối chiếu</summary>
-            {match ? (
-              <div className="mt-2 min-w-0 rounded-xl border border-current/15 bg-white p-3">
-                <p className="text-xs font-bold">
-                  Câu {match.orderIndex} · {match.percent}%
-                  {match.sameSource ? ' · Trùng nguồn' : ''}
-                </p>
-                <p className="mt-1 text-sm font-bold wrap-anywhere text-[#0F2854]">{match.title}</p>
-                <p className="mt-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
-                  {match.content}
-                </p>
-              </div>
-            ) : (
-              <p className="mt-2 text-sm">
-                Câu này không có câu ghép tương ứng trong đề đối chiếu.
+            {compared.setCode}
+          </span>
+          {' · '}
+          {compared.sessionTitle} · {compared.semesterCode}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function QuestionComparison({
+  report,
+  questionId,
+  warning,
+  approvedOverlap,
+}: {
+  warning?: ReactNode
+  approvedOverlap?: boolean
+  report?: PaperSimilarityReport
+  questionId?: string
+}) {
+  const compared = report?.comparedPaper
+  const canCompare = compared && report.similarityPercent >= 70
+  if (!warning && !canCompare) return null
+  const current = report?.questions.find((q) => q.questionId === questionId)
+  const match = current?.matches[0]
+  return (
+    <section
+      aria-label={warning ? 'Cảnh báo trùng câu giữa các bộ đề' : 'Đối chiếu câu hỏi'}
+      className={`rounded-xl border px-3.5 ${
+        warning
+          ? approvedOverlap
+            ? 'border-[#f3bdc9] bg-[#fff1f3] text-[#b73550]'
+            : 'border-[#efd092] bg-[#fff7e6] text-[#94600e]'
+          : 'border-[#B7CBE0] bg-[#F4FBFD] text-[#1C4D8D]'
+      }`}
+    >
+      {warning && <div className="py-2.5">{warning}</div>}
+      {canCompare && (
+        <details
+          key={`${compared.examSetId}-${questionId}`}
+          className={warning ? 'group border-t border-current/20' : 'group'}
+        >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2 text-sm font-bold text-[#1C4D8D] hover:text-[#0F2854]">
+            Xem câu đối chiếu
+            <ChevronDown
+              className="size-4 transition-transform group-open:rotate-180"
+              aria-hidden="true"
+            />
+          </summary>
+          {match ? (
+            <div className="mb-3 min-w-0 text-[#1C4D8D]">
+              <p className="text-xs font-bold">
+                Câu {match.orderIndex} của đề {match.setCode}
+                {match.percent !== current?.percent && <SimilarityBadge percent={match.percent} />}
+                {match.sameSource ? ' · Trùng nguồn' : ''}
               </p>
-            )}
-          </details>
-          <p className="mt-2 text-xs">
-            Rà soát trước khi duyệt. Cảnh báo không tự động chặn duyệt.
-          </p>
-        </>
-      ) : null}
+              <p className="mt-1 text-sm font-bold wrap-anywhere text-[#0F2854]">{match.title}</p>
+              <p className="mt-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
+                {match.content}
+              </p>
+            </div>
+          ) : (
+            <p className="mb-3 text-sm">Câu này không có câu ghép tương ứng trong đề đối chiếu.</p>
+          )}
+        </details>
+      )}
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshCw } from 'lucide-react'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -696,14 +697,9 @@ export function ExaminationOfficerGradePublicationPage() {
               <LockKeyhole className="size-4" strokeWidth={2} aria-hidden="true" />
             </span>
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#D5E6F6]">
+          <div className="mt-2 w-full overflow-hidden rounded-full progress-track">
             <div
-              className={cn(
-                'h-full rounded-full transition-[width] duration-300',
-                evidence.length > 0 && lockedCount === evidence.length
-                  ? 'bg-emerald-600'
-                  : 'bg-[#1C4D8D]',
-              )}
+              className="h-full rounded-full progress-fill transition-[width] duration-300"
               style={{
                 width: `${evidence.length > 0 ? Math.min(100, Math.round((lockedCount / evidence.length) * 100)) : 0}%`,
               }}
@@ -770,7 +766,7 @@ export function ExaminationOfficerGradePublicationPage() {
             </strong>
             {isAlreadyPublished && publishedTimestamp ? (
               <span className="mt-0.5 block truncate text-xs text-emerald-700 tabular-nums">
-                {new Date(publishedTimestamp).toLocaleString('vi-VN')}
+                {formatViDateTime(new Date(publishedTimestamp))}
               </span>
             ) : (
               <p className="mt-0.5 truncate text-xs text-[#526D8F]">Đang chờ khóa bảng điểm</p>

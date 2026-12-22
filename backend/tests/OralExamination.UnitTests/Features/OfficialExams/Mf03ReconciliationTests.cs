@@ -255,7 +255,7 @@ public class Mf03ReconciliationTests
         return question;
     }
 
-    [Fact(DisplayName = "M2-01: DeptHead tạo/xem/xóa Sample Set trên cấu trúc PR#47, ẩn câu khỏi kho khả dụng và chặn gán vào bộ đề")]
+    [Fact(DisplayName = "M2-01: Không tạo đề mẫu, giữ câu hỏi khả dụng")]
     public async Task SampleSet_DeptHeadLifecycle_OnAssignedStructure_AndExcludedFromPool()
     {
         var (db, head, lecA, _, _, course, clo, session, structureId, assignmentAId, _) =
@@ -268,38 +268,14 @@ public class Mf03ReconciliationTests
         var createHandler = new CreateExamSetCommandHandler(db);
         var sampleResult = await createHandler.Handle(new CreateExamSetCommand(
             structureId, course.Id, session.Id, "MAU-PRN231", [sampleQ.Id], head.Id, UserRole.DepartmentHead, IsSampleSet: true), default);
-        sampleResult.IsSuccess.Should().BeTrue(sampleResult.Error);
-        sampleResult.Value.IsSampleSet.Should().BeTrue();
-
-        // DeptHead & Lecturer đều xem được Sample Set qua GetExamSets & GetExamSetById
+        sampleResult.IsSuccess.Should().BeFalse();
         var headList = await new GetExamSetsQueryHandler(db).Handle(new(course.Id, session.Id, null, head.Id, head.Role), default);
         headList.IsSuccess.Should().BeTrue();
-        headList.Value.Should().ContainSingle(x => x.Id == sampleResult.Value.Id && x.IsSampleSet);
+        headList.Value.Should().NotContain(x => x.IsSampleSet);
 
         var lecList = await new GetExamSetsQueryHandler(db).Handle(new(course.Id, session.Id, null, lecA.Id, lecA.Role), default);
         lecList.IsSuccess.Should().BeTrue();
-        lecList.Value.Should().ContainSingle(x => x.Id == sampleResult.Value.Id && x.IsSampleSet);
-
-        var headDetail = await new GetExamSetByIdQueryHandler(db).Handle(new(sampleResult.Value.Id, head.Id, head.Role), default);
-        headDetail.IsSuccess.Should().BeTrue();
-
-        // Câu trong Sample Set bị ẩn khỏi GetAvailableExamSetQuestions (nhánh assignment-backed)
-        var available = await new GetAvailableExamSetQuestionsQueryHandler(db).Handle(
-            new(structureId, lecA.Id, lecA.Role, SessionId: session.Id), default);
-        available.IsSuccess.Should().BeTrue(available.Error);
-        available.Value.Items.Select(x => x.QuestionId).Should().ContainSingle().Which.Should().Be(bankQ.Id);
-
-        // Chặn giảng viên gắn câu thuộc Sample Set vào bộ đề theo phân công (ExamPaperRules.SetQuestions)
-        var assignedWithSample = await createHandler.Handle(new CreateExamSetCommand(
-            structureId, course.Id, session.Id, "DE-CHINH-01", [sampleQ.Id], lecA.Id, lecA.Role, assignmentAId), default);
-        assignedWithSample.IsSuccess.Should().BeFalse();
-        assignedWithSample.Error.Should().StartWith("VALIDATION:");
-
-        // DeptHead xóa Sample Set -> câu hỏi được mở lại trong available pool
-        var deleted = await new DeleteExamSetCommandHandler(db).Handle(
-            new(sampleResult.Value.Id, head.Id, head.Role), default);
-        deleted.IsSuccess.Should().BeTrue(deleted.Error);
-
+        lecList.Value.Should().NotContain(x => x.IsSampleSet);
         var availableAfterDelete = await new GetAvailableExamSetQuestionsQueryHandler(db).Handle(
             new(structureId, lecA.Id, lecA.Role, SessionId: session.Id), default);
         availableAfterDelete.Value.Items.Select(x => x.QuestionId).Should().BeEquivalentTo([sampleQ.Id, bankQ.Id]);
@@ -840,8 +816,8 @@ public class Mf03ReconciliationTests
         foreignOnInactive.Error.Should().Be(OfficialExamErrors.Forbidden);
     }
 
-    [Fact(DisplayName = "BE-M1-05 & BE-M1-06: GetExamSets/ById trả SourceQuestionId fallback, kèm Sample Set cấp structure; AvailableQuestions chuẩn hóa Bloom & ẩn mẫu legacy")]
-    public async Task ExamSetQueries_ProjectOriginFallback_IncludeStructureSampleSet_AndNormalizeBloomFilter()
+    [Fact(DisplayName = "BE-M1-05 & BE-M1-06: Ẩn mẫu legacy, chuẩn hóa Bloom")]
+    public async Task ExamSetQueries_HideStructureSampleSet_AndNormalizeBloomFilter()
     {
         var (db, head, lecA, _, _, course, clo, session, structureId, assignmentAId, _) =
             await CreateAssignedPreparationAsync(requiredSetCount: 2, reusePercent: 30, totalQuestions: 1);
@@ -897,14 +873,10 @@ public class Mf03ReconciliationTests
         var setsRes = await new GetExamSetsQueryHandler(db)
             .Handle(new GetExamSetsQuery(CourseId: course.Id, SessionId: session.Id, ActorUserId: head.Id, ActorRole: head.Role), default);
         setsRes.IsSuccess.Should().BeTrue(setsRes.Error);
-        var dto = setsRes.Value.Should().ContainSingle(x => x.Id == sampleSet.Id).Subject;
-        dto.Questions.Should().ContainSingle().Which.SourceQuestionId.Should().Be(sampleBankQ.Id);
-
-        // GetExamSetById projects SourceQuestionId fallback
+        setsRes.Value.Should().NotContain(s => s.IsSampleSet);
         var byIdRes = await new GetExamSetByIdQueryHandler(db)
             .Handle(new GetExamSetByIdQuery(sampleSet.Id, head.Id, head.Role), default);
-        byIdRes.IsSuccess.Should().BeTrue(byIdRes.Error);
-        byIdRes.Value.Questions.Should().ContainSingle().Which.SourceQuestionId.Should().Be(sampleBankQ.Id);
+        byIdRes.IsSuccess.Should().BeFalse();
 
         // GetAvailableExamSetQuestions: case-insensitive BloomLevel filter ("Apply" vs "apply") & legacy OriginQuestionId sample exclusion
         var availRes = await new GetAvailableExamSetQuestionsQueryHandler(db)

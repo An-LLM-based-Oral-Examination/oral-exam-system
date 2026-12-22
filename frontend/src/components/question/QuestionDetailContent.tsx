@@ -345,7 +345,7 @@ export function QuestionDetailContent({
         )}
 
         {question.items?.length ? (
-          <ol className="mt-3 divide-y divide-[#D6E4F3] border-t border-[#D6E4F3]">
+          <ol className={cn(ds.rowList, 'mt-3 border-t border-[#B7CBE0]')}>
             {[...question.items]
               .sort((a, b) => a.orderIndex - b.orderIndex)
               .map((item, idx) => {
@@ -493,9 +493,9 @@ export function QuestionDetailContent({
                     {criterion.maxScore.toFixed(1)}đ
                   </span>
                 </div>
-                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#dce6f2]">
+                <div className="mt-2 overflow-hidden rounded-full progress-track">
                   <div
-                    className="h-full rounded-full bg-[#4988C4]"
+                    className="h-full rounded-full progress-fill"
                     style={{ width: `${ratio}%` }}
                   />
                 </div>

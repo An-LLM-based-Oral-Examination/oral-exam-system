@@ -1,3 +1,4 @@
+import { RequiredMark } from '@/components/common/RequiredMark'
 import { FieldError } from '@/components/common/formField'
 import { createEmptySubItems, type ExamQuestionItemDraft } from '@/lib/examPaperAuthoring'
 
@@ -36,7 +37,7 @@ export function ReadingWordsEditor({
             <div key={item.id ?? index}>
               <div className="flex items-center gap-2">
                 <label className="flex min-w-0 grow items-center gap-2 text-sm font-semibold">
-                  Từ {index + 1}
+                  <span className="shrink-0">Từ {index + 1}<RequiredMark /></span>
                   <input
                     className="min-w-0 flex-1 rounded-lg border border-[#9EB7D2] px-2 py-1.5"
                     value={item.promptText}

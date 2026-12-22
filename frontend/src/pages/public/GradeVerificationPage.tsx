@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -26,7 +27,7 @@ import { NETWORK_ERROR_TOAST, userMessage } from '@/lib/userMessage'
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN')
+  return Number.isNaN(date.getTime()) ? value : formatViDateTime(date)
 }
 
 function formatCertificateStatusLabel(status: string | null | undefined, isTampered: boolean): string {

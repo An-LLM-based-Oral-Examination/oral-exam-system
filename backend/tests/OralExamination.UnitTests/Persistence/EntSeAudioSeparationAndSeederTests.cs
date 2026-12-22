@@ -289,6 +289,7 @@ public class EntSeAudioSeparationAndSeederTests
         var legacyStruct = new ExamStructure
         {
             Id = DevelopmentDataSeeder.StructureEnt104Id,
+            BlueprintGroupId = legacyCourse.Id,
             CourseId = legacyCourse.Id,
             Name = "ENT104 Official Legacy",
             StructureKind = ExamStructureKind.Official,

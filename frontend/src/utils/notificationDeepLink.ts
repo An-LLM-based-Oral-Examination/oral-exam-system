@@ -98,7 +98,7 @@ export function resolveNotificationRoute(
         return `/department-head/exam-structures/${encodeURIComponent(sessionId)}`
       }
       if (courseId) {
-        return `/department-head/courses/${encodeURIComponent(courseId)}?tab=exam-bank`
+        return `/department-head/exam-structures?view=bank&bankCourse=${encodeURIComponent(courseId)}`
       }
       return '/department-head/exam-structures'
     }

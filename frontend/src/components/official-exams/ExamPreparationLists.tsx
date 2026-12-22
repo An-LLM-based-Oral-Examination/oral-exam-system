@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye, Pencil, Trash2 } from 'lucide-react'
+import { Clock3, Eye, FileText, Pencil, Trash2 } from 'lucide-react'
 import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import { preparationDate } from '@/lib/examPreparation'
@@ -31,7 +31,7 @@ export function ExamPaperRows({
   onSelect: (id: string) => void
 }) {
   return (
-    <DividedList as="div" className={fullWidth ? ds.dividedList : 'mt-2 px-4 sm:px-5'}>
+    <DividedList as="div" className={cn(ds.rowList, !fullWidth && '@container')}>
       {papers.map((p) => {
         const incompleteLabel = incompleteReason?.(p)
         return (
@@ -48,14 +48,23 @@ export function ExamPaperRows({
             }
           }}
           className={cn(
-            'grid min-w-0 cursor-pointer items-center focus-visible:outline-2 focus-visible:outline-[#1C4D8D] md:grid-cols-[minmax(0,1fr)_130px_75px_auto]',
-            fullWidth ? cn(ds.dividedListRow, 'gap-3 lg:gap-6') : 'gap-4 border-l-4 border-l-transparent py-4 pr-1 pl-1',
+            'grid min-w-0 cursor-pointer items-center focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
+            ds.dividedListRow,
+              fullWidth
+                ? 'gap-3 md:grid-cols-[minmax(0,1fr)_130px_75px_auto] lg:gap-6'
+                : 'grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 @min-[42rem]:grid-cols-[minmax(0,1fr)_10rem_auto] @min-[42rem]:gap-x-6',
             selectedId === p.id && (fullWidth
               ? 'bg-[#E7F3FB] shadow-[inset_4px_0_0_0_#1C4D8D]'
-              : 'border-l-[#1C4D8D] bg-[#E7F3FB]'),
+              : ds.listRowViewing),
+              !fullWidth && selectedId !== p.id && ds.listRowHover,
           )}
         >
-          <div className="flex min-w-0 items-center gap-3">
+          <div className={cn('flex min-w-0 items-center gap-3', !fullWidth && 'col-span-2 @min-[42rem]:col-span-1')}>
+            {!fullWidth && (
+              <span className={cn(ds.listRowIcon, 'hidden shrink-0 @min-[48rem]:grid')}>
+                <FileText className="size-5" aria-hidden="true" />
+              </span>
+            )}
             {selection && (
               <input
                 type="checkbox"
@@ -81,23 +90,31 @@ export function ExamPaperRows({
                 )}
                 {!p.assignmentId && <span className={ds.dangerChip}>Chưa gắn phân công</span>}
               </div>
-              <p className="mt-1.5 text-sm font-medium wrap-anywhere text-[#1E3A5F]">
-                {authorName(p)}
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#1E3A5F]">
+                <span className="min-w-0 font-medium wrap-anywhere">{authorName(p)}</span>
+                {!fullWidth && (
+                  <span className="border-l border-[#9EB7D2] pl-2 text-xs font-semibold tabular-nums">
+                    {p.questions.length} câu
+                  </span>
+                )}
               </p>
             </div>
           </div>
           <div>
-            <p className="text-xs text-[#1E3A5F]">
+            <p className="flex items-center gap-1.5 text-xs text-[#1E3A5F]">
+              {!fullWidth && <Clock3 className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />}
               {p.submittedAt ? 'Thời gian gửi' : 'Tạo bản nháp'}
             </p>
-            <p className="mt-1 text-sm font-semibold text-[#0F2854]">
+            <p className="mt-1 text-sm font-semibold text-[#0F2854] tabular-nums">
               {preparationDate(p.submittedAt ?? p.generatedAt)}
             </p>
           </div>
-          <div>
-            <p className="text-xs text-[#1E3A5F]">Số câu</p>
-            <p className="mt-1 text-sm font-bold text-[#0F2854]">{p.questions.length} câu</p>
-          </div>
+          {fullWidth && (
+            <div>
+              <p className="text-xs text-[#1E3A5F]">Số câu</p>
+              <p className="mt-1 text-sm font-bold text-[#0F2854]">{p.questions.length} câu</p>
+            </div>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             {onEdit && ['DRAFT', 'NEEDS_REVISION'].includes(p.status) && (
               <button
@@ -129,13 +146,13 @@ export function ExamPaperRows({
             )}
             <button
               type="button"
-              className={cn(ds.outlineButton, fullWidth && ds.listRowAction, 'justify-self-end')}
+              className={cn(ds.outlineButton, ds.listRowAction, 'justify-self-end')}
               onClick={(e) => {
                 e.stopPropagation()
                 onSelect(p.id)
               }}
             >
-              <Eye className="size-4" />
+              <Eye className="size-3.5" aria-hidden="true" />
               Xem đề
             </button>
           </div>
@@ -161,9 +178,16 @@ export function ExamAssignmentRows({
   const [now] = useState(Date.now)
   const showActions = !locked && Boolean(onEdit || onDelete)
   return (
-    <DividedList as="div" className="px-4 sm:px-5">
+    <DividedList as="div" className={cn(ds.rowList, '@container')}>
       {assignments.map((a) => {
         const completedCount = Math.max(a.approved, a.handedOver)
+        const summary = [
+          a.pending && a.pending + ' chờ duyệt',
+          a.needsRevision && a.needsRevision + ' cần sửa',
+          a.draft && a.draft + ' nháp',
+          a.rejected && a.rejected + ' từ chối',
+          a.handedOver && a.handedOver + ' đã bàn giao',
+        ].filter(Boolean).join(' · ')
         const linkedPaperCount =
           a.draft + a.pending + a.needsRevision + completedCount + a.rejected
         const canDelete = linkedPaperCount === 0
@@ -172,13 +196,15 @@ export function ExamAssignmentRows({
           <div
             key={a.id}
             className={cn(
-              'grid min-w-0 items-center gap-4 py-4 sm:grid-cols-2',
+              ds.dividedListRow,
+              ds.listRowHover,
+              'grid min-w-0 items-center gap-3 @sm:grid-cols-2 @min-[58rem]:gap-x-5',
               showActions
-                ? 'lg:grid-cols-[minmax(0,1fr)_135px_90px_135px_minmax(130px,0.7fr)_auto]'
-                : 'lg:grid-cols-[minmax(0,1fr)_145px_100px_145px_minmax(130px,0.7fr)]',
+                ? '@min-[58rem]:grid-cols-[minmax(0,1fr)_10rem_10rem_minmax(11rem,0.8fr)_auto]'
+                : '@min-[58rem]:grid-cols-[minmax(0,1fr)_11rem_11rem_minmax(12rem,0.7fr)]',
             )}
           >
-            <div className="min-w-0">
+            <div className="min-w-0 @sm:col-span-2 @min-[58rem]:col-span-1">
               <p className="text-base font-bold wrap-anywhere text-[#0F2854]">{a.lecturerName}</p>
               {a.notes && (
                 <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1E3A5F]">
@@ -196,10 +222,6 @@ export function ExamAssignmentRows({
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#1E3A5F]">Được giao</p>
-              <p className="mt-1 text-sm font-bold text-[#0F2854]">{a.setCount} bộ đề</p>
-            </div>
-            <div>
               <p className="text-xs text-[#1E3A5F]">Hạn nộp</p>
               <p
                 className={cn(
@@ -212,22 +234,20 @@ export function ExamAssignmentRows({
                 {preparationDate(a.deadline)}
               </p>
             </div>
-            <div>
+            <div className="min-w-0 @sm:col-span-2 @min-[58rem]:col-span-1">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs font-semibold text-[#1E3A5F]">
+                Đã duyệt
+                <strong className="text-sm tabular-nums text-[#0F2854]">{completedCount}/{a.setCount} bộ</strong>
+              </div>
               <ProgressBar
                 value={completedCount}
                 max={Math.max(1, a.setCount)}
                 aria-label={`Tiến độ ${a.lecturerName}`}
               />
-              <p className="mt-2 text-xs font-semibold text-[#1E3A5F]">
-                {completedCount}/{a.setCount} đã duyệt · {a.pending} chờ duyệt
-                {a.handedOver > 0 ? ` · ${a.handedOver} đã bàn giao` : ''}
-              </p>
-              <p className="mt-1 text-xs text-[#1E3A5F]">
-                {a.draft} nháp · {a.needsRevision} cần sửa · {a.rejected} từ chối
-              </p>
+              {summary && <p className="mt-2 text-xs font-medium text-[#1E3A5F]">{summary}</p>}
             </div>
             {showActions && (
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <div className="flex flex-wrap items-center justify-end gap-2 @sm:col-span-2 @min-[58rem]:col-span-1">
                 {onEdit && (
                   <button
                     type="button"
@@ -238,7 +258,7 @@ export function ExamAssignmentRows({
                         ? 'Phân công thuộc phiên bản cấu trúc cũ, không thể chỉnh sửa.'
                         : `Sửa phân công ${a.lecturerName}`
                     }
-                    className={cn(ds.outlineButton, 'h-9 px-3 text-xs')}
+                    className={cn(ds.outlineButton, ds.listRowAction)}
                     onClick={() => onEdit(a)}
                   >
                     <Pencil className="size-3.5" aria-hidden="true" />
@@ -257,7 +277,8 @@ export function ExamAssignmentRows({
                     }
                     className={cn(
                       ds.dangerOutlineButton,
-                      'h-9 px-3 text-xs disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                      ds.listRowAction,
+                      'disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
                     )}
                     onClick={() => onDelete(a)}
                   >

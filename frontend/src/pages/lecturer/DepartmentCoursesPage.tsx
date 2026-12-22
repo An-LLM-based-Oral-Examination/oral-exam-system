@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { SearchField } from '@/components/common/SearchField'
 import { useEffect, useState } from 'react'
 import {
@@ -6,12 +7,11 @@ import {
   BookOpenCheck,
   GraduationCap,
   Layers,
-  LoaderCircle,
-  RefreshCw,
   UsersRound,
 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
+import { LoadingState } from '@/components/common/LoadingState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ds } from '@/design/system'
 import { useSearchInput } from '@/hooks/useSearchInput'
@@ -23,6 +23,8 @@ import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseCloService } from '@/services/courseClo.service'
 import { classService } from '@/services/class.service'
 import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
+import { ListPagination } from '@/components/common/ListPagination'
+import { ExamRefreshButton } from '@/components/official-exams/ExamPreparationShared'
 import type { ManagedCloCourse } from '@/types/courseClo.types'
 import type { SemesterOption } from '@/types/class.types'
 import type { AssignmentOffering } from '@/types/lecturerAssignment.types'
@@ -37,9 +39,27 @@ export default function DepartmentCoursesPage() {
   const [data, setData] = useState<DepartmentCourses | null>(null)
   const [error, setError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
-  const [semesterId, setSemesterId] = useState('')
+  const { state } = useLocation()
+  const [semesterId, setSemesterId] = useState<string>(state?.semesterId ?? '')
+  const [coursePage, setCoursePage] = useState<number>(state?.coursePage ?? 1)
+  const [wideCourseGrid, setWideCourseGrid] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 64rem)').matches
+      : true,
+  )
   const [lecturerCounts, setLecturerCounts] = useState<{ semesterId: string; counts: Map<string, number> }>()
-  const search = useSearchInput()
+  const search = useSearchInput(undefined, state?.query ?? '')
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(min-width: 64rem)')
+    const update = () => {
+      setWideCourseGrid(media.matches)
+      setCoursePage(1)
+    }
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -108,22 +128,21 @@ export default function DepartmentCoursesPage() {
   const courses = (data?.courses ?? [])
     .filter(
       (course) =>
-        course.code.toLocaleLowerCase('vi').includes(keyword) ||
-        course.name.toLocaleLowerCase('vi').includes(keyword),
+        (!semesterId || !semestersByCourse.has(course.id) || semestersByCourse.get(course.id)?.has(semesterId)) &&
+        (course.code.toLocaleLowerCase('vi').includes(keyword) ||
+          course.name.toLocaleLowerCase('vi').includes(keyword)),
     )
-    .sort((left, right) => {
-      if (!semesterId) return left.code.localeCompare(right.code, 'vi')
-      const leftOpen = semestersByCourse.get(left.id)?.has(semesterId) ? 1 : 0
-      const rightOpen = semestersByCourse.get(right.id)?.has(semesterId) ? 1 : 0
-      return rightOpen - leftOpen || left.code.localeCompare(right.code, 'vi')
-    })
+    .sort((left, right) => left.code.localeCompare(right.code, 'vi'))
   const semesterOptions = [
-    { value: '', label: 'Tất cả học kỳ' },
     ...(data?.semesters ?? []).map((semester) => ({
       value: semester.id,
       label: semester.name || semester.code,
     })),
   ]
+  const coursePageSize = wideCourseGrid ? 6 : 2
+  const coursePageCount = Math.max(1, Math.ceil(courses.length / coursePageSize))
+  const currentCoursePage = Math.min(coursePage, coursePageCount)
+  const visibleCourses = courses.slice((currentCoursePage - 1) * coursePageSize, currentCoursePage * coursePageSize)
 
   return (
     <div lang="vi" className={ds.page}>
@@ -135,15 +154,18 @@ export default function DepartmentCoursesPage() {
               <h1 className={ds.sectionTitle}>Môn học của bộ môn</h1>
               {data && <span className={ds.sectionBadge}>{courses.length} môn</span>}
             </div>
-            <p className={ds.sectionHint}>Chọn môn để cấu hình CLO, loại câu hỏi, khung đề và bộ đề.</p>
+            <p className={ds.sectionHint}>Chọn môn để phân công giảng viên, quản lý CLO, loại câu hỏi và khung đề.</p>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             <FilterDropMenu
               label="Lọc theo học kỳ"
               options={semesterOptions}
               emptyText="Chưa có học kỳ"
               value={semesterId}
-              onChange={setSemesterId}
+              onChange={(value) => {
+                setSemesterId(value)
+                setCoursePage(1)
+              }}
               className={ds.filterSemester}
               menuMinWidth={ds.filterMenuMinWidth}
               wrapOptions
@@ -154,38 +176,36 @@ export default function DepartmentCoursesPage() {
                 aria-label="Tìm theo tên hoặc mã môn"
                 placeholder="Tìm theo tên hoặc mã môn"
                 value={search.draft}
-                onChange={(event) => search.change(event.target.value)}
+                onChange={(event) => {
+                  search.change(event.target.value)
+                  setCoursePage(1)
+                }}
                 onKeyDown={search.onKeyDown}
                 className={cn(ds.field, 'h-10 min-h-10 rounded-full pl-9 shadow-[0_2px_8px_rgba(23,48,96,0.04)]')}
               />
             </div>
+            <ExamRefreshButton
+              label="Làm mới danh sách môn học"
+              busy={!data && !error}
+              onClick={() => {
+                setError('')
+                setData(null)
+                setReloadKey((current) => current + 1)
+              }}
+            />
           </div>
         </div>
-        <div className={ds.sectionBody}>
+        <div className={cn(ds.sectionBody, coursePageCount > 1 && 'pb-0')}>
           {error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f5c2c7] bg-[#fff0f1] p-3.5 text-sm text-[#9f1239]"
-            >
-              <span>{error}</span>
-              <button
-                type="button"
-                className={ds.outlineButton}
-                onClick={() => {
-                  setError('')
-                  setData(null)
-                  setReloadKey((current) => current + 1)
-                }}
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Thử lại
-              </button>
-            </div>
+            <ErrorState
+              description={error}
+              onRetry={() => {
+                setError('')
+                setReloadKey((current) => current + 1)
+              }}
+            />
           ) : !data ? (
-            <p role="status" className="flex min-h-32 items-center justify-center gap-2 text-sm text-[#1E3A5F]">
-              <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              Đang tải môn học…
-            </p>
+            <LoadingState label="Đang tải môn học…" />
           ) : courses.length === 0 ? (
             <EmptyState
               icon={BookOpen}
@@ -193,8 +213,9 @@ export default function DepartmentCoursesPage() {
               description={keyword ? 'Thử đổi từ khóa tìm kiếm.' : undefined}
             />
           ) : (
-            <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-              {courses.map((course) => {
+            <div>
+              <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+              {visibleCourses.map((course) => {
                 const allCourseSemesters = Array.from(semestersByCourse.get(course.id) ?? [])
                 const hasOfferingInSemester = Boolean(
                   semesterId && semestersByCourse.get(course.id)?.has(semesterId),
@@ -205,6 +226,7 @@ export default function DepartmentCoursesPage() {
                 return (
                   <li key={course.id}>
                     <Link
+                  state={{ semesterId, coursePage: currentCoursePage, query: search.draft }}
                       to={{
                         pathname: `${ROUTE_PATHS.departmentHead.courses}/${encodeURIComponent(course.id)}`,
                         search:
@@ -212,12 +234,21 @@ export default function DepartmentCoursesPage() {
                             ? `?semester=${encodeURIComponent(semesterId)}`
                             : '',
                       }}
-                      className={cn(ds.softCard, ds.softCardHover, ds.panelShadow, 'group flex flex-col border-[#4988C4] p-4 hover:border-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]')}
+                      className={cn(
+                        'group relative flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-[22px] border border-[#4988C4] text-left transition duration-200',
+                        'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
+                        'hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
+                        ds.panelShadow,
+                      )}
                     >
-                      <div className="relative flex flex-1 flex-col">
+                      <div className="pointer-events-none absolute inset-x-0 top-0 h-14 overflow-hidden rounded-t-[21px]" aria-hidden="true">
+                        <div className="absolute inset-x-6 top-0 h-10 bg-[radial-gradient(ellipse_at_top,rgba(73,136,196,0.18)_0%,rgba(189,232,245,0.12)_42%,transparent_72%)]" />
+                        <div className={ds.softCardAccentLine} />
+                      </div>
+                      <div className="relative flex flex-1 flex-col p-4">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className={cn('inline-flex h-6 items-center rounded-md px-2 text-xs font-bold tracking-[0.04em]', courseCodeTone(course.code))}>{course.code}</span>
+                            <span className={cn('inline-flex h-7 items-center rounded-lg border border-current/25 px-2.5 text-xs font-black tracking-[0.05em]', courseCodeTone(course.code))}>{course.code}</span>
                             {course.credits != null && (
                               <span className={ds.infoChip}><Layers className="size-3.5" aria-hidden="true" /> {course.credits} tín chỉ</span>
                             )}
@@ -234,7 +265,7 @@ export default function DepartmentCoursesPage() {
                             )}
                           </div>
                         </div>
-                        <h2 className="mt-3 line-clamp-2 text-lg leading-snug font-bold text-[#0F2854] sm:text-[19px]">{course.name}</h2>
+                        <h2 className="mt-3 line-clamp-2 text-base leading-snug font-bold text-[#0F2854] sm:text-[17px]">{course.name}</h2>
                         {course.academicProgramName && (
                           <p className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-[#1E3A5F]">
                             <GraduationCap className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -244,7 +275,7 @@ export default function DepartmentCoursesPage() {
                         {course.description?.trim() && (
                           <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-[#1E3A5F]">{course.description}</p>
                         )}
-                        <div className="mt-auto flex flex-wrap gap-2 pt-2.5">
+                        <div className="mt-auto flex flex-wrap gap-2 pt-4">
                           {course.activeCloCount != null && course.totalCloCount != null && (
                             <span className={ds.infoChip}>
                               <BookOpenCheck className="size-3.5" aria-hidden="true" />
@@ -262,15 +293,15 @@ export default function DepartmentCoursesPage() {
                             </span>
                           )}
                         </div>
-                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#C4D8EC] pt-3">
+                        <div className="mt-auto flex items-center justify-between gap-2 pt-0.5">
                           {course.isActive !== undefined && (
                             <span className={cn('inline-flex items-center gap-1.5 text-xs font-semibold', course.isActive ? 'text-[#0f765b]' : 'text-[#1E3A5F]')}>
                               <span className={cn('size-1.5 shrink-0 rounded-full', course.isActive ? 'bg-[#0f765b]' : 'bg-[#64748B]')} aria-hidden="true" />
                               {course.isActive ? 'Hoạt động' : 'Ngừng hoạt động'}
                             </span>
                           )}
-                          <span className="ml-auto inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition-colors group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
-                            Chi tiết <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                          <span className="ml-auto inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
+                            Chi tiết <ArrowRight className="size-3.5 transition group-hover:translate-x-0.5" aria-hidden="true" />
                           </span>
                         </div>
                       </div>
@@ -279,6 +310,15 @@ export default function DepartmentCoursesPage() {
                 )
               })}
             </ul>
+            {coursePageCount > 1 && (
+              <ListPagination compact
+                label="Phân trang môn học của bộ môn"
+                page={currentCoursePage}
+                pageCount={coursePageCount}
+                onPageChange={setCoursePage}
+              />
+            )}
+            </div>
           )}
         </div>
       </section>

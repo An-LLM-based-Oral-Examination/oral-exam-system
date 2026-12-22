@@ -1,5 +1,5 @@
-import { AlertCircle, LoaderCircle } from 'lucide-react'
-import { EmptyState } from '@/components/common/EmptyState'
+import { LoaderCircle } from 'lucide-react'
+import { ErrorState } from '@/components/common/ErrorState'
 import { ds } from '@/design/system'
 
 export function SectionListLoading({ label }: { label: string }) {
@@ -13,28 +13,10 @@ export function SectionListLoading({ label }: { label: string }) {
   )
 }
 
-export function SectionListError({
-  onRetry,
-  retryLabel = 'Thử lại',
-  title = 'Không tải được dữ liệu',
-}: {
-  onRetry?: () => void
-  retryLabel?: string
-  title?: string
-}) {
+export function SectionListError({ onRetry, title }: { onRetry: () => void; title?: string }) {
   return (
     <div className={ds.listState}>
-      <EmptyState
-        icon={AlertCircle}
-        title={title}
-        action={
-          onRetry ? (
-            <button type="button" onClick={onRetry} className={ds.outlineButton}>
-              {retryLabel}
-            </button>
-          ) : undefined
-        }
-      />
+      <ErrorState title={title} onRetry={onRetry} />
     </div>
   )
 }

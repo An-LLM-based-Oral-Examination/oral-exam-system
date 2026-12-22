@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { markViewed } from '@/services/incidentCenter.service'
 import { useEffect, useRef, useState } from 'react'
 import { FormDialog } from '@/design/overlays'
@@ -41,7 +42,8 @@ const actions = {
   ALLOW_LATE: 'Cho phép gửi trễ',
   RESOLVE: 'Đánh dấu đã xử lý',
 }
-const formatTime = (value: string) => new Date(value).toLocaleString('vi-VN')
+const formatTime = (value: string) => formatViDateTime(new Date(value))
+
 
 function RecordingHistory({ shiftId, ticketId }: { shiftId: string; ticketId: string }) {
   const [open, setOpen] = useState(false)

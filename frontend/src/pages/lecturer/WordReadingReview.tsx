@@ -93,7 +93,7 @@ export function WordReadingReview({
           )}
         </div>
       )}
-      <section aria-label="Chấm từng từ" className="divide-y divide-[#D7E4F4] overflow-hidden rounded-xl border border-[#C6DCF6]">
+      <section aria-label="Chấm từng từ" className={cn(ds.dividedRows, 'overflow-hidden rounded-xl border border-[#C6DCF6]')}>
         {words.map((word, index) => {
           const active = word.submissionId === selected.submissionId
           const blank = word.answerStatus === 'UNRECORDED' || word.answerStatus === 'MISSING'

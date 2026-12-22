@@ -323,16 +323,25 @@ public interface IApplicationDbContext
     /// Chuyển phiên bản hoạt động (is_active) giữa các Khung đề thi thật (OFFICIAL) đã tồn tại trong cùng một môn học.
     /// Phải được gọi bên trong ExecuteCourseBlueprintLockAsync để đảm bảo tuần tự hóa và toàn vẹn partial unique index.
     /// </summary>
+    async Task DisableOfficialBlueprintAsync(Guid structureId, CancellationToken ct)
+    {
+        var target = await ExamStructures.SingleAsync(s => s.Id == structureId, ct);
+        target.IsActive = false;
+        await SaveChangesAsync(ct);
+    }
+
     async Task<List<Guid>> SwitchActiveOfficialBlueprintVersionAsync(
         Guid courseId,
         Guid targetStructureId,
         CancellationToken cancellationToken = default)
     {
+        var groupId = await ExamStructures.Where(s => s.Id == targetStructureId && s.CourseId == courseId)
+            .Select(s => s.BlueprintGroupId).SingleAsync(cancellationToken);
         var activeOthers = await ExamStructures
             .Where(s => s.CourseId == courseId
                 && s.StructureKind == OralExamination.Domain.Enums.ExamStructureKind.Official
                 && s.IsActive
-                && s.Id != targetStructureId)
+                && s.BlueprintGroupId == groupId && s.Id != targetStructureId)
             .ToListAsync(cancellationToken);
 
         var previousIds = activeOthers.Select(s => s.Id).ToList();

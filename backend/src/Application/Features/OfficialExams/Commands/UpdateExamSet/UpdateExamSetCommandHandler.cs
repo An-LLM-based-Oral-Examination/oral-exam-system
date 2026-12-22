@@ -93,15 +93,15 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
 
         var isDeptHead = string.Equals(actor.Role, UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase);
 
-        if (examSet.IsSampleSet && !isDeptHead)
+        if (examSet.IsSampleSet)
         {
             return Result<ExamSetDto>.Failure(
-                "FORBIDDEN: Chỉ Trưởng Bộ Môn mới có quyền chỉnh sửa Bộ Đề Mẫu (Sample Set).");
+                "FORBIDDEN: Đề mẫu đã được lưu trữ.");
         }
 
         if (isDeptHead && !examSet.IsSampleSet)
         {
-            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt và quản lý bộ đề mẫu.");
+            return Result<ExamSetDto>.Failure("FORBIDDEN: Bộ đề thi thật do giảng viên soạn; Trưởng bộ môn chỉ quản lý khung đề, duyệt bộ đề.");
         }
 
         if (isDeptHead && request.InlineManualQuestions is { Count: > 0 })

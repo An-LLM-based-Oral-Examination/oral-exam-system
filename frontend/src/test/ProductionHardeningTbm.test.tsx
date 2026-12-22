@@ -1,3 +1,4 @@
+import { Sidebar } from '@/components/layout/Sidebar'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -145,7 +146,8 @@ describe('Production Hardening — TBM Slice', () => {
       />,
     )
 
-    expect(screen.getByText('2/3 đã duyệt · 0 chờ duyệt · 2 đã bàn giao')).toBeTruthy()
+    expect(screen.getByText('2/3 bộ')).toBeTruthy()
+    expect(screen.getByText(/2 đã bàn giao/)).toBeTruthy()
     expect(screen.queryByText(/4\/3/)).toBeNull()
 
     const progressBar = screen.getByRole('progressbar', { name: 'Tiến độ Nguyễn Minh Quân' })
@@ -192,7 +194,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.queryByText('Môn học chưa có CLO')).toBeNull()
     expect(screen.getByRole('button', { name: /Thêm CLO/ })).toBeDisabled()
 
-    fireEvent.click(within(alert).getByRole('button', { name: /Thử lại/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
     expect(await screen.findByText('CLO1')).toBeTruthy()
     expect(screen.getByText('Thiết kế REST API chuẩn bảo mật')).toBeTruthy()
@@ -300,9 +302,7 @@ describe('Production Hardening — TBM Slice', () => {
 
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    expect(screen.getByText('Luyện tập')).toBeTruthy()
-    expect(screen.getByText('Thi thử')).toBeTruthy()
-    expect(screen.getByText('Khung đề thi chính thức')).toBeTruthy()
+    expect(screen.getByText(/áp dụng cho luyện tập và thi thử. Khung đề thi chính thức được cấu hình riêng/i)).toBeTruthy()
     expect(screen.queryByText(/MF-01|MF-02|MF-04 v3/)).toBeNull()
 
     const loadAlert = await screen.findByRole('alert')
@@ -310,7 +310,7 @@ describe('Production Hardening — TBM Slice', () => {
     fireEvent.click(within(loadAlert).getByRole('button', { name: /Thử lại/ }))
 
     const bufferInput = (await screen.findByLabelText(
-      /Thời gian kiểm tra nhận diện/i,
+      /Kiểm tra nhận diện/i,
     )) as HTMLInputElement
     expect(bufferInput.value).toBe('60')
 
@@ -397,7 +397,7 @@ describe('Production Hardening — TBM Slice', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Mất kết nối dữ liệu môn học')
-    fireEvent.click(within(alert).getByRole('button', { name: /Thử lại/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
     expect(await screen.findByText('Backend Development')).toBeTruthy()
     expect(screen.getByText('Software Project')).toBeTruthy()
@@ -407,7 +407,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.queryByText('Chưa tải được số giảng viên')).toBeNull()
   })
 
-  it('ExamPreparationPage falls back to current semester on invalid URL param and supports keyboard tab navigation', async () => {
+  it('ExamPreparationPage falls back to current semester on invalid URL param and opens the bank from the sidebar', async () => {
     vi.mocked(examPreparationService.list).mockResolvedValue([
       {
         id: 'prep-1',
@@ -460,28 +460,27 @@ describe('Production Hardening — TBM Slice', () => {
 
     render(
       <MemoryRouter initialEntries={['/department-head/exam-structures?semester=invalid-sem']}>
+        <Sidebar collapsed={false} mobileOpen={false} onCollapse={vi.fn()} onMobileClose={vi.fn()} />
         <Routes>
           <Route path="/department-head/exam-structures" element={<ExamPreparationPage />} />
         </Routes>
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đang chuẩn bị/ }))
     expect(await screen.findByRole('link', { name: /Kỳ thi cuối kỳ PRN231/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Học kỳ' })).toHaveTextContent('Fall 2026')
     expect(officialExamService.getSessions).toHaveBeenCalledWith({}, expect.any(AbortSignal))
 
-    const prepTab = screen.getByRole('tab', { name: 'Chuẩn bị đề thi' })
-    const curationTab = screen.getByRole('tab', { name: 'Lọc kho kỳ sau' })
-    expect(prepTab).toHaveAttribute('aria-selected', 'true')
-    expect(prepTab).toHaveAttribute('tabindex', '0')
-    expect(curationTab).toHaveAttribute('tabindex', '-1')
-
-    fireEvent.keyDown(prepTab, { key: 'ArrowRight' })
-    expect(curationTab).toHaveAttribute('aria-selected', 'true')
-    expect(curationTab).toHaveAttribute('tabindex', '0')
-
-    fireEvent.keyDown(curationTab, { key: 'ArrowLeft' })
-    expect(prepTab).toHaveAttribute('aria-selected', 'true')
+    vi.mocked(lecturerAssignmentService.offerings).mockResolvedValue([])
+    const prep = screen.getByRole('link', { name: 'Chuẩn bị đề' })
+    const bank = screen.getByRole('link', { name: 'Ngân hàng đề' })
+    expect(prep).toHaveAttribute('aria-current', 'page')
+    fireEvent.click(bank)
+    expect(bank).toHaveAttribute('aria-current', 'page')
+    expect(prep).not.toHaveAttribute('aria-current')
+    fireEvent.click(prep)
+    expect(prep).toHaveAttribute('aria-current', 'page')
   })
 
   it('useExamPreparationDetail passes AbortSignal to officialExamService.getSessions and aborts on unmount', async () => {
@@ -795,7 +794,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.queryByText(/Phần 1:\s*Phần 1:/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Thêm câu vào ngân hàng' })).toBeEnabled()
 
-    fireEvent.click(screen.getByText('Lịch sử xử lý'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Lịch sử xử lý' }))
     expect(await screen.findByText(/Cập nhật bộ đề/)).toBeInTheDocument()
     expect(screen.getByText(/Thu hồi bàn giao/)).toBeInTheDocument()
   })

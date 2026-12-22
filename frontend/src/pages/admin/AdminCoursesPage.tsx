@@ -867,29 +867,6 @@ export function AdminCoursesPage() {
                     ? 'Thử thay đổi từ khóa tìm kiếm, chương trình ĐT, học kỳ hoặc trạng thái môn học.'
                     : 'Tạo môn học đầu tiên để thiết lập CLO và hạn ngạch thi thử.'
                 }
-                action={
-                  hasActiveFilters ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        searchInput.reset('')
-                        resetParams(['q', 'program', 'semester', 'status'])
-                      }}
-                      className={adminUi.btnSecondary}
-                    >
-                      Xóa bộ lọc
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleOpenCreateCourse}
-                      className={adminUi.btnPrimary}
-                    >
-                      <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
-                      Thêm môn học mới
-                    </button>
-                  )
-                }
               />
             </div>
           )

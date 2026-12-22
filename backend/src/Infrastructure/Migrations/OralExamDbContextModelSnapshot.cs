@@ -2025,6 +2025,10 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("bloom_distribution")
                         .HasDefaultValueSql("'{}'::jsonb");
 
+                    b.Property<Guid>("BlueprintGroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("blueprint_group_id");
+
                     b.Property<Guid>("CourseId")
                         .HasColumnType("uuid")
                         .HasColumnName("course_id");
@@ -2110,9 +2114,7 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasName("uq_exam_structures_id_course");
 
                     b.HasIndex("CourseId")
-                        .IsUnique()
-                        .HasDatabaseName("uq_exam_structures_active_official_course")
-                        .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true");
+                        .HasDatabaseName("ix_exam_structures_course");
 
                     b.HasIndex("CreatedBy")
                         .HasDatabaseName("ix_exam_structures_created_by");
@@ -2122,9 +2124,14 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("uq_exam_structures_parent_linear")
                         .HasFilter("parent_structure_id IS NOT NULL");
 
-                    b.HasIndex("CourseId", "Version")
+                    b.HasIndex("CourseId", "BlueprintGroupId")
                         .IsUnique()
-                        .HasDatabaseName("uq_exam_structures_official_course_version")
+                        .HasDatabaseName("uq_exam_structures_active_official_group")
+                        .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true");
+
+                    b.HasIndex("CourseId", "BlueprintGroupId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structures_official_group_version")
                         .HasFilter("structure_kind = 'OFFICIAL'");
 
                     b.HasIndex("CourseId", "StructureKind", "IsActive")

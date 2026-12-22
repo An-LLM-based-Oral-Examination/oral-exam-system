@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { eoUi } from './eoUi'
 
 export interface StatusMeta {
@@ -9,14 +10,14 @@ export function formatEoDateTime(value?: string | null): string {
   if (!value) return '—'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).format(date)
+  })
 }
 
 export function formatEoDate(value?: string | null): string {
@@ -57,7 +58,7 @@ export function formatEoTimeRange(startTime?: string | null, endTime?: string | 
   const endDatePart = dateFormatter.format(end)
   const endClock = clockFormatter.format(end)
   if (endDatePart !== datePart) {
-    return `${datePart} ${startClock} – ${endDatePart} ${endClock}`
+    return `${datePart} · ${startClock} – ${endDatePart} · ${endClock}`
   }
   return `${datePart} · ${startClock}–${endClock}`
 }

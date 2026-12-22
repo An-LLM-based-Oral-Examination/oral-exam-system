@@ -394,7 +394,7 @@ describe('Task 09 publish controls', () => {
     render(<MemoryRouter initialEntries={['/lecturer/audit?shiftId=11111111-1111-1111-1111-111111111111']}><AuditEvidencePage /></MemoryRouter>)
     await screen.findByText('Phân nhóm hậu kiểm')
     expect(screen.queryByRole('button', { name: 'Công bố điểm toàn ca' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     const canAudit = ['Instructor', 'DepartmentHead'].includes(role)
     expect(Boolean(screen.queryByRole('button', { name: 'Lưu điểm hậu kiểm' }))).toBe(canAudit)
     expect(Boolean(screen.queryByRole('button', { name: 'Xác nhận' }))).toBe(canAudit)
@@ -432,8 +432,8 @@ describe('Task 09 publish controls', () => {
 describe('Task 09 sidebar portal boundaries', () => {
   it.each([
     ['Instructor', 'Quản lý lớp học', 'Ngân hàng câu hỏi', ['Lỗi chấm ca lớp', 'Phúc khảo được giao', 'Hậu kiểm điểm']],
-    ['Instructor', 'Công tác chấm thi', null, ['Chấm phúc khảo', 'Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
-    ['DepartmentHead', 'Quản lý câu hỏi', 'Chuẩn bị đề thi', ['Quản lý phúc khảo']],
+    ['Instructor', 'Hậu kiểm theo ca', 'Chấm phúc khảo', [ 'Lỗi chấm ca lớp', 'Quản lý phúc khảo']],
+    ['DepartmentHead', 'Yêu cầu duyệt', 'Chuẩn bị đề', ['Quản lý phúc khảo']],
     ['Admin', 'Bài chấm cần xử lý', null, ['Quản lý phúc khảo']],
   ] as Array<[string, string, string | null, string[]]>)('%s sees only its permitted portals in the shared sidebar', (role, primaryLink, secondaryLink, hiddenLinks) => {
     mocks.role = role

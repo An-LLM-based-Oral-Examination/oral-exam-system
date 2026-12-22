@@ -1,3 +1,5 @@
+import { useEffectEvent } from 'react'
+import { drawerButtons } from '@/design/drawerButtons'
 import {
   type ReviewGroup,
   isKioskAutoLocked,
@@ -76,7 +78,7 @@ import {
 } from '@/lib/mf04V4Archetypes'
 import { userMessage } from '@/lib/userMessage'
 import { EmptyState } from '@/components/common/EmptyState'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { ReviewHeaderSearch } from './ReviewListFilters'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { ExamReviewDetailSurface, ReviewNavigation } from './ExamReviewDetailSurface'
@@ -308,11 +310,6 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     setReloadKey(key => key + 1)
   }
   const lastLoadedShiftIdRef = useRef('')
-  const availableShiftsRef = useRef<ExamShift[]>([])
-
-  useEffect(() => {
-    availableShiftsRef.current = availableShifts
-  }, [availableShifts])
 
   const sortedShifts = useMemo(() => {
     return [...availableShifts].sort((left, right) => {
@@ -361,6 +358,20 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
     return () => window.clearTimeout(timer)
   }, [isLoadingShifts, routeShiftId, setSearchParams, sortedShifts])
 
+  const activeShift = useMemo(
+    () => sortedShifts.find((shift) => shift.id === routeShiftId) ?? null,
+    [routeShiftId, sortedShifts],
+  )
+  const shiftEnded = isShiftEndedForAudit(activeShift)
+
+  const selectInitialFilter = useEffectEvent((items: AuditEvidenceItem[]) => {
+    if (embedded || !items.length || items.some(item => isAttentionGroupCandidate(item, shiftEnded))) {
+      setFilter('attention')
+    } else {
+      setFilter(items.some(item => isAiGradedGroupCandidate(item, shiftEnded)) ? 'ai-graded' : 'all')
+    }
+  })
+
   useEffect(() => {
     if (!routeShiftId) return
 
@@ -382,29 +393,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
         setEvidence(sorted)
         const isShiftChanged = lastLoadedShiftIdRef.current !== routeShiftId
         lastLoadedShiftIdRef.current = routeShiftId
-        if (sorted.length > 0) {
-          const matchedShift =
-            availableShiftsRef.current.find((item) => item.id === routeShiftId) ?? null
-          const loadedShiftEnded = isShiftEndedForAudit(matchedShift)
-          const nextAttentionCount = sorted.filter((c) =>
-            isAttentionGroupCandidate(c, loadedShiftEnded),
-          ).length
-          const nextAiGradedCount = sorted.filter((c) =>
-            isAiGradedGroupCandidate(c, loadedShiftEnded),
-          ).length
-          const fallbackTab: AuditFilter = nextAiGradedCount > 0 ? 'ai-graded' : 'all'
-          if (isShiftChanged) {
-            if (embedded) {
-              setFilter(countPendingAuditTickets(sorted, matchedShift) > 0 ? 'attention' : 'all')
-            } else {
-              setFilter(nextAttentionCount > 0 ? 'attention' : fallbackTab)
-            }
-          } else {
-            setFilter((current) =>
-              !embedded && current === 'attention' && nextAttentionCount === 0 ? fallbackTab : current,
-            )
-          }
-        }
+        if (isShiftChanged) selectInitialFilter(sorted)
         setSelectedTicketId((current) =>
           sorted.some((candidate) => getEvidenceItemKey(candidate) === current)
             ? current
@@ -431,13 +420,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       isActive = false
       window.clearTimeout(timer)
     }
-  }, [embedded, routeShiftId, reloadKey])
+  }, [routeShiftId, reloadKey])
 
-  const activeShift = useMemo(
-    () => sortedShifts.find((shift) => shift.id === routeShiftId) ?? null,
-    [routeShiftId, sortedShifts],
-  )
-  const shiftEnded = isShiftEndedForAudit(activeShift)
   const shiftBlocksAudit = Boolean(activeShift) && !shiftEnded
   useEffect(() => {
     if (!activeShift || shiftEnded || activeShift.status.toLowerCase() !== 'in_progress') return
@@ -1228,7 +1212,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
       ) : isLoading && !(embedded && drawerOpen && evidence.length > 0) ? (
         <section className={ds.section}>{shiftHeader}<SectionListLoading label="Đang tải bài làm…" /></section>
       ) : evidence.length === 0 && error ? (
-        <section className={ds.section}>{shiftHeader}<SectionListError /></section>
+        <section className={ds.section}>{shiftHeader}<SectionListError title="Không tải được bài làm của ca thi" onRetry={refreshShift} /></section>
       ) : evidence.length === 0 ? (
         <section className={ds.section}>
           {shiftHeader}
@@ -1302,8 +1286,8 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                     <span>Đã hậu kiểm <strong className="text-[#1C4D8D] tabular-nums">{reviewed}/{totalPapers}</strong> bài</span>
                     <div role="progressbar" aria-label="Tiến độ hậu kiểm" aria-valuenow={reviewPercent}
                       aria-valuetext={`Đã hậu kiểm ${reviewed} trên ${totalPapers} bài`}
-                      className="h-2 min-w-28 flex-1 overflow-hidden rounded-full bg-[#DCE8F3]">
-                      <div className="h-full rounded-full bg-[#4988C4]" style={{ width: `${reviewPercent}%` }} />
+                      className="min-w-28 flex-1 overflow-hidden rounded-full progress-track">
+                      <div className="h-full rounded-full progress-fill" style={{ width: `${reviewPercent}%` }} />
                     </div>
                   </div>
                   {showFinalizeControl && !gradingFinalized && finalizeBlockedReason && (
@@ -1325,9 +1309,9 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                   </div>
                   <span className="font-mono text-sm font-black text-[#1C4D8D]">{progress}%</span>
                 </div>
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#4988C4]/16">
+                <div className="mt-3 overflow-hidden rounded-full progress-track">
                   <div
-                    className="h-full rounded-full bg-[linear-gradient(90deg,#4988C4,#49c9db)] transition-[width] duration-500"
+                    className="h-full rounded-full progress-fill transition-[width] duration-500"
                     style={{ width: `${progress}%` }}
                   />
                 </div>
@@ -1390,12 +1374,12 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                           setDrawerOpen(false)
                         }}
                         options={[
-                          { value: 'attention', label: 'Cần hậu kiểm', count: reviewGroups.attention.length },
-                          { value: 'ai-graded', label: 'Không bắt buộc', count: reviewGroups['ai-graded'].length },
-                          { value: 'waiting', label: 'Chờ AI chấm', count: reviewGroups.waiting.length },
-                          { value: 'reviewed', label: 'Đã hậu kiểm', count: reviewGroups.reviewed.length },
-                          { value: 'absent', label: 'Không có bài', count: absentCount },
-                          { value: 'all', label: 'Tất cả', count: reviewGroups.all.length },
+                          { value: 'attention', label: 'Cần hậu kiểm', dotClass: 'bg-[#d99a10]', count: reviewGroups.attention.length },
+                          { value: 'ai-graded', label: 'Không bắt buộc', dotClass: 'bg-[#4988C4]', count: reviewGroups['ai-graded'].length },
+                          { value: 'waiting', label: 'Chờ AI chấm', dotClass: 'bg-[#d99a10]', count: reviewGroups.waiting.length },
+                          { value: 'reviewed', label: 'Đã hậu kiểm', dotClass: 'bg-[#16836a]', count: reviewGroups.reviewed.length },
+                          { value: 'absent', label: 'Không có bài', dotClass: 'bg-[#7a8aa0]', count: absentCount },
+                          { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: reviewGroups.all.length },
                         ]} />
                   </div>
                 )}
@@ -1404,50 +1388,21 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                     <Filter className="size-3.5" />
                     Phân nhóm hậu kiểm
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-[#4988C4]/16 p-1 lg:grid-cols-1">
-                    {[
-                      {
-                        value: 'attention' as const,
-                        label: 'Cần chấm / Nghi ngờ',
-                        count: attentionCount,
-                      },
-                      {
-                        value: 'ai-graded' as const,
-                        label: 'AI đã chấm',
-                        count: aiGradedCount,
-                      },
-                      {
-                        value: 'suspended' as const,
-                        label: 'Bị đình chỉ',
-                        count: suspendedCount,
-                      },
-                      {
-                        value: 'absent' as const,
-                        label: 'Vắng thi',
-                        count: absentCount,
-                      },
-                      { value: 'all' as const, label: 'Tất cả', count: evidence.length },
-                    ].map((item) => (
-                      <button
-                        key={item.value}
-                        type="button"
-                        onClick={() => {
-                          setFilter(item.value)
-                        }}
-                        className={cn(
-                          'flex min-h-9 items-center justify-between gap-2 rounded-lg px-2.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
-                          filter === item.value
-                            ? 'bg-white text-[#0F2854] shadow-sm'
-                            : 'text-[#1E3A5F] hover:text-[#0F2854]',
-                        )}
-                      >
-                        <span className="truncate">{item.label}</span>
-                        <span className="rounded-full bg-[#f1f4f8] px-1.5 py-0.5 font-mono text-xs">
-                          {item.count}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {!embedded && (
+                    <StatusTabs<AuditFilter>
+                      className="mt-2"
+                      label="Phân nhóm hậu kiểm"
+                      value={filter}
+                      onChange={setFilter}
+                      options={[
+                        { value: 'attention', label: 'Cần chấm / Nghi ngờ', dotClass: 'bg-[#d99a10]', count: attentionCount },
+                        { value: 'ai-graded', label: 'AI đã chấm', dotClass: 'bg-[#4988C4]', count: aiGradedCount },
+                        { value: 'suspended', label: 'Bị đình chỉ', dotClass: 'bg-[#c2415b]', count: suspendedCount },
+                        { value: 'absent', label: 'Vắng thi', dotClass: 'bg-[#7a8aa0]', count: absentCount },
+                        { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: evidence.length },
+                      ]}
+                    />
+                  )}
                   {filter === 'ai-graded' && aiGradedCount > 0 ? (
                     <div className="mt-2.5 rounded-xl border border-[#b7e4cf] bg-[#effaf6] p-2.5 text-[11px] leading-relaxed font-semibold text-[#146c54]">
                       AI đã chấm ổn định — Giám khảo có thể rà nhanh hoặc giữ nguyên điểm AI và bấm
@@ -1467,7 +1422,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                   ) : null}
                 </div>
 
-                <div className={embedded ? (filteredEvidence.length ? ds.dividedList : ds.listState) : 'max-h-[560px] space-y-1.5 overflow-y-auto p-2 lg:max-h-[620px]'}>
+                <div className={embedded ? (filteredEvidence.length ? ds.rowList : ds.listState) : 'max-h-[560px] space-y-1.5 overflow-y-auto p-2 lg:max-h-[620px]'}>
                   {filteredEvidence.length === 0 ? (
                     <EmptyState
                       compact={!embedded}
@@ -1519,7 +1474,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                         return (
                           <article key={itemKey} onClick={() => openCandidate(candidate)}
                             className={cn(ds.dividedListRow, 'grid items-center gap-3 transition-colors lg:grid-cols-[minmax(0,1.5fr)_minmax(0,2fr)] lg:gap-6',
-                              viewing ? ds.listRowViewing : 'cursor-pointer hover:bg-[#F4FBFD]')}>
+                              viewing ? ds.listRowViewing : cn('cursor-pointer', ds.listRowHover))}>
                             <div className="flex min-w-0 items-center gap-3">
                               {candidate.seatNumber > 0 && (
                                 <span className={cn(ds.listRowIcon, 'font-mono text-sm font-bold')}>
@@ -1671,7 +1626,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                     })
                   )}
                 </div>
-                {embedded && candidatePageCount > 1 && <ListPagination compact label="Phân trang thí sinh hậu kiểm"
+                {embedded && candidatePageCount > 1 && <RowListPagination label="Phân trang thí sinh hậu kiểm"
                   page={currentCandidatePage} pageCount={candidatePageCount} onPageChange={setCandidatePage} />}
               </aside>
 
@@ -1690,7 +1645,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                     <div className="flex shrink-0 items-center gap-1.5">
                       {activeCandidate.hasCheckInPhoto && normalizedRole !== 'DepartmentHead' && (
                         <button type="button" aria-label="Xem ảnh xác thực" title="Xem ảnh xác thực"
-                          className={cn(overlay.close, 'size-9 sm:size-9')}
+                          className={drawerButtons.icon}
                           onClick={() => setPhotoTarget({
                             ticketId: activeCandidate.ticketId, studentCode: activeCandidate.studentCode,
                             fullName: activeCandidate.fullName, seatNumber: activeCandidate.seatNumber,
@@ -1701,7 +1656,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                       )}
                       <ReviewNavigation index={candidateIndex} total={reviewableEvidence.length}
                         onSelect={(index) => openCandidate(reviewableEvidence[index])} />
-                      <button type="button" aria-label="Đóng" className={cn(overlay.close, 'size-9 sm:size-9')}
+                      <button type="button" aria-label="Đóng" className={drawerButtons.icon}
                         onClick={() => setDrawerOpen(false)}><X className="size-4" /></button>
                     </div>
                   </div>
@@ -1723,15 +1678,15 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                   {reviewNote}
                 </>}
                 footer={embedded && canAudit && activeCandidate && !activeCandidate.isLocked && !alreadyPublished && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#9EB7D2] bg-white px-4 py-3">
+                  <div className={drawerButtons.footer}>
                     {lockBlockedReason && <p className="min-w-0 flex-1 text-xs text-[#1E3A5F]">{lockBlockedReason}</p>}
                     {canWholeTicketOverride && (
-                      <button type="button" className={ds.outlineButton} disabled={isLocking || isSavingOverride}
+                      <button type="button" className={drawerButtons.secondary} disabled={isLocking || isSavingOverride}
                         onClick={() => setOverrideTarget(WHOLE_TICKET_OVERRIDE_TARGET)}>
                         <Pencil className="size-4" aria-hidden="true" /> Chấm điểm toàn vé
                       </button>
                     )}
-                    <button type="button" className={ds.primaryButton} disabled={!canLockActiveTicket || isLocking}
+                    <button type="button" className={drawerButtons.primary} disabled={!canLockActiveTicket || isLocking}
                       title={lockBlockedReason || undefined} onClick={() => setConfirmLockOpen(true)}>
                       <BadgeCheck className="size-4" aria-hidden="true" /> {isLocking ? 'Đang chốt…' : 'Chốt điểm'}
                     </button>
@@ -1779,7 +1734,7 @@ export function AuditEvidencePage({ detailShiftId }: { detailShiftId?: string } 
                                       capturedAtUtc: activeCandidate.checkInPhotoCapturedAtUtc ?? null,
                                     })
                                   }
-                                  className={cn(ds.outlineButton, 'h-8 px-2.5 text-xs')}
+                                  className={drawerButtons.secondary}
                                 >
                                   <Camera className="size-3.5" aria-hidden="true" />
                                   Xem ảnh xác thực

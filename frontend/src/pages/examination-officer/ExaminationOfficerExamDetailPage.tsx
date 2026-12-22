@@ -1636,9 +1636,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             Còn trống {capacity.remainingSeats ?? 0}
                           </span>
                         </div>
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                        <div className="mt-1.5 overflow-hidden rounded-full progress-track">
                           <div
-                            className="h-full rounded-full bg-[#1C4D8D] transition-all"
+                            className="h-full rounded-full progress-fill transition-all"
                             style={{ width: `${fillRatio}%` }}
                           />
                         </div>
@@ -2166,12 +2166,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                           </span>
                           <span className="text-[#526D8F]">Còn trống {capacity.remainingSeats ?? 0}</span>
                         </div>
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                        <div className="mt-1.5 overflow-hidden rounded-full progress-track">
                           <div
-                            className={cn(
-                              'h-full rounded-full transition-all',
-                              isPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
-                            )}
+                            className="h-full rounded-full progress-fill transition-all"
                             style={{ width: `${fillRatio}%` }}
                           />
                         </div>

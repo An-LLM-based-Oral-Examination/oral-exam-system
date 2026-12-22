@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   CheckCircle2,
@@ -78,7 +79,7 @@ function formatShortId(value: string): string {
 
 function formatDate(value: string): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('vi-VN')
+  return Number.isNaN(date.getTime()) ? value : formatViDateTime(date)
 }
 
 type DlqStatusTab = 'pending' | 'resolved' | 'abandoned' | 'all'

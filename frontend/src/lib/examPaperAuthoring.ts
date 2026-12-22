@@ -414,10 +414,11 @@ export function slotMatchesSubItems(
   slot: Pick<QuestionSlot, 'minSubItems' | 'maxSubItems' | 'itemGroups' | 'archetypeCode' | 'questionTypeCode'>,
   itemCount?: number,
 ): boolean {
-  if (!slotHasSubItemBounds(slot)) return true
+  if (!slotHasSubItemBounds(slot) && !isUnconfiguredLegacyClozeSlot(slot)) return true
   const count = typeof itemCount === 'number' && Number.isFinite(itemCount) ? itemCount : 0
-  const min = slot.minSubItems ?? 0
-  const max = isUnconfiguredLegacyClozeSlot(slot) ? 20 : (slot.maxSubItems ?? 0)
+  const legacy = isUnconfiguredLegacyClozeSlot(slot)
+  const min = legacy ? 1 : (slot.minSubItems ?? 0)
+  const max = legacy ? 20 : (slot.maxSubItems ?? 0)
   return count >= min && count <= max
 }
 
@@ -816,7 +817,7 @@ export function questionErrors(
   }
   return errors
 }
-function keyPoints(raw?: string) {
+export function parsePaperKeyPoints(raw?: string) {
   try {
     const result: unknown = JSON.parse(raw ?? '[]')
     return Array.isArray(result) ? result.filter((v): v is string => typeof v === 'string') : []
@@ -835,7 +836,7 @@ export function savedQuestion(q: PaperQuestion): PaperQuestionDraft {
     sampleAnswer: q.sampleAnswer ?? '',
     imageUrl: q.imageUrl ?? '',
     imageDescription: q.imageDescription ?? '',
-    keyPoints: keyPoints(q.keyPoints),
+    keyPoints: parsePaperKeyPoints(q.keyPoints),
     cloId: q.cloId ?? '',
     questionTypeId: q.questionTypeId ?? null,
     archetypeCode: q.archetypeCode ? normalizeQuestionArchetype(q.archetypeCode) : undefined,

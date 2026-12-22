@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -988,11 +989,7 @@ export function ProctorAttendancePage() {
           }
         />
       ) : !monitor ? (
-        <EmptyState
-          icon={Armchair}
-          title="Không tải được sơ đồ ca"
-          description="Thử làm mới trang hoặc quay lại danh sách ca để chọn lại."
-        />
+        <ErrorState title="Không tải được sơ đồ ca" onRetry={() => void loadAttendanceFor(shiftId, { force: true })} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,31%)] lg:items-start">
           {renderedSeats.length === 0 ? (

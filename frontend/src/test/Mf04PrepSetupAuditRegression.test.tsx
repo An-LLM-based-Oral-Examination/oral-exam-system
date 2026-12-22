@@ -77,7 +77,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
         onRoles={vi.fn()}
       />,
     )
-    expect(screen.getByText(/Bắt buộc vai sinh viên và vai giám khảo AI/i)).toBeInTheDocument()
+    expect(screen.getByText(/Bắt buộc phân vai/i)).toBeInTheDocument()
 
     rerender(
       <SlotRulesEditor

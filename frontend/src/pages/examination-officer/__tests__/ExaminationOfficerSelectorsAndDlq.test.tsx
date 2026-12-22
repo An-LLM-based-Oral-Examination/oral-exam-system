@@ -302,7 +302,8 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     fireEvent.change(searchInput, { target: { value: 'KHONG_KHOP_999' } })
 
     expect(await screen.findByText('Không tìm thấy ca thi phù hợp')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Xem tất cả ca thi' }))
+    expect(screen.queryByRole('button', { name: 'Xem tất cả ca thi' })).toBeNull()
+    fireEvent.change(searchInput, { target: { value: '' } })
 
     expect(searchInput.value).toBe('')
     expect(await screen.findByText('Ca Sáng PRN')).toBeInTheDocument()

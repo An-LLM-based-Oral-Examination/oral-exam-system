@@ -170,31 +170,32 @@ describe('DepartmentCourseDetailPage blueprint dirty navigation guards', () => {
 
     render(<RouterProvider router={router} />)
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo khung đề' }))
     const sectionTitle = await screen.findByLabelText('Tên Phần 1')
     fireEvent.change(sectionTitle, { target: { value: 'Phần 1 đã chỉnh sửa' } })
 
     // 1. Tab switch shows dirty confirmation dialog
-    fireEvent.click(screen.getByRole('tab', { name: /Chuẩn đầu ra CLO/i }))
-    expect(await screen.findByText('Rời khỏi trình sửa Khung đề?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Ở lại chỉnh sửa' }))
+    fireEvent.click(screen.getByRole('tab', { name: /Chuẩn đầu ra/i }))
+    expect(await screen.findByText('Bỏ thay đổi khung đề?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục sửa' }))
     await waitFor(() =>
-      expect(screen.queryByText('Rời khỏi trình sửa Khung đề?')).not.toBeInTheDocument(),
+      expect(screen.queryByText('Bỏ thay đổi khung đề?')).not.toBeInTheDocument(),
     )
-    expect(screen.getByRole('tab', { name: /Khung đề thi thật/i })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: /Khung đề/i })).toHaveAttribute(
       'aria-selected',
       'true',
     )
 
     // 2. Route navigation triggers useBlocker confirmation dialog
-    fireEvent.click(screen.getByRole('link', { name: /Về danh sách/i }))
-    expect(await screen.findByText('Rời khỏi trình sửa Khung đề?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Ở lại chỉnh sửa' }))
+    fireEvent.click(screen.getByRole('link', { name: /Môn học của bộ môn/i }))
+    expect(await screen.findByText('Bỏ thay đổi khung đề?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục sửa' }))
     await waitFor(() =>
-      expect(screen.queryByText('Rời khỏi trình sửa Khung đề?')).not.toBeInTheDocument(),
+      expect(screen.queryByText('Bỏ thay đổi khung đề?')).not.toBeInTheDocument(),
     )
 
-    fireEvent.click(screen.getByRole('link', { name: /Về danh sách/i }))
-    expect(await screen.findByText('Rời khỏi trình sửa Khung đề?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('link', { name: /Môn học của bộ môn/i }))
+    expect(await screen.findByText('Bỏ thay đổi khung đề?')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ thay đổi' }))
     expect(await screen.findByText('Danh sách môn học')).toBeInTheDocument()
   })

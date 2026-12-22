@@ -185,9 +185,9 @@ describe('Team Audit Remediation Regressions (FE)', () => {
     })
 
     render(<OfficialBlueprintEditorPanel courseId="c-ent" courseCode="ENT403" academicProgramCode="PEN" />)
-    expect(await screen.findByText(/Tổng trọng số: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
+    expect(await screen.findByText(/Tổng điểm: 10(?:\.0+)? \/ 10đ/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu Khung đề thi thật/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     expect(await screen.findByText(/chưa nhập đủ nhãn Band và mô tả/i)).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
   })

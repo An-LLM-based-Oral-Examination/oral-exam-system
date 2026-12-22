@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { LoaderCircle, Pencil, Plus, SlidersHorizontal } from 'lucide-react'
@@ -36,7 +37,7 @@ const CONFIG_FIELDS: readonly ConfigField[] = ['value', 'description']
 
 function formatDateTimeVi(raw: string): string {
   const parsed = new Date(raw)
-  return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleString('vi-VN')
+  return Number.isNaN(parsed.getTime()) ? raw : formatViDateTime(parsed)
 }
 
 export function AdminConfigsPage() {
@@ -377,20 +378,6 @@ export function AdminConfigsPage() {
                   urlQuery
                     ? 'Thử thay đổi từ khóa tìm kiếm.'
                     : 'Các tham số cấu hình sẽ xuất hiện tại đây hoặc có thể khởi tạo mặc định.'
-                }
-                action={
-                  urlQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        searchInput.reset('')
-                        resetParams(['q'])
-                      }}
-                      className={adminUi.btnSecondary}
-                    >
-                      Xóa bộ lọc
-                    </button>
-                  ) : null
                 }
               />
             </div>

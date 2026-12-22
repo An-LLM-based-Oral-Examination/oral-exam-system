@@ -1,4 +1,4 @@
-import {paperConfig} from '@/lib/paperPresentation'
+import { paperConfig } from '@/lib/paperPresentation'
 import { QuestionDifficultyBadge } from './QuestionDifficultyBadge'
 import { DialogScope } from '@/design/DialogContext'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -210,7 +210,7 @@ export function ExamPaperAuthoringDialog({
       const idKey = s.question.id
       return Boolean(
         (originKey && yellowUsageMap.get(originKey)?.isYellowPendingByOtherLecturer) ||
-          (idKey && yellowUsageMap.get(idKey)?.isYellowPendingByOtherLecturer),
+        (idKey && yellowUsageMap.get(idKey)?.isYellowPendingByOtherLecturer),
       )
     }).length
     const total = blueprint.totalQuestions > 0 ? blueprint.totalQuestions : filled.length
@@ -223,7 +223,9 @@ export function ExamPaperAuthoringDialog({
     }
   }, [blueprint.totalQuestions, slots, yellowUsageMap])
   const completed = slots.filter(
-    (s) => touched(s.question) && !Object.keys(validateSlotQuestion(s, activeClos, isEnglishCourse)).length,
+    (s) =>
+      touched(s.question) &&
+      !Object.keys(validateSlotQuestion(s, activeClos, isEnglishCourse)).length,
   ).length
   const remaining = slots.filter((s) => !touched(s.question))
   const aiEligibleRemaining = remaining.filter(
@@ -369,7 +371,9 @@ export function ExamPaperAuthoringDialog({
   async function save() {
     if (pending.current || uploading) return
     const invalid = slots.findIndex(
-      (s) => touched(s.question) && Object.keys(validateSlotQuestion(s, activeClos, isEnglishCourse)).length,
+      (s) =>
+        touched(s.question) &&
+        Object.keys(validateSlotQuestion(s, activeClos, isEnglishCourse)).length,
     )
     if (invalid >= 0) {
       const found = validateSlotQuestion(slots[invalid], activeClos, isEnglishCourse)
@@ -573,7 +577,8 @@ export function ExamPaperAuthoringDialog({
                         Khó {blueprint.hardCount}
                       </span>
                       <span className="text-[11px] font-medium whitespace-nowrap text-[#4A6788]">
-                        · {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
+                        ·{' '}
+                        {hasOpenCloSlot ? 'Tất cả CLO hoạt động' : `${blueprint.cloIds.length} CLO`}
                       </span>
                     </>
                   )}
@@ -676,35 +681,36 @@ export function ExamPaperAuthoringDialog({
             <ExamLoadError message="Không còn CLO đang hoạt động trong cấu trúc. Liên hệ Trưởng bộ môn để kiểm tra phân công." />
           </div>
         )}
-        {yellowOverlap.yellowCount > 0 && (yellowOverlap.ratio > 0.7 || yellowOverlap.ratio >= 0.5) && (
-          <div
-            role={yellowOverlap.ratio > 0.7 ? 'alert' : 'status'}
-            className={cn(
-              'mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed',
-              yellowOverlap.ratio > 0.7
-                ? 'border-[#e7b45c] bg-[#fff4df] font-semibold text-[#8c5206]'
-                : 'border-[#efd092] bg-[#fff7e6] text-[#94600e]',
-            )}
-          >
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div>
-              {yellowOverlap.ratio > 0.7 ? (
-                <>
-                  <strong>Vượt ngưỡng trùng chờ duyệt (&gt; 70%):</strong> Bộ đề đang chọn{' '}
-                  {yellowOverlap.yellowCount}/{yellowOverlap.total} câu ({yellowOverlap.percent}%)
-                  đang được giảng viên khác chọn chờ duyệt. Khi gửi duyệt, hệ thống sẽ từ chối —
-                  hãy thay thế bớt bằng câu khác hoặc soạn câu mới.
-                </>
-              ) : (
-                <>
-                  <strong>Lưu ý trùng chờ duyệt:</strong> Bộ đề hiện có{' '}
-                  {yellowOverlap.yellowCount}/{yellowOverlap.total} câu ({yellowOverlap.percent}%)
-                  đang được giảng viên khác chọn chờ duyệt (ngưỡng tối đa 70%).
-                </>
+        {yellowOverlap.yellowCount > 0 &&
+          (yellowOverlap.ratio > 0.7 || yellowOverlap.ratio >= 0.5) && (
+            <div
+              role={yellowOverlap.ratio > 0.7 ? 'alert' : 'status'}
+              className={cn(
+                'mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed',
+                yellowOverlap.ratio > 0.7
+                  ? 'border-[#e7b45c] bg-[#fff4df] font-semibold text-[#8c5206]'
+                  : 'border-[#efd092] bg-[#fff7e6] text-[#94600e]',
               )}
+            >
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <div>
+                {yellowOverlap.ratio > 0.7 ? (
+                  <>
+                    <strong>Vượt ngưỡng trùng chờ duyệt (&gt; 70%):</strong> Bộ đề đang chọn{' '}
+                    {yellowOverlap.yellowCount}/{yellowOverlap.total} câu ({yellowOverlap.percent}%)
+                    đang được giảng viên khác chọn chờ duyệt. Khi gửi duyệt, hệ thống sẽ từ chối —
+                    hãy thay thế bớt bằng câu khác hoặc soạn câu mới.
+                  </>
+                ) : (
+                  <>
+                    <strong>Lưu ý trùng chờ duyệt:</strong> Bộ đề hiện có{' '}
+                    {yellowOverlap.yellowCount}/{yellowOverlap.total} câu ({yellowOverlap.percent}%)
+                    đang được giảng viên khác chọn chờ duyệt (ngưỡng tối đa 70%).
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
         {paper?.reviewNotes && ['NEEDS_REVISION', 'REJECTED'].includes(paper.status) && (
           <section className="mx-4 mt-3 shrink-0 rounded-xl border border-[#f3d19a] bg-[#fff8eb] p-4">
             <h3 className="text-sm font-bold text-[#92600c]">Phản hồi trưởng bộ môn</h3>
@@ -718,7 +724,7 @@ export function ExamPaperAuthoringDialog({
             role="tablist"
             aria-label="Các câu đang soạn"
             aria-orientation="vertical"
-            className="flex min-w-0 flex-col gap-2 border-b border-[#CBD8E6] bg-[#F4F8FC] p-3.5 md:h-full md:overflow-y-auto md:overscroll-contain md:border-r md:border-b-0 sm:p-4"
+            className="flex min-w-0 flex-col gap-2 border-b border-[#CBD8E6] bg-[#F4F8FC] p-3.5 sm:p-4 md:h-full md:overflow-y-auto md:overscroll-contain md:border-r md:border-b-0"
           >
             {slots.map((s, i) => {
               const filled = touched(s.question)
@@ -759,16 +765,16 @@ export function ExamPaperAuthoringDialog({
                       role="presentation"
                       className={cn(
                         'shrink-0 px-1',
-                        i > 0 ? 'mt-2 border-t border-[#D3E1EE] pt-3' : 'pt-0.5',
+                        i > 0 ? 'mt-2 border-t border-[#B8D1EA] pt-3' : 'pt-0.5',
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-xs leading-snug font-bold text-[#1C4D8D]">
+                        <p className="min-w-0 text-sm leading-snug font-bold break-words text-[#0F2854]">
                           {formatSectionHeading(s.sectionOrderIndex, s.sectionTitle)}
                         </p>
                         {sectionPoints > 0 && (
-                          <span className="shrink-0 rounded-md bg-[#E1EFFA] px-1.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums">
-                            {sectionPoints.toFixed(1)}đ
+                          <span className="shrink-0 rounded-md bg-[#D5EAFB] px-2 py-0.5 text-xs font-bold text-[#17457F] tabular-nums">
+                            {sectionPoints.toFixed(2).replace(/0$/, '')}đ
                           </span>
                         )}
                       </div>
@@ -803,7 +809,7 @@ export function ExamPaperAuthoringDialog({
                     className={cn(
                       'w-full max-w-full min-w-0 shrink-0 overflow-hidden rounded-xl border p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#1C4D8D]',
                       active
-                        ? 'border-[#1C4D8D] border-l-4 border-l-[#1C4D8D] bg-white shadow-[0_2px_10px_rgba(28,77,141,0.14)] ring-1 ring-[#1C4D8D]/20'
+                        ? 'border-l-4 border-[#1C4D8D] border-l-[#1C4D8D] bg-white shadow-[0_2px_10px_rgba(28,77,141,0.14)] ring-1 ring-[#1C4D8D]/20'
                         : 'border-[#CBD8E6] bg-white/85 enabled:hover:border-[#7CA7CF] enabled:hover:bg-white',
                     )}
                   >
@@ -834,7 +840,7 @@ export function ExamPaperAuthoringDialog({
                     <span
                       className={cn(
                         'mt-0.5 block max-w-full truncate text-xs',
-                        s.question.title ? 'font-medium text-[#0F2854]' : 'italic text-[#5D7591]',
+                        s.question.title ? 'font-medium text-[#0F2854]' : 'text-[#5D7591] italic',
                       )}
                     >
                       {s.question.title || 'Chưa có câu hỏi'}
@@ -970,7 +976,9 @@ export function ExamPaperAuthoringDialog({
                         (!s.questionTypeId ||
                           s.questionTypeId === (p.question.questionTypeId ?? null)) &&
                         (!s.targetCloId || s.targetCloId === (p.question.cloId || null)) &&
-                        (isEnglishCourse || !s.bloomLevel || s.bloomLevel === p.question.bloomLevel) &&
+                        (isEnglishCourse ||
+                          !s.bloomLevel ||
+                          s.bloomLevel === p.question.bloomLevel) &&
                         slotMatchesAudio(
                           s,
                           Boolean(p.question.hasAudio || p.question.audioObjectKey),
@@ -1097,7 +1105,7 @@ export function ExamPaperAuthoringDialog({
       )}
       {(confirmClose || clearIndex !== undefined) && (
         <FormDialog
-          title={confirmClose ? 'Bỏ thay đổi chưa lưu?' : 'Bỏ câu khỏi đề?'}
+          title={confirmClose ? 'Bỏ thay đổi chưa lưu?' : 'Xóa nội dung câu hỏi?'}
           icon={Trash2}
           size="sm"
           nested
@@ -1161,7 +1169,7 @@ export function ExamPaperAuthoringDialog({
                   }
                 }}
               >
-                {confirmClose ? 'Bỏ thay đổi' : 'Bỏ câu'}
+                {confirmClose ? 'Bỏ thay đổi' : 'Xóa nội dung'}
               </button>
             </DialogFooter>
           }
@@ -1169,7 +1177,7 @@ export function ExamPaperAuthoringDialog({
           <p className="text-sm text-[#1E3A5F]">
             {confirmClose
               ? 'Nội dung vừa chỉnh sửa sẽ không được lưu.'
-              : 'Vị trí câu hỏi sẽ trở về trống và giữ nguyên độ khó theo cấu trúc.'}
+              : 'Toàn bộ nội dung bạn đã soạn cho câu này sẽ bị xóa, bao gồm cả đáp án, tiêu chí chấm và tệp đính kèm. Vị trí và độ khó của câu trong đề vẫn được giữ nguyên.'}
           </p>
         </FormDialog>
       )}

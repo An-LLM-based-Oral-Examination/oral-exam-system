@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { coloredCardTones } from '@/design/coloredCardTones'
 import { MicrophoneCheckPanel } from '@/components/common/MicrophoneCheckPanel'
 import { MICROPHONE_STATUS, useMicrophoneCheck } from '@/hooks/useMicrophoneCheck'
@@ -28,7 +30,6 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { EmptyState } from '@/components/common/EmptyState'
-import { SectionListError } from '@/components/common/SectionListState'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { toast } from '@/components/common/toastStore'
 import { BannerFact, PageBanner } from '@/design/ui'
@@ -141,7 +142,7 @@ function courseCodeTone(code: string) {
 function formatExamDate(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -149,7 +150,7 @@ function formatExamDate(value: string) {
     minute: '2-digit',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(date)
+  })
 }
 
 function formatClock(totalSeconds: number) {
@@ -803,10 +804,7 @@ export function MockExamPage() {
                 Đang tải môn học…
               </div>
             ) : coursesError ? (
-              <SectionListError
-                title="Không tải được danh sách môn học"
-                onRetry={() => void loadCourses()}
-              />
+              <ErrorState title="Không tải được danh sách môn học" onRetry={() => void loadCourses()} />
             ) : courses.length === 0 ? (
               <EmptyState
                 icon={GraduationCap}
@@ -954,12 +952,7 @@ export function MockExamPage() {
                 Đang tải lịch sử…
               </div>
             ) : historyError && historyItems.length === 0 ? (
-              <div className="flex flex-1 flex-col justify-center">
-                <SectionListError
-                  title="Không tải được lịch sử thi thử"
-                  onRetry={() => void loadHistory()}
-                />
-              </div>
+              <ErrorState className="flex-1 justify-center" title="Không tải được lịch sử thi thử" onRetry={() => void loadHistory()} />
             ) : historyItems.length === 0 ? (
               <EmptyState
                 className="flex-1 justify-center"

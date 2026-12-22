@@ -458,6 +458,15 @@ export function createApiMocksController(
           },
         ])
       }
+      if (path === '/api/v1/department-head/recent-activity' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
+      if (path === '/api/v1/courses/' + E2E_IDS.course + '/official-blueprint/versions' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
+      if (path === '/api/v1/courses/' + E2E_IDS.course + '/exam-set-bank' && method === 'GET') {
+        return jsonFulfill(route, 200, { items: [], totalCount: 0, pageNumber: 1, pageSize: 100, totalPages: 0 })
+      }
       if (path === '/api/v1/courses/managed-for-clos' && method === 'GET') {
         const course = makeCourse()
         return jsonFulfill(route, 200, [{ id: course.id, code: course.code, name: course.name }])

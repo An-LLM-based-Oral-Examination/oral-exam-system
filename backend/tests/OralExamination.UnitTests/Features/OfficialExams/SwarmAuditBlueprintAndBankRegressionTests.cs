@@ -838,7 +838,7 @@ public sealed class SwarmAuditBlueprintAndBankRegressionTests
         var listSets = await new GetExamSetsQueryHandler(db).Handle(
             new GetExamSetsQuery(course.Id, SessionId: session.Id, Status: null, ActorUserId: head.Id, ActorRole: head.Role), default);
         listSets.IsSuccess.Should().BeTrue(listSets.Error);
-        listSets.Value.Single(x => x.Id == sampleSet.Id).SessionId.Should().BeNull();
+        listSets.Value.Should().NotContain(s => s.IsSampleSet);
 
         var listAllHead = await new GetExamSetsQueryHandler(db).Handle(
             new GetExamSetsQuery(course.Id, SessionId: null, Status: null, ActorUserId: head.Id, ActorRole: head.Role), default);

@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Bell, MailCheck, Search, Send, Trash2 } from 'lucide-react'
@@ -67,7 +68,7 @@ const DISPATCH_FIELDS: readonly DispatchField[] = [
 
 function formatDateTime(raw: string): string {
   const parsed = new Date(raw)
-  return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleString('vi-VN')
+  return Number.isNaN(parsed.getTime()) ? raw : formatViDateTime(parsed)
 }
 
 function getNotificationTypeBadgeClass(type: string): string {
@@ -479,25 +480,6 @@ export function AdminNotificationsPage() {
                 hasActiveFilters
                   ? 'Thử điều chỉnh từ khóa hoặc bộ lọc loại thông báo, vai trò và trạng thái đọc.'
                   : 'Bấm Phát thông báo mới để gửi thông báo tới toàn bộ tài khoản hoặc nhóm vai trò.'
-              }
-              action={
-                hasActiveFilters ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      searchInput.reset('')
-                      resetParams(['q', 'type', 'role', 'read', 'page'])
-                    }}
-                    className={adminUi.btnSecondary}
-                  >
-                    Xóa bộ lọc
-                  </button>
-                ) : (
-                  <button type="button" onClick={handleOpenDispatch} className={adminUi.btnPrimary}>
-                    <Send className="size-4" strokeWidth={1.9} aria-hidden="true" />
-                    Phát thông báo mới
-                  </button>
-                )
               }
             />
           </div>

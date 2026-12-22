@@ -40,7 +40,11 @@ public sealed record ExamSetBankItemDto(
     List<string> PastSemesterCodes,
     bool HandedOverToCurrentSession,
     Guid? SessionSetId,
-    bool CanRevokeFromCurrentSession);
+    bool CanRevokeFromCurrentSession,
+    DateTime? SubmittedAt = null,
+    Guid? SubmissionBatchId = null,
+    string? StructureName = null,
+    bool IsSessionAssignment = false);
 
 public sealed class CreateCourseAuthoringAssignmentsRequest
 {
@@ -73,7 +77,8 @@ public sealed record CourseAuthoringAssignmentDto(
     int Rejected,
     int Approved,
     string? CourseCode = null,
-    string? CourseName = null);
+    string? CourseName = null,
+    int? ReadyDraftCount = null);
 
 public sealed record GetCourseAuthoringAssignmentsQuery(
     Guid CourseId,
@@ -207,6 +212,9 @@ public sealed class GetCourseAuthoringAssignmentsQueryHandler(IApplicationDbCont
                 a.SetCount,
                 a.Deadline,
                 a.Notes,
+                ReadyDraftCount = db.ExamSets.Count(e => e.AssignmentId == a.Id && e.IsActive && !e.IsSampleSet
+                    && e.Status == ExamSetStatus.Draft && e.Structure.TotalQuestions > 0
+                    && e.ExamSetQuestions.Count() == e.Structure.TotalQuestions),
                 a.AssignedAt
             })
             .ToListAsync(ct);
@@ -246,7 +254,8 @@ public sealed class GetCourseAuthoringAssignmentsQueryHandler(IApplicationDbCont
                 Rejected: statuses.Count(s => s == ExamSetStatus.Rejected),
                 Approved: statuses.Count(s => s == ExamSetStatus.Official),
                 CourseCode: course.Code,
-                CourseName: course.Name);
+                CourseName: course.Name,
+                ReadyDraftCount: a.ReadyDraftCount);
         }).ToList();
 
         return Result<List<CourseAuthoringAssignmentDto>>.Success(items);
@@ -509,7 +518,7 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
         }
 
         var query = db.ExamSets.AsNoTracking()
-            .Where(es => es.CourseId == request.CourseId && es.IsActive);
+            .Where(es => es.CourseId == request.CourseId && es.IsActive && !es.IsSampleSet);
 
         if (request.StructureId.HasValue && request.StructureId.Value != Guid.Empty)
         {
@@ -568,6 +577,9 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 es.CourseId,
                 es.StructureId,
                 StructureVersion = es.Structure.Version,
+                StructureName = es.Structure.Name,
+                es.SubmittedAt,
+                IsSessionAssignment = es.Assignment != null && es.Assignment.SessionId != null,
                 es.AssignmentId,
                 es.SetCode,
                 es.Status,
@@ -580,6 +592,30 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 ExpectedQuestionCount = es.Structure.TotalQuestions
             })
             .ToListAsync(ct);
+
+        // Keep revisions under the original independent submission, even across pages.
+        var independent = pageRows.Where(r => !r.AssignmentId.HasValue).Select(r => r.Id).ToList();
+        var batches = new Dictionary<Guid, Guid>();
+        if (isDeptHead && independent.Count > 0)
+        {
+            var logs = await db.AuditLogs.AsNoTracking()
+                .Where(a => a.EntityName == "ExamSet" && a.Action == "EXAM_SET_SUBMITTED_FOR_REVIEW"
+                    && a.EntityId.HasValue && independent.Contains(a.EntityId.Value) && a.NewValues != null)
+                .OrderBy(a => a.CreatedAt).ThenBy(a => a.Id)
+                .Select(a => new { Id = a.EntityId!.Value, a.NewValues }).ToListAsync(ct);
+            foreach (var log in logs.DistinctBy(a => a.Id))
+            {
+                try
+                {
+                    using var snapshot = JsonDocument.Parse(log.NewValues!);
+                    if (snapshot.RootElement.ValueKind == JsonValueKind.Object
+                        && snapshot.RootElement.TryGetProperty("SubmissionBatchId", out var key)
+                        && key.ValueKind == JsonValueKind.String && key.TryGetGuid(out var batch) && batch != Guid.Empty)
+                        batches[log.Id] = batch;
+                }
+                catch (JsonException) { /* Legacy snapshots remain individual submissions. */ }
+            }
+        }
 
         var creatorIds = pageRows
             .Where(r => r.CreatedBy.HasValue)
@@ -653,7 +689,11 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
                 PastSemesterCodes: pastSemesterCodes,
                 HandedOverToCurrentSession: currentSessionUsage is not null,
                 SessionSetId: currentSessionUsage?.Id,
-                CanRevokeFromCurrentSession: sessionIsRevocable && currentSessionUsage is not null && currentSessionUsage.TicketCount == 0);
+                CanRevokeFromCurrentSession: sessionIsRevocable && currentSessionUsage is not null && currentSessionUsage.TicketCount == 0,
+                SubmittedAt: row.SubmittedAt,
+                SubmissionBatchId: batches.TryGetValue(row.Id, out var batch) ? batch : null,
+                StructureName: row.StructureName,
+                IsSessionAssignment: row.IsSessionAssignment);
         }).ToList();
 
         var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);

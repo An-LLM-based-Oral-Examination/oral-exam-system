@@ -260,7 +260,8 @@ public sealed class GetOfficialExamSessionsQueryHandler(IApplicationDbContext co
                 .Select(es => new { es.CourseId, es.DurationMinutes })
                 .ToListAsync(cancellationToken))
                 .GroupBy(es => es.CourseId)
-                .ToDictionary(g => g.Key, g => g.First().DurationMinutes);
+                .Where(g => g.Count() == 1)
+                .ToDictionary(g => g.Key, g => g.Single().DurationMinutes);
 
         var sessions = rawSessions.Select(s =>
         {

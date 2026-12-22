@@ -1005,7 +1005,7 @@ public static class ExamPaperRules
     /// <summary>
     /// Ghi lịch sử sửa/duyệt/bàn giao Bộ đề hợp nhất vào bảng audit_logs (xóa bảng thừa exam_set_revisions).
     /// </summary>
-    public static async Task Record(IApplicationDbContext db, ExamSet set, Guid actor, string action, string? notes, CancellationToken ct)
+    public static async Task Record(IApplicationDbContext db, ExamSet set, Guid actor, string action, string? notes, CancellationToken ct, Guid? submissionBatchId = null)
     {
         var sequence = await db.AuditLogs.AsNoTracking()
             .CountAsync(a => a.EntityName == "ExamSet" && a.EntityId == set.Id, ct) + 1;
@@ -1016,6 +1016,7 @@ public static class ExamPaperRules
         var snapshot = JsonSerializer.Serialize(new
         {
             Sequence = sequence,
+            SubmissionBatchId = submissionBatchId,
             Action = action,
             Notes = notes,
             set.Id,

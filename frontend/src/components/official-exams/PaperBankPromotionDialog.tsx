@@ -2,9 +2,10 @@ import { useRef, useState } from 'react'
 import { BookOpenCheck, Check, LoaderCircle } from 'lucide-react'
 import { FormDialog, DialogFooter } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { SimilarityBadge } from './SimilarityBadge'
 import { cn } from '@/lib/utils'
 import { examPreparationService as service } from '@/services/examPreparation.service'
-import { preparationError, similarityTone } from '@/lib/examPreparation'
+import { preparationError } from '@/lib/examPreparation'
 import type { BankPromotionCandidate } from '@/types/examPreparation.types'
 import { ExamLoadError } from './ExamPreparationShared'
 import { toast } from '@/components/common/toastStore'
@@ -77,7 +78,7 @@ export function PaperBankPromotionDialog({
         Bộ đề đã được duyệt. Chọn câu mới để bổ sung vào ngân hàng chung; bỏ qua không ảnh hưởng kết
         quả duyệt.
       </p>
-      <div className="divide-y divide-[#CBD8E6] rounded-xl border border-[#9EB7D2] bg-white px-3">
+      <div className={cn(ds.dividedRows, 'rounded-xl border border-[#9EB7D2] bg-white px-3')}>
         {candidates.map((c) => (
           <div key={c.questionId} className="py-3">
             <label className="flex cursor-pointer items-start gap-3">
@@ -97,14 +98,7 @@ export function PaperBankPromotionDialog({
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold wrap-anywhere text-[#0F2854]">{c.title}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span
-                    className={cn(
-                      'rounded-full border px-2 py-0.5 text-xs font-bold tabular-nums',
-                      similarityTone(c.similarityPercent),
-                    )}
-                  >
-                    {c.similarityPercent}% tương đồng
-                  </span>
+                  <SimilarityBadge label="Tương đồng" percent={c.similarityPercent} />
                   <span className="text-xs font-semibold text-[#1E3A5F]">
                     {c.similarityPercent >= 80
                       ? 'Đề xuất không thêm'

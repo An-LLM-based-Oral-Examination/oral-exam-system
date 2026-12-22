@@ -181,6 +181,7 @@ public static partial class DevelopmentDataSeeder
             {
                 Guid? parentId = null;
                 var version = 1;
+                var groupId = spec.OfficialBlueprintId;
                 if (isPrn)
                 {
                     var latestPrn = courseOfficialStructures
@@ -189,9 +190,10 @@ public static partial class DevelopmentDataSeeder
                     if (latestPrn != null)
                     {
                         parentId = latestPrn.Id;
+                        groupId = latestPrn.BlueprintGroupId;
                         version = latestPrn.Version + 1;
                         // Tắt bản active cũ và thêm phiên bản kế tiếp trong cùng một SaveChangesAsync để thỏa isAuthorizedVersionSupersede của ExamPaperProtection.
-                        foreach (var oldStruct in courseOfficialStructures.Where(s => s.IsActive))
+                        foreach (var oldStruct in courseOfficialStructures.Where(s => s.IsActive && s.BlueprintGroupId == groupId))
                         {
                             oldStruct.IsActive = false;
                         }
@@ -201,6 +203,7 @@ public static partial class DevelopmentDataSeeder
                 var structure = new ExamStructure
                 {
                     Id = spec.OfficialBlueprintId,
+                    BlueprintGroupId = groupId,
                     CourseId = course.Id,
                     CreatedBy = DepartmentHeadUserId,
                     Name = spec.BlueprintName,

@@ -206,8 +206,7 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
             .Where(s => visibleCourseIds.Contains(s.CourseId) && s.StructureKind == ExamStructureKind.Official && s.IsActive)
             .OrderByDescending(s => s.Version)
             .ToListAsync(ct))
-            .GroupBy(s => s.CourseId)
-            .ToDictionary(g => g.Key, g => g.First());
+            .ToLookup(s => s.CourseId);
 
         var shiftsBySession = (await ExamPaperRules.ActiveRooms(db, visibleIds)
             .ToListAsync(ct))
@@ -304,7 +303,10 @@ public sealed class GetExamPreparationQueryHandler(IApplicationDbContext db) : I
                     sessionIsRevocable && ss.TicketCount == 0))
                 .ToList();
 
-            var activeCourseBlueprint = activeBlueprintsByCourse.GetValueOrDefault(x.CourseId);
+            var available = activeBlueprintsByCourse[x.CourseId];
+            var activeCourseBlueprint = x.ExamStructure is null
+                ? (available.Count() == 1 ? available.Single() : null)
+                : available.FirstOrDefault(v => v.BlueprintGroupId == x.ExamStructure.BlueprintGroupId);
             var effectiveBlueprint = x.ExamStructure ?? activeCourseBlueprint;
             int? blueprintVersion = effectiveBlueprint?.Version;
             int? blueprintDurationMinutes = effectiveBlueprint?.DurationMinutes;

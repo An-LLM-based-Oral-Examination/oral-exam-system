@@ -191,6 +191,7 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     fireEvent.click(await screen.findByRole('button', { name: /Xem bài/i }))
     fireEvent.click(await screen.findByRole('button', { name: /Chỉnh điểm/i }))
 

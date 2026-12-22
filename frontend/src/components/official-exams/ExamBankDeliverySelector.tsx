@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
 import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
@@ -464,7 +464,7 @@ export function ExamBankDeliverySelector({
             />
           ) : (
             <div className="overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
-              <div className="max-h-80 divide-y divide-[#E2ECF5] overflow-y-auto">
+              <div className={cn(ds.rowList, 'max-h-80 overflow-y-auto')}>
                 {items.map((item) => {
                   const isLockedSameSemester =
                     item.usedInCurrentSemester && !item.handedOverToCurrentSession
@@ -552,16 +552,13 @@ export function ExamBankDeliverySelector({
                       {isAlreadyInThisSession && item.canRevokeFromCurrentSession && (
                         <button
                           type="button"
-                          className={cn(
-                            ds.outlineButton,
-                            'h-8 border-[#c2415b] px-2.5 text-xs text-[#9f1239] hover:bg-[#fff1f3]',
-                          )}
+                          className={cn(ds.dangerOutlineButton, ds.listRowAction)}
                           onClick={() =>
                             setRevokeTarget({ examSetId: item.id, setCode: item.setCode })
                           }
                         >
                           <Undo2 className="size-3.5" aria-hidden="true" />
-                          Rút đề
+                          Thu hồi đề
                         </button>
                       )}
                     </div>
@@ -569,14 +566,12 @@ export function ExamBankDeliverySelector({
                 })}
               </div>
               {totalPages > 1 && (
-                <div className="border-t border-[#E2ECF5] px-3 py-2">
-                  <ListPagination
-                    label={`Trang ngân hàng (${totalCount} bộ đề)`}
-                    page={pageNumber}
-                    pageCount={totalPages}
-                    onPageChange={setPageNumber}
-                  />
-                </div>
+                <RowListPagination
+                  label={`Trang ngân hàng (${totalCount} bộ đề)`}
+                  page={pageNumber}
+                  pageCount={totalPages}
+                  onPageChange={setPageNumber}
+                />
               )}
             </div>
           )}
@@ -679,6 +674,7 @@ export function RevokeHandedOverSetDialog({
   onRevoked,
 }: RevokeHandedOverSetDialogProps) {
   const [reason, setReason] = useState('')
+  const [reasonError, setReasonError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const pendingRef = useRef(false)
@@ -688,7 +684,7 @@ export function RevokeHandedOverSetDialog({
     if (pendingRef.current) return
     const trimmed = reason.trim()
     if (!trimmed) {
-      setError('Vui lòng nhập lý do rút bộ đề khỏi kỳ thi.')
+      setReasonError('Vui lòng nhập lý do thu hồi đề.')
       return
     }
     pendingRef.current = true
@@ -696,7 +692,7 @@ export function RevokeHandedOverSetDialog({
     setError('')
     try {
       await examSetBankService.revokeHandedOverSet(sessionId, examSetId, trimmed)
-      toast.success(`Đã rút bộ đề ${setCode} khỏi kỳ thi.`)
+      toast.success(`Đã thu hồi đề ${setCode} khỏi kỳ thi.`)
       onRevoked()
     } catch (err) {
       const { status, text } = extractBankDeliveryError(err)
@@ -705,7 +701,7 @@ export function RevokeHandedOverSetDialog({
         /EXAM_SET_IN_USE_BY_TICKET|đã được gán cho thí sinh|đã gán cho thí sinh/i.test(text)
       ) {
         setError(
-          'Không thể rút bộ đề vì bộ đề này đã được gán cho thí sinh trong kỳ thi.',
+          'Không thể thu hồi đề vì đề này đã được gán cho thí sinh trong kỳ thi.',
         )
       } else {
         setError(preparationError(err))
@@ -718,8 +714,8 @@ export function RevokeHandedOverSetDialog({
 
   return (
     <FormDialog
-      title={`Rút bộ đề ${setCode}`}
-      eyebrow="Thu hồi bộ đề đã bàn giao"
+      title="Thu hồi đề"
+      eyebrow="Chuẩn bị đề thi"
       icon={ArchiveRestore}
       size="sm"
       nested={nested}
@@ -728,8 +724,9 @@ export function RevokeHandedOverSetDialog({
       footer={
         <SubmitDialogFooter
           form="revoke-handed-over-set-form"
-          label="Xác nhận rút đề"
-          busyLabel="Đang rút…"
+          label="Thu hồi đề"
+          danger
+          busyLabel="Đang thu hồi…"
           busy={busy}
           icon={Undo2}
           onCancel={onClose}
@@ -742,19 +739,29 @@ export function RevokeHandedOverSetDialog({
         onSubmit={(e) => void handleConfirm(e)}
         className="space-y-3"
       >
-        <p className="text-sm text-[#1E3A5F]">
-          Chỉ có thể rút bộ đề <strong>{setCode}</strong> khi Khảo thí chưa phát vé sử dụng bộ đề
-          này. Bộ đề sau khi rút vẫn được giữ nguyên trạng thái chính thức (đã duyệt) trong Ngân
-          hàng môn.
-        </p>
+        <div className="rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3.5 py-3 text-sm leading-relaxed text-[#1E3A5F]">
+          <p className="font-semibold wrap-anywhere text-[#0F2854]">
+            Thu hồi đề <strong>{setCode}</strong> khỏi kỳ thi?
+          </p>
+          <p className="mt-1">
+            Đề vẫn được giữ ở trạng thái đã duyệt trong ngân hàng đề.
+            Chỉ có thể thu hồi khi Khảo thí chưa phát vé sử dụng đề này.
+          </p>
+        </div>
         <TextareaField
-          label="Lý do rút bộ đề *"
-          placeholder="Ví dụ: Cập nhật thay thế bằng bộ đề phiên bản mới hơn"
+          label={<>Lý do thu hồi <span className="text-[#B8344B]">*</span></>}
+          labelAction={<span className="text-xs tabular-nums text-[#49698C]">{reason.length}/500</span>}
+          placeholder="Ví dụ: Cần sửa đáp án câu 2"
+          required
+          disabled={busy}
+          error={reasonError}
+          className="min-h-0 resize-none overflow-y-auto"
           value={reason}
           maxLength={500}
           rows={3}
           onChange={(e) => {
             setReason(e.target.value)
+            setReasonError('')
             setError('')
           }}
         />

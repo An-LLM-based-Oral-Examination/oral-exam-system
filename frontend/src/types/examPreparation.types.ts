@@ -205,6 +205,7 @@ export interface ExamPaper {
   yellowOverlapPercent?: number
   redOverlapQuestionCount?: number
   yellowOverlapQuestionCount?: number
+  overallSimilarityPercent?: number | null
   similarity?: PaperSimilarityReport | null
   questions: PaperQuestion[]
 }

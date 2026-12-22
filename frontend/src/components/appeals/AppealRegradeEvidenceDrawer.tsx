@@ -1,3 +1,4 @@
+import { drawerButtons } from '@/design/drawerButtons'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -448,14 +449,15 @@ export function AppealRegradeEvidenceDrawer({
               label="Tải lại bằng chứng phúc khảo"
               onClick={() => void loadEvidence()}
               busy={loading}
+              className={drawerButtons.icon}
             />
             <button
               type="button"
               onClick={handleCloseDrawer}
-              className={ds.outlineButton}
+              className={drawerButtons.icon}
               aria-label="Đóng ngăn bằng chứng"
             >
-              <X className="size-4" /> Đóng
+              <X className="size-4" />
             </button>
           </div>
         </header>
@@ -475,7 +477,7 @@ export function AppealRegradeEvidenceDrawer({
               <button
                 type="button"
                 onClick={() => void loadEvidence()}
-                className={ds.outlineButton}
+                className={drawerButtons.secondary}
               >
                 <RefreshCw className="size-3.5" /> Thử lại
               </button>
@@ -828,7 +830,7 @@ export function AppealRegradeEvidenceDrawer({
                         <th className="px-2 py-2 text-right font-bold">Tối đa</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2ECF5]">
+                    <tbody className={ds.dividedRows}>
                       {activeCriterionDetails.map((criterion) => {
                         const matchedIdx =
                           rubricMarkerIndexByCriterion.byId.get(

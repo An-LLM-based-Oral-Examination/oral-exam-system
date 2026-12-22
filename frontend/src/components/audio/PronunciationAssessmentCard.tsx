@@ -256,7 +256,7 @@ export function PronunciationAssessmentCard({
                 <span className="font-medium text-[#526D8F]">{metric.label}</span>
                 <span className={cn('font-bold', tone.text)}>{clamped.toFixed(1)}</span>
               </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E8EFF7]">
+              <div className="mt-1.5 progress-height w-full overflow-hidden rounded-full bg-[#E8EFF7]">
                 <div
                   className={cn('h-full rounded-full transition-all', tone.bar)}
                   style={{ width: `${clamped}%` }}

@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
@@ -96,7 +97,7 @@ function getTaskTypeLabel(taskType?: string | null): string {
 
 function formatDate(value: string): string {
   const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('vi-VN')
+  return Number.isNaN(parsed.getTime()) ? value : formatViDateTime(parsed)
 }
 
 export function DeadLetterQueuePage() {
@@ -412,7 +413,7 @@ export function DeadLetterQueuePage() {
         ) : (
           <div
             key={isAdmin ? `${status}-${flowType}` : undefined}
-            className={cn('divide-y', isAdmin ? 'divide-[#B5D0EA]' : 'divide-[#CBD8E6]')}
+            className={isAdmin ? 'divide-y divide-[#B5D0EA]' : ds.rowList}
           >
             {tasks.map((task) => {
               const normalizedStatus = task.status.trim().toLowerCase()

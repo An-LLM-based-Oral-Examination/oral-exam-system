@@ -1,14 +1,10 @@
+import { FilterDropMenu } from '@/components/common/FilterDropMenu'
+import { FilterSwitch } from '@/components/common/FilterSwitch'
+import { useCourseList } from '@/components/official-exams/useCourseList'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import {
-  AlertCircle,
-  CheckCircle2,
-  Pencil,
-  Plus,
-  Power,
-  Tag,
-  Trash2,
-} from 'lucide-react'
+import { AlertCircle, Pencil, Plus, Power, Tag, Trash2 } from 'lucide-react'
+import { shouldIgnoreRowClick } from '@/lib/interactiveRow'
 import { EmptyState } from '@/components/common/EmptyState'
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -100,7 +96,14 @@ function getApiErrorCode(error: unknown): { status?: number; codes: string[]; de
         if (normalized) codeSet.add(normalized)
       }
     }
-    for (const textField of [source.detail, source.Detail, source.title, source.Title, source.type, source.Type]) {
+    for (const textField of [
+      source.detail,
+      source.Detail,
+      source.title,
+      source.Title,
+      source.type,
+      source.Type,
+    ]) {
       if (typeof textField === 'string' && textField.trim()) {
         detailParts.push(textField.trim())
       }
@@ -142,7 +145,6 @@ export function CourseQuestionTypesPanel({
   const [items, setItems] = useState<CourseQuestionTypeDto[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [showInactive, setShowInactive] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<CourseQuestionTypeDto | null>(null)
   const [deletingItem, setDeletingItem] = useState<CourseQuestionTypeDto | null>(null)
@@ -154,7 +156,6 @@ export function CourseQuestionTypesPanel({
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [displayOrder, setDisplayOrder] = useState('1')
   const [archetypeCode, setArchetypeCode] = useState<QuestionArchetype>('ORAL_STANDARD')
   const [isActive, setIsActive] = useState(true)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -205,16 +206,19 @@ export function CourseQuestionTypesPanel({
     }
   }, [load])
 
-  const visibleItems = showInactive ? items : items.filter((item) => item.isActive)
+  const catalog = useCourseList(
+    items,
+    'Tìm mã, tên loại câu hỏi...',
+    (row) => [row.code, row.name, row.description].join(' '),
+    (row) => row.isActive,
+  )
   const activeCount = items.filter((item) => item.isActive).length
 
   function openCreateDialog() {
-    const nextOrder = items.reduce((max, item) => Math.max(max, item.displayOrder), 0) + 1
     setEditingItem(null)
     setCode('')
     setName('')
     setDescription('')
-    setDisplayOrder(String(nextOrder))
     setArchetypeCode('ORAL_STANDARD')
     setIsActive(true)
     setFieldErrors({})
@@ -227,7 +231,6 @@ export function CourseQuestionTypesPanel({
     setCode(item.code ?? '')
     setName(item.name)
     setDescription(item.description ?? '')
-    setDisplayOrder(String(item.displayOrder))
     setArchetypeCode(normalizeQuestionArchetype(item.archetypeCode))
     setIsActive(item.isActive)
     setFieldErrors({})
@@ -242,16 +245,12 @@ export function CourseQuestionTypesPanel({
     const nextErrors: Record<string, string> = {}
     const trimmedCode = code.trim()
     const trimmedName = name.trim()
-    const parsedOrder = Number(displayOrder)
 
     if (trimmedCode.length > 40) {
       nextErrors.code = 'Mã loại câu hỏi tối đa 40 ký tự (ví dụ: THEORY, CODE_READ).'
     }
     if (!trimmedName || trimmedName.length > 120) {
       nextErrors.name = 'Nhập tên loại câu hỏi (1–120 ký tự).'
-    }
-    if (!Number.isInteger(parsedOrder) || parsedOrder < 1 || parsedOrder > 999) {
-      nextErrors.displayOrder = 'Thứ tự hiển thị phải là số nguyên từ 1 đến 999.'
     }
 
     setFieldErrors(nextErrors)
@@ -266,7 +265,7 @@ export function CourseQuestionTypesPanel({
           code: trimmedCode || null,
           name: trimmedName,
           description: description.trim() || null,
-          displayOrder: parsedOrder,
+          displayOrder: editingItem.displayOrder,
           isActive,
           archetypeCode,
         })
@@ -276,7 +275,7 @@ export function CourseQuestionTypesPanel({
           code: trimmedCode || null,
           name: trimmedName,
           description: description.trim() || null,
-          displayOrder: parsedOrder,
+          displayOrder: items.reduce((max, item) => Math.max(max, item.displayOrder), 0) + 1,
           archetypeCode,
         })
         toast.success(`Đã thêm loại câu hỏi "${trimmedName}".`)
@@ -312,7 +311,7 @@ export function CourseQuestionTypesPanel({
     }
   }
 
-  async function handleToggleActive(item: CourseQuestionTypeDto, nextActive: boolean) {
+  async function deactivateAfterDeleteConflict(item: CourseQuestionTypeDto) {
     if (togglePendingRef.current) return
     togglePendingRef.current = true
     setTogglingId(item.id)
@@ -322,14 +321,10 @@ export function CourseQuestionTypesPanel({
         name: item.name,
         description: item.description,
         displayOrder: item.displayOrder,
-        isActive: nextActive,
+        isActive: false,
         archetypeCode: normalizeQuestionArchetype(item.archetypeCode),
       })
-      toast.success(
-        nextActive
-          ? `Đã kích hoạt lại loại câu hỏi "${item.name}".`
-          : `Đã ngừng kích hoạt loại câu hỏi "${item.name}".`,
-      )
+      toast.success('Đã ngừng sử dụng loại câu hỏi "' + item.name + '".')
       if (!isMountedRef.current) return
       setDeletingItem(null)
       setDeleteConflictInUse(false)
@@ -383,20 +378,13 @@ export function CourseQuestionTypesPanel({
     <section className={ds.section}>
       <SectionHeader
         icon={Tag}
-        title="Danh mục Loại câu hỏi thi thật"
+        title="Loại câu hỏi"
         badge={`${activeCount}/${items.length} hoạt động`}
-        hint="Phân loại câu hỏi theo đặc thù môn học để gắn vào từng vị trí của Khung đề thi thật và ngân hàng câu hỏi thi thật."
+        hint="Quản lý các dạng câu hỏi."
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2 text-xs font-semibold text-[#1E3A5F]">
-              <input
-                type="checkbox"
-                checked={showInactive}
-                onChange={(e) => setShowInactive(e.target.checked)}
-                className="size-4 accent-[#1C4D8D]"
-              />
-              Hiện loại ngừng hoạt động
-            </label>
+            {catalog.visibilitySwitch}
+            {catalog.search}
             <RefreshButton onClick={() => void load()} busy={loading} />
             <button type="button" className={ds.primaryButton} onClick={openCreateDialog}>
               <Plus className="size-4" aria-hidden="true" />
@@ -423,165 +411,136 @@ export function CourseQuestionTypesPanel({
 
       {loading ? (
         <LoadingState />
-      ) : error && items.length === 0 ? null : visibleItems.length === 0 ? (
-        <div className="p-6">
-          {items.length > 0 && !showInactive ? (
-            <EmptyState
-              icon={Tag}
-              title="Không có loại câu hỏi nào đang hoạt động"
-              description={`Tất cả ${items.length} loại câu hỏi của môn ${courseCode} hiện đang ở trạng thái ngừng hoạt động.`}
-              action={
-                <button
-                  type="button"
-                  className={ds.outlineButton}
-                  onClick={() => setShowInactive(true)}
-                >
-                  Hiện loại ngừng hoạt động
-                </button>
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={Tag}
-              title="Chưa có loại câu hỏi nào"
-              description={`Thêm ít nhất 1 loại câu hỏi (ví dụ: Lý thuyết cốt lõi, Đọc hiểu mã nguồn, Tình huống thiết kế) cho môn ${courseCode} trước khi cấu hình Khung đề thi thật.`}
-              action={
-                <button type="button" className={ds.primaryButton} onClick={openCreateDialog}>
-                  <Plus className="size-4" aria-hidden="true" />
-                  Thêm loại câu hỏi đầu tiên
-                </button>
-              }
-            />
-          )}
+      ) : error && !items.length ? null : !catalog.rows.length ? (
+        <div className={ds.sectionBody}>
+          <EmptyState
+            icon={Tag}
+            title={
+              items.length ? 'Không tìm thấy loại câu hỏi phù hợp' : 'Chưa có loại câu hỏi nào'
+            }
+          />
         </div>
       ) : (
-        <div className="overflow-x-auto px-3 pb-5 pt-3 sm:px-4">
-          <table className="w-full min-w-[780px] table-fixed border-collapse text-left text-sm lg:min-w-0">
-            <colgroup>
-              <col className="w-[46px]" />
-              <col className="w-[22%]" />
-              <col className="w-[15%]" />
-              <col className="w-[17%]" />
-              <col className="w-[72px]" />
-              <col className="w-[104px]" />
-              <col className="w-[196px]" />
-            </colgroup>
-            <thead>
-              <tr className="border-b-[1.5px] border-[#78A5D4] bg-[#E3F0FC] text-xs font-bold uppercase tracking-wide text-[#153661]">
-                <th className="py-2.5 pr-2 pl-2 whitespace-nowrap">STT</th>
-                <th className="py-2.5 pr-2">Mã &amp; Tên loại câu hỏi</th>
-                <th className="py-2.5 pr-2 whitespace-nowrap">Kiểu bài</th>
-                <th className="py-2.5 pr-2">Mô tả</th>
-                <th className="py-2.5 pr-2 whitespace-nowrap">Đang dùng</th>
-                <th className="py-2.5 pr-2 whitespace-nowrap">Trạng thái</th>
-                <th className="py-2.5 pr-2 text-right whitespace-nowrap">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#B5D0EA]">
-              {visibleItems.map((item) => {
-                const cannotDelete = isDeleteBlockedByFlag(item)
-                const archMeta = getArchetypeMeta(item.archetypeCode)
-                return (
-                <tr key={item.id} className={cn('transition-colors hover:bg-[#EEF6FE]', !item.isActive && 'bg-[#F4F8FC]')}>
-                  <td className="py-2.5 pr-2 pl-2 whitespace-nowrap text-xs font-bold text-[#0F2854] tabular-nums">
-                    #{item.displayOrder}
-                  </td>
-                  <td className="py-2.5 pr-2 break-words">
-                    <div className="flex flex-wrap items-center gap-1">
+        <table className="block w-full table-fixed lg:min-w-0">
+          <thead className="sr-only">
+            <tr>
+              <th>Loại câu hỏi</th>
+              <th>Dạng câu hỏi</th>
+              <th>Lượt dùng</th>
+              <th className="whitespace-nowrap">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody className={cn('block', ds.rowList)}>
+            {catalog.rows.map((item) => {
+              const cannotDelete = isDeleteBlockedByFlag(item)
+              const archMeta = getArchetypeMeta(item.archetypeCode)
+              return (
+                <tr
+                  key={item.id}
+                  onClick={(event) => {
+                    if (!togglingId && !shouldIgnoreRowClick(event)) openEditDialog(item)
+                  }}
+                  className={cn(
+                    ds.dividedListRow,
+                    'flex flex-wrap items-center gap-3 transition-colors lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(10rem,22%)_6rem_auto]',
+                    !togglingId && 'cursor-pointer hover:bg-[#EBF5FC]',
+                  )}
+                >
+                  <td className="min-w-0 basis-full wrap-anywhere">
+                    <div className="flex flex-wrap items-center gap-2">
                       {item.code && (
-                        <span className="rounded-md border border-[#9EB7D2] bg-[#E7F3FB] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#1C4D8D]">
+                        <span className="inline-flex max-w-full rounded-lg border border-[#9EB7D2] bg-[#E7F3FB] px-2.5 py-1 font-mono text-sm font-bold text-[#1C4D8D]">
                           {item.code}
                         </span>
                       )}
-                      <span className="text-xs leading-snug font-bold text-[#0F2854] sm:text-sm">
-                        {item.name}
+                      <span className={item.isActive ? ds.successChip : ds.mutedChip}>
+                        {item.isActive ? 'Hoạt động' : 'Ngừng sử dụng'}
                       </span>
                     </div>
+                    <p className="mt-2 text-base leading-snug font-bold text-[#0F2854]">
+                      {item.name}
+                    </p>
+                    {item.description && (
+                      <p
+                        className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#1E3A5F]"
+                        title={item.description}
+                      >
+                        {item.description}
+                      </p>
+                    )}
                   </td>
-                  <td className="py-2.5 pr-2">
+                  <td className="min-w-0 space-y-1">
+                    <span className="block text-xs font-semibold text-[#1E3A5F]">Dạng câu hỏi</span>
                     <span
                       className={cn(
                         ARCHETYPE_BADGE_CLASSES[archMeta.badgeTone],
-                        'max-w-full px-2 py-0.5 text-[11px] leading-tight whitespace-normal break-words',
+                        'max-w-full px-2 py-1 text-xs wrap-anywhere whitespace-normal',
                       )}
                       title={archMeta.description}
                     >
                       {archMeta.shortLabel}
                     </span>
-                  </td>
-                  <td className="py-2.5 pr-2 text-xs leading-snug break-words text-[#1E3A5F]">
-                    {item.description?.trim() ? item.description : '—'}
-                  </td>
-                  <td className="py-2.5 pr-2 whitespace-nowrap text-xs font-semibold text-[#0F2854] tabular-nums">
-                    {item.usageCount} lượt
-                  </td>
-                  <td className="py-2.5 pr-2">
-                    {item.isActive ? (
-                      <span className={cn(ds.successChip, 'px-2 py-0.5 text-[11px] whitespace-nowrap')}>
-                        <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
-                        Hoạt động
-                      </span>
-                    ) : (
-                      <span className={cn(ds.mutedChip, 'px-2 py-0.5 text-[11px] whitespace-nowrap')}>
-                        Ngừng
-                      </span>
+                    {(archMeta.supportsAudioStimulus || archMeta.supportsSubItems) && (
+                      <p className="text-xs text-[#1E3A5F]">
+                        {[
+                          archMeta.supportsAudioStimulus && 'Hỗ trợ âm thanh',
+                          archMeta.supportsSubItems && 'Nhiều ý',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
                     )}
                   </td>
-                  <td className="py-2.5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        disabled={Boolean(togglingId)}
-                        className={cn(ds.outlineButton, 'h-8 gap-1 px-2 text-xs whitespace-nowrap')}
-                        onClick={() => openEditDialog(item)}
-                      >
-                        <Pencil className="size-3" aria-hidden="true" />
-                        Sửa
-                      </button>
-                      <button
-                        type="button"
-                        className={cn(
-                          ds.outlineButton,
-                          'h-8 gap-1 px-2 text-xs whitespace-nowrap',
-                          cannotDelete && item.isActive && 'border-[#1C4D8D] bg-[#E7F3FB] text-[#0F2854]',
-                        )}
-                        disabled={Boolean(togglingId)}
-                        onClick={() => void handleToggleActive(item, !item.isActive)}
-                      >
-                        <Power className="size-3" aria-hidden="true" />
-                        {item.isActive ? 'Tắt' : 'Bật'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(togglingId) || cannotDelete}
-                        aria-label={`Xóa loại câu hỏi ${item.name}`}
-                        title={
-                          cannotDelete
-                            ? 'Loại câu hỏi đang được sử dụng — hãy dùng nút Tắt để ngừng hoạt động'
-                            : `Xóa loại câu hỏi ${item.name}`
-                        }
-                        className={cn(
-                          ds.dangerOutlineButton,
-                          'h-8 gap-1 px-2 text-xs whitespace-nowrap disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
-                        )}
-                        onClick={() => {
-                          setDeleteError('')
-                          setDeleteConflictInUse(false)
-                          setDeletingItem(item)
-                        }}
-                      >
-                        <Trash2 className="size-3" aria-hidden="true" />
-                        Xóa
-                      </button>
-                    </div>
+                  <td className="space-y-1">
+                    <span className="block text-xs font-semibold text-[#1E3A5F]">Lượt dùng</span>
+                    <span className="block text-sm font-bold text-[#0F2854] tabular-nums">
+                      {item.usageCount}
+                    </span>
+                  </td>
+                  <td
+                    data-row-click-ignore="true"
+                    className="ml-auto flex flex-wrap items-center justify-end gap-2"
+                  >
+                    <button
+                      type="button"
+                      disabled={Boolean(togglingId)}
+                      className={cn(ds.outlineButton, ds.listRowAction, 'gap-1.5')}
+                      onClick={() => openEditDialog(item)}
+                    >
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      Sửa
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(togglingId) || cannotDelete}
+                      aria-label={`Xóa loại câu hỏi ${item.name}`}
+                      title={
+                        cannotDelete
+                          ? 'Không thể xóa loại câu hỏi đang được sử dụng.'
+                          : `Xóa loại câu hỏi ${item.name}`
+                      }
+                      className={cn(
+                        ds.dangerOutlineButton,
+                        ds.listRowAction,
+                        'gap-1.5 disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                      )}
+                      onClick={() => {
+                        setDeleteError('')
+                        setDeleteConflictInUse(false)
+                        setDeletingItem(item)
+                      }}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      Xóa
+                    </button>
                   </td>
                 </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+              )
+            })}
+          </tbody>
+        </table>
       )}
+      {!loading && catalog.pagination}
 
       {dialogOpen && (
         <FormDialog
@@ -607,7 +566,7 @@ export function CourseQuestionTypesPanel({
             onSubmit={(e) => void handleSubmit(e)}
             className="space-y-4"
           >
-            <div className="grid gap-3 sm:grid-cols-2 sm:items-start">
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:items-start">
               <div className="min-w-0">
                 <label
                   htmlFor="qt-code"
@@ -620,93 +579,69 @@ export function CourseQuestionTypesPanel({
                   type="text"
                   maxLength={40}
                   value={code}
-                  placeholder="VD: THEORY, CODE_READ"
+                  placeholder="VD: THEORY"
                   onChange={(e) => {
                     setCode(e.target.value)
                     setFieldErrors((prev) => ({ ...prev, code: '' }))
                   }}
-                  className={cn(ds.field, 'mt-1.5 font-mono', fieldErrors.code && fieldInvalidClass)}
+                  className={cn(
+                    ds.field,
+                    'mt-1.5 font-mono',
+                    fieldErrors.code && fieldInvalidClass,
+                  )}
                 />
                 <FieldError message={fieldErrors.code} />
               </div>
               <div className="min-w-0">
                 <label
-                  htmlFor="qt-order"
-                  className={cn(fieldLabelClass(Boolean(fieldErrors.displayOrder)), 'block')}
+                  htmlFor="qt-name"
+                  className={cn(fieldLabelClass(Boolean(fieldErrors.name)), 'block')}
                 >
-                  Thứ tự hiển thị <span className="text-[#c2415b]">*</span>
+                  Tên loại câu hỏi <span className="text-[#c2415b]">*</span>
                 </label>
                 <input
-                  id="qt-order"
-                  type="number"
-                  min={1}
-                  max={999}
-                  step={1}
-                  value={displayOrder}
+                  id="qt-name"
+                  type="text"
+                  maxLength={120}
+                  value={name}
+                  placeholder="VD: Lý thuyết cốt lõi"
                   onChange={(e) => {
-                    setDisplayOrder(e.target.value)
-                    setFieldErrors((prev) => ({ ...prev, displayOrder: '' }))
+                    setName(e.target.value)
+                    setFieldErrors((prev) => ({ ...prev, name: '' }))
                   }}
-                  className={cn(
-                    ds.field,
-                    'mt-1.5 tabular-nums',
-                    fieldErrors.displayOrder && fieldInvalidClass,
-                  )}
+                  className={cn(ds.field, 'mt-1.5', fieldErrors.name && fieldInvalidClass)}
                 />
-                <FieldError message={fieldErrors.displayOrder} />
+                <FieldError message={fieldErrors.name} />
               </div>
             </div>
 
             <div>
-              <label htmlFor="qt-name" className={fieldLabelClass(Boolean(fieldErrors.name))}>
-                Tên loại câu hỏi <span className="text-[#c2415b]">*</span>
-              </label>
-              <input
-                id="qt-name"
-                type="text"
-                maxLength={120}
-                value={name}
-                placeholder="VD: Lý thuyết cốt lõi"
-                onChange={(e) => {
-                  setName(e.target.value)
-                  setFieldErrors((prev) => ({ ...prev, name: '' }))
-                }}
-                className={cn(ds.field, 'mt-1.5', fieldErrors.name && fieldInvalidClass)}
-              />
-              <FieldError message={fieldErrors.name} />
-            </div>
-
-            <div>
-              <label
-                htmlFor="qt-archetype"
-                className={fieldLabelClass(Boolean(fieldErrors.archetypeCode))}
-              >
-                Kiểu bài học thuật chuẩn <span className="text-[#c2415b]">*</span>
-              </label>
-              <select
-                id="qt-archetype"
+              <span className={fieldLabelClass(Boolean(fieldErrors.archetypeCode))}>
+                Dạng câu hỏi <span className="text-[#c2415b]">*</span>
+              </span>
+              <FilterDropMenu
+                label="Dạng câu hỏi"
+                className="mt-1.5"
+                disabled={saving}
+                invalid={Boolean(fieldErrors.archetypeCode)}
                 value={archetypeCode}
-                onChange={(e) => {
-                  setArchetypeCode(normalizeQuestionArchetype(e.target.value))
+                menuMinWidth={0}
+                wrapOptions
+                options={QUESTION_ARCHETYPE_OPTIONS.map(({ code, label }) => ({ value: code, label }))}
+                onChange={(value) => {
+                  setArchetypeCode(normalizeQuestionArchetype(value))
                   setFieldErrors((prev) => ({ ...prev, archetypeCode: '' }))
                   setFormError('')
                 }}
-                className={cn(ds.field, 'mt-1.5', fieldErrors.archetypeCode && fieldInvalidClass)}
-              >
-                {QUESTION_ARCHETYPE_OPTIONS.map((option) => (
-                  <option key={option.code} value={option.code}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1.5 rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3 py-2 text-xs leading-relaxed text-[#1E3A5F]">
+              />
+              <p className="mt-1.5 text-xs leading-relaxed text-[#365579]">
                 {getArchetypeMeta(archetypeCode).description}
               </p>
               {editingItem && (editingItem.usageCount > 0 || editingItem.canDelete === false) && (
                 <p className="mt-1.5 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3 py-2 text-xs font-medium text-[#855209]">
                   Loại câu hỏi này đang được tham chiếu
                   {editingItem.usageCount > 0 ? ` (${editingItem.usageCount} lượt)` : ''}. Việc đổi
-                  sang kiểu bài học thuật khác sẽ bị hệ thống chặn để bảo toàn dữ liệu đề thi đã có.
+                  dạng câu hỏi sẽ bị chặn để bảo toàn đề thi đã có.
                 </p>
               )}
               {fieldErrors.archetypeCode && (
@@ -718,7 +653,8 @@ export function CourseQuestionTypesPanel({
 
             <TextareaField
               label="Mô tả ngắn"
-              placeholder="Mô tả mục tiêu đánh giá của loại câu hỏi này (không bắt buộc)"
+              placeholder="Mục tiêu đánh giá (không bắt buộc)"
+              className="h-auto min-h-0 resize-none overflow-y-auto leading-5"
               value={description}
               maxLength={500}
               rows={3}
@@ -726,15 +662,22 @@ export function CourseQuestionTypesPanel({
             />
 
             {editingItem && (
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#CBD8E6] bg-[#F4FBFD] px-3.5 py-2.5 text-sm font-semibold text-[#0F2854]">
-                <input
-                  type="checkbox"
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#CBD8E6] pt-3">
+                <div className="min-w-0 flex-1 basis-52">
+                  <p className="text-sm font-bold text-[#0F2854]">Trạng thái sử dụng</p>
+                  <p className="mt-1 text-xs text-[#365579]">
+                    {isActive
+                      ? 'Có thể chọn khi tạo khung đề và câu hỏi mới.'
+                      : 'Ẩn khỏi danh sách chọn khi tạo khung đề và câu hỏi mới.'}
+                  </p>
+                </div>
+                <FilterSwitch
                   checked={isActive}
-                  onChange={(e) => setIsActive(e.target.checked)}
-                  className="size-4 accent-[#1C4D8D]"
+                  onChange={setIsActive}
+                  label={isActive ? 'Hoạt động' : 'Ngừng sử dụng'}
+                  title="Cho phép sử dụng loại câu hỏi này"
                 />
-                Đang hoạt động (cho phép chọn vào Khung đề và câu hỏi mới)
-              </label>
+              </div>
             )}
 
             {formError && (
@@ -776,7 +719,7 @@ export function CourseQuestionTypesPanel({
                 <button
                   type="button"
                   disabled={deleteBusy || togglingId === deletingItem.id}
-                  onClick={() => void handleToggleActive(deletingItem, false)}
+                  onClick={() => void deactivateAfterDeleteConflict(deletingItem)}
                   className={cn(ds.outlineButton, 'h-9 text-xs')}
                 >
                   <Power className="size-3.5" aria-hidden="true" />

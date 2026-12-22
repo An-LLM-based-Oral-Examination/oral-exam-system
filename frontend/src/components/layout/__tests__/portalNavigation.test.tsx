@@ -52,6 +52,8 @@ describe('portal navigation boundaries', () => {
         '/lecturer/question-bank',
         '/lecturer/exam-authoring',
         '/lecturer/audit',
+        '/lecturer/appeals',
+        '/lecturer/question-bank?view=bank',
       ],
     ],
     [
@@ -59,10 +61,10 @@ describe('portal navigation boundaries', () => {
       [
         '/department-head/dashboard',
         '/department-head/courses',
-        '/department-head/lecturer-assignments',
+        '/department-head/question-bank',
+        '/department-head/exam-structures?view=bank',
         '/department-head/question-review',
         '/department-head/exam-structures',
-        '/department-head/ai-calibration',
       ],
     ],
     ['Proctor', ['/proctor']],

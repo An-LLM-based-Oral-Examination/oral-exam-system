@@ -2316,17 +2316,6 @@ export function ExaminationOfficerExamManagementPage() {
                       ? 'Hãy kiểm tra danh sách môn mở giảng dạy trong học kỳ hoặc chuyển sang xem tất cả học kỳ.'
                       : 'Thử thay đổi từ khóa hoặc bộ lọc trạng thái môn học.'
                   }
-                  action={
-                    semesterFilter !== 'ALL' && sessions.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => handleSemesterFilterChange('ALL')}
-                        className={eoUi.btnOutline}
-                      >
-                        Xem tất cả học kỳ
-                      </button>
-                    ) : undefined
-                  }
                 />
               ) : (
                 <div

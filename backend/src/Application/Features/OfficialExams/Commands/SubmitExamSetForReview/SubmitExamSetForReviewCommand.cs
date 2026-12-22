@@ -9,4 +9,5 @@ public sealed record SubmitExamSetForReviewCommand(
     Guid ActorUserId,
     string? ActorRole = null,
     bool ChangeAssignment = false,
-    Guid? AssignmentId = null) : IRequest<Result>;
+    Guid? AssignmentId = null,
+    Guid? SubmissionBatchId = null) : IRequest<Result>;

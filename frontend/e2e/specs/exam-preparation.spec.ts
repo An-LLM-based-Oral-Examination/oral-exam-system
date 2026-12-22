@@ -301,6 +301,7 @@ for (const viewport of [
     await expect(
       page.getByRole('heading', { name: 'Chuẩn bị đề thi', exact: true, level: 2 }),
     ).toBeVisible()
+    await page.getByRole('tab', { name: /^Đang chuẩn bị/ }).click()
     await page.getByRole('link', { name: /Thi cuối kỳ PRN231/ }).click()
     await expect(page.getByRole('heading', { name: 'Danh sách bộ đề' })).toBeVisible()
     const url = page.url()
@@ -315,10 +316,11 @@ for (const viewport of [
     await expect(drawer.getByText('Rubric câu 2', { exact: true })).toBeVisible()
     const similarity = drawer.getByRole('region', { name: 'Tương đồng bộ đề' })
     await expect(similarity.getByText('78%', { exact: true })).toBeVisible()
-    await expect(similarity.getByText('Tương đồng cao · PRN-RE-03')).toBeVisible()
-    await expect(drawer.getByRole('tab', { name: /Câu 2 · 90%/ })).toBeVisible()
-    await similarity.getByText('Xem câu đối chiếu', { exact: true }).click()
-    await expect(similarity.getByText('Nội dung đối chiếu 2', { exact: true })).toBeVisible()
+    await expect(drawer.getByText('Tương đồng cao · PRN-RE-03')).toBeVisible()
+    await expect(drawer.getByRole('tab', { name: /Câu 2 Tương đồng 90%/ })).toBeVisible()
+    const comparison = drawer.getByRole('region', { name: 'Đối chiếu câu hỏi' })
+    await comparison.getByText('Xem câu đối chiếu', { exact: true }).click()
+    await expect(comparison.getByText('Nội dung đối chiếu 2', { exact: true })).toBeVisible()
     expect(page.url()).toBe(url)
     await expect.poll(() => drawer.evaluate((e) => e.scrollWidth <= e.clientWidth + 2)).toBe(true)
     await page.screenshot({
@@ -332,11 +334,12 @@ for (const viewport of [
     await drawer.getByRole('button', { name: 'Đóng bộ đề', exact: true }).click()
     await page.getByRole('button', { name: 'Xem khung đề', exact: true }).click()
     const dialog = page.getByRole('dialog', {
-      name: `Khung đề v1: ${blue.name}`,
+      name: 'Xem khung đề',
       exact: true,
     })
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByText('Phần 1 · Vấn đáp kiến trúc')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Chọn khung đề' })).toContainText(blue.name + ' · v1')
+    await expect(dialog.getByText(/Phần 1.*Vấn đáp kiến trúc/)).toBeVisible()
     await expect(
       dialog.getByRole('link', { name: 'Chỉnh sửa tại Khung đề thi thật', exact: true }),
     ).toHaveAttribute(

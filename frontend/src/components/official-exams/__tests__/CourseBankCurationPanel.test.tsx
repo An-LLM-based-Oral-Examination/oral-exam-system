@@ -109,7 +109,7 @@ describe('CourseBankCurationPanel — direct ?view=curation error handling', () 
 
     render(<CourseBankCurationPanel />)
 
-    expect(await screen.findByText('Cần đối chiếu (70%–79%) · 79.9%')).toBeInTheDocument()
+    expect(await screen.findByText('Cần đối chiếu · 79.9%')).toBeInTheDocument()
     expect(screen.getByText('79.9%')).toBeInTheDocument()
     expect(screen.queryByText('80%')).toBeNull()
     expect(screen.queryByText(/·\s*80%/)).toBeNull()

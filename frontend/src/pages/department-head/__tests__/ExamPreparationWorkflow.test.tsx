@@ -43,9 +43,6 @@ vi.mock('@/services/examPreparation.service', () => ({
     updateAssignment: vi.fn(),
     deleteAssignment: vi.fn(),
     handOver: vi.fn(),
-    createSamplePaper: vi.fn(),
-    updateSamplePaper: vi.fn(),
-    deleteSamplePaper: vi.fn(),
     getBankCurationCandidates: vi.fn(),
     decideBankCuration: vi.fn(),
   },
@@ -453,12 +450,17 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(screen.queryByRole('tab', { name: /Bản nháp/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Xem bộ đề DE-DRAFT' })).toBeNull()
     const all = screen.getByRole('tab', { name: /^Tất cả/ })
+    expect(screen.getByRole('tab', { name: /^Chờ duyệt/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(all)
     expect(all).toHaveAttribute('aria-selected', 'true')
     expect(within(all).getByText('2')).toBeTruthy()
   })
 
   it('defaults to current semester and links the request to its detail', async () => {
     mount(base)
+    expect(await screen.findByRole('tab', { name: /^Chưa cấu hình/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
+    expect(screen.getByRole('tab', { name: /^Tất cả/ })).toHaveAttribute('aria-selected', 'true')
     const row = await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })
     expect(row).toHaveAttribute('href', `${base}/session`)
     expect(screen.getByRole('button', { name: 'Học kỳ' })).toHaveTextContent('Fall 2026')
@@ -490,13 +492,46 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     const drawer = await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' })
+    expect(drawer).not.toHaveAttribute('aria-modal', 'true')
     expect(within(drawer).getByText('Nội dung câu 1')).toBeTruthy()
     fireEvent.click(within(drawer).getByRole('tab', { name: /^Câu 2/ }))
     expect(within(drawer).getByText('Nội dung câu 2')).toBeTruthy()
     expect(within(drawer).getByText('Đáp án câu 2')).toBeTruthy()
     expect(within(drawer).getByText('Rubric câu 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem bộ đề DE-02' }))
+    const nextDrawer = await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' })
+    expect(within(nextDrawer).getByRole('heading', { name: 'DE-02' })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent(`${base}/session`)
   })
+  it('keeps question numbering, weighted items and seen progress across sections', async () => {
+    stored[0].questions.forEach((q, index) => {
+      q.sectionOrderIndex = index ? 2 : 1
+      q.sectionTitle = index ? 'Thực hành' : 'Lý thuyết'
+      q.maxPoints = [4, 3, 3][index]
+    })
+    stored[0].questions[1].items = [1, 2].map(i => ({
+      id: 'item-' + i, orderIndex: i, internalWeight: i, promptText: 'Nội dung ý ' + i,
+      expectedAnswer: 'Đáp án ý ' + i, scoringNotes: null, promptTtsAudioKey: null,
+    }))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    const drawer = within(await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' }))
+    expect(drawer.queryByRole('tab', { name: /^Câu 2/ })).toBeNull()
+    fireEvent.click(drawer.getByRole('button', { name: 'Phần thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Thực hành/ }))
+    expect(drawer.getByText('6.00 đ')).toBeInTheDocument()
+    expect(drawer.getByRole('tab', { name: /^Câu 2/ })).toHaveAttribute('aria-selected', 'true')
+    expect(drawer.getByText('1.00 đ')).toBeInTheDocument()
+    fireEvent.click(drawer.getByRole('tab', { name: 'Ý 2' }))
+    expect(drawer.getByText('2.00 đ')).toBeInTheDocument()
+    expect(drawer.getByText('Đáp án ý 2')).toBeInTheDocument()
+    expect(drawer.getAllByText('Nội dung câu 2')).toHaveLength(1)
+    expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '2')
+    fireEvent.click(drawer.getByRole('tab', { name: /^Câu 3/ }))
+    expect(drawer.queryByText('Đáp án ý 2')).toBeNull()
+    expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '3')
+  })
+
   it('advances to the next pending set and closes after approving the last one', async () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
@@ -600,6 +635,11 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     fireEvent.click(await screen.findByRole('tab', { name: /^Câu 2/ }))
     expect(await screen.findByText('Tương đồng rất cao · DE-CU')).toBeTruthy()
+    const overall = screen.getByRole('region', { name: 'Tương đồng bộ đề' })
+    expect(within(overall).getByText('80%')).toBeInTheDocument()
+    expect(within(screen.getByRole('tab', { name: /^Câu 2/ })).getByText('100%')).toBeInTheDocument()
+    expect(within(screen.getByRole('tab', { name: /^Câu 1/ })).getByText('chưa có dữ liệu')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lịch sử xử lý' })).toBeNull()
     fireEvent.click(screen.getByText('Xem câu đối chiếu'))
     expect(screen.getByText('Nội dung đối chiếu')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).not.toBeDisabled()
@@ -765,7 +805,12 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     expect(screen.queryByText('Phản hồi cũ')).toBeNull()
     expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).toBeInTheDocument()
-    expect(screen.getByText(/Đã bàn giao \d{2}:\d{2}/)).toBeTruthy()
+    const header = screen.getByRole('progressbar', { name: 'Tiến độ chuẩn bị đề' }).closest('header')!
+    expect(within(header).getByText(/^Hạn bàn giao/)).toBeVisible()
+    const timestamp = within(header).getByText(/24\/11\/2026/)
+    expect(timestamp).toBeVisible()
+    expect(timestamp.parentElement).toHaveTextContent(/Đã bàn giao\s*\d{2}:\d{2}/)
+    expect(within(header).queryByText('Chi tiết bàn giao')).toBeNull()
     expect(screen.queryByRole('button', { name: /Bàn giao \(/ })).toBeNull()
     cleanup()
 
@@ -795,6 +840,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     stored[0].structureId = 'old'
     stored[1].status = 'OFFICIAL'
     mount()
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đã duyệt/ }))
     expect(await screen.findByText('Cấu trúc cũ')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Bàn giao (1/2)' })).toBeDisabled()
   })
@@ -995,9 +1041,16 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
     const viewDialog = await screen.findByRole('dialog', {
-      name: /Khung đề v2: Khung đề thi thật PRN231/,
+      name: 'Xem khung đề',
     })
-    expect(within(viewDialog).getByText(/Phần 1: Lý thuyết nền tảng/)).toBeTruthy()
+    expect(await within(viewDialog).findByRole('heading', { name: 'Khung đề thi thật PRN231' })).toBeVisible()
+    expect(within(viewDialog).getByText('Hạn nộp')).toBeVisible()
+    expect(within(viewDialog).getByText('Chỉ tiêu')).toBeVisible()
+    expect(within(viewDialog).getByText(/Phần 1: Lý thuyết nền tảng/).closest('details')).toHaveAttribute('open')
+    const second = within(viewDialog).getByText(/Phần 2: Phân tích tình huống/)
+    expect(second.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(second)
+    expect(second.closest('details')).toHaveAttribute('open')
     expect(within(viewDialog).getByText(/Phần 2: Phân tích tình huống/)).toBeTruthy()
     expect(within(viewDialog).getAllByText('3.50 đ')).toHaveLength(2)
     expect(within(viewDialog).getByText('3.00 đ')).toBeTruthy()
@@ -1037,7 +1090,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       .mockResolvedValueOnce(structuredClone(officialBlueprintV3))
     mount(`${base}/session`)
     fireEvent.click(await screen.findByRole('button', { name: 'Xem khung đề' }))
-    const dialog = await screen.findByRole('dialog', { name: /Khung đề: Cấu trúc FE/ })
+    const dialog = await screen.findByRole('dialog', { name: 'Xem khung đề' })
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'Không kết nối được dịch vụ khung đề',
     )
@@ -1045,158 +1098,19 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(await within(dialog).findByText(/Phần 1: Lý thuyết nền tảng/)).toBeTruthy()
   })
 
-  it('shows strictly 2 tabs on ExamPreparationPage and falls back legacy ?view=structures to preparations', async () => {
-    mount(base)
-    expect(await screen.findByRole('tab', { name: 'Chuẩn bị đề thi' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Lọc kho kỳ sau' })).toBeTruthy()
-    expect(screen.queryByRole('tab', { name: /Cấu trúc đề/ })).toBeNull()
-    cleanup()
-
+  it('opens preparations without duplicate tabs for legacy ?view=structures', async () => {
     mount(`${base}?view=structures`)
-    expect(await screen.findByRole('tab', { name: 'Chuẩn bị đề thi' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
+    expect(screen.queryByRole('tab', { name: 'Ngân hàng đề' })).toBeNull()
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đang chuẩn bị/ }))
     expect(await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })).toBeTruthy()
   })
 
-  it('creates and deletes Sample Set bound to blueprint slots without counting it toward requiredSetCount', async () => {
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [
-        {
-          id: 'q-sample-1',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu đề mẫu số 1',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'BANK_READY',
-        },
-        {
-          id: 'q-sample-2',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-case',
-          title: 'Câu đề mẫu số 2',
-          difficulty: 'medium',
-          bloomLevel: 'Apply',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'BANK_READY',
-        },
-        {
-          id: 'q-sample-3',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-case',
-          title: 'Câu đề mẫu số 3',
-          difficulty: 'hard',
-          bloomLevel: 'Analyze',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'BANK_READY',
-        },
-      ],
-      totalCount: 3,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-    vi.mocked(service.createSamplePaper).mockResolvedValue({
-      ...makePaper('sample'),
-      assignmentId: null,
-      setCode: 'MAU-PRN231',
-      status: 'DRAFT',
-      isSampleSet: true,
-    })
-    vi.mocked(service.deleteSamplePaper).mockResolvedValue(undefined)
-
+  it('keeps archived sample sets out of preparation actions', async () => {
+    stored.push({ ...makePaper('sample'), setCode: 'MAU-PRN231', isSampleSet: true })
     mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
-    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
-    const autoFillBtn = await within(createDialog).findByRole('button', { name: /Tự động chọn nhanh/i })
-    await waitFor(() => expect(autoFillBtn).toBeEnabled())
-    fireEvent.click(autoFillBtn)
-    fireEvent.click(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' }))
-    await waitFor(() =>
-      expect(service.createSamplePaper).toHaveBeenCalledWith({
-        structureId: 'structure',
-        courseId: 'course',
-        sessionId: 'session',
-        setCode: 'MAU-PRN231-V2',
-        questionIds: ['q-sample-1', 'q-sample-2', 'q-sample-3'],
-        slotAssignments: [
-          { structureSlotId: 'slot-1', questionId: 'q-sample-1' },
-          { structureSlotId: 'slot-2', questionId: 'q-sample-2' },
-          { structureSlotId: 'slot-3', questionId: 'q-sample-3' },
-        ],
-      }),
-    )
-
-    stored.push({
-      ...makePaper('sample'),
-      assignmentId: null,
-      setCode: 'MAU-PRN231',
-      status: 'DRAFT',
-      isSampleSet: true,
-    })
-    cleanup()
-    mount(`${base}/session`)
-    expect(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Xem bộ đề MAU-PRN231' })).toBeNull()
-    expect(screen.getByText(/Đề mẫu: MAU-PRN231/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Xem đề mẫu' }))
-    const viewDialog = await screen.findByRole('dialog', { name: /Đề mẫu: MAU-PRN231/ })
-    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Xóa đề mẫu' }))
-    fireEvent.click(within(viewDialog).getByRole('button', { name: 'Xác nhận xóa' }))
-    await waitFor(() => expect(service.deleteSamplePaper).toHaveBeenCalledWith('sample'))
-  })
-
-  it('shows clear lecturer authoring guidance and removes manual question tab when approved bank has 0 questions', async () => {
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [],
-      totalCount: 0,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
-    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
-    expect(
-      await within(createDialog).findByText(
-        /Cần Giảng viên soạn và gửi duyệt câu hỏi trước khi tạo đề mẫu/,
-      ),
-    ).toBeTruthy()
-    expect(
-      within(createDialog).queryByRole('tab', { name: /Soạn câu mẫu trực tiếp/ }),
-    ).toBeNull()
-    expect(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' })).toBeDisabled()
-    expect(service.createSamplePaper).not.toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: 'Xem khung đề' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /đề mẫu/i })).toBeNull()
+    expect(screen.queryByText(/MAU-PRN231/)).toBeNull()
   })
 
   it('edits and deletes lecturer authoring assignments on Step 2', async () => {
@@ -1321,8 +1235,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       curatedAt: '2026-11-24T00:00:00Z',
     })
 
-    mount(base)
-    fireEvent.click(await screen.findByRole('tab', { name: 'Lọc kho kỳ sau' }))
+    mount(`${base}?view=curation`)
     expect(await screen.findByText('Câu tạo tay trùng cao')).toBeTruthy()
     expect(screen.getByText('Câu ngân hàng gốc')).toBeTruthy()
     expect(screen.getByText('Đề DE-01')).toBeTruthy()
@@ -1338,147 +1251,6 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
         decision: 'CURATED_INTO_BANK',
         notes: undefined,
       }),
-    )
-  })
-
-  it('filters out inactive, PENDING_CURATION, and EXCLUDED_FROM_BANK questions in SamplePaperCreateDialog and passes bankReadyOnly=true', async () => {
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [
-        {
-          id: 'q-ready',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu ngân hàng chuẩn',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'BANK_READY',
-        },
-        {
-          id: 'q-curated',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu đã nạp kho',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'CURATED_INTO_BANK',
-        },
-        {
-          id: 'q-inactive',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu đã tạm ẩn',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: false,
-          bankCurationStatus: 'BANK_READY',
-        },
-        {
-          id: 'q-pending',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu tạo tay chờ lọc',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'lecturer',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: false,
-          bankCurationStatus: 'PENDING_CURATION',
-        },
-        {
-          id: 'q-excluded',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu đã loại khỏi kho',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'lecturer',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: false,
-          bankCurationStatus: 'EXCLUDED_FROM_BANK',
-        },
-        {
-          id: 'source-1',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-theory',
-          title: 'Câu đã chọn ở đề thi thật',
-          difficulty: 'easy',
-          bloomLevel: 'Understand',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'lecturer',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'BANK_READY',
-        },
-      ],
-      totalCount: 6,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
-    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
-
-    expect(await within(createDialog).findByText('Câu ngân hàng chuẩn')).toBeTruthy()
-    expect(within(createDialog).getByText('Câu đã nạp kho')).toBeTruthy()
-    expect(within(createDialog).queryByText('Câu đã tạm ẩn')).toBeNull()
-    expect(within(createDialog).queryByText('Câu tạo tay chờ lọc')).toBeNull()
-    expect(within(createDialog).queryByText('Câu đã loại khỏi kho')).toBeNull()
-    expect(within(createDialog).queryByText('Câu đã chọn ở đề thi thật')).toBeNull()
-    expect(questionService.getQuestions).toHaveBeenCalledWith(
-      expect.objectContaining({
-        courseId: 'course',
-        usageScope: 'exam',
-        approvalStatus: 'APPROVED',
-        bankReadyOnly: true,
-        excludeRealExamSets: true,
-      }),
-      expect.any(AbortSignal),
     )
   })
 
@@ -1532,43 +1304,6 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sửa phân công Nguyễn An' }))
     const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa phân công soạn đề' })
     expect(within(editDialog).getByText(/2 cần sửa/)).toBeTruthy()
-  })
-
-  it('does not expose inline manual authoring tab in SamplePaperCreateDialog and keeps bank-only flow', async () => {
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(courseCloService.list).mockResolvedValue([
-      ...clos,
-      {
-        id: 'clo-outside',
-        courseId: 'course',
-        cloCode: 'CLO9',
-        description: 'CLO ngoài cấu trúc đề',
-        bloomLevel: 'Create',
-        orderIndex: 2,
-        isActive: true,
-        createdAt: '2026-01-01T00:00:00Z',
-      },
-    ])
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [],
-      totalCount: 0,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo đề mẫu' }))
-    const createDialog = await screen.findByRole('dialog', { name: 'Tạo đề mẫu tham khảo' })
-
-    expect(
-      await within(createDialog).findByText(
-        /Cần Giảng viên soạn và gửi duyệt câu hỏi trước khi tạo đề mẫu/,
-      ),
-    ).toBeTruthy()
-    expect(within(createDialog).queryByRole('tab', { name: /Soạn câu mẫu trực tiếp/ })).toBeNull()
-    expect(within(createDialog).getByRole('button', { name: 'Lưu đề mẫu' })).toBeDisabled()
-    expect(service.createSamplePaper).not.toHaveBeenCalled()
   })
 
   it('replaces the footer button DOM node when switching ExamBlueprintDialog to edit mode without auto-submitting', async () => {
@@ -1654,198 +1389,6 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     )
     expect(await screen.findByRole('checkbox', { name: /Teacher A/ })).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: /Teacher B/ })).toBeTruthy()
-  })
-
-  it('allows DepartmentHead to edit an existing draft sample paper from SamplePaperViewerDialog with blueprint slots', async () => {
-    const basePaper = makePaper('sample-1')
-    const samplePaper: ExamPaper = {
-      ...basePaper,
-      assignmentId: null,
-      setCode: 'MAU-PRN231',
-      status: 'DRAFT',
-      isSampleSet: true,
-      isActive: true,
-      questions: basePaper.questions.map((q, idx) => ({
-        ...q,
-        structureSlotId: idx === 0 ? 'slot-1' : idx === 1 ? 'slot-2' : 'slot-3',
-      })),
-    }
-    stored = [samplePaper]
-    vi.mocked(service.updateSamplePaper).mockResolvedValue({
-      ...samplePaper,
-      setCode: 'MAU-PRN231-V2',
-    })
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [
-        {
-          id: 'q-alt-slot2',
-          courseId: 'course',
-          courseCode: 'PRN231',
-          questionTypeId: 'qt-case',
-          title: 'Câu thay thế vị trí 2',
-          difficulty: 'medium',
-          bloomLevel: 'Apply',
-          source: 'manual',
-          approvalStatus: 'APPROVED',
-          submittedBy: 'head',
-          approvedBy: 'head',
-          cloId: 'clo',
-          createdAt: '2026-11-20T00:00:00Z',
-          totalRubricScore: 10,
-          isActive: true,
-          bankCurationStatus: 'BANK_READY',
-        },
-      ],
-      totalCount: 1,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
-    const viewerDialog = await screen.findByRole('dialog', { name: 'Đề mẫu: MAU-PRN231' })
-    fireEvent.click(within(viewerDialog).getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
-
-    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
-    fireEvent.change(within(editDialog).getByLabelText('Mã đề mẫu'), {
-      target: { value: 'MAU-PRN231-V2' },
-    })
-    fireEvent.click(within(editDialog).getByRole('button', { name: /Câu 2/i }))
-    const altQuestionRadio = await within(editDialog).findByRole('radio', {
-      name: /Câu thay thế vị trí 2/i,
-    })
-    fireEvent.click(altQuestionRadio)
-    fireEvent.click(within(editDialog).getByRole('button', { name: 'Lưu thay đổi' }))
-
-    await waitFor(() =>
-      expect(service.updateSamplePaper).toHaveBeenCalledWith('sample-1', {
-        setCode: 'MAU-PRN231-V2',
-        questionIds: [
-          basePaper.questions[0].questionId,
-          'q-alt-slot2',
-          basePaper.questions[2].questionId,
-        ],
-        slotAssignments: [
-          { structureSlotId: 'slot-1', questionId: basePaper.questions[0].questionId },
-          { structureSlotId: 'slot-2', questionId: 'q-alt-slot2' },
-          { structureSlotId: 'slot-3', questionId: basePaper.questions[2].questionId },
-        ],
-      }),
-    )
-  })
-
-  it('hides sample edit button when preparation is locked and preserves form state on RFC 7807 sample update error', async () => {
-    const basePaper = makePaper('sample-2')
-    const samplePaper: ExamPaper = {
-      ...basePaper,
-      assignmentId: null,
-      setCode: 'MAU-LOCKED',
-      status: 'DRAFT',
-      isSampleSet: true,
-      isActive: true,
-    }
-    stored = [samplePaper]
-    vi.mocked(service.list).mockResolvedValueOnce([
-      { ...preparation, status: 'HANDED_OVER', handedOverAt: '2026-11-25T10:00:00Z' },
-    ])
-
-    const { unmount } = render(
-      <MemoryRouter initialEntries={[`${base}/session`]}>
-        <Routes>
-          <Route path={`${base}/:sessionId`} element={<ExamPreparationDetailPage />} />
-        </Routes>
-      </MemoryRouter>,
-    )
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
-    const lockedViewer = await screen.findByRole('dialog', { name: 'Đề mẫu: MAU-LOCKED' })
-    expect(within(lockedViewer).queryByRole('button', { name: 'Chỉnh sửa đề mẫu' })).toBeNull()
-    unmount()
-
-    vi.mocked(service.updateSamplePaper).mockRejectedValueOnce({
-      detail: 'Mã đề mẫu đã tồn tại.',
-    })
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [],
-      totalCount: 0,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
-    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
-    const saveBtn = within(editDialog).getByRole('button', { name: 'Lưu thay đổi' })
-    await waitFor(() => expect(saveBtn).toBeEnabled())
-    fireEvent.click(saveBtn)
-    expect(await within(editDialog).findByText('Mã đề mẫu đã tồn tại.')).toBeTruthy()
-    expect(screen.getByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })).toBeTruthy()
-  })
-
-  it('surfaces early legacy mismatch warnings when editing a sample paper whose pre-bound question violates updated slot constraints', async () => {
-    const basePaper = makePaper('sample-legacy-mismatch')
-    const mismatchedPaper: ExamPaper = {
-      ...basePaper,
-      assignmentId: null,
-      setCode: 'MAU-LEGACY-WARN',
-      status: 'DRAFT',
-      isSampleSet: true,
-      isActive: true,
-      questions: basePaper.questions.map((q, idx) =>
-        idx === 0
-          ? {
-              ...q,
-              structureSlotId: 'slot-1',
-              questionTypeId: 'qt-theory',
-              bloomLevel: 'Understand',
-              difficulty: 'hard', // slot-1 requires 'easy'
-            }
-          : idx === 1
-            ? {
-                ...q,
-                structureSlotId: 'slot-2',
-                questionTypeId: 'qt-case',
-                difficulty: 'medium',
-              }
-            : {
-                ...q,
-                structureSlotId: 'slot-3',
-                questionTypeId: 'qt-case',
-                bloomLevel: 'Analyze',
-                difficulty: 'hard',
-              },
-      ),
-    }
-    stored = [mismatchedPaper]
-    const { questionService } = await import('@/services/question.service')
-    vi.mocked(questionService.getQuestions).mockResolvedValue({
-      items: [],
-      totalCount: 0,
-      pageNumber: 1,
-      pageSize: 100,
-      totalPages: 1,
-    })
-
-    mount(`${base}/session`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem đề mẫu' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa đề mẫu' }))
-
-    const editDialog = await screen.findByRole('dialog', { name: 'Chỉnh sửa đề mẫu tham khảo' })
-    expect(await within(editDialog).findByText(/Lệch tiêu chí:/i)).toBeTruthy()
-    expect(within(editDialog).getByText('Lệch tiêu chí mới')).toBeTruthy()
-    expect(
-      within(editDialog).getByText(/Câu hỏi cũ không còn khớp tiêu chí Khung đề mới/i),
-    ).toBeTruthy()
-
-    // Unselecting the legacy mismatched question and clicking Auto-Fill must NOT pick the mismatched question back
-    fireEvent.click(within(editDialog).getByRole('button', { name: 'Bỏ chọn' }))
-    expect(within(editDialog).getByText('Đã gán 2/3 vị trí theo Khung đề')).toBeTruthy()
-    fireEvent.click(within(editDialog).getByRole('button', { name: /Tự động chọn nhanh/i }))
-    expect(within(editDialog).getByText('Đã gán 2/3 vị trí theo Khung đề')).toBeTruthy()
   })
 
   it('EditAssignmentDialog enforces maxSets <= 30 with Vietnamese error message', async () => {

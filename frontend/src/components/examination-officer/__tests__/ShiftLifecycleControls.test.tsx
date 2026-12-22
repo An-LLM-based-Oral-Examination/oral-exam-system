@@ -553,27 +553,27 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: /^Cần chấm \/ Nghi ngờ/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^AI đã chấm/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Bị đình chỉ/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Vắng thi/i })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: /^Cần chấm \/ Nghi ngờ/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^AI đã chấm/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Bị đình chỉ/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Vắng thi/i })).toBeInTheDocument()
 
     // Finalize button is blocked until unmarked SCHEDULED absent student is marked 0đ
     const finalizeBtn = screen.getByRole('button', { name: /Hoàn tất hậu kiểm/i })
     expect(finalizeBtn).toBeDisabled()
 
     // Check AI đã chấm tab shows reassuring banner
-    fireEvent.click(screen.getByRole('button', { name: /^AI đã chấm/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^AI đã chấm/i }))
     expect(
       screen.getByText(/AI đã chấm ổn định — Giám khảo có thể rà nhanh hoặc giữ nguyên điểm AI/i),
     ).toBeInTheDocument()
 
     // Check Bị đình chỉ tab shows red badge & suspension reason
-    fireEvent.click(screen.getByRole('button', { name: /^Bị đình chỉ/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Bị đình chỉ/i }))
     expect(screen.getAllByText(/Đình chỉ · 0\.00đ/i).length).toBeGreaterThanOrEqual(1)
 
     // Check Vắng thi tab shows gray badge + 1-click mark absent
-    fireEvent.click(screen.getByRole('button', { name: /^Vắng thi/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Vắng thi/i }))
     expect(screen.getAllByText('Không có bài · 0.00đ').length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getAllByRole('button', { name: /Chốt vắng thi \(0đ\) cho 1 thí sinh/i })[0])

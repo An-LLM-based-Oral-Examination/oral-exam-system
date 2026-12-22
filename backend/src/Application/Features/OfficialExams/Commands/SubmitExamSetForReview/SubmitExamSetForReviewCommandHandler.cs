@@ -252,7 +252,8 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
             }
         }
 
-        await ExamPaperRules.Record(context, examSet, request.ActorUserId, "SUBMITTED_FOR_REVIEW", null, cancellationToken);
+        await ExamPaperRules.Record(context, examSet, request.ActorUserId, "SUBMITTED_FOR_REVIEW", null, cancellationToken,
+            examSet.AssignmentId == null ? request.SubmissionBatchId : null);
         var departmentHeadId = AcademicCourseOwnership.EffectiveDepartmentHead(examSet.Course);
         if (departmentHeadId.HasValue && departmentHeadId.Value != actor.Id &&
             await context.Users.AsNoTracking().AnyAsync(u => u.Id == departmentHeadId.Value && u.IsActive, cancellationToken))
