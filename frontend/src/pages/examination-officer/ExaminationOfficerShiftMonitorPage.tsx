@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshCw } from 'lucide-react'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { proctorService } from '@/services/proctor.service'
+import { ExamRecoveryPanel, type RecoveryBlock } from '@/components/official-exams/ExamRecoveryPanel'
 import { officialExamService } from '@/services/officialExam.service'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
@@ -105,6 +107,7 @@ function isSeatHardLocked(seat: ShiftAttendanceMonitor['seats'][number]): boolea
 function getSeatDisplayStatusMeta(
   seat: ShiftAttendanceMonitor['seats'][number],
   hasNoAnswers = false,
+  recovery?: RecoveryBlock,
 ): {
   label: string
   chipClass: string
@@ -115,6 +118,13 @@ function getSeatDisplayStatusMeta(
   }
   if (statusUpper === 'LOCKED' && !isSeatHardLocked(seat)) {
     return { label: 'Kiosk tự khóa', chipClass: eoUi.pillWarning }
+  }
+  const delivery = seat.ticketId && recovery?.delivery?.get(seat.ticketId)
+  if (delivery && (statusUpper === 'IN_PROGRESS' || (statusUpper === 'SUBMITTED' && !hasNoAnswers))) {
+    return { label: delivery, chipClass: delivery === 'Đã nhận bài' ? eoUi.pillBrand : eoUi.pillWarning }
+  }
+  if (statusUpper === 'SUBMITTED' && !delivery) {
+    return { label: 'Chờ đối soát', chipClass: eoUi.pillWarning }
   }
   if (hasNoAnswers) {
     return { label: 'Không làm câu nào (0.00đ)', chipClass: eoUi.pillWarning }
@@ -444,6 +454,20 @@ export function ExaminationOfficerShiftMonitorPage() {
   }, [mergedLogs, selectedSeat])
 
   const normalizedShiftStatus = (attendance?.shiftStatus ?? '').trim().toLowerCase()
+  const [recovery, setRecovery] = useState<RecoveryBlock>()
+  const deliverySnapshot = recovery?.shiftId === shiftId ? recovery : undefined
+  const closeBlock = recovery?.shiftId === shiftId ? recovery.reason : 'Đang đối soát bài nộp…'
+
+  const handleRecovery = useCallback((snapshot: RecoveryBlock) => {
+    if (snapshot.shiftId !== activeShiftIdRef.current) return
+    setRecovery(snapshot)
+    if (snapshot.reason) setConfirmShiftAction(action => action === 'completed' ? null : action)
+    setUnlockTarget(target =>
+      target && !snapshot.blockedDevices?.has(target.ticketId) && snapshot.blockedDevices
+        ? target
+        : null,
+    )
+  }, [])
 
   useEffect(() => {
     if (!shiftId || normalizedShiftStatus !== 'in_progress') return
@@ -519,6 +543,7 @@ export function ExaminationOfficerShiftMonitorPage() {
   const executeShiftStatusChange = async () => {
     if (
       !confirmShiftAction ||
+      (confirmShiftAction === 'completed' && Boolean(closeBlock)) ||
       !shiftId ||
       statusBusyRef.current ||
       statusBusy ||
@@ -652,7 +677,8 @@ export function ExaminationOfficerShiftMonitorPage() {
                 setEarlyCloseRemainingMinutes(remaining)
                 setConfirmShiftAction('completed')
               }}
-              disabled={statusBusy}
+              disabled={statusBusy || Boolean(closeBlock)}
+              title={closeBlock || undefined}
               className={cn(eoUi.bannerBtnPrimary, 'h-9 px-3 text-xs')}
             >
               <CheckCircle2 className="size-3.5" /> Kết thúc ca thi
@@ -673,6 +699,20 @@ export function ExaminationOfficerShiftMonitorPage() {
           </Link>
         </div>
       </header>
+
+      {attendance && attendance.shiftId === shiftId && (
+        <ExamRecoveryPanel
+          key={shiftId}
+          shiftId={shiftId}
+          seats={attendance.seats}
+          officer
+          live={normalizedShiftStatus === 'in_progress'}
+          onBlock={handleRecovery}
+        />
+      )}
+      {normalizedShiftStatus === 'in_progress' && closeBlock && (
+        <p role="status" className="text-sm font-medium text-amber-800">{closeBlock}</p>
+      )}
 
       {error ? (
         <div
@@ -826,7 +866,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                 (attendance?.inProgressCount ?? 0) > 0 ? 'text-emerald-700' : 'text-[#0F2854]',
                 'bg-emerald-600',
               ],
-              ['Đã nộp', attendance?.submittedCount ?? 0, 'text-[#1C4D8D]', 'bg-[#1C4D8D]'],
+              ['Đã nhận', deliverySnapshot?.receivedCount ?? '—', 'text-[#1C4D8D]', 'bg-[#1C4D8D]'],
               [
                 'Đình chỉ',
                 attendance?.suspendedCount ?? 0,
@@ -905,7 +945,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               const statusUpper = (seat.status || 'SCHEDULED').trim().toUpperCase()
               const hardLocked = isSeatHardLocked(seat)
               const hasNoAnswers = Boolean(seat.ticketId && noAnswerTicketIds.has(seat.ticketId))
-              const ticketStatusMeta = getSeatDisplayStatusMeta(seat, hasNoAnswers)
+              const ticketStatusMeta = getSeatDisplayStatusMeta(seat, hasNoAnswers, deliverySnapshot)
               const isFlagged =
                 seat.isSuspended || liveViolations > 0 || (statusUpper === 'LOCKED' && !hardLocked)
               const isSelected = selectedSeat?.seatNumber === seat.seatNumber
@@ -1052,6 +1092,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     getSeatDisplayStatusMeta(
                       selectedSeat,
                       Boolean(selectedSeat.ticketId && noAnswerTicketIds.has(selectedSeat.ticketId)),
+                      deliverySnapshot,
                     ).chipClass
                   }
                 >
@@ -1059,6 +1100,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                     getSeatDisplayStatusMeta(
                       selectedSeat,
                       Boolean(selectedSeat.ticketId && noAnswerTicketIds.has(selectedSeat.ticketId)),
+                      deliverySnapshot,
                     ).label
                   }
                 </span>
@@ -1132,6 +1174,11 @@ export function ExaminationOfficerShiftMonitorPage() {
               const statusUpper = (selectedSeat.status || 'SCHEDULED').toUpperCase()
               const isShiftActive = normalizedShiftStatus === 'in_progress'
               const seatHardLocked = isSeatHardLocked(selectedSeat)
+              const deviceBlock = recovery?.shiftId !== shiftId || !recovery.blockedDevices
+                ? 'Chưa xác minh được dữ liệu trên máy thi.'
+                : selectedSeat.ticketId && recovery.blockedDevices.has(selectedSeat.ticketId)
+                  ? 'Chưa thể đổi máy. Cần đối soát dữ liệu hoặc lượt ghi âm trên máy cũ.'
+                  : ''
               const canUnlock = Boolean(
                 isShiftActive &&
                   selectedSeat.ticketId &&
@@ -1276,9 +1323,13 @@ export function ExaminationOfficerShiftMonitorPage() {
                   {canUnlock || canIssueEmergencyExit ? (
                     <div className="space-y-2">
                       <p className="text-xs font-medium text-[#314D70]">Hỗ trợ thiết bị BYOD</p>
+                      {canUnlock && deviceBlock && (
+                        <p className="text-xs text-amber-800">{deviceBlock}</p>
+                      )}
                       {canUnlock ? (
                         <button
                           type="button"
+                          disabled={Boolean(deviceBlock)}
                           onClick={() =>
                             setUnlockTarget({
                               ticketId: selectedSeat.ticketId!,
@@ -1429,7 +1480,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                       {log.details || '—'}
                     </td>
                     <td className="px-5 py-3 whitespace-nowrap text-xs text-[#314D70] tabular-nums">
-                      {new Date(log.occurredAt).toLocaleString('vi-VN')}
+                      {formatViDateTime(new Date(log.occurredAt))}
                     </td>
                   </tr>
                 )
@@ -1611,7 +1662,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               confirmShiftAction === 'in_progress'
                 ? 'Ca thi sẽ chuyển sang trạng thái Đang diễn ra và mở đề thi cho các thí sinh đã điểm danh.'
                 : isEarlyClose
-                  ? `${earlyCloseRemainingMinutes > 0 ? `Ca thi vẫn còn khoảng ${earlyCloseRemainingMinutes} phút mới hết giờ` : 'Ca thi đã đến giờ kết thúc'}${activeInProgressCount > 0 ? ` và đang có ${activeInProgressCount} thí sinh đang làm bài` : ''}. Thao tác này sẽ lập tức ép nộp bài toàn bộ thí sinh đang thi (các câu chưa trả lời sẽ tính 0 điểm), cắt ngang các phiên đang thu/tải âm thanh trong cửa sổ Recording Lease 120 giây hoặc 5 giây ân hạn, và không thể mở lại ca thi.`
+                  ? `${earlyCloseRemainingMinutes > 0 ? `Ca thi vẫn còn khoảng ${earlyCloseRemainingMinutes} phút mới hết giờ` : 'Ca thi đã đến giờ kết thúc'}${activeInProgressCount > 0 ? ` và đang có ${activeInProgressCount} thí sinh đang làm bài` : ''}. Kết thúc ca sẽ buộc nộp các bài còn lại nếu máy chủ cho phép. Câu chưa trả lời được tính 0 điểm. Không thể mở lại ca thi.`
                   : 'Ca thi sẽ chuyển sang trạng thái Đã kết thúc để chuyển sang bước hậu kiểm và công bố điểm.'
             }
             confirmLabel={

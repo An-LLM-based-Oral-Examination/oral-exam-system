@@ -1544,7 +1544,7 @@ public class OfficialExamsController : ControllerBase
             remoteIp,
             DateTime.UtcNow,
             deviceId,
-            kioskVersion), cancellationToken);
+            kioskVersion, SealedRetry: Request.Headers["X-Kiosk-Sealed"].ToString() == "1"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1567,7 +1567,8 @@ public class OfficialExamsController : ControllerBase
             DateTime.UtcNow,
             ResolveDeviceId(),
             ResolveKioskSessionToken(),
-            ResolveKioskVersion()), cancellationToken);
+            ResolveKioskVersion(),
+            Request.Headers["X-Kiosk-Recovery"].ToString() is "1" or "2", RequireApproval: Request.Headers["X-Kiosk-Recovery"].ToString() == "2"), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1997,11 +1998,12 @@ public class OfficialExamsController : ControllerBase
     [HttpPost("exam-sets/{id:guid}/submit-review")]
     [Authorize(Roles = "lecturer,department_head")]
     public async Task<IActionResult> SubmitExamSetReview(Guid id, CancellationToken cancellationToken = default,
-        [FromQuery] bool changeAssignment = false, [FromQuery] Guid? assignmentId = null)
+        [FromQuery] bool changeAssignment = false, [FromQuery] Guid? assignmentId = null,
+        [FromQuery] Guid? submissionBatchId = null)
     {
         var actorId = GetActorId() ?? Guid.Empty;
         var actorRole = GetActorRole();
-        var command = new SubmitExamSetForReviewCommand(id, actorId, actorRole, changeAssignment, assignmentId);
+        var command = new SubmitExamSetForReviewCommand(id, actorId, actorRole, changeAssignment, assignmentId, submissionBatchId);
         var result = await _sender.Send(command, cancellationToken);
 
         return result.IsSuccess ? Ok(new { success = true, examSetId = id }) : OfficialExamProblem(result.Error);

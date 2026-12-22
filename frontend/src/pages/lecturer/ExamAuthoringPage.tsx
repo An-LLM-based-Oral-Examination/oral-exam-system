@@ -1,3 +1,5 @@
+import { drawerButtons } from '@/design/drawerButtons'
+import { BlueprintRequestSummary } from '@/components/official-exams/BlueprintRequestSummary'
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BookOpen, CalendarClock, Check, ChevronDown, CircleCheck, ClipboardList, Eye, FilePenLine, Hourglass, Library, LockKeyhole, PencilLine, Plus, Send, Trash2, TriangleAlert, X } from 'lucide-react'
@@ -24,7 +26,7 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { SectionListError, SectionListLoading } from '@/components/common/SectionListState'
 import { isNetworkError } from '@/lib/userMessage'
 import { DividedList } from '@/components/common/DividedList'
-import { ListPagination } from '@/components/common/ListPagination'
+import { ListPagination, RowListPagination } from '@/components/common/ListPagination'
 import { toast } from '@/components/common/toastStore'
 import { ExamPaperAuthoringDialog } from '@/components/official-exams/ExamPaperAuthoringDialog'
 import { ExamPaperReviewDrawer } from '@/components/official-exams/ExamPaperReviewDrawer'
@@ -125,7 +127,7 @@ function toBankExamAuthoringAssignment(
 }
 
 export function ExamAuthoringPage() {
-  const navigation = useWorkspaceNavigation()
+  const setAuthoring = useWorkspaceNavigation()?.setAuthoring
   const { user } = useAuth()
   const { sessionId, assignmentId } = useParams()
   const navigate = useNavigate()
@@ -377,8 +379,10 @@ export function ExamAuthoringPage() {
         await service.submitAssignment(submitRequestId, ids, true)
         submittedIds.push(...ids)
       } else {
+        const batchId = crypto.randomUUID?.() ??
+          Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
         for (const paper of confirmSubmitItems) {
-          await service.submitSinglePaper(paper.id, null)
+          await service.submitSinglePaper(paper.id, null, batchId)
           submittedIds.push(paper.id)
         }
       }
@@ -454,8 +458,8 @@ export function ExamAuthoringPage() {
   ]
   const orderedRequests = requestGroups.flatMap(({ label, tone, Icon, items }) => items.map((request) => ({ request, label, tone, Icon })))
   useEffect(() => {
-    navigation?.setAuthoring(todo.length + overdueRequests.length)
-  }, [navigation?.setAuthoring, todo.length, overdueRequests.length])
+    setAuthoring?.(todo.length + overdueRequests.length)
+  }, [setAuthoring, todo.length, overdueRequests.length])
   const requestTitle = (a: CourseAuthoringAssignmentDto) => a.sessionTitle || a.structureName || 'Bổ sung Kho môn'
   const requestOptions = (courseId: string, structureIds: Set<string>) => [
     { value: '', label: 'Không theo yêu cầu' },
@@ -634,6 +638,7 @@ export function ExamAuthoringPage() {
   const proactiveTotalPages = Math.max(1, paperPages.length)
   const currentProactivePage = Math.min(proactivePage, proactiveTotalPages)
   const visibleProactiveItems = paperPages[currentProactivePage - 1] ?? []
+  const viewingIndex = visibleProactiveItems.findIndex(item => item.id === proactiveViewingPaper?.id)
   const firstVisibleGroup = visibleProactiveItems[0] ? groupKey(visibleProactiveItems[0]) : undefined
 
   if (!allowed) return <ExamLoadError message="Bạn không có quyền soạn đề thi." />
@@ -675,7 +680,7 @@ export function ExamAuthoringPage() {
               </button>
             )}
           </div>
-          {loading ? <SectionListLoading label="Đang tải yêu cầu…" /> : (error || resource?.bankLoadError) ? <SectionListError /> : null}
+          {loading ? <SectionListLoading label="Đang tải yêu cầu…" /> : (error || resource?.bankLoadError) ? <SectionListError title="Không tải được yêu cầu soạn đề" onRetry={() => { setLoading(true); setRevision((n) => n + 1) }} /> : null}
           <div id="authoring-request-list">
             <div className={cn(visibleRequests.length > 0 && 'space-y-2 border-t border-[#AFC4DC] px-4 pt-2 sm:px-5',
               visibleRequests.length > 0 && !showRequestPagination && 'pb-3')}>
@@ -704,7 +709,7 @@ export function ExamAuthoringPage() {
                       {courseCode && <span>{courseCode}</span>}
                       <span className="inline-flex items-center gap-1">
                         <CalendarClock className="size-3.5 shrink-0" aria-hidden="true" />
-                        Hạn {preparationDate(a.deadline).replace(/(\d{2}:\d{2}),?\s+(?=\d)/, '$1 · ')}
+                        Hạn {preparationDate(a.deadline)}
                       </span>
                       {deadlineStatus && <span className={cn('font-semibold', tone)}>{deadlineStatus}</span>}
                     </div>
@@ -721,12 +726,12 @@ export function ExamAuthoringPage() {
                       aria-valuemax={a.setCount} aria-valuenow={Math.min(progressCount, a.setCount)}
                       aria-valuetext={showAuthored ? `${authored} bộ đủ câu, chỉ tiêu ${a.setCount} bộ`
                         : `${a.approved} đã duyệt, ${a.pending} chờ duyệt, chỉ tiêu ${a.setCount} bộ`}
-                      className="flex h-1.5 overflow-hidden rounded-full bg-[#DCE8F3]">
+                      className="flex overflow-hidden rounded-full progress-track">
                       {showAuthored ? (
-                        <span className="bg-[#1C4D8D]" style={{ width: `${Math.min(authored / a.setCount, 1) * 100}%` }} />
+                        <span className="progress-fill" style={{ width: `${Math.min(authored / a.setCount, 1) * 100}%` }} />
                       ) : (
                         <>
-                          <span className="bg-[#21816C]" style={{ width: `${approvedPercent}%` }} />
+                          <span className="progress-fill" style={{ width: `${approvedPercent}%` }} />
                           <span className="bg-[#6C9ED0]" style={{ width: `${pendingPercent}%` }} />
                         </>
                       )}
@@ -809,45 +814,42 @@ export function ExamAuthoringPage() {
               ]}
             />
           </div>
-            <div className={ds.listFilters}>
-              <div className="border-b-2 border-[#1C4D8D]">
-                <StatusTabs
-                  className="border-b-0"
-                  label={isAssignedScope ? 'Trạng thái yêu cầu soạn đề' : 'Trạng thái bộ đề chủ động'}
-                  value={scopeStatus}
-                  onChange={(value) => {
-                    if (isAssignedScope) setRequestStatus(value)
-                    else setPaperStatus(value)
-                    setSelectedPaperIds([])
-                    setProactivePage(1)
-                  }}
-                  options={(isAssignedScope ? [
-                    { value: 'OPEN', label: 'Còn thiếu', dotClass: 'bg-[#4988C4]' },
-                    { value: 'PENDING', label: 'Đã nộp đủ · Chờ duyệt', dotClass: 'bg-[#d4a017]' },
-                    { value: 'COMPLETE', label: 'Hoàn thành', dotClass: 'bg-[#1a9a72]' },
-                    { value: 'CLOSED', label: 'Đã đóng', dotClass: 'bg-[#c94a55]' },
-                  ] : [
-                    { value: 'DRAFT', label: PAPER_LABELS.DRAFT, dotClass: 'bg-[#7a8aa0]' },
-                    { value: 'SUBMITTED_FOR_REVIEW', label: PAPER_LABELS.SUBMITTED_FOR_REVIEW, dotClass: 'bg-[#d4a017]' },
-                    { value: 'NEEDS_REVISION', label: PAPER_LABELS.NEEDS_REVISION, dotClass: 'bg-[#c94a55]' },
-                    { value: 'OFFICIAL', label: PAPER_LABELS.OFFICIAL, dotClass: 'bg-[#1a9a72]' },
-                    { value: 'REJECTED', label: PAPER_LABELS.REJECTED, dotClass: 'bg-[#b04a78]' },
-                  ]).map(({ value, label, dotClass }) => ({
-                    value,
-                    label,
-                    dotClass,
-                    count: courseScopedPapers.filter((item) => matchesScopeStatus(item, value)).length,
-                  }))}
-                />
-              </div>
-            </div>
+          <div className={ds.listFilters}>
+            <StatusTabs
+              label={isAssignedScope ? 'Trạng thái yêu cầu soạn đề' : 'Trạng thái bộ đề chủ động'}
+              value={scopeStatus}
+              onChange={(value) => {
+                if (isAssignedScope) setRequestStatus(value)
+                else setPaperStatus(value)
+                setSelectedPaperIds([])
+                setProactivePage(1)
+              }}
+              options={(isAssignedScope ? [
+                { value: 'OPEN', label: 'Còn thiếu', dotClass: 'bg-[#4988C4]' },
+                { value: 'PENDING', label: 'Đã nộp đủ · Chờ duyệt', dotClass: 'bg-[#d99a10]' },
+                { value: 'COMPLETE', label: 'Hoàn thành', dotClass: 'bg-[#16836a]' },
+                { value: 'CLOSED', label: 'Đã đóng', dotClass: 'bg-[#c2415b]' },
+              ] : [
+                { value: 'DRAFT', label: PAPER_LABELS.DRAFT, dotClass: 'bg-[#7a8aa0]' },
+                { value: 'SUBMITTED_FOR_REVIEW', label: PAPER_LABELS.SUBMITTED_FOR_REVIEW, dotClass: 'bg-[#d99a10]' },
+                { value: 'NEEDS_REVISION', label: PAPER_LABELS.NEEDS_REVISION, dotClass: 'bg-[#c2415b]' },
+                { value: 'OFFICIAL', label: PAPER_LABELS.OFFICIAL, dotClass: 'bg-[#16836a]' },
+                { value: 'REJECTED', label: PAPER_LABELS.REJECTED, dotClass: 'bg-[#a84070]' },
+              ]).map(({ value, label, dotClass }) => ({
+                value,
+                label,
+                dotClass,
+                count: courseScopedPapers.filter((item) => matchesScopeStatus(item, value)).length,
+              }))}
+            />
+          </div>
           {proactiveError && (
             <p role="alert" className="px-5 pt-4 text-sm font-medium text-rose-800">{proactiveError}</p>
           )}
           {proactiveLoading ? (
             <SectionListLoading label="Đang tải bộ đề chủ động…" />
           ) : proactiveLoadFailed ? (
-            <SectionListError />
+            <SectionListError title="Không tải được danh sách bộ đề" onRetry={() => void loadProactiveBank()} />
           ) : filteredPapers.length === 0 ? (
             <div className={ds.listState}>
               <EmptyState
@@ -859,7 +861,7 @@ export function ExamAuthoringPage() {
             </div>
           ) : (
             <>
-              <DividedList as="div" className={ds.dividedList}>
+              <DividedList as="div" className={ds.rowList}>
                 {visibleProactiveItems.map((item, index) => {
                   const key = groupKey(item)
                   const startsGroup = index === 0 || groupKey(visibleProactiveItems[index - 1]) !== key
@@ -949,7 +951,7 @@ export function ExamAuthoringPage() {
                           ? ds.listRowViewing
                           : selectedPaperIds.includes(item.id)
                             ? ds.listRowSelected
-                            : 'hover:bg-[#F4FBFD]',
+                            : ds.listRowHover,
                       )}
                       onClick={(event) => {
                         if (isBusy || (event.target instanceof Element && event.target.closest('button, input, a, label'))) return
@@ -1035,7 +1037,7 @@ export function ExamAuthoringPage() {
                   )
                 })}
               </DividedList>
-                {proactiveTotalPages > 1 && <ListPagination compact
+                {proactiveTotalPages > 1 && <RowListPagination
                   label="Phân trang bộ đề"
                   page={currentProactivePage}
                   pageCount={proactiveTotalPages}
@@ -1102,36 +1104,17 @@ export function ExamAuthoringPage() {
             if (assignmentId) navigate('/lecturer/exam-authoring', { replace: true })
           }}>
           <div className="space-y-3">
-            <div className="overflow-hidden rounded-2xl border border-[#A8C2DE] bg-white text-sm text-[#1E3A5F] shadow-[0_2px_8px_rgba(15,40,84,0.09)]">
-              <div className="space-y-2 bg-gradient-to-br from-[#CFE4F6] to-[#E7F2FB] px-4 py-3">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                  <span className={ds.infoChip}>{requestBlueprint?.courseCode || courseCodes.get(detailRequest.courseId) || 'Môn học'}</span>
-                  <span>{detailRequest.isBankAssignment ? 'Kho môn' : detailRequest.sessionTitle || 'Theo kỳ thi'}</span>
-                </div>
-                <h3 className="wrap-anywhere text-xl leading-snug font-bold text-[#0F2854]">
-                  {requestBlueprint?.name || detailRequest.structureName || requestTitle(detailRequest)}
-                </h3>
-                {requestBlueprint && (
-                  <p className="text-sm font-semibold text-[#1E3A5F]">Phiên bản {requestBlueprint.version} · {requestBlueprint.totalQuestions} câu · {requestBlueprint.durationMinutes} phút</p>
-                )}
-              </div>
-              <div className="space-y-2 border-t border-[#B9CEE4] px-4 py-3">
-                <dl className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <CalendarClock className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                    <dt>Hạn nộp</dt>
-                    <dd className="font-bold text-[#0F2854]">{preparationDate(detailRequest.deadline).replace(/(\d{2}:\d{2}),?\s+(?=\d)/, '$1 · ')}</dd>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <ClipboardList className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
-                    <dt>Chỉ tiêu</dt><dd className="font-bold text-[#0F2854]">{detailRequest.setCount} bộ đề</dd>
-                  </div>
-                </dl>
-                {detailRequest.notes && <p className="border-t border-[#D6E4F0] pt-2 text-xs whitespace-pre-wrap wrap-anywhere">{detailRequest.notes}</p>}
-              </div>
-            </div>
+            <BlueprintRequestSummary
+              blueprint={requestBlueprint}
+              courseCode={requestBlueprint?.courseCode || courseCodes.get(detailRequest.courseId) || 'Môn học'}
+              sessionTitle={detailRequest.isBankAssignment ? 'Kho môn' : detailRequest.sessionTitle || 'Theo kỳ thi'}
+              name={requestBlueprint?.name || detailRequest.structureName || requestTitle(detailRequest)}
+              deadline={detailRequest.deadline}
+              setCount={detailRequest.setCount}
+              notes={detailRequest.notes}
+            />
             {requestBlueprintState === 'loading' ? <SectionListLoading label="Đang tải khung đề…" /> :
-              requestBlueprintState === 'error' ? <SectionListError /> :
+              requestBlueprintState === 'error' ? <SectionListError title="Không tải được khung đề" onRetry={() => void openRequest(detailRequest)} /> :
               !requestBlueprint ? <EmptyState compact icon={BookOpen} title="Chưa có khung đề" /> : (
                 <BlueprintSections key={requestBlueprint.id} blueprint={requestBlueprint} courseCode={courseCodes.get(detailRequest.courseId)} />
               )}
@@ -1247,7 +1230,7 @@ export function ExamAuthoringPage() {
                   <fieldset key={label}>
                     <legend className={fieldLabelClass(false)}>{label}</legend>
                     {papers.length === 0 ? <p className="mt-1 text-xs text-[#1E3A5F]">Chưa có bộ đề đủ điều kiện.</p> : (
-                      <div className="mt-1.5 divide-y divide-[#D6E4F0] rounded-xl border border-[#CBD8E6] bg-white">
+                      <div className={cn(ds.dividedRows, 'mt-1.5 rounded-xl border border-[#CBD8E6] bg-white')}>
                         {papers.map((paper) => {
                           const checked = confirmSubmitItems.some((selected) => selected.id === paper.id)
                           return (
@@ -1302,6 +1285,13 @@ export function ExamAuthoringPage() {
         <ExamPaperReviewDrawer
           key={proactiveViewingPaper.id}
           paper={proactiveViewingPaper}
+          position={viewingIndex >= 0 ? (viewingIndex + 1) + '/' + visibleProactiveItems.length : undefined}
+          onPrevious={viewingIndex > 0 && !proactiveActionBusyId
+            ? () => void openProactivePaper(visibleProactiveItems[viewingIndex - 1], 'view')
+            : undefined}
+          onNext={viewingIndex >= 0 && viewingIndex + 1 < visibleProactiveItems.length && !proactiveActionBusyId
+            ? () => void openProactivePaper(visibleProactiveItems[viewingIndex + 1], 'view')
+            : undefined}
           courseCode={
             proactiveViewingPaper.courseCode ??
             courseCodes.get(proactiveViewingPaper.courseId) ??
@@ -1310,12 +1300,12 @@ export function ExamAuthoringPage() {
           sidePanel
           sidePanelActions={viewedItem && canEditPaper(viewedItem) ? (
             <>
-              <button type="button" className={cn(ds.outlineButton, ds.listRowAction)}
+              <button type="button" className={drawerButtons.secondary}
                 disabled={Boolean(proactiveActionBusyId)} onClick={() => void openProactivePaper(viewedItem, 'edit')}>
                 <PencilLine className="size-4" aria-hidden="true" />
                 Chỉnh sửa
               </button>
-              <button type="button" className={cn(ds.dangerOutlineButton, ds.listRowAction)}
+              <button type="button" className={drawerButtons.danger}
                 disabled={Boolean(proactiveActionBusyId)} onClick={() => {
                   setProactiveViewingPaper(null)
                   setConfirmDeleteItem(viewedItem)

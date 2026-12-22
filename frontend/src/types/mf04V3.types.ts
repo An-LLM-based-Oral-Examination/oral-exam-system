@@ -138,6 +138,7 @@ export interface UpdateCourseQuestionTypeRequest {
 }
 
 export interface ItemGroupRule {
+  passageCount?: number
   code: string
   label: string
   count: number
@@ -296,6 +297,10 @@ export interface OfficialBlueprintVersionSummaryDto {
 }
 
 export interface ExamSetBankItemDto {
+  submissionBatchId?: string | null
+  submittedAt?: string | null
+  structureName?: string | null
+  isSessionAssignment?: boolean
   id: string
   courseId: string
   structureId: string
@@ -346,6 +351,7 @@ export interface CreateCourseAuthoringAssignmentsResponse {
 }
 
 export interface CourseAuthoringAssignmentDto {
+  readyDraftCount?: number
   id: string
   courseId: string
   sessionId: string | null

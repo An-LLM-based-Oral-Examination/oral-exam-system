@@ -549,7 +549,7 @@ export function DepartmentLecturerAssignmentPage({
                       role="listbox"
                       aria-multiselectable="true"
                       aria-label="Giảng viên phù hợp"
-                      className="max-h-60 divide-y divide-[#B5D0EA] overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white"
+                      className={cn(ds.dividedRows, 'max-h-60 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white')}
                     >
                       {available.map((row) => {
                         const checked = selectedIds.has(row.id)
@@ -711,7 +711,7 @@ export function DepartmentLecturerAssignmentPage({
               ) : !roster.rows.length ? (
                 <EmptyState icon={UsersRound} title="Không tìm thấy giảng viên phù hợp" />
               ) : (
-                <ul aria-label="Giảng viên được phân công" className="divide-y divide-[#CBD8E6]">
+                <ul aria-label="Giảng viên được phân công" className={ds.rowList}>
                   {roster.rows.map((row) => (
                     <li
                       key={row.lecturerId}

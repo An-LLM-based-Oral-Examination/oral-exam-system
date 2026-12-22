@@ -81,7 +81,8 @@ public sealed class CompleteTicketSectionCommandHandler(
             request.DeviceId,
             request.KioskSessionToken,
             requireSessionToken: true,
-            requireBoundDevice: true);
+            requireBoundDevice: true,
+            requiresExamAccess: true);
         if (deviceError is not null)
         {
             return Result<CompleteTicketSectionResponse>.Failure(deviceError);
@@ -122,7 +123,7 @@ public sealed class CompleteTicketSectionCommandHandler(
             return Result<CompleteTicketSectionResponse>.Failure(OfficialExamErrors.ShiftNotFound);
         }
 
-        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc);
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
             return Result<CompleteTicketSectionResponse>.Failure(shiftWindowError);

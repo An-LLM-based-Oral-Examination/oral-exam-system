@@ -334,6 +334,8 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
                         "CONFLICT: Ca thi phải đang diễn ra trước khi kết thúc.");
                 }
 
+                if (await RecoveryGate.BlocksClose(context, shift.Id, ct))
+                    return Result<ExamShiftResponse>.Failure("CONFLICT: Còn vé đang đồng bộ, chưa nộp xong hoặc có sự cố chưa xử lý. Kiểm tra danh sách nhận bài trước khi đóng ca.");
                 var closedAtUtc = DateTime.UtcNow;
                 closeFinalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
                     context,

@@ -1,3 +1,4 @@
+import { drawerButtons } from '@/design/drawerButtons'
 import { appealQuestionParts, questionParts, formatConfidence } from './reviewAnswerUtils'
 import { findReviewSubmission, reviewWeights } from './reviewWeights'
 import { ReviewScoreFields } from '@/components/rubric/ReviewScoreFields'
@@ -41,7 +42,7 @@ import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/F
 import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { reviewCourseFilter } from './reviewCourseFilter'
 import { ReviewHeaderFilters } from './ReviewListFilters'
 import { SectionHeader } from '@/design/ui'
@@ -585,6 +586,7 @@ function AppealManagementPageContent({
         statusFilterRef.current = ''
         setStatusFilter('')
       } else if (
+        !isInstructor &&
         !hasManualFilterRef.current &&
         effectiveFilter === 'ACTION_REQUIRED' &&
         actionableCount === 0 &&
@@ -861,21 +863,6 @@ function AppealManagementPageContent({
     [appeals, applySelectedAppeal, canManageAppeals, currentUserId, embedded, isInstructor],
   )
 
-  const resetAllFilters = useCallback(() => {
-    hasManualFilterRef.current = true
-    sessionFilterRef.current = 'ALL'
-    setSessionFilter('ALL')
-    statusFilterRef.current = ''
-    setStatusFilter('')
-    setSearchQuery('')
-    setCourse('ALL')
-    setAppealPage(1)
-    const currentSelected = selectedRef.current
-    if (!currentSelected || !appeals.some((item) => item.id === currentSelected.id)) {
-      applySelectedAppeal(appeals[0] ?? null, Boolean(appeals[0]))
-    }
-  }, [appeals, applySelectedAppeal])
-
   const appealTabOptions = useMemo(() => {
     const countOf = (filterValue: AppealFilterValue) =>
       sessionScopedAppeals.filter((item) =>
@@ -921,13 +908,13 @@ function AppealManagementPageContent({
         value: 'ACTION_REQUIRED' as const,
         label: embedded ? 'Chờ chấm lại' : 'Cần xử lý',
         count: countOf('ACTION_REQUIRED'),
-        dotClass: 'bg-amber-500',
+        dotClass: isInstructor ? 'bg-[#d99a10]' : 'bg-amber-500',
       },
       {
         value: embedded ? ('REGRADE_SENT' as const) : ('APPROVED' as const),
         label: embedded ? 'Đã chấm lại' : 'Đã chốt điểm',
         count: countOf(embedded ? 'REGRADE_SENT' : 'APPROVED'),
-        dotClass: 'bg-emerald-600',
+        dotClass: isInstructor ? 'bg-[#16836a]' : 'bg-emerald-600',
       },
       ...(!embedded && countOf('REGRADED_BY_LECTURER') > 0
         ? [
@@ -943,7 +930,7 @@ function AppealManagementPageContent({
         value: '' as const,
         label: 'Tất cả',
         count: sessionScopedAppeals.length,
-        dotClass: 'bg-[#314C70]',
+        dotClass: isInstructor ? 'bg-[#4988C4]' : 'bg-[#314C70]',
       },
     ]
   }, [canManageAppeals, currentUserId, embedded, isInstructor, sessionScopedAppeals])
@@ -1236,8 +1223,8 @@ function AppealManagementPageContent({
         </button>
       </header>
 
-      {embedded && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
-      {!embedded && (error || notice) && (
+      {embedded && !listFailed && <StatusToast error={error} notice={notice} onDismiss={() => { setError(''); setNotice('') }} />}
+      {!embedded && !listFailed && (error || notice) && (
         <div
           role={error ? 'alert' : 'status'}
           className={cn(
@@ -1337,11 +1324,11 @@ function AppealManagementPageContent({
                           {quota.remainingBeforeBatch})
                           {quota.proposedCount > 0 ? ` · Đề xuất +${quota.proposedCount}` : ''}
                         </p>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                        <div className="mt-2 overflow-hidden rounded-full progress-track">
                           <div
                             className={cn(
                               'h-full rounded-full transition-all',
-                              isFull ? 'bg-rose-500' : 'bg-[#1C4D8D]',
+                              isFull ? 'bg-rose-500' : 'progress-fill',
                             )}
                             style={{ width: `${percent}%` }}
                           />
@@ -1458,9 +1445,9 @@ function AppealManagementPageContent({
               {!embedded && <p className={eoUi.cardHint}>Quy trình phúc khảo 3 bước</p>}
             </div>
           </div>
-          <div className="border-b-[1.5px] border-[#8AB4DC] bg-white px-3.5 py-2.5">
+          <div className={isInstructor ? ds.listFilters : 'border-b-[1.5px] border-[#8AB4DC] bg-white px-3.5 py-2.5'}>
             <StatusTabs
-              variant="pills"
+              variant={isInstructor ? 'tabs' : 'pills'}
               label="Nhóm trạng thái đơn phúc khảo"
               value={statusFilter}
               options={appealTabOptions}
@@ -1510,8 +1497,8 @@ function AppealManagementPageContent({
           </div>
           </>}
           {loading ? <SectionListLoading label="Đang tải danh sách đơn phúc khảo…" />
-            : embedded && listFailed ? <SectionListError /> : (
-            <div className={embedded ? (filteredAppeals.length ? ds.dividedList : ds.listState) : 'max-h-[640px] space-y-2.5 overflow-y-auto p-3.5'}>
+            : listFailed ? <SectionListError title="Không tải được danh sách đơn phúc khảo" onRetry={() => requestChange(() => void loadAppeals())} /> : (
+            <div className={embedded ? (filteredAppeals.length ? ds.rowList : ds.listState) : 'max-h-[640px] space-y-2.5 overflow-y-auto p-3.5'}>
               {visibleAppeals.map((appeal) => {
                 const isSelected = selected?.id === appeal.id
                 return (
@@ -1521,7 +1508,7 @@ function AppealManagementPageContent({
                     aria-pressed={embedded ? routeAppealId === appeal.id : undefined}
                     onClick={() => openAppeal(appeal)}
                     className={cn(
-                      embedded ? cn(ds.dividedListRow, '@container w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : 'hover:bg-[#F4FBFD]') : 'w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
+                      embedded ? cn(ds.dividedListRow, '@container w-full text-left transition', isSelected && routeAppealId === appeal.id ? ds.listRowViewing : ds.listRowHover) : 'w-full rounded-xl border-[1.5px] p-3.5 text-left transition-all duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transform-none motion-reduce:transition-none',
                       !embedded && isSelected
                         ? 'border-[#1C4D8D] bg-[#E3F1FD] ring-2 ring-[#2463C9]/22'
                         : !embedded && 'border-[#6897C8] bg-white shadow-[0_2px_6px_rgba(15,40,84,0.06)] hover:border-[#1C4D8D] hover:bg-[#F4F9FD]',
@@ -1595,25 +1582,11 @@ function AppealManagementPageContent({
                   icon={Gavel}
                   title="Chưa có đơn phúc khảo"
                   description="Đơn mới hoặc đơn khớp bộ lọc sẽ xuất hiện tại đây."
-                  action={
-                    !embedded && appeals.length > 0 &&
-                    (selectedCourse !== 'ALL' || sessionFilter !== 'ALL' ||
-                      statusFilter !== '' ||
-                      searchQuery.trim() !== '') ? (
-                      <button
-                        type="button"
-                        onClick={resetAllFilters}
-                        className={eoUi.btnOutline}
-                      >
-                        Xóa bộ lọc
-                      </button>
-                    ) : undefined
-                  }
                 />
               )}
             </div>
           )}
-          {embedded && appealPageCount > 1 && <ListPagination compact label="Phân trang đơn phúc khảo"
+          {embedded && appealPageCount > 1 && <RowListPagination label="Phân trang đơn phúc khảo"
             page={currentAppealPage} pageCount={appealPageCount} onPageChange={setAppealPage} />}
         </div>
 
@@ -1631,7 +1604,7 @@ function AppealManagementPageContent({
               <div className="flex shrink-0 items-center gap-1.5">
                 <ReviewNavigation index={appealIndex} total={filteredAppeals.length}
                   onSelect={(index) => openAppeal(filteredAppeals[index])} />
-                <button type="button" onClick={closeReview} aria-label="Đóng" className={cn(overlay.close, 'size-9 sm:size-9')}><X className="size-4" /></button>
+                <button type="button" onClick={closeReview} aria-label="Đóng" className={drawerButtons.icon}><X className="size-4" /></button>
               </div>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -1650,8 +1623,8 @@ function AppealManagementPageContent({
             </div>
           </>}
           footer={embedded && canRegradeAppeal && (
-            <div className="flex shrink-0 justify-end border-t border-[#9EB7D2] bg-white px-4 py-3">
-              <button type="button" className={ds.primaryButton} disabled={busy || !scoreMaximum} onClick={() => setRegradeId(selected.id)}>
+            <div className={drawerButtons.footer}>
+              <button type="button" className={drawerButtons.primary} disabled={busy || !scoreMaximum} onClick={() => setRegradeId(selected.id)}>
                 <Gavel className="size-4" aria-hidden="true" /> Nhập kết quả chấm lại
               </button>
             </div>

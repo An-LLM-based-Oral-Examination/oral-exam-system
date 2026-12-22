@@ -7,9 +7,11 @@ import type { SemesterOption } from '@/types/class.types'
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
   ExamAttemptType,
+  ExamDistributionMode,
   OfficialExamSession,
   SemesterEligibleExamCourse,
 } from '@/types/officialExam.types'
+import { distributionDescription } from '@/lib/examDistribution'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { eoUi } from './eoUi'
@@ -39,6 +41,7 @@ interface SemesterCourseRow {
   courseId: string
   courseCode: string
   courseName: string
+  examDistributionMode?: ExamDistributionMode
   recommendedSets: number
   existingSessionId: string | null
   activeShiftCount: number | null
@@ -98,6 +101,7 @@ function RequestSemesterPreparationContent({
   const [attemptType, setAttemptType] = useState<ExamAttemptType>('FE')
   const [deadline, setDeadline] = useState(() => defaultDeadlineLocal())
   const [setCountDraft, setSetCountDraft] = useState<string | null>(null)
+  const [rowSetCountDrafts, setRowSetCountDrafts] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState('')
   const [courses, setCourses] = useState<SemesterEligibleExamCourse[]>([])
   const [loadingCourses, setLoadingCourses] = useState(Boolean(initialSemesterId))
@@ -221,8 +225,9 @@ function RequestSemesterPreparationContent({
         attemptType === 'RE' && course.reSession && course.reSession.candidateCount > 0
           ? course.reSession.candidateCount
           : course.eligibleStudentCount
+      const resolvedMode = matchedSession?.examDistributionMode ?? course.examDistributionMode
       const recommendedSets = computeDefaultRequiredExamSets({
-        mode: matchedSession?.examDistributionMode ?? course.examDistributionMode,
+        mode: resolvedMode,
         eligibleStudentCount: attemptStudentCount,
         maxStudentsPerRoom: course.maxStudentsPerRoom,
         recommendedRoomCount: attemptType === 'RE' ? undefined : course.recommendedRoomCount,
@@ -231,6 +236,7 @@ function RequestSemesterPreparationContent({
         courseId: course.courseId,
         courseCode: course.courseCode,
         courseName: course.courseName,
+        examDistributionMode: resolvedMode,
         recommendedSets,
         existingSessionId: sessionId,
         activeShiftCount,
@@ -245,13 +251,29 @@ function RequestSemesterPreparationContent({
     [rows],
   )
 
+  const hasMixedDistributionModes = useMemo(() => {
+    const source = requestableRows.length > 0 ? requestableRows : rows
+    const hasShared = source.some((row) => row.examDistributionMode === 'SHARED_PER_SHIFT')
+    const hasNonShared = source.some((row) => row.examDistributionMode !== 'SHARED_PER_SHIFT')
+    return hasShared && hasNonShared
+  }, [requestableRows, rows])
+
   const defaultRequiredSetCount = useMemo(() => {
     const source = requestableRows.length > 0 ? requestableRows : rows
     if (source.length === 0) return STANDARD_STUDENTS_PER_ROOM
-    return Math.max(...source.map((row) => row.recommendedSets))
-  }, [requestableRows, rows])
+    const scoped = hasMixedDistributionModes
+      ? source.filter((row) => row.examDistributionMode !== 'SHARED_PER_SHIFT')
+      : source
+    return Math.max(...scoped.map((row) => row.recommendedSets))
+  }, [hasMixedDistributionModes, requestableRows, rows])
 
   const requiredSetCount = setCountDraft ?? String(defaultRequiredSetCount)
+
+  const resolveRowSetCountRaw = (row: SemesterCourseRow): string => {
+    if (row.courseId in rowSetCountDrafts) return rowSetCountDrafts[row.courseId]
+    if (hasMixedDistributionModes) return String(row.recommendedSets)
+    return requiredSetCount
+  }
 
   const selectedIds = useMemo(
     () =>
@@ -275,10 +297,14 @@ function RequestSemesterPreparationContent({
       setError('Vui lòng chọn ít nhất một môn học chưa gửi yêu cầu chuẩn bị đề.')
       return
     }
-    const parsedSets = Number(requiredSetCount)
-    if (!Number.isInteger(parsedSets) || parsedSets < 1) {
-      setError('Số bộ đề cần chuẩn bị phải là số nguyên dương.')
-      return
+    const resolvedSetsByCourseId = new Map<string, number>()
+    for (const row of selectedRows) {
+      const parsedRowSets = Number(resolveRowSetCountRaw(row))
+      if (!Number.isInteger(parsedRowSets) || parsedRowSets < 1) {
+        setError('Số bộ đề cần chuẩn bị phải là số nguyên dương.')
+        return
+      }
+      resolvedSetsByCourseId.set(row.courseId, parsedRowSets)
     }
     const parsedDeadline = new Date(deadline)
     if (!deadline || Number.isNaN(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now()) {
@@ -360,7 +386,7 @@ function RequestSemesterPreparationContent({
         }
         try {
           await examPreparationService.request(targetSessionId, {
-            requiredSetCount: parsedSets,
+            requiredSetCount: resolvedSetsByCourseId.get(row.courseId) ?? row.recommendedSets,
             deadline: parsedDeadline.toISOString(),
             notes: notes.trim() || null,
           })
@@ -454,6 +480,7 @@ function RequestSemesterPreparationContent({
                 setSemesterId(nextId)
                 setDeselectedIds([])
                 setSetCountDraft(null)
+                setRowSetCountDrafts({})
               }}
               className={eoUi.selectField}
             >
@@ -475,6 +502,7 @@ function RequestSemesterPreparationContent({
                 setAttemptType(event.target.value === 'RE' ? 'RE' : 'FE')
                 setDeselectedIds([])
                 setSetCountDraft(null)
+                setRowSetCountDrafts({})
               }}
               className={eoUi.selectField}
             >
@@ -483,18 +511,27 @@ function RequestSemesterPreparationContent({
             </select>
           </label>
 
-          <label htmlFor="semester-prep-sets" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
-            Số bộ đề / môn *
-            <input
-              id="semester-prep-sets"
-              type="number"
-              min={1}
-              value={requiredSetCount}
-              disabled={busy}
-              onChange={(event) => setSetCountDraft(event.target.value)}
-              className={eoUi.inputField}
-            />
-          </label>
+          {!hasMixedDistributionModes ? (
+            <label htmlFor="semester-prep-sets" className="grid gap-1.5 text-xs font-semibold text-[#334155]">
+              Số bộ đề / môn *
+              <input
+                id="semester-prep-sets"
+                type="number"
+                min={1}
+                value={requiredSetCount}
+                disabled={busy}
+                onChange={(event) => setSetCountDraft(event.target.value)}
+                className={eoUi.inputField}
+              />
+            </label>
+          ) : (
+            <div className="flex flex-col justify-end text-xs text-[#334155]">
+              <span className="font-semibold">Số bộ đề theo từng môn *</span>
+              <span className="mt-1 text-[11px] text-[#526D8F]">
+                Tự tính riêng theo chế độ phân phối từng môn bên dưới.
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -566,18 +603,23 @@ function RequestSemesterPreparationContent({
                 const isDisabledRow = alreadyRequested || row.isNonScheduled
                 const checked = !isDisabledRow && selectedIds.includes(row.courseId)
                 return (
-                  <label
+                  <div
                     key={row.courseId}
                     className={cn(
                       'flex items-center justify-between gap-3 rounded-xl border-[1.5px] px-3.5 py-2.5 text-sm transition-colors duration-150',
                       isDisabledRow
                         ? 'cursor-default border-[#9ABCE0] bg-[#EDF5FD] opacity-80'
                         : checked
-                          ? 'cursor-pointer border-[#1C4D8D] bg-[#E2F0FC] shadow-2xs'
-                          : 'cursor-pointer border-[#7AA5D2] bg-white hover:border-[#1C4D8D] hover:bg-[#F5FAFE]',
+                          ? 'border-[#1C4D8D] bg-[#E2F0FC] shadow-2xs'
+                          : 'border-[#7AA5D2] bg-white hover:border-[#1C4D8D] hover:bg-[#F5FAFE]',
                     )}
                   >
-                    <div className="flex min-w-0 items-center gap-3">
+                    <label
+                      className={cn(
+                        'flex min-w-0 flex-1 items-center gap-3',
+                        isDisabledRow ? 'cursor-default' : 'cursor-pointer',
+                      )}
+                    >
                       <input
                         type="checkbox"
                         disabled={isDisabledRow || busy}
@@ -586,12 +628,39 @@ function RequestSemesterPreparationContent({
                         className="size-4 shrink-0 accent-[#1C4D8D]"
                       />
                       <div className="min-w-0">
-                        <span className="font-semibold text-[#0F2854]">{row.courseCode}</span>
-                        <span className="ml-2 text-xs text-[#64748B]">
-                          {row.courseName}
-                        </span>
+                        <div>
+                          <span className="font-semibold text-[#0F2854]">{row.courseCode}</span>
+                          <span className="ml-2 text-xs text-[#64748B]">
+                            {row.courseName}
+                          </span>
+                        </div>
+                        {row.examDistributionMode ? (
+                          <p className="mt-0.5 text-[11px] font-normal text-[#526D8F]">
+                            {distributionDescription(row.examDistributionMode)}
+                          </p>
+                        ) : null}
                       </div>
-                    </div>
+                    </label>
+                    <div className="flex shrink-0 items-center gap-2">
+                    {hasMixedDistributionModes && !isDisabledRow ? (
+                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#334155]">
+                        <span>Đề:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          aria-label={`Số bộ đề cho ${row.courseCode}`}
+                          value={resolveRowSetCountRaw(row)}
+                          disabled={busy || !checked}
+                          onChange={(event) =>
+                            setRowSetCountDrafts((current) => ({
+                              ...current,
+                              [row.courseId]: event.target.value,
+                            }))
+                          }
+                          className="w-16 rounded-lg border border-[#7AA5D2] bg-white px-2 py-1 text-right text-xs font-semibold text-[#0F2854] tabular-nums"
+                        />
+                      </label>
+                    ) : null}
                     {row.existingPreparation ? (
                       <span className={eoUi.pillSuccess}>
                         {formatPreparationStatusLabel(row.existingPreparation.status)} ·{' '}
@@ -610,7 +679,8 @@ function RequestSemesterPreparationContent({
                     ) : (
                       <span className={eoUi.pillBrand}>Đã mở đợt · Đặt đề sớm</span>
                     )}
-                  </label>
+                    </div>
+                  </div>
                 )
               })}
             </div>

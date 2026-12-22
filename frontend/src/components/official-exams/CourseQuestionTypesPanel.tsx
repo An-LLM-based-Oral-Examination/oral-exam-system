@@ -430,7 +430,7 @@ export function CourseQuestionTypesPanel({
               <th className="whitespace-nowrap">Thao tác</th>
             </tr>
           </thead>
-          <tbody className="block divide-y divide-[#B5D0EA]">
+          <tbody className={cn('block', ds.rowList)}>
             {catalog.rows.map((item) => {
               const cannotDelete = isDeleteBlockedByFlag(item)
               const archMeta = getArchetypeMeta(item.archetypeCode)

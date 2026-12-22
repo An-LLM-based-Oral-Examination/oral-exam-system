@@ -4,6 +4,7 @@ import { ArchiveX, BookOpenCheck, Check, CheckSquare, Database, Square } from 'l
 import { SectionHeader } from '@/design/ui'
 import { FormDialog, DialogFooter } from '@/design/overlays'
 import { ds } from '@/design/system'
+import { SimilarityBadge } from './SimilarityBadge'
 import { cn } from '@/lib/utils'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -40,26 +41,10 @@ function parseBandParam(raw: string | null): BandFilter {
   return raw && VALID_CURATION_BANDS.has(raw) ? (raw as BandFilter) : 'ALL'
 }
 
-function formatSimilarityPercent(value: number): string {
-  if (!Number.isFinite(value)) return '0%'
-  const rounded = Math.round(value * 10) / 10
-  return `${Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)}%`
-}
-
 function bandLabel(band: string) {
-  if (band === 'RED_80_PLUS') return 'Trùng cao (≥ 80%)'
-  if (band === 'YELLOW_70_79') return 'Cần đối chiếu (70%–79%)'
-  return 'An toàn (< 70%)'
-}
-
-function bandChipClass(band: string) {
-  if (band === 'RED_80_PLUS') {
-    return 'inline-flex items-center rounded-full border border-[#e6a6b2] bg-[#fff1f3] px-2.5 py-0.5 text-xs font-bold text-[#a83249]'
-  }
-  if (band === 'YELLOW_70_79') {
-    return 'inline-flex items-center rounded-full border border-[#edd08b] bg-[#fff9e9] px-2.5 py-0.5 text-xs font-bold text-[#9a630a]'
-  }
-  return 'inline-flex items-center rounded-full border border-[#a9dfc7] bg-[#eaf8f1] px-2.5 py-0.5 text-xs font-bold text-[#14765e]'
+  if (band === 'RED_80_PLUS') return 'Trùng cao'
+  if (band === 'YELLOW_70_79') return 'Cần đối chiếu'
+  return 'Tương đồng thấp'
 }
 
 export function CourseBankCurationPanel({
@@ -500,18 +485,6 @@ function CourseBankCurationPanelView({
                 icon={BookOpenCheck}
                 title="Không tìm thấy câu hỏi phù hợp từ khóa"
                 description="Thử từ khóa khác hoặc xóa ô tìm kiếm để xem toàn bộ danh sách chờ lọc."
-                action={
-                  <button
-                    type="button"
-                    className={ds.outlineButton}
-                    onClick={() => {
-                      setSearchText('')
-                      setPage(1)
-                    }}
-                  >
-                    Xóa tìm kiếm
-                  </button>
-                }
               />
             </div>
           ) : (
@@ -529,14 +502,12 @@ function CourseBankCurationPanelView({
                 ))}
               </div>
               {pageCount > 1 && (
-                <div className="border-t border-[#E2ECF5] px-4 py-3 sm:px-5">
-                  <ListPagination
-                    label="Phân trang câu hỏi chờ lọc kho"
-                    page={safePage}
-                    pageCount={pageCount}
-                    onPageChange={setPage}
-                  />
-                </div>
+                <ListPagination compact
+                  label="Phân trang câu hỏi chờ lọc kho"
+                  page={safePage}
+                  pageCount={pageCount}
+                  onPageChange={setPage}
+                />
               )}
             </>
           )}
@@ -644,10 +615,7 @@ function CandidateComparisonCard({
             onChange={onToggle}
             className="size-4 shrink-0 accent-[#1C4D8D]"
           />
-          <span className={bandChipClass(candidate.highestBand)}>
-            {bandLabel(candidate.highestBand)} ·{' '}
-            {formatSimilarityPercent(candidate.maxSimilarityPercent)}
-          </span>
+          <SimilarityBadge label={bandLabel(candidate.highestBand)} percent={candidate.maxSimilarityPercent} />
           {candidate.sourceSetCodes.map((code) => (
             <span key={code} className={ds.infoChip}>
               Đề {code}
@@ -720,9 +688,7 @@ function CandidateComparisonCard({
                     <span className="text-sm font-bold wrap-anywhere text-[#0F2854]">
                       {match.title}
                     </span>
-                    <span className={bandChipClass(match.band)}>
-                      {formatSimilarityPercent(match.similarityPercent)}
-                    </span>
+                    <SimilarityBadge percent={match.similarityPercent} />
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span className={ds.infoChip}>

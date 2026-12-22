@@ -100,6 +100,20 @@ describe('Question review requests', () => {
     )
   })
 
+  it('retries a failed list with the same tab, course, keyword and page', async () => {
+    vi.mocked(service.list).mockRejectedValueOnce(new Error('Network Error'))
+    mount('/department-head/question-review?status=IN_PROGRESS&course=c1&keyword=An&page=2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }))
+    expect(await screen.findByText('Nguyễn An')).toBeInTheDocument()
+    expect(service.list).toHaveBeenCalledTimes(2)
+    expect(service.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'IN_PROGRESS', courseId: 'c1', keyword: 'An', page: 2 }),
+      expect.any(AbortSignal),
+    )
+    expect(screen.getByRole('searchbox', { name: 'Tìm yêu cầu' })).toHaveValue('An')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('keeps search and filters when returning from request details', async () => {
     const query = '?status=IN_PROGRESS&keyword=An&page=2'
     mount(`/department-head/question-review${query}`)
@@ -123,6 +137,8 @@ describe('Question review requests', () => {
   it('requires confirmation for approving the selected pending questions', async () => {
     mount('/department-head/question-review/request-1')
     await screen.findByText('Nhờ rà soát nội dung')
+    expect(screen.getByRole('tab', { name: /^Chờ duyệt/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: /^Chờ duyệt/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Chọn tất cả' }))
@@ -144,7 +160,9 @@ describe('Question review requests', () => {
     await screen.findByText('Nhờ rà soát nội dung')
     fireEvent.click(screen.getAllByRole('button', { name: 'Xem chi tiết' })[0])
     expect(screen.getByText('Nội dung chi tiết')).toBeTruthy()
-    expect(screen.getByText('Đáp án mẫu', { selector: 'p' })).toBeTruthy()
+    const sampleAnswer = screen.getByText('Đáp án mẫu', { selector: 'p' })
+    expect(sampleAnswer.compareDocumentPosition(screen.getByText('Barem Rubric')) &
+      Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Yêu cầu chỉnh sửa' }))
     const decisionDialog = screen
       .getAllByRole('dialog')
@@ -154,6 +172,7 @@ describe('Question review requests', () => {
       await screen.findByText('Nhập nhận xét từ 10 ký tự để hướng dẫn giảng viên.'),
     ).toBeTruthy()
     expect(service.decide).not.toHaveBeenCalled()
+    expect(within(decisionDialog).queryByRole('button', { name: 'Tải lại yêu cầu' })).toBeNull()
     fireEvent.change(within(decisionDialog).getByRole('textbox'), {
       target: { value: 'Bổ sung phân tích chi tiết.' },
     })
@@ -168,7 +187,7 @@ describe('Question review requests', () => {
     )
   })
 
-  it('offers one-click "Xem các phiếu đã xử lý" button when PENDING tab is empty', async () => {
+  it('uses status tabs without duplicate actions when PENDING is empty', async () => {
     vi.mocked(service.list).mockImplementation(async (query) => {
       if (query.status === 'COMPLETED') {
         return {
@@ -183,8 +202,9 @@ describe('Question review requests', () => {
 
     mount('/department-head/question-review')
 
-    const processedBtn = await screen.findByRole('button', { name: 'Xem các phiếu đã xử lý' })
-    fireEvent.click(processedBtn)
+    expect(await screen.findByText('Chưa có yêu cầu phù hợp')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Xem các phiếu đã xử lý|Xem tất cả yêu cầu/ })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /^Đã xử lý/ }))
 
     await waitFor(() =>
       expect(service.list).toHaveBeenCalledWith(

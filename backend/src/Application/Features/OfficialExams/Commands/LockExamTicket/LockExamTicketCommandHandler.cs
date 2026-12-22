@@ -119,9 +119,10 @@ public sealed class LockExamTicketCommandHandler
                             "CONFLICT: Ca thi chưa diễn ra, không thể khóa điểm bài thi.");
                     }
 
+                    var effectiveShiftEnd = ExamShiftWindow.EndFor(ticket, shift);
                     if (string.Equals(shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
-                        && shift.EndTime != default
-                        && now < NormalizeUtc(shift.EndTime).Add(ExamShiftWindow.SubmissionGracePeriod))
+                        && effectiveShiftEnd != default
+                        && now < NormalizeUtc(effectiveShiftEnd).Add(ExamShiftWindow.SubmissionGracePeriod))
                     {
                         return Result<LockExamTicketResponseDto>.Failure(
                             "CONFLICT: Ca thi chưa kết thúc (bao gồm thời gian ân hạn nộp bài), không thể khóa điểm bài thi.");
@@ -183,6 +184,10 @@ public sealed class LockExamTicketCommandHandler
                 {
                     submission.FinalScore ??= submission.AiScore;
                 }
+
+                // Niêm phong lượt ghi âm đã chọn trước khi khóa một chiều: bản thừa vào hàng đợi xóa R2 trong CÙNG SaveChanges
+                // (OneWayLockInterceptor kiểm tra IsLocked đã lưu trong CSDL nên bước này chưa bị chặn).
+                await RecordingPolicy.SealPendingAsync(_context, ticket.Id, null, now, ct);
 
                 TicketSectionClockHelper.CloseOpenSectionsOnFinalize(
                     ticket.SectionStates,

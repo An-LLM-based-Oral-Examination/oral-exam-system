@@ -305,7 +305,7 @@ export function InClassShiftProjectorDialog({
                     {String(remainingSeconds % 60).padStart(2, '0')}
                   </span>
                 </div>
-                <div className="h-2.5 overflow-hidden rounded-full bg-white/20">
+                <div className="progress-height overflow-hidden rounded-full bg-white/20">
                   <div
                     className={cn(
                       'h-full rounded-full transition-[width] duration-1000 ease-linear motion-reduce:transition-none',

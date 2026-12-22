@@ -1,15 +1,14 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { CompactPagination } from '@/components/common/CompactPagination'
+import { ListPagination } from '@/components/common/ListPagination'
 import {
-  AlertCircle,
   CheckCircle2,
   ChevronRight,
   FilePenLine,
   GraduationCap,
   Mic,
-  RefreshCw,
   ScanSearch,
   Users,
   UsersRound,
@@ -308,25 +307,8 @@ export function LecturerDashboardPage() {
         }
       />
 
-      {loadError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#f0c5c9] bg-[#fff5f6] px-4 py-3 text-sm font-semibold text-[#a43c47]"
-        >
-          <span className="flex items-center gap-2">
-            <AlertCircle className="size-4 shrink-0" />
-            {loadError}
-          </span>
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={() => setReloadTick((tick) => tick + 1)}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#c2415b] bg-white px-3 text-xs font-bold text-[#a43c47] transition enabled:hover:bg-[#ffe9ed] disabled:opacity-50"
-          >
-            <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin motion-reduce:animate-none')} />
-            Thử lại
-          </button>
-        </div>
+      {loadError && !isLoading && !(offeringsFailed && assignedCourses.length === 0) && (
+        <ErrorState compact title="Không tải được dữ liệu tổng quan" description={loadError} onRetry={() => setReloadTick((tick) => tick + 1)} />
       )}
 
       <section aria-label="Tóm tắt giảng dạy" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -367,11 +349,11 @@ export function LecturerDashboardPage() {
             <ChevronRight className="size-3.5" />
           </Link>
         </div>
-        <div className={ds.sectionBody}>
+        <div className={cn(ds.sectionBody, coursePageCount > 1 && 'pb-0')}>
           {isLoading ? (
             <p className="text-sm font-semibold text-[#1E3A5F]">Đang tải môn được phân công...</p>
           ) : offeringsFailed && assignedCourses.length === 0 ? (
-            <EmptyState icon={GraduationCap} title="Không tải được danh sách môn được phân công" />
+            <ErrorState title="Không tải được danh sách môn được phân công" description={loadError} onRetry={() => setReloadTick((tick) => tick + 1)} />
           ) : assignedCourses.length === 0 ? (
             <EmptyState
               icon={GraduationCap}
@@ -379,7 +361,7 @@ export function LecturerDashboardPage() {
               description={`Chưa có môn trong kỳ ${semesterCode || 'hiện tại'}. Liên hệ Trưởng Bộ môn nếu thiếu phân công.`}
             />
           ) : (
-            <div className="space-y-5">
+            <div>
             <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
               {visibleCourses.map((course) => {
                 const courseClasses = classes.filter((item) => item.courseCode === course.courseCode)
@@ -438,12 +420,14 @@ export function LecturerDashboardPage() {
                 )
               })}
             </ul>
-              <CompactPagination
-                label="Phân trang môn được phân công"
-                page={currentCoursePage}
-                pageCount={coursePageCount}
-                onPageChange={setCoursePage}
-              />
+              {coursePageCount > 1 && (
+                <ListPagination compact
+                  label="Phân trang môn được phân công"
+                  page={currentCoursePage}
+                  pageCount={coursePageCount}
+                  onPageChange={setCoursePage}
+                />
+              )}
             </div>
           )}
         </div>

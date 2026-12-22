@@ -35,6 +35,55 @@ function formatWeightedPoints(score: number | null, maxPoints?: number | null): 
   return `${converted.toFixed(2)} / ${maxPoints.toFixed(2)} đ`
 }
 
+export function JudgeScoreSummary({ summary, maxPoints }: {
+  summary: DualModelGradingSummary
+  maxPoints: number | null
+}) {
+  const points = (score: number | null) =>
+    formatWeightedPoints(score, maxPoints) ?? (score == null ? '—' : formatScore(score) + ' / 10')
+
+  const { judgeAFinalScore: a, judgeBFinalScore: b, judgeAWeight, judgeBWeight } = summary
+  let explanation = ''
+  if (a != null && b != null && judgeAWeight != null && judgeBWeight != null) {
+    explanation = judgeAWeight === 0.5 && judgeBWeight === 0.5
+      ? 'Lấy trung bình điểm của hai AI.'
+      : `Gemini đóng góp ${formatWeightPercent(judgeAWeight)}, OpenAI đóng góp ${formatWeightPercent(judgeBWeight)}.`
+  } else if ((a == null) !== (b == null)) {
+    explanation = a == null ? 'Chỉ có điểm của OpenAI.' : 'Chỉ có điểm của Gemini.'
+  }
+
+  return (
+    <details className="mt-2">
+      <summary className="group flex cursor-pointer list-none flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
+        <span className="rounded-full bg-[#E7F3FB] px-2.5 py-1 text-[#174785]">
+          Gemini · {points(summary.judgeAFinalScore)}
+        </span>
+        <span className="rounded-full bg-[#DDF5EE] px-2.5 py-1 text-[#106348]">
+          OpenAI · {points(summary.judgeBFinalScore)}
+        </span>
+        <span className="inline-flex items-center gap-1 text-[#1C4D8D] group-hover:underline">
+          Chi tiết <ChevronDown aria-hidden="true" className="size-3.5 group-open:rotate-180" />
+        </span>
+      </summary>
+      <div className="mt-2 space-y-1.5 rounded-xl bg-[#F4F8FC] px-3 py-2 text-sm leading-relaxed wrap-anywhere text-[#183556]">
+        <p>
+          <strong>Điểm AI tổng hợp · {points(summary.finalScore)}</strong>{' '}
+          {explanation}
+        </p>
+        {summary.judgeAReasoning && (
+          <p><strong className="text-[#174785]">Gemini</strong> · {summary.judgeAReasoning}</p>
+        )}
+        {summary.judgeBReasoning && (
+          <p><strong className="text-[#106348]">OpenAI</strong> · {summary.judgeBReasoning}</p>
+        )}
+        {!summary.judgeAReasoning && !summary.judgeBReasoning && (
+          <p>Chưa có nhận xét riêng của từng AI.</p>
+        )}
+      </div>
+    </details>
+  )
+}
+
 export function DualModelScoreCard({
   summary,
   cotTrace,

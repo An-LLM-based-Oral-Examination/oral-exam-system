@@ -1,3 +1,4 @@
+import { drawerButtons } from '@/design/drawerButtons'
 import { ArrowLeft, ArrowRight, X } from 'lucide-react'
 import type { ReactNode, Ref } from 'react'
 import { SideDrawer } from '@/design/overlays'
@@ -14,8 +15,7 @@ interface QuestionDrawerProps {
   children: ReactNode
 }
 
-const navigationButton =
-  'flex size-9 items-center justify-center rounded-xl border border-[#4988C4] bg-white text-[#1C4D8D] transition enabled:hover:bg-[#E7F3FB] enabled:hover:border-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:opacity-35'
+const navigationButton = drawerButtons.icon
 
 export function QuestionDrawer({
   title,

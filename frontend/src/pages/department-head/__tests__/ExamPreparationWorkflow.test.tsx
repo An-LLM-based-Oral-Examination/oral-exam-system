@@ -450,12 +450,17 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     expect(screen.queryByRole('tab', { name: /Bản nháp/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Xem bộ đề DE-DRAFT' })).toBeNull()
     const all = screen.getByRole('tab', { name: /^Tất cả/ })
+    expect(screen.getByRole('tab', { name: /^Chờ duyệt/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(all)
     expect(all).toHaveAttribute('aria-selected', 'true')
     expect(within(all).getByText('2')).toBeTruthy()
   })
 
   it('defaults to current semester and links the request to its detail', async () => {
     mount(base)
+    expect(await screen.findByRole('tab', { name: /^Chưa cấu hình/ })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
+    expect(screen.getByRole('tab', { name: /^Tất cả/ })).toHaveAttribute('aria-selected', 'true')
     const row = await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })
     expect(row).toHaveAttribute('href', `${base}/session`)
     expect(screen.getByRole('button', { name: 'Học kỳ' })).toHaveTextContent('Fall 2026')
@@ -487,13 +492,46 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     const drawer = await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' })
+    expect(drawer).not.toHaveAttribute('aria-modal', 'true')
     expect(within(drawer).getByText('Nội dung câu 1')).toBeTruthy()
     fireEvent.click(within(drawer).getByRole('tab', { name: /^Câu 2/ }))
     expect(within(drawer).getByText('Nội dung câu 2')).toBeTruthy()
     expect(within(drawer).getByText('Đáp án câu 2')).toBeTruthy()
     expect(within(drawer).getByText('Rubric câu 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Xem bộ đề DE-02' }))
+    const nextDrawer = await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' })
+    expect(within(nextDrawer).getByRole('heading', { name: 'DE-02' })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent(`${base}/session`)
   })
+  it('keeps question numbering, weighted items and seen progress across sections', async () => {
+    stored[0].questions.forEach((q, index) => {
+      q.sectionOrderIndex = index ? 2 : 1
+      q.sectionTitle = index ? 'Thực hành' : 'Lý thuyết'
+      q.maxPoints = [4, 3, 3][index]
+    })
+    stored[0].questions[1].items = [1, 2].map(i => ({
+      id: 'item-' + i, orderIndex: i, internalWeight: i, promptText: 'Nội dung ý ' + i,
+      expectedAnswer: 'Đáp án ý ' + i, scoringNotes: null, promptTtsAudioKey: null,
+    }))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
+    const drawer = within(await screen.findByRole('dialog', { name: 'Xem và duyệt bộ đề' }))
+    expect(drawer.queryByRole('tab', { name: /^Câu 2/ })).toBeNull()
+    fireEvent.click(drawer.getByRole('button', { name: 'Phần thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Thực hành/ }))
+    expect(drawer.getByText('6.00 đ')).toBeInTheDocument()
+    expect(drawer.getByRole('tab', { name: /^Câu 2/ })).toHaveAttribute('aria-selected', 'true')
+    expect(drawer.getByText('1.00 đ')).toBeInTheDocument()
+    fireEvent.click(drawer.getByRole('tab', { name: 'Ý 2' }))
+    expect(drawer.getByText('2.00 đ')).toBeInTheDocument()
+    expect(drawer.getByText('Đáp án ý 2')).toBeInTheDocument()
+    expect(drawer.getAllByText('Nội dung câu 2')).toHaveLength(1)
+    expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '2')
+    fireEvent.click(drawer.getByRole('tab', { name: /^Câu 3/ }))
+    expect(drawer.queryByText('Đáp án ý 2')).toBeNull()
+    expect(drawer.getByRole('progressbar')).toHaveAttribute('value', '3')
+  })
+
   it('advances to the next pending set and closes after approving the last one', async () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
@@ -597,6 +635,11 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     fireEvent.click(await screen.findByRole('tab', { name: /^Câu 2/ }))
     expect(await screen.findByText('Tương đồng rất cao · DE-CU')).toBeTruthy()
+    const overall = screen.getByRole('region', { name: 'Tương đồng bộ đề' })
+    expect(within(overall).getByText('80%')).toBeInTheDocument()
+    expect(within(screen.getByRole('tab', { name: /^Câu 2/ })).getByText('100%')).toBeInTheDocument()
+    expect(within(screen.getByRole('tab', { name: /^Câu 1/ })).getByText('chưa có dữ liệu')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lịch sử xử lý' })).toBeNull()
     fireEvent.click(screen.getByText('Xem câu đối chiếu'))
     expect(screen.getByText('Nội dung đối chiếu')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).not.toBeDisabled()
@@ -762,7 +805,12 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xem bộ đề DE-01' }))
     expect(screen.queryByText('Phản hồi cũ')).toBeNull()
     expect(screen.getByRole('button', { name: 'Duyệt bộ đề' })).toBeInTheDocument()
-    expect(screen.getByText(/Đã bàn giao \d{2}:\d{2}/)).toBeTruthy()
+    const header = screen.getByRole('progressbar', { name: 'Tiến độ chuẩn bị đề' }).closest('header')!
+    expect(within(header).getByText(/^Hạn bàn giao/)).toBeVisible()
+    const timestamp = within(header).getByText(/24\/11\/2026/)
+    expect(timestamp).toBeVisible()
+    expect(timestamp.parentElement).toHaveTextContent(/Đã bàn giao\s*\d{2}:\d{2}/)
+    expect(within(header).queryByText('Chi tiết bàn giao')).toBeNull()
     expect(screen.queryByRole('button', { name: /Bàn giao \(/ })).toBeNull()
     cleanup()
 
@@ -792,6 +840,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
     stored[0].structureId = 'old'
     stored[1].status = 'OFFICIAL'
     mount()
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đã duyệt/ }))
     expect(await screen.findByText('Cấu trúc cũ')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Bàn giao (1/2)' })).toBeDisabled()
   })
@@ -992,9 +1041,16 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Xem khung đề' }))
     const viewDialog = await screen.findByRole('dialog', {
-      name: /Khung đề v2: Khung đề thi thật PRN231/,
+      name: 'Xem khung đề',
     })
-    expect(within(viewDialog).getByText(/Phần 1: Lý thuyết nền tảng/)).toBeTruthy()
+    expect(await within(viewDialog).findByRole('heading', { name: 'Khung đề thi thật PRN231' })).toBeVisible()
+    expect(within(viewDialog).getByText('Hạn nộp')).toBeVisible()
+    expect(within(viewDialog).getByText('Chỉ tiêu')).toBeVisible()
+    expect(within(viewDialog).getByText(/Phần 1: Lý thuyết nền tảng/).closest('details')).toHaveAttribute('open')
+    const second = within(viewDialog).getByText(/Phần 2: Phân tích tình huống/)
+    expect(second.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(second)
+    expect(second.closest('details')).toHaveAttribute('open')
     expect(within(viewDialog).getByText(/Phần 2: Phân tích tình huống/)).toBeTruthy()
     expect(within(viewDialog).getAllByText('3.50 đ')).toHaveLength(2)
     expect(within(viewDialog).getByText('3.00 đ')).toBeTruthy()
@@ -1034,7 +1090,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       .mockResolvedValueOnce(structuredClone(officialBlueprintV3))
     mount(`${base}/session`)
     fireEvent.click(await screen.findByRole('button', { name: 'Xem khung đề' }))
-    const dialog = await screen.findByRole('dialog', { name: /Khung đề: Cấu trúc FE/ })
+    const dialog = await screen.findByRole('dialog', { name: 'Xem khung đề' })
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'Không kết nối được dịch vụ khung đề',
     )
@@ -1045,6 +1101,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
   it('opens preparations without duplicate tabs for legacy ?view=structures', async () => {
     mount(`${base}?view=structures`)
     expect(screen.queryByRole('tab', { name: 'Ngân hàng đề' })).toBeNull()
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đang chuẩn bị/ }))
     expect(await screen.findByRole('link', { name: /Kỳ thi PRN231 FE/ })).toBeTruthy()
   })
 
@@ -1178,8 +1235,7 @@ describe('Chuẩn bị đề thi trưởng bộ môn', () => {
       curatedAt: '2026-11-24T00:00:00Z',
     })
 
-    mount(`${base}?view=bank`)
-    fireEvent.click(await screen.findByRole('button', { name: 'Lọc kho kỳ sau' }))
+    mount(`${base}?view=curation`)
     expect(await screen.findByText('Câu tạo tay trùng cao')).toBeTruthy()
     expect(screen.getByText('Câu ngân hàng gốc')).toBeTruthy()
     expect(screen.getByText('Đề DE-01')).toBeTruthy()

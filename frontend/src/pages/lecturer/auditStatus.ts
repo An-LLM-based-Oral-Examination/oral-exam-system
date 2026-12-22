@@ -49,8 +49,8 @@ export function formatAuditShiftWindow(shift: ExamShift) {
   const start = new Date(shift.startTime)
   const end = new Date(shift.endTime)
   if (!Number.isFinite(+start) || !Number.isFinite(+end)) return ''
-  const time = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'short', timeZone: 'Asia/Saigon' })
-  const date = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Saigon' })
+  const time = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Saigon' })
+  const date = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Saigon' })
   const startDate = date.format(start)
   const endDate = date.format(end)
   return startDate === endDate

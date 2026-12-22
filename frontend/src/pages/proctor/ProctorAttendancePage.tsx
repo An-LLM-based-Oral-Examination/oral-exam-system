@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -18,6 +19,7 @@ import {
   UserX,
 } from 'lucide-react'
 import { proctorService } from '@/services/proctor.service'
+import { ExamRecoveryPanel, type RecoveryBlock } from '@/components/official-exams/ExamRecoveryPanel'
 import { officialExamService } from '@/services/officialExam.service'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
@@ -195,7 +197,7 @@ function severityChipClass(severity?: string | null) {
 /** Chip theo trạng thái; nền thẻ thống nhất — cảnh báo chỉ hiện qua border đỏ khi chưa xem. */
 const SEAT_CARD_SURFACE = 'border-[#9EB7D2] bg-white'
 
-function attendanceStatusMeta(seat: ProctorSeatItem) {
+function attendanceStatusMeta(seat: ProctorSeatItem, recovery?: RecoveryBlock) {
   if (seat.isSuspended) {
     return {
       label: 'Tạm dừng',
@@ -212,6 +214,15 @@ function attendanceStatusMeta(seat: ProctorSeatItem) {
       chip: 'border-[#c4ced9] bg-[#eef2f6] text-[#475569]',
       card: SEAT_CARD_SURFACE,
     }
+  }
+
+  const delivery = seat.ticketId && recovery?.delivery?.get(seat.ticketId)
+  if (delivery && (status === 'IN_PROGRESS' || status === 'SUBMITTED')) {
+    return { label: delivery, card: SEAT_CARD_SURFACE,
+      chip: delivery === 'Đã nhận bài' ? 'border-teal-200 bg-teal-50 text-teal-800' : 'border-amber-200 bg-amber-50 text-amber-800' }
+  }
+  if (status === 'SUBMITTED' && !delivery) {
+    return { label: 'Chờ đối soát', chip: 'border-amber-200 bg-amber-50 text-amber-800', card: SEAT_CARD_SURFACE }
   }
 
   if (
@@ -343,6 +354,8 @@ export function ProctorAttendancePage() {
   const [loadingShifts, setLoadingShifts] = useState(false)
   const [shiftsError, setShiftsError] = useState('')
   const [shiftId, setShiftId] = useState('')
+  const [sync, setSync] = useState<RecoveryBlock>()
+  const recovery = sync?.shiftId === shiftId ? sync : undefined
   const [monitor, setMonitor] = useState<ShiftAttendanceMonitor | null>(null)
   const [historicalLogs, setHistoricalLogs] = useState<ExamAntiCheatLog[]>([])
   const [selectedSeatNumber, setSelectedSeatNumber] = useState<number | null>(null)
@@ -775,7 +788,7 @@ export function ProctorAttendancePage() {
               ? (liveViolationCountByTicket.get(selectedSeat.ticketId) ?? 0)
               : 0,
           )
-          const statusMeta = attendanceStatusMeta(selectedSeat)
+          const statusMeta = attendanceStatusMeta(selectedSeat, recovery)
 
           return (
             <>
@@ -1161,7 +1174,7 @@ export function ProctorAttendancePage() {
               Đang làm bài <strong>{monitor.inProgressCount}</strong>
             </span>
             <span>
-              Đã nộp <strong>{monitor.submittedCount}</strong>
+              Đã nhận <strong>{recovery?.receivedCount ?? '—'}</strong>
             </span>
             <span className={unreadAlertTicketCount > 0 ? ds.dangerChip : ds.mutedChip}>
               <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -1196,6 +1209,16 @@ export function ProctorAttendancePage() {
         </div>
       ) : null}
 
+      {monitor && monitor.shiftId === shiftId && (
+        <ExamRecoveryPanel
+          key={shiftId}
+          shiftId={shiftId}
+          seats={monitor.seats}
+          onBlock={setSync}
+          officer={userRole === 'ExaminationOfficer'}
+          live={monitor.shiftStatus.toLowerCase() === 'in_progress'}
+        />
+      )}
       {loading && !monitor ? (
         <LoadingState label="Đang tải sơ đồ phòng thi…" className="min-h-48" />
       ) : !shiftId ? (
@@ -1213,11 +1236,7 @@ export function ProctorAttendancePage() {
           }
         />
       ) : !monitor ? (
-        <EmptyState
-          icon={Armchair}
-          title="Không tải được sơ đồ ca"
-          description="Thử làm mới trang hoặc quay lại danh sách ca để chọn lại."
-        />
+        <ErrorState title="Không tải được sơ đồ ca" onRetry={() => void loadAttendanceFor(shiftId, { force: true })} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(19rem,34%)] lg:items-start">
           {renderedSeats.length === 0 ? (
@@ -1260,7 +1279,7 @@ export function ProctorAttendancePage() {
                     acknowledgedAlertByTicket[seat.ticketId] !== latestKey,
                   )
                   const isSelected = selectedSeat?.seatNumber === seat.seatNumber
-                  const statusMeta = attendanceStatusMeta(seat)
+                  const statusMeta = attendanceStatusMeta(seat, recovery)
                   const alertTitle = latestAlert
                     ? `${formatSeverityLabel(latestAlert.severity)} · ${formatEventTypeLabel(latestAlert.eventType)}`
                     : undefined

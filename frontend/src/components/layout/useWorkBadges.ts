@@ -1,3 +1,5 @@
+import { pendingBankCount } from '@/lib/bankRequests'
+import { courseCloService } from '@/services/courseClo.service'
 import apiClient from '@/services/api.client'
 import { inClassShiftService } from '@/services/inClassShift.service'
 import { canJoinStudentShift, officialTicketStatus, readOfficialTickets } from '@/lib/studentExamSchedule'
@@ -11,6 +13,27 @@ import { useWorkspaceNavigation } from './WorkspaceNavigation'
 
 export function useWorkBadges(role: string | null, userId: string | undefined, pathname: string): Record<string, number | undefined> {
   const { audit, appeals, authoring, preparation, setAudit, setAppeals, revision } = useWorkspaceNavigation() ?? {}
+  const departmentDashboard = pathname === ROUTE_PATHS.departmentHead.dashboard
+  const [bank, setBank] = useState<number>()
+  useEffect(() => {
+    if (role !== 'DepartmentHead' || !userId) return
+    const controller = new AbortController()
+    const { signal } = controller
+    function update(event: Event) {
+      controller.abort()
+      setBank((event as CustomEvent<number>).detail)
+    }
+    window.addEventListener('exam-bank-updated', update)
+    if (!departmentDashboard) void courseCloService.getManagedCourses().then(async courses => {
+      if (signal.aborted) return
+      const count = await pendingBankCount(courses.map(c => c.id), signal)
+      if (!signal.aborted) setBank(count)
+    }).catch(() => {})
+    return () => {
+      controller.abort()
+      window.removeEventListener('exam-bank-updated', update)
+    }
+  }, [role, userId, revision, departmentDashboard])
   const [pending, setPending] = useState<number>()
   const [revisionNeeded, setRevisionNeeded] = useState<number>()
   const [studentCounts, setStudentCounts] = useState<{ userId: string; classes?: number; exams?: number }>()
@@ -50,6 +73,11 @@ export function useWorkBadges(role: string | null, userId: string | undefined, p
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    if (role === 'DepartmentHead' && departmentDashboard) {
+      const update = (event: Event) => setPending((event as CustomEvent<number>).detail)
+      window.addEventListener('question-queue-updated', update)
+      return () => window.removeEventListener('question-queue-updated', update)
+    }
     if (role === 'DepartmentHead') {
       void Promise.all(['PENDING', 'IN_PROGRESS'].map(status =>
         questionReviewRequestService.list({ status, page: 1 }, signal)
@@ -77,7 +105,7 @@ export function useWorkBadges(role: string | null, userId: string | undefined, p
       }).catch(() => {})
     }
     return () => controller.abort()
-  }, [role, userId, inReview, revision, setAudit, setAppeals])
+  }, [role, userId, inReview, departmentDashboard, revision, setAudit, setAppeals])
   return {
     '/classes': studentPage && studentCounts?.userId === userId ? studentCounts?.classes : undefined,
     '/exam': studentPage && studentCounts?.userId === userId ? studentCounts?.exams : undefined,
@@ -86,6 +114,7 @@ export function useWorkBadges(role: string | null, userId: string | undefined, p
     [ROUTE_PATHS.lecturer.audit]: audit,
     [ROUTE_PATHS.lecturer.appeals]: appeals,
     [ROUTE_PATHS.departmentHead.questionReview]: pending,
+    '/department-head/exam-structures?view=bank': role === 'DepartmentHead' ? bank : undefined,
     '/department-head/exam-structures': role === 'DepartmentHead' ? preparation : undefined,
   }
 }

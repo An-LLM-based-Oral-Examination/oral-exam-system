@@ -56,7 +56,7 @@ public sealed class CreateAudioUploadAuthorizationCommandHandler(
                 }
 
                 var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(
-                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true);
+                    ticket, request.DeviceId, request.KioskSessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
                 if (deviceError is not null)
                 {
                     return Result<string>.Failure(deviceError);
@@ -72,7 +72,7 @@ public sealed class CreateAudioUploadAuthorizationCommandHandler(
                     return Result<string>.Failure(OfficialExamErrors.TicketNotInProgress);
                 }
 
-                var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, request.AtUtc);
+                var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, request.AtUtc, ticket);
                 if (shiftWindowError is not null)
                 {
                     return Result<string>.Failure(shiftWindowError);

@@ -1,3 +1,5 @@
+import { ErrorState } from '@/components/common/ErrorState'
+import { drawerButtons } from '@/design/drawerButtons'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { DialogScope } from '@/design/DialogContext'
@@ -11,11 +13,10 @@ import { SearchField } from '@/components/common/SearchField'
 import { SentReviewRequestsDialog } from '@/components/question/SentReviewRequestsDialog'
 import { useWorkspaceNavigation } from '@/components/layout/WorkspaceNavigation'
 import { useSearchInput } from '@/hooks/useSearchInput'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
-  AlertCircle,
   Check,
   CheckCircle2,
   CircleDashed,
@@ -75,44 +76,37 @@ const LECTURER_QUESTION_PAGE_SIZE = 10
 const MY_STATUS_TABS: Array<{
   value: QuestionApprovalStatus | ''
   label: string
-  countIdleClass: string
   dotClass: string
 }> = [
   {
     value: '',
     label: 'Tất cả',
-    countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-    dotClass: 'bg-[#1C4D8D]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'DRAFT',
     label: 'Bản nháp',
-    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
     dotClass: 'bg-[#7a8aa0]',
   },
   {
     value: 'SUBMITTED_FOR_REVIEW',
     label: 'Chờ duyệt',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'NEEDS_REVISION',
     label: 'Cần chỉnh sửa',
-    countIdleClass: 'bg-[#fff0f1] text-[#a93d48]',
-    dotClass: 'bg-[#c94a55]',
+    dotClass: 'bg-[#c2415b]',
   },
   {
     value: 'APPROVED',
     label: 'Đã duyệt',
-    countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-    dotClass: 'bg-[#1a9a72]',
+    dotClass: 'bg-[#16836a]',
   },
   {
     value: 'REJECTED',
     label: 'Từ chối',
-    countIdleClass: 'bg-[#fceef4] text-[#963b66]',
-    dotClass: 'bg-[#b04a78]',
+    dotClass: 'bg-[#a84070]',
   },
 ]
 
@@ -603,20 +597,22 @@ export function QuestionStudioPage() {
     if (isDepartmentWorkspace || canReviewQuestions) return
     const next = lecturerBank ? 'bank' : 'mine'
     if (next === workspace) return
-    userSwitchedWorkspaceRef.current = true
-    setTabFilters(current => ({
-      ...current,
-      [workspace]: { filters, status: statusTab, page: pageNumber, keyword: searchInput.draft },
-    }))
-    const saved = tabFilters[next]
-    setWorkspace(next)
-    setFilters(saved?.filters ?? { pageNumber: 1, pageSize: 12, usageScope: 'practice' })
-    setPageNumber(saved?.page ?? 1)
-    searchInput.reset(saved?.keyword)
-    setSelectedIds(new Set())
-    setSelectedReviewIds(new Set())
-    setStatusTab(saved?.status ?? '')
-    setSelectedQuestion(null)
+    return scheduleUi(() => {
+      userSwitchedWorkspaceRef.current = true
+      setTabFilters(current => ({
+        ...current,
+        [workspace]: { filters, status: statusTab, page: pageNumber, keyword: searchInput.draft },
+      }))
+      const saved = tabFilters[next]
+      setWorkspace(next)
+      setFilters(saved?.filters ?? { pageNumber: 1, pageSize: 12, usageScope: 'practice' })
+      setPageNumber(saved?.page ?? 1)
+      searchInput.reset(saved?.keyword)
+      setSelectedIds(new Set())
+      setSelectedReviewIds(new Set())
+      setStatusTab(saved?.status ?? '')
+      setSelectedQuestion(null)
+    })
   }, [isDepartmentWorkspace, canReviewQuestions, lecturerBank, workspace, filters, statusTab, pageNumber, searchInput, tabFilters])
 
   const switchStatusTab = (next: QuestionApprovalStatus | '') => {
@@ -1185,10 +1181,10 @@ export function QuestionStudioPage() {
         {/* Tab trạng thái (folder style) và thao tác chọn câu hỏi */}
         <div className="bg-white">
           {workspace === 'mine' && (
-            <div className={isDepartmentWorkspace ? 'px-4 pt-3 sm:px-6' : ds.listFilters}>
-              <div className="flex flex-wrap items-end justify-between gap-x-3 border-b-2 border-[#1C4D8D]">
+            <div className={ds.listFilters}>
+              <div className="flex flex-wrap items-end justify-between gap-x-3">
                 <StatusTabs
-                  className="border-b-0"
+                  className="order-last w-full xl:order-none xl:w-auto xl:flex-1"
                   label="Lọc theo trạng thái thẩm định"
                   value={statusTab}
                   options={MY_STATUS_TABS.map((tab) => ({ ...tab, count: statusCounts[tab.value || 'ALL'] }))}
@@ -1285,7 +1281,7 @@ export function QuestionStudioPage() {
             </div>
           ) : <SectionListLoading label="Đang tải ngân hàng câu hỏi..." />
         ) : loadError ? (
-          <SectionListError />
+          <SectionListError title="Không tải được danh sách câu hỏi" onRetry={() => setReloadKey((key) => key + 1)} />
         ) : questions.length === 0 ? (
           <div className={ds.listState}>
             <EmptyState
@@ -1313,7 +1309,7 @@ export function QuestionStudioPage() {
         ) : (
           <DividedList
             as="div"
-            className={isDepartmentWorkspace ? undefined : ds.dividedList}
+            className={ds.rowList}
           >
             {questions.map((question) => {
               const selfSubmitted = isSelfSubmitted(question.submittedBy, user?.id)
@@ -1356,7 +1352,7 @@ export function QuestionStudioPage() {
                       ? ds.listRowViewing
                       : isSelected
                         ? ds.listRowSelected
-                        : 'hover:bg-[#F4FBFD]',
+                        : ds.listRowHover,
                   )}
                 >
                   {isViewing && (
@@ -1459,9 +1455,8 @@ export function QuestionStudioPage() {
           </DividedList>
         )}
 
-        {!isLoading && questions.length > 0 && (
-          <ListPagination
-              compact={!isDepartmentWorkspace}
+        {!isLoading && questions.length > 0 && totalPages > 1 && (
+          <RowListPagination
               label="Phân trang câu hỏi luyện tập"
               page={pageNumber}
               pageCount={totalPages}
@@ -1590,7 +1585,7 @@ export function QuestionStudioPage() {
                         type="button"
                         disabled={isSubmitting || isMutatingQuestion}
                         onClick={() => setIsEditOpen(true)}
-                        className={cn(ds.outlineButton, 'whitespace-nowrap px-2.5 sm:px-4')}
+                        className={drawerButtons.secondary}
                       >
                         <PencilLine className="size-3.5 shrink-0" />
                         Chỉnh sửa
@@ -1601,7 +1596,7 @@ export function QuestionStudioPage() {
                           type="button"
                           disabled={isSubmitting || isMutatingQuestion}
                           onClick={() => setIsDeleteConfirmOpen(true)}
-                          className={cn(ds.dangerOutlineButton, 'whitespace-nowrap px-2.5 sm:px-4')}
+                          className={drawerButtons.danger}
                         >
                           <Trash2 className="size-3.5 shrink-0" />
                           Thu hồi
@@ -1617,7 +1612,7 @@ export function QuestionStudioPage() {
                       type="button"
                       disabled={isSubmitting || isMutatingQuestion}
                       onClick={() => void handleSubmitSingleFromDrawer()}
-                      className={cn(ds.primaryButton, 'whitespace-nowrap px-2.5 sm:px-4')}
+                      className={drawerButtons.primary}
                     >
                       {isSubmitting ? (
                         <LoaderCircle className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
@@ -1704,7 +1699,7 @@ export function QuestionStudioPage() {
             </div>
           ) : detailLoadFailed && !selectedQuestion ? (
             <div className="m-5">
-              <EmptyState compact icon={AlertCircle} title="Không thể tải chi tiết câu hỏi" />
+              <ErrorState compact title="Không thể tải chi tiết câu hỏi" onRetry={() => { if (viewingQuestionId) void openDetail(viewingQuestionId) }} />
             </div>
           ) : selectedQuestion ? (
             <div className="space-y-4 px-4 pt-4 pb-6 sm:px-5 sm:pt-5">

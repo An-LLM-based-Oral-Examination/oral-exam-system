@@ -337,3 +337,38 @@ body {
     display: none;
   }
 }
+
+@layer components {
+  .progress-track,
+  .progress-height {
+    @apply h-2;
+  }
+
+  .progress-track {
+    --progress-fill: linear-gradient(90deg, #4988c4, #1c4d8d);
+    background-color: #e7f3fb;
+    box-shadow: 0 0 0 1px #9eb7d2;
+  }
+
+  .progress-fill {
+    background: var(--progress-fill);
+  }
+
+  .progress-fill-warning {
+    background: linear-gradient(90deg, #e3a23a, #c26a12);
+  }
+
+  progress.progress-track::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.progress-track::-webkit-progress-value {
+    background: var(--progress-fill);
+    border-radius: inherit;
+  }
+
+  progress.progress-track::-moz-progress-bar {
+    background: var(--progress-fill);
+    border-radius: inherit;
+  }
+}

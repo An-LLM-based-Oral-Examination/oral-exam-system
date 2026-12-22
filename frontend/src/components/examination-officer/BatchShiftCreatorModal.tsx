@@ -146,8 +146,10 @@ function BatchShiftCreatorModalContent({
   onClose,
   onCreated,
 }: BatchShiftCreatorModalProps) {
-  const effectiveDurationMinutes =
-    blueprintDurationMinutes && blueprintDurationMinutes > 0 ? blueprintDurationMinutes : 60
+  const effectiveDurationMinutes = Math.max(
+    45,
+    blueprintDurationMinutes && blueprintDurationMinutes > 0 ? blueprintDurationMinutes : 60,
+  )
   const todayLocal = getLocalTodayDate()
   const baseDate = defaultExamDate?.slice(0, 10) || todayLocal
   const initialWindow =
@@ -380,12 +382,8 @@ function BatchShiftCreatorModalContent({
       return 'Thời gian kết thúc phải sau thời gian bắt đầu.'
     }
     const shiftDurationMinutes = (endMs - startMs) / 60_000
-    if (
-      blueprintDurationMinutes &&
-      blueprintDurationMinutes > 0 &&
-      shiftDurationMinutes < blueprintDurationMinutes
-    ) {
-      return `Độ dài ca thi (${Math.floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi (${blueprintDurationMinutes} phút). Vui lòng kéo dài khung giờ ca thi.`
+    if (shiftDurationMinutes < 45) {
+      return `Độ dài ca thi (${Math.floor(shiftDurationMinutes)} phút) phải tối thiểu 45 phút.`
     }
     const seenRooms = new Set<string>()
     const seenStaff = new Set<string>()
@@ -566,6 +564,8 @@ function BatchShiftCreatorModalContent({
             startTime={startTime}
             endTime={endTime}
             mode="create"
+            minDurationMinutes={45}
+            recommendedDurationMinutes={blueprintDurationMinutes}
             disabled={busy}
             onChange={(nextStart, nextEnd) => {
               setStartTime(nextStart)

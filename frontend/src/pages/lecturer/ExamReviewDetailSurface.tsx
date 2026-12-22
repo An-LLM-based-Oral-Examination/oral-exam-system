@@ -1,5 +1,5 @@
+import { drawerButtons } from '@/design/drawerButtons'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
-import { ds } from '@/design/system'
 import { cn } from '@/lib/utils'
 import type { ComponentProps } from 'react'
 import { SideDrawer } from '@/design/overlays'
@@ -15,7 +15,7 @@ export function ReviewNavigation({ index, total, onSelect }: {
   onSelect: (index: number) => void
 }) {
   if (index < 0) return null
-  const button = cn(ds.outlineButton, 'size-9 min-h-0 rounded-xl p-0 disabled:opacity-35')
+  const button = drawerButtons.icon
   return <>
     <button type="button" className={button} aria-label="Mục trước" disabled={index === 0}
       onClick={() => onSelect(index - 1)}><ArrowLeft className="size-4" /></button>

@@ -61,13 +61,14 @@ public sealed class CloseDueOfficialShiftsCommandHandler(
                     }
 
                     var lockNowUtc = _clock.GetUtcNow().UtcDateTime;
-                    var effectiveDeadlineUtc = TicketSectionClockHelper.AsUtc(shift.EndTime)
+                    var effectiveDeadlineUtc = (await ExamShiftWindow.MaxEndForShiftAsync(context, shift, ct))
                         .Add(ExamShiftWindow.SubmissionGracePeriod);
                     if (lockNowUtc < effectiveDeadlineUtc)
                     {
                         return false;
                     }
 
+                    if (await RecoveryGate.BlocksClose(context, shift.Id, ct)) return false;
                     var oldStatus = shift.Status;
                     var finalization = await OfficialExamShiftCloseHelper.FinalizeInProgressTicketsAsync(
                         context,

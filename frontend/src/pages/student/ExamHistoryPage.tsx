@@ -1,3 +1,5 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { ErrorState } from '@/components/common/ErrorState'
 import { countWords } from '@/lib/mf04V4Archetypes'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -54,7 +56,7 @@ function formatDateTime(value: string | null) {
   if (!value) return 'Chưa ghi nhận'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(date, {
     hour: '2-digit',
     minute: '2-digit',
     day: '2-digit',
@@ -62,7 +64,7 @@ function formatDateTime(value: string | null) {
     year: 'numeric',
     hour12: false,
     timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(date).replace(/^(\d{2}:\d{2})\s+(?=\d)/, '$1 · ')
+  })
 }
 
 function formatRoomLabel(roomLab?: string | null) {
@@ -826,9 +828,9 @@ export function OfficialExamScorecardView({
                                           {criterion.score.toFixed(1)}/{criterion.maxScore.toFixed(1)}
                                         </p>
                                       </div>
-                                      <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#EEF2F7]">
+                                      <div className="mt-2 overflow-hidden rounded-full progress-track">
                                         <div
-                                          className="h-full rounded-full bg-[#4988C4]"
+                                          className="h-full rounded-full progress-fill"
                                           style={{ width: `${ratio}%` }}
                                         />
                                       </div>
@@ -1008,11 +1010,11 @@ function OfficialExamLists({
   }, [])
   const statusOf = (ticket: LiveOfficialExamSummary) => officialTicketStatus(ticket, now)
   const filters = [
-    { value: 'all', label: 'Tất cả', count: tickets.length },
-    { value: 'upcoming', label: 'Sắp tới', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
-    { value: 'live', label: 'Đang diễn ra', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
-    { value: 'awaiting', label: 'Chờ công bố điểm', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
-    { value: 'published', label: 'Đã có điểm', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
+    { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]', count: tickets.length },
+    { value: 'upcoming', label: 'Sắp tới', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'upcoming').length },
+    { value: 'live', label: 'Đang diễn ra', dotClass: 'bg-[#4988C4]', count: tickets.filter((ticket) => statusOf(ticket) === 'live').length },
+    { value: 'awaiting', label: 'Chờ công bố điểm', dotClass: 'bg-[#d99a10]', count: tickets.filter((ticket) => statusOf(ticket) === 'awaiting').length },
+    { value: 'published', label: 'Đã có điểm', dotClass: 'bg-[#16836a]', count: tickets.filter((ticket) => statusOf(ticket) === 'published').length },
   ] as const
   const latestByTicket = new Map<string, Appeal>()
   for (const appeal of appeals) {
@@ -1223,32 +1225,27 @@ export function StudentOfficialExamsPage() {
   const modalEpochRef = useRef(0)
   const actionBusyRef = useRef(false)
 
-  const loadAllHistories = useCallback(async () => {
+  const loadAllHistories = useCallback(async (only?: 'appeals' | 'results') => {
     const requestEpoch = ++historyEpochRef.current
     setLoading(true)
-    setError(null)
-    setOfficialGrades({})
+    if (only !== 'appeals') setError(null)
 
     const [dashboardRes, appealsRes] = await Promise.allSettled([
-      apiClient.get<unknown>('/student/dashboard'),
-      appealsService.list(),
+      only === 'appeals' ? null : apiClient.get<unknown>('/student/dashboard'),
+      only === 'results' ? null : appealsService.list(),
     ])
     if (historyEpochRef.current !== requestEpoch) return
 
-    if (dashboardRes.status === 'fulfilled') {
+    if (dashboardRes.status === 'rejected') {
+      setError(extractErrorMessage(dashboardRes.reason))
+    } else if (dashboardRes.value) {
+      setOfficialGrades({})
       setOfficialItems(readOfficialTickets(dashboardRes.value.data))
-    } else {
-      setOfficialItems([])
     }
-
-    setAppealsUnavailable(appealsRes.status === 'rejected')
-    if (appealsRes.status === 'fulfilled') {
-      setAppeals(appealsRes.value)
-    } else {
-      setAppeals([])
+    if (only !== 'results') {
+      setAppealsUnavailable(appealsRes.status === 'rejected')
+      if (appealsRes.status === 'fulfilled') setAppeals(appealsRes.value ?? [])
     }
-
-    if (dashboardRes.status === 'rejected') setError(extractErrorMessage(dashboardRes.reason))
     setLoading(false)
   }, [])
 
@@ -1433,7 +1430,7 @@ export function StudentOfficialExamsPage() {
         {loading ? (
           <SectionListLoading label="Đang tải thông tin thi…" />
         ) : error ? (
-          <SectionListError />
+          <SectionListError title="Không tải được lịch sử thi" onRetry={() => void loadAllHistories('results')} />
         ) : (
           <OfficialExamLists tickets={officialItems} appeals={appeals} onOpen={(id) => void openDetailModal(id)} />
         )}
@@ -1466,7 +1463,7 @@ export function StudentOfficialExamsPage() {
             {loading ? (
               <p role="status" className="px-4 py-8 text-sm text-[#1E3A5F]">Đang tải đơn phúc khảo…</p>
             ) : appealsUnavailable ? (
-              <EmptyState className="my-3.5" icon={FileText} title="Không tải được danh sách đơn phúc khảo" />
+              <ErrorState className="my-3.5" title="Không tải được danh sách đơn phúc khảo" onRetry={() => void loadAllHistories('appeals')} />
             ) : appeals.length === 0 ? (
               <EmptyState
                 className="my-3.5"

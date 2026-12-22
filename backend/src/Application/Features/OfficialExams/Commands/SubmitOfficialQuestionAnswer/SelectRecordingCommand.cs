@@ -26,14 +26,14 @@ public sealed class SelectRecordingCommandHandler(IApplicationDbContext context,
             if (ticket.StudentId != request.ActorId || ticket.Student.Role != UserRole.Student || !ticket.Student.IsActive)
                 return Fail(OfficialExamErrors.Forbidden);
             var deviceError = OfficialExamDeviceGuard.ValidateBoundDeviceAndSession(ticket,
-                request.DeviceId, request.SessionToken, requireSessionToken: true, requireBoundDevice: true);
+                request.DeviceId, request.SessionToken, requireSessionToken: true, requireBoundDevice: true, requiresExamAccess: true);
             if (deviceError != null) return Fail(deviceError);
             if (ticket.IsLocked || ticket.Status == ExamTicketStatus.Locked) return Fail(OfficialExamErrors.TicketLocked);
             if (ticket.Status != ExamTicketStatus.InProgress || ticket.Shift == null || ticket.SessionSet == null)
                 return Fail(OfficialExamErrors.TicketNotInProgress);
 
             var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
-            var windowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, now);
+            var windowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, now, ticket);
             if (windowError != null) return Fail(windowError);
             var answer = await context.ExamQuestionSubmissions.Include(s => s.RecordingTakes).Include(s => s.GradingJob)
                 .SingleOrDefaultAsync(s => s.TicketId == ticket.Id && s.ExamQuestionId == choice.QuestionId

@@ -83,8 +83,13 @@ public static partial class OfficialExamDeviceGuard
         string? rawSessionToken,
         bool requireSessionToken,
         bool requireBoundDevice = false,
-        bool allowUnlockedPendingRebind = false)
+        bool allowUnlockedPendingRebind = false, bool allowRecovery = false,
+        bool requiresExamAccess = false)
     {
+        if (requiresExamAccess && ticket.ResumeState == "SYNC_ONLY")
+            return "CONFLICT: SESSION_SYNC_ONLY";
+        if (!allowRecovery && ticket.ResumeState is ("HOLD" or "BLOCKED" or "RESUME_READY"))
+            return "CONFLICT: SESSION_RESUME_REQUIRED";
         var hasProvidedDevice = !string.IsNullOrWhiteSpace(rawDeviceId);
         var normalizedProvidedDevice = string.Empty;
         if (hasProvidedDevice && !TryNormalizeDeviceId(rawDeviceId, out normalizedProvidedDevice))

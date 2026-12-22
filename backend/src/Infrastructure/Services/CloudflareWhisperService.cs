@@ -178,7 +178,9 @@ public class CloudflareWhisperService : ISpeechToTextService
             var retryResponse = await SendWhisperTurboWithVadAsync(audioBytes, sanitizedHint, safeContextHint, cancellationToken, useVadFilter: false);
             (rawText, timestampsJson, confidenceScore, allSegmentsConfirmedSilence) = ParseWhisperResponse(retryResponse);
             sanitizedRaw = SeTerminologyNormalizer.SanitizeHallucinations(rawText);
-            if (string.IsNullOrWhiteSpace(sanitizedRaw) && !allSegmentsConfirmedSilence)
+            if (string.IsNullOrWhiteSpace(sanitizedRaw)
+                && !allSegmentsConfirmedSilence
+                && !string.Equals(DetectLanguage(sanitizedHint), "en", StringComparison.OrdinalIgnoreCase))
             {
                 var binaryResponse = await SendWhisperBinaryRequestAsync(audioBytes, cancellationToken);
                 (rawText, timestampsJson, confidenceScore, _) = ParseWhisperResponse(binaryResponse);

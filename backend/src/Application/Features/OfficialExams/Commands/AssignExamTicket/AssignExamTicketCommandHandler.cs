@@ -165,7 +165,12 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
                 new Dictionary<Guid, int> { [shift.Id] = 1 }, cancellationToken);
             if (shortage != null) return Result<ExamTicketResponse>.Failure(shortage);
         }
-        var resolvedSessionSet = await TryResolveHandedOverSessionSetAsync(_context, shift, cancellationToken);
+        var (resolvedSessionSet, distributionError) = await TryResolveHandedOverSessionSetWithValidationAsync(_context, shift, cancellationToken);
+        if (distributionError is not null)
+        {
+            return Result<ExamTicketResponse>.Failure(distributionError);
+        }
+
         if (resolvedSessionSet is null && !request.AllowWithoutExamSet)
         {
             return Result<ExamTicketResponse>.Failure(
@@ -256,13 +261,27 @@ public sealed class AssignExamTicketCommandHandler : IRequestHandler<AssignExamT
         RealExamSessionShift? shift,
         CancellationToken cancellationToken)
     {
+        var (set, _) = await TryResolveHandedOverSessionSetWithValidationAsync(context, shift, cancellationToken);
+        return set;
+    }
+
+    internal static async Task<(OfficialExamSessionSet? Set, string? Error)> TryResolveHandedOverSessionSetWithValidationAsync(
+        IApplicationDbContext context,
+        RealExamSessionShift? shift,
+        CancellationToken cancellationToken)
+    {
         if (shift is null)
         {
-            return null;
+            return (null, null);
         }
 
         var plan = await ExamSetAllocationPlan.LoadAsync(context, shift.SessionId, cancellationToken);
-        return plan.Reserve(shift.Id, 1).SingleOrDefault();
+        if (!plan.IsValid)
+        {
+            return (null, ExamSetAllocationPlan.InvalidDistribution);
+        }
+
+        return (plan.Reserve(shift.Id, 1).SingleOrDefault(), null);
     }
 
     internal static ExamTicketResponse ToResponse(

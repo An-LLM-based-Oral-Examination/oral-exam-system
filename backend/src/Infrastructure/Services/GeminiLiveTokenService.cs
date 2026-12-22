@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
+using OralExamination.Application.Features.Practice.Common;
 using OralExamination.Infrastructure.Resilience;
 using Polly.CircuitBreaker;
 
@@ -25,8 +26,18 @@ namespace OralExamination.Infrastructure.Services;
 /// </summary>
 public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
 {
-    public const string DefaultLiveModel = "gemini-3.8-live";
+    public const string DefaultLiveModel = LivePracticeConfigHelper.LiveModelName;
     public const string WireModelName = "models/gemini-3.8-live";
+
+    public static string ResolveLiveModel(IConfiguration? configuration, Func<string, string?>? envLookup = null) =>
+        LivePracticeConfigHelper.ResolveLiveModelName(
+            configuration is null ? null : key => configuration[key],
+            envLookup);
+
+    public static IReadOnlyList<string> ResolveLiveModelCandidates(IConfiguration? configuration, Func<string, string?>? envLookup = null) =>
+        LivePracticeConfigHelper.ResolveLiveModelCandidates(
+            configuration is null ? null : key => configuration[key],
+            envLookup);
     public const string AuthTokensEndpoint = "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
     public const string GuardToolName = "report_interview_guard_event";
     private const string GeminiProviderName = "gemini";
@@ -64,14 +75,13 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        var candidateModels = ResolveLiveModelCandidates(_configuration);
         var keyPool = GeminiApiKeyPriority.GetKeyPool(_configuration);
-        var orderedKeys = BuildOrderedCandidateKeys(keyPool);
-        if (orderedKeys.Count == 0)
+        if (keyPool.AllKeys.Count == 0)
         {
             _logger.LogWarning(
-                "Không có khóa API Gemini khả dụng cho Gemini Live (Course={CourseCode}, TotalConfigured={Count}).",
-                request.CourseCode,
-                keyPool.AllKeys.Count);
+                "Không có khóa API Gemini khả dụng cho Gemini Live (Course={CourseCode}, TotalConfigured=0).",
+                request.CourseCode);
             return Result<GeminiLiveTokenResult>.Failure(
                 "SERVICE_UNAVAILABLE: Dịch vụ Google Gemini Live tạm thời không khả dụng. Vui lòng thử lại sau hoặc chuyển sang Luyện tập từng câu (MF-01).");
         }
@@ -80,148 +90,189 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
         var clampedDuration = Math.Clamp(request.MaxDurationSeconds, 60, 600);
         var newSessionExpiresAtUtc = utcNow.AddSeconds(60);
         var expiresAtUtc = utcNow.AddSeconds(clampedDuration + 60);
-        var payloadJson = BuildCreateAuthTokenPayloadJson(request, utcNow);
-        var hasMultipleKeys = orderedKeys.Count > 1;
 
         using var budgetCts = new CancellationTokenSource(TotalRequestTimeout, _timeProvider);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, budgetCts.Token);
+        var hasTriedAnyKey = false;
+        var stopAllModels = false;
 
-        foreach (var apiKey in orderedKeys)
+        foreach (var liveModel in candidateModels)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (budgetCts.IsCancellationRequested)
+            if (stopAllModels || budgetCts.IsCancellationRequested)
             {
-                _logger.LogWarning(
-                    "Vượt ngân sách thời gian tổng ({BudgetSeconds}s) khi cấp Ephemeral Token cho môn {CourseCode}.",
-                    (int)TotalRequestTimeout.TotalSeconds,
-                    request.CourseCode);
                 break;
             }
 
-            try
+            var orderedKeys = BuildOrderedCandidateKeys(keyPool, liveModel);
+            if (orderedKeys.Count == 0)
             {
-                using var httpRequest = new HttpRequestMessage(HttpMethod.Post, AuthTokensEndpoint)
+                continue;
+            }
+
+            hasTriedAnyKey = true;
+            var payloadJson = BuildCreateAuthTokenPayloadJson(request, utcNow, liveModel);
+            var hasMultipleKeys = orderedKeys.Count > 1 || candidateModels.Count > 1;
+
+            foreach (var apiKey in orderedKeys)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (budgetCts.IsCancellationRequested)
                 {
-                    Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
-                };
-                httpRequest.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
-                httpRequest.Options.Set(ExternalDependencyHttpHandler.DependencyOptionKey, ExternalDependency.GeminiLive);
-                if (hasMultipleKeys)
-                {
-                    // Khi có pool nhiều khóa, xoay ngay sang khóa dự phòng thay vì retry lặp trên đúng khóa bị 429
-                    httpRequest.Options.Set(ExternalDependencyHttpHandler.BypassRetryOptionKey, true);
+                    _logger.LogWarning(
+                        "Vượt ngân sách thời gian tổng ({BudgetSeconds}s) khi cấp Ephemeral Token cho môn {CourseCode}.",
+                        (int)TotalRequestTimeout.TotalSeconds,
+                        request.CourseCode);
+                    stopAllModels = true;
+                    break;
                 }
 
-                using var response = await _httpClient.SendAsync(httpRequest, linkedCts.Token);
-                var body = await response.Content.ReadAsStringAsync(linkedCts.Token);
-
-                if (response.IsSuccessStatusCode)
+                try
                 {
-                    var tokenName = TryExtractTokenName(body);
-                    if (!string.IsNullOrWhiteSpace(tokenName))
+                    using var httpRequest = new HttpRequestMessage(HttpMethod.Post, AuthTokensEndpoint)
                     {
-                        return Result<GeminiLiveTokenResult>.Success(new GeminiLiveTokenResult(
-                            EphemeralToken: tokenName,
-                            Model: DefaultLiveModel,
-                            ExpiresAtUtc: expiresAtUtc,
-                            NewSessionExpiresAtUtc: newSessionExpiresAtUtc));
+                        Content = new StringContent(payloadJson, Encoding.UTF8, "application/json")
+                    };
+                    httpRequest.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
+                    httpRequest.Options.Set(ExternalDependencyHttpHandler.DependencyOptionKey, ExternalDependency.GeminiLive);
+                    if (hasMultipleKeys)
+                    {
+                        // Khi có pool nhiều khóa hoặc model dự phòng, xoay ngay thay vì retry lặp trên đúng khóa bị 429
+                        httpRequest.Options.Set(ExternalDependencyHttpHandler.BypassRetryOptionKey, true);
                     }
 
-                    _logger.LogWarning(
-                        "Phản hồi v1beta/auth_tokens thành công nhưng thiếu trường 'name' (Course={CourseCode}).",
-                        request.CourseCode);
-                    continue;
-                }
+                    using var response = await _httpClient.SendAsync(httpRequest, linkedCts.Token);
+                    var body = await response.Content.ReadAsStringAsync(linkedCts.Token);
 
-                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                {
-                    _keyHealthTracker.MarkDead(GeminiProviderName, apiKey);
-                    _logger.LogWarning(
-                        "Khóa Gemini bị từ chối ({StatusCode}) khi gọi v1beta/auth_tokens; chuyển khóa dự phòng.",
-                        (int)response.StatusCode);
-                    continue;
-                }
-
-                if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                {
-                    _keyHealthTracker.MarkCooldown(GeminiProviderName, apiKey, DefaultLiveModel, TimeSpan.FromSeconds(60));
-                    _logger.LogWarning("Khóa Gemini chạm giới hạn 429 khi gọi v1beta/auth_tokens; đưa vào cooldown 60s.");
-                    continue;
-                }
-
-                var safeSnippet = RedactAndTruncate(body);
-                _logger.LogWarning(
-                    "Google v1beta/auth_tokens trả về HTTP {StatusCode} cho môn {CourseCode}: {Snippet}",
-                    (int)response.StatusCode,
-                    request.CourseCode,
-                    safeSnippet);
-
-                if (response.StatusCode == HttpStatusCode.BadRequest)
-                {
-                    if (IsKeyBadRequest(body))
+                    if (response.IsSuccessStatusCode)
                     {
-                        _keyHealthTracker.MarkDead(GeminiProviderName, apiKey);
+                        var tokenName = TryExtractTokenName(body);
+                        if (!string.IsNullOrWhiteSpace(tokenName))
+                        {
+                            return Result<GeminiLiveTokenResult>.Success(new GeminiLiveTokenResult(
+                                EphemeralToken: tokenName,
+                                Model: liveModel,
+                                ExpiresAtUtc: expiresAtUtc,
+                                NewSessionExpiresAtUtc: newSessionExpiresAtUtc));
+                        }
+
                         _logger.LogWarning(
-                            "Khóa Gemini bị từ chối với HTTP 400 (API_KEY_INVALID/EXPIRED/BLOCKED) khi gọi v1beta/auth_tokens cho môn {CourseCode}; chuyển khóa dự phòng.",
-                            request.CourseCode);
+                            "Phản hồi v1beta/auth_tokens thành công nhưng thiếu trường 'name' (Course={CourseCode}, Model={Model}).",
+                            request.CourseCode,
+                            liveModel);
                         continue;
                     }
 
-                    // Lỗi payload/schema cố định (400) sẽ không tự khỏi khi đổi khóa API -> dừng sớm
-                    break;
+                    if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    {
+                        _keyHealthTracker.MarkDead(GeminiProviderName, apiKey);
+                        _logger.LogWarning(
+                            "Khóa Gemini bị từ chối ({StatusCode}) khi gọi v1beta/auth_tokens; chuyển khóa dự phòng.",
+                            (int)response.StatusCode);
+                        continue;
+                    }
+
+                    if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                    {
+                        _keyHealthTracker.MarkCooldown(GeminiProviderName, apiKey, liveModel, TimeSpan.FromSeconds(60));
+                        _logger.LogWarning("Khóa Gemini chạm giới hạn 429 khi gọi v1beta/auth_tokens; đưa vào cooldown 60s.");
+                        continue;
+                    }
+
+                    var safeSnippet = RedactAndTruncate(body);
+                    _logger.LogWarning(
+                        "Google v1beta/auth_tokens trả về HTTP {StatusCode} cho môn {CourseCode} (Model={Model}): {Snippet}",
+                        (int)response.StatusCode,
+                        request.CourseCode,
+                        liveModel,
+                        safeSnippet);
+
+                    if (response.StatusCode == HttpStatusCode.NotFound || IsModelUnavailableBody(body))
+                    {
+                        _logger.LogWarning(
+                            "Model Gemini Live {Model} không khả dụng (HTTP {StatusCode}); chuyển sang model dự phòng tiếp theo nếu có.",
+                            liveModel,
+                            (int)response.StatusCode);
+                        break;
+                    }
+
+                    if (response.StatusCode == HttpStatusCode.BadRequest)
+                    {
+                        if (IsKeyBadRequest(body))
+                        {
+                            _keyHealthTracker.MarkDead(GeminiProviderName, apiKey);
+                            _logger.LogWarning(
+                                "Khóa Gemini bị từ chối với HTTP 400 (API_KEY_INVALID/EXPIRED/BLOCKED) khi gọi v1beta/auth_tokens cho môn {CourseCode}; chuyển khóa dự phòng.",
+                                request.CourseCode);
+                            continue;
+                        }
+
+                        // Lỗi payload/schema cố định (400) không liên quan đến model sẽ không tự khỏi khi đổi khóa API -> dừng sớm
+                        stopAllModels = true;
+                        break;
+                    }
                 }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
-            {
-                _logger.LogWarning(
-                    "Hết ngân sách thời gian tổng ({BudgetSeconds}s) khi gọi v1beta/auth_tokens cho môn {CourseCode}.",
-                    (int)TotalRequestTimeout.TotalSeconds,
-                    request.CourseCode);
-                break;
-            }
-            catch (OperationCanceledException)
-            {
-                _keyHealthTracker.MarkCooldown(GeminiProviderName, apiKey, DefaultLiveModel, TimeSpan.FromSeconds(60));
-                _logger.LogWarning(
-                    "Yêu cầu v1beta/auth_tokens hết thời gian chờ cho môn {CourseCode}; đưa khóa vào cooldown 60s và xoay khóa.",
-                    request.CourseCode);
-            }
-            catch (HttpRequestException ex)
-            {
-                if (ex.InnerException is BrokenCircuitException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
                 {
                     _logger.LogWarning(
-                        "Cầu dao ExternalDependency.GeminiLive đang mở; dừng xoay khóa sớm cho môn {CourseCode}.",
+                        "Hết ngân sách thời gian tổng ({BudgetSeconds}s) khi gọi v1beta/auth_tokens cho môn {CourseCode}.",
+                        (int)TotalRequestTimeout.TotalSeconds,
                         request.CourseCode);
+                    stopAllModels = true;
                     break;
                 }
-
-                if (ex.StatusCode == HttpStatusCode.TooManyRequests)
+                catch (OperationCanceledException)
                 {
-                    _keyHealthTracker.MarkCooldown(GeminiProviderName, apiKey, DefaultLiveModel, TimeSpan.FromSeconds(60));
+                    _keyHealthTracker.MarkCooldown(GeminiProviderName, apiKey, liveModel, TimeSpan.FromSeconds(60));
+                    _logger.LogWarning(
+                        "Yêu cầu v1beta/auth_tokens hết thời gian chờ cho môn {CourseCode}; đưa khóa vào cooldown 60s và xoay khóa.",
+                        request.CourseCode);
                 }
-                else if (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                catch (HttpRequestException ex)
                 {
-                    _keyHealthTracker.MarkDead(GeminiProviderName, apiKey);
-                }
+                    if (ex.InnerException is BrokenCircuitException)
+                    {
+                        _logger.LogWarning(
+                            "Cầu dao ExternalDependency.GeminiLive đang mở; dừng xoay khóa sớm cho môn {CourseCode}.",
+                            request.CourseCode);
+                        stopAllModels = true;
+                        break;
+                    }
 
-                _logger.LogWarning(
-                    "Lỗi mạng/Polly khi gọi v1beta/auth_tokens (Status={StatusCode}, Course={CourseCode}): {Message}",
-                    ex.StatusCode.HasValue ? ((int)ex.StatusCode.Value).ToString(CultureInfo.InvariantCulture) : "N/A",
-                    request.CourseCode,
-                    RedactAndTruncate(ex.Message));
+                    if (ex.StatusCode == HttpStatusCode.TooManyRequests)
+                    {
+                        _keyHealthTracker.MarkCooldown(GeminiProviderName, apiKey, liveModel, TimeSpan.FromSeconds(60));
+                    }
+                    else if (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    {
+                        _keyHealthTracker.MarkDead(GeminiProviderName, apiKey);
+                    }
+
+                    _logger.LogWarning(
+                        "Lỗi mạng/Polly khi gọi v1beta/auth_tokens (Status={StatusCode}, Course={CourseCode}): {Message}",
+                        ex.StatusCode.HasValue ? ((int)ex.StatusCode.Value).ToString(CultureInfo.InvariantCulture) : "N/A",
+                        request.CourseCode,
+                        RedactAndTruncate(ex.Message));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        "Lỗi không mong muốn khi gọi v1beta/auth_tokens cho môn {CourseCode}: {Message}",
+                        request.CourseCode,
+                        RedactAndTruncate(ex.Message));
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(
-                    "Lỗi không mong muốn khi gọi v1beta/auth_tokens cho môn {CourseCode}: {Message}",
-                    request.CourseCode,
-                    RedactAndTruncate(ex.Message));
-            }
+        }
+
+        if (!hasTriedAnyKey)
+        {
+            _logger.LogWarning(
+                "Không có khóa API Gemini khả dụng cho Gemini Live (Course={CourseCode}, TotalConfigured={Count}).",
+                request.CourseCode,
+                keyPool.AllKeys.Count);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -230,7 +281,10 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
             "SERVICE_UNAVAILABLE: Dịch vụ Google Gemini Live tạm thời không khả dụng. Vui lòng thử lại sau hoặc chuyển sang Luyện tập từng câu (MF-01).");
     }
 
-    public static string BuildCreateAuthTokenPayloadJson(GeminiLiveTokenRequest request, DateTime utcNow)
+    public static string BuildCreateAuthTokenPayloadJson(
+        GeminiLiveTokenRequest request,
+        DateTime utcNow,
+        string? modelName = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -239,6 +293,7 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
         var newSessionExpireTime = utcNow.AddSeconds(60).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         var expireTime = utcNow.AddSeconds(clampedDuration + 60).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         var systemInstruction = BuildSystemInstruction(request);
+        var wireModelName = LivePracticeConfigHelper.ToWireLiveModelName(modelName ?? DefaultLiveModel);
 
         var inputLanguageCodes = request.IsEnglishCourse
             ? new[] { "en-US" }
@@ -254,7 +309,7 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
             expireTime,
             bidiGenerateContentSetup = new
             {
-                model = WireModelName,
+                model = wireModelName,
                 generationConfig = new
                 {
                     responseModalities = new[] { "AUDIO" }
@@ -457,12 +512,12 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
         return null;
     }
 
-    private IReadOnlyList<string> BuildOrderedCandidateKeys(GeminiKeyPool keyPool)
+    private IReadOnlyList<string> BuildOrderedCandidateKeys(GeminiKeyPool keyPool, string liveModel)
     {
         var orderedPrimary = _keyHealthTracker.GetRoundRobinOrder(
             GeminiProviderName,
             keyPool.UnrotatedPrimaryKeys,
-            DefaultLiveModel);
+            liveModel);
 
         if (string.IsNullOrWhiteSpace(keyPool.FallbackKey))
         {
@@ -474,7 +529,7 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
             || keyPool.UnrotatedPrimaryKeys.Contains(fallbackKey, StringComparer.Ordinal)
             || orderedPrimary.Contains(fallbackKey, StringComparer.Ordinal)
             || _keyHealthTracker.IsDead(GeminiProviderName, fallbackKey)
-            || _keyHealthTracker.IsInCooldown(GeminiProviderName, fallbackKey, DefaultLiveModel))
+            || _keyHealthTracker.IsInCooldown(GeminiProviderName, fallbackKey, liveModel))
         {
             return orderedPrimary;
         }
@@ -497,6 +552,20 @@ public sealed class GeminiLiveTokenService : IGeminiLiveTokenService
             || errorBody.Contains("API_KEY_EXPIRED", StringComparison.OrdinalIgnoreCase)
             || errorBody.Contains("API_KEY_HTTP_REFERRER_BLOCKED", StringComparison.OrdinalIgnoreCase)
             || errorBody.Contains("API_KEY_IP_ADDRESS_BLOCKED", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsModelUnavailableBody(string? errorBody)
+    {
+        if (string.IsNullOrWhiteSpace(errorBody))
+        {
+            return false;
+        }
+
+        return errorBody.Contains("model_not_found", StringComparison.OrdinalIgnoreCase)
+            || errorBody.Contains("not found for API version", StringComparison.OrdinalIgnoreCase)
+            || errorBody.Contains("is not found", StringComparison.OrdinalIgnoreCase)
+            || errorBody.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+            || errorBody.Contains("not supported for bidiGenerateContent", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string RedactAndTruncate(string? raw)

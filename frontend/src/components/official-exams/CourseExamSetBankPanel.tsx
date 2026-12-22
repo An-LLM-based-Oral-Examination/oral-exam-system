@@ -1,24 +1,26 @@
+import { DateField, ClockField } from '@/components/common/DateTimeFields'
+import { BlueprintSections } from './BlueprintSections'
+import {
+  bankRequests,
+  bankStates,
+  bankPapers,
+  isApproved,
+  type BankRequest,
+} from '@/lib/bankRequests'
+import { BackButton } from '@/components/common/BackLink'
+import { CalendarClock, ClipboardList, FileText } from 'lucide-react'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import {
-  AlertCircle,
-  BookOpenCheck,
-  Eye,
-  Pencil,
-  ChevronDown,
-  Trash2,
-  UserRoundPlus,
-  UsersRound,
-} from 'lucide-react'
+import { BookOpenCheck, Eye, Pencil, Trash2, UserRoundPlus, UsersRound } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
+import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { FieldError } from '@/components/common/formField'
-import { fieldLabelClass } from '@/components/common/formFieldClasses'
-import { ListPagination } from '@/components/common/ListPagination'
+import { fieldInvalidClass, fieldLabelClass } from '@/components/common/formFieldClasses'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { LoadingState } from '@/components/common/LoadingState'
 import { ProgressBar } from '@/components/common/ProgressBar'
-import { SearchField } from '@/components/common/SearchField'
 import { SubmitDialogFooter } from '@/components/common/SubmitDialogFooter'
 import { TextareaField } from '@/components/common/TextareaField'
 import { toast } from '@/components/common/toastStore'
@@ -28,7 +30,6 @@ import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
-import { useSearchInput } from '@/hooks/useSearchInput'
 import {
   localDateTime,
   PAPER_LABELS,
@@ -51,21 +52,21 @@ import type {
   OfficialBlueprintVersionSummaryDto,
 } from '@/types/mf04V3.types'
 
-export interface ExamBankFilters {
-  page: number
-  status: string
-  structure: string
-  keyword: string
-}
-
-interface CourseExamSetBankPanelProps {
-  initialFilters?: ExamBankFilters
-  onFiltersChange?: (courseId: string, value: ExamBankFilters) => void
+type Course = { id: string; code: string; name: string; offeringIds?: string[] }
+type Props = {
+  pendingQueue?: boolean
+  curationLink?: React.ReactNode
   courseId: string
   courseCode: string
-  offeringId?: string
-  offeringIds?: string[]
+  courses?: Course[]
   offeringsLoading?: boolean
+  offeringIds?: string[]
+  offeringId?: string
+  detailId?: string
+  onDetail?: (id: string) => void
+}
+function isFuture(date: Date) {
+  return Number.isFinite(date.getTime()) && date.getTime() > Date.now()
 }
 
 function defaultAssignDeadline(): string {
@@ -74,39 +75,36 @@ function defaultAssignDeadline(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T17:00`
 }
 
-const STATUS_OPTIONS = [
-  { value: '', label: 'Tất cả' },
-  { value: 'OFFICIAL', label: PAPER_LABELS.OFFICIAL },
-  { value: 'SUBMITTED_FOR_REVIEW', label: PAPER_LABELS.SUBMITTED_FOR_REVIEW },
-  { value: 'NEEDS_REVISION', label: PAPER_LABELS.NEEDS_REVISION },
-  { value: 'DRAFT', label: PAPER_LABELS.DRAFT },
-  { value: 'HANDED_OVER', label: PAPER_LABELS.HANDED_OVER },
-  { value: 'REJECTED', label: PAPER_LABELS.REJECTED },
-]
-
-export function CourseExamSetBankPanel({
-  courseId,
-  courseCode,
-  offeringId,
-  offeringIds,
-  offeringsLoading = false,
-  initialFilters,
-  onFiltersChange,
-}: CourseExamSetBankPanelProps) {
-  const [items, setItems] = useState<ExamSetBankItemDto[]>([])
-  const [totalCount, setTotalCount] = useState(0)
-  const [totalPages, setTotalPages] = useState(1)
-  const [pageNumber, setPageNumber] = useState(initialFilters?.page ?? 1)
-  const [statusFilter, setStatusFilter] = useState(initialFilters?.status ?? '')
-  const [structureFilter, setStructureFilter] = useState(initialFilters?.structure ?? '')
-  const search = useSearchInput(() => setPageNumber(1), initialFilters?.keyword ?? '')
-  useEffect(() => {
-    onFiltersChange?.(courseId, { page: pageNumber, status: statusFilter, structure: structureFilter, keyword: search.draft })
-  }, [courseId, pageNumber, statusFilter, structureFilter, search.draft, onFiltersChange])
-  const searchQuery = search.query
+export function CourseExamSetBankPanel(props: Props) {
+  const { offeringId, offeringsLoading = false } = props
+  const courses = props.courses ?? [
+    { id: props.courseId, code: props.courseCode, name: '', offeringIds: props.offeringIds },
+  ]
+  const idsKey = courses.map((c) => c.id).join(',')
+  const [filter, setFilter] = useState(props.courseId)
+  const [assignCourse, setAssignCourse] = useState('')
+  const courseId = assignCourse || filter || courses[0]?.id
+  const offeringIds = courses.find((c) => c.id === courseId)?.offeringIds
+  const codeOf = (id: string) => courses.find((c) => c.id === id)?.code ?? ''
+  const [tab, setTab] = useState('requests')
+  const [status, setStatus] = useState(props.pendingQueue ? 'pending' : bankStates[0].value)
+  const [source, setSource] = useState('')
+  const [unusedOnly, setUnusedOnly] = useState(false)
+  const [paperStatus, setPaperStatus] = useState('SUBMITTED_FOR_REVIEW')
+  const [detail, setDetail] = useState('')
+  const detailId = props.detailId ?? detail
+  const [structureFilter, setStructureFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [detailPage, setDetailPage] = useState(1)
+  const [all, setAll] = useState<ExamSetBankItemDto[]>([])
+  const [blueprint, setBlueprint] =
+    useState<Awaited<ReturnType<typeof officialBlueprintService.getVersion>>>()
+  const [blueprintBusy, setBlueprintBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  const [versionsLoadedFor, setVersionsLoadedFor] = useState('')
   const [versions, setVersions] = useState<OfficialBlueprintVersionSummaryDto[]>([])
   const [clos, setClos] = useState<CourseClo[]>([])
 
@@ -125,15 +123,14 @@ export function CourseExamSetBankPanel({
   const [assignError, setAssignError] = useState('')
   const [metaError, setMetaError] = useState('')
   const [assignBusy, setAssignBusy] = useState(false)
-  const [expanded, setExpanded] = useState(false)
+
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60000)
     return () => window.clearInterval(timer)
   }, [])
   const [bankAssignments, setBankAssignments] = useState<CourseAuthoringAssignmentDto[]>([])
-  const [assignmentsLoading, setAssignmentsLoading] = useState(true)
-  const [assignmentsError, setAssignmentsError] = useState('')
+
   const [editingAssignment, setEditingAssignment] = useState<CourseAuthoringAssignmentDto | null>(
     null,
   )
@@ -152,52 +149,55 @@ export function CourseExamSetBankPanel({
   const assignPendingRef = useRef(false)
   const loadMetaEpochRef = useRef(0)
   const loadMetaControllerRef = useRef<AbortController | null>(null)
-  const loadBankEpochRef = useRef(0)
   const loadBankControllerRef = useRef<AbortController | null>(null)
-  const loadAssignmentsEpochRef = useRef(0)
-  const loadAssignmentsControllerRef = useRef<AbortController | null>(null)
   const openDrawerEpochRef = useRef(0)
   const openDrawerControllerRef = useRef<AbortController | null>(null)
 
   const [assignmentVersion, setAssignmentVersion] = useState('')
-  const available = versions.filter(v => v.isActive)
-  const activeStructure = available.length === 1 ? available[0] : available.find(v => v.id === assignmentVersion)
-  const hasActiveFilters = Boolean(searchQuery || statusFilter || structureFilter)
+  const available = versionsLoadedFor === courseId ? versions.filter((v) => v.isActive) : []
+  const activeStructure =
+    available.length === 1 ? available[0] : available.find((v) => v.id === assignmentVersion)
   const resolvedOfferingIds = [
     ...new Set([...(offeringIds ?? []), ...(offeringId ? [offeringId] : [])].filter(Boolean)),
   ]
   const resolvedOfferingIdsKey = resolvedOfferingIds.join(',')
 
-  const loadAssignments = useCallback(async () => {
-    loadAssignmentsControllerRef.current?.abort()
+  const loadBank = useCallback(async () => {
+    loadBankControllerRef.current?.abort()
     const controller = new AbortController()
-    loadAssignmentsControllerRef.current = controller
-    const epoch = ++loadAssignmentsEpochRef.current
-
-    setAssignmentsLoading(true)
-    setAssignmentsError('')
+    loadBankControllerRef.current = controller
+    const { signal } = controller
+    setLoading(true)
+    setError('')
     try {
-      const list = await examSetBankService.listAuthoringAssignments(
-        courseId,
-        { bankOnly: true },
-        controller.signal,
+      const datasets = await Promise.all(
+        idsKey.split(',').map(async (id) => {
+          const [papers, assignments] = await Promise.all([
+            bankPapers(id, signal),
+            examSetBankService.listAuthoringAssignments(id, { bankOnly: true }, signal),
+          ])
+          return { papers, assignments }
+        }),
       )
-      if (!controller.signal.aborted && epoch === loadAssignmentsEpochRef.current) {
-        setBankAssignments(list)
-      }
+      if (signal.aborted) return
+      const papers = datasets
+        .flatMap((v) => v.papers)
+        .filter((p) => !p.isSampleSet && p.isActive !== false)
+      const assignments = datasets.flatMap((v) => v.assignments)
+      setAll(papers)
+      setBankAssignments(assignments)
+      const requests = bankRequests(assignments, papers)
+      window.dispatchEvent(
+        new CustomEvent('exam-bank-updated', {
+          detail: requests.filter((r) => r.state === 'pending').length,
+        }),
+      )
     } catch (err) {
-      if (!controller.signal.aborted && epoch === loadAssignmentsEpochRef.current) {
-        setAssignmentsError(
-          userMessage(err, 'Không tải được danh sách phân công soạn kho chủ động.'),
-        )
-      }
+      if (!signal.aborted) setError(userMessage(err, 'Không tải được ngân hàng đề.'))
     } finally {
-      if (!controller.signal.aborted && epoch === loadAssignmentsEpochRef.current) {
-        setAssignmentsLoading(false)
-      }
+      if (!signal.aborted) setLoading(false)
     }
-  }, [courseId])
-
+  }, [idsKey])
   const loadMeta = useCallback(async () => {
     loadMetaControllerRef.current?.abort()
     const controller = new AbortController()
@@ -206,13 +206,10 @@ export function CourseExamSetBankPanel({
 
     setMetaError('')
     try {
-      const [verList, cloList] = await Promise.all([
-        officialBlueprintService.listVersions(courseId, controller.signal),
-        courseCloService.list(courseId),
-      ])
+      const verList = await officialBlueprintService.listVersions(courseId, controller.signal)
       if (!controller.signal.aborted && epoch === loadMetaEpochRef.current) {
+        setVersionsLoadedFor(courseId)
         setVersions(verList)
-        setClos(cloList)
       }
     } catch (err) {
       if (!controller.signal.aborted && epoch === loadMetaEpochRef.current) {
@@ -220,48 +217,6 @@ export function CourseExamSetBankPanel({
       }
     }
   }, [courseId])
-
-  const loadBank = useCallback(async () => {
-    loadBankControllerRef.current?.abort()
-    const controller = new AbortController()
-    loadBankControllerRef.current = controller
-    const epoch = ++loadBankEpochRef.current
-
-    setLoading(true)
-    setError('')
-    try {
-      const page = await examSetBankService.list(
-        courseId,
-        {
-          status: statusFilter || undefined,
-          structureId: structureFilter || undefined,
-          search: searchQuery || undefined,
-          pageNumber,
-          pageSize: 5,
-        },
-        controller.signal,
-      )
-      if (!controller.signal.aborted && epoch === loadBankEpochRef.current) {
-        const nextTotalPages = Math.max(1, page.totalPages)
-        setTotalCount(page.totalCount)
-        setTotalPages(nextTotalPages)
-        if (pageNumber > nextTotalPages) {
-          setPageNumber(nextTotalPages)
-        } else {
-          setItems(page.items.filter(item => !item.isSampleSet))
-        }
-      }
-    } catch (err) {
-      if (!controller.signal.aborted && epoch === loadBankEpochRef.current) {
-        setError(userMessage(err, 'Không tải được Ngân hàng Bộ Đề của môn học.'))
-      }
-    } finally {
-      if (!controller.signal.aborted && epoch === loadBankEpochRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [courseId, pageNumber, searchQuery, statusFilter, structureFilter])
-
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void loadMeta()
@@ -283,17 +238,6 @@ export function CourseExamSetBankPanel({
       loadBankControllerRef.current = null
     }
   }, [loadBank])
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadAssignments()
-    }, 0)
-    return () => {
-      window.clearTimeout(timer)
-      loadAssignmentsControllerRef.current?.abort()
-      loadAssignmentsControllerRef.current = null
-    }
-  }, [loadAssignments])
 
   useEffect(() => {
     return () => {
@@ -357,8 +301,14 @@ export function CourseExamSetBankPanel({
 
     setOpeningPaperId(item.id)
     try {
-      const detail = await examPreparationService.paperById(item.id, controller.signal)
+      const [detail, courseClos] = await Promise.all([
+        examPreparationService.paperById(item.id, controller.signal),
+        courseCloService.list(item.courseId),
+      ])
       if (!controller.signal.aborted && epoch === openDrawerEpochRef.current) {
+        setClos(courseClos)
+        const targetPage = Math.floor(visible.findIndex((p) => p.id === item.id) / 5) + 1
+        if (targetPage > 0) (selected ? setDetailPage : setPage)(targetPage)
         setReviewingPaper(detail)
         setReviewingAuthor(item.createdByName ?? 'Giảng viên')
       }
@@ -373,53 +323,48 @@ export function CourseExamSetBankPanel({
     }
   }
 
+  const [attempted, setAttempted] = useState(false)
+  const counts = Object.values(selectedLecturers).map(Number)
+  const validCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= 30
+  const countsValid = counts.every(validCount)
+  const deadlineValid =
+    Boolean(assignDeadline.split('T')[1]) && new Date(assignDeadline).getTime() > now
+  const deadlineInvalid = attempted && !deadlineValid
+
   function openAssignDialog() {
+    setAttempted(false)
     setAssignError('')
     setLecturersError('')
     setSelectedLecturers({})
     setAssignNotes('')
     setAssignDeadline(defaultAssignDeadline())
-    setAssignmentVersion(available.find(v => v.id === structureFilter)?.id ?? '')
+    setAssignmentVersion('')
+    setAssignCourse(filter || courses[0].id)
     setAssignOpen(true)
   }
 
   async function submitBankAssignment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (assignPendingRef.current) return
-    if (!activeStructure) {
-      setAssignError(
-        'Cần tạo Khung đề thi thật đang hoạt động trước khi phân công soạn bổ sung kho.',
-      )
-      return
-    }
-    const selectedEntries = Object.entries(selectedLecturers)
-    if (selectedEntries.length === 0) {
-      setAssignError('Chọn ít nhất 1 giảng viên với số bộ đề từ 1 đến 30.')
-      return
-    }
-    const lecturersPayload: Array<{ lecturerId: string; setCount: number }> = []
-    for (const [lecturerId, rawCount] of selectedEntries) {
-      const trimmed = rawCount.trim()
-      const parsedCount = Number(trimmed)
-      if (!trimmed || !Number.isInteger(parsedCount) || parsedCount < 1) {
-        setAssignError('Số bộ đề giao cho mỗi giảng viên phải là số nguyên từ 1 đến 30.')
-        return
-      }
-      if (parsedCount > 30) {
-        setAssignError('Số bộ đề giao cho mỗi giảng viên không vượt quá 30 bộ.')
-        return
-      }
-      lecturersPayload.push({ lecturerId, setCount: parsedCount })
-    }
+    setAttempted(true)
+    setAssignError('')
     const parsedDeadline = new Date(assignDeadline)
-    if (!Number.isFinite(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now()) {
-      setAssignError('Hạn nộp phải là thời điểm ở tương lai.')
+    setNow(Date.now)
+    if (
+      !activeStructure ||
+      !counts.length ||
+      !countsValid ||
+      !deadlineValid ||
+      !isFuture(parsedDeadline)
+    )
       return
-    }
+    const lecturersPayload = Object.entries(selectedLecturers).map(([lecturerId, value]) => ({
+      lecturerId,
+      setCount: Number(value),
+    }))
 
     assignPendingRef.current = true
     setAssignBusy(true)
-    setAssignError('')
     try {
       await examSetBankService.createAuthoringAssignments(courseId, {
         structureId: activeStructure.id,
@@ -430,8 +375,12 @@ export function CourseExamSetBankPanel({
       })
       toast.success('Đã gửi phân công soạn đề bổ sung vào Ngân hàng môn.')
       setAssignOpen(false)
+      setFilter(courseId)
+      setTab('requests')
+      setStatus('draft')
+      setSource('')
+      setPage(1)
       void loadBank()
-      void loadAssignments()
     } catch (err) {
       setAssignError(preparationError(err))
     } finally {
@@ -462,7 +411,7 @@ export function CourseExamSetBankPanel({
       return
     }
     const parsedDeadline = new Date(editDeadline)
-    if (!Number.isFinite(parsedDeadline.getTime()) || parsedDeadline.getTime() <= Date.now()) {
+    if (!isFuture(parsedDeadline)) {
       setEditError('Hạn nộp phải là thời điểm ở tương lai.')
       return
     }
@@ -482,7 +431,7 @@ export function CourseExamSetBankPanel({
       })
       toast.success(`Đã cập nhật phân công soạn kho của ${editingAssignment.lecturerName}.`)
       setEditingAssignment(null)
-      void loadAssignments()
+      void loadBank()
     } catch (err) {
       setEditError(preparationError(err))
     } finally {
@@ -500,7 +449,8 @@ export function CourseExamSetBankPanel({
       await examPreparationService.deleteAssignment(deletingAssignment.id)
       toast.success(`Đã gỡ phân công soạn kho của ${deletingAssignment.lecturerName}.`)
       setDeletingAssignment(null)
-      void loadAssignments()
+      selectDetail('')
+      void loadBank()
     } catch (err) {
       setDeleteAssignmentError(preparationError(err))
     } finally {
@@ -508,420 +458,701 @@ export function CourseExamSetBankPanel({
       setDeleteAssignmentBusy(false)
     }
   }
+  function switchCourse(id: string) {
+    setAttempted(false)
+    setAssignCourse(id)
+    setAssignmentVersion('')
+    setAssignedLecturers([])
+    setSelectedLecturers({})
 
-  function resetFilters() {
-    search.reset()
-    setStatusFilter('')
-    setStructureFilter('')
-    setPageNumber(1)
+    setAssignError('')
   }
-
-  const dueState = (row: CourseAuthoringAssignmentDto) => {
-    if (row.approved + row.pending >= row.setCount) return 'submitted'
-    const remaining = Date.parse(row.deadline) - now
-    return remaining < 0 ? 'late' : remaining <= 72 * 3600000 ? 'soon' : 'open'
-  }
-  const overdue = bankAssignments.filter((row) => dueState(row) === 'late').length
-  const soon = bankAssignments.filter((row) => dueState(row) === 'soon').length
-  const ordered = [...bankAssignments].sort(
-    (a, b) =>
-      Number(dueState(a) === 'submitted') - Number(dueState(b) === 'submitted') ||
-      Date.parse(a.deadline) - Date.parse(b.deadline),
+  const courseOptions = courses.map((c) => ({
+    value: c.id,
+    label: [c.code, c.name].filter(Boolean).join(' · '),
+  }))
+  const coursePapers = all.filter((p) => !filter || p.courseId === filter)
+  const groups = bankRequests(bankAssignments, all).filter((r) => !filter || r.courseId === filter)
+  const selected = groups.find((r) => r.id === detailId)
+  const assignment = selected?.assignment
+  const library = coursePapers.filter(isApproved)
+  const requests = tab === 'requests'
+  const candidates = groups.filter(
+    (r) => !source || source === (r.assignment ? 'assigned' : 'free'),
   )
-  const index = items.findIndex((item) => item.id === reviewingPaper?.id)
+  const rows = candidates
+    .filter((r) => status === 'all' || r.state === status)
+    .sort((a, b) =>
+      status === 'draft'
+        ? (a.assignment?.deadline ?? '').localeCompare(b.assignment?.deadline ?? '')
+        : (b.sent || b.assignment?.assignedAt || '').localeCompare(
+            a.sent || a.assignment?.assignedAt || '',
+          ),
+    )
+  const used = (p: ExamSetBankItemDto) =>
+    p.usedInCurrentSemester || p.pastUsageCount > 0 || p.handedOverToCurrentSession
+  const filtered = library.filter(
+    (p) => (!structureFilter || p.structureId === structureFilter) && (!unusedOnly || !used(p)),
+  )
+  const structures = Array.from(
+    new Map(
+      library.map((p) => [
+        p.structureId,
+        {
+          value: p.structureId,
+          label:
+            codeOf(p.courseId) +
+            ' · ' +
+            (p.structureName || 'Khung đề') +
+            ' v' +
+            p.structureVersion,
+        },
+      ]),
+    ).values(),
+  )
+  const detailStatuses = ['SUBMITTED_FOR_REVIEW', 'NEEDS_REVISION', 'OFFICIAL', 'REJECTED', '']
+  const byStatus = (value: string) =>
+    selected?.sets.filter(
+      (p) => !value || (value === 'OFFICIAL' ? isApproved(p) : p.status === value),
+    ) ?? []
+  const visible = selected ? byStatus(paperStatus) : filtered
+  const totalPages = Math.max(
+    1,
+    Math.ceil((!selected && requests ? rows.length : visible.length) / 5),
+  )
+  const pageNumber = Math.min(selected ? detailPage : page, totalPages)
+  const start = (pageNumber - 1) * 5
+  const items = visible.slice(start, start + 5)
+  const index = visible.findIndex((p) => p.id === reviewingPaper?.id)
+  function selectDetail(id: string) {
+    setNotesOpen(false)
+    closeReview()
+    setDetailPage(1)
+    setPaperStatus('SUBMITTED_FOR_REVIEW')
+    setDetail(id)
+    props.onDetail?.(id)
+  }
+  const refresh = <RefreshButton busy={loading} onClick={() => void loadBank()} />
+  const pending = groups.filter((r) => r.pending > 0).length
+  const actionClass = cn(ds.outlineButton, ds.listRowAction)
+  const bankRow = cn(
+    ds.dividedListRow,
+    'grid min-w-0 cursor-pointer items-center gap-3 @lg:grid-cols-2 @lg:gap-x-5 @min-[54rem]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.35fr)_clamp(12rem,20cqw,15rem)_max-content] @min-[68rem]:gap-x-7',
+  )
+  function identity(courseId: string, assigned: boolean, session = false) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-xs font-bold text-[#1C4D8D]">{codeOf(courseId)}</span>
+        {session ? <span className={ds.mutedChip}>Kỳ thi</span> : origin(assigned)}
+      </div>
+    )
+  }
+  const courseFilter = courses.length > 1 && (
+    <FilterDropMenu
+      label="Lọc theo môn học"
+      value={filter}
+      className={requests ? 'w-56' : 'w-40'}
+      wrapOptions
+      options={[{ value: '', label: 'Tất cả môn' }, ...courseOptions]}
+      onChange={(id) => {
+        setFilter(id)
+        setPage(1)
+        setStructureFilter('')
+      }}
+    />
+  )
+  async function showBlueprint(r: BankRequest) {
+    if (!r.structureId) return
+    setBlueprintBusy(true)
+    try {
+      setBlueprint(await officialBlueprintService.getVersion(r.courseId, r.structureId))
+    } catch (e) {
+      toast.error(userMessage(e, 'Không tải được khung đề.'))
+    } finally {
+      setBlueprintBusy(false)
+    }
+  }
+  function progress(r: BankRequest) {
+    return (
+      <div className="min-w-0 space-y-1.5 text-xs text-[#1E3A5F]">
+        <div className="flex flex-wrap gap-x-2">
+          <strong>
+            {r.label} {r.progress}/{r.total} bộ
+          </strong>
+          {r.pending > 0 && (
+            <span className="font-semibold text-[#915005]">{r.pending} chờ duyệt</span>
+          )}
+        </div>
+        <ProgressBar
+          aria-label={r.label + ' của ' + r.author}
+          value={Math.min(r.total, r.progress)}
+          max={Math.max(1, r.total)}
+          className="w-full"
+        />
+        {(r.revision > 0 || r.rejected > 0 || (!r.assignment && r.approved > 0)) && (
+          <p>
+            {[
+              !r.assignment && r.approved > 0 && r.approved + ' đã duyệt',
+              r.revision > 0 && r.revision + ' cần sửa',
+              r.rejected > 0 && r.rejected + ' từ chối',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        )}
+      </div>
+    )
+  }
+  function origin(assigned: boolean) {
+    return (
+      <span
+        className={
+          assigned
+            ? ds.infoChip
+            : 'inline-flex rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-800'
+        }
+      >
+        {assigned ? 'Phân công' : 'Chủ động'}
+      </span>
+    )
+  }
+  function timing(r: BankRequest, detailView = false) {
+    const a = r.assignment
+    const left = a ? Date.parse(a.deadline) - now : Infinity
+    return (
+      <span
+        className={cn(
+          'flex flex-wrap items-center gap-2',
+          detailView ? 'text-sm font-semibold text-[#0F2854]' : 'text-xs text-[#49698C]',
+        )}
+      >
+        {a
+          ? (detailView ? 'Hạn nộp ' : 'Hạn ') + preparationDate(a.deadline)
+          : r.sent
+            ? (detailView ? 'Ngày gửi ' : 'Gửi ') + preparationDate(r.sent)
+            : detailView
+              ? 'Ngày gửi —'
+              : null}
+        {a && a.pending + a.approved < a.setCount && left <= 72 * 3600000 && (
+          <span className={left < 0 ? ds.dangerChip : ds.warningChip}>
+            {left < 0 ? 'Quá hạn' : 'Sắp đến hạn'}
+          </span>
+        )}
+      </span>
+    )
+  }
   function closeReview() {
     openDrawerControllerRef.current?.abort()
     setOpeningPaperId(null)
     setReviewingPaper(null)
   }
-
   return (
     <div className="space-y-4">
-      <section className={cn(ds.section, 'bg-[#EDF4FA]')}>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ABC7E5] bg-[#E1EDF8] px-4 py-3 sm:px-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={ds.sectionIconWrap}>
-              <UsersRound className={ds.sectionIcon} />
-            </span>
-            <h3 className="text-base font-bold text-[#0F2854]">Phân công soạn kho chủ động</h3>
-            {!assignmentsLoading && !assignmentsError && (
-              <>
-                <span className={ds.sectionBadge}>{bankAssignments.length} phân công</span>
-                {overdue > 0 && <span className={ds.dangerChip}>{overdue} quá hạn</span>}
-                {soon > 0 && (
-                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-800">
-                    {soon} sắp đến hạn
-                  </span>
-                )}
-              </>
-            )}
+      {detailId ? (
+        <BackButton onClick={() => selectDetail('')}>Ngân hàng đề</BackButton>
+      ) : (
+        <section className={ds.section}>
+          <SectionHeader
+            icon={BookOpenCheck}
+            title="Ngân hàng đề"
+            hint="Giao soạn, duyệt và tra cứu bộ đề của bộ môn."
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                {props.curationLink}
+                <button
+                  type="button"
+                  className={ds.primaryButton}
+                  onClick={() => {
+                    switchCourse(filter || courses[0].id)
+                    openAssignDialog()
+                  }}
+                >
+                  <UserRoundPlus className="size-4" />
+                  Giao soạn đề
+                </button>
+              </div>
+            }
+          />
+          <div className="border-t border-[#9EB7D2] bg-[#E7F3FC] px-4 py-3 sm:px-5">
+            <StatusTabs
+              variant="pills"
+              className="grid w-full grid-cols-2 border-[#9EB7D2] bg-white [&>button]:min-h-10 [&>button]:justify-center [&>button]:rounded-[14px] [&>button]:text-sm [&>button]:font-bold [&>button]:whitespace-normal [&>button[aria-selected=true]]:bg-[#1C4D8D] [&>button[aria-selected=true]]:bg-none"
+              label="Ngân hàng đề"
+              value={tab}
+              onChange={(v) => {
+                setTab(v)
+                if (v === 'requests') setStatus(bankStates[0].value)
+                setPage(1)
+                closeReview()
+              }}
+              options={[
+                { value: 'requests', label: 'Bổ sung kho đề', count: pending },
+                { value: 'library', label: 'Kho đề đã duyệt', count: library.length },
+              ]}
+            />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {ordered.length > 2 && (
-              <button
-                type="button"
-                className={ds.outlineButton}
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
-              >
-                {expanded ? 'Thu gọn' : 'Xem tất cả'}{' '}
-                <ChevronDown className={cn('size-4', expanded && 'rotate-180')} />
-              </button>
-            )}
-            <button
-              type="button"
-              className={cn(ds.primaryButton, 'whitespace-nowrap')}
-                disabled={!available.length}
-              title={
-                  available.length
-                  ? 'Giao giảng viên soạn bổ sung đề vào Ngân hàng môn'
-                  : metaError
-                    ? 'Không tải được thông tin Khung đề thi thật — vui lòng bấm Làm mới'
-                    : 'Cần cấu hình Khung đề thi thật trước'
-              }
-              onClick={() => void openAssignDialog()}
-            >
-              <UserRoundPlus className="size-4 shrink-0" aria-hidden="true" />
-              Phân công soạn kho
-            </button>
-          </div>
-        </div>
-        <div className="p-4 sm:px-5">
-          {assignmentsError ? (
-            <div
-              role="alert"
-              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-xs font-semibold text-[#9f1239]"
-            >
-              <span>{assignmentsError}</span>
-              <button
-                type="button"
-                className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                onClick={() => void loadAssignments()}
-              >
-                Thử lại
-              </button>
-            </div>
-          ) : assignmentsLoading ? (
-            <p role="status" className="mt-2 text-xs text-[#1E3A5F]">
-              Đang tải danh sách phân công soạn kho…
-            </p>
-          ) : !ordered.length ? (
-            <p className="text-sm text-[#1E3A5F]">
-                {available.length > 0
-                ? 'Chưa có phân công soạn kho cho môn này.'
-                : 'Cần khung đề đang hoạt động để phân công soạn kho.'}
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {(expanded ? ordered : ordered.slice(0, 2)).map((assignment) => {
-                const linkedPaperCount =
-                  assignment.draft +
-                  assignment.pending +
-                  assignment.needsRevision +
-                  assignment.approved +
-                  assignment.rejected
-                const canDelete = linkedPaperCount === 0
-                const isOverdue = dueState(assignment) === 'late'
-                return (
-                  <div
-                    key={assignment.id}
-                    className="grid min-w-0 items-center gap-3 rounded-xl border border-[#ABC7E5] bg-white px-3 py-3 shadow-sm sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_90px_140px_minmax(170px,0.9fr)_auto]"
+        </section>
+      )}
+      <section className={ds.section}>
+        {selected ? (
+          <>
+            <SectionHeader
+              icon={UsersRound}
+              className="[&>div:first-child]:flex-1"
+              title={selected.author}
+              badge={
+                <>
+                  <span className={ds.sectionBadge}>{codeOf(selected.courseId)}</span>
+                  {origin(!!assignment)}
+
+                  <span
+                    className={cn(
+                      ds.mutedChip,
+                      selected.state === 'done' && ds.successChip,
+                      selected.state === 'pending' && ds.warningChip,
+                      selected.state === 'revision' && ds.dangerChip,
+                      selected.state === 'draft' && ds.infoChip,
+                    )}
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <strong className="text-sm wrap-anywhere text-[#0F2854]">
-                          {assignment.lecturerName}
-                        </strong>
-                        {assignment.structureVersion != null && (
-                          <span className={ds.infoChip}>Khung v{assignment.structureVersion}</span>
-                        )}
-                        {isOverdue && <span className={ds.dangerChip}>Quá hạn</span>}
-                        {dueState(assignment) === 'soon' && (
-                          <span className="text-xs font-bold text-amber-800">Sắp đến hạn</span>
-                        )}
-                      </div>
-                      {assignment.notes && (
-                        <details className="mt-1 text-xs text-[#1E3A5F]">
-                          <summary className="cursor-pointer font-semibold">Ghi chú</summary>
-                          <p className="wrap-anywhere whitespace-pre-wrap">{assignment.notes}</p>
-                        </details>
-                      )}
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-[#1E3A5F]">Được giao</p>
-                      <p className="mt-0.5 text-sm font-bold text-[#0F2854]">
-                        {assignment.setCount} bộ đề
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-[#1E3A5F]">Hạn nộp</p>
-                      <p
-                        className={cn(
-                          'mt-0.5 text-xs font-semibold',
-                          isOverdue ? 'text-[#9f1239]' : 'text-[#0F2854]',
-                        )}
-                      >
-                        {preparationDate(assignment.deadline)}
-                      </p>
-                    </div>
-                    <div>
-                      <ProgressBar
-                        value={assignment.approved}
-                        max={Math.max(1, assignment.setCount)}
-                        aria-label={`Tiến độ soạn kho ${assignment.lecturerName}`}
-                      />
-                      <p className="mt-1.5 text-xs font-semibold text-[#1E3A5F]">
-                        {assignment.approved}/{assignment.setCount} đã duyệt · {assignment.pending}{' '}
-                        chờ duyệt
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-[#1E3A5F]">
-                        {assignment.draft} nháp · {assignment.needsRevision} cần sửa ·{' '}
-                        {assignment.rejected} từ chối
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {bankStates.find((st) => st.value === selected.state)?.label}
+                  </span>
+                </>
+              }
+              hint={
+                <span className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 xl:flex-nowrap">
+                  <span className="flex min-w-0 items-center gap-1.5" title={selected.name}>
+                    <BookOpenCheck className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
+                    <span className="truncate">
+                      <strong>Khung đề{selected.version ? ' v' + selected.version : ''}</strong> ·{' '}
+                      {selected.name}
+                    </span>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5">
+                    <CalendarClock className="size-4 text-[#1C4D8D]" aria-hidden="true" />
+                    {timing(selected, true)}
+                  </span>
+                  {assignment?.notes?.trim() && (
+                    <button
+                      type="button"
+                      className="shrink-0 font-semibold text-[#1C4D8D] underline underline-offset-4 hover:text-[#0F2854]"
+                      onClick={() => setNotesOpen(true)}
+                    >
+                      Ghi chú
+                    </button>
+                  )}
+                </span>
+              }
+              action={
+                <div className="flex flex-wrap items-center gap-2 lg:max-w-[48%] lg:shrink-0 lg:justify-end">
+                  {selected.structureId && (
+                    <button
+                      className={actionClass}
+                      disabled={blueprintBusy}
+                      onClick={() => void showBlueprint(selected)}
+                    >
+                      <BookOpenCheck className="size-4" />
+                      Xem khung đề
+                    </button>
+                  )}
+                  {assignment && selected.state !== 'done' && (
+                    <>
                       <button
-                        type="button"
-                        aria-label={`Sửa phân công kho ${assignment.lecturerName}`}
-                        className={cn(ds.outlineButton, 'h-9 px-3 text-xs')}
+                        aria-label={'Sửa phân công kho ' + assignment.lecturerName}
+                        className={actionClass}
                         onClick={() => openEditAssignment(assignment)}
                       >
-                        <Pencil className="size-3.5" aria-hidden="true" />
+                        <Pencil className="size-3.5" />
                         Sửa
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Gỡ phân công kho ${assignment.lecturerName}`}
-                        disabled={!canDelete}
-                        title={
-                          canDelete
-                            ? `Gỡ phân công soạn kho của ${assignment.lecturerName}`
-                            : `Không thể gỡ vì giảng viên đã tạo ${linkedPaperCount} bộ đề gắn với phân công này`
-                        }
-                        className={cn(
-                          ds.dangerOutlineButton,
-                          'h-9 px-3 text-xs disabled:border-[#CBD8E6] disabled:bg-[#F4F7FA] disabled:text-[#1E3A5F] disabled:opacity-45',
+                      {!assignment.draft &&
+                        !assignment.pending &&
+                        !assignment.approved &&
+                        !assignment.rejected &&
+                        !assignment.needsRevision &&
+                        !selected.sets.length && (
+                          <button
+                            aria-label={'Gỡ phân công kho ' + assignment.lecturerName}
+                            className={cn(
+                              ds.outlineButton,
+                              ds.listRowAction,
+                              'border-rose-400 text-rose-700 hover:border-rose-500 hover:bg-rose-50 hover:text-rose-800',
+                            )}
+                            onClick={() => {
+                              setDeleteAssignmentError('')
+                              setDeletingAssignment(assignment)
+                            }}
+                          >
+                            <Trash2 className="size-3.5" />
+                            Gỡ
+                          </button>
                         )}
-                        onClick={() => {
-                          setDeleteAssignmentError('')
-                          setDeletingAssignment(assignment)
-                        }}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                        Gỡ
-                      </button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      </section>
-      <section className={ds.section}>
-        <SectionHeader
-          icon={BookOpenCheck}
-          title="Ngân hàng đề"
-          badge={`${totalCount} bộ đề`}
-          hint="Duyệt bộ đề và theo dõi lịch sử sử dụng qua các học kỳ."
-          action={
-            <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-              <div className={cn('relative', ds.searchControl)}>
-                <SearchField
-                  aria-label="Tìm mã bộ đề trong ngân hàng"
-                  placeholder="Tìm mã bộ đề…"
-                  value={search.draft}
-                  onChange={(e) => search.change(e.target.value)}
-                  onKeyDown={search.onKeyDown}
-                />
-              </div>
-              {versions.length > 0 && (
-                <FilterDropMenu
-                  label="Tất cả khung đề"
-                  className="w-52"
-                  wrapOptions
-                  value={structureFilter}
-                  options={[
-                    { value: '', label: 'Tất cả khung đề' },
-                    ...versions.map((v) => ({
-                      value: v.id,
-                      label: `v${v.version} · ${v.name}${v.isActive ? ' (Hiện tại)' : ''}`,
-                    })),
-                  ]}
-                  onChange={(val) => {
-                    setPageNumber(1)
-                    setStructureFilter(val)
-                  }}
-                />
-              )}
-              <RefreshButton
-                onClick={() => {
-                  void loadMeta()
-                  void loadBank()
-                  void loadAssignments()
-                }}
-                busy={loading || assignmentsLoading}
+                    </>
+                  )}
+                  {refresh}
+                </div>
+              }
+            />
+
+            <div className="flex items-center gap-4 border-b border-[#ABC7E5] bg-[#F7FBFE] px-4 py-2.5 text-sm font-semibold text-[#1E3A5F] tabular-nums sm:px-5">
+              <span>
+                {selected.label}{' '}
+                <strong className="text-[#0F2854]">
+                  {selected.progress}/{selected.total} bộ đề
+                </strong>
+              </span>
+              <ProgressBar
+                className="min-w-0 flex-1"
+                aria-label={selected.label + ' của ' + selected.author}
+                value={Math.min(selected.total, selected.progress)}
+                max={Math.max(1, selected.total)}
               />
             </div>
-          }
-        />
-
-        {metaError && (
-          <div
-            role="alert"
-            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#efd092] bg-[#fff8eb] px-3.5 py-2.5 text-xs font-semibold text-[#855209]"
-          >
-            <span>{metaError}</span>
-            <button
-              type="button"
-              className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-              onClick={() => void loadMeta()}
-            >
-              Thử lại
-            </button>
-          </div>
-        )}
-
-        <div className="px-4 pt-2 sm:px-5">
-          <StatusTabs
-            label="Trạng thái bộ đề"
-            options={STATUS_OPTIONS}
-            value={statusFilter}
-            onChange={(value) => {
-              setPageNumber(1)
-              setStatusFilter(value)
-            }}
-          />
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="m-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-4 py-3 text-sm text-[#9f1239]"
-          >
-            <span className="inline-flex items-center gap-2">
-              <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-              {error}
-            </span>
-            <button type="button" className={ds.outlineButton} onClick={() => void loadBank()}>
-              Thử lại
-            </button>
-          </div>
-        )}
-
-        {loading ? (
-          <LoadingState />
-        ) : error && items.length === 0 ? null : items.length === 0 ? (
-          <div className="p-6">
-            {hasActiveFilters ? (
-              <EmptyState
-                icon={BookOpenCheck}
-                title="Không tìm thấy bộ đề phù hợp bộ lọc"
-                description="Thử đổi từ khóa tìm kiếm, trạng thái hoặc phiên bản Khung đề để xem lại toàn bộ Ngân hàng Bộ Đề."
+            <div className="px-5 pt-2">
+              <StatusTabs
+                label="Trạng thái bộ đề"
+                options={detailStatuses.map((value) => ({
+                  value,
+                  label: value ? PAPER_LABELS[value as keyof typeof PAPER_LABELS] : 'Tất cả',
+                  count: byStatus(value).length,
+                }))}
+                value={paperStatus}
+                onChange={(v) => {
+                  setPaperStatus(v)
+                  setDetailPage(1)
+                  closeReview()
+                }}
+              />
+            </div>
+          </>
+        ) : (
+          !detailId && (
+            <>
+              <SectionHeader
+                icon={requests ? ClipboardList : BookOpenCheck}
+                title={requests ? 'Yêu cầu bổ sung kho đề' : 'Kho đề đã duyệt'}
+                badge={requests ? candidates.length + ' yêu cầu' : filtered.length + ' bộ đề'}
+                hint={
+                  requests
+                    ? 'Theo dõi phân công và duyệt đề giảng viên gửi vào kho.'
+                    : 'Tra cứu bộ đề và lịch sử sử dụng qua các học kỳ.'
+                }
                 action={
-                  <button type="button" className={ds.outlineButton} onClick={resetFilters}>
-                    Xóa bộ lọc
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {requests ? (
+                      <>
+                        {courseFilter}
+                        <FilterDropMenu
+                          label="Nguồn đề"
+                          value={source}
+                          className="w-44"
+                          options={[
+                            { value: '', label: 'Tất cả nguồn' },
+                            { value: 'assigned', label: 'Phân công' },
+                            { value: 'free', label: 'Chủ động' },
+                          ]}
+                          onChange={(v) => {
+                            setSource(v)
+                            setPage(1)
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        {courseFilter}
+                        <FilterDropMenu
+                          label="Khung đề"
+                          value={structureFilter}
+                          className="w-48"
+                          wrapOptions
+                          options={[{ value: '', label: 'Tất cả khung đề' }, ...structures]}
+                          onChange={(v) => {
+                            setStructureFilter(v)
+                            setPage(1)
+                          }}
+                        />
+
+                        <FilterSwitch
+                          checked={unusedOnly}
+                          label="Chưa sử dụng"
+                          title="Chỉ hiển thị bộ đề chưa sử dụng"
+                          onChange={(checked) => {
+                            setUnusedOnly(checked)
+                            setPage(1)
+                          }}
+                        />
+                      </>
+                    )}
+                    {refresh}
+                  </div>
                 }
               />
-            ) : (
-              <EmptyState
-                icon={BookOpenCheck}
-                title="Chưa có bộ đề nào trong Ngân hàng"
-                description="Bộ đề do giảng viên soạn theo phân công hoặc tạo chủ động vào kho môn sẽ xuất hiện tại đây."
-              />
-            )}
+
+              {requests && (
+                <div className="px-5 pt-2">
+                  <StatusTabs
+                    label="Trạng thái yêu cầu"
+                    value={status}
+                    onChange={(v) => {
+                      setStatus(v)
+                      setPage(1)
+                    }}
+                    options={bankStates.map((s) => ({
+                      ...s,
+                      count: candidates.filter((r) => s.value === 'all' || r.state === s.value)
+                        .length,
+                    }))}
+                  />
+                </div>
+              )}
+            </>
+          )
+        )}
+        {error ? (
+          <div role="alert" className="flex items-center gap-3 p-5 text-rose-700">
+            {error}
+            <button className={actionClass} onClick={() => void loadBank()}>
+              Thử lại
+            </button>
+          </div>
+        ) : loading ? (
+          <LoadingState label="Đang tải ngân hàng đề…" />
+        ) : detailId && !selected ? (
+          <EmptyState icon={ClipboardList} title="Không tìm thấy yêu cầu" />
+        ) : (!selected && requests ? !rows.length : !items.length) ? (
+          <div className="p-5">
+            <EmptyState
+              icon={BookOpenCheck}
+              title={
+                selected
+                  ? selected.sets.length
+                    ? 'Không có bộ đề ở trạng thái này'
+                    : 'Chưa có bộ đề được gửi duyệt'
+                  : requests
+                    ? 'Chưa có yêu cầu phù hợp'
+                    : 'Không tìm thấy bộ đề phù hợp bộ lọc'
+              }
+              description={
+                selected && !selected.sets.length
+                  ? 'Các bộ đề sẽ xuất hiện sau khi giảng viên gửi duyệt.'
+                  : undefined
+              }
+            />
           </div>
         ) : (
-          <>
-            <div className="divide-y divide-[#B5D0EA]">
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={(event) => {
-                    if (!openingPaperId && !(event.target as HTMLElement).closest('button'))
-                      void openReviewDrawer(item)
-                  }}
-                  className={cn(
-                    'flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-4 transition-colors sm:px-5',
-                    reviewingPaper?.id === item.id
-                      ? 'bg-[#D9F1FA] shadow-[inset_4px_0_0_#1C4D8D]'
-                      : 'hover:bg-[#EBF5FC]',
-                  )}
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-base text-[#0F2854]">{item.setCode}</strong>
-                      <ExamStatusBadge status={item.status} />
-                    <span className={ds.infoChip}>{versions.find(v => v.id === item.structureId)?.name ?? 'Khung'} · v{item.structureVersion}</span>
-                    {!item.assignmentId ? (
-                        <span className={ds.mutedChip}>Soạn chủ động</span>
-                      ) : null}
-                      {item.usedInCurrentSemester && (
-                        <span className={ds.dangerChip}>
-                          Đã dùng kỳ này
-                          {item.currentSemesterSessionTitle
-                            ? ` (${item.currentSemesterSessionTitle})`
-                            : ''}
-                        </span>
-                      )}
-                      {item.pastUsageCount > 0 && (
-                        <span className="inline-flex items-center rounded-full border border-[#efd092] bg-[#fff7e6] px-2.5 py-0.5 text-xs font-bold text-[#94600e]">
-                          Đã dùng:{' '}
-                          {item.pastSemesterCodes.join(', ') || `${item.pastUsageCount} lần`}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[#1E3A5F]">
-                      Người soạn: <strong>{item.createdByName ?? '—'}</strong> ·{' '}
-                      {item.questionCount} câu
-                      {item.approvedAt ? ` · Duyệt lúc ${preparationDate(item.approvedAt)}` : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={Boolean(openingPaperId)}
-                    className={cn(ds.outlineButton, 'h-9 px-3 text-xs')}
-                    onClick={() => void openReviewDrawer(item)}
+          <div className={cn(ds.rowList, '@container')}>
+            {!selected && requests
+              ? rows.slice(start, start + 5).map((r) => (
+                  <div
+                    key={r.id}
+                    className={cn(bankRow, ds.listRowHover)}
+                    onClick={() => selectDetail(r.id)}
                   >
-                    <Eye className="size-3.5" aria-hidden="true" />
-                    {openingPaperId === item.id
-                      ? 'Đang mở…'
-                      : item.status === 'SUBMITTED_FOR_REVIEW'
-                        ? 'Xem & Duyệt'
-                        : 'Xem đề'}
-                  </button>
-                </div>
-              ))}
-            </div>
-            {totalPages > 1 && (
-              <ListPagination
-                compact
-                label="Phân trang Ngân hàng Bộ Đề"
-                page={pageNumber}
-                pageCount={totalPages}
-                onPageChange={setPageNumber}
-              />
-            )}
-          </>
+                    <div className="min-w-0 space-y-1">
+                      {identity(r.courseId, !!r.assignment)}
+                      <h3 className="text-base font-bold wrap-anywhere text-[#0F2854]">
+                        {r.author}
+                      </h3>
+                      {timing(r)}
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-xs font-medium text-[#49698C]">
+                        Khung đề{r.version ? ' · v' + r.version : ''}
+                      </p>
+                      <p
+                        className="line-clamp-2 text-sm font-semibold wrap-anywhere text-[#0F2854]"
+                        title={r.name}
+                      >
+                        {r.name}
+                      </p>
+                    </div>
+                    <div className="min-w-0 space-y-1.5">
+                      {status === 'all' && (
+                        <span
+                          className={cn(
+                            ds.mutedChip,
+                            r.state === 'pending' && ds.warningChip,
+                            r.state === 'done' && ds.successChip,
+                            r.state === 'revision' && ds.dangerChip,
+                            r.state === 'draft' && ds.infoChip,
+                          )}
+                        >
+                          {bankStates.find((s) => s.value === r.state)?.label}
+                        </span>
+                      )}
+                      {progress(r)}
+                    </div>
+                    <button type="button" className={cn(actionClass, 'justify-self-end')}>
+                      <Eye className="size-3.5" />
+                      Chi tiết
+                    </button>
+                  </div>
+                ))
+              : items.map((item) => (
+                  <div
+                    key={item.id}
+                    className={cn(
+                      selected
+                        ? cn(
+                            ds.dividedListRow,
+                            'grid min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 @min-[44rem]:grid-cols-[minmax(0,1fr)_clamp(5rem,12cqw,10rem)_clamp(11rem,22cqw,17rem)_max-content] @min-[54rem]:gap-x-6',
+                          )
+                        : bankRow,
+                      reviewingPaper?.id === item.id ? ds.listRowViewing : ds.listRowHover,
+                    )}
+                    onClick={() => {
+                      if (!openingPaperId) void openReviewDrawer(item)
+                    }}
+                  >
+                    {selected ? (
+                      <>
+                        <div className="col-span-2 flex min-w-0 items-center gap-3 @min-[44rem]:col-span-1">
+                          <span className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-[#E7F3FC] text-[#1C4D8D] @sm:flex">
+                            <FileText className="size-5" aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0 space-y-1">
+                            <h3 className="text-base font-bold wrap-anywhere text-[#0F2854]">
+                              {item.setCode}
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <ExamStatusBadge status={item.status} />
+                              {item.structureVersion !== selected.version && (
+                                <span className="text-xs font-medium text-[#49698C]">
+                                  Khung v{item.structureVersion}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-[#49698C]">Số câu</p>
+                          <p className="text-base font-bold text-[#0F2854] tabular-nums">
+                            {item.questionCount}
+                          </p>
+                        </div>
+                        <div className="space-y-1 text-xs font-medium text-[#49698C]">
+                          <p className="flex items-center gap-1.5">
+                            <CalendarClock className="size-3.5" aria-hidden="true" />
+                            Ngày gửi
+                          </p>
+                          <p className="text-sm font-semibold text-[#0F2854] tabular-nums">
+                            {preparationDate(item.submittedAt)}
+                          </p>
+                          {item.approvedAt && <p>Đã duyệt · {preparationDate(item.approvedAt)}</p>}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          {identity(item.courseId, !!item.assignmentId, item.isSessionAssignment)}
+                          <h3 className="text-base font-bold wrap-anywhere text-[#0F2854]">
+                            {item.setCode}
+                          </h3>
+                          <p className="text-xs text-[#49698C]">
+                            Khung v{item.structureVersion} · {item.questionCount} câu
+                          </p>
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-xs font-medium text-[#49698C]">Người soạn</p>
+                          <p className="text-sm font-semibold wrap-anywhere text-[#0F2854]">
+                            {item.createdByName || '—'}
+                          </p>
+                          {item.approvedAt && (
+                            <p className="text-xs text-[#49698C]">
+                              Duyệt {preparationDate(item.approvedAt)}
+                            </p>
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <span className={used(item) ? ds.warningChip : ds.successChip}>
+                            {used(item) ? 'Đã sử dụng' : 'Chưa sử dụng'}
+                          </span>
+                          {used(item) && (
+                            <p className="text-xs wrap-anywhere text-[#49698C]">
+                              {[
+                                item.currentSemesterSessionTitle ||
+                                  (item.usedInCurrentSemester && 'Đã dùng kỳ này'),
+                                item.pastUsageCount > 0 &&
+                                  'Kỳ trước: ' +
+                                    (item.pastSemesterCodes.join(', ') ||
+                                      item.pastUsageCount + ' lần'),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className={cn(
+                        actionClass,
+                        'justify-self-end',
+                        selected && 'col-span-2 @min-[44rem]:col-span-1',
+                      )}
+                      disabled={!!openingPaperId}
+                    >
+                      <Eye className="size-3.5" />
+                      {openingPaperId === item.id ? 'Đang mở…' : 'Xem đề'}
+                    </button>
+                  </div>
+                ))}
+          </div>
         )}
-
-        {reviewingPaper && (
+        {!error && !loading && totalPages > 1 && (!detailId || selected) && (
+          <RowListPagination
+            label="Phân trang ngân hàng đề"
+            page={pageNumber}
+            pageCount={totalPages}
+            onPageChange={selected ? setDetailPage : setPage}
+          />
+        )}
+        {notesOpen && assignment?.notes?.trim() && (
+          <FormDialog
+            title="Ghi chú phân công"
+            eyebrow={selected?.author}
+            icon={ClipboardList}
+            size="sm"
+            align="center"
+            onClose={() => setNotesOpen(false)}
+          >
+            <p className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-[#0F2854]">
+              {assignment.notes}
+            </p>
+          </FormDialog>
+        )}
+        {blueprint && (
+          <FormDialog
+            title="Xem khung đề"
+            eyebrow={selected?.name}
+            icon={BookOpenCheck}
+            size="lg"
+            align="center"
+            onClose={() => setBlueprint(undefined)}
+          >
+            <BlueprintSections
+              blueprint={blueprint}
+              courseCode={selected && codeOf(selected.courseId)}
+            />
+          </FormDialog>
+        )}
+        {reviewingPaper && index >= 0 && (!detailId || selected) && (
           <ExamPaperReviewDrawer
             sidePanel
-            courseCode={courseCode}
+            courseCode={codeOf(reviewingPaper.courseId)}
             onPrevious={
               index > 0 && !openingPaperId
-                ? () => void openReviewDrawer(items[index - 1])
+                ? () => void openReviewDrawer(visible[index - 1])
                 : undefined
             }
             onNext={
-              index >= 0 && index + 1 < items.length && !openingPaperId
-                ? () => void openReviewDrawer(items[index + 1])
+              index >= 0 && index + 1 < visible.length && !openingPaperId
+                ? () => void openReviewDrawer(visible[index + 1])
                 : undefined
             }
             key={reviewingPaper.id}
             paper={reviewingPaper}
+            position={index >= 0 ? index + 1 + '/' + visible.length : undefined}
             author={reviewingAuthor}
             clos={clos}
             reviewer={!reviewingPaper.isSampleSet && reviewingPaper.status !== 'DRAFT'}
@@ -930,15 +1161,16 @@ export function CourseExamSetBankPanel({
             onReviewed={() => {
               closeReview()
               void loadBank()
-              void loadAssignments()
+              setPaperStatus('SUBMITTED_FOR_REVIEW')
             }}
           />
         )}
-
         {assignOpen && (
           <FormDialog
-            title="Phân công soạn đề bổ sung vào Kho môn"
-          eyebrow={courseCode}
+            title="Giao soạn đề"
+            eyebrow="Ngân hàng đề"
+            align="center"
+            bodyClassName="bg-white px-4 py-3.5 sm:px-5"
             icon={UserRoundPlus}
             size="md"
             busy={assignBusy}
@@ -946,7 +1178,7 @@ export function CourseExamSetBankPanel({
             footer={
               <SubmitDialogFooter
                 form="course-bank-assign-form"
-                label="Giao soạn bổ sung kho"
+                label="Giao soạn đề"
                 busyLabel="Đang giao…"
                 busy={assignBusy}
                 onCancel={() => setAssignOpen(false)}
@@ -957,118 +1189,232 @@ export function CourseExamSetBankPanel({
               id="course-bank-assign-form"
               noValidate
               onSubmit={(e) => void submitBankAssignment(e)}
-              className="space-y-4"
+              className="space-y-3"
             >
-            <FilterDropMenu label="Chọn khung đề" value={activeStructure?.id ?? ''}
-              options={available.map(v => ({value:v.id, label:v.name + ' · v' + v.version}))}
-              onChange={setAssignmentVersion} wrapOptions className="w-full" />
-              <p className="text-sm text-[#1E3A5F]">
-                Bộ đề sau khi được duyệt sẽ nạp thẳng vào{' '}
-                <strong>Ngân hàng Bộ Đề môn {courseCode}</strong> (chưa gắn riêng một kỳ thi) để sẵn
-                sàng chọn bàn giao khi Khảo thí mở kỳ thi mới.
-              </p>
-
-              {offeringsLoading || lecturersLoading ? (
-                <LoadingState />
-              ) : lecturersError ? (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
-                >
-                  <span>{lecturersError}</span>
-                  <button
-                    type="button"
-                    className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                    onClick={() => setLecturersRetry((count) => count + 1)}
-                  >
-                    Thử lại
-                  </button>
-                </div>
-              ) : assignedLecturers.length === 0 ? (
-                <EmptyState
-                  icon={UserRoundPlus}
-                  title="Chưa có giảng viên được phân công môn học"
-                  description="Hãy phân công giảng viên phụ trách môn tại tab Giảng viên trước."
-                />
-              ) : (
-                <div className="max-h-60 divide-y divide-[#E2ECF5] overflow-y-auto rounded-xl border border-[#CBD8E6] bg-white">
-                  {assignedLecturers.map((lec) => {
-                    const checked = Object.hasOwn(selectedLecturers, lec.lecturerId)
-                    const countValue = selectedLecturers[lec.lecturerId] ?? ''
-                    return (
-                      <div
-                        key={lec.lecturerId}
-                        className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
-                      >
-                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-sm font-semibold text-[#0F2854]">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              setAssignError('')
-                              setSelectedLecturers((prev) => {
-                                const next = { ...prev }
-                                if (e.target.checked) {
-                                  next[lec.lecturerId] = '2'
-                                } else {
-                                  delete next[lec.lecturerId]
-                                }
-                                return next
-                              })
-                            }}
-                            className="size-4 accent-[#1C4D8D]"
-                          />
-                          <span className="truncate">{lec.fullName}</span>
-                        </label>
-                        {checked && (
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <span className="text-[#1E3A5F]">Số bộ đề:</span>
-                            <input
-                              type="number"
-                              aria-label={`Số bộ đề giao cho ${lec.fullName}`}
-                              min={1}
-                              max={30}
-                              step={1}
-                              value={countValue}
-                              onChange={(e) => {
-                                setAssignError('')
-                                setSelectedLecturers((prev) => ({
-                                  ...prev,
-                                  [lec.lecturerId]: e.target.value,
-                                }))
-                              }}
-                              className={cn(ds.field, 'h-8 w-16 px-2 text-center tabular-nums')}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-
               <div>
-                <label htmlFor="bank-assign-deadline" className={fieldLabelClass()}>
-                  Hạn hoàn thành <span className="text-[#c2415b]">*</span>
-                </label>
-                <input
-                  id="bank-assign-deadline"
-                  type="datetime-local"
-                  value={assignDeadline}
-                  onChange={(e) => setAssignDeadline(e.target.value)}
-                  className={cn(ds.field, 'mt-1.5')}
+                <div className={fieldLabelClass()}>
+                  Môn học <span className="text-[#c2415b]">*</span>
+                </div>
+                <FilterDropMenu
+                  label="Môn học"
+                  value={courseId}
+                  options={courseOptions}
+                  onChange={switchCourse}
+                  wrapOptions
+                  disabled={assignBusy}
+                  className="mt-1.5 w-full"
                 />
               </div>
-
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className={fieldLabelClass(attempted && !activeStructure)}>
+                    Khung đề <span className="text-[#c2415b]">*</span>
+                  </span>
+                  {activeStructure && (
+                    <span className="text-xs font-semibold text-[#1C4D8D]">
+                      {activeStructure.sectionCount} phần · {activeStructure.totalQuestions} câu ·{' '}
+                      {activeStructure.durationMinutes} phút
+                    </span>
+                  )}
+                </div>
+                <FilterDropMenu
+                  label="Chọn khung đề"
+                  value={activeStructure?.id ?? ''}
+                  options={available.map((v) => ({
+                    value: v.id,
+                    label: 'v' + v.version + ' · ' + v.name,
+                  }))}
+                  emptyText={
+                    versionsLoadedFor !== courseId && !metaError
+                      ? 'Đang tải khung đề…'
+                      : 'Chưa có khung đề hoạt động'
+                  }
+                  onChange={(id) => {
+                    setAssignmentVersion(id)
+                    setAssignError('')
+                  }}
+                  wrapOptions
+                  disabled={assignBusy}
+                  className={cn(
+                    'mt-1.5 w-full',
+                    attempted && !activeStructure && '[&>button]:border-[#c2415b]',
+                  )}
+                />
+                {metaError ? (
+                  <div
+                    role="alert"
+                    className="mt-1 flex items-center justify-between gap-2 text-xs text-rose-700"
+                  >
+                    {metaError}
+                    <button type="button" className={actionClass} onClick={() => void loadMeta()}>
+                      Thử lại
+                    </button>
+                  </div>
+                ) : versionsLoadedFor === courseId && !available.length ? (
+                  <p className="mt-1 text-xs text-amber-800">
+                    Hãy kích hoạt khung đề trong chi tiết môn học trước khi giao.
+                  </p>
+                ) : (
+                  attempted &&
+                  !activeStructure && <FieldError message="Chọn khung đề để giao soạn." />
+                )}
+              </div>
+              <div>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className={fieldLabelClass(attempted && (!counts.length || !countsValid))}>
+                    Giảng viên <span className="text-[#c2415b]">*</span>
+                  </span>
+                  <span
+                    aria-live="polite"
+                    className="text-xs font-semibold text-[#1C4D8D] tabular-nums"
+                  >
+                    Đã chọn {counts.length}/{assignedLecturers.length}
+                    {countsValid &&
+                      counts.length > 0 &&
+                      ' · ' + counts.reduce((sum, n) => sum + n, 0) + ' bộ đề'}
+                  </span>
+                </div>
+                {offeringsLoading || lecturersLoading ? (
+                  <LoadingState />
+                ) : lecturersError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f3bdc9] bg-[#fff1f3] px-3.5 py-2.5 text-sm text-[#9f1239]"
+                  >
+                    <span>{lecturersError}</span>
+                    <button
+                      type="button"
+                      className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
+                      onClick={() => setLecturersRetry((count) => count + 1)}
+                    >
+                      Thử lại
+                    </button>
+                  </div>
+                ) : assignedLecturers.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[#ABC7E5] bg-[#F7FBFE] p-3 text-sm text-[#49698C]">
+                    Chưa có giảng viên phụ trách môn này.
+                  </p>
+                ) : (
+                  <div className="overflow-hidden rounded-xl border border-[#ABC7E5]">
+                    <div
+                      className={cn(ds.dividedRows, 'max-h-44 overflow-y-auto overscroll-contain')}
+                    >
+                      {assignedLecturers.map(({ lecturerId, fullName, email }) => {
+                        const checked = Object.hasOwn(selectedLecturers, lecturerId)
+                        const count = selectedLecturers[lecturerId] ?? ''
+                        const invalid = checked && attempted && !validCount(Number(count))
+                        return (
+                          <div
+                            key={lecturerId}
+                            className={cn(
+                              'flex items-center gap-3 px-3 transition-colors',
+                              checked ? 'bg-[#E7F3FB]' : 'bg-white hover:bg-[#F4FBFD]',
+                            )}
+                          >
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2">
+                              <input
+                                type="checkbox"
+                                disabled={assignBusy}
+                                checked={checked}
+                                className="size-4 shrink-0 cursor-pointer accent-[#1C4D8D]"
+                                onChange={(e) => {
+                                  const enabled = e.currentTarget.checked
+                                  setAssignError('')
+                                  setSelectedLecturers((prev) => {
+                                    const next = { ...prev }
+                                    if (enabled) next[lecturerId] = '2'
+                                    else delete next[lecturerId]
+                                    return next
+                                  })
+                                }}
+                              />
+                              <span className="min-w-0">
+                                <span
+                                  className="block truncate text-sm font-semibold text-[#0F2854]"
+                                  title={fullName}
+                                >
+                                  {fullName}
+                                </span>
+                                <span
+                                  className="block truncate text-xs text-[#49698C]"
+                                  title={email}
+                                >
+                                  {email}
+                                </span>
+                              </span>
+                            </label>
+                            {checked && (
+                              <div className="flex shrink-0 items-center gap-2 text-xs font-semibold text-[#1E3A5F]">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={30}
+                                  step={1}
+                                  value={count}
+                                  disabled={assignBusy}
+                                  aria-label={'Số bộ đề giao cho ' + fullName}
+                                  aria-invalid={invalid}
+                                  className={cn(
+                                    ds.field,
+                                    'h-8 w-16 px-2 text-center tabular-nums',
+                                    invalid && fieldInvalidClass,
+                                  )}
+                                  onChange={(e) => {
+                                    const value = e.currentTarget.value
+                                    setAssignError('')
+                                    setSelectedLecturers((prev) => ({
+                                      ...prev,
+                                      [lecturerId]: value,
+                                    }))
+                                  }}
+                                />
+                                bộ đề
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                {attempted && (!counts.length || !countsValid) && (
+                  <FieldError
+                    message={
+                      !counts.length
+                        ? 'Chọn ít nhất một giảng viên.'
+                        : 'Nhập số nguyên từ 1 đến 30 cho mỗi giảng viên.'
+                    }
+                  />
+                )}
+              </div>
+              <div>
+                <BankDeadlineFields
+                  assignDeadline={assignDeadline}
+                  deadlineInvalid={deadlineInvalid}
+                  onChange={(v) => {
+                    setAssignError('')
+                    setAssignDeadline(v)
+                  }}
+                />
+                {deadlineInvalid && <FieldError message="Chọn hạn nộp trong tương lai." />}
+              </div>
               <TextareaField
-                label="Ghi chú cho giảng viên"
-                placeholder="Yêu cầu cụ thể cho đợt soạn bổ sung kho (không bắt buộc)"
+                label={
+                  <>
+                    Ghi chú{' '}
+                    <span className="font-normal tracking-normal text-[#49698C] normal-case">
+                      (Tùy chọn)
+                    </span>
+                  </>
+                }
+                placeholder="Nhập yêu cầu bổ sung cho giảng viên…"
                 value={assignNotes}
                 maxLength={1000}
                 rows={2}
+                className="min-h-0 resize-none overflow-y-auto py-2 leading-5"
+                disabled={assignBusy}
                 onChange={(e) => setAssignNotes(e.target.value)}
               />
-
               <FieldError message={assignError} />
             </form>
           </FormDialog>
@@ -1077,7 +1423,9 @@ export function CourseExamSetBankPanel({
         {editingAssignment && (
           <FormDialog
             title="Chỉnh sửa phân công soạn kho"
-            eyebrow={`${courseCode}${editingAssignment.structureVersion != null ? ` · Khung v${editingAssignment.structureVersion}` : ''}`}
+            align="center"
+            bodyClassName="bg-white px-4 py-3.5 sm:px-5"
+            eyebrow={`${codeOf(editingAssignment.courseId)}${editingAssignment.structureVersion != null ? ` · Khung v${editingAssignment.structureVersion}` : ''}`}
             icon={Pencil}
             size="sm"
             busy={editBusy}
@@ -1126,23 +1474,17 @@ export function CourseExamSetBankPanel({
                   className={cn(ds.field, 'mt-1.5 tabular-nums')}
                 />
               </div>
-              <div>
-                <label htmlFor="bank-edit-deadline" className={fieldLabelClass()}>
-                  Hạn hoàn thành <span className="text-[#c2415b]">*</span>
-                </label>
-                <input
-                  id="bank-edit-deadline"
-                  type="datetime-local"
-                  disabled={editBusy}
-                  value={editDeadline}
-                  onChange={(e) => {
-                    setEditDeadline(e.target.value)
+              <fieldset disabled={editBusy}>
+                <BankDeadlineFields
+                  assignDeadline={editDeadline}
+                  onChange={(v) => {
                     setEditError('')
+                    setEditDeadline(v)
                   }}
-                  className={cn(ds.field, 'mt-1.5')}
                 />
-              </div>
+              </fieldset>{' '}
               <TextareaField
+                className="min-h-0 resize-none overflow-y-auto py-2 leading-5"
                 label="Ghi chú cho giảng viên"
                 placeholder="Nhập yêu cầu cụ thể (không bắt buộc)"
                 value={editNotes}
@@ -1186,6 +1528,37 @@ export function CourseExamSetBankPanel({
           </ConfirmDialog>
         )}
       </section>
+    </div>
+  )
+}
+
+function BankDeadlineFields({
+  assignDeadline,
+  deadlineInvalid = false,
+  onChange,
+}: {
+  assignDeadline: string
+  deadlineInvalid?: boolean
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
+      <DateField
+        label="Ngày nộp *"
+        value={assignDeadline.split('T')[0]}
+        invalid={deadlineInvalid}
+        onChange={(value) => {
+          onChange(value + 'T' + (assignDeadline.split('T')[1] || '17:00'))
+        }}
+      />
+      <ClockField
+        label="Giờ nộp *"
+        value={assignDeadline.split('T')[1] || ''}
+        invalid={deadlineInvalid}
+        onChange={(value) => {
+          onChange(assignDeadline.split('T')[0] + 'T' + value)
+        }}
+      />
     </div>
   )
 }

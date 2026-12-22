@@ -516,12 +516,9 @@ export function ExaminationOfficerGradeSelectorPage() {
                         {fillRatio}%
                       </span>
                     </p>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[#DCEBF7]">
+                    <div className="overflow-hidden rounded-full progress-track">
                       <div
-                        className={cn(
-                          'h-full rounded-full transition-[width] duration-300',
-                          shift.isGradesPublished ? 'bg-emerald-600' : 'bg-[#1C4D8D]',
-                        )}
+                        className="h-full rounded-full progress-fill transition-[width] duration-300"
                         style={{ width: `${fillRatio}%` }}
                       />
                     </div>
@@ -554,24 +551,6 @@ export function ExaminationOfficerGradeSelectorPage() {
                   shifts.length === 0
                     ? 'Các ca thi sẽ xuất hiện sau khi được tạo.'
                     : 'Thử chuyển tab trạng thái, học kỳ hoặc từ khóa tìm kiếm.'
-                }
-                action={
-                  shifts.length > 0 &&
-                  (statusFilter !== 'ALL' || semesterFilter !== 'ALL' || Boolean(search.trim())) ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        userPickedTabRef.current = true
-                        setStatusFilter('ALL')
-                        setSearch('')
-                        if (semesterFilter !== 'ALL') handleSemesterChange('ALL')
-                        setPageNumber(1)
-                      }}
-                      className={eoUi.btnOutline}
-                    >
-                      Xem tất cả ca thi
-                    </button>
-                  ) : undefined
                 }
               />
             </div>

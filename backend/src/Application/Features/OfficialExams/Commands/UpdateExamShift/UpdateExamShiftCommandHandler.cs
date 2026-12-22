@@ -24,12 +24,16 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             var shift = await context.RealExamSessionShifts.FirstOrDefaultAsync(s => s.Id == request.ShiftId, ct);
             if (shift is null) return Result.Failure(OfficialExamErrors.ShiftNotFound);
             var existingStartUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime);
+            var oldEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime);
             var isStartTimeUnchanged = IsUnchangedStartTime(startTime, existingStartUtc);
+            var isEndTimeUnchanged = IsUnchangedStartTime(endTime, oldEndUtc);
             var effectiveStartTime = isStartTimeUnchanged ? existingStartUtc : startTime;
+            var effectiveEndTime = isEndTimeUnchanged ? oldEndUtc : endTime;
+            var scheduleChanged = !isStartTimeUnchanged || !isEndTimeUnchanged;
             var maxSeats = request.MaxSeats ?? shift.MaxSeats;
             var validation = await new OpenExamShiftCommandValidator().ValidateAsync(new OpenExamShiftCommand(
                 request.ActorUserId, shift.SessionId, request.ShiftName, request.RoomLab, effectiveStartTime,
-                endTime, request.ProctorUserId, request.ExaminerUserId, maxSeats,
+                effectiveEndTime, request.ProctorUserId, request.ExaminerUserId, maxSeats,
                 request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy,
                 request.AllowMultipleDisplays ?? shift.AllowMultipleDisplays,
                 request.EnforceUniqueDevice ?? shift.EnforceUniqueDevice,
@@ -40,7 +44,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             if (conflict is not null) return Result.Failure(conflict);
             if (!isStartTimeUnchanged && effectiveStartTime <= DateTime.UtcNow)
                 return Result.Failure("Giờ bắt đầu mới phải ở trong tương lai. Hãy chọn khung giờ sau thời điểm hiện tại.");
-            if (endTime <= DateTime.UtcNow)
+            if (effectiveEndTime <= DateTime.UtcNow)
                 return Result.Failure("Giờ kết thúc ca thi phải ở trong tương lai.");
             var sessionInfo = await context.OfficialExamSessions
                 .AsNoTracking()
@@ -53,31 +57,19 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                     context,
                     sessionInfo.SemesterId,
                     effectiveStartTime,
-                    endTime,
+                    effectiveEndTime,
                     ct);
                 if (semesterWindowError is not null)
                     return Result.Failure(semesterWindowError);
 
-                var blueprintDurationMinutes = sessionInfo.ExamStructureId.HasValue
-                    ? await context.ExamStructures.AsNoTracking()
-                        .Where(es => es.Id == sessionInfo.ExamStructureId.Value)
-                        .Select(es => (int?)es.DurationMinutes)
-                        .FirstOrDefaultAsync(ct)
-                    : await context.ExamStructures.AsNoTracking()
-                        .Where(es => es.CourseId == sessionInfo.CourseId
-                            && es.StructureKind == ExamStructureKind.Official
-                            && es.IsActive)
-                        .GroupBy(es => es.CourseId)
-                        .Where(g => g.Count() == 1)
-                        .Select(g => (int?)g.Max(es => es.DurationMinutes))
-                        .FirstOrDefaultAsync(ct);
-                var shiftDurationMinutes = (endTime - effectiveStartTime).TotalMinutes;
-                if (blueprintDurationMinutes.HasValue
-                    && blueprintDurationMinutes.Value > 0
-                    && shiftDurationMinutes < blueprintDurationMinutes.Value)
+                if (scheduleChanged)
                 {
-                    return Result.Failure(
-                        $"UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) ngắn hơn thời lượng Khung đề thi ({blueprintDurationMinutes.Value} phút). Vui lòng kéo dài khung giờ ca thi.");
+                    var shiftDurationMinutes = (effectiveEndTime - effectiveStartTime).TotalMinutes;
+                    if (shiftDurationMinutes < OfficialExamRules.MinShiftDurationMinutes)
+                    {
+                        return Result.Failure(
+                            $"UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT: Độ dài ca thi ({(int)Math.Floor(shiftDurationMinutes)} phút) phải tối thiểu {OfficialExamRules.MinShiftDurationMinutes} phút.");
+                    }
                 }
             }
             var proctorValid = await context.Users.AnyAsync(u => u.Id == request.ProctorUserId && u.IsActive
@@ -90,7 +82,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 context,
                 request.RoomLab!,
                 effectiveStartTime,
-                endTime,
+                effectiveEndTime,
                 request.ProctorUserId,
                 request.ExaminerUserId,
                 excludeShiftId: shift.Id,
@@ -119,39 +111,72 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 shift.PolicyVersion
             };
             var oldStartUtc = existingStartUtc;
-            var oldEndUtc = OfficialExamSchedulingHelper.NormalizeUtc(shift.EndTime);
-            if (!isStartTimeUnchanged || !IsUnchangedStartTime(endTime, oldEndUtc))
+            var capacityChanged = maxSeats != shift.MaxSeats;
+            var hasPapers = existingAllocation?.HasPapers == true;
+            var isExtendingEndOnlyWithPapers = hasPapers
+                && scheduleChanged
+                && string.Equals(shift.Status, ExamShiftWindow.Scheduled, StringComparison.OrdinalIgnoreCase)
+                && !shift.IsExamPublished
+                && isStartTimeUnchanged
+                && effectiveEndTime > oldEndUtc;
+            if (scheduleChanged && hasPapers && !isExtendingEndOnlyWithPapers)
+                return Result.Failure("CONFLICT: Phòng đã cấp đề, không thể thay đổi khung giờ thi.");
+
+            if ((scheduleChanged || capacityChanged) && sessionInfo?.RequiredSetCount is int required)
             {
-                if (existingAllocation?.HasPapers == true)
-                    return Result.Failure("CONFLICT: Phòng đã cấp đề, không thể thay đổi khung giờ thi.");
-                if (sessionInfo?.RequiredSetCount is int required)
+                var rooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId]).ToListAsync(ct);
+                var index = rooms.FindIndex(room => room.ShiftId == shift.Id);
+                if (index < 0)
+                    return Result.Failure(OfficialExamErrors.ShiftNotFound);
+                rooms[index] = scheduleChanged
+                    ? (hasPapers
+                        ? rooms[index] with
+                        {
+                            MaxSeats = maxSeats,
+                            StartTime = effectiveStartTime,
+                            EndTime = effectiveEndTime
+                        }
+                        : rooms[index] with
+                        {
+                            MaxSeats = maxSeats,
+                            StartTime = effectiveStartTime,
+                            EndTime = effectiveEndTime,
+                            OriginalStart = effectiveStartTime,
+                            OriginalEnd = effectiveEndTime
+                        })
+                    : rooms[index] with { MaxSeats = maxSeats };
+                var candidateCount = sessionInfo.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
+                    ? await context.OfficialExamCandidates.AsNoTracking()
+                        .CountAsync(c => c.SessionId == shift.SessionId, ct)
+                    : 0;
+                var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, rooms, candidateCount);
+                var minimum = sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                    ? demand.Minimum
+                    : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
+                if (minimum > required)
+                    return Result.Failure(scheduleChanged
+                        ? $"UNPROCESSABLE: Lịch thi mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề."
+                        : $"UNPROCESSABLE: Sức chứa phòng mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
+
+                var maxAllowed = ExamPaperRules.MaxAllowedSets(sessionInfo.ExamDistributionMode, rooms, candidateCount);
+                if (maxAllowed.HasValue && required > maxAllowed.Value)
                 {
-                    var rooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId]).ToListAsync(ct);
-                    var index = rooms.FindIndex(room => room.ShiftId == shift.Id);
-                    if (index < 0)
-                        return Result.Failure(OfficialExamErrors.ShiftNotFound);
-                    rooms[index] = rooms[index] with
-                    {
-                        MaxSeats = maxSeats,
-                        StartTime = effectiveStartTime, EndTime = endTime,
-                        OriginalStart = effectiveStartTime, OriginalEnd = endTime
-                    };
-                    var minimum = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, rooms, 0).Minimum;
-                    if (minimum > required)
-                        return Result.Failure($"UNPROCESSABLE: Lịch thi mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
+                    return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
+                        ? $"UNPROCESSABLE: Lịch thi mới làm số ca thi (SHARED_PER_SHIFT) giảm xuống {maxAllowed.Value}, thấp hơn số bộ đề đã yêu cầu ({required})."
+                        : $"UNPROCESSABLE: Trần sức chứa ca/phòng mới ({maxAllowed.Value} bộ đề) thấp hơn số bộ đề đã yêu cầu ({required}).");
                 }
-                shift.OriginalStartTime = effectiveStartTime;
-                shift.OriginalEndTime = endTime;
             }
-            else
+
+            if (scheduleChanged && !hasPapers)
             {
-                endTime = oldEndUtc;
+                shift.OriginalStartTime = effectiveStartTime;
+                shift.OriginalEndTime = effectiveEndTime;
             }
             shift.ShiftName = request.ShiftName!.Trim();
             shift.RoomLab = request.RoomLab!.Trim();
             shift.MaxSeats = maxSeats;
             shift.StartTime = effectiveStartTime;
-            shift.EndTime = endTime;
+            shift.EndTime = effectiveEndTime;
             shift.ProctorUserId = request.ProctorUserId;
             shift.ExaminerUserId = request.ExaminerUserId;
             shift.CheckInPhotoPolicy = request.CheckInPhotoPolicy ?? shift.CheckInPhotoPolicy;
@@ -167,7 +192,6 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
             shift.PolicyVersion = policyChanged
                 ? Math.Max(1, shift.PolicyVersion) + 1
                 : Math.Max(1, shift.PolicyVersion);
-            var scheduleChanged = oldStartUtc != effectiveStartTime || oldEndUtc != endTime;
             if (scheduleChanged)
             {
                 context.AuditLogs.Add(new OralExamination.Domain.Entities.AuditLog
@@ -184,7 +208,7 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                     NewValues = JsonSerializer.Serialize(new
                     {
                         StartTime = effectiveStartTime,
-                        EndTime = endTime
+                        EndTime = effectiveEndTime
                     }),
                     CreatedAt = DateTime.UtcNow
                 });

@@ -501,12 +501,12 @@ export const examPreparationService = {
       )
     ).data
   },
-  async submitSinglePaper(id: string, assignmentId?: string | null): Promise<Record<string, unknown>> {
+  async submitSinglePaper(id: string, assignmentId?: string | null, submissionBatchId?: string): Promise<Record<string, unknown>> {
     return (
       await apiClient.post<Record<string, unknown>>(
         `${root}/exam-sets/${encodeURIComponent(id)}/submit-review`,
         undefined,
-        { params: assignmentId === undefined ? undefined : { changeAssignment: true, assignmentId } },
+        { params: assignmentId === undefined ? undefined : { changeAssignment: true, assignmentId, submissionBatchId } },
       )
     ).data
   },

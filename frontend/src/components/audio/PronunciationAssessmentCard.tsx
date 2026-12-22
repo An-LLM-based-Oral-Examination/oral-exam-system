@@ -10,6 +10,27 @@ interface PronunciationAssessmentCardProps {
   onSeekToMs?: (offsetMs: number) => void
   compact?: boolean
   className?: string
+  /** Trọng số điểm thực tế của 1 từ mục tiêu (vd: 0.40 khi Part 1 có 5 từ / 2.0đ). Bỏ trống mặc định 1.0đ. */
+  maxWordPoints?: number | null
+}
+
+function formatScaledPointBadge(points: number, useTwoDecimals: boolean): string {
+  if (points <= 0) return '0đ'
+  return `${points.toFixed(useTwoDecimals ? 2 : 1)}đ`
+}
+
+function resolveWordPointScale(maxWordPoints?: number | null): {
+  fullLabel: string
+  halfLabel: string
+} {
+  if (typeof maxWordPoints !== 'number' || !Number.isFinite(maxWordPoints) || maxWordPoints <= 0) {
+    return { fullLabel: '1.0đ', halfLabel: '0.5đ' }
+  }
+  const useTwoDecimals = Math.abs(maxWordPoints - 1) >= 0.005
+  return {
+    fullLabel: formatScaledPointBadge(maxWordPoints, useTwoDecimals),
+    halfLabel: formatScaledPointBadge(maxWordPoints / 2, useTwoDecimals),
+  }
 }
 
 function getScoreBarTone(score: number): { bar: string; text: string } {
@@ -44,7 +65,11 @@ function getWordChipTone(word: PronunciationWordEvidence, isScripted: boolean): 
   return 'border-[#B4E0D2] bg-[#EDF9F5] text-[#11644E] hover:bg-[#DCF3EB]'
 }
 
-function getScriptedWordScoreHint(word: PronunciationWordEvidence): {
+function getScriptedWordScoreHint(
+  word: PronunciationWordEvidence,
+  fullLabel: string,
+  halfLabel: string,
+): {
   label: string
   badgeClass: string
 } {
@@ -53,15 +78,15 @@ function getScriptedWordScoreHint(word: PronunciationWordEvidence): {
     return { label: '0đ', badgeClass: 'bg-[#F8D0D0] text-[#8B1A1A]' }
   }
   if (word.suspectedMissingEnding) {
-    return { label: '0.5đ', badgeClass: 'bg-[#F5D68B] text-[#6E4200]' }
+    return { label: halfLabel, badgeClass: 'bg-[#F5D68B] text-[#6E4200]' }
   }
   if (word.accuracyScore < 45 || (err === 'mispronunciation' && word.accuracyScore < 55)) {
     return { label: '0đ', badgeClass: 'bg-[#F8D0D0] text-[#8B1A1A]' }
   }
   if (word.accuracyScore < 70 || err === 'mispronunciation') {
-    return { label: '0.5đ', badgeClass: 'bg-[#F5D68B] text-[#6E4200]' }
+    return { label: halfLabel, badgeClass: 'bg-[#F5D68B] text-[#6E4200]' }
   }
-  return { label: '1.0đ', badgeClass: 'bg-[#C7ECDF] text-[#0D5944]' }
+  return { label: fullLabel, badgeClass: 'bg-[#C7ECDF] text-[#0D5944]' }
 }
 
 function formatOffsetLabel(offsetMs: number): string {
@@ -78,14 +103,14 @@ function formatWeakPhonemes(word: PronunciationWordEvidence): string {
     .join(', ')
 }
 
-function buildWordTooltip(word: PronunciationWordEvidence, canSeek: boolean): string {
+function buildWordTooltip(word: PronunciationWordEvidence, canSeek: boolean, halfLabel: string): string {
   const err = (word.errorType || 'None').toLowerCase()
   if (err === 'omission') {
     return `${word.word}: Bỏ sót từ mục tiêu (Omission)`
   }
   const parts = [`${word.word} · ${Math.round(word.accuracyScore)}/100`]
   if (word.suspectedMissingEnding) {
-    parts.push('Nghi thiếu âm cuối (-s/-es/-ed) · gợi ý 0.5đ')
+    parts.push(`Nghi thiếu âm cuối (-s/-es/-ed) · gợi ý ${halfLabel}`)
   }
   const phText = formatWeakPhonemes(word)
   if (phText) {
@@ -102,8 +127,10 @@ export function PronunciationAssessmentCard({
   onSeekToMs,
   compact = false,
   className,
+  maxWordPoints,
 }: PronunciationAssessmentCardProps) {
   const isScripted = assessment.assessmentMode?.toUpperCase() === 'SCRIPTED'
+  const { fullLabel, halfLabel } = resolveWordPointScale(maxWordPoints)
   const canSeek = typeof onSeekToMs === 'function'
   const metrics: Array<{ key: string; label: string; value: number }> = [
     { key: 'accuracy', label: 'Độ chính xác (Accuracy)', value: assessment.accuracyScore },
@@ -201,7 +228,7 @@ export function PronunciationAssessmentCard({
                 <span className="font-medium text-[#526D8F]">{metric.label}</span>
                 <span className={cn('font-bold', tone.text)}>{clamped.toFixed(1)}</span>
               </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E8EFF7]">
+              <div className="mt-1.5 progress-height w-full overflow-hidden rounded-full bg-[#E8EFF7]">
                 <div
                   className={cn('h-full rounded-full transition-all', tone.bar)}
                   style={{ width: `${clamped}%` }}
@@ -227,7 +254,7 @@ export function PronunciationAssessmentCard({
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#7A4B06]">
                 Quy chế chấm: từ thiếu hậu tố <strong>-s/-es/-ed</strong> gợi ý mức{' '}
-                <strong>0.5đ</strong>
+                <strong>{halfLabel}</strong>
                 {canSeek
                   ? ' — bấm trực tiếp vào từ bên dưới để nghe kiểm tra lại trên sóng âm.'
                   : ' — vui lòng kiểm tra lại phát âm hậu tố khi chấm.'}
@@ -262,10 +289,10 @@ export function PronunciationAssessmentCard({
               {isScripted ? (
                 <>
                   <span className="inline-flex items-center gap-1">
-                    <span className="size-2 rounded-full bg-[#168A6C]" /> ≥70 (1.0đ)
+                    <span className="size-2 rounded-full bg-[#168A6C]" /> ≥70 ({fullLabel})
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="size-2 rounded-full bg-[#C98512]" /> 45–69 / -s,-ed (0.5đ)
+                    <span className="size-2 rounded-full bg-[#C98512]" /> 45–69 / -s,-ed ({halfLabel})
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="size-2 rounded-full bg-[#C93B3B]" /> &lt;45 / Lỗi nặng (0đ)
@@ -291,8 +318,8 @@ export function PronunciationAssessmentCard({
               const isOmission = (word.errorType || '').toLowerCase() === 'omission'
               const clickable = !isOmission && canSeek && word.offsetMs >= 0
               const chipTone = getWordChipTone(word, isScripted)
-              const tooltip = buildWordTooltip(word, canSeek)
-              const scoreHint = isScripted ? getScriptedWordScoreHint(word) : null
+              const tooltip = buildWordTooltip(word, canSeek, halfLabel)
+              const scoreHint = isScripted ? getScriptedWordScoreHint(word, fullLabel, halfLabel) : null
               const content = (
                 <>
                   <span>{word.word}</span>

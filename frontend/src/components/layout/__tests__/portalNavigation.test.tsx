@@ -48,7 +48,6 @@ describe('portal navigation boundaries', () => {
       'Instructor',
       [
         '/lecturer/dashboard',
-        '/lecturer/dashboard#assigned-courses',
         '/lecturer/classes',
         '/lecturer/question-bank',
         '/lecturer/exam-authoring',
@@ -66,7 +65,6 @@ describe('portal navigation boundaries', () => {
         '/department-head/exam-structures?view=bank',
         '/department-head/question-review',
         '/department-head/exam-structures',
-        '/department-head/ai-calibration',
       ],
     ],
     ['Proctor', ['/proctor']],

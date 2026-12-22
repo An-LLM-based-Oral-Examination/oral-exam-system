@@ -22,7 +22,7 @@ import { ROUTE_PATHS } from '@/routes/routePaths'
 import { courseCloService } from '@/services/courseClo.service'
 import { classService } from '@/services/class.service'
 import { lecturerAssignmentService } from '@/services/lecturerAssignment.service'
-import { CompactPagination } from '@/components/common/CompactPagination'
+import { ListPagination } from '@/components/common/ListPagination'
 import { ExamRefreshButton } from '@/components/official-exams/ExamPreparationShared'
 import type { ManagedCloCourse } from '@/types/courseClo.types'
 import type { SemesterOption } from '@/types/class.types'
@@ -194,7 +194,7 @@ export default function DepartmentCoursesPage() {
             />
           </div>
         </div>
-        <div className={ds.sectionBody}>
+        <div className={cn(ds.sectionBody, coursePageCount > 1 && 'pb-0')}>
           {error ? (
             <div role="alert" className="rounded-xl border border-[#f5c2c7] bg-[#fff0f1] px-3.5 py-3 text-sm font-semibold text-[#9f1239]">
               {error}
@@ -208,7 +208,7 @@ export default function DepartmentCoursesPage() {
               description={keyword ? 'Thử đổi từ khóa tìm kiếm.' : undefined}
             />
           ) : (
-            <div className="space-y-5">
+            <div>
               <ul className="grid grid-cols-1 gap-3 lg:grid-cols-3">
               {visibleCourses.map((course) => {
                 const allCourseSemesters = Array.from(semestersByCourse.get(course.id) ?? [])
@@ -230,10 +230,10 @@ export default function DepartmentCoursesPage() {
                             : '',
                       }}
                       className={cn(
-                        'relative flex h-full flex-col overflow-hidden rounded-[22px] border border-[#9EB7D2]',
+                        'group relative flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-[22px] border border-[#4988C4] text-left transition duration-200',
                         'bg-[linear-gradient(180deg,#EAF5FB_0%,#F8FBFD_22%,#FFFFFF_48%,#FFFFFF_100%)]',
+                        'hover:-translate-y-0.5 hover:border-[#1C4D8D] hover:bg-[linear-gradient(180deg,#DCEFFA_0%,#F4FBFD_24%,#F8FBFD_52%,#F8FBFD_100%)] hover:shadow-[0_14px_28px_rgba(15,40,84,0.16)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                         ds.panelShadow,
-                        'group transition-colors hover:border-[#1C4D8D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]',
                       )}
                     >
                       <div className="pointer-events-none absolute inset-x-0 top-0 h-14 overflow-hidden rounded-t-[21px]" aria-hidden="true">
@@ -295,8 +295,8 @@ export default function DepartmentCoursesPage() {
                               {course.isActive ? 'Hoạt động' : 'Ngừng hoạt động'}
                             </span>
                           )}
-                          <span className="ml-auto inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition-colors group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
-                            Chi tiết <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                          <span className="ml-auto inline-flex h-9 items-center gap-1 rounded-xl border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] transition group-hover:border-[#1C4D8D] group-hover:bg-[#E7F3FB]">
+                            Chi tiết <ArrowRight className="size-3.5 transition group-hover:translate-x-0.5" aria-hidden="true" />
                           </span>
                         </div>
                       </div>
@@ -306,7 +306,7 @@ export default function DepartmentCoursesPage() {
               })}
             </ul>
             {coursePageCount > 1 && (
-              <CompactPagination
+              <ListPagination compact
                 label="Phân trang môn học của bộ môn"
                 page={currentCoursePage}
                 pageCount={coursePageCount}

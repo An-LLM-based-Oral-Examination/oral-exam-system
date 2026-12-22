@@ -768,6 +768,23 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             }
         }
 
+        foreach (var entry in context.ChangeTracker.Entries<ExamRecoveryIncident>().Where(IsAddedModifiedOrDeleted))
+        {
+            plan.CandidateTicketIds.Add(entry.Entity.TicketId);
+            if (entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                if (entry.Property(nameof(ExamRecoveryIncident.TicketId)).OriginalValue is Guid originalIncidentTicketId)
+                {
+                    plan.CandidateTicketIds.Add(originalIncidentTicketId);
+                }
+
+                if (entry.Entity.Id != Guid.Empty)
+                {
+                    plan.MutatedRecoveryIncidentIds.Add(entry.Entity.Id);
+                }
+            }
+        }
+
         foreach (var entry in context.ChangeTracker.Entries<ExamQuestionSubmission>().Where(IsAddedModifiedOrDeleted))
         {
             if (entry.State == EntityState.Modified)
@@ -825,6 +842,52 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 if (entry.Entity.Id != Guid.Empty)
                 {
                     plan.MutatedPronunciationAssessmentIds.Add(entry.Entity.Id);
+                }
+            }
+        }
+
+        // Lượt ghi âm là chứng cứ chấm điểm: không cho thêm/sửa/xóa khi vé đã One-Way Lock trong CSDL.
+        // Luồng hợp lệ (RecordingPolicy.Seal lúc khóa vé/chốt ca) chạy cùng SaveChanges với IsLocked = true,
+        // lúc đó CSDL vẫn chưa khóa nên không bị chặn.
+        foreach (var entry in context.ChangeTracker.Entries<RecordingTake>().Where(IsAddedModifiedOrDeleted))
+        {
+            if (entry.Entity.SubmissionId != Guid.Empty)
+            {
+                plan.CandidateOfficialSubmissionIds.Add(entry.Entity.SubmissionId);
+            }
+
+            if (entry.State is EntityState.Modified or EntityState.Deleted
+                && entry.Property(nameof(RecordingTake.SubmissionId)).OriginalValue is Guid originalTakeSubmissionId
+                && originalTakeSubmissionId != Guid.Empty)
+            {
+                plan.CandidateOfficialSubmissionIds.Add(originalTakeSubmissionId);
+            }
+        }
+
+        // Hàng đợi xóa R2: chặn XẾP MỚI hoặc ĐỔI ObjectKey sang/từ khóa thuộc vé đã khóa
+        // (key dạng official-exams/{shiftId}/{ticketId}/...). Sửa riêng DeleteAfterUtc (gia hạn ca, claim lease, backoff)
+        // và xóa dòng sau khi R2 đã dọn (RecordingCleanupWorker) là luồng hợp lệ nên không bị chặn.
+        foreach (var entry in context.ChangeTracker.Entries<PendingRecordingDeletion>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                if (TryExtractTicketIdFromRecordingKey(entry.Entity.ObjectKey, out var recordingTicketId))
+                {
+                    plan.CandidateTicketIds.Add(recordingTicketId);
+                }
+            }
+            else if (entry.State == EntityState.Modified
+                && entry.Property(nameof(PendingRecordingDeletion.ObjectKey)).IsModified)
+            {
+                if (TryExtractTicketIdFromRecordingKey(entry.Entity.ObjectKey, out var currentKeyTicketId))
+                {
+                    plan.CandidateTicketIds.Add(currentKeyTicketId);
+                }
+
+                if (entry.Property(nameof(PendingRecordingDeletion.ObjectKey)).OriginalValue is string originalObjectKey
+                    && TryExtractTicketIdFromRecordingKey(originalObjectKey, out var originalKeyTicketId))
+                {
+                    plan.CandidateTicketIds.Add(originalKeyTicketId);
                 }
             }
         }
@@ -1350,6 +1413,17 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             plan.CandidateTicketIds.UnionWith(antiCheatTicketIds);
         }
 
+        if (plan.MutatedRecoveryIncidentIds.Count > 0)
+        {
+            var ids = plan.MutatedRecoveryIncidentIds.ToList();
+            var incidentTicketIds = context.Set<ExamRecoveryIncident>()
+                .AsNoTracking()
+                .Where(incident => ids.Contains(incident.Id))
+                .Select(incident => incident.TicketId)
+                .ToList();
+            plan.CandidateTicketIds.UnionWith(incidentTicketIds);
+        }
+
         if (plan.CandidateTicketIds.Count > 0)
         {
             var ticketIds = plan.CandidateTicketIds.ToList();
@@ -1755,6 +1829,17 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
             plan.CandidateTicketIds.UnionWith(antiCheatTicketIds);
         }
 
+        if (plan.MutatedRecoveryIncidentIds.Count > 0)
+        {
+            var ids = plan.MutatedRecoveryIncidentIds.ToList();
+            var incidentTicketIds = await context.Set<ExamRecoveryIncident>()
+                .AsNoTracking()
+                .Where(incident => ids.Contains(incident.Id))
+                .Select(incident => incident.TicketId)
+                .ToListAsync(cancellationToken);
+            plan.CandidateTicketIds.UnionWith(incidentTicketIds);
+        }
+
         if (plan.CandidateTicketIds.Count > 0)
         {
             var ticketIds = plan.CandidateTicketIds.ToList();
@@ -1918,6 +2003,22 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
                 plan.CandidateTicketIds.Add(item.ClaimedTicketId);
             }
         }
+    }
+
+    private static bool TryExtractTicketIdFromRecordingKey(string? objectKey, out Guid ticketId)
+    {
+        ticketId = Guid.Empty;
+        const string prefix = "official-exams/";
+        if (string.IsNullOrEmpty(objectKey) || !objectKey.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = objectKey.Split('/');
+        return segments.Length >= 4
+            && Guid.TryParse(segments[1], out _)
+            && Guid.TryParse(segments[2], out ticketId)
+            && ticketId != Guid.Empty;
     }
 
     private static List<Guid> CollectSubmissionVerificationIds(
@@ -2186,6 +2287,7 @@ public class OneWayLockInterceptor : SaveChangesInterceptor
         public HashSet<Guid> MutatedTicketSectionStateIds { get; } = [];
         public HashSet<Guid> MutatedTicketSlotStateIds { get; } = [];
         public HashSet<Guid> MutatedAntiCheatLogIds { get; } = [];
+        public HashSet<Guid> MutatedRecoveryIncidentIds { get; } = [];
         public HashSet<Guid> CandidateEvaluationIds { get; } = [];
         public HashSet<Guid> MutatedAiEvaluationIds { get; } = [];
         public HashSet<Guid> MutatedAiEvaluationDetailIds { get; } = [];

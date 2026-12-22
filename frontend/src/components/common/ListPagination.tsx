@@ -8,3 +8,12 @@ export function ListPagination({ compact = false, ...props }: ComponentProps<typ
     </div>
   )
 }
+
+export function RowListPagination(props: ComponentProps<typeof CompactPagination>) {
+  if (props.pageCount <= 1) return null
+  return (
+    <div className="border-t border-[#B7CBE0]">
+      <ListPagination compact {...props} />
+    </div>
+  )
+}

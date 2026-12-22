@@ -323,25 +323,28 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     })
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
-    expect(await screen.findByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
-
+    expect(await screen.findByText('Tổng điểm: 10.0 / 10đ')).toBeInTheDocument()
     const saveButton = screen.getByRole('button', { name: /Lưu khung đề/i })
-    expect(saveButton).not.toBeDisabled()
-
-    // Change first slot maxPoints from 4 to 5 -> sum becomes 11.00 -> clicking Save shows inline red validation and blocks submit
-    const pointInputs = screen.getAllByLabelText('Điểm *')
-    fireEvent.change(pointInputs[0], { target: { value: '5' } })
-    expect(screen.getByText(/Tổng điểm: 11\.00 \/ 10\.00 đ/)).toBeInTheDocument()
-    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(screen.getByRole('button', { name: /^Câu 1/ }))
+    const first = screen.getByRole('spinbutton', { name: 'Điểm *' })
+    expect(first).toHaveValue(4)
+    fireEvent.change(first, { target: { value: '5' } })
+    expect(screen.getByText('Tổng điểm: 11.0 / 10đ')).toBeInTheDocument()
+    expect(first).toHaveAttribute('aria-invalid', 'true')
     fireEvent.click(saveButton)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/10\.00/)
+    expect(await screen.findByText(/bắt buộc bằng đúng 10\.00 điểm/)).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
 
-    // Restoring 10.00 points across both slots in the same section allows saving multi-slot v2 blueprint directly
-    fireEvent.change(pointInputs[1], { target: { value: '5' } })
-    expect(screen.getByText(/Tổng điểm: 10\.00 \/ 10\.00 đ/)).toBeInTheDocument()
-    expect(pointInputs[0]).toHaveAttribute('aria-invalid', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Câu 2' }))
+    const second = screen.getByRole('spinbutton', { name: 'Điểm *' })
+    expect(second).toHaveValue(6)
+    fireEvent.change(second, { target: { value: '5' } })
+    expect(screen.getByText('Tổng điểm: 10.0 / 10đ')).toBeInTheDocument()
+    expect(second).toHaveAttribute('aria-invalid', 'false')
     fireEvent.click(saveButton)
+    const confirm = await screen.findByRole('button', { name: 'Lưu phiên bản mới' })
+    expect(officialBlueprintService.save).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
 
     await waitFor(() =>
       expect(officialBlueprintService.save).toHaveBeenCalledWith(
@@ -395,20 +398,33 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
     vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([])
 
     render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
-    expect(await screen.findByDisplayValue('10.00')).toBeInTheDocument()
-    expect(screen.getAllByLabelText('Điểm *')).toHaveLength(1)
+    const namePart = async (index: number) => {
+      fireEvent.change(await screen.findByLabelText('Tên Phần ' + index), {
+        target: { value: 'Chủ đề ' + index },
+      })
+    }
+    const addPart = () => fireEvent.click(screen.getByRole('button', { name: /Thêm phần/i }))
+    const openQuestion = (index: number) => {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp('^Câu ' + index) }))
+      return screen.getByRole('spinbutton', { name: 'Điểm *' })
+    }
 
-    fireEvent.click(screen.getByRole('button', { name: /Thêm phần/i }))
-    expect(screen.getAllByLabelText('Điểm *')).toHaveLength(2)
-    expect(screen.getAllByDisplayValue('5.00')).toHaveLength(2)
-
-    fireEvent.change(screen.getAllByLabelText('Điểm *')[0], { target: { value: '6' } })
-    fireEvent.click(screen.getByRole('button', { name: /Thêm phần/i }))
-    expect(screen.getAllByLabelText('Điểm *')).toHaveLength(3)
-    expect(screen.getAllByDisplayValue('6')).toHaveLength(1)
-    expect(screen.getAllByDisplayValue('5.00')).toHaveLength(1)
-    expect(screen.getAllByDisplayValue('2.50')).toHaveLength(1)
-    expect(screen.getByText(/Tổng điểm: 13\.50 \/ 10\.00 đ/)).toBeInTheDocument()
+    await namePart(1)
+    expect(openQuestion(1)).toHaveValue(10)
+    addPart()
+    await namePart(2)
+    const second = openQuestion(2)
+    expect(second).toHaveValue(5)
+    expect(screen.getByText('Tổng điểm: 10.0 / 10đ')).toBeInTheDocument()
+    fireEvent.change(second, { target: { value: '6' } })
+    addPart()
+    await namePart(3)
+    expect(openQuestion(3)).toHaveValue(2.5)
+    expect(screen.getByText('Tổng điểm: 13.5 / 10đ')).toBeInTheDocument()
+    for (const [index, points] of [[1, 5], [2, 6]]) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp('Thông tin phần.*Chủ đề ' + index) }))
+      expect(openQuestion(index)).toHaveValue(points)
+    }
   })
 
   it('ExamBankDeliverySelector locks same-semester used sets, shows amber past semester badge, and hands over selected sets', async () => {
@@ -966,11 +982,14 @@ describe('MF-04 Redesign v3 — 4-Role Web SPA Contract Verification', () => {
         onRevoked={vi.fn()}
       />,
     )
-    const revokeDialog = await screen.findByRole('dialog')
-    fireEvent.change(within(revokeDialog).getByLabelText(/Lý do rút bộ đề/i), {
+    const revokeDialog = await screen.findByRole('dialog', { name: /Thu hồi đề/i })
+    const submit = within(revokeDialog).getByRole('button', { name: 'Thu hồi đề' })
+    fireEvent.click(submit)
+    expect(within(revokeDialog).getByText('Vui lòng nhập lý do thu hồi đề.')).toBeInTheDocument()
+    fireEvent.change(within(revokeDialog).getByLabelText(/Lý do thu hồi/i), {
       target: { value: 'Phát hiện nhầm đáp án chuẩn trên câu số 2.' },
     })
-    fireEvent.click(within(revokeDialog).getByRole('button', { name: /Xác nhận rút đề/i }))
+    fireEvent.click(submit)
     expect(await within(revokeDialog).findByText(/đã được gán cho thí sinh/i)).toBeInTheDocument()
   })
 

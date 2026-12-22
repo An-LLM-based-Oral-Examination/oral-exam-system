@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 export const CHECK_IN_PHOTO_MAX_WIDTH = 640
 export const CHECK_IN_PHOTO_MAX_HEIGHT = 480
 export const CHECK_IN_PHOTO_MAX_BYTES = 1_048_576
@@ -207,7 +208,7 @@ export function formatCheckInPhotoTime(isoUtc?: string | null): string {
   if (!isoUtc) return 'Chưa rõ thời điểm'
   const parsed = new Date(isoUtc)
   if (Number.isNaN(parsed.getTime())) return isoUtc
-  return new Intl.DateTimeFormat('vi-VN', {
+  return formatViDateTime(parsed, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -215,7 +216,7 @@ export function formatCheckInPhotoTime(isoUtc?: string | null): string {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
-  }).format(parsed)
+  })
 }
 
 export function formatShortSha256(sha256?: string | null): string {

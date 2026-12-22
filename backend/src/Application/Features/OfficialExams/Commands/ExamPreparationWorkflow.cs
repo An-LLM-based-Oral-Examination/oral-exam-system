@@ -88,14 +88,14 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             {
                 if (!session.PreparationRequestedAt.HasValue || !session.RequiredSetCount.HasValue || !session.PreparationDeadline.HasValue)
                     return Fail("CONFLICT: Kỳ thi chưa có yêu cầu chuẩn bị đề.");
-                if (session.HandedOverAt.HasValue || await db.OfficialExamSessionSets.AnyAsync(x => x.SessionId == session.Id, ct))
-                    return Fail("CONFLICT: Không thể thay đổi số đề khi đã có bàn giao.");
+                if (session.HandedOverAt.HasValue || await db.OfficialExamSessionSets.AnyAsync(x => x.SessionId == session.Id && x.RevokedAt == null, ct))
+                    return Fail("CONFLICT: Không thể thay đổi số đề khi đang có bộ đề bàn giao. Hãy thu hồi bộ đề bàn giao trước khi điều chỉnh số lượng.");
                 if (session.RequiredSetCount > b.RequiredSetCount)
                 {
                     var usages = await ExamReuseRules.Counts(db, session.Id, ct);
                     var limit = ExamReuseRules.Limit(b.RequiredSetCount, session.ReusePercent);
                     if (usages.Values.Any(v => v > limit))
-                        return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại.");
+                        return Fail("CONFLICT: Giảm số đề sẽ làm vượt giới hạn tái sử dụng câu hỏi hiện tại. Vui lòng lưu trữ hoặc xóa bớt các bộ đề nháp thừa trước khi hạ số lượng.");
                 }
             }
             else
@@ -112,8 +112,19 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
                 .CountAsync(x => x.SessionId == session.Id, ct);
             var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
-            if (b.RequiredSetCount < demand.Minimum)
-                return Fail($"VALIDATION: Phải yêu cầu ít nhất {demand.Minimum} bộ đề cho các ca hiện tại.");
+            var requiredMinimum = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candidateCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
+            if (b.RequiredSetCount < requiredMinimum)
+                return Fail($"VALIDATION: Phải yêu cầu ít nhất {requiredMinimum} bộ đề cho các ca và danh sách thí sinh hiện tại.");
+
+            var maxAllowed = ExamPaperRules.MaxAllowedSets(session.ExamDistributionMode, rooms, candidateCount);
+            if (maxAllowed.HasValue && b.RequiredSetCount > maxAllowed.Value)
+            {
+                if (session.ExamDistributionMode == ExamDistributionModes.SharedPerShift && rooms.Count > 0)
+                    return Fail($"VALIDATION: Môn Tiếng Anh (SHARED_PER_SHIFT) dùng chung đúng 1 bộ đề cho mỗi ca thi. Hiện có {maxAllowed.Value} ca thi nên chỉ được yêu cầu đúng {maxAllowed.Value} bộ đề (muốn thêm bộ đề hãy tạo thêm ca thi khác khung giờ).");
+                return Fail($"VALIDATION: Số bộ đề yêu cầu ({b.RequiredSetCount}) vượt trần hợp lý ({maxAllowed.Value} bộ đề) theo sức chứa các ca thi hiện tại.");
+            }
 
             if (!updating && !session.ExamStructureId.HasValue)
             {
@@ -180,7 +191,8 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
                 SessionId = session.Id,
                 RequiredSetCount = session.RequiredSetCount.Value,
                 session.ExamDistributionMode,
-                MinimumRequiredSetCount = demand.Minimum,
+                MinimumRequiredSetCount = requiredMinimum,
+                MaximumRequiredSetCount = maxAllowed,
                 SuggestedRequiredSetCount = demand.Suggested,
                 IsSetCountEstimate = demand.IsEstimate,
                 Deadline = session.PreparationDeadline
@@ -837,9 +849,14 @@ public sealed class ExamPreparationCommandHandler(IApplicationDbContext db) : IR
             var rooms = await ExamPaperRules.ActiveRooms(db, [session.Id]).ToListAsync(ct);
             if (rooms.Any(r => r.IsExamPublished))
                 return Fail("CONFLICT: Kỳ thi đã công bố đề.");
-            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, 0);
-            if (requiredSetCount < demand.Minimum)
-                return Fail($"CONFLICT: Cần ít nhất {demand.Minimum} bộ đề. Khảo thí cần điều chỉnh yêu cầu trước khi bàn giao.");
+            var candidateCount = await db.OfficialExamCandidates.AsNoTracking()
+                .CountAsync(x => x.SessionId == session.Id, ct);
+            var demand = ExamPaperRules.SetDemand(session.ExamDistributionMode, rooms, candidateCount);
+            var requiredMinimum = session.ExamDistributionMode == ExamDistributionModes.UniquePerStudent && candidateCount > 0
+                ? Math.Max(demand.Minimum, demand.Suggested)
+                : demand.Minimum;
+            if (requiredSetCount < requiredMinimum)
+                return Fail($"CONFLICT: Cần ít nhất {requiredMinimum} bộ đề. Khảo thí cần điều chỉnh yêu cầu trước khi bàn giao.");
 
             var now = DateTime.UtcNow;
             session.ExamStructureId ??= sets[0].StructureId;

@@ -1,10 +1,49 @@
+import apiClient from '@/services/api.client'
 import { MemoryRouter } from 'react-router-dom'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DepartmentHeadDashboardPage } from '../DepartmentHeadDashboardPage'
 import { courseCloService } from '@/services/courseClo.service'
 import { questionReviewRequestService } from '@/services/questionReviewRequest.service'
 import { examPreparationService } from '@/services/examPreparation.service'
+
+vi.mock('@/services/api.client', () => ({ default: { get: vi.fn(async () => ({ data: [] })) } }))
+vi.mock('@/services/class.service', () => ({
+  classService: {
+    listSemesters: async () => [
+      { id: 'sem-1', code: 'FA26', startDate: '2026-09-01', endDate: '2026-12-31', isActive: true },
+    ],
+  },
+}))
+vi.mock('@/services/lecturerAssignment.service', () => ({
+  lecturerAssignmentService: {
+    offerings: async () =>
+      ['1', '2'].map((id) => ({
+        courseOfferingId: id,
+        courseId: 'c-1',
+        semesterId: 'sem-1',
+        isOfferingEnabled: true,
+      })),
+    assignments: async () => [{ lecturerId: 'same', isActive: true }],
+  },
+}))
+vi.mock('@/services/examSetBank.service', () => ({
+  examSetBankService: {
+    list: async (id: string) => ({
+      items:
+        id === 'c-1'
+          ? [1, 2].map((n) => ({
+              id: 'p' + n,
+              assignmentId: 'batch',
+              courseId: id,
+              createdByName: 'Giảng viên A',
+              status: 'SUBMITTED_FOR_REVIEW',
+            }))
+          : [],
+    }),
+  },
+}))
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { fullName: 'Nguyễn Minh' } }) }))
 
 vi.mock('@/services/courseClo.service', () => ({
   courseCloService: {
@@ -38,44 +77,119 @@ describe('DepartmentHeadDashboardPage', () => {
       pageSize: 20,
     } as never)
     vi.mocked(examPreparationService.list).mockResolvedValue([
-      { id: 'prep-1', status: 'PREPARING' },
-      { id: 'prep-2', status: 'HANDED_OVER' },
+      { semesterId: 'sem-1', id: 'prep-1', status: 'PREPARING' },
+      { semesterId: 'sem-1', id: 'prep-2', status: 'HANDED_OVER' },
     ] as never)
   })
 
-  it('removes dead /department-head/appeals link, exposes valid DH routes and renders 3 KPI cards', async () => {
+  it('groups bank papers, deduplicates lecturers and links to the selected request', async () => {
     render(
       <MemoryRouter>
         <DepartmentHeadDashboardPage />
       </MemoryRouter>,
     )
-
-    const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
-    expect(links).not.toContain('/department-head/appeals')
-    expect(links).toEqual(
-      expect.arrayContaining([
-        '/department-head/question-review',
-        '/department-head/exam-structures',
-        '/department-head/exam-structures?view=curation',
-        '/department-head/question-bank',
-        '/department-head/courses',
-        '/department-head/lecturer-assignments',
-      ]),
+    expect(await screen.findByText('1 giảng viên trong kỳ')).toBeVisible()
+    expect(await screen.findByText('2 bộ đề chờ duyệt')).toBeVisible()
+    expect(screen.getByText('4 câu hỏi chờ duyệt')).toBeVisible()
+    expect(screen.getByText('50%')).toBeVisible()
+    expect(screen.queryByText('Môn học của bộ môn')).toBeNull()
+    expect(screen.getByRole('link', { name: /Đã bàn giao/ })).toHaveAttribute(
+      'href',
+      '/department-head/exam-structures?status=HANDED_OVER',
     )
-    expect(document.getElementById('department-head-workspace-title')).toHaveTextContent(
-      'Không gian nghiệp vụ',
+    expect(screen.queryByRole('tab')).toBeNull()
+    expect(screen.getByRole('link', { name: /Giảng viên A/ })).toHaveAttribute(
+      'href',
+      '/department-head/exam-structures?view=bank&queue=pending&bankCourse=c-1&request=batch',
     )
-
-    await waitFor(() => {
-      expect(screen.getByText('Môn phụ trách')).toBeInTheDocument()
-      expect(screen.getByText('Câu hỏi chờ duyệt')).toBeInTheDocument()
-      expect(screen.getByText('Chuẩn bị đề đang xử lý')).toBeInTheDocument()
-      expect(screen.getByText('4 câu hỏi đang chờ quyết định')).toBeInTheDocument()
-      expect(screen.getByText('Tổng 2 đợt chuẩn bị đề thi chính thức')).toBeInTheDocument()
-    })
   })
 
-  it('renders urgent "Cần xử lý ngay" panel with top 5 pending reviews and top 5 active preparations sorted by earliest deadline', async () => {
+  it('combines all pending pages and in-progress reviews, excluding other semesters from handover', async () => {
+    vi.mocked(questionReviewRequestService.list).mockImplementation(
+      async ({ status, page }) =>
+        ({
+          items: [
+            {
+              id: status + String(page),
+              lecturerName: status + String(page),
+              pending: 2,
+              submittedAt:
+                page === 2 ? '2025-01-01' : status === 'IN_PROGRESS' ? '2025-10-01' : '2026-01-01',
+            },
+          ],
+          page,
+          pageSize: 1,
+          totalCount: status === 'PENDING' ? 2 : 1,
+        }) as never,
+    )
+    vi.mocked(examPreparationService.list).mockResolvedValueOnce([
+      { id: 'old', semesterId: 'old', status: 'HANDED_OVER' },
+      { id: 'current', semesterId: 'sem-1', status: 'CONFIGURED', title: 'Chờ phân công môn học' },
+    ] as never)
+    render(
+      <MemoryRouter>
+        <DepartmentHeadDashboardPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('6 câu hỏi chờ duyệt')).toBeVisible()
+    expect(screen.getByText('0%')).toBeVisible()
+    expect(
+      screen.getByText('PENDING2').compareDocumentPosition(screen.getByText('IN_PROGRESS1')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('shows empty queues when all work is complete', async () => {
+    vi.mocked(courseCloService.getManagedCourses).mockResolvedValueOnce([])
+    vi.mocked(questionReviewRequestService.list).mockResolvedValue({
+      items: [],
+      totalCount: 0,
+    } as never)
+    vi.mocked(examPreparationService.list).mockResolvedValueOnce([])
+    render(
+      <MemoryRouter>
+        <DepartmentHeadDashboardPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Chưa có hoạt động')).toBeVisible()
+    expect(await screen.findByText('Không có yêu cầu chờ duyệt')).toBeVisible()
+  })
+
+  it('shows overdue handovers and the number of approved sets', async () => {
+    vi.mocked(examPreparationService.list).mockResolvedValueOnce([
+      {
+        id: 'late',
+        semesterId: 'sem-1',
+        title: 'Kỳ thi thử',
+        status: 'IN_PROGRESS',
+        deadline: '2020-01-01T10:00:00Z',
+        requiredSetCount: 3,
+        approvedSetCount: 2,
+      },
+    ] as never)
+    render(
+      <MemoryRouter>
+        <DepartmentHeadDashboardPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/1 đợt thi quá hạn/)).toBeVisible()
+    expect(screen.queryByText('Kế hoạch bàn giao đề thi')).toBeNull()
+  })
+
+  it('keeps other tasks accessible when the review list fails', async () => {
+    vi.mocked(questionReviewRequestService.list).mockRejectedValueOnce(new Error('offline'))
+    render(
+      <MemoryRouter>
+        <DepartmentHeadDashboardPage />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Không tải được danh sách.')).toBeVisible()
+    expect(screen.getByRole('button', { name: /Thử lại/ })).toBeVisible()
+    expect(screen.getByText('50%')).toBeVisible()
+    expect(screen.queryByText('Không có yêu cầu chờ duyệt')).toBeNull()
+  })
+
+  it('renders urgent "Công việc cần xử lý" panel with 3 pending reviews per page', async () => {
     vi.mocked(questionReviewRequestService.list).mockResolvedValue({
       items: Array.from({ length: 6 }, (_, idx) => ({
         id: `req-${idx + 1}`,
@@ -164,23 +278,46 @@ describe('DepartmentHeadDashboardPage', () => {
       </MemoryRouter>,
     )
 
-    expect(screen.getByText('Cần xử lý ngay')).toBeInTheDocument()
+    expect(screen.getByText('Công việc cần xử lý')).toBeInTheDocument()
     // Caps pending review requests at 5
     expect(await screen.findByText('GV 1')).toBeInTheDocument()
-    expect(screen.getByText('GV 5')).toBeInTheDocument()
-    expect(screen.queryByText('GV 6')).not.toBeInTheDocument()
+    expect(screen.getByText('GV 3')).toBeInTheDocument()
+    expect(screen.queryByText('GV 4')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /GV 1/ })).toHaveAttribute(
       'href',
       '/department-head/question-review/req-1',
     )
 
-    // Excludes HANDED_OVER and orders active preparations by earliest deadline first
-    expect(screen.queryByText('Đợt đã bàn giao ẩn khỏi danh sách gấp')).not.toBeInTheDocument()
-    const urgentLink = screen.getByRole('link', { name: /Đợt gấp nhất/ })
-    const lateLink = screen.getByRole('link', { name: /Đợt muộn nhất/ })
-    expect(urgentLink).toHaveAttribute('href', '/department-head/exam-structures/sess-urgent')
+    fireEvent.click(screen.getByRole('button', { name: /Sau/ }))
+    expect(screen.getByText('GV 4')).toBeVisible()
+    expect(screen.queryByText('GV 1')).toBeNull()
+
+    expect(screen.getByText('33%')).toBeVisible()
+  })
+  it('links recent decisions, bank approvals and handovers to their source', async () => {
+    const base = { code: 'SWR302', courseId: 'c-1', at: '2026-12-01T10:00:00Z', count: 2 }
+    vi.mocked(apiClient.get).mockResolvedValueOnce({
+      data: [
+        { ...base, id: 'r', kind: 'NEEDS_REVISION', subject: 'Nguyễn An' },
+        { ...base, id: 'p', kind: 'BANK', subject: 'SET-01' },
+        { ...base, id: 's', kind: 'HANDOVER', subject: 'Thi cuối kỳ' },
+      ],
+    })
+    render(
+      <MemoryRouter>
+        <DepartmentHeadDashboardPage />
+      </MemoryRouter>,
+    )
     expect(
-      urgentLink.compareDocumentPosition(lateLink) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+      await screen.findByRole('link', { name: /Yêu cầu chỉnh sửa 2 câu hỏi/ }),
+    ).toHaveAttribute('href', '/department-head/question-review/r')
+    expect(screen.getByRole('link', { name: /SET-01/ })).toHaveAttribute(
+      'href',
+      '/department-head/exam-structures?view=bank&bankCourse=c-1',
+    )
+    expect(screen.getByRole('link', { name: /Thi cuối kỳ/ })).toHaveAttribute(
+      'href',
+      '/department-head/exam-structures/s',
+    )
   })
 })

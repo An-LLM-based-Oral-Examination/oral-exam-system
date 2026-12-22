@@ -26,6 +26,7 @@ public sealed class OfficialExamDataResetService(OralExamDbContext context) : IO
         "ticket_slot_states",
         "ticket_section_states",
         "exam_anti_cheat_logs",
+        "exam_recovery_incidents",
         "kiosk_emergency_exit_challenges"
     ];
 

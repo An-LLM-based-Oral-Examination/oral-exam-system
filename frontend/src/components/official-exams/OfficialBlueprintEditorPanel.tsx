@@ -1,3 +1,5 @@
+import { ErrorState } from '@/components/common/ErrorState'
+import { drawerButtons } from '@/design/drawerButtons'
 import { FieldError } from '@/components/common/formField'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
@@ -19,6 +21,7 @@ import {
   FilePenLine,
   ChevronUp,
   Clock3,
+  ListChecks,
   Copy,
   Eye,
   History,
@@ -34,7 +37,7 @@ import { fieldLabelClass } from '@/components/common/formFieldClasses'
 import { LoadingState } from '@/components/common/LoadingState'
 import { toast } from '@/components/common/toastStore'
 import { FormDialog, SideDrawer } from '@/design/overlays'
-import { ds, overlay } from '@/design/system'
+import { ds } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
 import { formatSectionHeading, preparationDate, preparationError } from '@/lib/examPreparation'
 import {
@@ -197,6 +200,15 @@ const DIFFICULTIES: Array<{ value: QuestionDifficulty; label: string }> = [
 const optionalHint = (
   <span className="text-xs font-normal tracking-normal text-[#526982] normal-case">(Tùy chọn)</span>
 )
+const scoreBadge =
+  'shrink-0 rounded-md bg-[#E7F3FB] px-1.5 py-0.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums'
+function formatBlueprintPoints(points: number, percent: boolean, unit = 'đ') {
+  if (!Number.isFinite(points)) return '—'
+  return percent
+    ? (points * 10).toFixed(1) + '%'
+    : (Math.round(points * 100) / 100).toFixed(2).replace(/0$/, '') + unit
+}
+
 const optionBorder =
   '[&[aria-expanded=false]:not([aria-invalid=true]):not(:hover)]:border-[#4988C4] enabled:hover:border-[#1C4D8D]'
 const compactNumberClass =
@@ -279,15 +291,17 @@ function createEmptySlot(
     durationSeconds: '',
     prepSeconds: '',
     itemGroups:
-      normalizedCode === 'LISTENING_SPEAKING'
-        ? [
-            { code: 'LISTEN', label: 'Listening', count: 3, weight: 1 },
-            { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
-          ]
-        : [],
+      archetype === 'ORAL_CLOZE_READ_ALOUD'
+        ? [clozeGroup(1, defaultMinSub)]
+        : normalizedCode === 'LISTENING_SPEAKING'
+          ? [
+              { code: 'LISTEN', label: 'Listening', count: 3, weight: 1 },
+              { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
+            ]
+          : [],
     roleplayRules: archetype === 'AI_ROLEPLAY' ? { minCues: 2, maxCues: 5 } : null,
     minSubItems: String(defaultMinSub),
-    maxSubItems: String(defaultMaxSub),
+    maxSubItems: String(archetype === 'ORAL_CLOZE_READ_ALOUD' ? defaultMinSub : defaultMaxSub),
     contextSourceLocalId: '',
     gradingMode,
     useAudioStimulus: normalizedCode === 'LISTENING_SPEAKING',
@@ -508,10 +522,7 @@ function BlueprintQuestionDetail({
     .filter(Boolean)
     .join(' · ')
   const rows = [
-    [
-      'Nhóm câu',
-      slot.itemGroups?.map((g) => g.label + ' · ' + g.count + ' câu × ' + g.weight).join('\n'),
-    ],
+    ['Nhóm câu', slot.itemGroups?.map((g) => groupSummary(g)).join('\n')],
     [
       'Nhập vai',
       slot.roleplayRules &&
@@ -617,7 +628,7 @@ function BlueprintSummary({
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {slot.itemGroups?.map((group) => (
                   <span key={group.code} className={ds.infoChip}>
-                    {group.label} · {group.count} câu × {group.weight}
+                    {groupSummary(group)}
                   </span>
                 ))}
                 {slot.roleplayRules && (
@@ -1319,7 +1330,11 @@ export function OfficialBlueprintEditorPanel({
               next.roleplayRules = { minCues: 2, maxCues: 5 }
             }
 
-            if (qtCode === 'READING_MULTI_ORAL') {
+            if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
+              const count = Math.max(1, meta.defaultMinSubItems)
+              next.minSubItems = next.maxSubItems = String(count)
+              next.itemGroups = [clozeGroup(1, count)]
+            } else if (qtCode === 'READING_MULTI_ORAL') {
               next.minSubItems = '3'
               next.maxSubItems = '3'
               next.useAudioStimulus = false
@@ -1502,7 +1517,10 @@ export function OfficialBlueprintEditorPanel({
         message: ruleError,
         sectionId: sec.localId,
         slotId: slot.localId,
-        fieldId: 'slot-rules-' + slot.localId,
+        fieldId:
+          archetype === 'ORAL_CLOZE_READ_ALOUD'
+            ? 'slot-cloze-passageCount-' + slot.localId
+            : 'slot-rules-' + slot.localId,
       }
     }
     const parsedMinSub = Number(slot.minSubItems.trim() || '0')
@@ -1954,7 +1972,7 @@ export function OfficialBlueprintEditorPanel({
             {versions.length === 0 ? (
               <p className="text-sm text-[#1E3A5F]">Chưa có phiên bản nào được lưu.</p>
             ) : (
-              <div className="divide-y divide-[#E2ECF5]">
+              <div className={ds.rowList}>
                 {versions.map((ver) => (
                   <div
                     key={ver.id}
@@ -2139,53 +2157,68 @@ export function OfficialBlueprintEditorPanel({
               </div>
             )}
 
-            <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-y-0">
-              <div className="sm:row-span-3 sm:grid sm:grid-rows-subgrid sm:items-start sm:gap-y-0">
-                <div className="min-w-0 sm:contents">
-                  <label
-                    htmlFor="bp-name"
-                    className={fieldLabelClass(validationIssue?.fieldId === 'bp-name')}
-                  >
-                    Tên khung đề <span className="text-[#c2415b]">*</span>
-                  </label>
-                  <input
-                    id="bp-name"
-                    aria-invalid={validationIssue?.fieldId === 'bp-name'}
-                    placeholder="Ví dụ: Khung đề vấn đáp cuối kỳ"
-                    aria-describedby={
-                      validationIssue?.fieldId === 'bp-name'
-                        ? validationIssue.fieldId + '-error'
-                        : undefined
-                    }
-                    type="text"
-                    maxLength={200}
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value)
-                      clearValidation()
-                      setSaveNotice('')
-                    }}
+            <div className="min-w-0">
+              <label
+                htmlFor="bp-name"
+                className={fieldLabelClass(validationIssue?.fieldId === 'bp-name')}
+              >
+                Tên khung đề <span className="text-[#c2415b]">*</span>
+              </label>
+
+              <div className="mt-1.5 grid items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <input
+                  id="bp-name"
+                  spellCheck={false}
+                  aria-invalid={validationIssue?.fieldId === 'bp-name'}
+                  placeholder="Ví dụ: Khung đề vấn đáp cuối kỳ"
+                  aria-describedby={
+                    validationIssue?.fieldId === 'bp-name'
+                      ? validationIssue.fieldId + '-error'
+                      : undefined
+                  }
+                  type="text"
+                  maxLength={200}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    clearValidation()
+                    setSaveNotice('')
+                  }}
+                  className={cn(
+                    ds.field,
+                    'h-10 text-sm',
+                    validationIssue?.fieldId === 'bp-name' &&
+                      'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                  )}
+                />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-[#1E3A5F] tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Layers aria-hidden className="size-4 text-[#1C4D8D]" />
+                    {sections.length} phần
+                  </span>
+                  <span
                     className={cn(
-                      ds.field,
-                      'mt-1.5 h-10 text-sm',
-                      validationIssue?.fieldId === 'bp-name' &&
-                        'border-[#c2415b] ring-2 ring-[#f3bdc9]',
+                      'inline-flex items-center gap-1.5 border-l border-[#B5D0EA] pl-3',
+                      !summary.isQuestionsValid && 'text-rose-700',
                     )}
-                  />
-                  {renderFieldError('bp-name')}
+                  >
+                    <ListChecks aria-hidden className="size-4" />
+                    {summary.totalQuestions}
+                    {summary.totalQuestions >= 18 ? '/20' : ''} câu
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 border-l border-[#B5D0EA] pl-3',
+                      !summary.isDurationValid && 'text-rose-700',
+                    )}
+                  >
+                    <Clock3 aria-hidden className="size-4" />
+                    {summary.totalDuration}
+                    {summary.totalDuration >= 165 ? '/180' : ''} phút
+                  </span>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-sm font-semibold text-[#1E3A5F] sm:col-start-2 sm:row-start-2 sm:mt-1.5 sm:min-h-10">
-                <span
-                  className={cn(
-                    (!summary.isDurationValid || !summary.isQuestionsValid) && 'text-rose-700',
-                  )}
-                >
-                  {sections.length} phần · {summary.totalQuestions}
-                  {summary.totalQuestions >= 18 ? '/20' : ''} câu · {summary.totalDuration}
-                  {summary.totalDuration >= 165 ? '/180' : ''} phút
-                </span>
-              </div>
+              {renderFieldError('bp-name')}
             </div>
 
             {validationIssue && !validationIssue.fieldId && !validationIssue.sectionId && (
@@ -2194,9 +2227,28 @@ export function OfficialBlueprintEditorPanel({
               </div>
             )}
           </div>
-          <div className="grid flex-1 bg-white lg:min-h-0 lg:grid-cols-[252px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] [@media(max-height:560px)]:min-h-[360px]">
-            <aside className="space-y-3 border-b border-[#B8D1EA] bg-[#F4F8FC] p-3 sm:p-4 lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-b-0">
-              <div className={fieldLabelClass()}>Cấu trúc đề</div>
+          <div className="grid flex-1 bg-white lg:min-h-0 lg:grid-cols-[minmax(264px,25%)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] [@media(max-height:560px)]:min-h-[360px]">
+            <aside className="min-w-0 space-y-3 border-b border-[#CBD8E6] bg-[#F4F8FC] p-3.5 lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-b-0">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className={cn(fieldLabelClass(), 'flex items-center gap-1.5')}>
+                  <Layers className="size-4" aria-hidden />
+                  Cấu trúc đề
+                </div>{' '}
+                <button
+                  type="button"
+                  disabled={summary.totalQuestions >= 20}
+                  title={
+                    summary.totalQuestions >= 20
+                      ? 'Khung đề thi thật tối đa 20 câu hỏi.'
+                      : undefined
+                  }
+                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#1C4D8D] px-2.5 text-xs font-bold text-white shadow-sm transition-colors enabled:hover:bg-[#123B72] disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => navigateEditor(addSection)}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  Thêm phần
+                </button>
+              </div>
               <div className="space-y-2">
                 {sections.map((sec, idx) => {
                   const isSelected = sec.localId === resolvedActiveSectionId
@@ -2222,80 +2274,59 @@ export function OfficialBlueprintEditorPanel({
                   return (
                     <div
                       key={sec.localId}
-                      className={cn(
-                        'rounded-xl border',
-                        secHasIssue
-                          ? 'border-rose-300'
-                          : isSelected
-                            ? 'border-[#4988C4] bg-[#F4FBFD] shadow-sm'
-                            : 'border-[#CBD8E6]',
-                      )}
+                      className={cn(idx > 0 && 'border-t border-[#D3E1EE] pt-3')}
                     >
-                      <div className="flex items-start p-1.5">
+                      <div
+                        className={cn(
+                          'flex w-full items-stretch rounded-xl border transition-colors',
+                          editingInfo
+                            ? 'border-[#4988C4] bg-[#DCEFFA] shadow-sm'
+                            : 'border-[#B8D1EA] bg-[#EAF3FC] hover:bg-[#E1EFFA]',
+                        )}
+                      >
                         <button
                           type="button"
                           aria-label={(expanded ? 'Thu gọn' : 'Mở rộng') + ' phần ' + (idx + 1)}
                           aria-expanded={expanded}
                           onClick={() => setExpandedSection(expanded ? '' : sec.localId)}
-                          className="grid size-8 shrink-0 place-items-center rounded-lg text-[#1C4D8D] hover:bg-[#DCEBF9]"
+                          className="grid w-8 shrink-0 place-items-center rounded-l-xl text-[#1C4D8D] transition-colors hover:bg-[#C7E1F7] hover:text-[#0F2854] focus-visible:ring-2 focus-visible:ring-[#4988C4] focus-visible:ring-inset"
                         >
-                          <ChevronDown className={cn('size-4', !expanded && '-rotate-90')} />
+                          <ChevronDown
+                            className={cn('size-4 transition-transform', !expanded && '-rotate-90')}
+                          />
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateEditor(() => selectSection(sec.localId))}
-                          className="min-w-0 flex-1 rounded-lg px-1 py-1.5 text-left text-sm text-[#0F2854] hover:bg-[#E7F3FB]"
+                          aria-current={editingInfo ? 'true' : undefined}
+
+                          className="min-w-0 flex-1 rounded-r-xl py-2 pr-3 pl-0.5 text-left hover:bg-transparent"
                         >
-                          <span className="flex items-center gap-1 font-bold">
-                            Phần {idx + 1}
-                            {secHasIssue && <AlertCircle className="size-4 text-rose-700" />}
-                            <span className="ml-auto text-[#14765e]">
-                              {showPercent
-                                ? (secPoints * 10).toFixed(1) + '%'
-                                : secPoints.toFixed(2) + ' đ'}
+                          <span className="flex items-start gap-1.5 text-sm leading-snug font-bold text-[#1C4D8D]">
+                            <span className="min-w-0 flex-1 break-words">
+                              <span className="sr-only">Thông tin phần </span>
+                              {formatSectionHeading(idx + 1, sec.title)}
                             </span>
+                            {secHasIssue && (
+                              <AlertCircle
+                                aria-label="Thiếu thông tin"
+                                className="size-4 shrink-0 text-amber-700"
+                              />
+                            )}
                           </span>
-                          {sec.title.trim() && (
-                            <span className="mt-1 block font-semibold break-words">
-                              {sec.title.trim()}
-                            </span>
-                          )}
-                          <span className="mt-1 block text-xs text-[#365579]">
+
+                          <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-[#365579]">
+                            <PenLine size={12} aria-hidden />
                             {sec.slots.length} câu · {sec.durationMinutes || 0} phút
+                            <span className={cn(scoreBadge, 'ml-auto bg-white text-[#1C4D8D]')}>
+                              {formatBlueprintPoints(secPoints, showPercent)}
+                            </span>
                           </span>
                         </button>
                       </div>
                       {expanded && (
-                        <div className="border-t border-[#EEF3F8] px-2.5 py-1.5">
-                          <button
-                            type="button"
-                            aria-current={editingInfo ? 'true' : undefined}
-                            onClick={() => navigateEditor(() => selectSection(sec.localId))}
-                            className={cn(
-                              'mb-2 flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors',
-                              editingInfo
-                                ? 'border-[#1C4D8D] bg-[#E7F3FB] text-[#1C4D8D] shadow-[inset_3px_0_0_#1C4D8D]'
-                                : 'border-transparent text-[#0F2854] hover:bg-[#E7F3FB]',
-                            )}
-                          >
-                            <PenLine size={15} />
-                            Thông tin phần
-                            {secTitleInvalid ||
-                            secDurInvalid ||
-                            (validationIssue?.sectionId === sec.localId &&
-                              !validationIssue.slotId) ? (
-                              <AlertCircle
-                                aria-label="Thiếu thông tin"
-                                className="ml-auto size-4 text-amber-700"
-                              />
-                            ) : (
-                              <CheckCircle2
-                                aria-label="Đã đủ"
-                                className="ml-auto size-4 text-[#14765e]"
-                              />
-                            )}
-                          </button>
-                          <div className="space-y-1 border-t border-[#C6D9ED] pt-2">
+                        <div className="mt-2 space-y-2">
+                          <div className="space-y-2">
                             {sec.slots.map((slot, index) => {
                               const gOrder = slotGlobalOrderMap.get(slot.localId) ?? 1
                               const qtObj = allQuestionTypesMap.get(slot.questionTypeId)
@@ -2313,34 +2344,38 @@ export function OfficialBlueprintEditorPanel({
                                   }
                                   aria-current={isFocused ? 'true' : undefined}
                                   className={cn(
-                                    'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1 rounded-xl border p-2.5 text-left text-sm text-[#0F2854] transition-colors',
+                                    'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 rounded-xl border p-3 text-left text-sm text-[#0F2854] transition-colors',
                                     isFocused
-                                      ? 'border-[#1C4D8D] bg-[#E7F3FB] shadow-[inset_3px_0_0_#1C4D8D]'
-                                      : 'border-transparent bg-white hover:border-[#B5D0EA] hover:bg-[#F4FBFD]',
+                                      ? 'border-l-4 border-[#1C4D8D] bg-white pl-[9px] shadow-[0_2px_10px_rgba(28,77,141,0.14)] ring-1 ring-[#1C4D8D]/20'
+                                      : 'border-[#CBD8E6] bg-white/85 hover:border-[#7CA7CF] hover:bg-white',
                                   )}
                                 >
                                   <span className="flex flex-wrap items-center gap-1.5 font-bold">
                                     Câu {gOrder}
-                                    <span className="rounded-lg bg-[#DCEBF9] px-1.5 py-0.5 text-xs tabular-nums">
-                                      {Number.isFinite(ptsVal)
-                                        ? showPercent
-                                          ? (ptsVal * 10).toFixed(1) + '%'
-                                          : ptsVal.toFixed(2) + ' đ'
+                                    <span className={scoreBadge}>
+                                      {slot.maxPoints.trim()
+                                        ? formatBlueprintPoints(ptsVal, showPercent)
                                         : '—'}
                                     </span>
                                   </span>
-                                  {incomplete ? (
-                                    <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                                      Thiếu thông tin
-                                    </span>
-                                  ) : (
-                                    <CheckCircle2
-                                      aria-label="Đã đủ"
-                                      className="size-4 text-[#14765e]"
-                                    />
-                                  )}
                                   <span
-                                    className="col-span-2 line-clamp-2 text-xs text-[#365579]"
+                                    className={cn(
+                                      'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-semibold',
+                                      incomplete
+                                        ? 'border-[#eed39a] bg-[#fff4df] text-[#855209]'
+                                        : 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]',
+                                    )}
+                                  >
+                                    {incomplete ? (
+                                      <AlertCircle className="size-3" aria-hidden />
+                                    ) : (
+                                      <CheckCircle2 className="size-3" aria-hidden />
+                                    )}
+                                    {incomplete ? 'Thiếu thông tin' : 'Đã đủ'}
+                                  </span>
+
+                                  <span
+                                    className="col-span-2 line-clamp-2 text-xs font-semibold break-words text-[#1C4D8D]"
                                     title={qtName}
                                   >
                                     {qtName}
@@ -2354,7 +2389,7 @@ export function OfficialBlueprintEditorPanel({
                             disabled={summary.totalQuestions >= 20}
                             aria-label={`Thêm vị trí câu hỏi vào Phần ${idx + 1}`}
                             onClick={() => navigateEditor(() => addSlot(sec.localId))}
-                            className={cn(ds.outlineButton, ds.listRowAction, 'mt-2 w-full')}
+                            className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#82A9D2] bg-white text-sm font-semibold text-[#1C4D8D] transition-colors enabled:hover:border-[#1C4D8D] enabled:hover:bg-[#E7F3FB] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Plus className="size-3.5" aria-hidden="true" />
                             Thêm câu
@@ -2365,19 +2400,6 @@ export function OfficialBlueprintEditorPanel({
                   )
                 })}
               </div>
-
-              <button
-                type="button"
-                disabled={summary.totalQuestions >= 20}
-                title={
-                  summary.totalQuestions >= 20 ? 'Khung đề thi thật tối đa 20 câu hỏi.' : undefined
-                }
-                className={cn(ds.outlineButton, ds.listRowAction, 'w-full')}
-                onClick={() => navigateEditor(addSection)}
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                Thêm phần
-              </button>
             </aside>
 
             {/* Right Column: Focused Section Inspector */}
@@ -2417,11 +2439,11 @@ export function OfficialBlueprintEditorPanel({
                             Phần {sectionIndex + 1}
                           </h3>
 
-                          <span className="text-sm font-semibold text-[#365579] tabular-nums">
-                            {showPercent
-                              ? `${(sectionPointsSum * 10).toFixed(1)}%`
-                              : `${sectionPointsSum.toFixed(2)} đ`}{' '}
-                            · {section.slots.length} câu
+                          <span className={ds.successChip}>
+                            {formatBlueprintPoints(sectionPointsSum, showPercent)}
+                          </span>
+                          <span className="text-sm font-semibold text-[#365579]">
+                            {section.slots.length} câu
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -3107,15 +3129,97 @@ export function OfficialBlueprintEditorPanel({
                                     </>
                                   )}
                                 </div>
-                                {archetype === 'AUDIO_PROMPT_ORAL' && (
+                                {(isTextWriting || archetype === 'AUDIO_PROMPT_ORAL') && (
                                   <span className="mt-1 flex items-center gap-2 text-xs leading-4 font-medium text-[#365579]">
                                     <Info
                                       className="size-4 shrink-0 text-[#1C4D8D]"
                                       aria-hidden="true"
                                     />
-                                    Sinh viên chỉ nghe câu hỏi, không xem nội dung văn bản.
+                                    {isTextWriting
+                                      ? 'Sinh viên nhập câu trả lời bằng văn bản, không cần ghi âm.'
+                                      : 'Sinh viên chỉ nghe câu hỏi, không xem nội dung văn bản.'}
                                   </span>
                                 )}{' '}
+                                {archetype === 'ORAL_CLOZE_READ_ALOUD' && (
+                                  <div className="mt-3 grid gap-3 border-t border-[#DCE8F2] pt-3 sm:grid-cols-2">
+                                    {(['passageCount', 'count'] as const).map((key) => {
+                                      const currentGroup = slot.itemGroups?.[0]
+                                      const currentPassages = Math.max(
+                                        1,
+                                        currentGroup?.passageCount ?? 1,
+                                      )
+                                      const currentCount = Math.max(
+                                        currentPassages,
+                                        currentGroup?.count ??
+                                          (Number(slot.minSubItems) || currentPassages),
+                                      )
+                                      return (
+                                        <label
+                                          key={key}
+                                          className={cn(
+                                            fieldLabelClass(),
+                                            'flex items-center justify-between gap-2',
+                                          )}
+                                        >
+                                          {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
+                                          <input
+                                            id={`slot-cloze-${key}-${slot.localId}`}
+                                            type="number"
+                                            min={key === 'count' ? currentPassages : 1}
+                                            max={20}
+                                            className={cn(ds.field, compactNumberClass)}
+                                            value={
+                                              currentGroup?.[key] ??
+                                              (key === 'count' ? slot.minSubItems : '')
+                                            }
+                                            placeholder="Đề cũ"
+                                            onChange={(event) => {
+                                              const parsed = Math.trunc(Number(event.target.value))
+                                              if (key === 'passageCount') {
+                                                const nextPassageCount = Math.max(
+                                                  1,
+                                                  Math.min(
+                                                    20,
+                                                    Number.isFinite(parsed) && parsed > 0
+                                                      ? parsed
+                                                      : 1,
+                                                  ),
+                                                )
+                                                const nextCount = Math.max(
+                                                  nextPassageCount,
+                                                  Math.min(20, currentCount),
+                                                )
+                                                updateSlot(
+                                                  section.localId,
+                                                  slot.localId,
+                                                  'itemGroups',
+                                                  [clozeGroup(nextPassageCount, nextCount)],
+                                                )
+                                              } else {
+                                                const nextCount = Math.max(
+                                                  currentPassages,
+                                                  Math.min(
+                                                    20,
+                                                    Number.isFinite(parsed) && parsed > 0
+                                                      ? parsed
+                                                      : currentPassages,
+                                                  ),
+                                                )
+                                                updateSlot(
+                                                  section.localId,
+                                                  slot.localId,
+                                                  'itemGroups',
+                                                  [clozeGroup(currentPassages, nextCount)],
+                                                )
+                                              }
+                                            }}
+                                          />
+                                        </label>
+                                      )
+                                    })}
+                                  </div>
+                                )}
+                                {renderFieldError('slot-cloze-passageCount-' + slot.localId)}
                                 <SlotRulesEditor
                                   showRequiredErrors={
                                     validationIssue?.fieldId === 'slot-rules-' + slot.localId
@@ -3132,6 +3236,7 @@ export function OfficialBlueprintEditorPanel({
                                   }
                                   limits={
                                     showSubItemsBox &&
+                                    archetype !== 'ORAL_CLOZE_READ_ALOUD' &&
                                     (!slot.itemGroups?.length ||
                                       slotSubItemsInvalid ||
                                       validationIssue?.fieldId ===
@@ -3149,9 +3254,7 @@ export function OfficialBlueprintEditorPanel({
                                                   'mr-auto',
                                                 )}
                                               >
-                                                {archetype === 'ORAL_CLOZE_READ_ALOUD'
-                                                  ? 'Số từ cần đọc'
-                                                  : 'Số câu con'}
+                                                Số câu con
                                               </span>
                                               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                                                 <div className="flex min-w-0 items-center justify-between gap-2">
@@ -3880,7 +3983,7 @@ export function OfficialBlueprintEditorPanel({
             <div className="mr-auto flex flex-wrap items-center gap-2">
               <div
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums',
+                  'inline-flex min-h-10 flex-wrap items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-bold tabular-nums',
                   summary.isPointsExact
                     ? 'border-[#a9dfc7] bg-[#eaf8f1] text-[#14765e]'
                     : summary.pointsDiffCents < 0
@@ -3888,12 +3991,14 @@ export function OfficialBlueprintEditorPanel({
                       : 'border-[#c2415b] bg-[#fff1f3] text-[#9f1239]',
                 )}
               >
-                {hasPointsMismatch && (
+                {hasPointsMismatch ? (
                   <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="size-4" aria-hidden />
                 )}
                 {showPercent
-                  ? `Tổng tỷ trọng: ${(summary.totalPoints * 10).toFixed(1)}% / 100.0%`
-                  : `Tổng điểm: ${summary.totalPoints.toFixed(2)} / 10.00 đ`}
+                  ? `Tổng tỷ trọng: ${(summary.totalPoints * 10).toFixed(1)}% / 100%`
+                  : `Tổng điểm: ${formatBlueprintPoints(summary.totalPoints, false, '')} / 10đ`}
                 {hasPointsMismatch && (
                   <span className="border-l border-current pl-2 text-xs font-extrabold">
                     {pointsDeltaText}
@@ -4002,6 +4107,7 @@ function BlueprintDrawerBody({
   view: OfficialBlueprintVersionSummaryDto
 }) {
   const [detail, setDetail] = useState<OfficialBlueprintDto>()
+  const [detailRetry, setDetailRetry] = useState(0)
   const [detailError, setDetailError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
@@ -4014,7 +4120,7 @@ function BlueprintDrawerBody({
         if (!controller.signal.aborted) setDetailError(userMessage(err, 'Không tải được khung đề.'))
       })
     return () => controller.abort()
-  }, [courseId, view])
+  }, [courseId, view, detailRetry])
   return (
     <>
       {detail?.id === view.id ? (
@@ -4024,7 +4130,7 @@ function BlueprintDrawerBody({
           <EmptyState compact icon={Layers} title="Khung đề chưa có phần thi" />
         )
       ) : detailError ? (
-        <EmptyState compact title="Không tải được khung đề" description={detailError} />
+        <ErrorState compact title="Không tải được khung đề" description={detailError} onRetry={() => { setDetailError(''); setDetailRetry((n) => n + 1) }} />
       ) : (
         <LoadingState />
       )}
@@ -4180,21 +4286,20 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
 
       {loading ? (
         <LoadingState />
-      ) : error || !catalog.rows.length ? (
+      ) : error ? (
+        <div className={ds.listState}><ErrorState title="Không tải được khung đề" description={error} onRetry={() => refresh((n) => n + 1)} /></div>
+      ) : !catalog.rows.length ? (
         <div className={ds.sectionBody}>
           <EmptyState
             icon={Layers}
             title={
-              error
-                ? 'Không tải được khung đề'
-                : catalog.hasQuery
+              catalog.hasQuery
                   ? 'Không tìm thấy khung đề phù hợp'
                   : blueprints.length
                     ? 'Chưa có khung đề đang sử dụng'
                     : 'Chưa có khung đề nào'
             }
             description={
-              error ||
               (!catalog.showInactive && blueprints.length > activeCount
                 ? 'Bật “Hiện mục đã ngừng” để tìm trong cả các khung đã ngừng sử dụng.'
                 : catalog.hasQuery
@@ -4204,7 +4309,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
           />
         </div>
       ) : (
-        <ul aria-label="Danh sách khung đề" className="divide-y divide-[#B5D0EA]">
+        <ul aria-label="Danh sách khung đề" className={ds.rowList}>
           {catalog.rows.map((v) => {
             const selected = view && groupOf(view) === groupOf(v)
             return (
@@ -4297,7 +4402,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             <>
               <button
                 aria-label="Khung đề trước"
-                className={cn(ds.outlineButton, 'size-9 p-0')}
+                className={drawerButtons.icon}
                 disabled={selectedIndex <= 0}
                 onClick={() => navigate(selectedIndex - 1)}
               >
@@ -4305,7 +4410,7 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
               </button>
               <button
                 aria-label="Khung đề sau"
-                className={cn(ds.outlineButton, 'size-9 p-0')}
+                className={drawerButtons.icon}
                 disabled={selectedIndex < 0 || selectedIndex >= rows.length - 1}
                 onClick={() => navigate(selectedIndex + 1)}
               >
@@ -4345,16 +4450,16 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
             </div>
           }
           footer={
-            <div className={overlay.footer}>
+            <div className={drawerButtons.footer}>
               <button
                 disabled={busy}
-                className={view.isActive ? ds.dangerOutlineButton : ds.primaryButton}
+                className={view.isActive ? drawerButtons.danger : drawerButtons.primary}
                 onClick={() => setToggle(view)}
               >
                 {view.isActive ? 'Ngừng sử dụng' : 'Kích hoạt'}
               </button>
               {view.isActive && (
-                <button className={ds.primaryButton} onClick={() => edit(view.id)}>
+                <button className={drawerButtons.primary} onClick={() => edit(view.id)}>
                   <PenLine size={16} />
                   Chỉnh sửa
                 </button>
@@ -4436,4 +4541,13 @@ export function CourseBlueprintList(props: OfficialBlueprintEditorPanelProps) {
       )}
     </section>
   )
+}
+
+function groupSummary(g: ItemGroupRule) {
+  return g.passageCount != null
+    ? g.label + ' · ' + g.passageCount + ' đoạn · ' + g.count + ' từ'
+    : g.label + ' · ' + g.count + ' câu × ' + g.weight
+}
+function clozeGroup(passageCount: number, count: number): ItemGroupRule {
+  return { code: 'CLOZE', label: 'Đọc từ khuyết', passageCount, count, weight: 1 }
 }

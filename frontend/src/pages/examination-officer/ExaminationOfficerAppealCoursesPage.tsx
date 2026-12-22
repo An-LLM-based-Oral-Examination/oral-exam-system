@@ -72,7 +72,7 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
           {counts.activeCount === 0 ? `${counts.cancelledCount} đơn đã hủy` : `Đã phân công ${counts.assigned} / ${counts.activeCount} đơn`}
         </p>
         {counts.activeCount > 0 ? <div
-          className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#DDEAF7]"
+          className="mt-2 overflow-hidden rounded-full progress-track"
           role="progressbar"
           aria-label={`Tiến độ phân công ${group.courseCode}`}
           aria-valuemin={0}
@@ -80,7 +80,7 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
           aria-valuenow={progress}
         >
           <div
-            className="h-full rounded-full bg-[#3478BD] transition-[width] duration-300 motion-reduce:transition-none"
+            className="h-full rounded-full progress-fill transition-[width] duration-300 motion-reduce:transition-none"
             style={{ width: `${progress}%` }}
           />
         </div> : null}

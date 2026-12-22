@@ -633,6 +633,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText(/Biên bản chuyên môn của Giảng viên chấm lại\./)).toBeInTheDocument()
     expect(screen.getByText(/Quyết định cuối của Cán bộ Khảo thí\./)).toBeInTheDocument()
     expect(screen.queryByText(/Tên giám khảo cũ không được hiển thị/)).not.toBeInTheDocument()
@@ -1367,7 +1368,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     )
   })
 
-  it('resets search, session, and status filters atomically when clicking Xóa bộ lọc in EmptyState', async () => {
+  it('allows clearing filters from the toolbar without duplicate empty state actions', async () => {
     const appealPrn: Appeal = {
       ...submittedAppeal,
       id: 'appeal-clear-prn',
@@ -1408,8 +1409,11 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     fireEvent.change(searchInput, { target: { value: 'KHONG_TON_TAI' } })
 
     expect(await screen.findByText('Chưa có đơn phúc khảo')).toBeInTheDocument()
-    const clearButton = screen.getByRole('button', { name: 'Xóa bộ lọc' })
-    fireEvent.click(clearButton)
+    expect(screen.queryByRole('button', { name: 'Xóa bộ lọc' })).toBeNull()
+    fireEvent.change(searchInput, { target: { value: '' } })
+    fireEvent.change(statusSelect, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo môn / kỳ thi' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Tất cả môn/ }))
 
     expect(searchInput.value).toBe('')
     expect(statusSelect.value).toBe('')
@@ -1495,11 +1499,12 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     const standaloneRender = render(
       <MemoryRouter initialEntries={['/lecturer/appeals']}>
         <Routes>
-          <Route path="/lecturer/appeals" element={<AppealManagementPage />} />
+          <Route path="/lecturer/appeals/:appealId?" element={<AppealManagementPage />} />
         </Routes>
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Tất cả.*1/ }))
     expect(await screen.findByText('Biên bản chấm lại của Giảng viên:')).toBeInTheDocument()
     expect(screen.queryByText('Kết quả / nhận xét phúc khảo:')).not.toBeInTheDocument()
     expect(screen.getAllByText(duplicateNoteText)).toHaveLength(1)

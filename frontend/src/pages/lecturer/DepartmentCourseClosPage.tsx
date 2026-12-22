@@ -252,7 +252,7 @@ export default function DepartmentCourseClosPage({
               <Plus className="size-4" aria-hidden="true" /> Thêm CLO
             </button>} />
           : !catalog.rows.length ? <EmptyState icon={BookOpenCheck} title="Không tìm thấy CLO phù hợp" />
-          : <ul aria-label="Danh sách CLO" className="divide-y divide-[#B5D0EA]">
+          : <ul aria-label="Danh sách CLO" className={ds.rowList}>
             {catalog.rows.map((clo) => {
               const createdAt = new Date(clo.createdAt)
 

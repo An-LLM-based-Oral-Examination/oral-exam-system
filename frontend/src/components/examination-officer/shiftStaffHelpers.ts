@@ -139,7 +139,7 @@ export function formatShiftTimeSummaryVi(startTime: string, endTime: string): st
     start.getDate() === end.getDate()
   const endLabel = sameDay
     ? clockFormatter.format(end)
-    : `${dateFormatter.format(end)} ${clockFormatter.format(end)}`
+    : `${dateFormatter.format(end)} · ${clockFormatter.format(end)}`
 
   const duration = computeDurationMinutes(startTime, endTime)
   return duration ? `${startLabel} → ${endLabel} (${duration} phút)` : `${startLabel} → ${endLabel}`

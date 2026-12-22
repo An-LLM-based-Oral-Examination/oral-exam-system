@@ -4,7 +4,9 @@ import { formatSectionHeading } from './formatSectionHeading'
 describe('formatSectionHeading', () => {
   it('avoids doubling the "Phần X" prefix when title already includes it', () => {
     expect(formatSectionHeading(1, 'Phần 1: Khởi động')).toBe('Phần 1: Khởi động')
-    expect(formatSectionHeading(1, '  PHẦN 1. Kiến thức cốt lõi  ')).toBe('PHẦN 1. Kiến thức cốt lõi')
+    expect(formatSectionHeading(1, '  PHẦN 1. Kiến thức cốt lõi  ')).toBe(
+      'PHẦN 1. Kiến thức cốt lõi',
+    )
     expect(formatSectionHeading(2, 'Phần 2 - Xử lý tình huống')).toBe('Phần 2 - Xử lý tình huống')
     expect(formatSectionHeading(3, 'Phần 3 Tổng hợp')).toBe('Phần 3 Tổng hợp')
   })
@@ -20,4 +22,8 @@ describe('formatSectionHeading', () => {
     expect(formatSectionHeading(null, 'Tự luận ngắn')).toBe('Tự luận ngắn')
     expect(formatSectionHeading(undefined, null)).toBe('')
   })
+})
+
+it('avoids duplicate English part numbers', () => {
+  expect(formatSectionHeading(1, 'Part 1: Social Interaction')).toBe('Part 1: Social Interaction')
 })

@@ -320,11 +320,15 @@ public class GeminiSpeechToTextService
             catch (HttpRequestException exception)
             {
                 lastHttpException = exception;
-                if (isInteractionsEndpoint)
+                if (HasBrokenCircuitException(exception))
                 {
-                    continue;
+                    throw;
                 }
-                break;
+                if (exception.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+                {
+                    break;
+                }
+                continue;
             }
             using var ownedResponse = response;
             string responseBody;
@@ -355,13 +359,7 @@ public class GeminiSpeechToTextService
                 if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
                     || (response.StatusCode == System.Net.HttpStatusCode.BadRequest && responseBody.Contains("API_KEY_INVALID", StringComparison.OrdinalIgnoreCase)))
                     break;
-                if (isInteractionsEndpoint)
-                {
-                    // Cho phép 429/503/404 từ /v1beta/interactions rơi xuống nhánh dự phòng gemini-flash-lite-latest:generateContent ngay trên cùng API key.
-                    continue;
-                }
-                if (OralExamination.Infrastructure.Resilience.ExternalDependencyResilience.IsTransientStatus(response.StatusCode))
-                    break;
+                // Cho phép 429/503/404/timeout rơi xuống các model dự phòng tiếp theo trên cùng API key trước khi đổi key.
                 continue;
             }
 
@@ -398,6 +396,19 @@ public class GeminiSpeechToTextService
         }
 
         throw lastHttpException ?? new HttpRequestException("Gemini Multimodal STT failed across all fallback models.");
+    }
+
+    private static bool HasBrokenCircuitException(Exception exception)
+    {
+        for (Exception? current = exception.InnerException; current is not null; current = current.InnerException)
+        {
+            if (current is Polly.CircuitBreaker.BrokenCircuitException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string ResolveMimeType(string? fileName)

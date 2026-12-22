@@ -1,3 +1,7 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
+import { drawerButtons } from '@/design/drawerButtons'
+import { StatusTabs } from '@/components/common/StatusTabs'
+import { ds } from '@/design/system'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -62,11 +66,11 @@ function resolveNotificationCategoryVisual(type: string): NotificationCategoryVi
 function formatFullCreatedAt(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'Vừa xong'
-  return new Intl.DateTimeFormat('vi-VN', {
-    dateStyle: 'short',
-    timeStyle: 'short',
+  return formatViDateTime(date, {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
     hour12: false,
-  }).format(date)
+  })
 }
 
 function formatRelativeCreatedAt(value: string, nowMs: number): string {
@@ -119,6 +123,7 @@ export interface StudentNotificationDrawerProps {
   onSelect: (notification: StudentNotification) => void
   hasTargetRoute?: (notification: StudentNotification) => boolean
   onMarkRead?: (notification: StudentNotification) => void
+  useStatusTabs?: boolean
   portalLabel?: string
 }
 
@@ -141,6 +146,7 @@ function NotificationCenterContent({
   onSelect,
   hasTargetRoute,
   onMarkRead,
+  useStatusTabs,
   portalLabel = 'Trung tâm thông báo',
 }: StudentNotificationDrawerProps) {
   const [activeTab, setActiveTab] = useState<NotificationTab>('all')
@@ -178,7 +184,19 @@ function NotificationCenterContent({
   const hasEffectiveUnread = unreadCount > 0 || notifications.some((item) => !item.isRead)
   const badgeText = formatUnreadBadge(unreadCount > 0 ? unreadCount : effectiveUnreadCount)
 
-  const tabBar = (
+  const tabBar = useStatusTabs ? (
+    <div className={ds.listFilters}>
+      <StatusTabs<NotificationTab>
+        label="Lọc trạng thái thông báo"
+        value={activeTab}
+        onChange={setActiveTab}
+        options={[
+          { value: 'all', label: 'Tất cả', dotClass: 'bg-[#4988C4]' },
+          { value: 'unread', label: 'Chưa đọc', dotClass: 'bg-[#d99a10]', count: hasEffectiveUnread ? badgeText : undefined },
+        ]}
+      />
+    </div>
+  ) : (
     <div className="shrink-0 bg-white px-4 pt-1 pb-3 sm:px-5">
       <div
         role="tablist"
@@ -382,7 +400,7 @@ function NotificationCenterContent({
         type="button"
         onClick={onMarkAllRead}
         disabled={unreadCount === 0 || isLoading}
-        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD8E6] bg-white px-3 py-2.5 text-xs font-bold text-[#0F2854] transition enabled:hover:border-[#9EB7D2] enabled:hover:bg-[#F4F9FD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-not-allowed disabled:opacity-45"
+        className={`${drawerButtons.secondary} w-full`}
       >
         <CheckCheck className="size-4 shrink-0 text-[#1C4D8D]" aria-hidden="true" />
         <span>Đọc tất cả</span>
@@ -414,13 +432,13 @@ function NotificationCenterContent({
               {portalLabel}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <RefreshButton label="Làm mới thông báo" onClick={onRetry} busy={isLoading} className="size-8" />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <RefreshButton label="Làm mới thông báo" onClick={onRetry} busy={isLoading} className={drawerButtons.icon} />
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng"
-              className="grid size-8 place-items-center rounded-lg text-[#475569] transition hover:bg-[#EFF4F9] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
+              className={drawerButtons.icon}
             >
               <X className="size-4" aria-hidden="true" />
             </button>

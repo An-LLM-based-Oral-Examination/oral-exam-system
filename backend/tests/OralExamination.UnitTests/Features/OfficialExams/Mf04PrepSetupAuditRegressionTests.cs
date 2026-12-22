@@ -547,9 +547,9 @@ public sealed class Mf04PrepSetupAuditRegressionTests
 
         var openHandler = new OpenExamShiftCommandHandler(db, new OpenExamShiftCommandValidator());
         var shortOpen = await openHandler.Handle(new OpenExamShiftCommand(
-            officer.Id, session.Id, "Ca ngắn", "Lab 101", startDate, startDate.AddMinutes(45), proctor.Id, examiner.Id), default);
+            officer.Id, session.Id, "Ca ngắn", "Lab 101", startDate, startDate.AddMinutes(30), proctor.Id, examiner.Id), default);
         shortOpen.IsSuccess.Should().BeFalse();
-        shortOpen.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT:");
+        shortOpen.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
 
         var batchHandler = new BatchOpenExamShiftsCommandHandler(db);
         var shortBatch = await batchHandler.Handle(new BatchOpenExamShiftsCommand(
@@ -557,21 +557,23 @@ public sealed class Mf04PrepSetupAuditRegressionTests
             session.Id,
             "Ca 1",
             startDate,
-            startDate.AddMinutes(45),
+            startDate.AddMinutes(30),
             [new BatchOpenExamShiftRoomDto { RoomLab = "Lab 101", MaxSeats = 24, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]),
             default);
         shortBatch.IsSuccess.Should().BeFalse();
-        shortBatch.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT:");
+        shortBatch.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
 
+        // Ca 45 phút vẫn được tạo dù Khung đề hiện hành đang là 60 phút (TBM có thể chỉnh khung đề trước khi bàn giao;
+        // cổng PublishExamShift vẫn kiểm tra khớp Khung đề khi mở đề thi).
         var validOpen = await openHandler.Handle(new OpenExamShiftCommand(
-            officer.Id, session.Id, "Ca chuẩn", "Lab 101", startDate, startDate.AddMinutes(60), proctor.Id, examiner.Id), default);
+            officer.Id, session.Id, "Ca 45p", "Lab 101", startDate, startDate.AddMinutes(45), proctor.Id, examiner.Id), default);
         validOpen.IsSuccess.Should().BeTrue(validOpen.Error);
 
         var updateHandler = new UpdateExamShiftCommandHandler(db);
         var shortUpdate = await updateHandler.Handle(new UpdateExamShiftCommand(
             officer.Id, UserRole.ExaminationOfficer, validOpen.Value!.Id, "Ca rút ngắn", "Lab 101", startDate, startDate.AddMinutes(40), proctor.Id, examiner.Id), default);
         shortUpdate.IsSuccess.Should().BeFalse();
-        shortUpdate.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_SHORTER_THAN_BLUEPRINT:");
+        shortUpdate.Error.Should().StartWith("UNPROCESSABLE: SHIFT_DURATION_TOO_SHORT:");
     }
 
     [Fact]

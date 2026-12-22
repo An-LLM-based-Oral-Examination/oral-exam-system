@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { SearchField } from '@/components/common/SearchField'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { ClassCapacity } from '@/components/common/ClassCapacity'
@@ -647,7 +648,7 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                 <LoaderCircle className="size-5 animate-spin text-[#1C4D8D]" /> Đang tải lớp...
               </div>
             ) : error && myClasses.length === 0 ? (
-              <EmptyState icon={UsersRound} title="Không tải được danh sách lớp" />
+              <ErrorState title="Không tải được danh sách lớp" onRetry={() => void loadMine()} />
             ) : (
               <div className="space-y-4">
                 <div>
@@ -723,9 +724,14 @@ export function StudentClassPanel({ onClassCount, renderBanner }: { onClassCount
                   <div className="min-w-0 flex-1">
                     <dt className="text-[11px] font-bold tracking-[0.04em] text-[#1E3A5F] uppercase">Sĩ số</dt>
                     <dd className="text-sm font-bold text-[#0F2854]">{joinTarget.enrolledCount}/{joinTarget.maxStudents} sinh viên</dd>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#e7eef6]">
+                    <div className="mt-1.5 overflow-hidden rounded-full progress-track">
                       <span
-                        className="block h-full rounded-full bg-[#1C4D8D]"
+                        className={cn(
+                          'block h-full rounded-full',
+                          joinTarget.maxStudents > 0 && joinTarget.enrolledCount / joinTarget.maxStudents >= 0.85
+                            ? 'progress-fill-warning'
+                            : 'progress-fill',
+                        )}
                         style={{ width: `${joinTarget.maxStudents > 0 ? Math.min(100, (joinTarget.enrolledCount / joinTarget.maxStudents) * 100) : 0}%` }}
                       />
                     </div>

@@ -126,7 +126,7 @@ function formatExamWindow(shift: InClassShift) {
   const endDate = end.toLocaleDateString('vi-VN')
   const endClock = end.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
   if (startDate === endDate) return `${startDate} · ${startClock}–${endClock}`
-  return `${startDate} ${startClock} – ${endDate} ${endClock}`
+  return `${startDate} · ${startClock} – ${endDate} · ${endClock}`
 }
 
 function questionLabel(shift: InClassShift) {
@@ -155,38 +155,32 @@ type StatusFilter = 'ALL' | InClassShiftStatus
 const STATUS_FILTERS: Array<{
   value: StatusFilter
   label: string
-  countIdleClass: string
   dotClass: string
 }> = [
   {
     value: 'ALL',
     label: 'Tất cả',
-    countIdleClass: 'bg-[#e8eef6] text-[#1C4D8D]',
-    dotClass: 'bg-[#1C4D8D]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'SCHEDULED',
     label: 'Sắp mở',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#d99a10]',
   },
   {
     value: 'ACTIVE',
     label: 'Đang mở',
-    countIdleClass: 'bg-[#e8f7f1] text-[#197158]',
-    dotClass: 'bg-[#1a9a72]',
+    dotClass: 'bg-[#4988C4]',
   },
   {
     value: 'CLOSED',
     label: 'Đã kết thúc',
-    countIdleClass: 'bg-[#fff4df] text-[#8d6118]',
-    dotClass: 'bg-[#d4a017]',
+    dotClass: 'bg-[#7a8aa0]',
   },
   {
     value: 'FINALIZED',
     label: 'Đã có kết quả',
-    countIdleClass: 'bg-[#eef1f5] text-[#1E3A5F]',
-    dotClass: 'bg-[#7a8aa0]',
+    dotClass: 'bg-[#16836a]',
   },
 ]
 
@@ -1000,7 +994,7 @@ export function StudentInClassExamPage() {
               setShiftPage(1)
             }} />
         </div>
-          {!loading && shiftLoadError && <SectionListError />}
+          {!loading && shiftLoadError && <SectionListError title="Không tải được danh sách ca kiểm tra" onRetry={() => void load()} />}
           {loading ? (
             <SectionListLoading label="Đang tải ca kiểm tra…" />
           ) : filteredShifts.length === 0 ? (

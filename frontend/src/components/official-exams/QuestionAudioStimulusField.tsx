@@ -55,6 +55,7 @@ export interface QuestionAudioStimulusFieldProps {
   initialPreviewUrl?: string | null
   required?: boolean
   maxAudioPlays?: number | null
+  compact?: boolean
   readOnly?: boolean
   disabled?: boolean
   error?: string
@@ -70,6 +71,7 @@ export function QuestionAudioStimulusField({
   initialPreviewUrl = null,
   required = false,
   maxAudioPlays = null,
+  compact = false,
   readOnly = false,
   disabled = false,
   error,
@@ -219,6 +221,26 @@ export function QuestionAudioStimulusField({
 
   const displayError =
     localError || (hasUnsafePreviewUrl ? INVALID_PREVIEW_URL_MESSAGE : '') || error
+
+  if (compact && readOnly) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {effectivePreviewUrl && (
+          <audio controls preload="metadata" src={effectivePreviewUrl}
+            onError={() => setLocalError('Không tải được âm thanh.')}
+            aria-label="Âm thanh câu hỏi" className="h-9 min-w-0 flex-1 basis-48" />
+        )}
+        {canFetchPreview ? (
+          <button type="button" className={cn(ds.outlineButton, ds.listRowAction)}
+            disabled={isLoadingPreview || disabled} onClick={() => void handleLoadPreview()}>
+            <Volume2 className="size-3.5" aria-hidden="true" />
+            {isLoadingPreview ? 'Đang tải…' : effectivePreviewUrl || displayError ? 'Tải lại' : 'Nghe âm thanh'}
+          </button>
+        ) : !effectivePreviewUrl && <span className="text-sm">Chưa có âm thanh để nghe.</span>}
+        <FieldError message={displayError} />
+      </div>
+    )
+  }
 
   return (
     <div

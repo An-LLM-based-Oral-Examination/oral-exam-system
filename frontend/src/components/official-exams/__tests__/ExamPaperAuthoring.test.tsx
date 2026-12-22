@@ -1327,7 +1327,6 @@ describe('Soạn bộ đề với các tab cố định', () => {
 
     const { rerender } = render(
       <PaperSimilarityPanel
-        questionId="q1"
         report={{
           examSetId: 'set-1',
           similarityPercent: 79,
@@ -1347,7 +1346,6 @@ describe('Soạn bộ đề với các tab cố định', () => {
 
     rerender(
       <PaperSimilarityPanel
-        questionId="q1"
         report={{
           examSetId: 'set-1',
           similarityPercent: 80,

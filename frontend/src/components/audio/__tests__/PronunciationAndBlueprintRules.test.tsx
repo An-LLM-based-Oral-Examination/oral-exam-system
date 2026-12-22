@@ -277,4 +277,65 @@ describe('PronunciationAssessmentCard & Blueprint Guidelines', () => {
     expect(p4.criteria.reduce((s, c) => s + c.maxScore, 0)).toBeCloseTo(10, 5)
     expect(p4.criteria.every((c) => c.maxScore === 2)).toBe(true)
   })
+
+  it('scales scripted word point badges, legend, and missing-ending alert using maxWordPoints', () => {
+    const assessment: PronunciationAssessmentEvidence = {
+      provider: 'azure_speech',
+      assessmentMode: 'SCRIPTED',
+      locale: 'en-US',
+      accuracyScore: 76,
+      fluencyScore: 80,
+      prosodyScore: null,
+      completenessScore: 100,
+      pronunciationScore: 78,
+      speechRateWpm: 110,
+      pauseCount: 0,
+      mispronouncedWordCount: 1,
+      omissionCount: 0,
+      assessedAt: '2026-12-19T08:00:00Z',
+      words: [
+        {
+          word: 'nature',
+          offsetMs: 200,
+          durationMs: 300,
+          accuracyScore: 90,
+          errorType: 'None',
+          phonemeIssues: [],
+          suspectedMissingEnding: false,
+        },
+        {
+          word: 'parks',
+          offsetMs: 800,
+          durationMs: 320,
+          accuracyScore: 74,
+          errorType: 'None',
+          phonemeIssues: [{ phoneme: 's', accuracyScore: 30 }],
+          suspectedMissingEnding: true,
+        },
+        {
+          word: 'unclear',
+          offsetMs: 1400,
+          durationMs: 300,
+          accuracyScore: 35,
+          errorType: 'Mispronunciation',
+          phonemeIssues: [],
+          suspectedMissingEnding: false,
+        },
+      ],
+    }
+
+    render(
+      <PronunciationAssessmentCard
+        assessment={assessment}
+        maxWordPoints={0.4}
+        onSeekToMs={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /^nature/i }).textContent).toContain('0.40đ')
+    expect(screen.getByRole('button', { name: /^parks/i }).textContent).toContain('0.20đ')
+    expect(screen.getByRole('button', { name: /^unclear/i }).textContent).toContain('0đ')
+    expect(screen.getByRole('status').textContent).toContain('0.20đ')
+    expect(screen.getByText(/≥70 \(0\.40đ\)/)).toBeTruthy()
+  })
 })

@@ -23,7 +23,7 @@ import { FormDialog, DialogFooter } from '@/design/overlays'
 import { cn } from '@/lib/utils'
 import { BackLink } from '@/components/common/BackLink'
 import { StatusTabs } from '@/components/common/StatusTabs'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 import { EmptyState } from '@/components/common/EmptyState'
 import { LoadingState } from '@/components/common/LoadingState'
 import { ProgressBar } from '@/components/common/ProgressBar'
@@ -183,7 +183,7 @@ export function ExamAuthoringDetailPage() {
           {loading ? (
             <SectionListLoading label="Đang tải phân công…" />
           ) : (
-            <SectionListError />
+            <SectionListError title="Không tải được chi tiết phân công" onRetry={refresh} />
           )}
         </section>
       </div>
@@ -481,7 +481,7 @@ export function ExamAuthoringDetailPage() {
               value,
               label: value ? PAPER_LABELS[value] : 'Tất cả',
               count: papers.filter((p) => matchesStatusTab(p, value)).length,
-              dotClass: ['OFFICIAL', 'HANDED_OVER'].includes(value)
+              dotClass: !value ? 'bg-[#4988C4]' : ['OFFICIAL', 'HANDED_OVER'].includes(value)
                 ? 'bg-[#16836a]'
                 : ['NEEDS_REVISION', 'REJECTED'].includes(value)
                   ? 'bg-[#c2415b]'
@@ -568,7 +568,7 @@ export function ExamAuthoringDetailPage() {
             </div>
           </div>
         )}
-        {!loading && error && <SectionListError />}
+        {!loading && error && <SectionListError title="Không tải được danh sách bộ đề" onRetry={refresh} />}
         {loading ? (
           <SectionListLoading label="Đang tải bộ đề…" />
         ) : !filtered.length ? (
@@ -631,12 +631,14 @@ export function ExamAuthoringDetailPage() {
                   : undefined
               }
             />
-            <ListPagination compact
-              label="Phân trang bộ đề"
-              page={currentPage}
-              pageCount={pageCount}
-              onPageChange={setPage}
-            />
+            {pageCount > 1 && (
+              <RowListPagination
+                label="Phân trang bộ đề"
+                page={currentPage}
+                pageCount={pageCount}
+                onPageChange={setPage}
+              />
+            )}
           </>
         )}
       </section>
@@ -718,7 +720,7 @@ export function ExamAuthoringDetailPage() {
                         {sec.authoringGuidelineNotes}
                       </p>
                     )}
-                    <div className="mt-2 divide-y divide-[#EEF3F8]">
+                    <div className={cn(ds.dividedRows, 'mt-2')}>
                       {sec.slots.map((slot) => {
                         const slotArchetype = normalizeQuestionArchetype(slot.archetypeCode)
                         const slotMeta = getArchetypeMeta(slotArchetype)
@@ -850,6 +852,8 @@ export function ExamAuthoringDetailPage() {
         <ExamPaperReviewDrawer
           key={selected.id}
           paper={selected}
+          position={selectedIndex >= 0 ? (selectedIndex + 1) + "/" + filtered.length : undefined}
+          sidePanel
           courseCode={prep.courseCode}
           author={user?.fullName ?? 'Bạn'}
           clos={data.clos}
@@ -966,13 +970,13 @@ export function ExamAuthoringDetailPage() {
               ? `Bạn có ${ready.length} bản nháp hoàn chỉnh (chỉ tiêu còn thiếu ${neededCount} bộ đề). Chọn đúng các bộ đề muốn gửi; các bản nháp còn lại vẫn được giữ ở trạng thái nháp.`
               : 'Chọn bộ đề để gửi trưởng bộ môn duyệt.'}
           </p>
-          <div className="divide-y divide-[#CBD8E6] overflow-hidden rounded-xl border border-[#9EB7D2] bg-white">
+          <div className={cn(ds.dividedRows, 'overflow-hidden rounded-xl border border-[#9EB7D2] bg-white')}>
             {ready.map((p) => (
               <label
                 key={p.id}
                 className={cn(
                   'flex cursor-pointer items-center gap-3 p-3 transition-colors',
-                  submitIds.includes(p.id) ? 'bg-[#E7F3FB]' : 'bg-white hover:bg-[#F4FBFD]',
+                  submitIds.includes(p.id) ? 'bg-[#E7F3FB]' : cn('bg-white', ds.listRowHover),
                   busy && 'cursor-wait',
                 )}
               >

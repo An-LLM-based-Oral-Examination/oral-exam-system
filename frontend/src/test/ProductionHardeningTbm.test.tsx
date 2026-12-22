@@ -794,7 +794,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.queryByText(/Phần 1:\s*Phần 1:/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Thêm câu vào ngân hàng' })).toBeEnabled()
 
-    fireEvent.click(screen.getByText('Lịch sử xử lý'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Lịch sử xử lý' }))
     expect(await screen.findByText(/Cập nhật bộ đề/)).toBeInTheDocument()
     expect(screen.getByText(/Thu hồi bàn giao/)).toBeInTheDocument()
   })

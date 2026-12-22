@@ -14,7 +14,8 @@ public sealed record StartExamTicketCommand(
     DateTime AtUtc,
     string? DeviceId,
     string? KioskSessionToken,
-    string? KioskVersion = null) : IRequest<Result<StartExamTicketResponse>>;
+    string? KioskVersion = null,
+    bool SupportsRecovery = false, bool RequireApproval = false) : IRequest<Result<StartExamTicketResponse>>;
 
 public sealed record StartExamTicketResponse(
     Guid TicketId,
@@ -100,10 +101,18 @@ public sealed class StartExamTicketCommandHandler(
                     request.DeviceId,
                     request.KioskSessionToken,
                     requireSessionToken: true,
-                    requireBoundDevice: true);
+                    requireBoundDevice: true, requiresExamAccess: true);
                 if (deviceError is not null)
                 {
                     return Result<StartExamTicketResponse>.Failure(deviceError);
+                }
+
+                // Protect the ticket even if connectivity is lost before the first recovery poll.
+                if (request.RequireApproval && ticket.ResumeState is null) ticket.ResumeState = "ACTIVE";
+                if ((request.SupportsRecovery || request.RequireApproval) && ticket.LastSyncAt is null)
+                {
+                    ticket.LastSyncAt = nowUtc;
+                    await context.SaveChangesAsync(ct);
                 }
 
                 var outcome = await TicketSectionClockHelper.InitializeOrFastForwardSectionsAsync(

@@ -60,6 +60,8 @@ public sealed class AuditEvidenceItemDto
     public List<AuditFollowUpEvidenceItemDto>? FollowUpItems { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
     public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+    /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
+    public string? PronunciationAssessmentStatus { get; set; }
 }
 
 public sealed class PronunciationPhonemeIssueEvidenceDto
@@ -187,6 +189,8 @@ public sealed class AuditMainSubmissionEvidenceItemDto
     public List<AuditCriterionEvidenceItemDto>? CriterionDetails { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
     public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+    /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
+    public string? PronunciationAssessmentStatus { get; set; }
 }
 
 public sealed record OfficialExamAudioPlaybackUrlResponse(
@@ -231,6 +235,8 @@ public sealed class AuditFollowUpEvidenceItemDto
     public DualModelGradingSummaryDto? DualModelGrading { get; set; }
     public List<EvidenceTimelineMarkerDto> TimelineMarkers { get; set; } = new();
     public PronunciationAssessmentEvidenceDto? PronunciationAssessment { get; set; }
+    /// <summary>AVAILABLE | NOT_ENABLED | PENDING | NO_SPEECH | SERVICE_ERROR (xem PronunciationAssessmentStatuses). Additive, tương thích ngược.</summary>
+    public string? PronunciationAssessmentStatus { get; set; }
 }
 
 /// <summary>
@@ -322,7 +328,8 @@ public sealed record SemesterEligibleExamCourseDto(
     string? ExistingSessionStatus,
     SemesterCourseAttemptSessionSummaryDto? FeSession = null,
     SemesterCourseAttemptSessionSummaryDto? ReSession = null,
-    string ExamDistributionMode = "UNIQUE_PER_STUDENT");
+    string ExamDistributionMode = "UNIQUE_PER_STUDENT",
+    int? ActiveExamStructureDurationMinutes = null);
 
 public sealed class BatchCreateOfficialExamSessionCourseItemDto
 {
@@ -954,7 +961,9 @@ public sealed record StudentWorkstationTicketResponse(
     string DirectCheckInVerificationStatus = OralExamination.Domain.Enums.DirectCheckInVerificationStatus.None,
     DateTime? DirectCheckInVerificationRequestedAtUtc = null,
     DateTime? DirectCheckInVerificationConfirmedAtUtc = null,
-    string? ExamDistributionMode = null);
+    string? ExamDistributionMode = null,
+    string? ResumeState = null,
+    int CompensatedSeconds = 0);
 
 public sealed record OfficialExamTicketStateResponse(
     Guid TicketId,

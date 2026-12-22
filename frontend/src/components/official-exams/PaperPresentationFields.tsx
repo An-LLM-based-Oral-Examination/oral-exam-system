@@ -1,6 +1,7 @@
 import { RequiredMark } from '@/components/common/RequiredMark'
 import { readPresentation, mergePresentation } from '@/lib/paperPresentation'
-import type { QuestionSlot } from '@/lib/examPaperAuthoring'
+import { slotRequiresAudio, type QuestionSlot } from '@/lib/examPaperAuthoring'
+import { normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 
 type Props = {
   slot: QuestionSlot
@@ -15,7 +16,8 @@ export function PaperPresentationFields({ slot, disabled, error, onChange }: Pro
   const card = readPresentation(raw)
   const update = (changes: Partial<typeof card>) => onChange(mergePresentation(raw, changes))
   const roles = slot.roleplayRules
-  if (slot.questionTypeCode === 'READING_MULTI_ORAL')
+  const archetype = normalizeQuestionArchetype(slot.archetypeCode ?? slot.question.archetypeCode)
+  if (archetype === 'STIMULUS_MULTI_ORAL' && !slotRequiresAudio(slot))
     return (
       <label className="block text-sm font-semibold">
         Dạng bài đọc
@@ -33,7 +35,7 @@ export function PaperPresentationFields({ slot, disabled, error, onChange }: Pro
         )}
       </label>
     )
-  if (slot.questionTypeCode !== 'AI_ROLEPLAY' && !roles) return null
+  if (archetype !== 'AI_ROLEPLAY' && !roles) return null
   return (
     <fieldset
       disabled={disabled}

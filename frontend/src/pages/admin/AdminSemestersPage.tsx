@@ -319,25 +319,6 @@ export function AdminSemestersPage() {
                     ? 'Thử thay đổi từ khóa tìm kiếm hoặc trạng thái học kỳ.'
                     : 'Tạo học kỳ đầu tiên để quản lý danh mục môn mở và lớp học.'
                 }
-                action={
-                  hasActiveFilters ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        searchInput.reset('')
-                        resetParams(['q', 'status'])
-                      }}
-                      className={adminUi.btnSecondary}
-                    >
-                      Xóa bộ lọc
-                    </button>
-                  ) : (
-                    <button type="button" onClick={handleOpenCreate} className={adminUi.btnPrimary}>
-                      <Plus className="size-4" strokeWidth={1.9} aria-hidden="true" />
-                      Thêm học kỳ mới
-                    </button>
-                  )
-                }
               />
             </div>
           )

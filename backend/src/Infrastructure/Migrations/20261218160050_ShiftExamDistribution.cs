@@ -103,6 +103,27 @@ namespace OralExamination.Infrastructure.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // Pre-check: index uq_tickets_shift_session_set bản cũ (mọi vé, không loại SHARED) sẽ nổ 23505 nếu phòng thi
+            // đã có >= 2 vé chung một bộ đề (chế độ SHARED_PER_SHIFT cho ENT/PEN). Chặn sớm với hướng dẫn khôi phục rõ ràng.
+            migrationBuilder.Sql("""
+                DO $$
+                DECLARE
+                    duplicate_rooms integer;
+                BEGIN
+                    SELECT count(*) INTO duplicate_rooms FROM (
+                        SELECT shift_id, session_set_id
+                        FROM student_exam_tickets
+                        WHERE session_set_id IS NOT NULL
+                        GROUP BY shift_id, session_set_id
+                        HAVING count(*) > 1
+                    ) duplicated;
+                    IF duplicate_rooms > 0 THEN
+                        RAISE EXCEPTION 'Cannot revert ShiftExamDistribution: % room/paper pair(s) in student_exam_tickets share one exam set inside the same room (SHARED_PER_SHIFT data). The previous unique index uq_tickets_shift_session_set cannot be rebuilt without losing exam paper assignments. Do NOT delete tickets to force the rollback: restore the database from the backup taken before applying 20261218160050_ShiftExamDistribution, or keep this migration applied and roll forward instead.', duplicate_rooms
+                            USING ERRCODE = '23505', CONSTRAINT = 'uq_tickets_shift_session_set';
+                    END IF;
+                END $$;
+                """);
+
             migrationBuilder.Sql("""
                 DROP TRIGGER validate_exam_distribution ON student_exam_tickets;
                 DROP FUNCTION validate_exam_distribution();

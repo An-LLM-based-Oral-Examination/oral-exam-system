@@ -8,6 +8,7 @@ namespace OralExamination.Application.Features.OfficialExams.DTOs;
 
 public sealed class ExamSetDto
 {
+    public decimal? OverallSimilarityPercent { get; set; }
     public PaperSimilarityReport? Similarity { get; set; }
     public Guid Id { get; set; }
     public Guid? AssignmentId { get; set; }

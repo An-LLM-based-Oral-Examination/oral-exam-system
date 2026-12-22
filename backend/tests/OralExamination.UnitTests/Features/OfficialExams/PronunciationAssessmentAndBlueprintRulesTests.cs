@@ -743,12 +743,12 @@ public class PronunciationAssessmentAndBlueprintRulesTests
             })
             .Build();
 
-        // 1. Khi env không set -> giữ nguyên mặc định an toàn Enabled=false, EnabledCoursePrefixes=["ENT"]
+        // 1. Khi env không set -> giữ nguyên mặc định an toàn Enabled=false, EnabledCoursePrefixes=["ENT","PEN"]
         var defaultOpts = new AzureSpeechOptions();
         DependencyInjection.ApplyAzureSpeechConfiguration(defaultOpts, config, _ => null);
         defaultOpts.Enabled.Should().BeFalse();
         defaultOpts.SubscriptionKey.Should().BeEmpty();
-        defaultOpts.EnabledCoursePrefixes.Should().Equal("ENT");
+        defaultOpts.EnabledCoursePrefixes.Should().Equal("ENT", "PEN");
 
         // 2. Khi .env nạp AZURE_SPEECH_* -> PHẢI ghi đè được giá trị mặc định trong appsettings.json
         var envVars = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -971,8 +971,8 @@ public class PronunciationAssessmentAndBlueprintRulesTests
         resFallback.Details.Single(d => d.CriterionId == "c-pron").Score.Should().Be(1.88m, "when Gemini fell back to text-only, 80/20 MUST be disabled -> 50/50");
 
         // 3. Single-model Gemini: giữ XML containment & ép 0.0/IsSuspicious/FollowUpPrompt=null khi Prompt Injection nhiều khoảng trắng,
-        //    bơm acoustic block cho môn SE, và xóa FollowUpPrompt khi lệch Azure
-        var singleHandler = new InlineStubHttpHandler((_, _) => GeminiEnvelope(BuildJson(5.5m, 0.75m, "Should be cleared")));
+        //    bơm acoustic block cho môn SE, và đánh dấu hậu kiểm [AZURE_PRONUNCIATION_DELTA] nhưng vẫn bảo toàn FollowUpPrompt
+        var singleHandler = new InlineStubHttpHandler((_, _) => GeminiEnvelope(BuildJson(5.5m, 0.75m, "Should be preserved")));
         var singleGemini = new GeminiAiGradingService(new HttpClient(singleHandler), cfg, NullLogger<GeminiAiGradingService>.Instance);
 
         var injectedResult = await singleGemini.GradeAnswerAsync(new AiGradingRequest
@@ -1002,7 +1002,7 @@ public class PronunciationAssessmentAndBlueprintRulesTests
         singleHandler.Calls[0].Body.Should().Contain("<ACOUSTIC_PRONUNCIATION_REPORT>");
         seWithAcoustic.IsSuspicious.Should().BeTrue();
         seWithAcoustic.SuspiciousReason.Should().Contain("[AZURE_PRONUNCIATION_DELTA]");
-        seWithAcoustic.FollowUpPrompt.Should().BeNull("FollowUpPrompt must be cleared when [AZURE_PRONUNCIATION_DELTA] flags suspicious");
+        seWithAcoustic.FollowUpPrompt.Should().Be("Should be preserved", "Azure pronunciation delta flags lecturer audit without aborting student follow-up");
     }
 
     [Fact(DisplayName = "PA-15: OfficialExamGradingWorker gộp SuspiciousReason bằng ' | ', khôi phục transcript từ Azure & cho phép Whisper rỗng khi có audio gốc")]

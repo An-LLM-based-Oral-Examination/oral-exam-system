@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Eye, FileText, SlidersHorizontal, UserRound } from 'lucide-react'
@@ -36,7 +37,7 @@ import { adminUi } from '@/pages/admin/components/adminUi'
 
 function formatDateTime(raw: string): string {
   const parsed = new Date(raw)
-  return Number.isNaN(parsed.getTime()) ? raw : parsed.toLocaleString('vi-VN')
+  return Number.isNaN(parsed.getTime()) ? raw : formatViDateTime(parsed)
 }
 
 function getActionBadgeClass(action: string): string {
@@ -427,21 +428,6 @@ export function AdminAuditLogsPage() {
                 hasActiveFilters
                   ? 'Bộ lọc đối tượng và hành động so khớp chính xác theo mã.'
                   : 'Mọi thay đổi tài khoản, học kỳ, cấu hình và thông báo sẽ được ghi nhận tại đây.'
-              }
-              action={
-                hasActiveFilters ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomEntity('')
-                      setCustomAction('')
-                      resetParams(['entity', 'action', 'userId', 'page'])
-                    }}
-                    className={adminUi.btnSecondary}
-                  >
-                    Xóa bộ lọc
-                  </button>
-                ) : undefined
               }
             />
           </div>

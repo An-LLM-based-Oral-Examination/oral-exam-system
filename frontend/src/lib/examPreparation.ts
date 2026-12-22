@@ -1,3 +1,4 @@
+import { formatViDateTime } from '@/lib/formatViDateTime'
 import { userMessage } from '@/lib/userMessage'
 import type { ExamPaper, ExamPreparation } from '@/types/examPreparation.types'
 export const EXAM_PREPARATION_PATH = '/department-head/exam-structures'
@@ -275,9 +276,7 @@ export function preparationError(error: unknown) {
 }
 export function preparationDate(value?: string | null) {
   if (!value || !Number.isFinite(Date.parse(value))) return '—'
-  return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' }).format(
-    new Date(value),
-  )
+  return formatViDateTime(new Date(value), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 export function preparationMatches(item: ExamPreparation, value: string) {
   return (

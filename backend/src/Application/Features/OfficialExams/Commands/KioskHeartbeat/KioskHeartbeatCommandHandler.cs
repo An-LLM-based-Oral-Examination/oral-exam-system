@@ -111,6 +111,8 @@ public sealed class KioskHeartbeatCommandHandler(
         var currentShiftStatus = ticket.Shift.Status;
         var currentIsLocked = ticket.IsLocked;
         var currentExamDeadlineField = ticket.ExamDeadlineUtc;
+        var currentCompensatedSeconds = ticket.CompensatedSeconds;
+        var currentLastSyncAt = ticket.LastSyncAt;
         IReadOnlyList<TicketSectionState> currentSectionStates = ticket.SectionStates.ToList();
         IReadOnlyList<TicketSlotState> currentSlotStates = ticket.SlotStates.ToList();
 
@@ -161,6 +163,8 @@ public sealed class KioskHeartbeatCommandHandler(
                             string ShiftStatus,
                             bool IsLocked,
                             DateTime? ExamDeadlineUtc,
+                            int CompensatedSeconds,
+                            DateTime? LastSyncAt,
                             IReadOnlyList<TicketSectionState> SectionStates,
                             IReadOnlyList<TicketSlotState> SlotStates)?)null;
                     }
@@ -186,6 +190,8 @@ public sealed class KioskHeartbeatCommandHandler(
                             tracked.Shift.Status,
                             tracked.IsLocked,
                             tracked.ExamDeadlineUtc,
+                            tracked.CompensatedSeconds,
+                            tracked.LastSyncAt,
                             (IReadOnlyList<TicketSectionState>)latestSections,
                             (IReadOnlyList<TicketSlotState>)latestSlots);
                     }
@@ -202,6 +208,8 @@ public sealed class KioskHeartbeatCommandHandler(
                         tracked.Shift.Status,
                         tracked.IsLocked,
                         tracked.ExamDeadlineUtc,
+                        tracked.CompensatedSeconds,
+                        tracked.LastSyncAt,
                         outcome.States,
                         outcome.SlotStates ?? []);
                 },
@@ -213,19 +221,26 @@ public sealed class KioskHeartbeatCommandHandler(
                 currentShiftStatus = synced.Value.ShiftStatus;
                 currentIsLocked = synced.Value.IsLocked;
                 currentExamDeadlineField = synced.Value.ExamDeadlineUtc;
+                currentCompensatedSeconds = synced.Value.CompensatedSeconds;
+                currentLastSyncAt = synced.Value.LastSyncAt;
                 currentSectionStates = synced.Value.SectionStates;
                 currentSlotStates = synced.Value.SlotStates;
             }
         }
 
-        var shiftEndUtc = AsUtc(ticket.Shift.EndTime);
+        var shiftEndUtc = AsUtc(
+            currentCompensatedSeconds > 0
+            && currentExamDeadlineField is DateTime compensatedDeadline
+            && compensatedDeadline > ticket.Shift.EndTime
+                ? compensatedDeadline
+                : ticket.Shift.EndTime);
         var rawRemainingSeconds = Math.Floor((shiftEndUtc - nowUtc).TotalSeconds);
         var remainingShiftSeconds = rawRemainingSeconds <= 0
             ? 0
             : (rawRemainingSeconds >= int.MaxValue ? int.MaxValue : (int)rawRemainingSeconds);
 
         var examDeadlineUtc = currentExamDeadlineField.HasValue && ticket.Shift.EndTime != default
-            ? TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, ticket.Shift.EndTime)
+            ? (currentCompensatedSeconds > 0 ? AsUtc(currentExamDeadlineField.Value) : TicketSectionClockHelper.MinUtc(currentExamDeadlineField.Value, shiftEndUtc))
             : (currentExamDeadlineField.HasValue ? AsUtc(currentExamDeadlineField.Value) : (ticket.Shift.EndTime != default ? shiftEndUtc : (DateTime?)null));
         var remainingExamSeconds = TicketSectionClockHelper.ComputeRemainingSeconds(examDeadlineUtc, nowUtc);
         var sectionStateDtos = TicketSectionClockHelper.ToDtos(currentSectionStates, nowUtc);
@@ -249,8 +264,7 @@ public sealed class KioskHeartbeatCommandHandler(
                 or ExamTicketStatus.AiGraded
                 or ExamTicketStatus.Audited
                 or ExamTicketStatus.Published
-            || shiftExpired
-            || examExpired
+            || ((shiftExpired || examExpired) && !currentLastSyncAt.HasValue)
             || !ExamShiftWindow.IsOpenStatus(currentShiftStatus);
 
         var allowMultipleDisplays = ticket.Shift.AllowMultipleDisplays;

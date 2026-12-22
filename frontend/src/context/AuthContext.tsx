@@ -17,6 +17,7 @@ function isWithinActiveExamRoute(): boolean {
   const pathname = window.location.pathname
   return (
     /^\/(in-class-exam|mock-exam|practice|exam)(\/session)?$/.test(pathname) ||
+    /^\/practice\/live(?:\/|$)/.test(pathname) ||
     /^\/classes\/[^/]+/.test(pathname) ||
     /^\/lecturer\/classes\/[^/]+\/(?:in-class-shifts|shifts)\/[^/]+\/results/.test(pathname) ||
     /^\/in-class-shifts\/[^/]+\/results/.test(pathname) ||

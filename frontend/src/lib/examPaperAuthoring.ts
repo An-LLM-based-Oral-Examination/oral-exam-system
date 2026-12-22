@@ -668,6 +668,33 @@ export function questionErrors(
     if (!clips.length || clips.some((key) => !key) || new Set(clips).size !== clips.length)
       errors.items = 'Mỗi câu cần một tệp âm thanh riêng.'
   }
+  const cloze = slotRules?.itemGroups?.[0]
+  if (cloze && cloze.passageCount != null) {
+    const blankPattern = /\[([1-9]\d?):([A-Za-z'-]*_+)\]/
+    const parts = q.content.trim().split(/\r?\n[ \t]*\r?\n/)
+    const blanks = [...q.content.matchAll(/\[([1-9]\d?):([A-Za-z'-]*_+)\]/g)]
+    if (
+      cloze.passageCount < 1 ||
+      cloze.count < cloze.passageCount ||
+      parts.length !== cloze.passageCount ||
+      parts.some((p) => !blankPattern.test(p)) ||
+      items.length !== cloze.count ||
+      blanks.length !== cloze.count ||
+      blanks.some(([, number, hint], i) => {
+        const target = items[i]?.promptText.trim()
+        return (
+          Number(number) !== i + 1 ||
+          !target ||
+          !/^[A-Za-z'-]+$/.test(target) ||
+          !target.startsWith(hint.replace(/_+$/, '')) ||
+          target.length !== hint.length ||
+          target !== items[i]?.expectedAnswer.trim()
+        )
+      })
+    ) {
+      errors.content = 'Mỗi đoạn cần ít nhất một chỗ khuyết. Kiểm tra tổng số từ và thứ tự gợi ý.'
+    }
+  }
   const configError =
     validateAuthoringConfigJson(paperConfig(q.authoringConfigJson, slotRules?.itemGroups)) ??
     roleError(q.authoringConfigJson, slotRules?.roleplayRules)
@@ -694,7 +721,7 @@ export function questionErrors(
     errors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.0.'
   return errors
 }
-function keyPoints(raw?: string) {
+export function parsePaperKeyPoints(raw?: string) {
   try {
     const result: unknown = JSON.parse(raw ?? '[]')
     return Array.isArray(result) ? result.filter((v): v is string => typeof v === 'string') : []
@@ -713,7 +740,7 @@ export function savedQuestion(q: PaperQuestion): PaperQuestionDraft {
     sampleAnswer: q.sampleAnswer ?? '',
     imageUrl: q.imageUrl ?? '',
     imageDescription: q.imageDescription ?? '',
-    keyPoints: keyPoints(q.keyPoints),
+    keyPoints: parsePaperKeyPoints(q.keyPoints),
     cloId: q.cloId ?? '',
     questionTypeId: q.questionTypeId ?? null,
     archetypeCode: q.archetypeCode ? normalizeQuestionArchetype(q.archetypeCode) : undefined,

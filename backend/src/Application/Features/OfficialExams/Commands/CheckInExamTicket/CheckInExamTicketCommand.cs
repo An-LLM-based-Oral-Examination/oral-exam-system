@@ -10,4 +10,4 @@ public sealed record CheckInExamTicketCommand(
     string? RemoteIpAddress,
     DateTime AtUtc,
     string? DeviceId = null,
-    string? KioskVersion = null) : IRequest<Result<ExamTicketResponse>>;
+    string? KioskVersion = null, bool SealedRetry = false) : IRequest<Result<ExamTicketResponse>>;

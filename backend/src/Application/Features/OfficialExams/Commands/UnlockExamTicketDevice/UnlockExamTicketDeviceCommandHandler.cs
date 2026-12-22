@@ -64,7 +64,7 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 }
 
                 var currentUtc = _clock.GetUtcNow().UtcDateTime;
-                if (!ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc))
+                if (!ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc, ExamShiftWindow.EndFor(ticket)))
                 {
                     return Result<UnlockExamTicketDeviceResponse>.Failure(
                         "CONFLICT: Ca thi không còn trong khung giờ mở hoặc đã quá 2 phút ân hạn, không thể mở khóa thiết bị BYOD.");
@@ -88,6 +88,8 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         "CONFLICT: Vé thi hiện chưa được gắn với thiết bị BYOD nào.");
                 }
 
+                if (ticket.PendingAnswerCount > 0 || await RecoveryGate.BlocksTransfer(context, ticket.Id, ct))
+                    return Result<UnlockExamTicketDeviceResponse>.Failure("CONFLICT: Cần đối soát dữ liệu chưa nhận hoặc sự cố trên máy cũ trước khi đổi thiết bị.");
                 var previousDeviceId = ticket.DeviceId;
                 var previousStatus = ticket.Status;
                 var latestAntiCheatOccurredAt = await context.ExamAntiCheatLogs

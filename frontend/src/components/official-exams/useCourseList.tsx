@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { SearchField } from '@/components/common/SearchField'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
-import { ListPagination } from '@/components/common/ListPagination'
+import { RowListPagination } from '@/components/common/ListPagination'
 
 const pageSize = 5
 
@@ -54,8 +54,7 @@ export function useCourseList<T>(
       />
     ),
     pagination: pageCount > 1 && (
-      <ListPagination
-        compact
+      <RowListPagination
         label="Phân trang danh sách"
         page={current}
         pageCount={pageCount}

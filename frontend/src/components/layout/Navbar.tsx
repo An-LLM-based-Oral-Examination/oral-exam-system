@@ -117,8 +117,6 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
     user?.id ?? null,
   )
   const page =
-    (location.pathname === ROUTE_PATHS.lecturer.dashboard && location.hash === '#assigned-courses'
-      ? { label: 'Môn được phân công', icon: BookOpen } : undefined) ??
     (location.pathname === ROUTE_PATHS.lecturer.questionBank && new URLSearchParams(location.search).get('view') === 'bank'
       ? PAGE_META[ROUTE_PATHS.departmentHead.questionBank] : undefined) ??
     (location.pathname === '/department-head/exam-structures' && ['bank', 'curation'].includes(new URLSearchParams(location.search).get('view') ?? '')
@@ -211,6 +209,7 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
         {hasNotifications && (
           <div id="student-notification-drawer">
             <StudentNotificationDrawer
+              useStatusTabs={isStudent || normalizedRole === 'Instructor' || normalizedRole === 'DepartmentHead'}
               open={isNotificationOpen}
               onClose={() => setIsNotificationOpen(false)}
               notifications={notifications.items}

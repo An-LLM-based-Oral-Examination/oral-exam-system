@@ -16,14 +16,18 @@ export function BlueprintSections({
   courseCode,
   collapsible = true,
   showSectionPoints = false,
+  numberSections = showSectionPoints,
   renderRules,
+  renderMetadata,
   renderDrawerQuestion,
 }: {
   blueprint: OfficialBlueprintDto
   courseCode?: string
   collapsible?: boolean
   showSectionPoints?: boolean
+  numberSections?: boolean
   renderDrawerQuestion?: (slot: OfficialBlueprintSlotDto, metadata: string[]) => ReactNode
+  renderMetadata?: (slot: OfficialBlueprintSlotDto) => ReactNode
   renderRules?: (slot: OfficialBlueprintSlotDto) => ReactNode
 }) {
   const drawer = Boolean(renderDrawerQuestion)
@@ -106,7 +110,7 @@ export function BlueprintSections({
               {tabbed
                 ? section.title?.replace(/^phần\s+\d+\s*[:.–—-]?\s*/i, '').trim() ||
                   'Phần ' + section.orderIndex
-                : showSectionPoints
+                : numberSections
                   ? formatSectionHeading(section.orderIndex, section.title)
                   : section.title}
             </h4>
@@ -185,7 +189,7 @@ export function BlueprintSections({
               Phần này chưa có câu hỏi.
             </p>
           )}
-          <ul className={drawer ? 'divide-y divide-[#C6D9ED]' : 'divide-y divide-[#D6E4F0] px-4'}>
+          <ul className={cn(ds.dividedRows, !drawer && 'px-4')}>
             {[...section.slots]
               .sort((a, b) => a.globalOrderIndex - b.globalOrderIndex)
               .map((slot) => {
@@ -224,7 +228,9 @@ export function BlueprintSections({
                       <p className="text-sm font-semibold wrap-anywhere text-[#0F2854]">
                         {slot.questionTypeName}
                       </p>
-                      {slotMetaParts.length > 0 && <p>{slotMetaParts.join(' · ')}</p>}
+                      {renderMetadata
+                        ? renderMetadata(slot)
+                        : slotMetaParts.length > 0 && <p>{slotMetaParts.join(' · ')}</p>}
                       {slot.scoringRuleNotes?.trim() && (
                         <p className="rounded-lg border border-[#DCE8F2] bg-[#F8FBFD] px-2.5 py-1.5 text-xs whitespace-pre-wrap text-[#1E3A5F]">
                           <strong className="text-[#0F2854]">Quy chế chấm riêng: </strong>

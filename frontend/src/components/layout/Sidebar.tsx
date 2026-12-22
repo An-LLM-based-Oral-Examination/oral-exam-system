@@ -94,7 +94,6 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
   ],
   Instructor: [
     { label: 'Tổng quan', path: ROUTE_PATHS.lecturer.dashboard, icon: LayoutDashboard, end: true },
-    { label: 'Môn được phân công', path: ROUTE_PATHS.lecturer.dashboard + '#assigned-courses', icon: BookOpen },
     { label: 'Quản lý lớp học', path: ROUTE_PATHS.lecturer.classes, icon: UsersRound },
     { group: 'Quản lý câu hỏi', label: 'Câu hỏi của tôi', path: ROUTE_PATHS.lecturer.questionBank, icon: PenLine },
     { group: 'Quản lý câu hỏi', label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.lecturer.questionBank + '?view=bank', icon: BookOpenCheck },
@@ -109,7 +108,7 @@ const PORTAL_NAVIGATION: Record<CanonicalRole, InstructorNavigationItem[]> = {
     { group: 'Quản lý câu hỏi', label: 'Ngân hàng câu hỏi', path: ROUTE_PATHS.departmentHead.questionBank, icon: BookOpenCheck },
     { group: 'Quản lý đề thi', label: 'Chuẩn bị đề', path: '/department-head/exam-structures', icon: ClipboardList },
     { group: 'Quản lý đề thi', label: 'Ngân hàng đề', path: '/department-head/exam-structures?view=bank', icon: BookOpen },
-    { label: 'Hiệu chuẩn điểm AI', path: ROUTE_PATHS.departmentHead.aiCalibration, icon: Activity },
+    // Tạm ẩn Hiệu chuẩn điểm AI trên sidebar trưởng bộ môn.
   ],
   ExaminationOfficer: [
     { label: 'Tổng quan', path: '/examination-officer/dashboard', icon: LayoutDashboard, end: true },
@@ -344,7 +343,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                   const [base, query] = path.split('?')
                   const hasViews = base === ROUTE_PATHS.lecturer.questionBank || base === '/department-head/exam-structures'
                   const active = location.pathname === ROUTE_PATHS.lecturer.dashboard
-                    ? path === location.pathname + (location.hash === '#assigned-courses' ? location.hash : '')
+                    ? path === location.pathname
                     : (base === '/practice' && location.pathname === '/practice/session') ||
                       (base === '/classes' && location.pathname === '/in-class-exam') ||
                       (location.pathname === base || (!end && location.pathname.startsWith(base + '/'))) &&
@@ -358,7 +357,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                   }
                   if (path === ROUTE_PATHS.departmentHead.questionReview && location.pathname === ROUTE_PATHS.departmentHead.questionBank)
                     to += navigation?.reviewSearch ?? ''
-                  const count = query ? 0 : badges[path] ?? 0
+                  const count = badges[path] ?? 0
                   const startsSection = index > 0 && group !== visibleNavigation[index - 1].group
                   const needsReview = path === ROUTE_PATHS.lecturer.audit ||
                     path === ROUTE_PATHS.lecturer.appeals ||
@@ -367,7 +366,7 @@ export function Sidebar({ collapsed, mobileOpen, onCollapse, onMobileClose }: Si
                     <div key={path}>
                       {startsSection && (
                         <div aria-hidden="true" className="pt-1.5 pb-3">
-                          <div className="h-px bg-[#4988C4]/35" />
+                          <div className="border-t border-[#4988C4]/35" />
                         </div>
                       )}
                       {group && (startsSection || index === 0) && (

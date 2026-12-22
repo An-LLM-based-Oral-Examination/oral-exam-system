@@ -521,8 +521,8 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
             .Should().ThrowAsync<HubException>().WithMessage("*FORBIDDEN*");
     }
 
-    // 6. P1-06: UpdateInClassShift giữ cấu hình CLO khi giảm số câu và chặn SELECTED_POOL.
-    [Fact(DisplayName = "P1-06: UpdateInClassShift giữ nhiều CLO hơn số câu/SV và chặn legacy SELECTED_POOL")]
+    // 6. P1-06: UpdateInClassShift chặn 422 khi số CLO > số câu/SV và chặn SELECTED_POOL legacy.
+    [Fact(DisplayName = "P1-06: UpdateInClassShift chặn 422 khi nhiều CLO hơn số câu/SV và chặn legacy SELECTED_POOL")]
     public async Task P1_06_UpdateInClassShift_StoresSelectedClos_AndBlocksLegacySelectedPool()
     {
         await using var db = CreateDbContext();
@@ -555,15 +555,16 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         var handler = new UpdateInClassShiftCommandHandler(db);
 
-        // 1. Giữ cả 2 CLO khi đề có 1 câu/SV.
+        // 1. Chặn 422 khi số CLO (2) > số câu/SV (1).
         var selectedCloRes = await handler.Handle(new UpdateInClassShiftCommand(
             lecturer.Id, shift.Id, "Ca vượt CLO", shift.StartTime, shift.EndTime,
             QuestionPoolMode: "SELECTED_CLOS", TotalQuestionsPerStudent: 1,
             SelectedDifficulties: ["easy"], SelectedCloIds: [clo1.Id, clo2.Id]), CancellationToken.None);
 
-        selectedCloRes.IsSuccess.Should().BeTrue();
-        shift.TotalQuestionsPerStudent.Should().Be(1);
-        InClassShiftPoolConfig.ParseGuidList(shift.SelectedCloIdsJson).Should().Equal(clo1.Id, clo2.Id);
+        selectedCloRes.IsSuccess.Should().BeFalse();
+        selectedCloRes.Error.Should().StartWith("UNPROCESSABLE:");
+        selectedCloRes.Error.Should().Contain("không được lớn hơn số câu hỏi mỗi sinh viên");
+        shift.ShiftName.Should().Be("Ca gốc");
 
         // 2. Chuyển sang SELECTED_POOL legacy -> bị chặn
         var legacyRes = await handler.Handle(new UpdateInClassShiftCommand(
@@ -2071,6 +2072,7 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
         public DbSet<OfficialExamSessionSet> OfficialExamSessionSets => inner.OfficialExamSessionSets;
         public DbSet<OfficialExamCandidate> OfficialExamCandidates => inner.OfficialExamCandidates;
         public DbSet<RealExamSessionShift> RealExamSessionShifts => inner.RealExamSessionShifts;
+        public DbSet<ExamRecoveryIncident> ExamRecoveryIncidents => inner.ExamRecoveryIncidents;
         public DbSet<StudentExamTicket> StudentExamTickets => inner.StudentExamTickets;
         public DbSet<TicketSectionState> TicketSectionStates => inner.TicketSectionStates;
         public DbSet<TicketSlotState> TicketSlotStates => inner.TicketSlotStates;

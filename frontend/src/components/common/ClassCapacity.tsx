@@ -23,13 +23,13 @@ export function ClassCapacity({ enrolledCount, maxStudents }: {
         </span>
       </div>
       {maxStudents != null && maxStudents > 0 && (
-        <div className="h-2 overflow-hidden rounded-full bg-[#E7F3FB] ring-1 ring-[#9EB7D2]">
+        <div className="overflow-hidden rounded-full progress-track">
           <div
             className={cn(
               'h-full rounded-full transition-[width] duration-300',
               nearlyFull
-                ? 'bg-[linear-gradient(90deg,#e3a23a,#c26a12)]'
-                : 'bg-[linear-gradient(90deg,#4988C4,#1C4D8D)]',
+                ? 'progress-fill-warning'
+                : 'progress-fill',
             )}
             style={{ width: `${Math.max(fillRatio * 100, enrolledCount > 0 ? 8 : 0)}%` }}
           />

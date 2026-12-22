@@ -82,7 +82,8 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
         // không đưa chuỗi rỗng sang OpenAI Judge B (chỉ đọc text) mà chấm trực tiếp bằng Gemini Audio-Native và đánh dấu hậu kiểm.
         if (!hasNonEmptyTranscript
             && hasAudioNativePayload
-            && string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase))
+            && (string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.AudioNativeRubric, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(request.GradingMode, Domain.Enums.SlotGradingMode.CrossBlockCheck, StringComparison.OrdinalIgnoreCase)))
         {
             var audioOnlyResult = await _geminiService.GradeAudioNativeAsync(
                 request,
@@ -316,6 +317,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             activeEvalB.Grounding,
             preferAudioNativeJudgeForPronunciation: useAudioPronunciationWeight);
 
+        var isBlockingSuspicious = isSuspicious;
         var (azureDiscrepant, azureDiscrepancyReason) = AiGradingReliabilityEvaluator.EvaluatePronunciationAzureDiscrepancy(
             request.Criteria,
             weighted.Details,
@@ -356,11 +358,13 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             }
 
             isSuspicious = true;
+            isBlockingSuspicious = true;
         }
 
-        // Compute Follow-Up prompt BEFORE 5% QA Random Sampling so sampled high-confidence answers still keep follow-up questions.
+        // Compute Follow-Up prompt BEFORE 5% QA Random Sampling so sampled high-confidence answers
+        // and answers flagged solely by [AZURE_PRONUNCIATION_DELTA] still keep follow-up questions.
         string? followUpPrompt = null;
-        if (!isSuspicious && finalScore > 0.0m)
+        if (!isBlockingSuspicious && finalScore > 0.0m)
         {
             var weakestCriterion = FindWeakestCriterion(request.Criteria, weighted.Details);
             var candidatePrompt = !string.IsNullOrWhiteSpace(activeEvalA.Result.FollowUpPrompt)
@@ -503,6 +507,14 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
                 : "Đã chấm điểm tạm thời bằng mô hình Gemini do hệ thống OpenAI gián đoạn; kết quả sẽ được Giảng viên hậu kiểm.")
             : survivingEval.Result.Feedback.Trim();
 
+        var preservedFollowUpPrompt =
+            string.Equals(request.QuestionArchetype, Domain.Enums.QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase)
+            && finalScore > 0m
+            && !survivingEval.Result.IsSuspicious
+            && !string.IsNullOrWhiteSpace(survivingEval.Result.FollowUpPrompt)
+                ? survivingEval.Result.FollowUpPrompt.Trim()
+                : null;
+
         return new AiGradingResult
         {
             Score = finalScore,
@@ -511,7 +523,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             SuspiciousReason = suspiciousReason,
             CotTrace = cotTrace,
             Feedback = feedback,
-            FollowUpPrompt = null,
+            FollowUpPrompt = preservedFollowUpPrompt,
             Details = survivingEval.Result.Details
         };
     }
@@ -548,7 +560,7 @@ public sealed class DualModelGradingOrchestrator : IAiGradingService, IAudioNati
             SuspiciousReason = AppendReason(result.SuspiciousReason, azureReason),
             CotTrace = result.CotTrace,
             Feedback = result.Feedback,
-            FollowUpPrompt = null,
+            FollowUpPrompt = result.FollowUpPrompt,
             Details = result.Details
         };
     }

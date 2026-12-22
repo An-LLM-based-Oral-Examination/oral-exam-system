@@ -6,6 +6,8 @@ import { proctorService } from '@/services/proctor.service'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ShiftAttendanceMonitor } from '@/types/proctor.types'
 
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+
 vi.mock('@/services/proctor.service', () => ({
   proctorService: {
     getShiftAttendance: vi.fn(),
@@ -193,7 +195,7 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     expect(within(inspector).getByText('SV Auto Lock')).toBeInTheDocument()
     expect(unlockButtons).toHaveLength(1)
     expect(suspendButtons).toHaveLength(1)
-    expect(unlockButtons[0]).toBeEnabled()
+    await waitFor(() => expect(unlockButtons[0]).toBeEnabled())
     expect(suspendButtons[0]).toBeEnabled()
 
     // Ghế #02 (isSuspended=true) bị chặn cả Mở khóa máy và Đình chỉ thi
@@ -367,7 +369,9 @@ describe('ExaminationOfficerShiftMonitorPage M4-3 LOCKED ticket actions', () => 
     // Ban đầu Inspector tự chọn ghế ưu tiên #01 (Kiosk tự khóa)
     const inspector = await screen.findByRole('complementary', { name: 'Chi tiết ghế đang chọn' })
     await waitFor(() => expect(within(inspector).getByText('SV Auto Lock')).toBeInTheDocument())
-    expect(within(inspector).getByRole('button', { name: 'Mở khóa máy' })).toBeEnabled()
+    await waitFor(() =>
+      expect(within(inspector).getByRole('button', { name: 'Mở khóa máy' })).toBeEnabled(),
+    )
 
     // Chọn ghế #03 (SE170003 - Đã nộp bài) trên lưới ghế
     fireEvent.click(screen.getByRole('button', { name: /SE170003/ }))

@@ -108,6 +108,7 @@ export interface ExamPreparation {
   examDistributionMode?: import('./officialExam.types').ExamDistributionMode
   isSetCountEstimate?: boolean
   minimumRequiredSetCount?: number
+  maximumRequiredSetCount?: number | null
   suggestedRequiredSetCount?: number
   activeShiftCount?: number
   maxShiftSeats?: number
@@ -197,6 +198,7 @@ export interface ExamPaper {
   yellowOverlapPercent?: number
   redOverlapQuestionCount?: number
   yellowOverlapQuestionCount?: number
+  overallSimilarityPercent?: number | null
   similarity?: PaperSimilarityReport | null
   questions: PaperQuestion[]
 }

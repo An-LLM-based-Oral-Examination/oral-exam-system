@@ -1763,6 +1763,70 @@ namespace OralExamination.Infrastructure.Migrations
                     b.HasAnnotation("Npgsql:StorageParameter:fillfactor", 80);
                 });
 
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamRecoveryIncident", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CaptureId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("CompensationSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("DetectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("QuestionItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("ReportedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ResolvedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TicketId")
+                        .IsUnique()
+                        .HasFilter("\"Kind\" = 'SESSION_INTERRUPTED' AND \"Status\" IN ('OPEN','FORWARDED','APPROVED')");
+
+                    b.HasIndex("TicketId", "Status");
+
+                    b.ToTable("exam_recovery_incidents", (string)null);
+                });
+
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamSet", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4690,6 +4754,12 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasColumnName("checked_in_at")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<int>("CompensatedSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("compensated_seconds");
+
                     b.Property<string>("DeviceId")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)")
@@ -4780,6 +4850,21 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Property<Guid?>("LastDeviceUnlockedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("last_device_unlocked_by");
+
+                    b.Property<DateTime?>("LastSyncAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_sync_at");
+
+                    b.Property<int>("PendingAnswerCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("pending_answer_count");
+
+                    b.Property<string>("ResumeState")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasColumnName("resume_state");
 
                     b.Property<int>("SeatNumber")
                         .HasColumnType("integer")
@@ -5816,6 +5901,15 @@ namespace OralExamination.Infrastructure.Migrations
                     b.Navigation("QuestionItem");
 
                     b.Navigation("Ticket");
+                });
+
+            modelBuilder.Entity("OralExamination.Domain.Entities.ExamRecoveryIncident", b =>
+                {
+                    b.HasOne("OralExamination.Domain.Entities.StudentExamTicket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("OralExamination.Domain.Entities.ExamSet", b =>

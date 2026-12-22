@@ -1686,13 +1686,13 @@ export function ExamDeliveryDialog({
           </p>
         </div>
         {eligible.length ? (
-          <div className="max-h-72 divide-y divide-[#CBD8E6] overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white">
+          <div className={cn(ds.dividedRows, 'max-h-72 overflow-y-auto rounded-xl border border-[#9EB7D2] bg-white')}>
             {eligible.map((p) => (
               <label
                 key={p.id}
                 className={cn(
                   'flex cursor-pointer items-center gap-3 p-3 text-sm font-bold text-[#0F2854] transition-colors',
-                  selected.includes(p.id) ? 'bg-[#E7F3FB]' : 'hover:bg-[#F4FBFD]',
+                  selected.includes(p.id) ? 'bg-[#E7F3FB]' : ds.listRowHover,
                   busy && 'cursor-wait',
                 )}
               >

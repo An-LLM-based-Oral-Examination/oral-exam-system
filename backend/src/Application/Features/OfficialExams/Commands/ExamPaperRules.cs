@@ -186,7 +186,7 @@ public static class ExamPaperRules
                     return $"VALIDATION: Câu hỏi ở vị trí #{slot.GlobalOrderIndex} không khớp mức độ Bloom ({slot.BloomLevel}) của Slot.";
                 }
 
-                var ruleError = SlotPresentationRules.CheckQuestion(slot, q.AuthoringConfigJson, subItems);
+                var ruleError = SlotPresentationRules.CheckQuestion(slot, q.AuthoringConfigJson, subItems, q.Content);
                 if (ruleError != null) return ruleError;
                 var slotIsTextWriting = string.Equals(slot.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.Ordinal)
                     || string.Equals(slot.GradingMode, SlotGradingMode.TextRubric, StringComparison.Ordinal);
@@ -642,7 +642,7 @@ public static class ExamPaperRules
 
             if (slotId.HasValue && structureSlotById.TryGetValue(slotId.Value, out var targetSlot))
             {
-                var ruleError = SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items ?? []);
+                var ruleError = SlotPresentationRules.CheckQuestion(targetSlot, q.AuthoringConfigJson, q.Items ?? [], q.Content);
                 if (ruleError != null) return ruleError;
                 var slotIsTextWriting = string.Equals(targetSlot.QuestionType?.ArchetypeCode, QuestionArchetype.TextWriting, StringComparison.Ordinal)
                     || string.Equals(targetSlot.GradingMode, SlotGradingMode.TextRubric, StringComparison.Ordinal);
@@ -952,7 +952,7 @@ public static class ExamPaperRules
     /// <summary>
     /// Ghi lịch sử sửa/duyệt/bàn giao Bộ đề hợp nhất vào bảng audit_logs (xóa bảng thừa exam_set_revisions).
     /// </summary>
-    public static async Task Record(IApplicationDbContext db, ExamSet set, Guid actor, string action, string? notes, CancellationToken ct)
+    public static async Task Record(IApplicationDbContext db, ExamSet set, Guid actor, string action, string? notes, CancellationToken ct, Guid? submissionBatchId = null)
     {
         var sequence = await db.AuditLogs.AsNoTracking()
             .CountAsync(a => a.EntityName == "ExamSet" && a.EntityId == set.Id, ct) + 1;
@@ -963,6 +963,7 @@ public static class ExamPaperRules
         var snapshot = JsonSerializer.Serialize(new
         {
             Sequence = sequence,
+            SubmissionBatchId = submissionBatchId,
             Action = action,
             Notes = notes,
             set.Id,
@@ -1102,5 +1103,26 @@ public static class ExamPaperRules
             suggested = mode == ExamDistributionModes.Legacy ? Math.Max(suggested, planned) : suggested + planned;
         }
         return (minimum, suggested, rooms.Count == 0 || useCapacity || candidateCount > assigned);
+    }
+
+    internal static int? MaxAllowedSets(string mode, List<RoomDemand> rooms, int candidateCount)
+    {
+        if (mode == ExamDistributionModes.Legacy)
+            return null;
+
+        var groups = rooms.GroupBy(r => (r.OriginalStart, r.OriginalEnd)).ToList();
+        if (mode == ExamDistributionModes.SharedPerShift)
+            return groups.Count > 0 ? groups.Count : 20;
+
+        if (groups.Count == 0)
+            return Math.Max(OfficialExamRules.MaxSeat, candidateCount);
+
+        var slotPeakCapacitySum = groups.Sum(g =>
+            g.Max(r => Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat))));
+        var totalRoomSeats = rooms.Sum(r =>
+            Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat)));
+        return candidateCount > totalRoomSeats
+            ? slotPeakCapacitySum + (candidateCount - totalRoomSeats)
+            : slotPeakCapacitySum;
     }
 }
