@@ -161,6 +161,7 @@ for (const viewport of [
       const json = (body: unknown) =>
         route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
       const officialBlueprint = { ...blueprint, courseId: E2E_IDS.course, courseCode: 'PRN231', isActive: true, version: 1 }
+      if (path.endsWith('/official-blueprint/versions') && method === 'GET') return json([officialBlueprint])
       if (path.endsWith('/official-blueprint')) return json({ hasBlueprint: true, blueprint: officialBlueprint })
       if (path.endsWith('/exam-set-bank')) return json({
         items: papers.map(p => ({ ...p, questionCount: p.questions.length, expectedQuestionCount: 2,

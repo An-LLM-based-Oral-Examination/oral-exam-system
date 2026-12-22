@@ -352,6 +352,9 @@ test.describe('Area 2 — Academic Foundation, RBAC & Notifications (WAVE-01)', 
     const editDialog = page.getByRole('dialog', { name: 'Sửa CLO2' })
     await editDialog.getByRole('switch', { name: 'Hoạt động' }).click()
     await editDialog.getByRole('button', { name: 'Lưu CLO' }).click()
+    await expect(editDialog).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Sửa CLO2' })).toBeHidden()
+    await page.getByRole('switch', { name: 'Hiện mục đã ngừng' }).click()
     await expect(page.getByRole('listitem').filter({ hasText: 'CLO2' }).getByText('Ngừng sử dụng')).toBeVisible()
 
     await page.getByRole('button', { name: 'Xóa CLO2' }).click()
@@ -859,7 +862,8 @@ test.describe('Area 2 — Academic Foundation, RBAC & Notifications (WAVE-01)', 
     await page.goto('/question-bank', { waitUntil: 'domcontentloaded' })
     await expect(page).toHaveURL(/\/lecturer\/question-bank$/)
     await page.goto('/question-bank/create', { waitUntil: 'domcontentloaded' })
-    await expect(page).toHaveURL(/\/lecturer\/question-bank\/create$/)
+    await expect(page).toHaveURL(/\/lecturer\/question-bank$/)
+    await expect(page.getByRole('dialog', { name: 'Chọn cách tạo câu hỏi' })).toBeVisible()
     await page.goto('/dlq', { waitUntil: 'domcontentloaded' })
     await expect(page).toHaveURL(/\/unauthorized$/)
 
