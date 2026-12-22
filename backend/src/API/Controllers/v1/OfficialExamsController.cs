@@ -44,6 +44,7 @@ using OralExamination.Application.Features.OfficialExams.Commands.ImportExamRost
 using OralExamination.Application.Features.OfficialExams.Commands.ImportSessionCandidates;
 using OralExamination.Application.Features.OfficialExams.Commands.BatchCreateOfficialExamSessions;
 using OralExamination.Application.Features.OfficialExams.Commands.BatchOpenExamShifts;
+using OralExamination.Application.Features.OfficialExams.Commands.ReorganizeSessionShifts;
 using OralExamination.Application.Features.OfficialExams.Commands.AutoAllocateSessionStudents;
 using OralExamination.Application.Features.OfficialExams.DTOs;
 using OralExamination.Application.Features.OfficialExams.Commands.StartExamTicket;
@@ -57,6 +58,7 @@ using OralExamination.Application.Features.OfficialExams.Queries.GetExamSets;
 using OralExamination.Application.Features.OfficialExams.Queries.GetExamShifts;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamEnrollmentEstimate;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamSessions;
+using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamBusySchedules;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamShiftStaff;
 using OralExamination.Application.Features.OfficialExams.Queries.GetOfficialExamTicketState;
 using OralExamination.Application.Features.OfficialExams.Queries.GetSemesterEligibleExamCourses;
@@ -611,6 +613,32 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Lấy danh sách các ca thi đang bận xuyên môn học (loại trừ ca đã hủy hoặc đã kết thúc) để cảnh báo đụng lịch phòng/Giám thị/Giám khảo.
+    /// </summary>
+    [HttpGet("busy-schedules")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(List<BusyScheduleShiftDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetBusySchedules(
+        [FromQuery] Guid? semesterId = null,
+        [FromQuery] Guid? excludeSessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        var result = await _sender.Send(
+            new GetOfficialExamBusySchedulesQuery(actorId.Value, GetActorRole(), semesterId, excludeSessionId),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
     /// Bước 0.2: Khởi tạo hàng loạt kỳ thi chính thức (OfficialExamSession) cho các môn được chọn trong học kỳ, tự động kế thừa cấu trúc đề và Follow-up từ Trưởng Bộ Môn.
     /// </summary>
     [HttpPost("semesters/{semesterId:guid}/sessions/batch")]
@@ -959,6 +987,57 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
+    /// Tổ chức lại nguyên tử các phòng/ca thi chưa mở đề trong đợt thi (Tách sang ca mới, Dồn về ca khác, hoặc Giải tán / Xóa ca kèm xem trước DryRun).
+    /// </summary>
+    [HttpPost("sessions/{sessionId:guid}/shifts/reorganize")]
+    [HttpPost("seasons/{sessionId:guid}/shifts/reorganize")]
+    [Authorize(Roles = "examination_officer")]
+    [ProducesResponseType(typeof(ReorganizeSessionShiftsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ReorganizeSessionShifts(
+        Guid sessionId,
+        [FromBody] ReorganizeSessionShiftsRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        var actorId = GetActorId();
+        if (actorId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (request is null)
+        {
+            return OfficialExamWorkflowProblem("BAD_REQUEST: Nội dung yêu cầu tổ chức lại ca thi không được để trống.");
+        }
+
+        var result = await _sender.Send(
+            new ReorganizeSessionShiftsCommand(
+                actorId.Value,
+                GetActorRole(),
+                sessionId,
+                request.Operation,
+                request.DryRun,
+                request.SourceShiftIds ?? [],
+                request.TargetShiftGroupName,
+                request.TargetStartTime,
+                request.TargetEndTime,
+                request.RoomOverrides,
+                request.DissolveStudentMode,
+                request.RecipientShiftIds,
+                request.ExpandRecipientMaxSeatsUpTo,
+                request.CancelReason,
+                request.RenumberPreOpenShifts),
+            cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
+    }
+
+    /// <summary>
     /// Bước 0.5: Phân bổ ngẫu nhiên (CSPRNG) sinh viên enrolled chưa có vé vào các phòng thi và tự động cân bằng đều sĩ số ở ca thi cuối cùng (chênh lệch &lt;= 1 SV/phòng).
     /// </summary>
     [HttpPost("sessions/{sessionId:guid}/auto-allocate-students")]
@@ -1079,7 +1158,8 @@ public class OfficialExamsController : ControllerBase
     public async Task<IActionResult> DeleteSession(
         Guid id,
         CancellationToken cancellationToken = default,
-        [FromQuery] bool clearUnallocatedCandidates = false)
+        [FromQuery] bool clearUnallocatedCandidates = false,
+        [FromQuery] bool forceCleanDraftSession = false)
     {
         var actorId = GetActorId();
         if (actorId is null)
@@ -1088,7 +1168,12 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new DeleteOfficialExamSessionCommand(actorId.Value, GetActorRole(), id, clearUnallocatedCandidates),
+            new DeleteOfficialExamSessionCommand(
+                actorId.Value,
+                GetActorRole(),
+                id,
+                clearUnallocatedCandidates,
+                forceCleanDraftSession),
             cancellationToken);
 
         return result.IsSuccess ? NoContent() : OfficialExamWorkflowProblem(result.Error);
@@ -1248,7 +1333,8 @@ public class OfficialExamsController : ControllerBase
             request.ShiftName, request.RoomLab, request.StartTime, request.EndTime,
             request.ProctorUserId, request.ExaminerUserId, request.MaxSeats,
             request.CheckInPhotoPolicy, request.AllowMultipleDisplays,
-            request.EnforceUniqueDevice, request.EnableKeyboardLockdown, request.EnableFocusMonitoring), cancellationToken);
+            request.EnforceUniqueDevice, request.EnableKeyboardLockdown, request.EnableFocusMonitoring,
+            request.EvictOverflowToWaitingList), cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }
 
@@ -1846,7 +1932,7 @@ public class OfficialExamsController : ControllerBase
         if (actorId is null) return Unauthorized();
         var actorRole = GetActorRole();
         var result = await _sender.Send(new UpdateExamShiftStatusCommand(
-            actorId.Value, actorRole, id, request?.Status ?? string.Empty), cancellationToken);
+            actorId.Value, actorRole, id, request?.Status ?? string.Empty, request?.Reason), cancellationToken);
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
     }
 

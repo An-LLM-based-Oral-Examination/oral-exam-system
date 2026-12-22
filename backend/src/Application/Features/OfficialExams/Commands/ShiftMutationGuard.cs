@@ -16,7 +16,10 @@ internal static class ShiftMutationGuard
     {
         if (shift.IsExamPublished || shift.PublishedAt.HasValue) return ShiftMutationErrors.Published;
         if (!string.Equals(shift.Status, "scheduled", StringComparison.OrdinalIgnoreCase)) return ShiftMutationErrors.NotScheduled;
-        if (!allowPastStartWhenUnopened && OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime) <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
+        var startCutoffUtc = deleting
+            ? OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime).AddMinutes(-15)
+            : OfficialExamSchedulingHelper.NormalizeUtc(shift.StartTime);
+        if (!allowPastStartWhenUnopened && startCutoffUtc <= DateTime.UtcNow) return ShiftMutationErrors.AlreadyStarted;
         var tickets = context.StudentExamTickets.Where(ticket => ticket.ShiftId == shift.Id);
         if (await context.ExamQuestionSubmissions.AnyAsync(submission => tickets.Any(ticket => ticket.Id == submission.TicketId), cancellationToken))
             return ShiftMutationErrors.HasSubmissions;
@@ -54,6 +57,12 @@ internal static class ShiftMutationGuard
                 || ticket.DeviceLockedAt.HasValue
                 || ticket.DeviceSessionTokenHash != null
                 || ticket.DeviceUnlockCount > 0, cancellationToken))
+        {
+            return true;
+        }
+
+        if (await context.ExamRecoveryIncidents.AsNoTracking().AnyAsync(
+            incident => tickets.Any(ticket => ticket.Id == incident.TicketId), cancellationToken))
         {
             return true;
         }

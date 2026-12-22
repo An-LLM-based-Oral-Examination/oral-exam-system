@@ -407,7 +407,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.click(
       await screen.findByRole('tab', { name: /Tạo Ca & Phòng/i }, { timeout: 3000 }),
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Cập nhật ca' }, { timeout: 3000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
     // Attempt to save while proctor/examiner are null -> blocked client-side, never sends ""
@@ -1002,7 +1002,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(screen.queryByRole('link', { name: /Công bố điểm/i })).not.toBeInTheDocument()
   })
 
-  it('BatchShiftCreatorModal auto-fills available staff on mount, keeps autoFillStaff pure under React.StrictMode, avoids cross-shift busy staff, and accepts 1..40 seats', async () => {
+  it('BatchShiftCreatorModal auto-fills available staff on mount, keeps autoFillStaff pure under React.StrictMode, avoids cross-shift busy staff without busy fallback, and accepts 1..40 seats', async () => {
     render(
       <StrictMode>
         <BatchShiftCreatorModal
@@ -1017,19 +1017,18 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           examiners={[
             { userId: 'examiner-1', fullName: 'Giám khảo 1', detail: 'gk1@fe.edu.vn' },
           ]}
-          existingShifts={[
+          busySchedules={[
             {
-              id: 'other-shift-1',
+              shiftId: 'other-shift-1',
               sessionId: 'session-other',
+              courseId: 'other-course',
+              courseCode: 'PRN231',
               shiftName: 'Ca trùng giờ',
               roomLab: 'Phòng 101',
               startTime: new Date('2026-11-20T08:00').toISOString(),
               endTime: new Date('2026-11-20T09:30').toISOString(),
               proctorUserId: 'proctor-1',
               examinerUserId: 'examiner-other',
-              proctorName: 'Giám thị 1',
-              examinerName: 'Giám khảo khác',
-              status: 'scheduled',
             },
           ]}
           onClose={vi.fn()}
@@ -1038,27 +1037,26 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </StrictMode>,
     )
 
-    // Auto-filled on mount: prioritizes non-busy proctor-2 first and avoids busy Phòng 101
+    // Auto-filled on mount: prioritizes non-busy proctor-2 first, avoids busy Phòng 101, and NEVER falls back to busy proctor-1
     expect((screen.getByLabelText('Tên phòng 1') as HTMLSelectElement).value).toBe('Phòng 102')
     expect((screen.getByLabelText('Tên phòng 2') as HTMLSelectElement).value).toBe('Phòng 103')
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
-    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('proctor-1')
+    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
     expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
     expect(screen.getAllByRole('option', { name: /Giám thị 1.*Bận ca khác cùng giờ/i }).length).toBeGreaterThan(0)
 
-    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 3 slots & reports 1 shortage
+    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 2 genuinely free slots & reports 2 shortages
     fireEvent.change(screen.getByLabelText('Giám thị phòng 1'), { target: { value: '' } })
-    fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i }))
 
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
-    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('proctor-1')
+    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
     expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
     expect(
-      screen.getByText(/Đã tự điền 3 vị trí\. Còn 1 vị trí chưa đủ Giám thị\/Giám khảo/i),
+      screen.getByText(/Đã tự điền 2 vị trí\. Còn 2 vị trí chưa đủ Giám thị\/Giám khảo/i),
     ).toBeInTheDocument()
 
     // Verify capacity upper bound is 40 seats (not 24)
@@ -1479,7 +1477,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
-    const editButtons = await screen.findAllByRole('button', { name: 'Cập nhật ca' })
+    const editButtons = await screen.findAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
     expect(editButtons).toHaveLength(2)
     expect(editButtons[0]).toBeDisabled()
     expect(editButtons[1]).toBeEnabled()
@@ -1587,7 +1585,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
 
     fireEvent.click(screen.getByRole('tab', { name: /Tạo Ca & Phòng/i }))
-    const editButtons = await screen.findAllByRole('button', { name: 'Cập nhật ca' })
+    const editButtons = await screen.findAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
     fireEvent.click(editButtons[0])
 
     const roomSelect = (await screen.findByLabelText('Tên phòng *')) as HTMLSelectElement
@@ -1691,7 +1689,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(step2Section).not.toBeNull()
     expect(step2Section).toHaveClass('rounded-2xl')
 
-    const editButtons = await screen.findAllByRole('button', { name: 'Cập nhật ca' })
+    const editButtons = await screen.findAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
     fireEvent.click(editButtons[0])
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Hủy$/i }))
@@ -1788,7 +1786,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Cập nhật ca' }, { timeout: 3000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(
       screen.queryByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút\./i),
@@ -1812,7 +1810,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
 
     // Re-open edit dialog and modify schedule to 20 minutes -> blocked client-side
-    fireEvent.click(await screen.findByRole('button', { name: 'Cập nhật ca' }, { timeout: 3000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     const startInput = screen.getByLabelText('Bắt đầu *') as HTMLInputElement
     const startMs = new Date(startInput.value).getTime()

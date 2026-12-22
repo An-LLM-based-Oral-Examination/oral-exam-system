@@ -15,6 +15,7 @@ import {
   getSessionStatusMeta,
   getShiftStatusMeta,
   getTicketStatusMeta,
+  RECOMMENDED_MAX_ROOMS_PER_SHIFT,
 } from '../eoFormatters'
 
 describe('buildShiftRoomRecommendation', () => {
@@ -27,82 +28,88 @@ describe('buildShiftRoomRecommendation', () => {
     expect(rec.shifts).toEqual([])
   })
 
-  it('splits 100 students with hard cap 24/room into 5 rooms across 2 shifts: Ca 1 (72: 3x24) & Ca 2 (28: 2x14)', () => {
-    const rec = buildShiftRoomRecommendation(100)
-    expect(rec.recommendedShifts).toBe(2)
-    expect(rec.totalRooms).toBe(5)
-    expect(rec.roomsPerShiftText).toBe('2–3 phòng/ca')
-    expect(rec.suggestedMaxSeats).toBe(24)
-    expect(rec.shifts).toHaveLength(2)
-    expect(rec.shifts[0]).toMatchObject({
-      label: 'Ca 1',
-      studentsPerShift: 72,
-      roomsCount: 3,
-      roomCapacities: [24, 24, 24],
-      roomDistributionText: '3 phòng × 24 SV',
+  it('exposes RECOMMENDED_MAX_ROOMS_PER_SHIFT = 5 and keeps 1–5 rooms (up to 120 SV) in 1 shift', () => {
+    expect(RECOMMENDED_MAX_ROOMS_PER_SHIFT).toBe(5)
+
+    const rec100 = buildShiftRoomRecommendation(100)
+    expect(rec100.recommendedShifts).toBe(1)
+    expect(rec100.totalRooms).toBe(5)
+    expect(rec100.roomsPerShiftText).toBe('5 phòng/ca')
+    expect(rec100.suggestedMaxSeats).toBe(24)
+    expect(rec100.shifts).toHaveLength(1)
+    expect(rec100.shifts[0]).toMatchObject({
+      label: 'Ca 1 (ca duy nhất)',
+      studentsPerShift: 100,
+      roomsCount: 5,
+      roomCapacities: [20, 20, 20, 20, 20],
+      roomDistributionText: '5 phòng × 20 SV',
     })
-    expect(rec.shifts[1]).toMatchObject({
-      label: 'Ca 2 (ca cuối)',
-      studentsPerShift: 28,
-      roomsCount: 2,
-      roomCapacities: [14, 14],
-      roomDistributionText: '2 phòng × 14 SV',
+
+    const rec120 = buildShiftRoomRecommendation(120)
+    expect(rec120.recommendedShifts).toBe(1)
+    expect(rec120.totalRooms).toBe(5)
+    expect(rec120.roomsPerShiftText).toBe('5 phòng/ca')
+    expect(rec120.shifts[0]).toMatchObject({
+      label: 'Ca 1 (ca duy nhất)',
+      studentsPerShift: 120,
+      roomsCount: 5,
+      roomCapacities: [24, 24, 24, 24, 24],
+      roomDistributionText: '5 phòng × 24 SV',
     })
   })
 
-  it('splits 132 students into 2 shifts of 3 rooms each: Ca 1 (72 SV: 3x24) and Ca 2 (60 SV: 3x20)', () => {
-    const rec = buildShiftRoomRecommendation(132)
-    expect(rec.recommendedShifts).toBe(2)
-    expect(rec.totalRooms).toBe(6)
-    expect(rec.roomsPerShiftText).toBe('3 phòng/ca')
-    expect(rec.suggestedMaxSeats).toBe(24)
-    expect(rec.shifts[0]).toMatchObject({
+  it('suggests 2 shifts starting at 6 rooms (132 SV: balanced 3+3 rooms) and 200 SV (5x24 + 4x20)', () => {
+    const rec132 = buildShiftRoomRecommendation(132)
+    expect(rec132.recommendedShifts).toBe(2)
+    expect(rec132.totalRooms).toBe(6)
+    expect(rec132.roomsPerShiftText).toBe('3 phòng/ca')
+    expect(rec132.suggestedMaxSeats).toBe(24)
+    expect(rec132.shifts[0]).toMatchObject({
       label: 'Ca 1',
       studentsPerShift: 72,
       roomsCount: 3,
       roomDistributionText: '3 phòng × 24 SV',
     })
-    expect(rec.shifts[1]).toMatchObject({
+    expect(rec132.shifts[1]).toMatchObject({
       label: 'Ca 2 (ca cuối)',
       studentsPerShift: 60,
       roomsCount: 3,
       roomDistributionText: '3 phòng × 20 SV',
     })
-  })
 
-  it('splits 120 students into 2 shifts (3 rooms + 2 rooms, 24 SV/room)', () => {
-    const rec = buildShiftRoomRecommendation(120)
-    expect(rec.recommendedShifts).toBe(2)
-    expect(rec.totalRooms).toBe(5)
-    expect(rec.roomsPerShiftText).toBe('2–3 phòng/ca')
-    expect(rec.shifts[0]).toMatchObject({
+    const rec200 = buildShiftRoomRecommendation(200)
+    expect(rec200.recommendedShifts).toBe(2)
+    expect(rec200.totalRooms).toBe(9)
+    expect(rec200.roomsPerShiftText).toBe('4–5 phòng/ca')
+    expect(rec200.shifts[0]).toMatchObject({
       label: 'Ca 1',
-      studentsPerShift: 72,
-      roomsCount: 3,
-      roomDistributionText: '3 phòng × 24 SV',
+      studentsPerShift: 120,
+      roomsCount: 5,
+      roomDistributionText: '5 phòng × 24 SV',
     })
-    expect(rec.shifts[1]).toMatchObject({
+    expect(rec200.shifts[1]).toMatchObject({
       label: 'Ca 2 (ca cuối)',
-      studentsPerShift: 48,
-      roomsCount: 2,
-      roomDistributionText: '2 phòng × 24 SV',
+      studentsPerShift: 80,
+      roomsCount: 4,
+      roomDistributionText: '4 phòng × 20 SV',
     })
   })
 
-  it('groups identical full shifts cleanly for 200 students (9 rooms across 3 shifts: 3x24, 3x24, 56 SV)', () => {
-    const rec = buildShiftRoomRecommendation(200)
+  it('groups identical full shifts cleanly for 260 students (11 rooms across 3 balanced shifts: 4x24, 4x24, 68 SV)', () => {
+    const rec = buildShiftRoomRecommendation(260)
     expect(rec.recommendedShifts).toBe(3)
-    expect(rec.totalRooms).toBe(9)
+    expect(rec.totalRooms).toBe(11)
+    expect(rec.roomsPerShiftText).toBe('3–4 phòng/ca')
     expect(rec.shifts[0]).toMatchObject({
       label: 'Ca 1 – Ca 2',
       shiftCount: 2,
-      studentsPerShift: 72,
-      roomDistributionText: '3 phòng × 24 SV',
+      studentsPerShift: 96,
+      roomDistributionText: '4 phòng × 24 SV',
     })
     expect(rec.shifts[1]).toMatchObject({
       label: 'Ca 3 (ca cuối)',
-      studentsPerShift: 56,
-      roomDistributionText: '2 phòng × 19 SV & 1 phòng × 18 SV',
+      studentsPerShift: 68,
+      roomDistributionText: '2 phòng × 23 SV & 1 phòng × 22 SV',
     })
   })
 })
