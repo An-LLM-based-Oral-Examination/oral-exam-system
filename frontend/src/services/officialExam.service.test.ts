@@ -679,7 +679,7 @@ describe('officialExamService MF-04 contract', () => {
     })
   })
 
-  it('calls EO-only BYOD unlock-device endpoint with trimmed reason', async () => {
+  it('calls EO-only BYOD unlock-device endpoint with trimmed reason and reconciliation flag', async () => {
     const post = vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
       data: {
         ticketId,
@@ -703,6 +703,31 @@ describe('officialExamService MF-04 contract', () => {
     })
     expect(post).toHaveBeenCalledWith(`/official-exams/tickets/${ticketId}/unlock-device`, {
       reason: 'Laptop cá nhân bị hỏng nguồn giữa giờ.',
+      dataReconciliationConfirmed: false,
+    })
+
+    post.mockResolvedValueOnce({
+      data: {
+        ticketId,
+        shiftId,
+        studentCode: 'SE170001',
+        seatNumber: 4,
+        previousDeviceId: 'BYOD-OLD-123456789',
+        deviceUnlockCount: 2,
+        unlockedBy: 'eo-1',
+        unlockedAt: '2026-11-20T08:25:00.000Z',
+        reason: 'Đã đối soát dữ liệu và đổi sang máy dự phòng.',
+      },
+    } as never)
+
+    await officialExamService.unlockTicketDevice(
+      ticketId,
+      'Đã đối soát dữ liệu và đổi sang máy dự phòng.',
+      true,
+    )
+    expect(post).toHaveBeenLastCalledWith(`/official-exams/tickets/${ticketId}/unlock-device`, {
+      reason: 'Đã đối soát dữ liệu và đổi sang máy dự phòng.',
+      dataReconciliationConfirmed: true,
     })
   })
 

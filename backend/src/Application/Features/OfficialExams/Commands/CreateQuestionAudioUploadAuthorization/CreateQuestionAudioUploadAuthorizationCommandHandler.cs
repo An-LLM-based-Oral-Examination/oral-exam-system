@@ -75,6 +75,9 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
         if (ticket.ResumeState == "SEALED_SYNC" && late == null)
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.SectionLocked);
         if (!string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+            || (ticket.Shift.StartTime != default
+                && TicketSectionClockHelper.AsUtc(request.AtUtc) < TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime)
+                && ticket.ExamStartedAt is null)
             || (late == null && !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, request.AtUtc, ExamShiftWindow.EndFor(ticket))))
         {
             return Result<OfficialExamAudioUploadAuthorizationResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
@@ -224,6 +227,9 @@ public sealed class CreateQuestionAudioUploadAuthorizationCommandHandler(
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.AudioAlreadySealed);
                 if (trackedTicket.Shift is null
                     || !string.Equals(trackedTicket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                    || (trackedTicket.Shift.StartTime != default
+                        && TicketSectionClockHelper.AsUtc(request.AtUtc) < TicketSectionClockHelper.AsUtc(trackedTicket.Shift.StartTime)
+                        && trackedTicket.ExamStartedAt is null)
                     || (late == null && !ExamShiftWindow.ContainsWithSubmissionGrace(trackedTicket.Shift, request.AtUtc, ExamShiftWindow.EndFor(trackedTicket))))
                 {
                     return Result<(string ObjectKey, System.Collections.Generic.List<TicketSectionState> SectionStates, System.Collections.Generic.List<TicketSlotState> SlotStates, DateTime? EffectiveExamDeadline)>.Failure(OfficialExamErrors.ShiftNotOpen);

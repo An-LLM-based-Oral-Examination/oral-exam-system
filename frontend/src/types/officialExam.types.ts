@@ -1145,6 +1145,7 @@ export interface ConfigureOfficialExamFollowUpRequest {
 
 export interface UnlockTicketDeviceRequest {
   reason: string
+  dataReconciliationConfirmed?: boolean
 }
 
 export interface UnlockTicketDeviceResponse {

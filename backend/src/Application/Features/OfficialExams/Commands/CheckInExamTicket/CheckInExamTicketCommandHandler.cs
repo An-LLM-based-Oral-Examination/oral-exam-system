@@ -241,6 +241,12 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             return Result<ExamTicketResponse>.Failure(CheckInPhotoRequiredError);
                         }
 
+                        if (await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                                _context, ticket, normalizedDeviceId, request.SealedRetry, ct))
+                        {
+                            return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
+                        }
+
                         var deviceTaken = await OfficialExamDeviceBindingPolicy.HasConflictingBindingAsync(
                             _context, ticket, normalizedDeviceId, ct);
                         if (deviceTaken)
@@ -326,6 +332,13 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
 
                     if (!string.IsNullOrWhiteSpace(ticket.DeviceId)
                         && !string.Equals(ticket.DeviceId, normalizedDeviceId, StringComparison.Ordinal))
+                    {
+                        return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(ticket.DeviceId)
+                        && await OfficialExamDeviceBindingPolicy.IsRevokedPreviousDevicePendingRebindAsync(
+                            _context, ticket, normalizedDeviceId, request.SealedRetry, ct))
                     {
                         return Result<ExamTicketResponse>.Failure(OfficialExamErrors.DeviceMismatch);
                     }

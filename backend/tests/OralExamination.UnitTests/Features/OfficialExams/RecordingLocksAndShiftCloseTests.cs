@@ -1802,7 +1802,7 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         // 3. UnlockExamTicketDevice & SubmitOfficialExam phải thành công trong thời gian bù giờ của vé
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(db, clock).Handle(
-            new UnlockExamTicketDeviceCommand(seed.Officer.Id, seed.Ticket.Id, "Laptop bị tắt nguồn đột ngột trong thời gian bù giờ."),
+            new UnlockExamTicketDeviceCommand(seed.Officer.Id, seed.Ticket.Id, "Laptop bị tắt nguồn đột ngột trong thời gian bù giờ.", ReconciliationConfirmed: true),
             CancellationToken.None);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 

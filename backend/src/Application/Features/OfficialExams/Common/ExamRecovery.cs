@@ -280,7 +280,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                             }
                         }
                     }
-                    if (!deadline.HasValue || now < TicketSectionClockHelper.AsUtc(deadline.Value).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
+                    if (!deadline.HasValue || now <= TicketSectionClockHelper.AsUtc(deadline.Value).AddSeconds(OfficialExamRules.SealedAudioUploadGraceSeconds))
                         return Fail("SYNC_WINDOW_ACTIVE");
                 }
                 var incident = new ExamRecoveryIncident {

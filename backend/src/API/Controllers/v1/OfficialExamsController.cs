@@ -1628,7 +1628,7 @@ public class OfficialExamsController : ControllerBase
                 actorId.Value,
                 ticketId,
                 request.Reason ?? string.Empty,
-                request.ReconciliationConfirmed,
+                request.DataReconciliationConfirmed || request.ReconciliationConfirmed,
                 request.ReconciliationNote),
             cancellationToken);
 
