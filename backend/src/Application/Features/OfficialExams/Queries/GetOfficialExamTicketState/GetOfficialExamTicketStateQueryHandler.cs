@@ -30,6 +30,13 @@ public sealed class GetOfficialExamTicketStateQueryHandler(
                 "FORBIDDEN: Không xác định được danh tính thí sinh.");
         }
 
+        if (_kioskSecurityOptions.EnforceMinimumVersion
+            && !KioskVersionPolicy.IsSupported(request.KioskVersion, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return Result<OfficialExamTicketStateResponse>.Failure(
+                KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
         var actor = await context.Users
             .AsNoTracking()
             .Where(u => u.Id == request.ActorUserId && u.IsActive)

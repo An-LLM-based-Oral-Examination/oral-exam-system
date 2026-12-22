@@ -101,8 +101,13 @@ public static class OfficialExamDeviceBindingPolicy
                 && prevStatusProp.ValueKind == JsonValueKind.String
                 ? prevStatusProp.GetString()
                 : null;
+            var previousResumeState = root.TryGetProperty("previousResumeState", out var prevResumeProp)
+                && prevResumeProp.ValueKind == JsonValueKind.String
+                ? prevResumeProp.GetString()
+                : null;
 
-            return !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase);
+            return !string.Equals(previousStatus, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(previousResumeState, "BLOCKED", StringComparison.Ordinal);
         }
         catch (JsonException)
         {

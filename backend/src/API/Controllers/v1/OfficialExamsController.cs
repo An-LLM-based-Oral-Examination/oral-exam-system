@@ -92,15 +92,18 @@ public class OfficialExamsController : ControllerBase
     private readonly ISender _sender;
     private readonly IExamRosterFileParser? _rosterParser;
     private readonly ICandidateRosterFileParser? _candidateRosterParser;
+    private readonly KioskSecurityOptions _kioskSecurityOptions;
 
     public OfficialExamsController(
         ISender sender,
         IExamRosterFileParser? rosterParser = null,
-        ICandidateRosterFileParser? candidateRosterParser = null)
+        ICandidateRosterFileParser? candidateRosterParser = null,
+        KioskSecurityOptions? kioskSecurityOptions = null)
     {
         _sender = sender;
         _rosterParser = rosterParser;
         _candidateRosterParser = candidateRosterParser;
+        _kioskSecurityOptions = kioskSecurityOptions ?? new KioskSecurityOptions();
     }
 
     private Guid GetCurrentUserId() => GetActorId() ?? Guid.Empty;
@@ -1629,7 +1632,8 @@ public class OfficialExamsController : ControllerBase
                 ticketId,
                 request.Reason ?? string.Empty,
                 request.DataReconciliationConfirmed || request.ReconciliationConfirmed,
-                request.ReconciliationNote),
+                request.ReconciliationNote,
+                request.RequireDeviceChange),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1744,13 +1748,19 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var remoteIp = ResolveRemoteIpAddress();
         var result = await _sender.Send(new OralExamination.Application.Features.OfficialExams.Queries.GetMyWorkstationTicket.GetMyWorkstationTicketQuery(
             actorId.Value,
             remoteIp,
             DateTime.UtcNow,
             ResolveDeviceId(),
-            ResolveKioskSessionToken()), cancellationToken);
+            ResolveKioskSessionToken(),
+            ResolveKioskVersion()), cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamProblem(result.Error);
     }
@@ -1777,12 +1787,18 @@ public class OfficialExamsController : ControllerBase
             return Unauthorized();
         }
 
+        if (CheckMinimumKioskVersion() is IActionResult versionError)
+        {
+            return versionError;
+        }
+
         var result = await _sender.Send(
             new GetOfficialExamTicketStateQuery(
                 actorId.Value,
                 ticketId,
                 ResolveDeviceId(),
-                ResolveKioskSessionToken()),
+                ResolveKioskSessionToken(),
+                ResolveKioskVersion()),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -2108,6 +2124,22 @@ public class OfficialExamsController : ControllerBase
         }
 
         return string.IsNullOrWhiteSpace(bodyVersion) ? null : bodyVersion.Trim();
+    }
+
+    private IActionResult? CheckMinimumKioskVersion(string? bodyVersion = null)
+    {
+        if (!_kioskSecurityOptions.EnforceMinimumVersion)
+        {
+            return null;
+        }
+
+        var version = ResolveKioskVersion(bodyVersion);
+        if (!KioskVersionPolicy.IsSupported(version, _kioskSecurityOptions.MinimumSupportedVersion))
+        {
+            return OfficialExamProblem(KioskVersionPolicy.UpgradeRequiredError(_kioskSecurityOptions.MinimumSupportedVersion));
+        }
+
+        return null;
     }
 
     private Guid? GetActorId()

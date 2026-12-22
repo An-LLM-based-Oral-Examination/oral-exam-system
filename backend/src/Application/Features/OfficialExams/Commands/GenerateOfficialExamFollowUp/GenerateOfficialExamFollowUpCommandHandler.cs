@@ -1192,6 +1192,11 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         {
             // Route incomplete conversations through the existing lecturer audit path.
             tracked.GradingStatus = "failed";
+            tracked.IsSuspicious = true;
+            if (string.IsNullOrWhiteSpace(tracked.SuspiciousReason))
+            {
+                tracked.SuspiciousReason = "[SYSTEM_FALLBACK] Lượt hỏi phụ AI Roleplay không khả dụng — cần Giảng viên hậu kiểm.";
+            }
             var job = await context.GradingJobs.FirstOrDefaultAsync(j => j.SubmissionId == tracked.Id, cancellationToken);
             if (job != null)
             {

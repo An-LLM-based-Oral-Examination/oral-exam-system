@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -216,10 +217,35 @@ internal static class AppealGradeApplicationHelper
                 RoomLab = shift.RoomLab,
                 StudentExamTickets = shiftTickets
             };
+            var previousHash = shift.CertificateHash;
+            var previousSignedAt = shift.CertificateSignedAt;
             var updatedRows = ExamShiftCertificateHashGenerator.BuildGradeRows(tempShift);
             shift.CertificateHash = ExamShiftCertificateHashGenerator.ComputeCertificateHash(tempShift, updatedRows);
             shift.CertificateThumbprint = pdfSigner?.GetActiveCertificateThumbprint() ?? shift.CertificateThumbprint;
             shift.CertificateSignedAt = DateTime.UtcNow;
+
+            if (!string.IsNullOrWhiteSpace(previousHash)
+                && !string.Equals(previousHash.Trim(), shift.CertificateHash, StringComparison.OrdinalIgnoreCase))
+            {
+                context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = regradeLecturerId == Guid.Empty ? null : regradeLecturerId,
+                    Action = "OFFICIAL_SHIFT_CERTIFICATE_SUPERSEDED",
+                    EntityName = nameof(RealExamSessionShift),
+                    EntityId = shift.Id,
+                    OldValues = previousHash.Trim().ToLowerInvariant(),
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        previousCertificateHash = previousHash,
+                        newCertificateHash = shift.CertificateHash,
+                        appealId = appeal.Id,
+                        previousSignedAt,
+                        supersededAtUtc = shift.CertificateSignedAt
+                    }),
+                    CreatedAt = shift.CertificateSignedAt.Value
+                });
+            }
         }
 
         return Result.Success();
