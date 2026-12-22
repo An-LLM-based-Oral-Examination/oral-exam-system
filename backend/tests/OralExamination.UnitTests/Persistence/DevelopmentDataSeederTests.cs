@@ -1238,4 +1238,223 @@ public class DevelopmentDataSeederTests
             .ToListAsync();
         activePrn.Should().ContainSingle().Which.Id.Should().Be(prnV4Id);
     }
+
+    [Fact(DisplayName = "TEAM-SYNC-01: SeedAsync nạp đầy đủ headent, proctor/examiner/lecturer ENT & SE, 27 SV SE + 27 SV ENT, phân công lớp/môn và metadata Part-only idempotent")]
+    public async Task SeedAsync_SeedsTeamSyncAccountsEntHeadAndPartOnlyMetadataIdempotently()
+    {
+        await using var context = CreateInMemoryContext();
+        var hasher = new OralExamination.Infrastructure.Authentication.Pbkdf2PasswordHasher();
+
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var usersAfterFirst = await context.Users.CountAsync();
+        var courseLecturersAfterFirst = await context.CourseLecturers.CountAsync();
+        var enrollmentsAfterFirst = await context.ClassEnrollments.CountAsync();
+
+        // Chạy lần 2 kiểm tra idempotent 100%
+        await DevelopmentDataSeeder.SeedAsync(context);
+        (await context.Users.CountAsync()).Should().Be(usersAfterFirst);
+        (await context.CourseLecturers.CountAsync()).Should().Be(courseLecturersAfterFirst);
+        (await context.ClassEnrollments.CountAsync()).Should().Be(enrollmentsAfterFirst);
+
+        // 1. headent phụ trách chương trình ENT & 6 môn ENT; headse phụ trách 4 môn SE
+        var headEnt = await context.Users.AsNoTracking()
+            .SingleAsync(u => u.Username == "headent");
+        headEnt.Id.Should().Be(DevelopmentDataSeeder.DepartmentHeadEntUserId);
+        headEnt.Role.Should().Be(UserRole.DepartmentHead);
+        headEnt.IsActive.Should().BeTrue();
+        headEnt.MustChangePassword.Should().BeFalse();
+        hasher.Verify("head@123", headEnt.PasswordHash!).Should().BeTrue();
+
+        var entProgram = await context.AcademicPrograms.AsNoTracking()
+            .SingleAsync(p => p.Code == "ENT");
+        entProgram.DepartmentHeadUserId.Should().Be(headEnt.Id);
+
+        var entCodes = new[] { "ENT001", "ENT104", "ENT203", "ENT303", "ENT403", "ENT503" };
+        var entCourses = await context.Courses.AsNoTracking()
+            .Where(c => entCodes.Contains(c.Code))
+            .ToListAsync();
+        entCourses.Should().HaveCount(6);
+        entCourses.Should().OnlyContain(c => c.DepartmentHeadUserId == headEnt.Id);
+
+        var seCodes = new[] { "PRN231", "SWT301", "SWR302", "SWD392" };
+        var seCourses = await context.Courses.AsNoTracking()
+            .Where(c => seCodes.Contains(c.Code))
+            .ToListAsync();
+        seCourses.Should().HaveCount(4);
+        seCourses.Should().OnlyContain(c => c.DepartmentHeadUserId == DevelopmentDataSeeder.DepartmentHeadUserId);
+
+        // 2. Đủ 27 SV SE (SE180001..27), 27 SV ENT (EN180001..27), 12 Giám thị ENT, 12 Giám khảo ENT, proctor1..3, lecturer1/5, lecturer_ent1..5
+        var seStudents = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Student && u.StudentCode != null && u.StudentCode.StartsWith("SE1800"))
+            .ToListAsync();
+        seStudents.Should().HaveCount(27);
+        seStudents.Should().OnlyContain(u => u.IsActive && !u.MustChangePassword);
+        hasher.Verify("student@123", seStudents.First(u => u.Username == "student1").PasswordHash!).Should().BeTrue();
+
+        var entStudents = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Student && u.StudentCode != null && u.StudentCode.StartsWith("EN1800"))
+            .ToListAsync();
+        entStudents.Should().HaveCount(27);
+        entStudents.Should().OnlyContain(u => u.IsActive && !u.MustChangePassword);
+        hasher.Verify("student@123", entStudents.First(u => u.Username == "student_ent1").PasswordHash!).Should().BeTrue();
+
+        var entProctors = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Proctor && u.Username != null && u.Username.StartsWith("giamthient"))
+            .ToListAsync();
+        entProctors.Should().HaveCount(12);
+
+        var entExaminers = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Lecturer && u.Username != null && u.Username.StartsWith("giamkhaoent"))
+            .ToListAsync();
+        entExaminers.Should().HaveCount(12);
+
+        var generalProctors = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Proctor && (u.Username == "proctor1" || u.Username == "proctor2" || u.Username == "proctor3"))
+            .ToListAsync();
+        generalProctors.Should().HaveCount(3);
+
+        var generalEntLecturers = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Lecturer && u.Username != null && u.Username.StartsWith("lecturer_ent"))
+            .ToListAsync();
+        generalEntLecturers.Should().HaveCount(5);
+
+        // 3. Phân công FA26 course_lecturers và ghi danh 27 SV ENT + 27 SV SE (đảm bảo sĩ số không vượt MaxStudents)
+        var generalSeLecturers = await context.Users.AsNoTracking()
+            .Where(u => u.Role == UserRole.Lecturer && (u.Username == "lecturer1" || u.Username == "lecturer5"))
+            .ToListAsync();
+        generalSeLecturers.Should().HaveCount(2);
+
+        foreach (var seCourse in seCourses)
+        {
+            var assignedSeGeneralCount = await context.CourseLecturers.AsNoTracking()
+                .CountAsync(cl => cl.CourseId == seCourse.Id
+                    && cl.SemesterId == DevelopmentDataSeeder.SemesterFa26Id
+                    && cl.IsActive
+                    && generalSeLecturers.Select(l => l.Id).Contains(cl.LecturerUserId));
+            assignedSeGeneralCount.Should().Be(2, $"Môn SE {seCourse.Code} phải có đủ lecturer1 và lecturer5 được gán FA26");
+
+            var seClass = await context.Classes.AsNoTracking()
+                .FirstAsync(c => c.CourseId == seCourse.Id && c.IsActive);
+            var enrolledSeStudents = await context.ClassEnrollments.AsNoTracking()
+                .CountAsync(e => e.ClassId == seClass.Id && seStudents.Select(s => s.Id).Contains(e.StudentId));
+            enrolledSeStudents.Should().Be(27, $"Lớp {seClass.Code} phải có đủ 27 SV SE đã ghi danh");
+
+            var totalEnrolledSe = await context.ClassEnrollments.AsNoTracking()
+                .CountAsync(e => e.ClassId == seClass.Id && e.Status == "enrolled");
+            totalEnrolledSe.Should().BeLessThanOrEqualTo(seClass.MaxStudents,
+                $"Sĩ số thực tế của lớp {seClass.Code} không được vượt MaxStudents");
+        }
+
+        foreach (var entCourse in entCourses)
+        {
+            var assignedEntLecturerCount = await context.CourseLecturers.AsNoTracking()
+                .CountAsync(cl => cl.CourseId == entCourse.Id
+                    && cl.SemesterId == DevelopmentDataSeeder.SemesterFa26Id
+                    && cl.IsActive
+                    && (generalEntLecturers.Select(l => l.Id).Contains(cl.LecturerUserId)
+                        || entExaminers.Select(l => l.Id).Contains(cl.LecturerUserId)));
+            assignedEntLecturerCount.Should().Be(7, $"Mỗi môn ENT ({entCourse.Code}) phải có 5 GV ENT + 2 Giám khảo FE/RE");
+
+            var entClass = await context.Classes.AsNoTracking()
+                .FirstAsync(c => c.CourseId == entCourse.Id && c.IsActive);
+            var enrolledEntStudents = await context.ClassEnrollments.AsNoTracking()
+                .CountAsync(e => e.ClassId == entClass.Id && entStudents.Select(s => s.Id).Contains(e.StudentId));
+            enrolledEntStudents.Should().Be(27, $"Lớp {entClass.Code} phải có đủ 27 SV ENT đã ghi danh");
+
+            var totalEnrolledEnt = await context.ClassEnrollments.AsNoTracking()
+                .CountAsync(e => e.ClassId == entClass.Id && e.Status == "enrolled");
+            totalEnrolledEnt.Should().BeLessThanOrEqualTo(entClass.MaxStudents,
+                $"Sĩ số thực tế của lớp {entClass.Code} không được vượt MaxStudents");
+        }
+
+        // 3b. Bảo toàn tài khoản dev cũ (không ghi đè mật khẩu hay vai trò)
+        var existingAdmin = await context.Users.AsNoTracking().SingleAsync(u => u.Id == DevelopmentDataSeeder.AdminUserId);
+        existingAdmin.Role.Should().Be(UserRole.Admin);
+        hasher.Verify("ChangeMe-Admin!", existingAdmin.PasswordHash!).Should().BeTrue();
+
+        var existingLecturer2 = await context.Users.AsNoTracking().SingleAsync(u => u.Id == DevelopmentDataSeeder.Lecturer2UserId);
+        existingLecturer2.Role.Should().Be(UserRole.Lecturer);
+        hasher.Verify("ChangeMe-Lecturer2!", existingLecturer2.PasswordHash!).Should().BeTrue();
+
+        // 4. Khung đề SE active có đủ ScoringRuleNotes, AuthoringGuidelineNotes và Part-only timing (PrepSeconds == null)
+        var seCourseIds = seCourses.Select(c => c.Id).ToArray();
+        var activeSeBlueprints = await context.ExamStructures.AsNoTracking()
+            .Include(s => s.Sections)
+                .ThenInclude(sec => sec.Slots)
+            .AsSplitQuery()
+            .Where(s => seCourseIds.Contains(s.CourseId)
+                && s.StructureKind == ExamStructureKind.Official
+                && s.IsActive)
+            .ToListAsync();
+        activeSeBlueprints.Should().HaveCount(4);
+        foreach (var bp in activeSeBlueprints)
+        {
+            bp.Sections.Should().OnlyContain(sec =>
+                !sec.HasStrictSlotTimers
+                && !sec.AllowSlotCarryOver
+                && !string.IsNullOrWhiteSpace(sec.ScoringRuleNotes)
+                && !string.IsNullOrWhiteSpace(sec.AuthoringGuidelineNotes));
+            bp.Sections.SelectMany(sec => sec.Slots).Should().OnlyContain(sl =>
+                sl.PrepSeconds == null
+                && !string.IsNullOrWhiteSpace(sl.ScoringRuleNotes)
+                && !string.IsNullOrWhiteSpace(sl.AuthoringGuidelineNotes));
+        }
+
+        // 5. Không ghi đè khung đề tùy chỉnh của TBM (HasStrictSlotTimers = true, DurationSeconds = 180) khi chạy lại SeedAsync
+        var swdCourse = seCourses.Single(c => c.Code == "SWD392");
+        var swdCurrent = await context.ExamStructures.FirstAsync(s => s.CourseId == swdCourse.Id && s.StructureKind == ExamStructureKind.Official && s.IsActive);
+        swdCurrent.IsActive = false;
+        var customBpId = Guid.NewGuid();
+        var customSecId = Guid.NewGuid();
+        var customSlotId = Guid.NewGuid();
+        var swdType = await context.CourseQuestionTypes.FirstAsync(qt => qt.CourseId == swdCourse.Id && qt.IsActive);
+        context.ExamStructures.Add(new ExamStructure
+        {
+            Id = customBpId,
+            CourseId = swdCourse.Id,
+            CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
+            Name = "Custom TBM Strict-Timer Blueprint",
+            StructureKind = ExamStructureKind.Official,
+            Version = swdCurrent.Version + 1,
+            ParentStructureId = swdCurrent.Id,
+            BlueprintGroupId = swdCurrent.BlueprintGroupId,
+            TotalQuestions = 1,
+            DurationMinutes = 10,
+            BloomDistribution = "{}",
+            IsActive = true
+        });
+        context.ExamStructureSections.Add(new ExamStructureSection
+        {
+            Id = customSecId,
+            StructureId = customBpId,
+            OrderIndex = 1,
+            Title = "Custom Strict Section",
+            DurationMinutes = 10,
+            HasStrictSlotTimers = true,
+            AllowSlotCarryOver = true
+        });
+        context.ExamStructureSlots.Add(new ExamStructureSlot
+        {
+            Id = customSlotId,
+            SectionId = customSecId,
+            StructureId = customBpId,
+            SlotOrderInSection = 1,
+            GlobalOrderIndex = 1,
+            QuestionTypeId = swdType.Id,
+            Difficulty = QuestionDifficulty.Medium,
+            BloomLevel = BloomLevel.Apply,
+            MaxPoints = 10.00m,
+            DurationSeconds = 180
+        });
+        await context.SaveChangesAsync();
+
+        await DevelopmentDataSeeder.SeedAsync(context);
+
+        var reloadedCustomSec = await context.ExamStructureSections.AsNoTracking().SingleAsync(sec => sec.Id == customSecId);
+        reloadedCustomSec.HasStrictSlotTimers.Should().BeTrue("Seeder không được reset HasStrictSlotTimers trên khung đề tùy chỉnh của TBM");
+        reloadedCustomSec.AllowSlotCarryOver.Should().BeTrue();
+        var reloadedCustomSlot = await context.ExamStructureSlots.AsNoTracking().SingleAsync(sl => sl.Id == customSlotId);
+        reloadedCustomSlot.DurationSeconds.Should().Be(180);
+    }
 }
