@@ -1,3 +1,4 @@
+import { ErrorState } from '@/components/common/ErrorState'
 import { SearchField } from '@/components/common/SearchField'
 import { useEffect, useState } from 'react'
 import {
@@ -127,7 +128,7 @@ export default function DepartmentCoursesPage() {
   const courses = (data?.courses ?? [])
     .filter(
       (course) =>
-        (!semesterId || semestersByCourse.get(course.id)?.has(semesterId)) &&
+        (!semesterId || !semestersByCourse.has(course.id) || semestersByCourse.get(course.id)?.has(semesterId)) &&
         (course.code.toLocaleLowerCase('vi').includes(keyword) ||
           course.name.toLocaleLowerCase('vi').includes(keyword)),
     )
@@ -196,9 +197,13 @@ export default function DepartmentCoursesPage() {
         </div>
         <div className={cn(ds.sectionBody, coursePageCount > 1 && 'pb-0')}>
           {error ? (
-            <div role="alert" className="rounded-xl border border-[#f5c2c7] bg-[#fff0f1] px-3.5 py-3 text-sm font-semibold text-[#9f1239]">
-              {error}
-            </div>
+            <ErrorState
+              description={error}
+              onRetry={() => {
+                setError('')
+                setReloadKey((current) => current + 1)
+              }}
+            />
           ) : !data ? (
             <LoadingState label="Đang tải môn học…" />
           ) : courses.length === 0 ? (

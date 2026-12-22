@@ -3136,6 +3136,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                               }))
                             }
                           />
+                          {renderFieldError('sec-rubric-name-' + section.localId)}
                         </div>
                       )}
                       <div>
@@ -4544,6 +4545,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                           updateSlot(section.localId, slot.localId, 'rubric', nextRubric)
                                         }
                                       />
+                                      {renderFieldError('sec-rubric-name-' + slot.localId)}
                                     </div>
                                   )}
                                   <div className="grid gap-3 sm:grid-cols-2">

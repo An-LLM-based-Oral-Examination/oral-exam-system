@@ -146,7 +146,8 @@ describe('Production Hardening — TBM Slice', () => {
       />,
     )
 
-    expect(screen.getByText('2/3 đã duyệt · 0 chờ duyệt · 2 đã bàn giao')).toBeTruthy()
+    expect(screen.getByText('2/3 bộ')).toBeTruthy()
+    expect(screen.getByText(/2 đã bàn giao/)).toBeTruthy()
     expect(screen.queryByText(/4\/3/)).toBeNull()
 
     const progressBar = screen.getByRole('progressbar', { name: 'Tiến độ Nguyễn Minh Quân' })
@@ -193,7 +194,7 @@ describe('Production Hardening — TBM Slice', () => {
     expect(screen.queryByText('Môn học chưa có CLO')).toBeNull()
     expect(screen.getByRole('button', { name: /Thêm CLO/ })).toBeDisabled()
 
-    fireEvent.click(within(alert).getByRole('button', { name: /Thử lại/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
     expect(await screen.findByText('CLO1')).toBeTruthy()
     expect(screen.getByText('Thiết kế REST API chuẩn bảo mật')).toBeTruthy()
@@ -301,9 +302,7 @@ describe('Production Hardening — TBM Slice', () => {
 
     render(<CourseConfigurationDialog courseId="course-1" onClose={onClose} />)
 
-    expect(screen.getByText('Luyện tập')).toBeTruthy()
-    expect(screen.getByText('Thi thử')).toBeTruthy()
-    expect(screen.getByText('Khung đề thi chính thức')).toBeTruthy()
+    expect(screen.getByText(/áp dụng cho luyện tập và thi thử. Khung đề thi chính thức được cấu hình riêng/i)).toBeTruthy()
     expect(screen.queryByText(/MF-01|MF-02|MF-04 v3/)).toBeNull()
 
     const loadAlert = await screen.findByRole('alert')
@@ -311,7 +310,7 @@ describe('Production Hardening — TBM Slice', () => {
     fireEvent.click(within(loadAlert).getByRole('button', { name: /Thử lại/ }))
 
     const bufferInput = (await screen.findByLabelText(
-      /Thời gian kiểm tra nhận diện/i,
+      /Kiểm tra nhận diện/i,
     )) as HTMLInputElement
     expect(bufferInput.value).toBe('60')
 
@@ -398,7 +397,7 @@ describe('Production Hardening — TBM Slice', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Mất kết nối dữ liệu môn học')
-    fireEvent.click(within(alert).getByRole('button', { name: /Thử lại/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại/ }))
 
     expect(await screen.findByText('Backend Development')).toBeTruthy()
     expect(screen.getByText('Software Project')).toBeTruthy()
@@ -468,6 +467,7 @@ describe('Production Hardening — TBM Slice', () => {
       </MemoryRouter>,
     )
 
+    fireEvent.click(await screen.findByRole('tab', { name: /^Đang chuẩn bị/ }))
     expect(await screen.findByRole('link', { name: /Kỳ thi cuối kỳ PRN231/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Học kỳ' })).toHaveTextContent('Fall 2026')
     expect(officialExamService.getSessions).toHaveBeenCalledWith({}, expect.any(AbortSignal))

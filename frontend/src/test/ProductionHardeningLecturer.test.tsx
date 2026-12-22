@@ -455,16 +455,17 @@ describe('Production Hardening — Lecturer Audio, Appeals & Question Studio', (
     )
   })
 
-  it('QuestionStudioPage supports usageScope=exam in mine tab, renders questionTypeName chip, and guards openDetail against stale responses', async () => {
-    const q1 = buildQuestionSummary({ id: 'q-slow', title: 'Câu hỏi thi thật 1' })
+  it('QuestionStudioPage uses practice scope in mine tab, renders questionTypeName chip, and guards openDetail against stale responses', async () => {
+    const q1 = buildQuestionSummary({ id: 'q-slow', usageScope: 'practice', title: 'Câu hỏi luyện tập 1' })
     const q2 = buildQuestionSummary({
       id: 'q-fast',
-      title: 'Câu hỏi thi thật 2',
+      usageScope: 'practice',
+      title: 'Câu hỏi luyện tập 2',
       questionTypeName: 'Thiết kế hệ thống',
     })
 
     vi.mocked(questionService.getQuestions).mockImplementation(async (params) => {
-      if (params?.usageScope === 'exam') {
+      if (params?.usageScope === 'practice') {
         return {
           items: [q1, q2],
           totalCount: 2,
@@ -498,24 +499,21 @@ describe('Production Hardening — Lecturer Audio, Appeals & Question Studio', (
       </MemoryRouter>,
     )
 
-    // Switch scope filter to 'exam' while on "Câu hỏi của tôi"
-    const scopeButton = await screen.findByRole('button', { name: /Lọc loại ngân hàng câu hỏi/i })
-    fireEvent.click(scopeButton)
-    fireEvent.click(await screen.findByRole('option', { name: 'Câu chính thức' }))
+    expect(screen.queryByRole('button', { name: /Lọc loại ngân hàng câu hỏi/i })).toBeNull()
 
-    expect(await screen.findByText('Câu hỏi thi thật 1')).toBeInTheDocument()
+    expect(await screen.findByText('Câu hỏi luyện tập 1')).toBeInTheDocument()
     expect(screen.getByText('Lý thuyết cốt lõi')).toBeInTheDocument()
     expect(screen.getByText('Thiết kế hệ thống')).toBeInTheDocument()
     expect(questionService.getQuestions).toHaveBeenCalledWith(
       expect.objectContaining({
-        usageScope: 'exam',
+        usageScope: 'practice',
         submittedBy: '11111111-1111-4111-8111-111111111111',
       }),
     )
 
     // Rapidly click q-slow then q-fast -> stale q-slow resolving later MUST NOT overwrite q-fast
-    fireEvent.click(screen.getByText('Câu hỏi thi thật 1'))
-    fireEvent.click(screen.getByText('Câu hỏi thi thật 2'))
+    fireEvent.click(screen.getByText('Câu hỏi luyện tập 1'))
+    fireEvent.click(screen.getByText('Câu hỏi luyện tập 2'))
 
     expect(await screen.findByText('NỘI DUNG CÂU HỎI NHANH HỢP LỆ')).toBeInTheDocument()
 

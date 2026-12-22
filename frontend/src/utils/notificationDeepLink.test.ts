@@ -136,7 +136,7 @@ describe('resolveNotificationRoute (multi-role)', () => {
         }),
         'DepartmentHead',
       ),
-    ).toBe(`/department-head/courses/${courseId}?tab=exam-bank`)
+    ).toBe(`/department-head/exam-structures?view=bank&bankCourse=${courseId}`)
 
     expect(
       resolveNotificationRoute(

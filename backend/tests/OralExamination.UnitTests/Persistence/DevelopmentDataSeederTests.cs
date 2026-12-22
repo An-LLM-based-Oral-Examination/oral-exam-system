@@ -1054,6 +1054,7 @@ public class DevelopmentDataSeederTests
         {
             Id = DevelopmentDataSeeder.StructurePrn231Id,
             CourseId = DevelopmentDataSeeder.CoursePrn231Id,
+            BlueprintGroupId = DevelopmentDataSeeder.CoursePrn231Id,
             CreatedBy = DevelopmentDataSeeder.DepartmentHeadUserId,
             Name = "Cấu trúc Đề thi Vấn đáp Cuối kỳ PRN231 (FA26)",
             StructureKind = ExamStructureKind.Official,

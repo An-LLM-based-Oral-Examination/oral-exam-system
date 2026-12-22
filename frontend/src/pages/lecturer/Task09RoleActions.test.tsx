@@ -394,7 +394,7 @@ describe('Task 09 publish controls', () => {
     render(<MemoryRouter initialEntries={['/lecturer/audit?shiftId=11111111-1111-1111-1111-111111111111']}><AuditEvidencePage /></MemoryRouter>)
     await screen.findByText('Phân nhóm hậu kiểm')
     expect(screen.queryByRole('button', { name: 'Công bố điểm toàn ca' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     const canAudit = ['Instructor', 'DepartmentHead'].includes(role)
     expect(Boolean(screen.queryByRole('button', { name: 'Lưu điểm hậu kiểm' }))).toBe(canAudit)
     expect(Boolean(screen.queryByRole('button', { name: 'Xác nhận' }))).toBe(canAudit)
