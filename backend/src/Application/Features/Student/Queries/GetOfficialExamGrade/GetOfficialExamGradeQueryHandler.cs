@@ -364,16 +364,79 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
         var restriction = AppealWindowPolicy.Restriction(ticket, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, hours);
         var ticketAppeals = await _context.AppealRequests.AsNoTracking()
             .Where(a => a.TicketId == ticket.Id && a.Status != AppealStatus.Cancelled)
-            .Select(a => new { a.SubmissionId, a.TargetQuestionId, a.Status })
+            .Select(a => new { a.SubmissionId, a.TargetQuestionId, a.TargetItemId, a.Status })
             .ToListAsync(cancellationToken);
         var hasOpenAppeal = ticketAppeals.Any(a =>
             a.Status == AppealStatus.SubmittedToExamOffice ||
             a.Status == AppealStatus.AssignedToLecturer ||
             a.Status == AppealStatus.RegradedByLecturer);
-        var hasResolvedWholeTicketAppeal = ticketAppeals.Any(a =>
-            !a.SubmissionId.HasValue &&
-            !a.TargetQuestionId.HasValue &&
-            (a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected));
+        var resolvedAppeals = ticketAppeals
+            .Where(a => a.Status == AppealStatus.Approved || a.Status == AppealStatus.Rejected)
+            .ToList();
+        var hasResolvedWholeTicketAppeal = resolvedAppeals.Any(a =>
+            !a.SubmissionId.HasValue && !a.TargetQuestionId.HasValue);
+        var hasResolvedScopedAppeal = resolvedAppeals.Any(a =>
+            a.SubmissionId.HasValue || a.TargetQuestionId.HasValue);
+
+        var hasAnyUnresolvedScope = false;
+        if (!AppealWindowPolicy.WholeTicketOnly(ticket) && !hasResolvedWholeTicketAppeal)
+        {
+            var realMainSubmissions = ticket.Submissions
+                .Where(s => !s.IsFollowUp
+                    && s.Id != Guid.Empty
+                    && !string.Equals(s.GradingStatus, "draft", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var resolvedSubmissionIds = resolvedAppeals
+                .Where(a => a.SubmissionId.HasValue)
+                .Select(a => a.SubmissionId!.Value)
+                .ToHashSet();
+
+            if (realMainSubmissions.Any(s => !resolvedSubmissionIds.Contains(s.Id)))
+            {
+                hasAnyUnresolvedScope = true;
+            }
+            else
+            {
+                var submittedKeys = realMainSubmissions
+                    .Select(s => (s.ExamQuestionId, s.QuestionItemId))
+                    .ToHashSet();
+                var resolvedTargetKeys = resolvedAppeals
+                    .Where(a => !a.SubmissionId.HasValue && a.TargetQuestionId.HasValue)
+                    .Select(a => (a.TargetQuestionId!.Value, a.TargetItemId))
+                    .ToHashSet();
+
+                foreach (var esq in orderedExamSetQuestions)
+                {
+                    var examQuestion = esq.ExamQuestion ?? questionMap.GetValueOrDefault(esq.ExamQuestionId);
+                    if (examQuestion is null)
+                    {
+                        continue;
+                    }
+
+                    if (examQuestion.Items is { Count: > 0 })
+                    {
+                        if (examQuestion.Items.Any(item =>
+                            !submittedKeys.Contains((esq.ExamQuestionId, (Guid?)item.Id))
+                            && !resolvedTargetKeys.Contains((esq.ExamQuestionId, (Guid?)item.Id))))
+                        {
+                            hasAnyUnresolvedScope = true;
+                            break;
+                        }
+                    }
+                    else if (!submittedKeys.Contains((esq.ExamQuestionId, (Guid?)null))
+                        && !resolvedTargetKeys.Contains((esq.ExamQuestionId, (Guid?)null)))
+                    {
+                        hasAnyUnresolvedScope = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        var canSubmitWholeTicketAppeal = !hasResolvedWholeTicketAppeal && !hasResolvedScopedAppeal;
+        var hasRemainingAppealScope = canSubmitWholeTicketAppeal || hasAnyUnresolvedScope;
+
         if (hasOpenAppeal)
         {
             restriction = "Đang có đơn phúc khảo được xử lý.";
@@ -381,6 +444,10 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
         else if (restriction is null && hasResolvedWholeTicketAppeal)
         {
             restriction = "Đơn phúc khảo toàn bài thi đã có quyết định xử lý nên không thể gửi lại.";
+        }
+        else if (restriction is null && !hasRemainingAppealScope)
+        {
+            restriction = "Tất cả các phạm vi câu hỏi trong bài thi đã có quyết định phúc khảo nên không thể gửi thêm đơn mới.";
         }
 
         var hasAppeal = ticketAppeals.Count > 0;

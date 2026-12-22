@@ -80,6 +80,52 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             }
         }
 
+        // Step 3: Check if this certificate hash was legitimately superseded by an approved appeal re-seal
+        var supersededHit = await context.AuditLogs
+            .AsNoTracking()
+            .Where(a => a.Action == "OFFICIAL_SHIFT_CERTIFICATE_SUPERSEDED"
+                && a.EntityName == nameof(RealExamSessionShift)
+                && a.OldValues == normalizedTargetHash)
+            .OrderByDescending(a => a.CreatedAt)
+            .Select(a => new { a.EntityId, a.CreatedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (supersededHit is not null && supersededHit.EntityId.HasValue)
+        {
+            var supersededShift = await BuildShiftIncludeQuery()
+                .Where(s => s.Id == supersededHit.EntityId.Value)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (supersededShift is not null && !string.IsNullOrWhiteSpace(supersededShift.CertificateHash))
+            {
+                var rows = ExamShiftCertificateHashGenerator.BuildGradeRows(supersededShift);
+                var recomputedLiveHash = ExamShiftCertificateHashGenerator.ComputeCertificateHash(supersededShift, rows);
+                if (AreHashesEqualConstantTime(recomputedLiveHash, supersededShift.CertificateHash))
+                {
+                    return Result<GradeCertificateVerificationDto>.Success(
+                        await BuildDtoAsync(
+                            supersededShift,
+                            rows,
+                            normalizedTargetHash,
+                            isTampered: false,
+                            request,
+                            cancellationToken,
+                            statusOverride: "SUPERSEDED",
+                            supersededByCertificateHash: supersededShift.CertificateHash,
+                            supersededAtUtc: supersededHit.CreatedAt));
+                }
+
+                return Result<GradeCertificateVerificationDto>.Success(
+                    await BuildDtoAsync(
+                        supersededShift,
+                        rows,
+                        normalizedTargetHash,
+                        isTampered: true,
+                        request,
+                        cancellationToken));
+            }
+        }
+
         return Result<GradeCertificateVerificationDto>.Failure(
             "Không tìm thấy chứng thư bảng điểm hợp lệ hoặc dữ liệu đã bị thay đổi so với chữ ký số gốc.");
     }
@@ -135,7 +181,10 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
         string verifiedHash,
         bool isTampered,
         VerifyGradeCertificateQuery request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? statusOverride = null,
+        string? supersededByCertificateHash = null,
+        DateTime? supersededAtUtc = null)
     {
         var lockedCount = rows.Count(r => r.IsLocked);
         var isPiiRedacted = false;
@@ -206,7 +255,7 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
 
         return new GradeCertificateVerificationDto
         {
-            Status = isTampered ? "TAMPERED" : "VALID",
+            Status = statusOverride ?? (isTampered ? "TAMPERED" : "VALID"),
             University = "Trường Đại học FPT - Phân hiệu TP.HCM",
             DigitalSignatureIssuer = !string.IsNullOrWhiteSpace(shift.CertificateThumbprint)
                 ? "FPTU Examination Board PAdES-B-B X.509 & SHA-256 Cryptographic Seal"
@@ -214,6 +263,8 @@ public sealed class VerifyGradeCertificateQueryHandler(IApplicationDbContext con
             CertificateHash = verifiedHash,
             CertificateThumbprint = shift.CertificateThumbprint,
             CertificateSignedAt = shift.CertificateSignedAt,
+            SupersededByCertificateHash = supersededByCertificateHash,
+            SupersededAtUtc = supersededAtUtc,
             IsTampered = isTampered,
             ShiftId = shift.Id,
             ShiftName = shift.ShiftName,

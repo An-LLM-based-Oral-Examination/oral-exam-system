@@ -266,11 +266,13 @@ public partial class ResumeAndClozeTests
     }
 
     [Theory]
-    [InlineData("capture", 4, 960)]
-    [InlineData(null, 4, 900)]
-    [InlineData("before-sync", 2, 1020)]
-    [InlineData("future", 5, 900)]
-    public async Task SessionRecovery_CompensatesToActualResume_FromValidCaptureOrForward(string? captureId, int minute, int seconds)
+    [InlineData("capture", 4, 360, false)]
+    [InlineData(null, 4, 300, false)]
+    [InlineData("before-sync-within-45s", 2, 420, false)]
+    [InlineData("before-sync-over-45s", 2, 300, true)]
+    [InlineData("future", 5, 300, true)]
+    public async Task SessionRecovery_CompensatesToActualResume_FromValidCaptureOrForward(
+        string? captureId, int minute, int expectedSeconds, bool expectInvalidCaptureTime)
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
@@ -281,31 +283,74 @@ public partial class ResumeAndClozeTests
         var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(4).AddSeconds(30)));
         var handler = new RecoveryHandler(db, clock);
         var id = Guid.NewGuid();
-        var signal = new IncidentReport(id, "SESSION_INTERRUPTED", new DateTimeOffset(start.AddMinutes(minute)),
+        var detectedOffset = captureId == "before-sync-within-45s"
+            ? new DateTimeOffset(start.AddMinutes(3).AddSeconds(-30), TimeSpan.Zero)
+            : new DateTimeOffset(start.AddMinutes(minute), TimeSpan.Zero);
+        var signal = new IncidentReport(id, "SESSION_INTERRUPTED", detectedOffset,
             seed.Question.Id, seed.Item.Id, captureId);
         var report = new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, signal),
             DeviceId: seed.DeviceId, SessionToken: seed.Token);
         (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
         clock.Advance(TimeSpan.FromSeconds(30)); // 09:05
+        var forwardAt = clock.GetUtcNow().UtcDateTime;
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Sự cố")), default)).IsSuccess.Should().BeTrue();
-        clock.Advance(TimeSpan.FromMinutes(5)); // 09:10
+        clock.Advance(TimeSpan.FromMinutes(2)); // 09:07
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new("APPROVE_RESUME", "Đã xác minh")), default)).IsSuccess.Should().BeTrue();
-        clock.Advance(TimeSpan.FromMinutes(10)); // 09:20
+        clock.Advance(TimeSpan.FromMinutes(3)); // 09:10
         var resume = report with { ResumeId = id, Report = new SyncReport(0) };
         (await handler.Handle(resume, default)).IsSuccess.Should().BeTrue();
         clock.Advance(TimeSpan.FromMinutes(1));
         (await handler.Handle(resume, default)).IsSuccess.Should().BeTrue();
         var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
         incident.CaptureId.Should().Be(captureId);
-        incident.CompensationSeconds.Should().Be(seconds);
-        seed.Ticket.CompensatedSeconds.Should().Be(seconds);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(seconds));
+        incident.CompensationSeconds.Should().Be(expectedSeconds);
+        seed.Ticket.CompensatedSeconds.Should().Be(expectedSeconds);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(expectedSeconds));
+        var hasInvalidCaptureAudit = await db.AuditLogs.AnyAsync(a => a.EntityId == id && a.Action == "INVALID_CAPTURE_TIME");
+        hasInvalidCaptureAudit.Should().Be(expectInvalidCaptureTime);
+        if (expectInvalidCaptureTime || captureId is null)
+        {
+            incident.DetectedAt.Should().Be(forwardAt);
+        }
+    }
+
+    [Fact]
+    public async Task SessionRecovery_CapsSingleAndCumulativeIncidentCompensationAt600Seconds_IndependentlyOfFollowUp()
+    {
+        await using var db = CreateDb();
+        var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
+        var end = start.AddMinutes(30);
+        var seed = await SeedSessionTicketAsync(db, start, end, end, resumeState: "HOLD");
+        // Follow-up compensation (e.g. 90s) lives on ticket.CompensatedSeconds and must NOT consume the 600s incident cap.
+        seed.Ticket.CompensatedSeconds = 90;
+        seed.Ticket.ExamDeadlineUtc = end.AddSeconds(90);
+        seed.Ticket.LastSyncAt = start.AddMinutes(3);
+        await db.SaveChangesAsync();
+
+        var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(4).AddSeconds(30)));
+        var handler = new RecoveryHandler(db, clock);
+        var id = Guid.NewGuid();
+        var signal = new IncidentReport(id, "SESSION_INTERRUPTED", new DateTimeOffset(start.AddMinutes(4)),
+            seed.Question.Id, seed.Item.Id, "capture-long");
+        var report = new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, signal),
+            DeviceId: seed.DeviceId, SessionToken: seed.Token);
+        (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
+        clock.Advance(TimeSpan.FromSeconds(30)); // 09:05
+        (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Sự cố kéo dài")), default)).IsSuccess.Should().BeTrue();
+        clock.Advance(TimeSpan.FromMinutes(15)); // 09:20 (960s raw downtime -> must clamp to 600s)
+        (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new("APPROVE_RESUME", "Duyệt")), default)).IsSuccess.Should().BeTrue();
+        (await handler.Handle(report with { ResumeId = id, Report = new SyncReport(0) }, default)).IsSuccess.Should().BeTrue();
+
+        var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
+        incident.CompensationSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
+        seed.Ticket.CompensatedSeconds.Should().Be(90 + OfficialExamRules.MaxRecoveryCompensatedSeconds);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(90 + OfficialExamRules.MaxRecoveryCompensatedSeconds));
     }
 
     [Fact]
     public async Task SessionRecovery_Resume_AccumulatesDowntime_NextShiftOverlapGuard_AllowsParallelRooms_AndClampsSectionSlots()
     {
-        // Phần A: Bù dồn cả các sự cố trước và cập nhật hạn phần, bài.
+        // Phần A: Trần bù tích lũy 600s trên các sự cố SESSION_INTERRUPTED trước và cập nhật hạn phần, bài.
         await using (var db = CreateDb())
         {
             var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -337,6 +382,18 @@ public partial class ResumeAndClozeTests
             };
             db.TicketSectionStates.Add(secState);
             db.TicketSlotStates.Add(slotState);
+            db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
+            {
+                Id = Guid.NewGuid(),
+                TicketId = seed.Ticket.Id,
+                Kind = "SESSION_INTERRUPTED",
+                Status = "RESUMED",
+                DetectedAt = startUtc.AddMinutes(2),
+                ReportedAt = startUtc.AddMinutes(2),
+                ResolvedAt = startUtc.AddMinutes(5),
+                ConsumedAt = startUtc.AddMinutes(11),
+                CompensationSeconds = 550
+            });
             seed.Ticket.CompensatedSeconds = 550;
             seed.Ticket.ExamDeadlineUtc = endUtc;
             seed.Ticket.LastSyncAt = startUtc.AddMinutes(10);
@@ -358,8 +415,9 @@ public partial class ResumeAndClozeTests
                 report with { ResumeId = incId, Report = new SyncReport(0) },
                 CancellationToken.None);
             resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
-            seed.Ticket.CompensatedSeconds.Should().Be(650);
-            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(100));
+            // Đã dùng 550s ở sự cố trước -> sự cố mới 100s bị kẹp còn 50s để chạm trần tích lũy 600s.
+            seed.Ticket.CompensatedSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
+            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(50));
             secState.DeadlineUtc.Should().Be(seed.Ticket.ExamDeadlineUtc);
             slotState.DeadlineUtc.Should().Be(secState.DeadlineUtc);
         }
