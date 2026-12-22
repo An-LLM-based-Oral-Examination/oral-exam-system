@@ -10,7 +10,7 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 public sealed record IncidentReport(Guid Id, string Kind, DateTimeOffset DetectedAt,
     Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null);
-public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null);
+public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null, string? SealKey = null);
 public sealed record RecoveryDecision(string Action, string? Reason = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
@@ -268,6 +268,8 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         }
         if (!blockedReadOnly)
         {
+            if (ticket.ResumeState == "ACTIVE" && report.SealKey != null)
+                await OfflineDelivery.Register(db, ticket, report.SealKey, now, ct);
             if (req.ResumeId == null) ticket.PendingAnswerCount = report.PendingCount;
             ticket.LastSyncAt = now;
             await db.SaveChangesAsync(ct);
@@ -288,7 +290,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
             offlineSections = Schedule(ticket),
             incidents = incidents.Select(i => new { i.Id, i.Kind, i.QuestionId, i.QuestionItemId, i.CaptureId,
                 i.DetectedAt, i.ReportedAt, i.Status, i.ResolvedAt, i.ConsumedAt,
-                canUseGrant = i.Kind == "SESSION_INTERRUPTED" && i.Status == "RESUMED" && i.CaptureId != null
+                canReplaceInterruptedRecording = ticket.ResumeState == "ACTIVE" && i.Kind == "SESSION_INTERRUPTED" && i.Status == "RESUMED" && i.CaptureId != null
                         && i.QuestionId.HasValue && i.ConsumedAt.HasValue
                         && !ticketSubmissions.Any(s =>
                             s.ExamQuestionId == i.QuestionId.Value

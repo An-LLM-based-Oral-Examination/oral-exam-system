@@ -1,4 +1,9 @@
 using System;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Features.OfficialExams.DTOs;
+using OralExamination.Domain.Enums;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -17,6 +22,46 @@ namespace OralExamination.UnitTests.Features.OfficialExams;
 
 public partial class ResumeAndClozeTests
 {
+    [Theory]
+    [InlineData(30, 119, true)]
+    [InlineData(60, 120, true)]
+    [InlineData(61, 30, false)]
+    [InlineData(30, 121, false)]
+    [InlineData(30, 30, false, true)]
+    public async Task OfflineDelivery_RequiresBoundHashAndClock(int captureSeconds, int delay, bool accepted, bool changed = false)
+    {
+        await using var db = CreateDb();
+        var start = DateTime.UtcNow.AddMinutes(-5);
+        var seed = await SeedSessionTicketAsync(db, start, start.AddHours(1), start.AddHours(1));
+        var deadline = start.AddSeconds(60);
+        db.TicketSectionStates.Add(new TicketSectionState { TicketId = seed.Ticket.Id,
+            SectionId = (await db.ExamStructureSections.SingleAsync()).Id,
+            Status = TicketSectionStatus.TimedOut, StartedAt = start, DeadlineUtc = deadline });
+        await db.SaveChangesAsync();
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var key = Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo());
+        var recovery = new RecoveryHandler(db, new MutableTimeProvider(start));
+        var registered = await recovery.Handle(new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
+            new SyncReport(0, SealKey: key), DeviceId: seed.DeviceId, SessionToken: seed.Token), CancellationToken.None);
+        registered.IsSuccess.Should().BeTrue();
+        var data = $"{seed.Ticket.Id}|{seed.Question.Id}|{seed.Item.Id}|{new string('0', 64)}|{captureSeconds * 1000}";
+        var signature = signer.SignData(Encoding.UTF8.GetBytes(data), HashAlgorithmName.SHA256);
+        var now = deadline.AddSeconds(delay);
+        var hash = new byte[32];
+        if (changed) hash[0] = 1;
+        var req = new CreateQuestionAudioUploadAuthorizationCommand(seed.Student.Id, seed.Ticket.Id, seed.Question.Id,
+            0, Convert.ToBase64String(hash), seed.DeviceId, seed.Token, now, seed.Item.Id,
+            Seal: new OfflineSeal(key, captureSeconds * 1000, Convert.ToBase64String(signature)));
+        var storage = new Mock<IStorageService>();
+        storage.Setup(s => s.CreatePresignedUploadUrlAsync(It.IsAny<string>(), "audio/webm", It.IsAny<TimeSpan>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new StoragePresignedUploadResult(
+                "https://r2.test/put", "test", now.AddMinutes(5), new System.Collections.Generic.Dictionary<string, string>()));
+        var handler = new CreateQuestionAudioUploadAuthorizationCommandHandler(db, storage.Object, clock: new MutableTimeProvider(now));
+        var result = await handler.Handle(req, CancellationToken.None);
+        result.IsSuccess.Should().Be(accepted, result.Error ?? "offline delivery");
+        if (!accepted) result.Error.Should().Be(OfficialExamErrors.SectionLocked);
+    }
+
     [Fact]
     public async Task ExpiredSealedRetry_RequiresBoundDevice_ReturnsOnlyRoutingMetadata_AndRejectsNewWork()
     {

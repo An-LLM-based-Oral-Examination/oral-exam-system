@@ -267,7 +267,7 @@ public sealed class OfficialExamKioskController(
                 request.TimeSpentSeconds,
                 request.ContentHash,
                 ResolveHeader(OfficialExamDeviceGuard.DeviceIdHeaderName),
-                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName)),
+                ResolveHeader(OfficialExamDeviceGuard.SessionTokenHeaderName), request.Seal),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : KioskProblem(result.Error);

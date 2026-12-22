@@ -684,7 +684,7 @@ public partial class ResumeAndClozeTests
     }
 
     [Fact]
-    public async Task Phase2_Workstation_ExcludesUnfinalizedTake1_And_RecoveryClearsCanUseGrantAfterResubmit()
+    public async Task Phase2_Workstation_ExcludesUnfinalizedTake1_And_RecoveryClearsCanReplaceInterruptedRecordingAfterResubmit()
     {
         await using var db = CreateDb();
         var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -726,7 +726,7 @@ public partial class ResumeAndClozeTests
         var resumeRes = await recovery.Handle(rep with { ResumeId = incId, Report = new SyncReport(0) }, CancellationToken.None);
         resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
         var jsonBeforeSubmit = System.Text.Json.JsonSerializer.Serialize(resumeRes.Value);
-        jsonBeforeSubmit.Should().Contain("\"canUseGrant\":true");
+        jsonBeforeSubmit.Should().Contain("\"canReplaceInterruptedRecording\":true");
 
         // Khi Take 1 chưa finalize -> GetMyWorkstationTicket KHÔNG đưa vào FollowUps / SubmittedQuestionItemIds
         var wsUnfinalized = await new GetMyWorkstationTicketQueryHandler(db, new GetMyWorkstationTicketQueryValidator())
@@ -735,7 +735,7 @@ public partial class ResumeAndClozeTests
         wsUnfinalized.Value.FollowUps.Should().BeEmpty();
         wsUnfinalized.Value.SubmittedQuestionItemIds.Should().BeEmpty();
 
-        // Sau khi nộp lại bản mới (SubmittedAt >= ConsumedAt & RecordingFinalized = true) -> canUseGrant = false nhưng CaptureId giữ nguyên, và Workstation đưa vào FollowUps + SubmittedQuestionItemIds
+        // Sau khi nộp lại bản mới (SubmittedAt >= ConsumedAt & RecordingFinalized = true) -> canReplaceInterruptedRecording = false nhưng CaptureId giữ nguyên, và Workstation đưa vào FollowUps + SubmittedQuestionItemIds
         sub.SubmittedAt = clock.GetUtcNow().UtcDateTime.AddSeconds(5);
         sub.RecordingFinalized = true;
         await db.SaveChangesAsync();
@@ -743,7 +743,7 @@ public partial class ResumeAndClozeTests
         var pollAfterSubmit = await recovery.Handle(rep with { Report = new SyncReport(0) }, CancellationToken.None);
         pollAfterSubmit.IsSuccess.Should().BeTrue(pollAfterSubmit.Error);
         var jsonAfterSubmit = System.Text.Json.JsonSerializer.Serialize(pollAfterSubmit.Value);
-        jsonAfterSubmit.Should().Contain("\"canUseGrant\":false");
+        jsonAfterSubmit.Should().Contain("\"canReplaceInterruptedRecording\":false");
         jsonAfterSubmit.Should().Contain("cap-take2");
 
         var wsFinalized = await new GetMyWorkstationTicketQueryHandler(db, new GetMyWorkstationTicketQueryValidator())
