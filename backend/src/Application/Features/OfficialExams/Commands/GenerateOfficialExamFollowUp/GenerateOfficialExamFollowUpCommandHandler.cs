@@ -388,6 +388,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         followUpTimeout.CancelAfter(TimeSpan.FromSeconds(effectiveTotalBudgetSeconds));
         cancellationToken = followUpTimeout.Token;
 
+        var roleplay = string.Equals(slotConfig.ArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase);
+        var retry = new FollowUpRetry(roleplay ? 2 : 0);
         var hasExistingEval = preClaim.HasExistingEval;
         var existingEvalPrompt = preClaim.ExistingEvalPrompt;
         var existingEvalSuspicious = preClaim.ExistingEvalSuspicious;
@@ -621,14 +623,15 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
                     if (canTranscribeAudio)
                     {
-                        await using var stream = await storageService.OpenReadStreamAsync(audioKey, sttToken);
-                        var stt = await speechToTextService.TranscribeDetailedAsync(
-                            stream,
-                            Path.GetFileName(audioKey),
-                            SpeechCourseLanguage.UsesEnglishStt(question?.Course?.AcademicProgram?.Code, question?.Course?.Code)
-                                ? SpeechCourseLanguage.EnglishHint
-                                : question?.Course?.Code,
-                            sttToken);
+                        var stt = await retry.RunAsync(async token =>
+                        {
+                            await using var stream = await storageService.OpenReadStreamAsync(audioKey, token);
+                            return await speechToTextService.TranscribeDetailedAsync(
+                                stream, Path.GetFileName(audioKey),
+                                SpeechCourseLanguage.UsesEnglishStt(question?.Course?.AcademicProgram?.Code, question?.Course?.Code)
+                                    ? SpeechCourseLanguage.EnglishHint
+                                    : question?.Course?.Code, token);
+                        }, sttToken);
                         transcript = (stt.Text ?? string.Empty).Trim();
                         sttTimestampsJson = stt.TimestampsJson;
                         sttRanFromR2 = true;
@@ -820,12 +823,12 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     PreviousFollowUpPrompts = previousFollowUpPrompts,
                     GradingMode = slotConfig.GradingMode,
                     QuestionArchetype = slotConfig.ArchetypeCode,
-                    ThrowOnTransientFailure = false
+                    ThrowOnTransientFailure = roleplay
                 };
 
                 using var llmBudgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 llmBudgetCts.CancelAfter(TimeSpan.FromSeconds(LlmGenerationBudgetSeconds));
-                var gradingResult = await aiGradingService.GradeAnswerAsync(aiRequest, llmBudgetCts.Token);
+                var gradingResult = await retry.RunAsync(token => aiGradingService.GradeAnswerAsync(aiRequest, token), llmBudgetCts.Token);
                 var gradingBlockingSuspicious = IsBlockingSuspicion(gradingResult.IsSuspicious, gradingResult.SuspiciousReason);
                 noFollowUpRequired = gradingBlockingSuspicious || string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt);
                 if (!gradingBlockingSuspicious && !string.IsNullOrWhiteSpace(gradingResult.FollowUpPrompt))
@@ -1172,7 +1175,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         }
 
         var startedAt = tracked.FollowUpGenerationStartedAt ?? nowUtc;
-        var persistedCompensatedCap = Math.Max(0, Math.Min(maxCompensatedSeconds, OfficialExamRules.FollowUpCutoffSeconds));
+        var persistedCompensatedCap = Math.Max(0, Math.Min(maxCompensatedSeconds, VoiceOnlyTotalBudgetSeconds));
         var compensatedSeconds = Math.Clamp(
             (int)Math.Ceiling(Math.Max(0, (nowUtc - startedAt).TotalSeconds)),
             0,
@@ -1180,7 +1183,24 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
         tracked.FollowUpGenerationStatus = terminalStatus;
         tracked.FollowUpGenerationCompletedAt = nowUtc;
-        tracked.FollowUpCompensatedSeconds = compensatedSeconds;
+        tracked.FollowUpCompensatedSeconds = 0;
+
+        if (terminalStatus == OfficialExamRules.FollowUpStatusSkippedSystemError &&
+            tracked.FinalScore == null && tracked.AiScore == null && tracked.GradingStatus != "audited" &&
+            await context.ExamStructureSlots.AnyAsync(s => s.Id == slotId &&
+                s.QuestionType.ArchetypeCode == QuestionArchetype.AiRoleplay, cancellationToken))
+        {
+            // Route incomplete conversations through the existing lecturer audit path.
+            tracked.GradingStatus = "failed";
+            var job = await context.GradingJobs.FirstOrDefaultAsync(j => j.SubmissionId == tracked.Id, cancellationToken);
+            if (job != null)
+            {
+                job.Status = "completed";
+                job.NextAttemptAt = job.LockedUntil = null;
+                job.CompletedAt = job.UpdatedAt = nowUtc;
+                job.LastError = "FOLLOW_UP_UNAVAILABLE: Lecturer review required";
+            }
+        }
 
         if (compensatedSeconds > 0)
         {
@@ -1189,10 +1209,12 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 .FirstOrDefaultAsync(t => t.Id == ticketId, cancellationToken);
             if (ticket is not null && ticket.ExamDeadlineUtc.HasValue)
             {
-                var shiftEndUtc = TicketSectionClockHelper.AsUtc(ExamShiftWindow.EndFor(ticket));
-                ticket.ExamDeadlineUtc = TicketSectionClockHelper.MinUtc(
-                    TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value).AddSeconds(compensatedSeconds),
-                    shiftEndUtc);
+                var deadline = TicketSectionClockHelper.AsUtc(ticket.ExamDeadlineUtc.Value);
+                var headroom = await RecoveryHandler.SecondsBeforeNextShiftAsync(context, ticket, deadline, cancellationToken);
+                compensatedSeconds = Math.Min(compensatedSeconds, headroom);
+                tracked.FollowUpCompensatedSeconds = compensatedSeconds;
+                ticket.CompensatedSeconds += compensatedSeconds;
+                ticket.ExamDeadlineUtc = deadline.AddSeconds(compensatedSeconds);
 
                 TicketSectionState? sectionState = null;
                 if (sectionId.HasValue)
