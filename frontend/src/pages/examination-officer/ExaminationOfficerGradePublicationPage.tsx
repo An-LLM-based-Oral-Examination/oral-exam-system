@@ -18,7 +18,10 @@ import {
 import { Link, useParams } from 'react-router-dom'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
+import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
+import { readRecovery } from '@/services/examRecovery.service'
 import { listIncidents, type IncidentRow } from '@/services/incidentCenter.service'
+import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import type {
   AuditEvidenceItem,
   ExamShift,
@@ -125,6 +128,10 @@ export function ExaminationOfficerGradePublicationPage() {
   const [suspendTarget, setSuspendTarget] = useState<SuspendTicketTarget | null>(null)
   const [pendingDisciplineIncidents, setPendingDisciplineIncidents] = useState<IncidentRow[]>([])
   const [disciplineReviewTarget, setDisciplineReviewTarget] = useState<IncidentRow | null>(null)
+  const [sessionUnallocatedCount, setSessionUnallocatedCount] = useState(0)
+  const [pendingKioskSyncTickets, setPendingKioskSyncTickets] = useState(0)
+  const [pendingKioskSyncAnswers, setPendingKioskSyncAnswers] = useState(0)
+  const [unresolvedDlqCount, setUnresolvedDlqCount] = useState(0)
   const [certificateHash, setCertificateHash] = useState<string | null>(null)
   const [referenceNowMs, setReferenceNowMs] = useState(() => Date.now())
   const loadEpochRef = useRef(0)
@@ -206,6 +213,109 @@ export function ExaminationOfficerGradePublicationPage() {
         })
     }
 
+    const effectiveSessionId =
+      (overviewResult.status === 'fulfilled' ? overviewResult.value?.sessionId : null) ??
+      matchedShift?.sessionId ??
+      null
+
+    if (
+      effectiveSessionId &&
+      typeof officialExamService.getEnrollmentEstimate === 'function'
+    ) {
+      void Promise.resolve(officialExamService.getEnrollmentEstimate(effectiveSessionId))
+        .then((estimateData) => {
+          if (epoch !== loadEpochRef.current) return
+          setSessionUnallocatedCount(Math.max(0, estimateData?.unallocatedStudentCount ?? 0))
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setSessionUnallocatedCount(0)
+          }
+        })
+    } else {
+      setSessionUnallocatedCount(0)
+    }
+
+    if (typeof readRecovery === 'function') {
+      const recoveryController = new AbortController()
+      void Promise.resolve(readRecovery(shiftId, recoveryController.signal))
+        .then((rows) => {
+          if (epoch !== loadEpochRef.current) return
+          let ticketCount = 0
+          let answersCount = 0
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (
+              (row.pendingCount ?? 0) > 0 ||
+              row.resumeState === 'SYNC_ONLY' ||
+              row.resumeState === 'SEALED_SYNC'
+            ) {
+              ticketCount += 1
+              answersCount += Math.max(0, row.pendingCount ?? 0)
+            }
+          }
+          setPendingKioskSyncTickets(ticketCount)
+          setPendingKioskSyncAnswers(answersCount)
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setPendingKioskSyncTickets(0)
+            setPendingKioskSyncAnswers(0)
+          }
+        })
+    } else {
+      setPendingKioskSyncTickets(0)
+      setPendingKioskSyncAnswers(0)
+    }
+
+    if (typeof deadLetterQueueService?.listForExaminationOfficer === 'function') {
+      const dlqController = new AbortController()
+      const ticketIdsLower = new Set<string>()
+      if (evidenceResult.status === 'fulfilled') {
+        for (const item of evidenceResult.value) {
+          if (item.ticketId) ticketIdsLower.add(item.ticketId.toLowerCase())
+        }
+      }
+      if (overviewResult.status === 'fulfilled' && overviewResult.value?.students) {
+        for (const student of overviewResult.value.students) {
+          if (student.ticketId) ticketIdsLower.add(student.ticketId.toLowerCase())
+        }
+      }
+      const shiftIdLower = shiftId.toLowerCase()
+      const sessionIdLower = effectiveSessionId?.toLowerCase() ?? ''
+      void Promise.resolve(
+        deadLetterQueueService.listForExaminationOfficer('pending', dlqController.signal),
+      )
+        .then((tasks: DeadLetterQueueTask[]) => {
+          if (epoch !== loadEpochRef.current) return
+          let matchedCount = 0
+          for (const task of Array.isArray(tasks) ? tasks : []) {
+            const flow = (task.flowType ?? '').trim().toUpperCase()
+            if (flow && flow !== 'OFFICIAL_EXAM') continue
+            const payloadLower = (task.payloadJson ?? '').toLowerCase()
+            let matchesShift =
+              (Boolean(shiftIdLower) && payloadLower.includes(shiftIdLower)) ||
+              (Boolean(sessionIdLower) && payloadLower.includes(sessionIdLower))
+            if (!matchesShift) {
+              for (const ticketIdLower of ticketIdsLower) {
+                if (payloadLower.includes(ticketIdLower)) {
+                  matchesShift = true
+                  break
+                }
+              }
+            }
+            if (matchesShift) matchedCount += 1
+          }
+          setUnresolvedDlqCount(matchedCount)
+        })
+        .catch(() => {
+          if (epoch === loadEpochRef.current) {
+            setUnresolvedDlqCount(0)
+          }
+        })
+    } else {
+      setUnresolvedDlqCount(0)
+    }
+
     setLoading(false)
   }, [shiftId])
 
@@ -222,6 +332,10 @@ export function ExaminationOfficerGradePublicationPage() {
         setSuspendTarget(null)
         setPendingDisciplineIncidents([])
         setDisciplineReviewTarget(null)
+        setSessionUnallocatedCount(0)
+        setPendingKioskSyncTickets(0)
+        setPendingKioskSyncAnswers(0)
+        setUnresolvedDlqCount(0)
         setShift(null)
         setOverview(null)
         setEvidence([])
@@ -679,6 +793,84 @@ export function ExaminationOfficerGradePublicationPage() {
             className="rounded-xl border border-emerald-600/40 bg-white px-3 py-1.5 text-xs font-semibold text-[#126E57] transition hover:bg-[#F3FCF8]"
           >
             Xác thực chứng thư QR →
+          </Link>
+        </div>
+      ) : null}
+
+      {sessionUnallocatedCount > 0 ? (
+        <div
+          role="status"
+          className={cn(
+            eoUi.focusWarn,
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
+          )}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Đợt thi này vẫn còn <strong>{sessionUnallocatedCount} thí sinh chưa được xếp phòng</strong>{' '}
+              — trạng thái đợt thi sẽ tiếp tục mở cho đến khi xếp phòng bổ sung hoặc gỡ khỏi danh
+              sách chờ.
+            </span>
+          </span>
+          {(overview?.sessionId ?? shift?.sessionId) ? (
+            <Link
+              to={`/examination-officer/exams/${encodeURIComponent(overview?.sessionId ?? shift?.sessionId ?? '')}?step=4`}
+              className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+            >
+              Về phân bổ đợt thi →
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+
+      {pendingKioskSyncTickets > 0 ? (
+        <div
+          role="status"
+          className={cn(
+            eoUi.focusWarn,
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
+          )}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Có <strong>{pendingKioskSyncTickets} thí sinh</strong> trong ca này đang còn bài thi
+              chờ đồng bộ từ Kiosk
+              {pendingKioskSyncAnswers > 0 ? ` (${pendingKioskSyncAnswers} câu chờ tải lên)` : ''}.
+              Vui lòng kiểm tra màn hình Giám sát trước khi chốt và công bố điểm.
+            </span>
+          </span>
+          <Link
+            to={`/examination-officer/monitor/${encodeURIComponent(shiftId)}`}
+            className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+          >
+            Mở Giám sát ca →
+          </Link>
+        </div>
+      ) : null}
+
+      {unresolvedDlqCount > 0 ? (
+        <div
+          role="alert"
+          className={cn(
+            eoUi.focusDanger,
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#B8344B]',
+          )}
+        >
+          <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Phát hiện <strong>{unresolvedDlqCount} tác vụ chấm điểm lỗi (DLQ · OFFICIAL_EXAM)</strong>{' '}
+              liên quan đến ca thi này chưa được xử lý — cần chạy lại hoặc xử lý trong hàng đợi DLQ
+              trước khi công bố điểm.
+            </span>
+          </span>
+          <Link
+            to="/examination-officer/dlq"
+            className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs whitespace-nowrap')}
+          >
+            Mở hàng đợi DLQ →
           </Link>
         </div>
       ) : null}

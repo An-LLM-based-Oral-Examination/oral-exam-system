@@ -659,6 +659,9 @@ export function createApiMocksController(
       if (path === '/api/v1/official-exams/shifts' && method === 'GET') {
         return jsonFulfill(route, 200, [])
       }
+      if (path === '/api/v1/official-exams/busy-schedules' && method === 'GET') {
+        return jsonFulfill(route, 200, [])
+      }
       if (path === '/api/v1/official-exams/shift-staff' && method === 'GET') {
         return jsonFulfill(route, 200, {
           proctors: [

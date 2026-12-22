@@ -366,7 +366,7 @@ export interface ShiftRoomRecommendation {
 }
 
 export const STANDARD_STUDENTS_PER_ROOM = 24
-const MAX_ROOMS_PER_SHIFT = 3
+export const RECOMMENDED_MAX_ROOMS_PER_SHIFT = 5
 type PlannedRoom = {
   status?: string | null
   maxSeats?: number | null
@@ -467,11 +467,11 @@ export function computeDefaultRequiredExamSets({
       minRoomsForCap,
       recommendedRoomCount && recommendedRoomCount > 0 ? Math.floor(recommendedRoomCount) : 0,
     )
-    const slotCount = Math.ceil(rooms / MAX_ROOMS_PER_SHIFT)
+    const slotCount = Math.ceil(rooms / RECOMMENDED_MAX_ROOMS_PER_SHIFT)
     if (mode === 'SHARED_PER_SHIFT') return slotCount
     if (slotCount > 1) {
       if (mode !== 'UNIQUE_PER_STUDENT') return roomCap
-      const previousRooms = (slotCount - 1) * MAX_ROOMS_PER_SHIFT
+      const previousRooms = (slotCount - 1) * RECOMMENDED_MAX_ROOMS_PER_SHIFT
       const remainingStudents = students - previousRooms * roomCap
       return (slotCount - 1) * roomCap + Math.max(1, Math.ceil(remainingStudents / (rooms - previousRooms)))
     }
@@ -560,7 +560,8 @@ function formatRoomSplit(students: number, rooms: number): {
 /**
  * Đề xuất chia ca và phòng thi theo trần cứng chuẩn 24 SV/phòng (khớp 100% với auto-allocate Backend):
  * 1. Tổng số phòng = ceil(tổng SV / 24).
- * 2. Chia đều tổng số phòng vào các ca (tối đa 3 phòng/ca, ví dụ 5 phòng -> Ca 1: 3 phòng, Ca 2: 2 phòng).
+ * 2. Chia đều tổng số phòng vào các ca theo ngưỡng khuyến nghị tối đa 5 phòng/ca
+ *    (ví dụ 1–5 phòng giữ 1 ca; 6 phòng -> Ca 1: 3 phòng, Ca 2: 3 phòng).
  * 3. Các ca trước ca cuối xếp đủ 24 SV/phòng; số sinh viên còn lại ở ca cuối chia đều cho tất cả
  *    các phòng của ca cuối (chênh lệch <= 1 SV/phòng).
  */
@@ -582,7 +583,7 @@ export function buildShiftRoomRecommendation(totalStudents: number): ShiftRoomRe
   }
 
   const totalRooms = Math.ceil(safeStudents / STANDARD_STUDENTS_PER_ROOM)
-  const recommendedShifts = Math.ceil(totalRooms / MAX_ROOMS_PER_SHIFT)
+  const recommendedShifts = Math.ceil(totalRooms / RECOMMENDED_MAX_ROOMS_PER_SHIFT)
   const baseRoomsPerShift = Math.floor(totalRooms / recommendedShifts)
   const shiftsWithExtraRoom = totalRooms % recommendedShifts
 

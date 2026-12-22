@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
@@ -496,6 +497,9 @@ export function CandidateRosterImportPanel({
   const attemptLabel = formatAttemptTypeLabel(examAttemptType)
   const modeLabel = mode === 'REPLACE' ? 'Thay thế danh sách cũ' : 'Thêm vào danh sách hiện có'
   const previewRows = preview?.rows ?? []
+  const outOfClassValidCount = previewRows.filter(
+    (row) => row.isValid && !row.isEnrolledInSemester,
+  ).length
   const previewPageCount = Math.max(1, Math.ceil(previewRows.length / PREVIEW_PAGE_SIZE))
   const safePreviewPage = Math.min(previewPage, previewPageCount)
   const pagedPreviewRows = previewRows.slice(
@@ -990,6 +994,23 @@ export function CandidateRosterImportPanel({
                 </div>
               ) : null}
 
+              {outOfClassValidCount > 0 ? (
+                <div
+                  role="status"
+                  className={cn(
+                    eoUi.focusWarn,
+                    'flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium text-[#8A5307]',
+                  )}
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  <span>
+                    Có <strong>{outOfClassValidCount}/{preview.validCount} thí sinh</strong> không
+                    thuộc lớp học phần môn này trong học kỳ — vẫn cho phép nhập nếu là SV thi lại
+                    hoặc thi ghép.
+                  </span>
+                </div>
+              ) : null}
+
               {preview.mode === 'REPLACE' && (preview.willRevokeTicketCount ?? 0) > 0 ? (
                 <div
                   role="status"
@@ -1027,7 +1048,13 @@ export function CandidateRosterImportPanel({
                     {pagedPreviewRows.map((row) => (
                       <tr
                         key={`${row.sourceRow}-${row.studentCode}`}
-                        className={row.isValid ? eoUi.tableRow : 'bg-rose-50/70'}
+                        className={
+                          !row.isValid
+                            ? 'bg-rose-50/70'
+                            : !row.isEnrolledInSemester
+                              ? 'bg-amber-50/50 transition-colors duration-150 hover:bg-amber-50'
+                              : eoUi.tableRow
+                        }
                       >
                         <td className="px-3 py-2 font-mono text-[#314D70]">{row.sourceRow}</td>
                         <td className="px-3 py-2 font-mono font-semibold text-[#0F2854]">
@@ -1038,10 +1065,15 @@ export function CandidateRosterImportPanel({
                         </td>
                         <td className="px-3 py-2">
                           {row.isValid ? (
-                            <span className={eoUi.pillSuccess}>
-                              <CheckCircle2 className="mr-1 inline size-3" /> Hợp lệ
-                              {!row.isEnrolledInSemester ? ' · Ngoài lớp kỳ này' : ''}
-                            </span>
+                            row.isEnrolledInSemester ? (
+                              <span className={eoUi.pillSuccess}>
+                                <CheckCircle2 className="mr-1 inline size-3" /> Hợp lệ
+                              </span>
+                            ) : (
+                              <span className={eoUi.pillWarning}>
+                                <AlertTriangle className="mr-1 inline size-3" /> Ngoài lớp học phần
+                              </span>
+                            )
                           ) : (
                             <div className="space-y-0.5 font-medium text-rose-700">
                               <span className="inline-flex items-center gap-1 font-semibold">
