@@ -18,12 +18,14 @@ import {
 import {
   addMinutesToLocalDateTime,
   collectBusyScheduleForWindow,
+  formatLocalDateTimeInput,
   getDefaultShiftWindow,
   getLocalTodayDate,
   normalizeRoomKey,
 } from './shiftStaffHelpers'
 import { ExamRoomSelect } from './ExamRoomSelect'
 import { ShiftTimeRangePicker } from './ShiftTimeRangePicker'
+import { getNextShiftGroupName, groupExamShifts } from './shiftGroups'
 
 interface RoomDraftRow {
   roomLab: string
@@ -43,24 +45,9 @@ interface BatchShiftCreatorModalProps {
   proctors: ShiftStaffCandidate[]
   examiners: ShiftStaffCandidate[]
   existingShifts?: ExamShift[]
+  selectedGroup?: { name: string; startTime: string; endTime: string }
   onClose: () => void
-  onCreated: () => Promise<void> | void
-}
-
-function suggestNextShiftGroupName(existingShifts: readonly ExamShift[]): string {
-  const activeShifts = existingShifts.filter(
-    (item) => (item.status ?? '').trim().toLowerCase() !== 'cancelled',
-  )
-  let maxNumber = 0
-  for (const shift of activeShifts) {
-    const match = /\bCa\s*(\d+)/i.exec(shift.shiftName ?? '')
-    if (match) {
-      const num = Number(match[1])
-      if (Number.isFinite(num) && num > maxNumber) maxNumber = num
-    }
-  }
-  const nextNumber = maxNumber > 0 ? maxNumber + 1 : activeShifts.length + 1
-  return `Ca ${nextNumber}`
+  onCreated: (groupName: string) => Promise<void> | void
 }
 
 function suggestBatchRoomLab(
@@ -145,6 +132,7 @@ function BatchShiftCreatorModalContent({
   proctors,
   examiners,
   existingShifts = [],
+  selectedGroup,
   onClose,
   onCreated,
 }: BatchShiftCreatorModalProps) {
@@ -154,15 +142,19 @@ function BatchShiftCreatorModalContent({
   )
   const todayLocal = getLocalTodayDate()
   const baseDate = defaultExamDate?.slice(0, 10) || todayLocal
-  const initialWindow =
-    baseDate === todayLocal
+  const initialWindow = selectedGroup
+    ? {
+        startTime: formatLocalDateTimeInput(new Date(selectedGroup.startTime)),
+        endTime: formatLocalDateTimeInput(new Date(selectedGroup.endTime)),
+      }
+    : baseDate === todayLocal
       ? getDefaultShiftWindow(undefined, effectiveDurationMinutes)
       : {
           startTime: `${baseDate}T08:00`,
           endTime: addMinutesToLocalDateTime(`${baseDate}T08:00`, effectiveDurationMinutes),
         }
   const [shiftGroupName, setShiftGroupName] = useState(() =>
-    suggestNextShiftGroupName(existingShifts),
+    selectedGroup?.name ?? getNextShiftGroupName(existingShifts),
   )
   const [startTime, setStartTime] = useState(initialWindow.startTime)
   const [endTime, setEndTime] = useState(initialWindow.endTime)
@@ -174,7 +166,7 @@ function BatchShiftCreatorModalContent({
   const [enforceUniqueDevice, setEnforceUniqueDevice] = useState(true)
   const [enableKeyboardLockdown, setEnableKeyboardLockdown] = useState(true)
   const [enableFocusMonitoring, setEnableFocusMonitoring] = useState(true)
-  const initialRoomCount = Math.max(1, Math.min(50, recommendedRooms || 1))
+  const initialRoomCount = selectedGroup ? 1 : Math.max(1, Math.min(50, recommendedRooms || 1))
   const [rooms, setRooms] = useState<RoomDraftRow[]>(() => {
     const initialBusy = collectBusyScheduleForWindow(
       existingShifts,
@@ -446,6 +438,40 @@ function BatchShiftCreatorModalContent({
     setBusy(true)
     setError('')
     try {
+      let latestShifts: ExamShift[]
+      try {
+        latestShifts = await officialExamService.getShifts({ sessionId })
+      } catch (refreshError) {
+        setError(userMessage(refreshError, 'Không thể kiểm tra danh sách ca mới nhất. Vui lòng thử lại.'))
+        return
+      }
+      if (selectedGroup) {
+        const activeLatestShifts = latestShifts.filter(
+          (shift) => shift.status.trim().toLowerCase() !== 'cancelled',
+        )
+        const latestGroup = groupExamShifts(activeLatestShifts).find(
+          (group) =>
+            group.name.toLocaleLowerCase('vi-VN') ===
+            selectedGroup.name.toLocaleLowerCase('vi-VN'),
+        )
+        if (
+          !latestGroup ||
+          latestGroup.hasMixedSchedule ||
+          latestGroup.startTime !== selectedGroup.startTime ||
+          latestGroup.endTime !== selectedGroup.endTime
+        ) {
+          setError('Lịch ca đã thay đổi. Vui lòng đóng và mở lại để thêm phòng theo lịch mới nhất.')
+          return
+        }
+      } else {
+        const latestName = getNextShiftGroupName(latestShifts)
+        if (latestName !== shiftGroupName) {
+          setShiftGroupName(latestName)
+          setError(`Danh sách ca đã thay đổi. Tên ca mới là ${latestName}; vui lòng kiểm tra rồi lưu lại.`)
+          return
+        }
+      }
+
       const response = await officialExamService.batchOpenShifts(sessionId, {
         shiftGroupName: shiftGroupName.trim(),
         startTime: new Date(startTime).toISOString(),
@@ -492,7 +518,7 @@ function BatchShiftCreatorModalContent({
           `Đã tạo ${response.createdRoomCount} phòng thi (${response.totalCapacityCreated} ghế).`,
         )
       }
-      await Promise.resolve(onCreated())
+      await Promise.resolve(onCreated(shiftGroupName))
       onClose()
     } catch (submitError) {
       const message = userMessage(submitError, 'Không thể tạo thêm phòng thi.')
@@ -510,9 +536,15 @@ function BatchShiftCreatorModalContent({
       size="2xl"
       variant="calm"
       icon={Building2}
-      contextName={contextLabel || 'BỔ SUNG CA/PHÒNG'}
-      eyebrow={contextLabel ? `${contextLabel} · BỔ SUNG CA/PHÒNG` : 'BỔ SUNG CA/PHÒNG'}
-      title="Thêm ca/phòng vào đợt thi"
+      contextName={contextLabel || (selectedGroup ? 'THÊM PHÒNG' : 'THÊM CA')}
+      eyebrow={
+        contextLabel
+          ? `${contextLabel} · ${selectedGroup ? 'THÊM PHÒNG' : 'THÊM CA'}`
+          : selectedGroup
+            ? 'THÊM PHÒNG'
+            : 'THÊM CA'
+      }
+      title={selectedGroup ? `Thêm phòng vào ${selectedGroup.name}` : 'Thêm ca thi mới'}
       busy={busy}
       onClose={() => !busy && onClose()}
       footer={
@@ -532,7 +564,11 @@ function BatchShiftCreatorModalContent({
             className={eoUi.btnPrimary}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
-            {busy ? 'Đang thêm ca/phòng…' : `Thêm ca và ${rooms.length} phòng`}
+            {busy
+              ? 'Đang lưu…'
+              : selectedGroup
+                ? `Thêm ${rooms.length} phòng vào ${selectedGroup.name}`
+                : `Tạo ${shiftGroupName} và ${rooms.length} phòng`}
           </button>
         </DialogFooter>
       }
@@ -549,14 +585,12 @@ function BatchShiftCreatorModalContent({
 
         <div className="space-y-3">
           <label className="grid gap-1.5 text-xs font-semibold text-[#334155]">
-            Tên ca thi *
+            Tên ca thi (tự động)
             <input
-              required
               aria-label="Tên ca thi"
               className={eoUi.inputField}
               value={shiftGroupName}
-              onChange={(event) => setShiftGroupName(event.target.value)}
-              placeholder="Ví dụ: Ca 1 - Sáng"
+              readOnly
             />
           </label>
           <ShiftTimeRangePicker
@@ -567,9 +601,9 @@ function BatchShiftCreatorModalContent({
             startTime={startTime}
             endTime={endTime}
             mode="create"
+            disabled={busy || Boolean(selectedGroup)}
             minDurationMinutes={45}
             recommendedDurationMinutes={blueprintDurationMinutes}
-            disabled={busy}
             onChange={(nextStart, nextEnd) => {
               setStartTime(nextStart)
               setEndTime(nextEnd)

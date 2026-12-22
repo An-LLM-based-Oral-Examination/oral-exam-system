@@ -17,6 +17,7 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Copy,
   DoorOpen,
@@ -27,6 +28,7 @@ import {
   Plus,
   Search,
   Send,
+  SlidersHorizontal,
   Trash2,
   Upload,
   UserPlus,
@@ -317,6 +319,7 @@ function CreateShiftWizardContent({
   const [inlinePrepNotes, setInlinePrepNotes] = useState('')
   const [inlinePrepError, setInlinePrepError] = useState('')
   const [inlinePrepBusy, setInlinePrepBusy] = useState(false)
+  const [policyExpanded, setPolicyExpanded] = useState(false)
   const [candidateEntryMode, setCandidateEntryMode] = useState<'file' | 'manual'>('file')
   const [manualSearchText, setManualSearchText] = useState('')
   const [debouncedManualSearch, setDebouncedManualSearch] = useState('')
@@ -1695,9 +1698,9 @@ function CreateShiftWizardContent({
           </div>
         </DialogFooter>
       }
-    >
-      <form id="create-official-shift-form" onSubmit={handleWizardSubmit} className="grid gap-4">
-        <nav
+      beforeBody={
+        <div className="shrink-0 border-b border-[#DCE7F2] bg-white px-3.5 pb-3.5 pt-3.5">
+          <nav
           aria-label="Các bước tạo ca thi"
           className="grid grid-cols-3 gap-1.5 rounded-xl border-[1.5px] border-[#78A5D4] bg-[#DFEEFC] p-1.5"
         >
@@ -1742,8 +1745,11 @@ function CreateShiftWizardContent({
               </button>
             )
           })}
-        </nav>
-
+          </nav>
+        </div>
+      }
+    >
+      <form id="create-official-shift-form" onSubmit={handleWizardSubmit} className="grid gap-4">
         {readinessBanner.tone === 'amber' ? (
           <div
             role="status"
@@ -2286,81 +2292,183 @@ function CreateShiftWizardContent({
 
         {step === 2 ? (
           <div className="space-y-3">
-            <p className="text-xs text-[#526781]">Chính sách dưới đây áp dụng cho các ca và phòng được tạo trong lượt này. Có thể chỉnh riêng từng ca trước khi mở đề hoặc có tương tác thiết bị.</p>
-            <ShiftKioskPolicyFields value={shiftForm} disabled={busy} showCamera onChange={(key, value) => onChangeField(key, value)} />
-            <div className={cn(eoUi.insetBox, 'flex flex-wrap items-center justify-between gap-2 px-3 py-2')}>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {shifts.map((shift, idx) => {
-                  const analysis = shiftAnalyses[idx]
-                  const isActive = shift.id === activeShift.id
-                  const tabTitle = shift.shiftName.trim() || `Ca ${idx + 1}`
-                  return (
-                    <div
-                      key={shift.id}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg border-[1.5px] px-2.5 py-1 text-xs font-semibold transition-all duration-150',
-                        isActive
-                          ? 'border-[#1C4D8D] bg-white text-[#0F2854] shadow-xs'
-                          : 'border-transparent bg-transparent text-[#3A5A80] hover:bg-white',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onChangeField('activeShiftId', shift.id)}
-                        className="inline-flex items-center gap-1.5"
-                      >
-                        {analysis.isComplete ? (
-                          <CheckCircle2 className="size-3.5 text-emerald-600" aria-hidden="true" />
-                        ) : (
-                          <AlertCircle className="size-3.5 text-amber-600" aria-hidden="true" />
-                        )}
-                        <span>{tabTitle}</span>
-                        <span className="rounded-md bg-[#EAF4FC] px-1.5 py-0.5 text-[10px] font-semibold text-[#1C4D8D] tabular-nums">
-                          {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
-                        </span>
-                      </button>
-                      {shifts.length > 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => removeShiftTab(shift.id)}
-                          disabled={busy}
-                          aria-label={`Xóa ${tabTitle}`}
-                          className="ml-0.5 rounded-md p-0.5 text-[#64748B] transition-colors hover:bg-rose-50 hover:text-rose-700"
-                        >
-                          <X className="size-3.5" />
-                        </button>
-                      ) : null}
-                    </div>
-                  )
-                })}
+            <div className={cn(eoUi.insetBox, 'overflow-hidden')}>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F2854]">
+                    <SlidersHorizontal className="size-3.5 text-[#1C4D8D]" aria-hidden="true" />
+                    Cấu hình chung
+                  </span>
+                  <span className="text-[#526D8F]">·</span>
+                  <span className="truncate text-[#314D70]">
+                    {[
+                      shiftForm.checkInPhotoPolicy === 'REQUIRED_PHOTO_ONLY'
+                        ? 'Bắt buộc chụp ảnh'
+                        : shiftForm.checkInPhotoPolicy === 'DISABLED'
+                          ? 'Tắt kiểm tra ảnh'
+                          : 'Bắt buộc ảnh (cho phép đối chiếu)',
+                      shiftForm.enableKeyboardLockdown ? 'Khóa phím' : null,
+                      shiftForm.enableFocusMonitoring ? 'Giám sát focus' : null,
+                      shiftForm.enforceUniqueDevice ? 'Chống trùng thiết bị' : null,
+                      shiftForm.allowMultipleDisplays ? 'Cho phép nhiều màn hình' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  onClick={addShiftTab}
-                  disabled={busy}
-                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#1C4D8D]/45 bg-white px-2.5 py-1 text-xs font-semibold text-[#1C4D8D] transition-colors hover:bg-blue-50/50 disabled:opacity-50"
+                  aria-expanded={policyExpanded}
+                  onClick={() => setPolicyExpanded((prev) => !prev)}
+                  className={cn(eoUi.btnOutline, 'h-7 shrink-0 gap-1 px-2.5 text-[11px]')}
                 >
-                  <Plus className="size-3.5" /> Thêm ca
+                  {policyExpanded ? 'Thu gọn' : 'Tùy chỉnh'}
+                  <ChevronDown
+                    className={cn(
+                      'size-3.5 transition-transform duration-150',
+                      policyExpanded && 'rotate-180',
+                    )}
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
-                <span>
-                  <strong className="font-semibold text-[#0F2854]">{selectedCourse?.courseCode}</strong> ·{' '}
-                  {attemptLabel}
-                  {effectiveStudentCount > 0 ? ` · ${effectiveStudentCount} SV` : ''}
-                </span>
-                {recommendation.recommendedShifts > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => applyAllRecommendedShifts(recommendation)}
-                    className={cn(eoUi.btnOutline, 'h-7 px-2.5 text-[11px]')}
-                  >
-                    Theo đề xuất
-                  </button>
-                ) : null}
-              </div>
+              {policyExpanded ? (
+                <div className="space-y-2.5 border-t border-[#DCEBF7] bg-white p-3.5">
+                  <p className="text-xs text-[#526781]">
+                    Chính sách dưới đây áp dụng cho các ca và phòng được tạo trong lượt này. Có thể chỉnh riêng từng ca trước khi mở đề hoặc có tương tác thiết bị.
+                  </p>
+                  <ShiftKioskPolicyFields
+                    value={shiftForm}
+                    disabled={busy}
+                    showCamera
+                    onChange={(key, value) => onChangeField(key, value)}
+                  />
+                </div>
+              ) : null}
             </div>
 
+            <div className="grid gap-3.5 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start">
+              <aside
+                aria-label="Danh sách ca thi"
+                className={cn(
+                  eoUi.modalSection,
+                  'flex flex-col gap-2.5 p-3 lg:sticky lg:top-0',
+                )}
+              >
+                <div className="space-y-1 border-b border-[#DCEBF7] pb-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="whitespace-nowrap text-xs font-bold uppercase tracking-wide text-[#0F2854]">
+                      Danh sách ca
+                    </h3>
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#E8F3FD] px-1.5 text-[11px] font-bold text-[#1C4D8D] tabular-nums">
+                      {shifts.length}
+                    </span>
+                  </div>
+                  <p className="flex flex-wrap items-center gap-x-1 text-[11px] leading-snug text-[#526D8F]">
+                    <strong className="font-semibold text-[#0F2854]">
+                      {selectedCourse?.courseCode}
+                    </strong>
+                    <span>· {attemptLabel}</span>
+                    {effectiveStudentCount > 0 ? <span>· {effectiveStudentCount} SV</span> : null}
+                  </p>
+                </div>
+
+                <div className="-m-1 flex gap-1.5 overflow-x-auto p-1 pb-1.5 lg:max-h-[420px] lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:p-1">
+                  {shifts.map((shift, idx) => {
+                    const analysis = shiftAnalyses[idx]
+                    const isActive = shift.id === activeShift.id
+                    const tabTitle = shift.shiftName.trim() || `Ca ${idx + 1}`
+                    const hasGapError = analysis.hasGapConflict
+                    const startClock = shift.startTime?.includes('T')
+                      ? shift.startTime.slice(11, 16)
+                      : ''
+                    const endClock = shift.endTime?.includes('T')
+                      ? shift.endTime.slice(11, 16)
+                      : ''
+                    const clockRange =
+                      startClock && endClock ? `${startClock}–${endClock}` : ''
+                    return (
+                      <div
+                        key={shift.id}
+                        className={cn(
+                          'group relative flex min-w-[168px] shrink-0 items-start justify-between gap-1.5 rounded-xl border-[1.5px] px-2.5 py-2 text-left transition-all duration-150 lg:min-w-0',
+                          isActive
+                            ? hasGapError || analysis.hasConflict
+                              ? 'border-rose-400 bg-rose-50/70 text-[#0F2854] shadow-xs ring-1 ring-rose-300'
+                              : 'border-[#1C4D8D] bg-[#E8F3FD] text-[#0F2854] shadow-xs ring-1 ring-[#1C4D8D]/20'
+                            : hasGapError || analysis.hasConflict
+                              ? 'border-rose-200 bg-rose-50/40 text-[#0F2854] hover:border-rose-300'
+                              : 'border-[#DCEBF7] bg-white text-[#314D70] hover:border-[#7BA7D4] hover:bg-[#F4F9FD]',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onChangeField('activeShiftId', shift.id)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <span className="flex items-center gap-1.5 text-xs font-semibold">
+                            {hasGapError || analysis.hasConflict ? (
+                              <AlertTriangle
+                                className="size-3.5 shrink-0 text-rose-600"
+                                aria-hidden="true"
+                              />
+                            ) : analysis.isComplete ? (
+                              <CheckCircle2
+                                className="size-3.5 shrink-0 text-emerald-600"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <AlertCircle
+                                className="size-3.5 shrink-0 text-amber-600"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="truncate">{tabTitle}</span>
+                          </span>
+                          <span className="mt-1 block truncate text-[11px] font-medium text-[#526D8F] tabular-nums">
+                            {clockRange ? `${clockRange} · ` : ''}
+                            {shift.rooms.length} phòng · {analysis.seatsTotal} ghế
+                          </span>
+                        </button>
+                        {shifts.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => removeShiftTab(shift.id)}
+                            disabled={busy}
+                            aria-label={`Xóa ${tabTitle}`}
+                            className="mt-0.5 shrink-0 rounded-md p-0.5 text-[#64748B] transition-colors hover:bg-rose-100 hover:text-rose-700"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={addShiftTab}
+                    disabled={busy}
+                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1C4D8D]/50 bg-white px-2.5 text-xs font-semibold text-[#1C4D8D] transition-colors hover:bg-[#EAF4FC] disabled:opacity-50"
+                  >
+                    <Plus className="size-3.5" /> Thêm ca
+                  </button>
+                  {recommendation.recommendedShifts > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => applyAllRecommendedShifts(recommendation)}
+                      disabled={busy}
+                      className={cn(eoUi.btnOutline, 'h-8 w-full justify-center text-xs')}
+                    >
+                      Theo đề xuất
+                    </button>
+                  ) : null}
+                </div>
+              </aside>
+
+              <div className="min-w-0 space-y-3">
             <section className={cn(eoUi.modalSection, 'space-y-3 p-4')}>
               {activeShiftGapMessages.length > 0 ? (
                 <div
@@ -2742,6 +2850,8 @@ function CreateShiftWizardContent({
                 </div>
               ) : null}
             </section>
+              </div>
+            </div>
           </div>
         ) : null}
 
@@ -2896,7 +3006,13 @@ function CreateShiftWizardContent({
                       </span>
                     </div>
                     <div className={cn(eoUi.innerCard, 'overflow-x-auto')}>
-                      <table className="w-full text-left text-xs">
+                      <table className="min-w-[720px] w-full table-fixed text-left text-xs">
+                        <colgroup>
+                          <col className="w-[18%]" />
+                          <col className="w-[18%]" />
+                          <col className="w-[30%]" />
+                          <col className="w-[34%]" />
+                        </colgroup>
                         <thead className={eoUi.tableHead}>
                           <tr>
                             <th className="px-3 py-2">Tên phòng</th>
@@ -2912,10 +3028,10 @@ function CreateShiftWizardContent({
                               <td className="px-3 py-2 font-medium text-[#1C4D8D] tabular-nums">
                                 {room.maxSeats} ghế
                               </td>
-                              <td className="px-3 py-2 text-[#475569]">
+                              <td className="whitespace-normal break-words px-3 py-2 text-[#475569]">
                                 {resolveStaffName(room.proctorUserId, proctorOptions)}
                               </td>
-                              <td className="px-3 py-2 text-[#475569]">
+                              <td className="whitespace-normal break-words px-3 py-2 text-[#475569]">
                                 {resolveStaffName(room.examinerUserId, examinerOptions)}
                               </td>
                             </tr>

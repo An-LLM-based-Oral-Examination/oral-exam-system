@@ -683,7 +683,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     )
   })
 
-  it('ExaminationOfficerExamDetailPage shows Đổi Giám thị / Giám khảo button when shift is published/in-progress and Cập nhật ca is disabled', async () => {
+  it('ExaminationOfficerExamDetailPage shows Đổi Giám thị / Giám khảo button when shift is published/in-progress and room editing is disabled', async () => {
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'session-1',
@@ -730,7 +730,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: 'Cập nhật ca' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' })).toBeDisabled()
     const reassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
     expect(reassignBtn).toBeEnabled()
 
@@ -861,11 +861,10 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('button', { name: 'Cập nhật ca' })).toBeEnabled()
-    const step2ReassignBtn = screen.getByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
-    expect(step2ReassignBtn).toBeEnabled()
-    fireEvent.click(step2ReassignBtn)
-    expect(await screen.findByRole('dialog', { name: /Đổi Giám thị \/ Giám khảo/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' })).toBeEnabled()
+    expect(
+      screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i }),
+    ).not.toBeInTheDocument()
 
     unmount()
 
@@ -1007,8 +1006,12 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Ca Hủy/)).toBeInTheDocument()
-    expect(screen.getByText(/Ca Đã Công Bố/)).toBeInTheDocument()
+    expect((await screen.findAllByText(/LAB-102/)).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })).not.toBeInTheDocument()
+
+    const groupSelect = screen.getByLabelText('Ca thi cần xem')
+    fireEvent.change(groupSelect, { target: { value: 'Ca Hủy' } })
+    expect((await screen.findAllByText(/LAB-101/)).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })).not.toBeInTheDocument()
   })
 })

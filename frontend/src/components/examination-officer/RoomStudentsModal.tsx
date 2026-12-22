@@ -432,7 +432,7 @@ function RoomStudentsModalContent({
     <FormDialog
       open
       align="center"
-      size="lg"
+      size="3xl"
       variant="calm"
       icon={UsersRound}
       eyebrow={`${formatRoomLabLabel(shift.roomLab).toUpperCase()} · ${seats.length}/${maxSeats} GHẾ`}
@@ -649,15 +649,23 @@ function RoomStudentsModalContent({
           />
         ) : (
           <div className={cn(eoUi.innerCard, 'overflow-x-auto')}>
-            <table className="w-full min-w-[560px] text-left text-sm">
+            <table className="w-full min-w-0 table-fixed text-left text-sm">
+              <colgroup>
+                <col className="w-[8%]" />
+                <col className="w-[14%]" />
+                <col className="w-[23%]" />
+                <col className="w-[11%]" />
+                <col className="w-[19%]" />
+                <col className="w-[25%]" />
+              </colgroup>
               <thead className={eoUi.tableHead}>
                 <tr>
-                  <th className="px-3.5 py-2.5">Ghế</th>
-                  <th className="px-3.5 py-2.5">MSSV</th>
-                  <th className="px-3.5 py-2.5">Họ tên</th>
-                  <th className="px-3.5 py-2.5">Mã đề</th>
-                  <th className="px-3.5 py-2.5">Trạng thái</th>
-                  <th className="px-3.5 py-2.5 text-right">Thao tác</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 text-center">Ghế</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">MSSV</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5">Họ tên</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 text-center">Mã đề</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 text-center">Trạng thái</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 text-center">Thao tác</th>
                 </tr>
               </thead>
               <tbody className={eoUi.tableBody}>
@@ -694,27 +702,31 @@ function RoomStudentsModalContent({
                           editable && !isBusy && !isEditingThisRow && 'cursor-pointer',
                         )}
                       >
-                        <td className="px-3.5 py-2.5 font-semibold text-[#0F2854] tabular-nums">#{seat.seatNumber}</td>
-                        <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-[#1C4D8D]">
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-center font-semibold text-[#0F2854] tabular-nums">
+                          {seat.seatNumber}
+                        </td>
+                        <td className="whitespace-nowrap px-2.5 py-2.5 font-mono text-xs font-semibold text-[#1C4D8D]">
                           {seat.studentCode || '—'}
                         </td>
-                        <td className="px-3.5 py-2.5 font-medium text-[#0F2854]">
+                        <td className="break-words px-2.5 py-2.5 font-medium text-[#0F2854]">
                           {seat.fullName || 'Chưa cập nhật'}
                         </td>
                         <td
-                          className="max-w-[160px] truncate px-3.5 py-2.5 font-mono text-xs font-medium text-[#1C4D8D]"
+                          className="break-all px-2.5 py-2.5 text-center font-mono text-xs font-medium text-[#1C4D8D]"
                           title={seat.examCode ?? undefined}
                         >
                           {seat.examCode || '—'}
                         </td>
-                        <td className="px-3.5 py-2.5">
-                          <span className={ticketStatus.chipClass}>{ticketStatus.label}</span>
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-center">
+                          <span className={cn(ticketStatus.chipClass, 'whitespace-nowrap')}>
+                            {ticketStatus.label}
+                          </span>
                         </td>
-                        <td className="px-3.5 py-2.5 text-right">
+                        <td className="whitespace-nowrap px-2.5 py-2.5 text-center">
                           {editable || removable ? (
                             <div
                               data-row-click-ignore="true"
-                              className="inline-flex items-center justify-end gap-1.5"
+                              className="inline-flex flex-nowrap items-center justify-center gap-1.5"
                             >
                               {editable ? (
                                 <button
@@ -724,7 +736,7 @@ function RoomStudentsModalContent({
                                   onClick={() =>
                                     isEditingThisRow ? cancelEditTicket() : startEditTicket(seat)
                                   }
-                                  className={cn(eoUi.btnOutline, 'h-8 px-2.5 text-xs')}
+                                  className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-2.5 text-xs whitespace-nowrap')}
                                 >
                                   <Pencil className="size-3.5" />
                                   {isEditingThisRow ? 'Đang sửa' : 'Sửa'}
@@ -735,7 +747,7 @@ function RoomStudentsModalContent({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleRemoveTicket(seat)}
-                                  className={cn(eoUi.btnDangerOutline, 'h-8 px-2.5 text-xs')}
+                                  className={cn(eoUi.btnDangerOutline, 'h-8 shrink-0 px-2.5 text-xs whitespace-nowrap')}
                                 >
                                   {removingTicketId === seat.ticketId ? (
                                     <LoaderCircle className="size-3.5 animate-spin" />

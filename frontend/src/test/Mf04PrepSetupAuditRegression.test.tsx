@@ -250,7 +250,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     const endTimeInput = screen.getByLabelText(/Giờ kết thúc nhóm ca/i)
     fireEvent.change(endTimeInput, { target: { value: '2099-11-20T08:30' } })
 
-    const submitButton = screen.getByRole('button', { name: /Thêm ca và \d+ phòng/i })
+    const submitButton = screen.getByRole('button', { name: /Tạo Ca \d+ và \d+ phòng/i })
     fireEvent.click(submitButton)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
