@@ -175,6 +175,7 @@ public static partial class DevelopmentDataSeeder
         await SeedAdditionalThreeCoursesAndClosAsync(context, classJoinPasswordProtector, cancellationToken);
         await EnsureGroup2AEnrollmentsAsync(context, cancellationToken);
         await EnsureOfficialExamAuditEvidenceAsync(context, cancellationToken);
+        await EnsureTeamSyncAccountsAndPenUpgradeAsync(context, cancellationToken);
     }
 
     private static async Task EnsureSemesterAndUsersAsync(OralExamDbContext context, CancellationToken cancellationToken)
