@@ -17,6 +17,8 @@ internal sealed class ShiftRoomAllocationSlot
     public required int MaxSeats { get; init; }
     public required DateTime StartTime { get; init; }
     public required DateTime EndTime { get; init; }
+    public DateTime? GroupStartTime { get; init; }
+    public DateTime? GroupEndTime { get; init; }
     public required int AssignedBefore { get; init; }
     public required IReadOnlyList<int> AvailableSeatNumbers { get; init; }
     public required IReadOnlySet<Guid> ExistingExamSetIds { get; init; }
@@ -298,7 +300,9 @@ internal static class OfficialExamSchedulingHelper
         int totalStudentsToAllocate)
     {
         var groupedShifts = candidateRooms
-            .GroupBy(room => (room.StartTime, room.EndTime))
+            .GroupBy(room => (
+                StartTime: room.GroupStartTime ?? room.StartTime,
+                EndTime: room.GroupEndTime ?? room.EndTime))
             .OrderBy(group => group.Key.StartTime)
             .ThenBy(group => group.Key.EndTime)
             .ToList();

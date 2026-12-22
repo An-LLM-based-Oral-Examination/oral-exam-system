@@ -476,7 +476,7 @@ public class OfficialExamCheckInTests
                 student.Id,
                 ticket.Id,
                 "192.168.1.101",
-                ShiftStartUtc.AddMinutes(-1)), CancellationToken.None);
+                ShiftStartUtc.AddMinutes(-16)), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Be(OfficialExamErrors.ShiftNotOpen);

@@ -106,7 +106,9 @@ public sealed class PublishExamShiftCommandHandler(IApplicationDbContext context
         var proctorActive = await context.Users
             .AsNoTracking()
             .AnyAsync(
-                u => u.Id == shift.ProctorUserId.Value && u.IsActive && u.Role == UserRole.Proctor,
+                u => u.Id == shift.ProctorUserId.Value
+                    && u.IsActive
+                    && (u.Role == UserRole.Proctor || u.Role == UserRole.Lecturer),
                 cancellationToken);
         if (!proctorActive)
         {

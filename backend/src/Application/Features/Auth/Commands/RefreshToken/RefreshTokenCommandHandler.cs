@@ -53,6 +53,20 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
             return Result<RefreshTokenResponse>.Failure("CONFLICT: Refresh token này đang được xử lý trong một yêu cầu đồng thời khác. Vui lòng thử lại với token mới.");
         }
 
+        var tokenOwnerId = await _context.RefreshTokens
+            .AsNoTracking()
+            .Where(rt => rt.TokenHash == tokenHash)
+            .Select(rt => (Guid?)rt.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!tokenOwnerId.HasValue)
+        {
+            return Result<RefreshTokenResponse>.Failure("Refresh token không hợp lệ.");
+        }
+
+        // Tuần tự hóa xoay vòng RefreshToken với ChangePassword theo từng người dùng để không cấp token mới từ phiên vừa đổi mật khẩu.
+        await using var userAuthLock = await _context.AcquireUserAuthLockScopeAsync(tokenOwnerId.Value, cancellationToken);
+
         var existingToken = await _context.RefreshTokens
             .Include(rt => rt.User)
             .FirstOrDefaultAsync(rt => rt.TokenHash == tokenHash, cancellationToken);

@@ -219,6 +219,14 @@ public interface IApplicationDbContext
     /// <summary>Acquire the per-token advisory lock inside the rotation execution strategy.</summary>
     Task<IRefreshTokenLockScope> BeginRefreshTokenLockScopeAsync(string tokenHash, CancellationToken cancellationToken = default);
 
+    /// <summary>Serialize per-user authentication/session mutations (ChangePassword vs RefreshToken) via PostgreSQL advisory lock.</summary>
+    Task<T> ExecuteUserAuthMutationAsync<T>(Guid userId, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken = default) =>
+        action(cancellationToken);
+
+    /// <summary>Acquire a per-user authentication lock inside an active refresh-token lock scope.</summary>
+    Task<IAsyncDisposable?> AcquireUserAuthLockScopeAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IAsyncDisposable?>(null);
+
     /// <summary>
     /// Đánh dấu toàn bộ thông báo chưa đọc của người dùng sang đã đọc (ExecuteUpdateAsync trên PostgreSQL,
     /// fallback SaveChanges trên InMemory/proxy test).
@@ -335,13 +343,11 @@ public interface IApplicationDbContext
         Guid targetStructureId,
         CancellationToken cancellationToken = default)
     {
-        var groupId = await ExamStructures.Where(s => s.Id == targetStructureId && s.CourseId == courseId)
-            .Select(s => s.BlueprintGroupId).SingleAsync(cancellationToken);
         var activeOthers = await ExamStructures
             .Where(s => s.CourseId == courseId
                 && s.StructureKind == OralExamination.Domain.Enums.ExamStructureKind.Official
                 && s.IsActive
-                && s.BlueprintGroupId == groupId && s.Id != targetStructureId)
+                && s.Id != targetStructureId)
             .ToListAsync(cancellationToken);
 
         var previousIds = activeOthers.Select(s => s.Id).ToList();

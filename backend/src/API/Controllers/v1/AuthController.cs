@@ -215,9 +215,14 @@ public class AuthController : ControllerBase
             }
         }
 
+        var refreshToken = Request.Cookies[RefreshSessionCookieName] ?? request?.RefreshToken;
+        // Chỉ tin claim desktop_kiosk đã xác thực chữ ký JWT; không tin tiền tố chuỗi "dk." chưa đối chiếu DB.
+        var isDesktopClient = User?.HasClaim(AuthTokenDefaults.DesktopClaim, "true") == true;
+
         var command = new SignOutCommand(
-            Request.Cookies[RefreshSessionCookieName] ?? request?.RefreshToken,
-            authenticatedUserId);
+            refreshToken,
+            authenticatedUserId,
+            isDesktopClient);
         var result = await _sender.Send(command, cancellationToken);
 
         if (!result.IsSuccess)

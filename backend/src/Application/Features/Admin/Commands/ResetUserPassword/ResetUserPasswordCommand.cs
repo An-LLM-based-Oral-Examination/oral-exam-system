@@ -33,6 +33,12 @@ public sealed class ResetUserPasswordCommandHandler(
             return Result<AdminUserItemDto>.Failure("VALIDATION: Mã người dùng không hợp lệ.");
         }
 
+        if (request.ActorAdminId != Guid.Empty && request.ActorAdminId == request.TargetUserId)
+        {
+            return Result<AdminUserItemDto>.Failure(
+                "CONFLICT: Quản trị viên không thể tự cấp lại mật khẩu cho chính tài khoản đang đăng nhập. Vui lòng sử dụng chức năng Đổi mật khẩu (Change Password) để tránh tự thu hồi phiên làm việc.");
+        }
+
         if (string.IsNullOrWhiteSpace(request.TemporaryPassword) || request.TemporaryPassword.Trim().Length < 8)
         {
             return Result<AdminUserItemDto>.Failure(
@@ -51,60 +57,72 @@ public sealed class ResetUserPasswordCommandHandler(
                 "VALIDATION: Lý do cấp lại mật khẩu không được vượt quá 500 ký tự.");
         }
 
-        var user = await context.Users
-            .Include(u => u.RefreshTokens)
-            .FirstOrDefaultAsync(u => u.Id == request.TargetUserId, cancellationToken);
+        var result = await context.ExecuteUserAuthMutationAsync(
+            request.TargetUserId,
+            async ct =>
+            {
+                var user = await context.Users
+                    .Include(u => u.RefreshTokens)
+                    .FirstOrDefaultAsync(u => u.Id == request.TargetUserId, ct);
 
-        if (user is null)
+                if (user is null)
+                {
+                    return Result<AdminUserItemDto>.Failure(
+                        "NOT_FOUND: Không tìm thấy người dùng trong hệ thống.");
+                }
+
+                var oldMustChange = user.MustChangePassword;
+                var oldAuthVersion = user.AuthVersion;
+                var now = DateTime.UtcNow;
+                user.PasswordHash = passwordHasher.Hash(request.TemporaryPassword);
+                user.MustChangePassword = true;
+                user.BumpAuthVersion();
+                user.UpdatedAt = now;
+
+                foreach (var token in user.RefreshTokens.Where(t => !t.RevokedAt.HasValue))
+                {
+                    token.RevokedAt = now;
+                }
+
+                var reasonSuffix = string.IsNullOrWhiteSpace(request.Reason)
+                    ? string.Empty
+                    : $" | reason={request.Reason.Trim()}";
+
+                context.AuditLogs.Add(new AuditLog
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = request.ActorAdminId == Guid.Empty ? null : request.ActorAdminId,
+                    Action = "USER_PASSWORD_RESET",
+                    EntityName = "users",
+                    EntityId = user.Id,
+                    OldValues = $"must_change_password={oldMustChange.ToString().ToLowerInvariant()};auth_version={oldAuthVersion}",
+                    NewValues = $"must_change_password=true;auth_version={user.AuthVersion}{reasonSuffix}",
+                    CreatedAt = now
+                });
+
+                await context.SaveChangesAsync(ct);
+
+                return Result<AdminUserItemDto>.Success(new AdminUserItemDto
+                {
+                    Id = user.Id,
+                    Email = user.Email,
+                    FullName = user.FullName,
+                    StudentCode = user.StudentCode,
+                    Username = user.Username,
+                    Role = user.Role,
+                    IsActive = user.IsActive,
+                    MustChangePassword = user.MustChangePassword,
+                    CreatedAt = user.CreatedAt,
+                    UpdatedAt = user.UpdatedAt
+                });
+            },
+            cancellationToken);
+
+        if (result.IsSuccess && result.Value is not null)
         {
-            return Result<AdminUserItemDto>.Failure(
-                "NOT_FOUND: Không tìm thấy người dùng trong hệ thống.");
+            loginAttemptGuard?.RecordSuccess(result.Value.Id);
         }
 
-        var oldMustChange = user.MustChangePassword;
-        var oldAuthVersion = user.AuthVersion;
-        var now = DateTime.UtcNow;
-        user.PasswordHash = passwordHasher.Hash(request.TemporaryPassword);
-        user.MustChangePassword = true;
-        user.BumpAuthVersion();
-        user.UpdatedAt = now;
-
-        foreach (var token in user.RefreshTokens.Where(t => !t.RevokedAt.HasValue))
-        {
-            token.RevokedAt = now;
-        }
-
-        var reasonSuffix = string.IsNullOrWhiteSpace(request.Reason)
-            ? string.Empty
-            : $" | reason={request.Reason.Trim()}";
-
-        context.AuditLogs.Add(new AuditLog
-        {
-            Id = Guid.NewGuid(),
-            UserId = request.ActorAdminId == Guid.Empty ? null : request.ActorAdminId,
-            Action = "USER_PASSWORD_RESET",
-            EntityName = "users",
-            EntityId = user.Id,
-            OldValues = $"must_change_password={oldMustChange.ToString().ToLowerInvariant()};auth_version={oldAuthVersion}",
-            NewValues = $"must_change_password=true;auth_version={user.AuthVersion}{reasonSuffix}",
-            CreatedAt = now
-        });
-
-        await context.SaveChangesAsync(cancellationToken);
-        loginAttemptGuard?.RecordSuccess(user.Id);
-
-        return Result<AdminUserItemDto>.Success(new AdminUserItemDto
-        {
-            Id = user.Id,
-            Email = user.Email,
-            FullName = user.FullName,
-            StudentCode = user.StudentCode,
-            Username = user.Username,
-            Role = user.Role,
-            IsActive = user.IsActive,
-            MustChangePassword = user.MustChangePassword,
-            CreatedAt = user.CreatedAt,
-            UpdatedAt = user.UpdatedAt
-        });
+        return result;
     }
 }

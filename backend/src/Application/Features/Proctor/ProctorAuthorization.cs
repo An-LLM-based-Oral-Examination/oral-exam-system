@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Interfaces;
+using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Proctor;
@@ -14,7 +15,7 @@ internal static class ProctorAuthorization
         var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId && u.IsActive, ct);
         if (actor is null) return false;
         if (readOnly && actor.Role == UserRole.ExaminationOfficer) return true;
-        return actor.Role == UserRole.Proctor && await db.RealExamSessionShifts.AsNoTracking()
+        return OfficialExamStaffRules.IsEligibleProctorRole(actor.Role) && await db.RealExamSessionShifts.AsNoTracking()
             .AnyAsync(s => s.Id == shiftId && s.ProctorUserId == actorId, ct);
     }
 

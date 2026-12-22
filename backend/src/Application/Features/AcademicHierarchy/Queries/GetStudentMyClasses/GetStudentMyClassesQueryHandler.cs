@@ -32,6 +32,7 @@ public class GetStudentMyClassesQueryHandler(IApplicationDbContext context)
                 e.Status == "enrolled" &&
                 e.Class.IsActive &&
                 e.Class.Course.IsActive &&
+                e.Class.Semester.IsActive &&
                 (e.Class.CourseOffering == null || e.Class.CourseOffering.IsEnabled))
             .Include(e => e.Class)
                 .ThenInclude(c => c.Course)

@@ -92,7 +92,8 @@ services:
       - "443:8443"
     volumes:
       - ./frontend/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
+      # Mount thư mục TLS đã đồng bộ quyền cho nginx non-root (UID 101), tránh lỗi Permission denied khi đọc privkey.pem thuộc root trong /etc/letsencrypt
+      - ${TLS_HOST_DIR:-/opt/oralexam/tls}:/etc/letsencrypt:ro
       - /var/www/certbot:/var/www/certbot:ro
     logging:
       driver: "json-file"

@@ -64,7 +64,6 @@ import {
   readMockExamQueuedFollowUp,
   readMockExamSessionById,
   saveMockExamQueuedFollowUp,
-  removeMockExamAnswer,
   resolveInitialMockExamSeconds,
   saveMockExamAnswer,
   saveMockExamSession,
@@ -347,10 +346,16 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   const [phase, setPhase] = useState<RoomPhase>('exam')
   const [questionIndex, setQuestionIndex] = useState(() => initialQuestionIndex(session))
   const [furthestIndex, setFurthestIndex] = useState(() => initialFurthestIndex(session))
-  const clockAnchorRef = useRef<{ sessionKey: string; remainingSeconds: number; perfMs: number }>({
+  const clockAnchorRef = useRef<{
+    sessionKey: string
+    remainingSeconds: number
+    perfMs: number
+    wallMs: number | null
+  }>({
     sessionKey: `${session.sessionId}:${session.expiresAt}`,
     remainingSeconds: resolveInitialMockExamSeconds(session),
     perfMs: getMockExamMonotonicNowMs(),
+    wallMs: null,
   })
   const [secondsLeft, setSecondsLeft] = useState(() => resolveInitialMockExamSeconds(session))
   const [activeFollowUp, setActiveFollowUp] = useState<MockExamActiveFollowUp | null>(
@@ -432,6 +437,12 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   )
   const followUpPromptByAnswerIdRef = useRef(followUpPromptByAnswerId)
   const draftSaveTimerRef = useRef<number | null>(null)
+  const draftPersistChainRef = useRef<Promise<unknown>>(Promise.resolve())
+  const enqueueDraftPersist = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = draftPersistChainRef.current.then(task, task)
+    draftPersistChainRef.current = next.catch(() => undefined)
+    return next
+  }, [])
   const transcriptAreaRef = useRef<HTMLTextAreaElement | null>(null)
   const transcriptFitRootRef = useRef<HTMLElement | null>(null)
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
@@ -760,6 +771,13 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           return next
         })
         setDrafts((current) => {
+          if (
+            isDraftOnly &&
+            transcript !== undefined &&
+            (current[stored.questionId] ?? '').trim() !== transcript.trim()
+          ) {
+            return current
+          }
           const next = { ...current, [stored.questionId]: stored.transcript }
           draftsRef.current = next
           return next
@@ -768,26 +786,31 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
 
         replacePlayback(null)
         // Xếp hàng câu phụ — chỉ mở sau khi SV chỉnh xong transcript câu chính.
-        // Không xóa hàng đợi khi chỉ chỉnh sửa transcript (needsFollowUp = false).
+        // Không ghi đè câu phụ đang mở hoặc đang xếp hàng khi response đến từ auto-save bản nháp.
         if (
+          !isDraftOnly &&
           response.needsFollowUp &&
           response.followUpAnswerId &&
           response.followUpPrompt?.trim()
         ) {
+          const alreadyOpen = activeFollowUpRef.current?.answerId === response.followUpAnswerId
+          const alreadyAnswered = Boolean(followUpAnswersRef.current[response.followUpAnswerId])
           rememberFollowUpPrompt(response.followUpAnswerId, response.followUpPrompt)
-          updateQueuedFollowUp({
-            answerId: response.followUpAnswerId,
-            questionId: response.questionId,
-            parentAnswerId: response.answerId,
-            prompt: response.followUpPrompt.trim(),
-            followUpIndex: response.followUpIndex > 0 ? response.followUpIndex : 1,
-            maxFollowUps:
-              response.maxFollowUps > 0
-                ? response.maxFollowUps
-                : session.maxFollowUps && session.maxFollowUps > 0
-                  ? session.maxFollowUps
-                  : 1,
-          })
+          if (!alreadyOpen && !alreadyAnswered) {
+            updateQueuedFollowUp({
+              answerId: response.followUpAnswerId,
+              questionId: response.questionId,
+              parentAnswerId: response.answerId,
+              prompt: response.followUpPrompt.trim(),
+              followUpIndex: response.followUpIndex > 0 ? response.followUpIndex : 1,
+              maxFollowUps:
+                response.maxFollowUps > 0
+                  ? response.maxFollowUps
+                  : session.maxFollowUps && session.maxFollowUps > 0
+                    ? session.maxFollowUps
+                    : 1,
+            })
+          }
         }
         setReRecordTarget(null)
         return response
@@ -824,6 +847,13 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         return next
       })
       setFollowUpDrafts((current) => {
+        if (
+          isDraftOnly &&
+          transcript !== undefined &&
+          (current[storedFollowUp.answerId] ?? '').trim() !== transcript.trim()
+        ) {
+          return current
+        }
         const next = { ...current, [storedFollowUp.answerId]: storedFollowUp.transcript }
         followUpDraftsRef.current = next
         return next
@@ -831,25 +861,33 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
       saveMockExamAnswer(storedFollowUp, session.sessionId)
       replacePlayback(null)
 
-      if (response.needsFollowUp && response.followUpAnswerId && response.followUpPrompt?.trim()) {
+      if (
+        !isDraftOnly &&
+        response.needsFollowUp &&
+        response.followUpAnswerId &&
+        response.followUpPrompt?.trim()
+      ) {
         // Giữ câu phụ vừa trả lời để SV chỉnh transcript; câu phụ tiếp xếp hàng.
+        const alreadyOpen = activeFollowUpRef.current?.answerId === response.followUpAnswerId
+        const alreadyAnswered = Boolean(followUpAnswersRef.current[response.followUpAnswerId])
         rememberFollowUpPrompt(response.followUpAnswerId, response.followUpPrompt)
-        updateQueuedFollowUp({
-          answerId: response.followUpAnswerId,
-          questionId: response.questionId,
-          parentAnswerId: response.parentAnswerId ?? response.answerId,
-          prompt: response.followUpPrompt.trim(),
-          followUpIndex: response.followUpIndex > 0 ? response.followUpIndex : 1,
-          maxFollowUps:
-            response.maxFollowUps > 0
-              ? response.maxFollowUps
-              : session.maxFollowUps && session.maxFollowUps > 0
-                ? session.maxFollowUps
-                : 1,
-        })
-      } else {
+        if (!alreadyOpen && !alreadyAnswered) {
+          updateQueuedFollowUp({
+            answerId: response.followUpAnswerId,
+            questionId: response.questionId,
+            parentAnswerId: response.parentAnswerId ?? response.answerId,
+            prompt: response.followUpPrompt.trim(),
+            followUpIndex: response.followUpIndex > 0 ? response.followUpIndex : 1,
+            maxFollowUps:
+              response.maxFollowUps > 0
+                ? response.maxFollowUps
+                : session.maxFollowUps && session.maxFollowUps > 0
+                  ? session.maxFollowUps
+                  : 1,
+          })
+        }
+      } else if (!isDraftOnly) {
         if (
-          !isDraftOnly ||
           !queuedFollowUpRef.current ||
           queuedFollowUpRef.current.answerId === followUpAnswerId
         ) {
@@ -864,96 +902,102 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
   )
 
   const persistQuestionTranscript = useCallback(
-    async (questionId: string) => {
-      const answer = answersRef.current[questionId]
-      const nextTranscript = (draftsRef.current[questionId] ?? '').trim()
-      if (!answer) return true
-      if (!nextTranscript) return false
-      if (nextTranscript === answer.transcript.trim()) return true
-      const baseline = answer.initialTranscript ?? answer.transcript
-      const revision = checkTranscriptRevision(baseline, nextTranscript)
-      if (!revision.isAllowed) {
-        setAnswerError(
-          revision.reason ??
-            'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
-        )
-        return false
-      }
-      await uploadAnswer(questionId, null, answer.timeTakenSeconds, nextTranscript, null, true)
-      return true
-    },
-    [uploadAnswer],
+    (questionId: string) =>
+      enqueueDraftPersist(async () => {
+        const answer = answersRef.current[questionId]
+        const nextTranscript = (draftsRef.current[questionId] ?? '').trim()
+        if (!answer) return true
+        if (!nextTranscript) return false
+        if (nextTranscript === answer.transcript.trim()) return true
+        const baseline = answer.initialTranscript ?? answer.transcript
+        const revision = checkTranscriptRevision(baseline, nextTranscript)
+        if (!revision.isAllowed) {
+          setAnswerError(
+            revision.reason ??
+              'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
+          )
+          return false
+        }
+        await uploadAnswer(questionId, null, answer.timeTakenSeconds, nextTranscript, null, true)
+        return true
+      }),
+    [enqueueDraftPersist, uploadAnswer],
   )
 
   const persistFollowUpTranscript = useCallback(
-    async (answerId: string) => {
-      const answer = followUpAnswersRef.current[answerId]
-      const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
-      if (!answer) return true
-      if (!nextTranscript) return false
-      if (nextTranscript === answer.transcript.trim()) return true
-      const baseline = answer.initialTranscript ?? answer.transcript
-      const revision = checkTranscriptRevision(baseline, nextTranscript)
-      if (!revision.isAllowed) {
-        setAnswerError(
-          revision.reason ??
-            'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
+    (answerId: string) =>
+      enqueueDraftPersist(async () => {
+        const answer = followUpAnswersRef.current[answerId]
+        const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
+        if (!answer) return true
+        if (!nextTranscript) return false
+        if (nextTranscript === answer.transcript.trim()) return true
+        const baseline = answer.initialTranscript ?? answer.transcript
+        const revision = checkTranscriptRevision(baseline, nextTranscript)
+        if (!revision.isAllowed) {
+          setAnswerError(
+            revision.reason ??
+              'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
+          )
+          return false
+        }
+        await uploadAnswer(
+          answer.questionId,
+          null,
+          answer.timeTakenSeconds,
+          nextTranscript,
+          answerId,
+          true,
         )
-        return false
-      }
-      await uploadAnswer(
-        answer.questionId,
-        null,
-        answer.timeTakenSeconds,
-        nextTranscript,
-        answerId,
-        true,
-      )
-      return true
-    },
-    [uploadAnswer],
+        return true
+      }),
+    [enqueueDraftPersist, uploadAnswer],
   )
 
-  const flushDirtyTranscripts = useCallback(async () => {
-    if (draftSaveTimerRef.current !== null) {
-      window.clearTimeout(draftSaveTimerRef.current)
-      draftSaveTimerRef.current = null
-    }
-    for (const item of session.questions) {
-      const answer = answersRef.current[item.id]
-      const nextTranscript = (draftsRef.current[item.id] ?? '').trim()
-      if (!answer || !nextTranscript || nextTranscript === answer.transcript.trim()) continue
-      const baseline = answer.initialTranscript ?? answer.transcript
-      const revision = checkTranscriptRevision(baseline, nextTranscript)
-      if (!revision.isAllowed) {
-        throw new Error(
-          revision.reason ??
-            'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
-        )
-      }
-      await uploadAnswer(item.id, null, answer.timeTakenSeconds, nextTranscript, null, true)
-    }
-    for (const [answerId, answer] of Object.entries(followUpAnswersRef.current)) {
-      const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
-      if (!answer || !nextTranscript || nextTranscript === answer.transcript.trim()) continue
-      const baseline = answer.initialTranscript ?? answer.transcript
-      const revision = checkTranscriptRevision(baseline, nextTranscript)
-      if (!revision.isAllowed) {
-        throw new Error(
-          revision.reason ??
-            'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
-        )
-      }
-      await uploadAnswer(
-        answer.questionId,
-        null,
-        answer.timeTakenSeconds,
-        nextTranscript,
-        answerId,
-        true,
-      )
-    }
-  }, [session.questions, uploadAnswer])
+  const flushDirtyTranscripts = useCallback(
+    () =>
+      enqueueDraftPersist(async () => {
+        if (draftSaveTimerRef.current !== null) {
+          window.clearTimeout(draftSaveTimerRef.current)
+          draftSaveTimerRef.current = null
+        }
+        for (const item of session.questions) {
+          const answer = answersRef.current[item.id]
+          const nextTranscript = (draftsRef.current[item.id] ?? '').trim()
+          if (!answer || !nextTranscript || nextTranscript === answer.transcript.trim()) continue
+          const baseline = answer.initialTranscript ?? answer.transcript
+          const revision = checkTranscriptRevision(baseline, nextTranscript)
+          if (!revision.isAllowed) {
+            throw new Error(
+              revision.reason ??
+                'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
+            )
+          }
+          await uploadAnswer(item.id, null, answer.timeTakenSeconds, nextTranscript, null, true)
+        }
+        for (const [answerId, answer] of Object.entries(followUpAnswersRef.current)) {
+          const nextTranscript = (followUpDraftsRef.current[answerId] ?? '').trim()
+          if (!answer || !nextTranscript || nextTranscript === answer.transcript.trim()) continue
+          const baseline = answer.initialTranscript ?? answer.transcript
+          const revision = checkTranscriptRevision(baseline, nextTranscript)
+          if (!revision.isAllowed) {
+            throw new Error(
+              revision.reason ??
+                'Chỉ được chỉnh sửa thuật ngữ trên nội dung đã nhận diện từ giọng nói.',
+            )
+          }
+          await uploadAnswer(
+            answer.questionId,
+            null,
+            answer.timeTakenSeconds,
+            nextTranscript,
+            answerId,
+            true,
+          )
+        }
+      }),
+    [enqueueDraftPersist, session.questions, uploadAnswer],
+  )
 
   const scheduleDraftPersist = useCallback(
     (questionId: string) => {
@@ -1220,85 +1264,7 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           setSegmentWarning('')
           recordingSecondsRef.current = 0
           setRecordingSeconds(0)
-          // Ghi âm lại: chỉ xóa transcript đúng target (main / một câu phụ).
-          const questionId = runtimeRef.current.questionId
-          const reRecord = reRecordTargetRef.current
-          const recordingFollowUp = activeFollowUpRef.current
-          const followUpIdToClear =
-            reRecord?.kind === 'followUp'
-              ? reRecord.answerId
-              : recordingFollowUp?.questionId === questionId
-                ? recordingFollowUp.answerId
-                : null
-          const clearingMainOnly =
-            reRecord?.kind === 'main' ||
-            (!followUpIdToClear && Boolean(questionId) && !recordingFollowUp)
-
-          if (questionId && followUpIdToClear) {
-            setFollowUpDrafts((current) => {
-              const next = { ...current, [followUpIdToClear]: '' }
-              followUpDraftsRef.current = next
-              return next
-            })
-            // Giữ slot câu phụ (prompt) khi ghi lại — chỉ xóa transcript.
-            setFollowUpAnswers((current) => {
-              const existing = current[followUpIdToClear]
-              if (!existing) return current
-              const next = {
-                ...current,
-                [followUpIdToClear]: { ...existing, transcript: '' },
-              }
-              followUpAnswersRef.current = next
-              return next
-            })
-          } else if (questionId && clearingMainOnly) {
-            setDrafts((current) => ({ ...current, [questionId]: '' }))
-            if (reRecord?.kind === 'main') {
-              // Ghi lại câu chính khi xem lại: chỉ xóa transcript, giữ slot + câu phụ.
-              setAnswers((current) => {
-                const existing = current[questionId]
-                if (!existing) return current
-                const next = {
-                  ...current,
-                  [questionId]: { ...existing, transcript: '' },
-                }
-                runtimeRef.current.answers = next
-                answersRef.current = next
-                return next
-              })
-            } else if (!reRecord) {
-              setAnswers((current) => {
-                if (!current[questionId]) return current
-                const next = { ...current }
-                delete next[questionId]
-                runtimeRef.current.answers = next
-                answersRef.current = next
-                return next
-              })
-              const removedFollowUpIds = Object.entries(followUpAnswersRef.current)
-                .filter(([, item]) => item.questionId === questionId)
-                .map(([id]) => id)
-              if (removedFollowUpIds.length > 0) {
-                setFollowUpAnswers((current) => {
-                  const next = { ...current }
-                  for (const id of removedFollowUpIds) delete next[id]
-                  followUpAnswersRef.current = next
-                  return next
-                })
-                setFollowUpDrafts((current) => {
-                  const next = { ...current }
-                  for (const id of removedFollowUpIds) delete next[id]
-                  followUpDraftsRef.current = next
-                  return next
-                })
-              }
-              updateQueuedFollowUp(null)
-              if (activeFollowUpRef.current?.questionId === questionId) {
-                persistActiveFollowUp(null)
-              }
-              removeMockExamAnswer(questionId, session.sessionId)
-            }
-          }
+          // Giữ nguyên transcript cũ hiển thị cho đến khi lượt ghi âm mới nhận diện STT thành công.
           replacePlayback(null)
           segmentPromisesRef.current = []
           lastSegmentBlobRef.current = null
@@ -1324,18 +1290,11 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         }
       }
     }
-    if (forceSubmitRef.current) {
-      forceSubmitRef.current = false
-      await finalizeExamRef.current('timeout')
-    }
   }, [
     finishRecording,
-    persistActiveFollowUp,
     replacePlayback,
-    session.sessionId,
     startRecording,
     transcribeReleased,
-    updateQueuedFollowUp,
   ])
 
   const requestHold = useCallback((wanted: boolean) => {
@@ -1348,6 +1307,10 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         await applyHoldRef.current()
       } finally {
         inHoldChain.current = false
+      }
+      if (forceSubmitRef.current) {
+        forceSubmitRef.current = false
+        await finalizeExamRef.current('timeout')
       }
     })
     holdChainRef.current = run.catch(() => undefined)
@@ -1464,6 +1427,22 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         runtimeRef.current.phase = 'scorecard'
       } catch (error) {
         const status = getMockExamErrorStatus(error)
+        if (status === 409 && typeof mockExamService.getHistoryDetail === 'function') {
+          try {
+            const existingScorecard = await mockExamService.getHistoryDetail(session.sessionId)
+            if (existingScorecard) {
+              pendingFinalizeReasonRef.current = null
+              clearMockExamSession(session.sessionId)
+              stopSpeechPlayback()
+              setScorecard(existingScorecard)
+              setPhase('scorecard')
+              runtimeRef.current.phase = 'scorecard'
+              return
+            }
+          } catch {
+            // Fall back to standard error dialog when scorecard cannot be fetched
+          }
+        }
         if (status === 404 || status === 409) {
           pendingFinalizeReasonRef.current = null
           clearMockExamSession(session.sessionId)
@@ -1579,16 +1558,22 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         sessionKey: nextKey,
         remainingSeconds: resolveInitialMockExamSeconds(session),
         perfMs: getMockExamMonotonicNowMs(),
+        wallMs: Date.now(),
       }
+    } else if (clockAnchorRef.current.wallMs === null) {
+      clockAnchorRef.current.wallMs = Date.now()
     }
   }, [session])
 
   useEffect(() => {
     if (phase !== 'exam') return
+    if (clockAnchorRef.current.wallMs === null) {
+      clockAnchorRef.current.wallMs = Date.now()
+    }
     const tick = () => {
       const anchor = clockAnchorRef.current
-      const elapsedSeconds = Math.max(0, Math.floor((getMockExamMonotonicNowMs() - anchor.perfMs) / 1000))
-      const next = Math.max(0, anchor.remainingSeconds - elapsedSeconds)
+      const perfElapsed = Math.max(0, Math.floor((getMockExamMonotonicNowMs() - anchor.perfMs) / 1000))
+      const next = Math.max(0, anchor.remainingSeconds - perfElapsed)
       setSecondsLeft(next)
       if (next > 0 && next <= 60 && !urgentWarnedRef.current && !warningOpenRef.current) {
         urgentWarnedRef.current = true
@@ -1606,11 +1591,34 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
         void finalizeExam('timeout')
       }
     }
+    const handleWakeResync = () => {
+      if (document.visibilityState === 'hidden') return
+      const anchor = clockAnchorRef.current
+      if (anchor.wallMs !== null) {
+        const perfNow = getMockExamMonotonicNowMs()
+        const wallNow = Date.now()
+        const perfElapsed = Math.max(0, Math.floor((perfNow - anchor.perfMs) / 1000))
+        const wallElapsed = Math.max(0, Math.floor((wallNow - anchor.wallMs) / 1000))
+        if (wallElapsed > perfElapsed) {
+          clockAnchorRef.current = {
+            ...anchor,
+            remainingSeconds: Math.max(0, anchor.remainingSeconds - wallElapsed),
+            perfMs: perfNow,
+            wallMs: wallNow,
+          }
+        }
+      }
+      tick()
+    }
     const timer = window.setTimeout(tick, 0)
     const interval = window.setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', handleWakeResync)
+    window.addEventListener('focus', handleWakeResync)
     return () => {
       window.clearTimeout(timer)
       window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', handleWakeResync)
+      window.removeEventListener('focus', handleWakeResync)
     }
   }, [finalizeExam, phase, session.expiresAt])
 
@@ -2036,12 +2044,28 @@ function MockExamRoom({ session }: { session: StoredMockExamSession }) {
           saveMockExamSession({ ...latestStoredSession, pausedRemainingSeconds })
         } catch (error) {
           const pauseStatus = getMockExamErrorStatus(error)
-          if (pauseStatus === 404 || pauseStatus === 409 || pauseStatus === 410) {
+          const pauseDetail = getMockExamErrorDetail(
+            error,
+            'Bạn đã dùng hết giới hạn tạm dừng 15 phút cho phiên thi thử này. Vui lòng tiếp tục làm bài.',
+          )
+          const isSessionEnded =
+            pauseStatus === 404 ||
+            pauseStatus === 410 ||
+            (pauseStatus === 409 &&
+              /(đã kết thúc|đã nộp|đã hoàn thành|hết giờ|already submitted|expired)/i.test(
+                pauseDetail,
+              ))
+          if (pauseStatus === 409 && !isSessionEnded) {
+            toast.warning(pauseDetail)
+            setIsLeaving(false)
+            return
+          }
+          if (isSessionEnded) {
             shouldClearLocalSession = true
             toast.warning(
               getMockExamErrorDetail(
                 error,
-                'Phiên thi thử đã đạt giới hạn tạm dừng hoặc đã kết thúc — đang quay về phòng chờ.',
+                'Phiên thi thử đã kết thúc — đang quay về phòng chờ.',
               ),
             )
           } else {

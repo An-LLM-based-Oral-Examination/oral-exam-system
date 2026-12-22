@@ -179,7 +179,14 @@ export function ExamPreparationDetailPage() {
     )
       .then((list) => {
         if (!controller.signal.aborted) {
-          setBlueprintVersions(Array.isArray(list) ? list.filter(v => v.isActive || v.id === blueprintStructureId) : [])
+          setBlueprintVersions(
+            Array.isArray(list)
+              ? [...list].sort((a, b) => {
+                  if (a.isActive !== b.isActive) return a.isActive ? -1 : 1
+                  return b.version - a.version
+                })
+              : [],
+          )
         }
       })
       .catch(() => {
@@ -290,7 +297,7 @@ export function ExamPreparationDetailPage() {
       : preparation.status === 'HANDED_OVER' || preparation.handedOverSetCount > 0
     : false
   const assignmentLocked = locked || hasActiveHandover
-  const canSelectBlueprint = !blueprintStructureId && blueprintVersions.some(v => v.isActive)
+  const canSelectBlueprint = !blueprintStructureId && blueprintVersions.length > 0
   const hasBlueprint = Boolean(
     (v3Blueprint && v3Blueprint.totalQuestions > 0) ||
       (blueprint &&
@@ -988,6 +995,7 @@ export function ExamPreparationDetailPage() {
                       label: ver.name + ' · v' + ver.version,
                       description: [
                         ver.id === preparation.examStructureId ? 'Đang áp dụng' : '',
+                        ver.isActive ? 'Đang hoạt động' : 'Lịch sử',
                         ver.sectionCount + ' phần',
                         ver.totalQuestions + ' câu',
                         ver.durationMinutes + ' phút',

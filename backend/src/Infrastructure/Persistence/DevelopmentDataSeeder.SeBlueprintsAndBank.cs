@@ -193,7 +193,7 @@ public static partial class DevelopmentDataSeeder
                         groupId = latestPrn.BlueprintGroupId;
                         version = latestPrn.Version + 1;
                         // Tắt bản active cũ và thêm phiên bản kế tiếp trong cùng một SaveChangesAsync để thỏa isAuthorizedVersionSupersede của ExamPaperProtection.
-                        foreach (var oldStruct in courseOfficialStructures.Where(s => s.IsActive && s.BlueprintGroupId == groupId))
+                        foreach (var oldStruct in courseOfficialStructures.Where(s => s.IsActive))
                         {
                             oldStruct.IsActive = false;
                         }

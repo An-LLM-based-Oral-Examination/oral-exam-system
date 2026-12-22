@@ -144,10 +144,11 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
             .ToListAsync(cancellationToken))
             .ToHashSet();
 
-        if (deduplicatedAnswers.Any(a => existingMainQuestionIds.Contains(a.QuestionId)))
-        {
-            return Result<List<GradingTask>>.Failure("CONFLICT: Một hoặc nhiều câu hỏi trong danh sách nộp đã được nộp trước đó.");
-        }
+        // P1-29: Xử lý lũy đẳng (idempotent) cho các câu hỏi đã được ghi nhận trong cùng phiên khi mạng retry batch,
+        // giữ nguyên bài đã lưu và không enqueue chấm đúp thay vì làm hỏng toàn bộ batch bằng 409 CONFLICT.
+        deduplicatedAnswers = deduplicatedAnswers
+            .Where(a => !existingMainQuestionIds.Contains(a.QuestionId))
+            .ToList();
 
         if (session.SelectedQuestionIds.Count > 0)
         {
@@ -268,6 +269,9 @@ public sealed class SubmitPracticeBatchCommandHandler : IRequestHandler<SubmitPr
                 var existingAnswers = await _context.PracticeAnswers
                     .AsNoTracking()
                     .Include(a => a.AiEvaluations)
+                        .ThenInclude(e => e.Details)
+                            .ThenInclude(d => d.Criterion)
+                    .AsSplitQuery()
                     .Where(a => a.SessionId == request.SessionId)
                     .ToListAsync(cancellationToken);
 

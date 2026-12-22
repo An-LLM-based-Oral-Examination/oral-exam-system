@@ -90,12 +90,6 @@ public sealed class GetInClassShiftsByClassQueryHandler(
                 s.IsLocked,
                 s.FinalizedAt,
                 s.CreatedAt,
-                ParticipantsCount = s.Participants.Count(),
-                SubmissionsCount = s.Submissions
-                    .Where(submission => !submission.IsFollowUp)
-                    .Select(submission => submission.StudentId)
-                    .Distinct()
-                    .Count(),
                 s.Description,
                 s.QuestionPoolMode,
                 s.SelectedQuestionIdsJson,
@@ -129,6 +123,30 @@ public sealed class GetInClassShiftsByClassQueryHandler(
             .ToListAsync(cancellationToken);
 
         var utcNow = DateTime.UtcNow;
+
+        var shiftIds = rawShifts.Select(s => s.Id).ToList();
+        var participantRows = shiftIds.Count == 0
+            ? []
+            : await context.InClassShiftParticipants
+                .AsNoTracking()
+                .Where(p => shiftIds.Contains(p.ShiftId))
+                .Select(p => new { p.ShiftId, p.StudentId, p.Status })
+                .ToListAsync(cancellationToken);
+
+        var mainSubmittedStudentsByShift = shiftIds.Count == 0
+            ? new Dictionary<Guid, HashSet<Guid>>()
+            : (await context.InClassExamSubmissions
+                .AsNoTracking()
+                .Where(sub => shiftIds.Contains(sub.ShiftId) && !sub.IsFollowUp)
+                .Select(sub => new { sub.ShiftId, sub.StudentId })
+                .Distinct()
+                .ToListAsync(cancellationToken))
+                .GroupBy(x => x.ShiftId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).ToHashSet());
+
+        var participantsByShift = participantRows
+            .GroupBy(p => p.ShiftId)
+            .ToDictionary(g => g.Key, g => g.ToList());
 
         var allSelectedCloIds = rawShifts
             .SelectMany(s => InClassShiftPoolConfig.ParseGuidList(s.SelectedCloIdsJson))
@@ -202,6 +220,28 @@ public sealed class GetInClassShiftsByClassQueryHandler(
                     }
                 }
 
+                participantsByShift.TryGetValue(s.Id, out var shiftParticipants);
+                mainSubmittedStudentsByShift.TryGetValue(s.Id, out var submittedStudentIds);
+                var participantsCount = shiftParticipants is null
+                    ? 0
+                    : shiftParticipants
+                        .Where(p => !string.Equals(p.Status, "ABSENT", StringComparison.OrdinalIgnoreCase))
+                        .Select(p => p.StudentId)
+                        .Distinct()
+                        .Count();
+                var submissionsCount = shiftParticipants is null || submittedStudentIds is null
+                    ? 0
+                    : shiftParticipants
+                        .Where(p =>
+                            submittedStudentIds.Contains(p.StudentId)
+                            && (string.Equals(p.Status, "SUBMITTED", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(p.Status, "GRADED", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(p.Status, "FINALIZED", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(p.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase)))
+                        .Select(p => p.StudentId)
+                        .Distinct()
+                        .Count();
+
                 return new InClassExamShiftResponse(
                     s.Id,
                     s.ClassId,
@@ -216,8 +256,8 @@ public sealed class GetInClassShiftsByClassQueryHandler(
                     s.IsLocked,
                     s.FinalizedAt,
                     s.CreatedAt,
-                    s.ParticipantsCount,
-                    s.SubmissionsCount,
+                    participantsCount,
+                    submissionsCount,
                     s.Description,
                     s.QuestionPoolMode,
                     EnterInClassShiftCommandHandler.ParseGuidList(s.SelectedQuestionIdsJson),

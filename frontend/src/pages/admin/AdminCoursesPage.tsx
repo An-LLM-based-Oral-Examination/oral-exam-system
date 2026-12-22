@@ -276,13 +276,59 @@ export function AdminCoursesPage() {
     ]
   }, [programs])
 
+  const [semesterOfferingCourseIds, setSemesterOfferingCourseIds] = useState<Set<string> | null>(
+    null,
+  )
+
+  useEffect(() => {
+    if (!semesterFilter || typeof adminService.getSemesterCourseOfferings !== 'function') {
+      const clearTimer = window.setTimeout(() => {
+        setSemesterOfferingCourseIds(null)
+      }, 0)
+      return () => window.clearTimeout(clearTimer)
+    }
+    let cancelled = false
+    void Promise.resolve(adminService.getSemesterCourseOfferings(semesterFilter, true))
+      .then((offerings) => {
+        if (cancelled) return
+        if (!Array.isArray(offerings)) {
+          setSemesterOfferingCourseIds(null)
+          return
+        }
+        const selectedIds = new Set(
+          offerings.filter((item) => item.isSelected).map((item) => item.courseId),
+        )
+        setSemesterOfferingCourseIds(selectedIds)
+      })
+      .catch(() => {
+        if (!cancelled) setSemesterOfferingCourseIds(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [semesterFilter])
+
   const filteredCourses = useMemo(() => {
     const keyword = urlQuery.trim().toLowerCase()
     return courses.filter((c) => {
       if (statusFilter === 'active' && !c.isActive) return false
       if (statusFilter === 'inactive' && c.isActive) return false
       if (programFilter && c.academicProgramId !== programFilter) return false
-      if (semesterFilter && c.semesterId !== semesterFilter) return false
+      if (semesterFilter) {
+        const courseWithOfferings = c as AdminCourseItem & {
+          offeringSemesterIds?: string[]
+          semesterIds?: string[]
+        }
+        const inlineSemesterIds =
+          courseWithOfferings.offeringSemesterIds ?? courseWithOfferings.semesterIds
+        const matchesDirectSemester = c.semesterId === semesterFilter
+        const matchesInlineOfferings =
+          Array.isArray(inlineSemesterIds) && inlineSemesterIds.includes(semesterFilter)
+        const matchesFetchedOfferings = Boolean(semesterOfferingCourseIds?.has(c.id))
+        if (!matchesDirectSemester && !matchesInlineOfferings && !matchesFetchedOfferings) {
+          return false
+        }
+      }
       if (keyword) {
         const matchesCode = c.code.toLowerCase().includes(keyword)
         const matchesName = c.name.toLowerCase().includes(keyword)
@@ -296,7 +342,15 @@ export function AdminCoursesPage() {
       }
       return true
     })
-  }, [courses, programFilter, programMap, semesterFilter, statusFilter, urlQuery])
+  }, [
+    courses,
+    programFilter,
+    programMap,
+    semesterFilter,
+    semesterOfferingCourseIds,
+    statusFilter,
+    urlQuery,
+  ])
 
   const hasActiveFilters = Boolean(
     urlQuery || programFilter || semesterFilter || statusFilter !== 'all',
@@ -1269,8 +1323,24 @@ export function AdminCoursesPage() {
                 id="course-program"
                 value={courseProgramId}
                 onChange={(event) => {
-                  setCourseProgramId(event.target.value)
-                  setCourseFieldErrors((prev) => ({ ...prev, academicProgramId: undefined }))
+                  const nextProgramId = event.target.value
+                  const prevProgram = courseProgramId ? programMap.get(courseProgramId) : undefined
+                  const nextProgram = nextProgramId ? programMap.get(nextProgramId) : undefined
+                  setCourseProgramId(nextProgramId)
+                  if (nextProgram?.departmentHeadUserId) {
+                    setCourseDeptHeadId(nextProgram.departmentHeadUserId)
+                  } else if (
+                    !nextProgramId ||
+                    (prevProgram?.departmentHeadUserId &&
+                      courseDeptHeadId === prevProgram.departmentHeadUserId)
+                  ) {
+                    setCourseDeptHeadId('')
+                  }
+                  setCourseFieldErrors((prev) => ({
+                    ...prev,
+                    academicProgramId: undefined,
+                    departmentHeadUserId: undefined,
+                  }))
                 }}
                 aria-invalid={Boolean(courseFieldErrors.academicProgramId)}
                 className={cn(

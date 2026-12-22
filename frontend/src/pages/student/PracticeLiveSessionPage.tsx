@@ -601,8 +601,20 @@ export function PracticeLiveSessionPage({
 
   const handleDiscardRecoveredDraft = () => {
     if (!recoverableDraft) return
-    clearLiveDraft(recoverableDraft.sessionId)
+    const draftToDiscard = recoverableDraft
+    clearLiveDraft(draftToDiscard.sessionId)
     setRecoverableDraft(null)
+    const hadAnyUserTurn = draftToDiscard.turns.some(
+      (turn) => turn.role === 'student' && turn.text.trim().length > 0,
+    )
+    void practiceService
+      .abortLiveSession(draftToDiscard.sessionId, {
+        reason: 'draft_discarded_by_student',
+        hadAnyUserTurn,
+      })
+      .catch(() => {
+        // Best-effort abort so backend clears the active live session lock
+      })
   }
 
   // Step 1: Pre-Flight Mic check inside user click gesture (ZERO quota burned on failure)
@@ -1299,6 +1311,27 @@ export function PracticeLiveSessionPage({
   }
 
   const handleResetToIdle = () => {
+    const pendingSessionId =
+      pendingCompletePayload?.sessionId ?? tokenSessionRef.current?.sessionId ?? null
+    const pendingTurns = pendingCompletePayload?.payload.turns ?? turnsRef.current
+    const shouldBestEffortAbort =
+      Boolean(pendingSessionId) &&
+      (Boolean(pendingCompletePayload) || !finalizedOrAbortedRef.current)
+    if (pendingSessionId && shouldBestEffortAbort) {
+      finalizedOrAbortedRef.current = true
+      clearLiveDraft(pendingSessionId)
+      const hadAnyUserTurn = pendingTurns.some(
+        (turn) => turn.role === 'student' && turn.text.trim().length > 0,
+      )
+      void practiceService
+        .abortLiveSession(pendingSessionId, {
+          reason: 'complete_retry_aborted_by_student',
+          hadAnyUserTurn,
+        })
+        .catch(() => {
+          // Best-effort abort so failed /complete retries do not hit 7-minute 409 lockouts
+        })
+    }
     cleanupMediaAndSocket()
     setTokenSession(null)
     tokenSessionRef.current = null

@@ -20,6 +20,7 @@ public class Task09ProctorAuthorizationTests
     [InlineData("examination_officer", false, true)]
     [InlineData("admin", false, false)]
     [InlineData("department_head", false, false)]
+    [InlineData("lecturer", true, true)]
     [InlineData("lecturer", false, false)]
     [InlineData("student", false, false)]
     public async Task AttendanceRead_OnlyAssignedProctorOrGlobalOfficer(string role, bool assigned, bool allowed)
@@ -42,6 +43,7 @@ public class Task09ProctorAuthorizationTests
     [InlineData("examination_officer", false, false)]
     [InlineData("admin", false, false)]
     [InlineData("department_head", false, false)]
+    [InlineData("lecturer", true, true)]
     [InlineData("lecturer", false, false)]
     [InlineData("student", false, false)]
     public async Task Attendance_RequiresActiveAssignedProctor(string role, bool assigned, bool allowed)

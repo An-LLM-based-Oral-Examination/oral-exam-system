@@ -317,38 +317,28 @@ export function Navbar({ onOpenSidebar, headerClassName }: NavbarProps) {
             ) : null}
           </button>
           )}
-          {normalizedRole === 'Proctor' ? (
-            <div className="hidden max-w-52 min-w-0 items-center gap-2 border-l border-[#CBD8E6] pl-3 sm:flex">
-              <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-[#E7F3FC] text-xs font-bold text-[#1C4D8D]">
-                {getInitials(user?.fullName ?? '') || roleInitialsFallback}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-[#0F2854]">{user?.fullName ?? roleLabel}</p>
-                <p className="text-xs text-[#1E3A5F]">{roleLabel}</p>
-              </div>
-            </div>
-          ) : (
-            <Link
-              to="/profile"
-              className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
-              aria-label="Hồ sơ & Đổi mật khẩu"
-              title="Hồ sơ & Đổi mật khẩu"
-            >
-              <div className="hidden text-right sm:block">
-                <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
-                  {user?.fullName ?? roleLabel}
-                </p>
-                <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
-                  {isStudent
-                    ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu'
+          <Link
+            to="/profile"
+            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[#4988C4] bg-white p-0.5 text-left transition-colors duration-150 hover:bg-[#F4FBFD] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
+            aria-label="Hồ sơ & Đổi mật khẩu"
+            title="Hồ sơ & Đổi mật khẩu"
+          >
+            <div className="hidden text-right sm:block">
+              <p className="max-w-[180px] truncate text-xs font-bold text-[#0F2854]">
+                {user?.fullName ?? roleLabel}
+              </p>
+              <p className="max-w-[180px] truncate text-xs font-medium text-[#1C4D8D]">
+                {isStudent
+                  ? user?.studentCode || 'Hồ sơ & Đổi mật khẩu'
+                  : normalizedRole === 'Proctor'
+                    ? roleLabel
                     : user?.email ?? roleLabel}
-                </p>
-              </div>
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
-                {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
-              </div>
-            </Link>
-          )}
+              </p>
+            </div>
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0F2854] text-xs font-bold text-white">
+              {getInitials(user?.fullName ?? roleLabel) || roleInitialsFallback}
+            </div>
+          </Link>
 
 
           <button

@@ -48,7 +48,8 @@ public partial class OralExamDbContext
                 .IsRequired();
 
             entity.HasIndex(e => new { e.SemesterId, e.CourseId, e.ExamAttemptType })
-                .HasDatabaseName("ix_official_exam_sessions_semester_course_attempt");
+                .IsUnique()
+                .HasDatabaseName("uq_official_exam_sessions_semester_course_attempt");
 
             entity.HasIndex(e => new { e.SemesterId, e.ExamAttemptType, e.ExamDate })
                 .IsDescending(false, false, true)

@@ -245,13 +245,14 @@ function toScorecard(
         effectiveScore = Math.min(10, Math.max(0, Math.round(mergedSum * 100) / 100))
       } else if (fuScores.length > 0) {
         const avgFu = fuScores.reduce((acc, s) => acc + s, 0) / fuScores.length
+        const weighted = Math.round((mainAnswer.totalScore * 0.7 + avgFu * 0.3) * 100) / 100
         effectiveScore =
           avgFu >= mainAnswer.totalScore
-            ? Math.max(mainAnswer.totalScore, ...fuScores)
-            : Math.min(
+            ? Math.min(
                 10,
-                Math.max(0, Math.round((mainAnswer.totalScore * 0.7 + avgFu * 0.3) * 100) / 100),
+                Math.max(0, Math.round(Math.max(mainAnswer.totalScore, ...fuScores) * 100) / 100),
               )
+            : Math.min(10, Math.max(0, Math.max(mainAnswer.totalScore, weighted)))
       }
 
       const firstFuCrit = result.criteriaScores[0]
@@ -421,14 +422,19 @@ export const PracticeSessionPage: React.FC = () => {
     Boolean(sessionId && !loadPracticeRuntime(sessionId)),
   )
   const hydratedSessionIdRef = useRef<string | null>(null)
-  const [answerInputMode, setAnswerInputMode] = useState<AnswerInputMode>(
-    () => runtime?.draftAnswerMode ?? 'voice',
+  const initialDraftMode: AnswerInputMode = runtime?.draftAnswerMode ?? 'voice'
+  const [answerInputMode, setAnswerInputMode] = useState<AnswerInputMode>(initialDraftMode)
+  const [transcript, setTranscript] = useState(() =>
+    initialDraftMode === 'voice' ? (runtime?.draftAnswerText ?? '') : '',
   )
-  const [transcript, setTranscript] = useState(() => runtime?.draftAnswerText ?? '')
-  const [voiceBaselineTranscript, setVoiceBaselineTranscript] = useState(
-    () => runtime?.voiceBaselineTranscript ?? runtime?.draftAnswerText ?? '',
+  const [voiceBaselineTranscript, setVoiceBaselineTranscript] = useState(() =>
+    initialDraftMode === 'voice'
+      ? (runtime?.voiceBaselineTranscript ?? runtime?.draftAnswerText ?? '')
+      : '',
   )
-  const [textAnswer, setTextAnswer] = useState('')
+  const [textAnswer, setTextAnswer] = useState(() =>
+    initialDraftMode === 'text' ? (runtime?.draftAnswerText ?? '') : '',
+  )
   const [showBuffer, setShowBuffer] = useState(
     () => runtime?.showBuffer === true && Boolean(runtime?.draftAnswerText?.trim()),
   )
@@ -703,6 +709,10 @@ export const PracticeSessionPage: React.FC = () => {
       pendingSkipFollowUpRef.current = false
       hasOpenFullSessionScorecardRef.current = false
       setFullSessionSubmitConfirmation(null)
+      setShowBuffer(false)
+      setBufferDeadlineTimestamp(null)
+      setBufferError('')
+      setBufferWarning('')
       setScorecard(null)
       setLatestResult(null)
       setShowGradingComplete(false)
@@ -713,6 +723,8 @@ export const PracticeSessionPage: React.FC = () => {
         pendingSubmission: null,
         resolvedAnswer: null,
         fullSessionSubmitted: false,
+        showBuffer: false,
+        bufferDeadlineTimestamp: null,
       }))
       setIsSubmitting(false)
       setPageError(message)
@@ -813,7 +825,18 @@ export const PracticeSessionPage: React.FC = () => {
       const stored = loadPracticeRuntime(sessionId)
       if (stored && stored.studentId === user.id) {
         hydratedSessionIdRef.current = sessionId
+        const restoredMode: AnswerInputMode = stored.draftAnswerMode ?? 'voice'
         setRuntime(stored)
+        setAnswerInputMode(restoredMode)
+        setTranscript(restoredMode === 'voice' ? (stored.draftAnswerText ?? '') : '')
+        setVoiceBaselineTranscript(
+          restoredMode === 'voice'
+            ? (stored.voiceBaselineTranscript ?? stored.draftAnswerText ?? '')
+            : '',
+        )
+        setTextAnswer(restoredMode === 'text' ? (stored.draftAnswerText ?? '') : '')
+        setShowBuffer(stored.showBuffer === true && Boolean(stored.draftAnswerText?.trim()))
+        setBufferDeadlineTimestamp(stored.bufferDeadlineTimestamp ?? null)
         setIsHydratingRuntime(false)
         return
       }
@@ -2454,7 +2477,7 @@ export const PracticeSessionPage: React.FC = () => {
     setPageError('')
     setBufferError('')
     setBufferWarning('')
-    setHideRecognizedAnswerHeader(true)
+    setHideRecognizedAnswerHeader(false)
     setSessionNotice(`Đã quay lại câu ${previousIndex + 1}.`)
     isTransitioningRef.current = false
   }
@@ -2537,6 +2560,7 @@ export const PracticeSessionPage: React.FC = () => {
       setTranscript(answerInputMode === 'voice' ? nextAnswerText : '')
       setVoiceBaselineTranscript(answerInputMode === 'voice' ? nextAnswerText : '')
       setTextAnswer(answerInputMode === 'text' ? nextAnswerText : '')
+      setHideRecognizedAnswerHeader(false)
       setLatestResult(null)
     } catch (skipError) {
       setPageError(getErrorInfo(skipError).message)
@@ -3111,6 +3135,24 @@ export const PracticeSessionPage: React.FC = () => {
                           Đang đồng bộ kết quả chấm định kỳ mỗi 3 giây (chế độ dự phòng).
                         </p>
                       )}
+                      {!showGradingComplete && !isSessionExpired && (
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => void synchronizeSession(true)}
+                            disabled={isManualSyncing}
+                            className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-[#4988C4] bg-white px-3.5 text-xs font-bold text-[#1C4D8D] shadow-sm transition duration-200 enabled:hover:-translate-y-0.5 enabled:hover:bg-[#f1f6ff] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none"
+                          >
+                            <RefreshCw
+                              className={cn(
+                                'size-3.5',
+                                isManualSyncing && 'animate-spin motion-reduce:animate-none',
+                              )}
+                            />
+                            {isManualSyncing ? 'Đang kiểm tra…' : 'Kiểm tra tiến độ chấm'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -3201,10 +3243,6 @@ export const PracticeSessionPage: React.FC = () => {
                     ? 'border-[#9EB7D2] bg-[#f8fbff] shadow-[0_8px_22px_rgba(31,61,105,0.06)]'
                     : 'border-[#9EB7D2] bg-white',
                   answerInputMode === 'voice' && !currentAnswerDraft.trim() && 'hidden',
-                  !isCurrentFullSessionQuestionPersisted &&
-                    answerInputMode === 'voice' &&
-                    hideRecognizedAnswerHeader &&
-                    'hidden',
                   isTextLayout && 'flex min-h-0 flex-1 flex-col overflow-hidden p-2.5 sm:p-3',
                 )}
               >

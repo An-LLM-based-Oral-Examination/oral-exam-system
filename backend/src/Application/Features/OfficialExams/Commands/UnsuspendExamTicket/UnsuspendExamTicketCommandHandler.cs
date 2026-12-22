@@ -116,10 +116,13 @@ public sealed class UnsuspendExamTicketCommandHandler(
 
         if (request.ReopenForExam)
         {
-            if (ticket.Shift is null
-                || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
-                || !ExamShiftWindow.Contains(ticket.Shift, now)
-                || (ticket.Shift.EndTime != default && now >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime)))
+            var effectiveEndUtc = ExamShiftWindow.EndFor(ticket, ticket.Shift);
+            var isActivelyOpened = string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase)
+                && ticket.Shift.IsExamPublished;
+            var inReopenWindow = ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
+                && (isActivelyOpened || ticket.Shift.StartTime == default || now >= OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime))
+                && (effectiveEndUtc == default || now < OfficialExamSchedulingHelper.NormalizeUtc(effectiveEndUtc));
+            if (!inReopenWindow)
             {
                 return Result<UnsuspendExamTicketResponseDto>.Failure(
                     "CONFLICT: Ca thi đã hết khung giờ làm bài, không thể mở lại phòng thi. Hãy chọn chế độ khôi phục để chấm lại.");

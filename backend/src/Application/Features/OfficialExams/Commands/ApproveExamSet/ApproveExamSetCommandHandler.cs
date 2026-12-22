@@ -161,7 +161,7 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
                     && q.CourseId == examSet.CourseId
                     && !q.IsPaperCopy
                     && !q.IsDeleted
-                    && q.BankCurationStatus == BankCurationStatus.PendingCuration
+                    && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.BankCurationStatus == BankCurationStatus.BankReady)
                     && (q.ApprovalStatus == ApprovalStatus.Draft || q.ApprovalStatus == ApprovalStatus.SubmittedForReview || q.ApprovalStatus == ApprovalStatus.NeedsRevision))
                 .ToList();
             foreach (var sourceQuestion in privateSources)
@@ -169,6 +169,10 @@ public sealed class ApproveExamSetCommandHandler(IApplicationDbContext context)
                 sourceQuestion.ApprovalStatus = ApprovalStatus.Approved;
                 sourceQuestion.ApprovedBy = request.ActorUserId;
                 sourceQuestion.ApprovedAt = approvedAt;
+                if (sourceQuestion.BankCurationStatus == BankCurationStatus.BankReady)
+                {
+                    sourceQuestion.IsActive = true;
+                }
                 newlyApprovedQuestionIds.Add(sourceQuestion.Id);
             }
         }

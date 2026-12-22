@@ -116,17 +116,47 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 claimedSubmittedAt = (isAutoClosedExpiredWithoutClaim || isStaleInFlightClaim || !claimedSession.SubmittedAt.HasValue)
                     ? nowUtc
                     : claimedSession.SubmittedAt.Value;
-                var effectiveSubmittedAt = claimedSession.PausedAt ?? originalSubmittedAt;
-                claimedIsOverdue = effectiveSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                if (claimedSession.PausedAt.HasValue)
+                {
+                    var baseDurationForExpiry = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+                        _context,
+                        claimedSession,
+                        lockCt);
+                    var clampedExpiresAt = MockExamClockHelper.ResolveEffectiveExpirationUtc(
+                        claimedSession,
+                        originalSubmittedAt,
+                        baseDurationForExpiry);
+                    claimedSession.ExpiresAt = clampedExpiresAt;
+                    claimedIsOverdue = originalSubmittedAt > clampedExpiresAt.AddSeconds(10);
+                }
+                else
+                {
+                    claimedIsOverdue = originalSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                }
                 claimedSession.PausedAt = null;
                 claimedSession.SubmittedAt = claimedSubmittedAt;
             }
             else
             {
-                // Server Master Timer check (kèm 10s Network Grace Period & hỗ trợ ca đang tạm dừng PausedAt)
+                // Server Master Timer check (kèm 10s Network Grace Period & thực thi trần tạm dừng 15 phút khi đang PausedAt)
                 claimedSubmittedAt = claimedSession.SubmittedAt ?? nowUtc;
-                var effectiveSubmittedAt = claimedSession.PausedAt ?? claimedSubmittedAt;
-                claimedIsOverdue = effectiveSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                if (claimedSession.PausedAt.HasValue)
+                {
+                    var baseDurationForExpiry = await MockExamClockHelper.ResolveBaseDurationMinutesAsync(
+                        _context,
+                        claimedSession,
+                        lockCt);
+                    var clampedExpiresAt = MockExamClockHelper.ResolveEffectiveExpirationUtc(
+                        claimedSession,
+                        claimedSubmittedAt,
+                        baseDurationForExpiry);
+                    claimedSession.ExpiresAt = clampedExpiresAt;
+                    claimedIsOverdue = claimedSubmittedAt > clampedExpiresAt.AddSeconds(10);
+                }
+                else
+                {
+                    claimedIsOverdue = claimedSubmittedAt > claimedSession.ExpiresAt.AddSeconds(10);
+                }
                 claimedSession.PausedAt = null;
                 claimedSession.Status = "submitted";
                 claimedSession.SubmittedAt = claimedSubmittedAt;
@@ -902,15 +932,20 @@ public sealed class SubmitMockExamSessionCommandHandler(
             bool hasCriterionImprovement = mergedSum > originalMainScore;
 
             // Đồng nhất quy tắc Follow-up (MF-01 / MF-02 / MF-05): câu hỏi phụ chỉ bổ sung/bù điểm,
-            // điểm hiệu dụng của câu chính KHÔNG BAO GIỜ thấp hơn điểm câu trả lời gốc.
+            // điểm hiệu dụng của câu chính KHÔNG BAO GIỜ thấp hơn điểm câu trả lời gốc;
+            // với rubric nhiều tiêu chí (> 1), chỉ cộng điểm khi có tiêu chí thực sự cải thiện để tổng khớp chi tiết rubric.
             decimal effectiveMainScore;
             if (hasCriterionImprovement)
             {
                 effectiveMainScore = Math.Clamp(mergedSum, originalMainScore, 10.0m);
             }
-            else
+            else if (mergedCriteria.Count <= 1)
             {
                 effectiveMainScore = Math.Clamp(Math.Max(originalMainScore, weightedScore), 0.0m, 10.0m);
+            }
+            else
+            {
+                effectiveMainScore = Math.Clamp(originalMainScore, 0.0m, 10.0m);
             }
 
             var effectiveCriteria = mergedCriteria;

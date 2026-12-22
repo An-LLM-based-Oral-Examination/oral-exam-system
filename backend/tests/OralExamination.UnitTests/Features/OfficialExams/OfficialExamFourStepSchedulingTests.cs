@@ -352,7 +352,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         createdDbi.TranscriptBufferSeconds.Should().Be(90);
 
         // Gọi trùng khi SkipExisting = false -> 409 Conflict, không tạo một phần
-        var secondBatchResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
+        var conflictResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
             new DateOnly(2026, 12, 15),
@@ -365,10 +365,11 @@ public sealed class OfficialExamFourStepSchedulingTests
                 new BatchCreateOfficialExamSessionCourseItemDto { CourseId = course2.Id }
             }), CancellationToken.None);
 
-        secondBatchResult.IsSuccess.Should().BeTrue();
-        secondBatchResult.Value.CreatedCount.Should().Be(2);
+        conflictResult.IsSuccess.Should().BeFalse();
+        conflictResult.Error.Should().StartWith("CONFLICT:");
+        (await context.OfficialExamSessions.CountAsync()).Should().Be(1);
 
-        // Gọi lại với SkipExisting = true -> bỏ qua cả DBI202 và PRN231 vì cả 2 đều đã có đợt scheduled
+        // Gọi lại với SkipExisting = true -> bỏ qua DBI202, tạo mới PRN231 và clamp MaxFollowUpQuestions = 1
         var skipResult = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
             officer.Id,
             semFa26.Id,
@@ -383,8 +384,9 @@ public sealed class OfficialExamFourStepSchedulingTests
             }), CancellationToken.None);
 
         skipResult.IsSuccess.Should().BeTrue();
-        skipResult.Value.CreatedCount.Should().Be(0);
-        secondBatchResult.Value.Sessions.Single(s => s.CourseId == course2.Id).MaxFollowUpQuestions.Should().Be(1);
+        skipResult.Value.CreatedCount.Should().Be(1);
+        skipResult.Value.Sessions.Single().CourseId.Should().Be(course2.Id);
+        skipResult.Value.Sessions.Single().MaxFollowUpQuestions.Should().Be(1);
 
         // Cùng môn DBI202 nhưng ở kỳ SP27 mở mới -> thành công nhờ cột 3NF SemesterId
         var sp27Result = await handler.Handle(new BatchCreateOfficialExamSessionsCommand(
@@ -969,18 +971,21 @@ public sealed class OfficialExamFourStepSchedulingTests
         await context.SaveChangesAsync();
 
         var updateHandler = new UpdateExamShiftCommandHandler(context);
-        // Khảo thí tự quyết định số bộ đề -> cho phép dời ca / chỉnh sức chứa không bị chặn bởi trần MaxAllowedSets
         var mergeShared = await updateHandler.Handle(
             new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, entShift2.Id, entShift2.ShiftName, entShift2.RoomLab,
                 start1, end1, p2.Id, e2.Id, MaxSeats: 24),
             CancellationToken.None);
-        mergeShared.IsSuccess.Should().BeTrue(mergeShared.Error);
+        mergeShared.IsSuccess.Should().BeFalse();
+        mergeShared.Error.Should().StartWith("UNPROCESSABLE:");
+        mergeShared.Error.Should().Contain("SHARED_PER_SHIFT");
 
         var shrinkUnique = await updateHandler.Handle(
             new UpdateExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, seShift2.Id, seShift2.ShiftName, seShift2.RoomLab,
                 seDayStart, seDayEnd, p2.Id, e2.Id, MaxSeats: 15),
             CancellationToken.None);
-        shrinkUnique.IsSuccess.Should().BeTrue(shrinkUnique.Error);
+        shrinkUnique.IsSuccess.Should().BeFalse();
+        shrinkUnique.Error.Should().StartWith("UNPROCESSABLE:");
+        shrinkUnique.Error.Should().Contain("15");
     }
 
     [Fact(DisplayName = "Phase2 P2-B14, B15, C02, C03: GetExamPreparation nhất quán, UpdateExamShift nới EndTime khi có đề, DeleteExamShift và HandOver kiểm định sức chứa")]
@@ -1052,15 +1057,14 @@ public sealed class OfficialExamFourStepSchedulingTests
         }
         await context.SaveChangesAsync();
 
-        // 1. P2-B14: GetExamPreparation vẫn cho CanUpdateRequiredSetCount == true sau khi đã thu hồi đề; Minimum = 1, Maximum = null, Suggested = 24 (phòng đông nhất)
+        // 1. P2-B14: GetExamPreparation vẫn cho CanUpdateRequiredSetCount == true sau khi đã thu hồi đề và trả Minimum = 28, Maximum = 48
         var prepRes = await new GetExamPreparationQueryHandler(context)
             .Handle(new GetExamPreparationQuery(session.Id, officer.Id, UserRole.ExaminationOfficer), CancellationToken.None);
         prepRes.IsSuccess.Should().BeTrue(prepRes.Error);
         var prepJson = System.Text.Json.JsonSerializer.Serialize(prepRes.Value);
         prepJson.Should().Contain("\"CanUpdateRequiredSetCount\":true");
-        prepJson.Should().Contain("\"MinimumRequiredSetCount\":1");
-        prepJson.Should().Contain("\"MaximumRequiredSetCount\":null");
-        prepJson.Should().Contain("\"SuggestedRequiredSetCount\":24");
+        prepJson.Should().Contain("\"MinimumRequiredSetCount\":28");
+        prepJson.Should().Contain("\"MaximumRequiredSetCount\":48");
 
         // 2. P2-B15: UpdateExamShift cho phép nới EndTime (45m -> 60m) dù HasPapers == true khi Scheduled && !IsExamPublished, và giữ nguyên OriginalEndTime!
         var updateHandler = new UpdateExamShiftCommandHandler(context);
@@ -1080,15 +1084,25 @@ public sealed class OfficialExamFourStepSchedulingTests
         moveStartRes.IsSuccess.Should().BeFalse();
         moveStartRes.Error.Should().StartWith("CONFLICT:");
 
-        // 3. DeleteExamShift cho phép xóa shift2 khi chưa bàn giao đề (không còn trần cứng MaxAllowedSets)
-        session.RequiredSetCount = 20;
+        // 3. P2-C02: DeleteExamShift chặn xóa shift2 khi RequiredSetCount vượt trần MaxAllowedSets của các ca còn lại (30 > 24 với 10 ứng viên)
+        session.RequiredSetCount = 30;
+        var extraCandidates = await context.OfficialExamCandidates.Where(c => c.SessionId == session.Id && c.StudentId != s1.Id).Skip(9).ToListAsync();
+        context.OfficialExamCandidates.RemoveRange(extraCandidates);
         await context.SaveChangesAsync();
 
         var delRes = await new DeleteExamShiftCommandHandler(context)
             .Handle(new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift2.Id), CancellationToken.None);
-        delRes.IsSuccess.Should().BeTrue(delRes.Error);
+        delRes.IsSuccess.Should().BeFalse();
+        delRes.Error.Should().StartWith("UNPROCESSABLE:");
 
-        // 4. HandOver cho phép TBM bàn giao đúng số bộ đề Khảo thí đã yêu cầu (20 bộ) mà không bị chặn bởi candidateCount
+        // Bổ sung lại 18 ứng viên (tổng 28) để kiểm chứng P2-C03 HandOver
+        for (var i = 0; i < 18; i++)
+        {
+            context.OfficialExamCandidates.Add(new OfficialExamCandidate { Id = Guid.NewGuid(), SessionId = session.Id, StudentId = Guid.NewGuid(), ImportedBy = officer.Id });
+        }
+
+        // 4. P2-C03: HandOver chặn nếu RequiredSetCount < candidateCount demand (RequiredSetCount = 20 < 28)
+        session.RequiredSetCount = 20;
         var deliveryIds = new System.Collections.Generic.List<Guid>();
         for (var idx = 1; idx <= 20; idx++)
         {
@@ -1105,6 +1119,8 @@ public sealed class OfficialExamFourStepSchedulingTests
             new ExamPreparationCommand(session.Id, deptHead.Id, UserRole.DepartmentHead, PreparationAction.HandOver,
                 Delivery: new HandOverExamPreparation(deliveryIds)),
             CancellationToken.None);
-        handOverRes.IsSuccess.Should().BeTrue(handOverRes.Error);
+        handOverRes.IsSuccess.Should().BeFalse();
+        handOverRes.Error.Should().StartWith("CONFLICT:");
+        handOverRes.Error.Should().Contain("28");
     }
 }

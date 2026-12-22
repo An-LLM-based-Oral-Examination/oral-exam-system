@@ -326,9 +326,17 @@ public sealed class P1HardeningMf05AndMf04WorkersAndScheduleTests
 
         var enterMutationIdx = events.IndexOf($"LOCK:ShiftMutation:Enter:{shift.Id}:False");
         var exitMutationIdx = events.IndexOf($"LOCK:ShiftMutation:Exit:{shift.Id}:False");
-        var enterAutoSubmitIdx = events.IndexOf($"LOCK:InClassSubmission:Enter:{shift.Id}:{student.Id}");
         enterMutationIdx.Should().BeGreaterThanOrEqualTo(0);
         exitMutationIdx.Should().BeGreaterThan(enterMutationIdx);
+        // P0-16: Đóng ca thủ công tôn trọng grace window 2 phút -> không tự nộp trống ngay lập tức.
+        events.IndexOf($"LOCK:InClassSubmission:Enter:{shift.Id}:{student.Id}").Should().Be(-1);
+
+        // Sau khi quá grace window 2 phút, AutoSubmit chạy ngoài ExecuteShiftMutationAsync dưới khóa InClassSubmission.
+        shift.UpdatedAt = DateTime.UtcNow - InClassShiftLifecycle.ClosedAnswerGrace - TimeSpan.FromSeconds(5);
+        await db.SaveChangesAsync();
+        await InClassShiftAutoSubmit.SubmitMissingAsync(proxy, queue.Object, CancellationToken.None, shift.Id, respectClosedGrace: true);
+
+        var enterAutoSubmitIdx = events.IndexOf($"LOCK:InClassSubmission:Enter:{shift.Id}:{student.Id}");
         enterAutoSubmitIdx.Should().BeGreaterThan(exitMutationIdx, "AutoSubmit phải chạy SAU KHI ExecuteShiftMutationAsync thoát để không lồng giao dịch");
 
         // Chấm điểm xong submission để đủ điều kiện finalize

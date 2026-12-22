@@ -42,11 +42,12 @@ public class CoursesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetCourses(
         [FromQuery] bool includeInactive = false,
+        [FromQuery] Guid? semesterId = null,
         CancellationToken cancellationToken = default)
     {
         // Sinh viên và người dùng thông thường tuyệt đối không được phép xem môn học inactive
         var effectiveIncludeInactive = includeInactive && User?.IsInRole("admin") == true;
-        var query = new OralExamination.Application.Features.Courses.Queries.GetCourses.GetCoursesQuery(effectiveIncludeInactive);
+        var query = new OralExamination.Application.Features.Courses.Queries.GetCourses.GetCoursesQuery(effectiveIncludeInactive, semesterId);
         var result = await _sender.Send(query, cancellationToken);
 
         if (!result.IsSuccess)
@@ -73,9 +74,10 @@ public class CoursesController : ControllerBase
     [HttpGet("/api/v1/admin/courses")]
     public async Task<IActionResult> GetAdminCourses(
         [FromQuery] bool includeInactive = true,
+        [FromQuery] Guid? semesterId = null,
         CancellationToken cancellationToken = default)
     {
-        var query = new OralExamination.Application.Features.Courses.Queries.GetCourses.GetCoursesQuery(includeInactive);
+        var query = new OralExamination.Application.Features.Courses.Queries.GetCourses.GetCoursesQuery(includeInactive, semesterId);
         var result = await _sender.Send(query, cancellationToken);
 
         if (!result.IsSuccess)

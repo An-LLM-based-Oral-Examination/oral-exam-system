@@ -74,7 +74,7 @@ public sealed class SearchAvailableClassesQueryHandler(IApplicationDbContext con
             query = query.Where(c =>
                 c.Code.ToLower().Contains(kw) ||
                 c.Name.ToLower().Contains(kw) ||
-                c.JoinCode.ToLower().Contains(kw) ||
+                c.JoinCode.ToLower() == kw ||
                 c.Course.Code.ToLower().Contains(kw) ||
                 c.Course.Name.ToLower().Contains(kw) ||
                 (c.Lecturer != null && c.Lecturer.FullName.ToLower().Contains(kw)));
@@ -92,6 +92,7 @@ public sealed class SearchAvailableClassesQueryHandler(IApplicationDbContext con
                 c.CourseId,
                 CourseCode = c.Course.Code,
                 CourseName = c.Course.Name,
+                DepartmentHeadUserId = c.Course.DepartmentHeadUserId,
                 c.SemesterId,
                 SemesterCode = c.Semester.Code,
                 c.CourseOfferingId,
@@ -111,6 +112,11 @@ public sealed class SearchAvailableClassesQueryHandler(IApplicationDbContext con
         foreach (var item in rawItems)
         {
             var isAlreadyEnrolled = enrolledClassIds.Contains(item.Id);
+            var canRevealJoinCode = isAlreadyEnrolled
+                || (request.CurrentStudentId.HasValue
+                    && request.CurrentStudentId.Value != Guid.Empty
+                    && (item.LecturerId == request.CurrentStudentId.Value
+                        || item.DepartmentHeadUserId == request.CurrentStudentId.Value));
             var canJoin = item.IsActive &&
                           item.IsJoinEnabled &&
                           item.AllowSelfEnrollment &&
@@ -126,7 +132,7 @@ public sealed class SearchAvailableClassesQueryHandler(IApplicationDbContext con
                 ClassId: item.Id,
                 ClassCode: item.Code,
                 ClassName: item.Name,
-                JoinCode: item.JoinCode,
+                JoinCode: canRevealJoinCode ? item.JoinCode : string.Empty,
                 CourseId: item.CourseId,
                 CourseCode: item.CourseCode,
                 CourseName: item.CourseName,

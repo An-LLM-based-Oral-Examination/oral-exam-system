@@ -333,6 +333,9 @@ public static class PracticeSessionTimeoutHelper
                 var allSessionAnswers = await context.PracticeAnswers
                     .AsNoTracking()
                     .Include(a => a.AiEvaluations)
+                        .ThenInclude(e => e.Details)
+                            .ThenInclude(d => d.Criterion)
+                    .AsSplitQuery()
                     .Where(a => a.SessionId == session.Id)
                     .ToListAsync(cancellationToken);
                 if (session.Answers != null)

@@ -2114,7 +2114,9 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasName("uq_exam_structures_id_course");
 
                     b.HasIndex("CourseId")
-                        .HasDatabaseName("ix_exam_structures_course");
+                        .IsUnique()
+                        .HasDatabaseName("uq_exam_structures_active_official_course")
+                        .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true");
 
                     b.HasIndex("CreatedBy")
                         .HasDatabaseName("ix_exam_structures_created_by");
@@ -2123,11 +2125,6 @@ namespace OralExamination.Infrastructure.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_exam_structures_parent_linear")
                         .HasFilter("parent_structure_id IS NOT NULL");
-
-                    b.HasIndex("CourseId", "BlueprintGroupId")
-                        .IsUnique()
-                        .HasDatabaseName("uq_exam_structures_active_official_group")
-                        .HasFilter("structure_kind = 'OFFICIAL' AND is_active = true");
 
                     b.HasIndex("CourseId", "BlueprintGroupId", "Version")
                         .IsUnique()
@@ -3544,7 +3541,8 @@ namespace OralExamination.Infrastructure.Migrations
                         .HasDatabaseName("ix_official_exam_sessions_semester");
 
                     b.HasIndex("SemesterId", "CourseId", "ExamAttemptType")
-                        .HasDatabaseName("ix_official_exam_sessions_semester_course_attempt");
+                        .IsUnique()
+                        .HasDatabaseName("uq_official_exam_sessions_semester_course_attempt");
 
                     b.HasIndex("SemesterId", "ExamAttemptType", "ExamDate")
                         .IsDescending(false, false, true)

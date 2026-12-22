@@ -906,8 +906,8 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         sessionEntity.FindProperty(nameof(OfficialExamSession.ExamAttemptType))!.GetDefaultValue().Should().Be(OfficialExamAttemptType.FinalExam);
         sessionEntity.FindProperty(nameof(OfficialExamSession.ReusePercent))!.GetDefaultValue().Should().Be(30);
         sessionEntity.GetIndexes().Should().Contain(i =>
-            i.GetDatabaseName() == "ix_official_exam_sessions_semester_course_attempt"
-            && !i.IsUnique
+            i.GetDatabaseName() == "uq_official_exam_sessions_semester_course_attempt"
+            && i.IsUnique
             && i.GetFilter() == null);
 
         var slotEntity = db.Model.FindEntityType(typeof(ExamStructureSlot))!;

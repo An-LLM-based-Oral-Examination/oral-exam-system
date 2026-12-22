@@ -24,13 +24,20 @@ public sealed partial class RecoveryHandler
         item.QuestionId = signal.QuestionId;
         item.QuestionItemId = signal.QuestionItemId;
         var detected = signal.DetectedAt.UtcDateTime;
-        if (detected < TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt!.Value) ||
-            (ticket.LastSyncAt.HasValue && detected < TicketSectionClockHelper.AsUtc(ticket.LastSyncAt.Value)) ||
-            detected > now)
+        var startedAt = TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt!.Value);
+        if (detected < startedAt || detected > now)
         {
             AuditSession(item.Id, ticket.StudentId,
                 new RecoveryDecision(InvalidCaptureTime, "Thời điểm ghi âm không hợp lệ. Tính từ lúc giám thị chuyển yêu cầu."), now);
             return;
+        }
+        if (ticket.LastSyncAt.HasValue)
+        {
+            var lastSyncUtc = TicketSectionClockHelper.AsUtc(ticket.LastSyncAt.Value);
+            if (detected < lastSyncUtc)
+            {
+                detected = lastSyncUtc <= now ? lastSyncUtc : now;
+            }
         }
         item.DetectedAt = detected;
     }
@@ -90,8 +97,19 @@ public sealed partial class RecoveryHandler
                 break;
             case "APPROVE_RESUME" when officer && item.Status == "FORWARDED" && ticket.ResumeState == "HOLD":
                 var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
-                if (deadline == null || deadline <= TicketSectionClockHelper.AsUtc(item.DetectedAt))
+                if (deadline == null)
                     return Fail("EXAM_ENDED");
+                var deadlineUtc = TicketSectionClockHelper.AsUtc(deadline.Value);
+                if (deadlineUtc <= TicketSectionClockHelper.AsUtc(item.DetectedAt))
+                {
+                    item.Status = "RESOLVED";
+                    ticket.ResumeState = "SEALED_SYNC";
+                    item.ResolvedAt = now;
+                    item.ResolvedBy = actor;
+                    item.ConsumedAt = now;
+                    item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
+                    break;
+                }
                 item.Status = "APPROVED";
                 ticket.ResumeState = "RESUME_READY";
                 item.ResolvedAt = now;
@@ -206,7 +224,7 @@ public sealed partial class RecoveryHandler
         item.CompensationSeconds = seconds;
         item.ConsumedAt = now;
         item.Status = "RESUMED";
-        ticket.ResumeState = "ACTIVE";
+        ticket.ResumeState = newTicketDeadline <= now ? "SEALED_SYNC" : "ACTIVE";
         AuditSession(item.Id, ticket.StudentId, new RecoveryDecision("RESUME", $"Bù {seconds} giây"), now);
         return null;
     }

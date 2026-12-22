@@ -32,6 +32,9 @@ public sealed class CompletePracticeSessionCommandHandler : IRequestHandler<Comp
         var session = await _context.PracticeSessions
             .Include(s => s.Answers)
                 .ThenInclude(a => a.AiEvaluations)
+                    .ThenInclude(e => e.Details)
+                        .ThenInclude(d => d.Criterion)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == request.SessionId, cancellationToken);
 
         if (session == null)

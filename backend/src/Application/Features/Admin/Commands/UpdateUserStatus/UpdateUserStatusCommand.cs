@@ -224,6 +224,17 @@ internal static class UserOperationalDependencyGuard
                 return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám khảo ca thi thật (scheduled/in_progress).";
             }
 
+            var hasActiveProctorShift = await context.RealExamSessionShifts
+                .AsNoTracking()
+                .AnyAsync(
+                    s => s.ProctorUserId == user.Id &&
+                         (s.Status.ToLower() == "scheduled" || s.Status.ToLower() == "in_progress"),
+                    cancellationToken);
+            if (hasActiveProctorShift)
+            {
+                return "CONFLICT: Không thể khóa hoặc đổi vai trò Giảng viên đang được phân công làm Giám thị ca thi thật (scheduled/in_progress). Vui lòng điều chuyển giám thị trước.";
+            }
+
             var hasOpenAppeal = await context.AppealRequests
                 .AsNoTracking()
                 .AnyAsync(

@@ -17,7 +17,7 @@ const PORTAL_PREFIXES: Record<string, UserRole[]> = {
   '/department-head': ['DepartmentHead'],
   '/examination-officer': ['ExaminationOfficer'],
   '/admin': ['Admin'],
-  '/proctor': ['Proctor'],
+  '/proctor': ['Proctor', 'Instructor'],
   '/student': ['Student'],
   '/practice': ['Student'],
   '/mock-exam': ['Student'],
@@ -78,6 +78,6 @@ export function isRouteAllowedForRole(role: UserRole, pathname: string): boolean
   )
   if (legacyRule) return legacyRule[1].includes(normalizedRole)
 
-  if (pathname === '/profile') return true
+  if (pathname === '/profile' || matchesPrefix(pathname, '/verify/grades')) return true
   return pathname === '/' || pathname === '/change-password' || pathname === '/unauthorized'
 }

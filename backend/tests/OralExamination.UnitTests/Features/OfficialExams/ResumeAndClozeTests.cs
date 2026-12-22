@@ -268,7 +268,7 @@ public partial class ResumeAndClozeTests
     [Theory]
     [InlineData("capture", 4, 960)]
     [InlineData(null, 4, 900)]
-    [InlineData("before-sync", 2, 900)]
+    [InlineData("before-sync", 2, 1020)]
     [InlineData("future", 5, 900)]
     public async Task SessionRecovery_CompensatesToActualResume_FromValidCaptureOrForward(string? captureId, int minute, int seconds)
     {
@@ -668,7 +668,7 @@ public partial class ResumeAndClozeTests
         seed2.Ticket.ResumeState.Should().Be("BLOCKED");
         seed2.Ticket.Status.Should().Be(ExamTicketStatus.Locked);
 
-        // APPROVE_RESUME sau khi DetectedAt >= deadline phải trả EXAM_ENDED
+        // APPROVE_RESUME sau khi DetectedAt >= deadline phải chuyển vé sang SEALED_SYNC và đánh dấu sự cố RESOLVED
         var seed3 = await SeedSessionTicketAsync(db, startUtc, endUtc, startUtc.AddMinutes(5), resumeState: "HOLD");
         seed3.Ticket.LastSyncAt = startUtc.AddMinutes(10);
         await db.SaveChangesAsync();
@@ -678,9 +678,12 @@ public partial class ResumeAndClozeTests
             DeviceId: seed3.DeviceId, SessionToken: seed3.Token);
         (await handler.Handle(req3, CancellationToken.None)).IsSuccess.Should().BeTrue();
         (await handler.Handle(new RecoveryRequest(seed3.Proctor.Id, inc3Id, Decision: new("FORWARD", "Trễ")), CancellationToken.None)).IsSuccess.Should().BeTrue();
-        var approveExpired = await handler.Handle(new RecoveryRequest(seed3.Officer.Id, inc3Id, Decision: new("APPROVE_RESUME", "Thử duyệt")), CancellationToken.None);
-        approveExpired.IsSuccess.Should().BeFalse();
-        approveExpired.Error.Should().Be("EXAM_ENDED");
+        var approveExpired = await handler.Handle(new RecoveryRequest(seed3.Officer.Id, inc3Id, Decision: new("APPROVE_RESUME", "Cho nộp bài đã niêm phong")), CancellationToken.None);
+        approveExpired.IsSuccess.Should().BeTrue(approveExpired.Error);
+        seed3.Ticket.ResumeState.Should().Be("SEALED_SYNC");
+        var expiredIncident = await db.ExamRecoveryIncidents.SingleAsync(i => i.Id == inc3Id);
+        expiredIncident.Status.Should().Be("RESOLVED");
+        expiredIncident.ConsumedAt.Should().NotBeNull();
     }
 
     [Fact]

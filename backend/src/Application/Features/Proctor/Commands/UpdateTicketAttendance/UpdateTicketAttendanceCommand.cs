@@ -39,7 +39,11 @@ public sealed class UpdateTicketAttendanceCommandHandler
     {
         var isActiveProctor = request.ActorUserId != Guid.Empty && await _context.Users
             .AsNoTracking()
-            .AnyAsync(u => u.Id == request.ActorUserId && u.IsActive && u.Role == UserRole.Proctor, cancellationToken);
+            .AnyAsync(
+                u => u.Id == request.ActorUserId
+                    && u.IsActive
+                    && (u.Role == UserRole.Proctor || u.Role == UserRole.Lecturer),
+                cancellationToken);
 
         if (!isActiveProctor)
         {
@@ -153,12 +157,6 @@ public sealed class UpdateTicketAttendanceCommandHandler
 
         if (request.IsPresent)
         {
-            if (!ticket.Shift.IsExamPublished)
-            {
-                return Result<TicketProctorActionResponseDto>.Failure(
-                    "CONFLICT: Ca thi chưa được phòng Khảo thí xuất bản đề thi (is_exam_published = false), không thể điểm danh vào thi.");
-            }
-
             if (!ticket.SessionSetId.HasValue)
             {
                 return Result<TicketProctorActionResponseDto>.Failure(
@@ -167,11 +165,12 @@ public sealed class UpdateTicketAttendanceCommandHandler
 
             if (ticket.Shift.StartTime != default)
             {
-                var earliestAttendanceUtc = OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime).AddMinutes(-30);
+                var earliestAttendanceUtc = OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.StartTime)
+                    .Subtract(ExamShiftWindow.PreShiftCheckInLeadTime);
                 if (now < earliestAttendanceUtc)
                 {
                     return Result<TicketProctorActionResponseDto>.Failure(
-                        "CONFLICT: Chưa đến khung giờ mở điểm danh (chỉ được điểm danh từ 30 phút trước giờ bắt đầu ca thi).");
+                        "CONFLICT: Chưa đến khung giờ mở điểm danh (chỉ được điểm danh từ 15 phút trước giờ bắt đầu ca thi).");
                 }
             }
 

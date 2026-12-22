@@ -17,6 +17,7 @@ public static class ExamShiftWindow
     public const string InProgress = "in_progress";
     public const string Completed = "completed";
     public const string Cancelled = "cancelled";
+    public static readonly TimeSpan PreShiftCheckInLeadTime = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan SubmissionGracePeriod = TimeSpan.FromMinutes(2);
 
     public static bool IsOpenStatus(string? status)
@@ -29,6 +30,32 @@ public static class ExamShiftWindow
     {
         return string.Equals(shift.Status, InProgress, StringComparison.OrdinalIgnoreCase)
             && shift.IsExamPublished;
+    }
+
+    /// <summary>
+    /// Cửa sổ điểm danh / xác minh danh tính / vào Lobby cố định từ 15 phút trước StartTime đến trước EndTime,
+    /// tách biệt với quyền đọc đề và quyền bắt đầu làm bài (chỉ mở từ đúng StartTime khi đã mở đề).
+    /// </summary>
+    public static bool ContainsPreShiftCheckInWindow(RealExamSessionShift shift, DateTime atUtc)
+    {
+        if (!IsOpenStatus(shift.Status))
+        {
+            return false;
+        }
+
+        var at = AsUtc(atUtc);
+        if (shift.EndTime != default && at >= AsUtc(shift.EndTime))
+        {
+            return false;
+        }
+
+        if (shift.StartTime == default)
+        {
+            return true;
+        }
+
+        var earliestCheckIn = AsUtc(shift.StartTime).Subtract(PreShiftCheckInLeadTime);
+        return at >= earliestCheckIn;
     }
 
     public static bool Contains(RealExamSessionShift shift, DateTime atUtc)

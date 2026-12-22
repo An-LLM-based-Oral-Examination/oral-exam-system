@@ -23,11 +23,11 @@ public sealed class WorkflowNotificationsAndManualSeatTests
             .Options);
 
     [Theory]
-    [InlineData(ExamDistributionModes.SharedPerShift, 2, 2)]
-    [InlineData(ExamDistributionModes.UniquePerStudent, 7, 32)]
-    [InlineData(ExamDistributionModes.Legacy, 4, 80)]
+    [InlineData(ExamDistributionModes.SharedPerShift, 2, 2, 2)]
+    [InlineData(ExamDistributionModes.UniquePerStudent, 32, 7, 32)]
+    [InlineData(ExamDistributionModes.Legacy, 20, 4, 80)]
     public async Task RequestQuantity_SeparatesEstimatedRoomsFromActualTicketsAndTracksOfficerChanges(
-        string mode, int actual, int initialCount)
+        string mode, int estimated, int actual, int initialCount)
     {
         await using var db = CreateDb();
         var officer = new User { Email = "eo@fpt.edu.vn", FullName = "EO", Role = UserRole.ExaminationOfficer, IsActive = true };
@@ -52,13 +52,21 @@ public sealed class WorkflowNotificationsAndManualSeatTests
         await db.SaveChangesAsync();
         var workflow = new ExamPreparationCommandHandler(db);
         var deadline = time.AddDays(-1);
+        if (mode != ExamDistributionModes.Legacy)
+        {
+            var overCap = await workflow.Handle(
+                new ExamPreparationCommand(session.Id, officer.Id, officer.Role, PreparationAction.Request,
+                    Request: new(initialCount + 1, deadline, "Reserve")),
+                default);
+            overCap.IsSuccess.Should().BeFalse();
+            overCap.Error.Should().StartWith("VALIDATION:");
+        }
         var request = new ExamPreparationCommand(session.Id, officer.Id, officer.Role, PreparationAction.Request,
             Request: new(initialCount, deadline, "Reserve"));
         var initial = await workflow.Handle(request, default);
         initial.IsSuccess.Should().BeTrue(initial.Error);
         var estimate = System.Text.Json.JsonSerializer.SerializeToElement(initial.Value);
-        var expectedSuggestedBeforeTickets = mode == ExamDistributionModes.SharedPerShift ? 1 : 20;
-        estimate.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(expectedSuggestedBeforeTickets);
+        estimate.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(estimated);
         estimate.GetProperty("IsSetCountEstimate").GetBoolean().Should().Be(mode != ExamDistributionModes.SharedPerShift);
 
         foreach (var (room, count) in rooms.Zip(new[] { 2, 3, 4, 1 }))
@@ -68,13 +76,12 @@ public sealed class WorkflowNotificationsAndManualSeatTests
 
         var update = request with { Action = PreparationAction.UpdateRequest, Request = new(actual, deadline.AddDays(1)) };
         (await workflow.Handle(update with { ActorId = head.Id, ActorRole = head.Role }, default)).IsSuccess.Should().BeFalse();
-        (await workflow.Handle(update with { Request = new(0, deadline) }, default)).IsSuccess.Should().BeFalse();
+        (await workflow.Handle(update with { Request = new(actual - 1, deadline) }, default)).IsSuccess.Should().BeFalse();
         var result = await workflow.Handle(update, default);
         result.IsSuccess.Should().BeTrue(result.Error);
         var response = System.Text.Json.JsonSerializer.SerializeToElement(result.Value);
-        response.GetProperty("MinimumRequiredSetCount").GetInt32().Should().Be(1);
-        var expectedSuggestedAfterTickets = mode == ExamDistributionModes.SharedPerShift ? 1 : 20;
-        response.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(expectedSuggestedAfterTickets);
+        response.GetProperty("MinimumRequiredSetCount").GetInt32().Should().Be(actual);
+        response.GetProperty("SuggestedRequiredSetCount").GetInt32().Should().Be(actual);
         session.PreparationDeadline.Should().Be(deadline);
         session.PreparationNotes.Should().Be("Reserve");
         if (initialCount != actual)

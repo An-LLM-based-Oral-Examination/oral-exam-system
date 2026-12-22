@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider, createMemoryRouter, useLocation } from 'react-router-dom'
 import { InClassExamSessionPage } from '../InClassExamSessionPage'
@@ -632,5 +632,87 @@ describe('InClassExamSessionPage M3 UX hardening', () => {
     expect(nextOnlyBtn.className).toContain('bg-[#1C4D8D]')
     expect(nextOnlyBtn.className).toContain('text-white')
     expect(screen.getByRole('button', { name: /^Nộp bài$/i }).className).toContain('bg-[#1C4D8D]')
+  })
+
+  it('[P0-16 FE] keeps manual Nộp bài enabled at 00:00 and treats 409 DuplicateSubmission as already persisted while submitting remaining drafts', async () => {
+    saveInClassExamDrafts('shift-m3-1', {
+      drafts: { 'iq-1': 'Đáp án câu 1 đã nộp trước đó', 'iq-2': 'Đáp án câu 2 cần nộp bù' },
+      questionIndex: 0,
+    })
+    // First auto-submit at 00:00 fails on finishStudentExam so student stays on screen at 00:00
+    vi.mocked(inClassShiftService.submitStudentAnswer)
+      .mockRejectedValueOnce({ status: 409, detail: 'DuplicateSubmission: câu trả lời đã tồn tại.' })
+      .mockResolvedValue({
+        submissionId: 'sub-q2',
+        questionId: 'iq-2',
+        status: 'SUBMITTED',
+      } as never)
+    vi.mocked(inClassShiftService.finishStudentExam)
+      .mockRejectedValueOnce({ status: 503, detail: 'Mất kết nối tạm thời khi chốt bài.' })
+      .mockResolvedValueOnce(undefined as never)
+
+    renderInClassExam({
+      hasFollowUp: false,
+      maxFollowUpQuestions: 0,
+      myRemainingSeconds: 0,
+    })
+
+    // Auto-submit runs at 00:00: q1 gets 409 duplicate (treated as persisted), q2 submits, finish fails with 503
+    await waitFor(() => {
+      expect(inClassShiftService.submitStudentAnswer).toHaveBeenCalledWith(
+        'shift-m3-1',
+        'iq-2',
+        'Đáp án câu 2 cần nộp bù',
+        expect.objectContaining({ isFollowUp: false }),
+      )
+    })
+    await screen.findByText(/Mất kết nối tạm thời khi chốt bài/i)
+
+    // Manual Nộp bài button MUST remain enabled even when secondsLeft === 0
+    const manualSubmitBtn = screen.getByRole('button', { name: /^Nộp bài$/i })
+    expect(manualSubmitBtn).toBeEnabled()
+    fireEvent.click(manualSubmitBtn)
+    const confirmDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /^Nộp bài$/i }))
+
+    await waitFor(() => {
+      expect(inClassShiftService.finishStudentExam).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('[P1-35] does not swallow POST /next-followup network error as DONE and allows retrying to load follow-up prompt', async () => {
+    saveInClassExamDrafts('shift-m3-1', {
+      drafts: { 'iq-1': 'Phân vùng tương đương chia miền đầu vào thành các lớp.' },
+      questionIndex: 0,
+    })
+    vi.mocked(inClassShiftService.submitStudentAnswer).mockResolvedValueOnce({
+      submissionId: 'sub-fu-parent-1',
+      questionId: 'iq-1',
+      status: 'SUBMITTED',
+    } as never)
+    vi.mocked(inClassShiftService.requestNextFollowUp)
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({
+        hasMoreFollowUp: true,
+        followUpIndex: 1,
+        maxFollowUpQuestions: 1,
+        questionId: 'iq-1',
+        parentSubmissionId: 'sub-fu-parent-1',
+        followUpPrompt: 'Hãy nêu ví dụ phân vùng tương đương cho mật khẩu 8-20 ký tự?',
+      })
+
+    renderInClassExam({ hasFollowUp: true, maxFollowUpQuestions: 1 })
+    await screen.findByText(/Phân vùng tương đương là gì/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /Gửi & Câu phụ \(1\/1\)/i }))
+
+    // Must NOT advance to Question 2; must show retry follow-up CTA
+    const retryBtn = await screen.findByRole('button', { name: /Thử tải lại câu hỏi phụ/i })
+    expect(screen.getByText(/Phân vùng tương đương là gì/i)).toBeInTheDocument()
+
+    fireEvent.click(retryBtn)
+    expect(
+      await screen.findByText('Hãy nêu ví dụ phân vùng tương đương cho mật khẩu 8-20 ký tự?'),
+    ).toBeInTheDocument()
   })
 })

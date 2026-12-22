@@ -159,14 +159,18 @@ describe('Task 09 appeal action boundaries', () => {
 })
 
 describe('Task 09 proctor actions', () => {
-  it.each(['Admin', 'Instructor', 'DepartmentHead', 'Student'])('%s cannot load attendance', async (role) => {
+  it.each(['Admin', 'DepartmentHead', 'Student'])('%s cannot load attendance', async (role) => {
     mocks.role = role
     window.history.replaceState({}, '', '/?shiftId=shift-1')
     render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
     expect(screen.getByRole('alert')).toBeTruthy()
     expect(mocks.attendance).not.toHaveBeenCalled()
   })
-  it.each([['Proctor', true], ['ExaminationOfficer', false]])('%s has only its authorized controls', async (role, attendance) => {
+  it.each([
+    ['Proctor', true],
+    ['Instructor', true],
+    ['ExaminationOfficer', false],
+  ])('%s has only its authorized controls', async (role, attendance) => {
     mocks.role = role
     window.history.replaceState({}, '', '/?shiftId=shift-1')
     render(<ProctorAttendancePage />, { wrapper: BrowserRouter })

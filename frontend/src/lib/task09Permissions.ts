@@ -5,7 +5,7 @@ import { canonicalRole } from '@/routes/routeAccess'
 // actor and checks course/shift/appeal ownership on every request.
 export const officialManagementRoles: UserRole[] = ['ExaminationOfficer', 'DepartmentHead']
 export const appealManagementRoles: UserRole[] = ['ExaminationOfficer', 'Instructor']
-export const attendanceRoles: UserRole[] = ['Proctor', 'ExaminationOfficer']
+export const attendanceRoles: UserRole[] = ['Proctor', 'Instructor', 'ExaminationOfficer']
 export const dlqRoles: UserRole[] = ['Admin', 'ExaminationOfficer']
 
 export function dlqFlowsFor(role: UserRole | undefined): string[] {

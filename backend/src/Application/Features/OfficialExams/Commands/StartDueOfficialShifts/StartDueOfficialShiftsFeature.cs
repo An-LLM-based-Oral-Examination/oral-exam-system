@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Features.OfficialExams.Common;
 using OralExamination.Domain.Entities;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.Commands.StartDueOfficialShifts;
 
@@ -37,7 +38,8 @@ public sealed class StartDueOfficialShiftsCommandHandler(
                 && s.StartTime != default
                 && s.EndTime != default
                 && s.StartTime <= nowUtc
-                && s.EndTime > nowUtc)
+                && s.EndTime > nowUtc
+                && (s.Session == null || (s.Session.Status != "cancelled" && s.Session.Status != "concluded")))
             .OrderBy(s => s.StartTime)
             .Select(s => s.Id)
             .ToListAsync(cancellationToken);
@@ -64,6 +66,42 @@ public sealed class StartDueOfficialShiftsCommandHandler(
                         || !shift.ExaminerUserId.HasValue
                         || shift.StartTime == default
                         || shift.EndTime == default)
+                    {
+                        return false;
+                    }
+
+                    var sessionStatus = await context.OfficialExamSessions
+                        .AsNoTracking()
+                        .Where(s => s.Id == shift.SessionId)
+                        .Select(s => s.Status)
+                        .FirstOrDefaultAsync(ct);
+
+                    if (string.Equals(sessionStatus, "cancelled", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(sessionStatus, "concluded", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    var proctorActive = await context.Users
+                        .AsNoTracking()
+                        .AnyAsync(
+                            u => u.Id == shift.ProctorUserId.Value
+                                && u.IsActive
+                                && (u.Role == UserRole.Proctor || u.Role == UserRole.Lecturer),
+                            ct);
+                    if (!proctorActive)
+                    {
+                        return false;
+                    }
+
+                    var examinerActive = await context.Users
+                        .AsNoTracking()
+                        .AnyAsync(
+                            u => u.Id == shift.ExaminerUserId.Value
+                                && u.IsActive
+                                && u.Role == UserRole.Lecturer,
+                            ct);
+                    if (!examinerActive)
                     {
                         return false;
                     }

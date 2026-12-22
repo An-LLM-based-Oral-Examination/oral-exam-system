@@ -43,6 +43,15 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 $"UNPROCESSABLE: Lý do mở khóa thiết bị bắt buộc từ {OfficialExamRules.MinUnlockDeviceReasonLength} đến {OfficialExamRules.MaxUnlockDeviceReasonLength} ký tự.");
         }
 
+        var trimmedReconciliationNote = string.IsNullOrWhiteSpace(request.ReconciliationNote)
+            ? null
+            : request.ReconciliationNote.Trim();
+        if (trimmedReconciliationNote is { Length: > OfficialExamRules.MaxUnlockDeviceReasonLength })
+        {
+            return Result<UnlockExamTicketDeviceResponse>.Failure(
+                $"UNPROCESSABLE: Ghi chú đối soát dữ liệu tối đa {OfficialExamRules.MaxUnlockDeviceReasonLength} ký tự.");
+        }
+
         return await context.ExecuteTicketDecisionAsync(
             request.TicketId,
             async ct =>
@@ -64,7 +73,8 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 }
 
                 var currentUtc = _clock.GetUtcNow().UtcDateTime;
-                if (!ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc, ExamShiftWindow.EndFor(ticket)))
+                if (!ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, currentUtc)
+                    && !ExamShiftWindow.ContainsWithSubmissionGrace(ticket.Shift, currentUtc, ExamShiftWindow.EndFor(ticket)))
                 {
                     return Result<UnlockExamTicketDeviceResponse>.Failure(
                         "CONFLICT: Ca thi không còn trong khung giờ mở hoặc đã quá 2 phút ân hạn, không thể mở khóa thiết bị BYOD.");
@@ -110,6 +120,10 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                 if (string.Equals(ticket.Status, ExamTicketStatus.Locked, StringComparison.OrdinalIgnoreCase))
                 {
                     ticket.Status = ExamTicketStatus.InProgress;
+                    if (string.Equals(ticket.ResumeState, "BLOCKED", StringComparison.Ordinal))
+                    {
+                        ticket.ResumeState = "HOLD";
+                    }
                 }
 
                 var openChallenges = await context.KioskEmergencyExitChallenges
@@ -140,7 +154,9 @@ public sealed class UnlockExamTicketDeviceCommandHandler(
                         previousStatus,
                         newStatus = ticket.Status,
                         deviceUnlockCount = ticket.DeviceUnlockCount,
-                        reason = trimmedReason
+                        reason = trimmedReason,
+                        reconciliationConfirmed = request.ReconciliationConfirmed,
+                        reconciliationNote = trimmedReconciliationNote
                     }),
                     CreatedAt = nowUtc
                 });

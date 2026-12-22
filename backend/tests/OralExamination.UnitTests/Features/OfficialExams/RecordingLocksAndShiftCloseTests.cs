@@ -785,11 +785,12 @@ public sealed class RecordingLocksAndShiftCloseTests
                 seed.Examiner.Id),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue(result.Error);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("UNPROCESSABLE:");
     }
 
     [Fact]
-    public async Task OpenExamShift_UniquePerStudent_AllowsNewSlotWithoutHardRequiredSetCountLimit()
+    public async Task OpenExamShift_UniquePerStudent_BlocksNewSlotExceedingRequiredSetCount()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddHours(2);
@@ -800,7 +801,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             ticketStatus: ExamTicketStatus.Scheduled,
             distributionMode: ExamDistributionModes.UniquePerStudent);
 
-        // Kỳ thi có 26 thí sinh và chỉ yêu cầu 24 bộ đề -> vẫn cho phép mở thêm ca mới (không còn chặn cứng RequiredSetCount)
+        // Kỳ thi có 26 thí sinh và chỉ yêu cầu 24 bộ đề -> chặn mở thêm ca mới vượt số bộ đề đã yêu cầu
         seed.Session.RequiredSetCount = 24;
         for (var i = 0; i < 26; i++)
         {
@@ -829,7 +830,8 @@ public sealed class RecordingLocksAndShiftCloseTests
                 MaxSeats: 24),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue(result.Error);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("CONFLICT:");
     }
 
     [Fact]
@@ -939,7 +941,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         var workflow = new ExamPreparationCommandHandler(db);
         var deadline = DateTime.UtcNow.AddDays(3);
 
-        var flexibleLow = await workflow.Handle(
+        var tooLow = await workflow.Handle(
             new ExamPreparationCommand(
                 seed.Session.Id,
                 seed.Officer.Id,
@@ -947,21 +949,23 @@ public sealed class RecordingLocksAndShiftCloseTests
                 PreparationAction.Request,
                 Request: new(24, deadline)),
             CancellationToken.None);
-        flexibleLow.IsSuccess.Should().BeTrue(flexibleLow.Error);
+        tooLow.IsSuccess.Should().BeFalse();
+        tooLow.Error.Should().StartWith("VALIDATION:");
+        tooLow.Error.Should().Contain("25");
 
-        var updated = await workflow.Handle(
+        var sufficient = await workflow.Handle(
             new ExamPreparationCommand(
                 seed.Session.Id,
                 seed.Officer.Id,
                 UserRole.ExaminationOfficer,
-                PreparationAction.UpdateRequest,
+                PreparationAction.Request,
                 Request: new(25, deadline)),
             CancellationToken.None);
-        updated.IsSuccess.Should().BeTrue(updated.Error);
+        sufficient.IsSuccess.Should().BeTrue(sufficient.Error);
     }
 
     [Fact]
-    public async Task BatchOpenExamShifts_UniquePerStudent_AllowsNewSlotWithoutHardRequiredSetCountLimit()
+    public async Task BatchOpenExamShifts_UniquePerStudent_RejectsNewSlotWhenRequiredSetCountInsufficient()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddHours(2);
@@ -1006,11 +1010,13 @@ public sealed class RecordingLocksAndShiftCloseTests
                 ]),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue(result.Error);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("CONFLICT:");
+        result.Error.Should().Contain("UNIQUE_PER_STUDENT");
     }
 
     [Fact]
-    public async Task UpdateExamShift_UniquePerStudent_AllowsCapacityIncreaseWithoutHardRequiredSetCountLimit()
+    public async Task UpdateExamShift_UniquePerStudent_RejectsCapacityIncreaseExceedingRequiredSetCount()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddHours(2);
@@ -1052,11 +1058,13 @@ public sealed class RecordingLocksAndShiftCloseTests
                 MaxSeats: 25),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue(result.Error);
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().StartWith("UNPROCESSABLE:");
+        result.Error.Should().Contain("25");
     }
 
     [Fact]
-    public async Task UpdateExamShift_UniquePerStudent_AllowsCapacityChangeWithoutSetCountCap_AndPreservesOriginalSlot()
+    public async Task UpdateExamShift_UniquePerStudent_RejectsCapacityDecreaseWhenOverflowingRequiredSetCount_AndPreservesOriginalSlot()
     {
         await using var db = CreateDbContext();
         var originalStart = DateTime.UtcNow.AddHours(2);
@@ -1117,8 +1125,8 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         var updateHandler = new UpdateExamShiftCommandHandler(db);
 
-        // Shrinking room2 from 24 -> 4 is now allowed without hard set-count cap, and preserves OriginalEndTime
-        var shrunk = await updateHandler.Handle(
+        // Shrinking room2 from 24 -> 4 pushes 20 students into room1 -> needs 20 > 12 sets -> rejected 422
+        var shrunkTooMuch = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
                 UserRole.ExaminationOfficer,
@@ -1132,12 +1140,11 @@ public sealed class RecordingLocksAndShiftCloseTests
                 MaxSeats: 4),
             CancellationToken.None);
 
-        shrunk.IsSuccess.Should().BeTrue(shrunk.Error);
-        room2.MaxSeats.Should().Be(4);
-        room2.OriginalStartTime.Should().Be(originalStart);
-        room2.OriginalEndTime.Should().Be(originalEnd);
+        shrunkTooMuch.IsSuccess.Should().BeFalse();
+        shrunkTooMuch.Error.Should().StartWith("UNPROCESSABLE:");
+        shrunkTooMuch.Error.Should().Contain("20");
 
-        // Adjusting room2 to 12 also succeeds and preserves OriginalEndTime
+        // Shrinking room2 from 24 -> 12 still balances 12 + 12 <= 12 sets -> allowed, and preserves OriginalEndTime
         var validShrink = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
@@ -1159,7 +1166,7 @@ public sealed class RecordingLocksAndShiftCloseTests
     }
 
     [Fact]
-    public async Task RequestAndUpdatePreparation_AllowsAnyPositiveRequiredSetCount_WithoutHardMinMaxCap()
+    public async Task RequestAndUpdatePreparation_EnforcesUpperBound_SharedPerShiftLockedToShiftCount_AndUniquePerStudentCappedBySlotPeakCapacity()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddDays(5);
@@ -1187,20 +1194,29 @@ public sealed class RecordingLocksAndShiftCloseTests
         invalidZero.IsSuccess.Should().BeFalse();
         invalidZero.Error.Should().StartWith("VALIDATION:");
 
-        // ENT104 (SHARED_PER_SHIFT): EO can freely request any count >= 1 (e.g. 25 or 1)
-        var entFlexible = await workflow.Handle(
+        // ENT104 (SHARED_PER_SHIFT, 1 shift): requesting 25 sets must be rejected, only 1 allowed
+        var entOver = await workflow.Handle(
             new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
                 PreparationAction.Request, Request: new(25, deadline)),
             CancellationToken.None);
-        entFlexible.IsSuccess.Should().BeTrue(entFlexible.Error);
+        entOver.IsSuccess.Should().BeFalse();
+        entOver.Error.Should().StartWith("VALIDATION:");
+        entOver.Error.Should().Contain("SHARED_PER_SHIFT");
 
-        var entUpdate = await workflow.Handle(
+        var entExact = await workflow.Handle(
             new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
-                PreparationAction.UpdateRequest, Request: new(3, deadline)),
+                PreparationAction.Request, Request: new(1, deadline)),
             CancellationToken.None);
-        entUpdate.IsSuccess.Should().BeTrue(entUpdate.Error);
+        entExact.IsSuccess.Should().BeTrue(entExact.Error);
 
-        // SE (UNIQUE_PER_STUDENT): EO can freely request any count >= 1 (e.g. 25 or 10)
+        var entUpdateOver = await workflow.Handle(
+            new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
+                PreparationAction.UpdateRequest, Request: new(25, deadline)),
+            CancellationToken.None);
+        entUpdateOver.IsSuccess.Should().BeFalse();
+        entUpdateOver.Error.Should().StartWith("VALIDATION:");
+
+        // SE (UNIQUE_PER_STUDENT): 1 shift with 2 rooms x 24 seats, 30 candidates -> min = 15, max = 24
         var seSeed = await SeedOfficialTicketAsync(
             db, start1.AddDays(1), end1.AddDays(1),
             shiftStatus: ExamShiftWindow.Scheduled,
@@ -1240,17 +1256,19 @@ public sealed class RecordingLocksAndShiftCloseTests
         }
         await db.SaveChangesAsync();
 
-        var seHigh = await workflow.Handle(
+        var seOver = await workflow.Handle(
             new ExamPreparationCommand(seSeed.Session.Id, seSeed.Officer.Id, UserRole.ExaminationOfficer,
                 PreparationAction.Request, Request: new(25, deadline)),
             CancellationToken.None);
-        seHigh.IsSuccess.Should().BeTrue(seHigh.Error);
+        seOver.IsSuccess.Should().BeFalse();
+        seOver.Error.Should().StartWith("VALIDATION:");
+        seOver.Error.Should().Contain("24");
 
-        var seLow = await workflow.Handle(
+        var seValid = await workflow.Handle(
             new ExamPreparationCommand(seSeed.Session.Id, seSeed.Officer.Id, UserRole.ExaminationOfficer,
-                PreparationAction.UpdateRequest, Request: new(10, deadline)),
+                PreparationAction.Request, Request: new(24, deadline)),
             CancellationToken.None);
-        seLow.IsSuccess.Should().BeTrue(seLow.Error);
+        seValid.IsSuccess.Should().BeTrue(seValid.Error);
     }
 
     [Fact]
@@ -1306,11 +1324,20 @@ public sealed class RecordingLocksAndShiftCloseTests
         await db.SaveChangesAsync();
         (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None)).Should().BeFalse();
 
-        // Sự cố SESSION_INTERRUPTED ở trạng thái FORWARDED hoặc APPROVED phải chặn đóng ca
+        // Sự cố SESSION_INTERRUPTED ở trạng thái FORWARDED hoặc APPROVED trên vé đang InProgress phải chặn đóng ca
+        var inProgressTicket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = seed.Shift.Id,
+            StudentId = Guid.NewGuid(),
+            SeatNumber = 2,
+            Status = ExamTicketStatus.InProgress
+        };
+        db.StudentExamTickets.Add(inProgressTicket);
         var forwarded = new ExamRecoveryIncident
         {
             Id = Guid.NewGuid(),
-            TicketId = seed.Ticket.Id,
+            TicketId = inProgressTicket.Id,
             Kind = "SESSION_INTERRUPTED",
             Status = "FORWARDED",
             DetectedAt = now.AddMinutes(-10),
@@ -1795,12 +1822,21 @@ public sealed class RecordingLocksAndShiftCloseTests
             CancellationToken.None);
         submitExamRes.IsSuccess.Should().BeTrue(submitExamRes.Error);
 
-        // 4. Sau khi đã qua MaxEndForShift + 2m grace, FinalizeShiftGrading vẫn bị chặn nếu còn RecoveryGate.BlocksClose (OPEN incident)
+        // 4. Sau khi đã qua MaxEndForShift + 2m grace, FinalizeShiftGrading vẫn bị chặn nếu còn RecoveryGate.BlocksClose (OPEN incident trên vé InProgress)
         var afterCompClock = new FixedTimeProvider(new DateTimeOffset(endUtc.AddSeconds(600).AddMinutes(3), TimeSpan.Zero));
+        var activeSyncTicket = new StudentExamTicket
+        {
+            Id = Guid.NewGuid(),
+            ShiftId = seed.Shift.Id,
+            StudentId = Guid.NewGuid(),
+            SeatNumber = 2,
+            Status = ExamTicketStatus.InProgress
+        };
+        db.StudentExamTickets.Add(activeSyncTicket);
         db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
         {
             Id = Guid.NewGuid(),
-            TicketId = seed.Ticket.Id,
+            TicketId = activeSyncTicket.Id,
             Kind = "SYNC_TIMEOUT",
             Status = "OPEN",
             DetectedAt = now,

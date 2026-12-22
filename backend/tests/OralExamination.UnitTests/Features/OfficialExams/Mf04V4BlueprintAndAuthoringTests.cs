@@ -668,7 +668,7 @@ public sealed class Mf04V4BlueprintAndAuthoringTests
         v1.IsSuccess.Should().BeTrue(v1.Error);
         var v1Slots = v1.Value!.Blueprint.Sections.SelectMany(s => s.Slots).OrderBy(s => s.GlobalOrderIndex).ToList();
         v1Slots.Should().HaveCount(3);
-        v1Slots[0].GradingMode.Should().Be(SlotGradingMode.TranscriptRubric);
+        v1Slots[0].GradingMode.Should().Be(SlotGradingMode.AudioNativeRubric);
         v1Slots[0].ArchetypeCode.Should().Be(QuestionArchetype.StimulusMultiOral);
         v1Slots[0].MaxAudioPlays.Should().Be(2);
         v1Slots[0].AllowNotepad.Should().BeTrue();

@@ -74,6 +74,7 @@ import { ExamRoomSelect } from '@/components/examination-officer/ExamRoomSelect'
 import { ShiftTimeRangePicker } from '@/components/examination-officer/ShiftTimeRangePicker'
 import {
   computeDefaultRequiredExamSets,
+  computeMaxAllowedExamSets,
   formatAttemptTypeLabel,
   formatEoDate,
   formatEoDateTime,
@@ -535,7 +536,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       inProgressShifts.map(async (item) => {
         const rows = await readRecovery(item.id, controller.signal)
         if (!Array.isArray(rows)) return null
-        return { shiftId: item.id, reason: getShiftCloseBlockReason(rows) }
+        return {
+          shiftId: item.id,
+          reason: getShiftCloseBlockReason(rows, item.extendedEndTime ?? item.endTime),
+        }
       }),
     ).then((results) => {
       if (epoch !== closeBlockEpochRef.current || controller.signal.aborted) return
@@ -1084,6 +1088,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
     return [...slotDemandByKey.values()].reduce((sum, count) => sum + count, 0)
   }, [activeShifts, distributionMode])
   const suggestedRequiredSetCount = useMemo(() => {
+    if (
+      typeof preparation?.suggestedRequiredSetCount === 'number' &&
+      preparation.suggestedRequiredSetCount > 0
+    ) {
+      return preparation.suggestedRequiredSetCount
+    }
     const effectiveStudentCount =
       (session?.candidateCount ?? 0) > 0
         ? session!.candidateCount
@@ -1097,7 +1107,66 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       maxStudentsPerRoom: estimate?.maxStudentsPerRoom,
       recommendedRoomCount: estimate?.recommendedTotalRooms,
     })
-  }, [activeShifts, estimate, distributionMode, session, stepStats.candidateCount])
+  }, [activeShifts, estimate, preparation, distributionMode, session, stepStats.candidateCount])
+
+  const importedOrSessionCandidateCount =
+    session?.candidateCount && session.candidateCount > 0
+      ? session.candidateCount
+      : (estimate?.importedCandidateCount ?? 0)
+
+  const minRequiredSetCount = useMemo(() => {
+    if (typeof preparation?.minimumRequiredSetCount === 'number') {
+      return preparation.minimumRequiredSetCount
+    }
+    if (activeShifts.length === 0) return null
+    if (distributionMode === 'SHARED_PER_SHIFT') {
+      return computeDefaultRequiredExamSets({
+        mode: distributionMode,
+        shifts: activeShifts,
+      })
+    }
+    if (distributionMode === 'UNIQUE_PER_STUDENT') {
+      if (importedOrSessionCandidateCount > 0) {
+        const demandSuggested = computeDefaultRequiredExamSets({
+          mode: distributionMode,
+          shifts: activeShifts,
+          eligibleStudentCount: importedOrSessionCandidateCount,
+          maxStudentsPerRoom: estimate?.maxStudentsPerRoom,
+          recommendedRoomCount: estimate?.recommendedTotalRooms,
+        })
+        return Math.max(requiredSetsAcrossShifts, demandSuggested)
+      }
+      return requiredSetsAcrossShifts
+    }
+    return requiredSetsAcrossShifts > 0 ? requiredSetsAcrossShifts : null
+  }, [
+    activeShifts,
+    distributionMode,
+    estimate?.maxStudentsPerRoom,
+    estimate?.recommendedTotalRooms,
+    importedOrSessionCandidateCount,
+    preparation,
+    requiredSetsAcrossShifts,
+  ])
+
+  const maxAllowedSetCount = useMemo(() => {
+    if (
+      typeof preparation?.maximumRequiredSetCount === 'number' &&
+      preparation.maximumRequiredSetCount > 0
+    ) {
+      return preparation.maximumRequiredSetCount
+    }
+    return computeMaxAllowedExamSets({
+      mode: distributionMode,
+      shifts: activeShifts,
+      eligibleStudentCount: importedOrSessionCandidateCount,
+    })
+  }, [
+    activeShifts,
+    distributionMode,
+    importedOrSessionCandidateCount,
+    preparation,
+  ])
 
   const handedOverCount = Math.max(
     examSets.length,
@@ -1269,12 +1338,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 const hasAnyTickets = shifts.some(
                   (shiftItem) => (shiftItem.assignedTicketsCount ?? 0) > 0,
                 )
-                const canMutateSession =
+                const hasPublishedOrOpenedShift = nonCancelledShifts.some((shiftItem) => {
+                  const shiftStatus = (shiftItem.status ?? '').trim().toLowerCase()
+                  return Boolean(shiftItem.isExamPublished) || shiftStatus !== 'scheduled'
+                })
+                const isScheduledSession =
                   Boolean(session) &&
-                  (session?.status ?? '').trim().toLowerCase() === 'scheduled' &&
-                  nonCancelledShifts.length === 0 &&
-                  !hasAnyTickets
-                if (!canMutateSession || !session) return null
+                  (session?.status ?? '').trim().toLowerCase() === 'scheduled'
+                const canEditSession =
+                  isScheduledSession && nonCancelledShifts.length === 0 && !hasAnyTickets
+                const canDeleteSession =
+                  isScheduledSession && !hasPublishedOrOpenedShift && !hasAnyTickets
+                if ((!canEditSession && !canDeleteSession) || !session) return null
                 const importedCandidateCount =
                   estimate?.importedCandidateCount ?? session.candidateCount ?? 0
                 const hasAuthoringAssignments = (preparation?.assignments?.length ?? 0) > 0
@@ -1287,7 +1362,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                       : undefined
                 return (
                   <>
-                    {typeof officialExamService.updateSession === 'function' ? (
+                    {canEditSession && typeof officialExamService.updateSession === 'function' ? (
                       <button
                         type="button"
                         onClick={openEditSessionDialog}
@@ -1297,16 +1372,18 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         <Pencil className="size-3.5" /> Sửa đợt thi
                       </button>
                     ) : null}
-                    {typeof officialExamService.deleteSession === 'function' ? (
+                    {canDeleteSession && typeof officialExamService.deleteSession === 'function' ? (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteSession(true)}
                         disabled={loading || Boolean(deleteBlockedReason)}
                         title={
                           deleteBlockedReason ??
-                          (importedCandidateCount > 0
-                            ? `Xóa đợt thi trống và gỡ ${importedCandidateCount} thí sinh chưa xếp phòng`
-                            : 'Xóa đợt thi trống chưa có ca thi')
+                          (nonCancelledShifts.length > 0
+                            ? `Xóa đợt thi cùng ${nonCancelledShifts.length} ca thi chưa mở đề`
+                            : importedCandidateCount > 0
+                              ? `Xóa đợt thi trống và gỡ ${importedCandidateCount} thí sinh chưa xếp phòng`
+                              : 'Xóa đợt thi trống chưa có ca thi')
                         }
                         className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
                       >
@@ -1763,7 +1840,8 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className={eoUi.cardTitle}>Bước 3 · Yêu cầu &amp; Nhận bàn giao Bộ đề</h2>
                   <span className={eoUi.pillBrand}>
-                    {handedOverCount} bộ đề bàn giao · Gợi ý {suggestedRequiredSetCount} bộ
+                    {handedOverCount} bộ đề bàn giao · {preparation?.isSetCountEstimate === false ? 'Gợi ý' : 'Dự kiến'} {suggestedRequiredSetCount} bộ
+                    {preparation?.minimumRequiredSetCount != null && ` · Tối thiểu ${preparation.minimumRequiredSetCount} bộ`}
                   </span>
                 </div>
                 <p className={eoUi.cardHint}>
@@ -2814,19 +2892,24 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
           (() => {
             const importedCandidateCount =
               estimate?.importedCandidateCount ?? session.candidateCount ?? 0
+            const draftShiftCount = activeShifts.length
+            const deleteScopeSummary =
+              draftShiftCount > 0 && importedCandidateCount > 0
+                ? `Đợt thi đang có ${draftShiftCount} ca thi chưa mở đề và ${importedCandidateCount} thí sinh chưa xếp phòng (chưa có vé thi, bộ đề bàn giao hay phân công soạn đề). Xác nhận xóa vĩnh viễn đợt thi cùng các ca thi nháp và danh sách thí sinh này?`
+                : draftShiftCount > 0
+                  ? `Đợt thi đang có ${draftShiftCount} ca thi chưa mở đề (chưa có vé thi, bộ đề bàn giao hay phân công soạn đề). Xác nhận xóa vĩnh viễn đợt thi cùng các ca thi nháp này?`
+                  : importedCandidateCount > 0
+                    ? `Đợt thi chưa có ca thi, bộ đề bàn giao hay phân công soạn đề (hiện có ${importedCandidateCount} thí sinh chưa xếp phòng). Xác nhận xóa vĩnh viễn đợt thi và gỡ toàn bộ danh sách thí sinh này?`
+                    : preparation
+                      ? 'Đợt thi chưa có ca thi, thí sinh, bộ đề bàn giao hay phân công soạn đề (yêu cầu chuẩn bị đề chưa phân công sẽ được hủy theo). Xác nhận xóa vĩnh viễn đợt thi này?'
+                      : 'Đợt thi chưa có ca thi, thí sinh hay bộ đề bàn giao. Xác nhận xóa vĩnh viễn đợt thi này?'
             return (
               <ConfirmDialog
                 variant="calm"
                 tone="danger"
                 eyebrow="XÓA ĐỢT THI CHÍNH THỨC"
                 title={`Xóa đợt thi “${sessionTitle}”?`}
-                message={
-                  importedCandidateCount > 0
-                    ? `Đợt thi chưa có ca thi, bộ đề bàn giao hay phân công soạn đề (hiện có ${importedCandidateCount} thí sinh chưa xếp phòng). Xác nhận xóa vĩnh viễn đợt thi và gỡ toàn bộ danh sách thí sinh này?`
-                    : preparation
-                      ? 'Đợt thi chưa có ca thi, thí sinh, bộ đề bàn giao hay phân công soạn đề (yêu cầu chuẩn bị đề chưa phân công sẽ được hủy theo). Xác nhận xóa vĩnh viễn đợt thi này?'
-                      : 'Đợt thi chưa có ca thi, thí sinh hay bộ đề bàn giao. Xác nhận xóa vĩnh viễn đợt thi này?'
-                }
+                message={deleteScopeSummary}
                 confirmLabel={
                   importedCandidateCount > 0
                     ? 'Xóa đợt thi & Dọn DSSV'
@@ -3345,6 +3428,8 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             existing={preparation}
             defaultRequiredSetCount={suggestedRequiredSetCount}
             suggestedRequiredSetCount={suggestedRequiredSetCount}
+            minRequiredSetCount={minRequiredSetCount}
+            maxRequiredSetCount={maxAllowedSetCount}
             distributionMode={distributionMode}
             activeShiftCount={activeShifts.length}
             onGoToCreateShifts={() => setActiveStep(2)}

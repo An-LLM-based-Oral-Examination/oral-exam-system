@@ -147,7 +147,8 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
         if (examSet.ExamSetQuestions.Any(esq =>
             esq.ExamQuestion is not null
             && esq.ExamQuestion.ApprovalStatus == ApprovalStatus.NeedsRevision
-            && (esq.IsBankQuestion || esq.ExamQuestion.BankCurationStatus == BankCurationStatus.BankReady)))
+            && (esq.IsBankQuestion
+                || (!esq.ExamQuestion.IsPaperCopy && esq.ExamQuestion.BankCurationStatus == BankCurationStatus.BankReady))))
         {
             return Result.Failure("CONFLICT: Bộ đề chứa câu hỏi ngân hàng đang ở trạng thái NEEDS_REVISION, không thể gửi duyệt.");
         }
@@ -243,6 +244,7 @@ public sealed class SubmitExamSetForReviewCommandHandler(IApplicationDbContext c
                     && q.CourseId == examSet.CourseId
                     && !q.IsPaperCopy
                     && !q.IsDeleted
+                    && (q.BankCurationStatus == BankCurationStatus.PendingCuration || q.BankCurationStatus == BankCurationStatus.BankReady)
                     && (q.ApprovalStatus == ApprovalStatus.Draft || q.ApprovalStatus == ApprovalStatus.NeedsRevision))
                 .ToListAsync(cancellationToken);
             foreach (var src in privateSources)

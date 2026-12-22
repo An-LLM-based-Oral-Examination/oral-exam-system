@@ -99,7 +99,7 @@ public class DuplicateQuestionAndExamSetTests
     public async Task ReuseQuota_CountsBatchAndReleasesWhenChangesRequested()
     {
         await using var s = new Scenario(); await s.Initialize(2);
-        s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved; await s.Db.SaveChangesAsync();
+        s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved; s.Source.BankCurationStatus = BankCurationStatus.BankReady; await s.Db.SaveChangesAsync();
         var one = await s.Create(); var two = await s.Create("REUSE02");
         var batch = await new SubmitExamAssignmentCommandHandler(s.Db).Handle(new(s.AssignmentId, [one.Id, two.Id], s.Author.Id, s.Author.Role), default);
         batch.IsSuccess.Should().BeFalse(); batch.Error.Should().Contain("vượt giới hạn");
@@ -141,7 +141,7 @@ public class DuplicateQuestionAndExamSetTests
     public async Task Capacity_PreviewsShortageAndDoesNotPersistConfiguration()
     {
         await using var s = new Scenario(); await s.Initialize(10);
-        s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved; await s.Db.SaveChangesAsync();
+        s.Source.IsActive = true; s.Source.ApprovalStatus = ApprovalStatus.Approved; s.Source.BankCurationStatus = BankCurationStatus.BankReady; await s.Db.SaveChangesAsync();
         var result = await new ExamPaperAnalysisQueryHandler(s.Db).Handle(new(s.Session.Id, s.Head.Id, s.Head.Role, "capacity",
             new("Preview", 1, 30, 0, 1, 0, [s.Clo.Id], 30)), default);
         result.IsSuccess.Should().BeTrue(result.Error);
@@ -239,7 +239,7 @@ public class DuplicateQuestionAndExamSetTests
                 new RubricCriterion { CriterionName = "Example", Description = "Give examples", MaxScore = 4, Weight = .4m, OrderIndex = 2 }] };
             Source = new ExamQuestion { CourseId = Course.Id, CloId = Clo.Id, QuestionTypeId = QuestionType.Id, Title = "Question", Content = "Explain dependency injection",
                 SampleAnswer = "A complete model answer with practical examples and a clear explanation.", Rubric = rubric, RubricId = rubric.Id,
-                Difficulty = "medium", BloomLevel = "Apply", SubmittedBy = Author.Id, IsActive = false };
+                Difficulty = "medium", BloomLevel = "Apply", SubmittedBy = Author.Id, BankCurationStatus = BankCurationStatus.PendingCuration, IsActive = false };
             Db.ExamQuestions.Add(Source);
             await Db.SaveChangesAsync();
             (await Workflow.Handle(new(Session.Id, Officer.Id, Officer.Role, PreparationAction.Request,
@@ -262,7 +262,7 @@ public class DuplicateQuestionAndExamSetTests
         {
             var q = new ExamQuestion { CourseId = Source.CourseId, CloId = Source.CloId, QuestionTypeId = Source.QuestionTypeId, Title = "Another question", Content = "Explain service lifetimes",
                 SampleAnswer = Source.SampleAnswer, RubricId = Source.RubricId, Difficulty = Source.Difficulty, BloomLevel = Source.BloomLevel,
-                SubmittedBy = Author.Id, IsActive = false };
+                SubmittedBy = Author.Id, BankCurationStatus = BankCurationStatus.PendingCuration, IsActive = false };
             Db.ExamQuestions.Add(q); await Db.SaveChangesAsync(); return q.Id;
         }
         public async Task Approve(ExamSet s)

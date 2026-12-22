@@ -5,9 +5,12 @@ using System.Threading.Tasks;
 using FluentValidation;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Auth;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.Auth.Commands.RefreshToken;
+using OralExamination.Application.Features.OfficialExams;
+using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.Auth.Commands.SignOut;
 
@@ -36,6 +39,11 @@ public sealed class SignOutCommandHandler : IRequestHandler<SignOutCommand, Resu
         {
             if (request.AuthenticatedUserId is Guid authenticatedUserId && authenticatedUserId != Guid.Empty)
             {
+                if (!request.IsDesktopClient && await HasActiveDesktopExamAsync(authenticatedUserId, cancellationToken))
+                {
+                    return Result<bool>.Success(true);
+                }
+
                 await RevokeAuthenticatedUserSessionsAsync(authenticatedUserId, cancellationToken);
             }
 
@@ -43,10 +51,28 @@ public sealed class SignOutCommandHandler : IRequestHandler<SignOutCommand, Resu
         }
 
         var tokenHash = RefreshTokenCommandHandler.HashToken(request.RefreshToken);
+        var hasDesktopRefreshPrefix = request.RefreshToken.StartsWith(
+            AuthTokenDefaults.DesktopRefreshPrefix,
+            StringComparison.Ordinal);
 
         return await _context.ExecuteRefreshTokenRotationAsync(
-            ct => RevokeSessionAsync(tokenHash, request.AuthenticatedUserId, ct),
+            ct => RevokeSessionAsync(tokenHash, request.AuthenticatedUserId, request.IsDesktopClient, hasDesktopRefreshPrefix, ct),
             cancellationToken);
+    }
+
+    private Task<bool> HasActiveDesktopExamAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        return _context.StudentExamTickets
+            .AsNoTracking()
+            .AnyAsync(t => t.StudentId == userId
+                && t.Status == ExamTicketStatus.InProgress
+                && !t.IsLocked
+                && t.DeviceId != null
+                && t.DeviceId != string.Empty
+                && t.DeviceSessionTokenHash != null
+                && t.DeviceSessionTokenHash != string.Empty
+                && (t.Shift.Status == ExamShiftWindow.InProgress || t.Shift.Status == ExamShiftWindow.Scheduled),
+                cancellationToken);
     }
 
     private async Task RevokeAuthenticatedUserSessionsAsync(Guid userId, CancellationToken cancellationToken)
@@ -77,6 +103,8 @@ public sealed class SignOutCommandHandler : IRequestHandler<SignOutCommand, Resu
     private async Task<Result<bool>> RevokeSessionAsync(
         string tokenHash,
         Guid? authenticatedUserId,
+        bool isDesktopClient,
+        bool hasDesktopRefreshPrefix,
         CancellationToken cancellationToken)
     {
         await using var lockScope = await _context.BeginRefreshTokenLockScopeAsync(tokenHash, cancellationToken);
@@ -93,16 +121,25 @@ public sealed class SignOutCommandHandler : IRequestHandler<SignOutCommand, Resu
         {
             var nowUtc = DateTime.UtcNow;
             existingToken.RevokedAt = nowUtc;
-            existingToken.User?.BumpAuthVersion();
 
-            // Thu hồi đồng bộ toàn bộ RefreshToken còn hiệu lực của user để đồng nhất với BumpAuthVersion().
-            var siblingActiveTokens = await _context.RefreshTokens
-                .Where(rt => rt.UserId == existingToken.UserId && rt.RevokedAt == null && rt.Id != existingToken.Id)
-                .ToListAsync(cancellationToken);
+            // Chỉ coi tiền tố "dk." là phiên desktop sau khi token thực sự khớp bản ghi hợp lệ trong DB.
+            var isVerifiedDesktopSignOut = isDesktopClient || hasDesktopRefreshPrefix;
+            var preserveActiveDesktopExam = !isVerifiedDesktopSignOut
+                && await HasActiveDesktopExamAsync(existingToken.UserId, cancellationToken);
 
-            foreach (var sibling in siblingActiveTokens)
+            if (!preserveActiveDesktopExam)
             {
-                sibling.RevokedAt = nowUtc;
+                existingToken.User?.BumpAuthVersion();
+
+                // Thu hồi đồng bộ toàn bộ RefreshToken còn hiệu lực của user để đồng nhất với BumpAuthVersion().
+                var siblingActiveTokens = await _context.RefreshTokens
+                    .Where(rt => rt.UserId == existingToken.UserId && rt.RevokedAt == null && rt.Id != existingToken.Id)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var sibling in siblingActiveTokens)
+                {
+                    sibling.RevokedAt = nowUtc;
+                }
             }
 
             await _context.SaveChangesAsync(cancellationToken);
@@ -110,6 +147,11 @@ public sealed class SignOutCommandHandler : IRequestHandler<SignOutCommand, Resu
         }
         else if (authenticatedUserId is Guid authUserId && authUserId != Guid.Empty)
         {
+            if (!isDesktopClient && await HasActiveDesktopExamAsync(authUserId, cancellationToken))
+            {
+                return Result<bool>.Success(true);
+            }
+
             var user = await _context.Users
                 .FirstOrDefaultAsync(u => u.Id == authUserId, cancellationToken);
 

@@ -29,6 +29,7 @@ vi.mock('@/services/mockExam.service', () => ({
     submitAnswer: vi.fn(),
     submitSession: vi.fn(),
     pauseSession: vi.fn(),
+    getHistoryDetail: vi.fn(),
   },
   getMockExamErrorDetail: (error: unknown, fallback: string) =>
     typeof error === 'object' &&
@@ -668,5 +669,210 @@ describe('MockExamSessionPage UX hardening (M3)', () => {
     expect(screen.getByRole('button', { name: /Câu hỏi phụ/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Bỏ qua câu phụ/i })).toBeInTheDocument()
     expect(screen.getByText(/Giải thích kỹ thuật Boundary Value Analysis/i)).toBeInTheDocument()
+  })
+
+  it('[P1-30 & P1-32 FE] keeps student in active exam on 409 pause quota exhaustion and preserves previous transcript when re-recording STT fails', async () => {
+    const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const base = buildSession()
+    const activeSession: StoredMockExamSession = {
+      ...base,
+      answers: [
+        {
+          questionId: 'mq-1',
+          transcript: 'Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.',
+          initialTranscript: 'Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.',
+          timeTakenSeconds: 12,
+          answerId: 'ans-keep-1',
+          answeredAt: new Date().toISOString(),
+          isFollowUp: false,
+        },
+      ],
+    }
+    saveMockExamSession(activeSession)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...activeSession,
+      activeFollowUp: null,
+    })
+    vi.mocked(mockExamService.pauseSession).mockRejectedValueOnce({
+      status: 409,
+      detail: 'Bạn đã dùng hết giới hạn tạm dừng 15 phút cho ca thi này.',
+    })
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    // initialQuestionIndex lands on first unanswered question (mq-2); click Câu 1 to inspect answered mq-1
+    await screen.findByText(/Phân vùng tương đương giúp giảm số lượng test case/i)
+    fireEvent.click(screen.getByRole('button', { name: /Câu 1/i }))
+    await screen.findByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.')
+
+    // Trigger leaveRoom -> 409 pause quota exhausted -> stay in active exam with toast
+    fireEvent.click(screen.getByRole('button', { name: /Rời phòng thi/i }))
+    const confirmLeave = screen.queryByRole('button', { name: /^Tạm dừng & Rời phòng$/i })
+    if (confirmLeave) fireEvent.click(confirmLeave)
+
+    await waitFor(() => {
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/15 phút/i))
+    })
+    expect(screen.queryByText('Phòng chờ thi thử')).not.toBeInTheDocument()
+    expect(
+      screen.getByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.'),
+    ).toBeInTheDocument()
+
+    // Re-record and fail STT -> previous transcript must stay visible
+    vi.mocked(transcribeSpeech).mockRejectedValueOnce(new Error('STT timeout'))
+    fireEvent.click(screen.getByRole('button', { name: /Ghi âm lại/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    expect(
+      screen.getByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.'),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    await waitFor(() => expect(transcribeSpeech).toHaveBeenCalledTimes(1))
+    expect(
+      screen.getByDisplayValue('Transcript gốc cần được giữ nguyên nếu ghi âm lại lỗi.'),
+    ).toBeInTheDocument()
+    warnSpy.mockRestore()
+  })
+
+  it('[P1-32 FE] opens Scorecard via getHistoryDetail when /submit returns 409 already submitted', async () => {
+    const base = buildSession()
+    saveMockExamSession(base)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...base,
+      answers: [],
+      activeFollowUp: null,
+    })
+    vi.mocked(mockExamService.submitSession).mockRejectedValueOnce({
+      status: 409,
+      detail: 'Phiên thi thử đã được nộp trước đó.',
+    })
+    vi.mocked(mockExamService.getHistoryDetail).mockResolvedValueOnce({
+      sessionId: base.sessionId,
+      courseId: base.courseId,
+      courseCode: base.courseCode,
+      courseName: base.courseName,
+      totalScore: 8.5,
+      classification: 'Giỏi',
+      totalQuestions: 2,
+      answeredQuestions: 2,
+      durationMinutes: 20,
+      isOverdue: false,
+      startedAt: base.startedAt,
+      submittedAt: new Date().toISOString(),
+      questions: [],
+    })
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+    fireEvent.click(screen.getByRole('button', { name: /^Nộp bài$/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Vẫn nộp bài/i }))
+
+    await waitFor(() => {
+      expect(mockExamService.getHistoryDetail).toHaveBeenCalledWith(base.sessionId)
+    })
+    expect(await screen.findByText(/8\.5/)).toBeInTheDocument()
+  })
+
+  it('[P0-14 & P1-32 FE] auto-submits after inHoldChain releases when timeout occurs mid-STT and resyncs countdown via wall-clock Date.now on visibilitychange', async () => {
+    const nowMs = Date.now()
+    const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(nowMs)
+    const base = buildSession()
+    const shortSession: StoredMockExamSession = {
+      ...base,
+      durationMinutes: 1,
+      remainingSeconds: 10,
+      expiresAt: new Date(nowMs + 10_000).toISOString(),
+    }
+    saveMockExamSession(shortSession)
+    vi.mocked(mockExamService.resumeSession).mockResolvedValue({
+      ...shortSession,
+      answers: [],
+      activeFollowUp: null,
+    })
+
+    let resolveStt!: (value: { transcript: string }) => void
+    vi.mocked(transcribeSpeech).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStt = resolve
+        }),
+    )
+    vi.mocked(mockExamService.submitAnswer).mockResolvedValue({
+      answerId: 'ans-mid-stt',
+      questionId: 'mq-1',
+      transcript: 'Boundary Value Analysis tests edge values right before timeout.',
+      status: 'SUBMITTED',
+      answeredAt: new Date(nowMs).toISOString(),
+      isFollowUp: false,
+      parentAnswerId: null,
+      needsFollowUp: false,
+      followUpPrompt: null,
+      followUpAnswerId: null,
+      followUpIndex: 0,
+      maxFollowUps: 0,
+    })
+    vi.mocked(mockExamService.submitSession).mockResolvedValue({
+      sessionId: shortSession.sessionId,
+      courseId: shortSession.courseId,
+      courseCode: shortSession.courseCode,
+      courseName: shortSession.courseName,
+      totalScore: 9.0,
+      classification: 'Xuất sắc',
+      totalQuestions: 2,
+      answeredQuestions: 1,
+      durationMinutes: 1,
+      isOverdue: false,
+      startedAt: shortSession.startedAt,
+      submittedAt: new Date(nowMs + 15_000).toISOString(),
+      questions: [],
+    })
+
+    const router = createMemoryRouter(
+      [
+        { path: '/mock-exam/session', element: <MockExamSessionPage /> },
+        { path: '/mock-exam', element: <div>Phòng chờ thi thử</div> },
+      ],
+      { initialEntries: ['/mock-exam/session?session=mock-sess-1'] },
+    )
+    render(<RouterProvider router={router} />)
+
+    await screen.findByText(/Giải thích kỹ thuật Boundary Value Analysis/i)
+    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu ghi âm/i }))
+    await waitFor(() => expect(mockRecorderState.startRecording).toHaveBeenCalledTimes(1))
+    // Release mic -> inHoldChain is true while STT is in flight
+    fireEvent.click(screen.getByRole('button', { name: /Dừng ghi âm/i }))
+    await waitFor(() => expect(transcribeSpeech).toHaveBeenCalledTimes(1))
+
+    // Simulate OS sleep advancing wall clock past remainingSeconds while performance.now is frozen
+    dateNowSpy.mockReturnValue(nowMs + 15_000)
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+
+    // Complete STT -> hold chain releases -> deferred forceSubmit MUST fire (no 00:00 deadlock)
+    await act(async () => {
+      resolveStt({ transcript: 'Boundary Value Analysis tests edge values right before timeout.' })
+    })
+
+    await waitFor(() => {
+      expect(mockExamService.submitSession).toHaveBeenCalledWith(shortSession.sessionId)
+    })
+    expect(await screen.findByText(/9\.0/)).toBeInTheDocument()
+    dateNowSpy.mockRestore()
   })
 })

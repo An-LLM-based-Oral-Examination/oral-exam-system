@@ -397,6 +397,7 @@ public sealed class UpdateExamSetCommandHandler(IApplicationDbContext context)
             StructureVersion = examSet.Structure?.Version,
             CourseId = examSet.CourseId,
             CourseCode = examSet.Course.Code,
+            AcademicProgramCode = examSet.Course.AcademicProgram?.Code,
             SessionId = examSet.IsSampleSet
                 ? null
                 : (examSet.Assignment?.SessionId ?? latestSessionSet?.SessionId),

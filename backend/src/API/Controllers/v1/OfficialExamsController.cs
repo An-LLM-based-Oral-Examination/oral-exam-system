@@ -107,7 +107,7 @@ public class OfficialExamsController : ControllerBase
     private Guid GetAuthenticatedUserId() => GetCurrentUserId();
 
     [HttpGet("shifts/{shiftId:guid}/kiosk-environment-policy")]
-    [Authorize(Roles = "student,proctor,examination_officer")]
+    [Authorize(Roles = "student,proctor,lecturer,examination_officer")]
     [ProducesResponseType(typeof(KioskEnvironmentPolicyResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetKioskEnvironmentPolicy(
         Guid shiftId,
@@ -298,6 +298,7 @@ public class OfficialExamsController : ControllerBase
                 var err when err.StartsWith("FORBIDDEN:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status403Forbidden,
                 var err when err.StartsWith("NOT_FOUND:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status404NotFound,
                 var err when err.StartsWith("CONFLICT:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status409Conflict,
+                var err when err.StartsWith("UNPROCESSABLE:", StringComparison.OrdinalIgnoreCase) => StatusCodes.Status422UnprocessableEntity,
                 _ => StatusCodes.Status400BadRequest
             };
 
@@ -310,6 +311,7 @@ public class OfficialExamsController : ControllerBase
                     StatusCodes.Status403Forbidden => "Thao tác bị từ chối.",
                     StatusCodes.Status404NotFound => "Không tìm thấy vé thi.",
                     StatusCodes.Status409Conflict => "Xung đột trạng thái hậu kiểm.",
+                    StatusCodes.Status422UnprocessableEntity => "Dữ liệu hậu kiểm không thể xử lý.",
                     _ => "Dữ liệu hậu kiểm không hợp lệ."
                 },
                 Detail = cleanDetail,
@@ -1622,7 +1624,12 @@ public class OfficialExamsController : ControllerBase
         }
 
         var result = await _sender.Send(
-            new UnlockExamTicketDeviceCommand(actorId.Value, ticketId, request.Reason ?? string.Empty),
+            new UnlockExamTicketDeviceCommand(
+                actorId.Value,
+                ticketId,
+                request.Reason ?? string.Empty,
+                request.ReconciliationConfirmed,
+                request.ReconciliationNote),
             cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : OfficialExamWorkflowProblem(result.Error);
@@ -1856,7 +1863,7 @@ public class OfficialExamsController : ControllerBase
     /// Ghi nhận sự kiện vi phạm an ninh phòng thi từ Kiosk Desktop App.
     /// </summary>
     [HttpPost("anti-cheat/log")]
-    [Authorize(Roles = "student,proctor,examination_officer,department_head")]
+    [Authorize(Roles = "student,proctor,lecturer,examination_officer,department_head")]
     public async Task<IActionResult> LogAntiCheat([FromBody] LogAntiCheatEventRequest request, CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();

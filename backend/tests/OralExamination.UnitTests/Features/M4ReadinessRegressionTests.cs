@@ -440,11 +440,11 @@ public sealed class M4ReadinessRegressionTests
         validOngoingRes.IsSuccess.Should().BeTrue(validOngoingRes.Error);
         shift.ShiftName.Should().Be("Ca đã gia hạn");
 
-        // 4. DeleteInClassShift still rejects AlreadyStarted for ongoing shift
+        // 4. P1-34: DeleteInClassShift allows deleting an empty SCHEDULED shift with 0 participants & 0 submissions even if StartTime <= UtcNow
         var deleteRes = await new DeleteInClassShiftCommandHandler(db)
             .Handle(new DeleteInClassShiftCommand(lecturer.Id, shift.Id), CancellationToken.None);
-        deleteRes.IsSuccess.Should().BeFalse();
-        deleteRes.Error.Should().Be(ShiftMutationErrors.AlreadyStarted);
+        deleteRes.IsSuccess.Should().BeTrue(deleteRes.Error);
+        (await db.InClassExamShifts.AnyAsync(s => s.Id == shift.Id)).Should().BeFalse();
     }
 
     [Fact(DisplayName = "M4-26-03: MarkInClassParticipantAbsent xử lý đủ happy-path, idempotent, 409 SCHEDULED/đã nộp, 403 locked/unauthorized và 404")]

@@ -50,11 +50,9 @@ public sealed class BatchApproveQuestionsCommandHandler
                 "NOT_FOUND: Môn học không tồn tại trong hệ thống.");
         }
 
-        var isEnglishCourse = SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
-            || (!string.IsNullOrWhiteSpace(course.Code)
-                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("ENG", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase)));
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            course.AcademicProgram?.Code,
+            course.Code);
         if (!await QuestionCourseAccess.AllowedCourseIds(_context, approver.Role, approver.Id)
                 .ContainsAsync(request.CourseId, cancellationToken))
             return Result<BatchApproveQuestionsResponseDto>.Failure("FORBIDDEN: Người duyệt không phụ trách môn học này.");

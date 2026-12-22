@@ -518,7 +518,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
     getSpy.mockRestore()
   })
 
-  it('P2-C09: computeDefaultRequiredExamSets suggests largest room student count for UNIQUE_PER_STUDENT', () => {
+  it('P2-C09: computeDefaultRequiredExamSets matches BE SetDemand when rooms have pre-assigned tickets', () => {
     const slot1 = {
       startTime: '2027-01-12T08:00:00Z',
       endTime: '2027-01-12T09:00:00Z',
@@ -529,18 +529,18 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
       endTime: '2027-01-12T11:00:00Z',
       status: 'scheduled',
     }
-    // Room 1 has 24 assigned and Room 2 has 10 assigned -> largest room has 24 students
+    // 10 candidates total, 6 already assigned in slot1 (room1=6/24, room2=0/24), remaining 4 fill room2 -> peak=6
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
         shifts: [
-          { ...slot1, maxSeats: 24, assignedTicketsCount: 24 },
-          { ...slot1, maxSeats: 24, assignedTicketsCount: 10 },
+          { ...slot1, maxSeats: 24, assignedTicketsCount: 6 },
+          { ...slot1, maxSeats: 24, assignedTicketsCount: 0 },
         ],
-        eligibleStudentCount: 34,
+        eligibleStudentCount: 10,
       }),
-    ).toBe(24)
-    // 30 candidates across 2 rooms (24 + 6) -> largest room has 24 students
+    ).toBe(6)
+    // 30 candidates, 20 assigned in slot1 (1 room x 24), remaining 10 fill slot2 (1 room x 24) -> 20 + 10 = 30
     expect(
       computeDefaultRequiredExamSets({
         mode: 'UNIQUE_PER_STUDENT',
@@ -550,7 +550,7 @@ describe('MF-04 Prep & Setup Audit Regressions (FE)', () => {
         ],
         eligibleStudentCount: 30,
       }),
-    ).toBe(24)
+    ).toBe(30)
   })
 
   it.each([

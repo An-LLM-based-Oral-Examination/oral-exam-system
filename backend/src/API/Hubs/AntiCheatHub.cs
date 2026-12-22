@@ -22,6 +22,7 @@ public interface IAntiCheatClient
 public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
 {
     public const string OfficerInbox = "officer:incident-inbox";
+    public static string ShiftGroup(Guid shiftId) => $"shift_{shiftId:D}";
 
     [Authorize(Roles = UserRole.ExaminationOfficer)]
     public async Task JoinIncidentInbox()
@@ -107,7 +108,7 @@ public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
             throw new HubException("FORBIDDEN: Bạn không phụ trách ca thi phòng Lab này.");
         }
 
-        await Groups.AddToGroupAsync(Context!.ConnectionId, $"shift_{parsedShiftId:D}", ct);
+        await Groups.AddToGroupAsync(Context!.ConnectionId, ShiftGroup(parsedShiftId), ct);
     }
 
     /// <summary>
@@ -116,7 +117,7 @@ public class AntiCheatHub(IApplicationDbContext context) : Hub<IAntiCheatClient>
     public async Task LeaveShift(string shiftId)
     {
         var groupName = Guid.TryParse(shiftId, out var parsedShiftId)
-            ? $"shift_{parsedShiftId:D}"
+            ? ShiftGroup(parsedShiftId)
             : $"shift_{shiftId}";
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName, Context.ConnectionAborted);
     }

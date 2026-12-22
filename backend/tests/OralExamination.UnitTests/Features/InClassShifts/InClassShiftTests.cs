@@ -1608,6 +1608,24 @@ public class InClassShiftTests
         var result = await handler.Handle(new CloseInClassShiftCommand(lecturer.Id, shift.Id), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        (await context.InClassExamShifts.FindAsync(shift.Id))!.Status.Should().Be("CLOSED");
+        // P0-16: Đóng ca thủ công phải tôn trọng grace window 2 phút để FE kịp đẩy bản nháp cuối qua SignalR.
+        (await context.InClassExamSubmissions.Where(item => item.ShiftId == shift.Id).CountAsync()).Should().Be(0);
+        (await context.InClassShiftParticipants.SingleAsync()).Status.Should().Be("JOINED");
+        queue.Verify(channel => channel.EnqueueAsync(It.IsAny<GradingTask>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // Sau khi hết 2 phút grace window, worker tự nộp các câu còn thiếu và enqueue AI grading.
+        shift.UpdatedAt = DateTime.UtcNow - InClassShiftLifecycle.ClosedAnswerGrace - TimeSpan.FromSeconds(5);
+        await context.SaveChangesAsync();
+
+        var finalizedCount = await InClassShiftAutoSubmit.SubmitMissingAsync(
+            context,
+            queue.Object,
+            CancellationToken.None,
+            shift.Id,
+            respectClosedGrace: true);
+        finalizedCount.Should().Be(1);
+
         var submission = await context.InClassExamSubmissions.SingleAsync(item => item.ShiftId == shift.Id);
         submission.StudentId.Should().Be(student.Id);
         submission.QuestionId.Should().Be(questionId);

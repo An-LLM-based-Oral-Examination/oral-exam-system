@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AuthContext } from '@/context/auth-context'
 import { getRoleHomePath } from '@/routes/routeAccess'
 import {
@@ -49,6 +49,7 @@ function formatSignatureIssuer(issuer: string | null | undefined): string {
 
 export function GradeVerificationPage() {
   const { certificateHash: routeHash = '' } = useParams<{ certificateHash?: string }>()
+  const location = useLocation()
   const navigate = useNavigate()
   const auth = useContext(AuthContext)
   const currentUser = auth?.user ?? null
@@ -163,7 +164,11 @@ export function GradeVerificationPage() {
               </h1>
             </div>
           </div>
-          <Link to={returnHref} className={ds.outlineButton}>
+          <Link
+            to={returnHref}
+            state={currentUser ? undefined : { from: location }}
+            className={ds.outlineButton}
+          >
             <ArrowLeft className="size-4" /> {returnLabel}
           </Link>
         </header>
@@ -314,7 +319,11 @@ export function GradeVerificationPage() {
                     và điểm chi tiết được ẩn ở chế độ tra cứu công khai để bảo vệ thông tin cá nhân thí sinh.
                   </p>
                   {!currentUser ? (
-                    <Link to="/login" className={ds.outlineButton}>
+                    <Link
+                      to="/login"
+                      state={{ from: location }}
+                      className={ds.outlineButton}
+                    >
                       Đăng nhập để xem bảng điểm theo phân quyền
                     </Link>
                   ) : null}

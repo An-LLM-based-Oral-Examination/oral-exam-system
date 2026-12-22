@@ -44,10 +44,8 @@ public sealed class RequestDirectCheckInVerificationCommandHandler(IApplicationD
             if (!canRequestBeforeStart || ticket.IsLocked || ticket.SubmittedAt.HasValue)
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Chỉ được yêu cầu đối chiếu trước khi bắt đầu bài thi.");
             if (ticket.Shift is null
-                || !ticket.Shift.IsExamPublished
-                || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
-                || (ticket.Shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime) <= nowUtc))
-                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa mở phát đề, đã kết thúc hoặc đã bị hủy.");
+                || !ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), đã kết thúc hoặc đã bị hủy.");
             if (!string.Equals(ticket.Shift.CheckInPhotoPolicy, CheckInPhotoPolicy.RequiredWithProctorFallback, StringComparison.Ordinal))
                 return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi này không cho phép đối chiếu trực tiếp thay ảnh.");
             if (!string.IsNullOrWhiteSpace(ticket.CheckInPhotoObjectKey))
@@ -120,10 +118,8 @@ public sealed class ConfirmDirectCheckInVerificationCommandHandler(IApplicationD
 
             var nowUtc = DateTime.UtcNow;
             if (ticket.Shift is null
-                || !ticket.Shift.IsExamPublished
-                || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
-                || (ticket.Shift.EndTime != default && OfficialExamSchedulingHelper.NormalizeUtc(ticket.Shift.EndTime) <= nowUtc))
-                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa xuất bản, đã kết thúc hoặc đã bị hủy, không thể xác nhận đối chiếu trực tiếp.");
+                || !ExamShiftWindow.ContainsPreShiftCheckInWindow(ticket.Shift, nowUtc))
+                return Result<DirectCheckInVerificationResponse>.Failure("CONFLICT: Ca thi chưa tới giờ mở điểm danh (từ 15 phút trước giờ bắt đầu), đã kết thúc hoặc đã bị hủy, không thể xác nhận đối chiếu trực tiếp.");
 
             if (ticket.IsLocked
                 || ticket.GradesPublishedAt.HasValue

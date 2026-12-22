@@ -706,10 +706,11 @@ public sealed class PenEnglishAndWordReviewTests
     [Fact]
     public void SpeechCourseLanguage_AndNormalizer_AndCouncil_HandlePenAndCrossBlockAndRoleplay()
     {
-        // CourseCode fallback when AcademicProgram is null/blank; respects explicit AcademicProgram when set
+        // Matches either AcademicProgram or CourseCode consistently with ExamDistributionModes.IsEnglishCourse
         SpeechCourseLanguage.UsesEnglishStt(null, "PEN401").Should().BeTrue();
         SpeechCourseLanguage.UsesEnglishStt("   ", "ENT303").Should().BeTrue();
-        SpeechCourseLanguage.UsesEnglishStt("SE", "ENT303").Should().BeFalse();
+        SpeechCourseLanguage.UsesEnglishStt("ENG", "ENT403").Should().BeTrue();
+        SpeechCourseLanguage.UsesEnglishStt("SE", "ENT303").Should().BeTrue();
         SpeechCourseLanguage.UsesEnglishStt("SE", "SWD392").Should().BeFalse();
 
         // PEN subject code recognized by SeTerminologyNormalizer

@@ -18,6 +18,8 @@ describe('role route matrix', () => {
 
   const allowed: Array<[UserRole, string]> = [
     ['Instructor', '/lecturer/classes'],
+    ['Instructor', '/proctor'],
+    ['Instructor', '/proctor/attendance'],
     ['DepartmentHead', '/department-head/question-review'],
     ['DepartmentHead', '/department-head/ai-calibration'],
     ['ExaminationOfficer', '/examination-officer/exams/123'],
@@ -41,6 +43,10 @@ describe('role route matrix', () => {
     ['ExaminationOfficer', '/profile'],
     ['Proctor', '/profile'],
     ['Admin', '/profile'],
+    ['Student', '/verify/grades'],
+    ['Student', '/verify/grades/abc123'],
+    ['ExaminationOfficer', '/verify/grades/abc123'],
+    ['Proctor', '/verify/grades/abc123'],
   ]
 
   it.each(allowed)('allows %s to access %s', (role, pathname) => {
@@ -106,6 +112,7 @@ describe('role route matrix', () => {
     ['/lecturer-fake', 'Instructor'],
     ['/studentx', 'Student'],
     ['/examination-officer-malicious', 'ExaminationOfficer'],
+    ['/verify/grades-malicious', 'Student'],
   ] as Array<[string, UserRole]>)('does not treat %s as a protected namespace prefix', (path, role) => {
     expect(isRouteAllowedForRole(role, path)).toBe(false)
   })

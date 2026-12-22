@@ -101,6 +101,13 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         if (!canAccess || (actor.Role == UserRole.Lecturer && ownerId != actor.Id))
             return Result<Guid>.Failure("FORBIDDEN: Câu hỏi không thuộc quyền quản lý của người dùng.");
 
+        if (actor.Role == UserRole.DepartmentHead
+            && exam is not null
+            && exam.SubmittedBy.HasValue
+            && exam.SubmittedBy.Value != actor.Id
+            && request.Kind is QuestionMutationKind.Update or QuestionMutationKind.SoftDelete)
+            return Result<Guid>.Failure("FORBIDDEN: Trưởng bộ môn không được chỉnh sửa hoặc thu hồi bản nháp câu hỏi thi thật do giảng viên soạn.");
+
         switch (request.Kind)
         {
             case QuestionMutationKind.Update:

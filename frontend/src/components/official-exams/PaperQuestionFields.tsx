@@ -220,7 +220,13 @@ export function PaperQuestionFields({
   }
   const update = (patch: Partial<PaperQuestionDraft>) => {
     if (readOnly) return
-    onChange({ ...q, ...patch, persisted: false })
+    onChange({
+      ...q,
+      ...patch,
+      id: patch.id !== undefined ? patch.id : q.id,
+      origin: patch.origin !== undefined ? patch.origin : q.origin,
+      persisted: false,
+    })
   }
   const pinnedClo = slot.targetCloId ? clos.find((c) => c.id === slot.targetCloId) : undefined
   const requiredCloLabel = slot.targetCloCode ?? pinnedClo?.cloCode ?? null

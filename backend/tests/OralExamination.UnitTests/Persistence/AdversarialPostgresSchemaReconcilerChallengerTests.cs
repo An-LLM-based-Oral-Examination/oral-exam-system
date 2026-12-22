@@ -191,7 +191,9 @@ public class AdversarialPostgresSchemaReconcilerChallengerTests
             "20261219063721_IndependentOfficialBlueprints",
             "20261219083237_TicketResumeApproval",
             "20261221065317_DropUniqueOfficialExamSessionSemesterCourseAttempt",
-            "20261221065440_AddBlueprintRubricsAndBandDescriptors");
+            "20261221065440_AddBlueprintRubricsAndBandDescriptors",
+            "20261222044127_RestoreUniqueOfficialExamSessionSemesterCourseAttempt",
+            "20261222115647_EnforceSingleActiveOfficialBlueprintPerCourse");
 
         var migrator = db.GetService<IMigrator>();
         var upSql = migrator.GenerateScript(fromMigration: Migration.InitialDatabase, toMigration: migrations[^1]);

@@ -44,6 +44,13 @@ BEGIN
             ON course_question_types (course_id, lower(btrim(name)));
     END IF;
 
+    IF to_regclass('public.exam_structures') IS NOT NULL THEN
+        DROP INDEX IF EXISTS uq_exam_structures_active_official_group;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_exam_structures_active_official_course
+            ON exam_structures (course_id)
+            WHERE structure_kind = 'OFFICIAL' AND is_active = true;
+    END IF;
+
     IF to_regclass('public.exam_questions') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
         CREATE INDEX IF NOT EXISTS ix_exam_questions_content_trgm
             ON exam_questions USING gin (content gin_trgm_ops);
@@ -62,6 +69,7 @@ $reconcile_post$;
         }
 
         await ValidatePracticeAnswersUniquePreflightAsync(context, cancellationToken);
+        await ValidateOfficialExamSessionsUniquePreflightAsync(context, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(GetPreMigrationSql(), cancellationToken);
     }
 
@@ -76,6 +84,63 @@ $reconcile_post$;
         await VerifyPracticeAnswersUniqueConstraintsAsync(context, cancellationToken);
         await VerifyPracticeLiveVoiceSchemaInvariantsAsync(context, cancellationToken);
         await VerifyOfficialExamSchemaInvariantsAsync(context, cancellationToken);
+    }
+
+    public static async Task ValidateOfficialExamSessionsUniquePreflightAsync(
+        OralExamDbContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (!context.Database.IsRelational())
+        {
+            return;
+        }
+
+        var conn = context.Database.GetDbConnection();
+        var wasClosed = conn.State != ConnectionState.Open;
+        if (wasClosed)
+        {
+            await conn.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT to_regclass('public.official_exam_sessions') IS NOT NULL;";
+            if ((bool)(await cmd.ExecuteScalarAsync(cancellationToken))! == false)
+            {
+                return;
+            }
+
+            cmd.CommandText = """
+                SELECT semester_id, course_id, exam_attempt_type, COUNT(*) AS dup_count
+                FROM official_exam_sessions
+                GROUP BY semester_id, course_id, exam_attempt_type
+                HAVING COUNT(*) > 1
+                LIMIT 5;
+                """;
+            var duplicates = new List<string>();
+            using (var reader = await cmd.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    duplicates.Add(
+                        $"semester={reader[0]}, course={reader[1]}, attempt={reader[2]} (count={reader[3]})");
+                }
+            }
+
+            if (duplicates.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"[FAIL CLOSED] Pre-migration preflight phát hiện đợt thi trùng (semester_id, course_id, exam_attempt_type) trong official_exam_sessions trước khi áp dụng uq_official_exam_sessions_semester_course_attempt: {string.Join("; ", duplicates)}. Hãy xóa bớt đợt thi trùng trước khi nâng cấp.");
+            }
+        }
+        finally
+        {
+            if (wasClosed && conn.State == ConnectionState.Open)
+            {
+                await conn.CloseAsync();
+            }
+        }
     }
 
     public static async Task ValidatePracticeAnswersUniquePreflightAsync(OralExamDbContext context, CancellationToken cancellationToken = default)
@@ -752,7 +817,7 @@ $reconcile_post$;
             var requiredIndexes = new (string Table, string Index, bool MustBeUnique)[]
             {
                 ("course_question_types", "uq_course_question_types_course_name_ci", true),
-                ("exam_structures", "uq_exam_structures_active_official_group", true),
+                ("exam_structures", "uq_exam_structures_active_official_course", true),
                 ("exam_structures", "uq_exam_structures_official_group_version", true),
                 ("exam_structures", "uq_exam_structures_parent_linear", true),
                 ("exam_structure_sections", "uq_exam_structure_sections_order", true),
@@ -764,7 +829,7 @@ $reconcile_post$;
                 ("exam_set_questions", "uq_exam_set_questions_slot", true),
                 ("official_exam_session_sets", "uq_session_sets_semester_exam_set_active", true),
                 ("official_exam_candidates", "uq_official_exam_candidates_session_student", true),
-                ("official_exam_sessions", "ix_official_exam_sessions_semester_course_attempt", false),
+                ("official_exam_sessions", "uq_official_exam_sessions_semester_course_attempt", true),
                 ("student_exam_tickets", "uq_tickets_candidate", true),
                 ("student_exam_tickets", "uq_tickets_shift_session_set", true),
                 ("student_exam_tickets", "uq_student_exam_tickets_exam_code", true),

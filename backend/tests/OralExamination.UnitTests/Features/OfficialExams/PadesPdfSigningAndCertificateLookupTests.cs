@@ -372,8 +372,8 @@ public sealed class PadesPdfSigningAndCertificateLookupTests
         sessionEntity.FindProperty(nameof(OfficialExamSession.SemesterId))!.IsNullable.Should().BeFalse();
 
         var attemptIdx = sessionEntity.GetIndexes()
-            .Single(i => i.GetDatabaseName() == "ix_official_exam_sessions_semester_course_attempt");
-        attemptIdx.IsUnique.Should().BeFalse();
+            .Single(i => i.GetDatabaseName() == "uq_official_exam_sessions_semester_course_attempt");
+        attemptIdx.IsUnique.Should().BeTrue();
         attemptIdx.GetFilter().Should().BeNull();
 
         sessionEntity.GetIndexes()

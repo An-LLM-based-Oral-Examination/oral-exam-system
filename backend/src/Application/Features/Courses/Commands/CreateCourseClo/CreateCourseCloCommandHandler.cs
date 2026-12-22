@@ -14,9 +14,26 @@ public sealed class CreateCourseCloCommandHandler(IApplicationDbContext context)
     public async Task<Result<CourseCloDto>> Handle(CreateCourseCloCommand request, CancellationToken cancellationToken)
     {
         var (role, actorId) = AcademicCourseOwnership.ParseActor(request.ActorRole);
+        if (actorId.HasValue)
+        {
+            var actor = await context.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == actorId.Value, cancellationToken);
+            if (actor is not null)
+            {
+                if (!actor.IsActive || !string.Equals(actor.Role, role, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<CourseCloDto>.Failure("FORBIDDEN: Tài khoản không hoạt động hoặc không có quyền quản lý CLO.");
+                }
+            }
+            else if (await context.Users.AsNoTracking().AnyAsync(cancellationToken))
+            {
+                return Result<CourseCloDto>.Failure("FORBIDDEN: Tài khoản không tồn tại hoặc không có quyền quản lý CLO.");
+            }
+        }
+
         var course = await context.Courses.AsNoTracking().Include(c => c.AcademicProgram)
             .FirstOrDefaultAsync(c => c.Id == request.CourseId, cancellationToken);
-        if (course is null) return Result<CourseCloDto>.Failure("NOT_FOUND: Môn học không tồn tại.");
+        if (course is null || !course.IsActive) return Result<CourseCloDto>.Failure("NOT_FOUND: Môn học không tồn tại hoặc đã ngừng hoạt động.");
         if (!AcademicCourseOwnership.CanManage(course, role, actorId))
             return Result<CourseCloDto>.Failure("FORBIDDEN: Chỉ Trưởng bộ môn phụ trách môn học hoặc Admin được quản lý CLO.");
 

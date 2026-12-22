@@ -38,6 +38,22 @@ public sealed class StartDueOfficialShiftsTests
         DateTime endUtc,
         bool assignPaper = true)
     {
+        var proctor = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"proctor.{Guid.NewGuid():N}@fpt.edu.vn",
+            FullName = "Giám thị AutoStart",
+            Role = UserRole.Proctor,
+            IsActive = true
+        };
+        var examiner = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = $"examiner.{Guid.NewGuid():N}@fpt.edu.vn",
+            FullName = "Giám khảo AutoStart",
+            Role = UserRole.Lecturer,
+            IsActive = true
+        };
         var session = new OfficialExamSession
         {
             Id = Guid.NewGuid(),
@@ -56,8 +72,8 @@ public sealed class StartDueOfficialShiftsTests
             RoomLab = "Phòng 101",
             StartTime = startUtc,
             EndTime = endUtc,
-            ProctorUserId = Guid.NewGuid(),
-            ExaminerUserId = Guid.NewGuid(),
+            ProctorUserId = proctor.Id,
+            ExaminerUserId = examiner.Id,
             Status = status,
             IsExamPublished = isExamPublished,
             MaxSeats = 24
@@ -72,6 +88,7 @@ public sealed class StartDueOfficialShiftsTests
             SessionSetId = assignPaper ? Guid.NewGuid() : null
         };
 
+        db.Users.AddRange(proctor, examiner);
         db.OfficialExamSessions.Add(session);
         db.RealExamSessionShifts.Add(shift);
         db.StudentExamTickets.Add(ticket);

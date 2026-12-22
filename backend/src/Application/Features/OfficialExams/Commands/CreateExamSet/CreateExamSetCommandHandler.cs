@@ -41,6 +41,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             .AsNoTracking()
             .AsSplitQuery()
             .Include(s => s.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(s => s.Sections)
             .Include(s => s.Slots)
                 .ThenInclude(sl => sl.QuestionType)
@@ -270,6 +271,7 @@ public sealed class CreateExamSetCommandHandler(IApplicationDbContext db) : IReq
             StructureVersion = structure.Version,
             CourseId = set.CourseId,
             CourseCode = structure.Course.Code,
+            AcademicProgramCode = structure.Course.AcademicProgram?.Code,
             SessionId = effectiveSessionId,
             CreatedBy = set.CreatedBy,
             SetCode = set.SetCode,
