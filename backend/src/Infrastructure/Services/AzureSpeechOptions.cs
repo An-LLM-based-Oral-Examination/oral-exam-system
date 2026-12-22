@@ -14,7 +14,7 @@ public sealed class AzureSpeechOptions
     public string SecondaryRegion { get; set; } = string.Empty;
     public string Locale { get; set; } = "en-US";
     public int TimeoutSeconds { get; set; } = 25;
-    public int MaxConcurrency { get; set; } = 1;
+    public int MaxConcurrency { get; set; } = 2;
     public string FfmpegPath { get; set; } = "ffmpeg";
     public string[] EnabledCoursePrefixes { get; set; } = ["ENT", "PEN"];
 
