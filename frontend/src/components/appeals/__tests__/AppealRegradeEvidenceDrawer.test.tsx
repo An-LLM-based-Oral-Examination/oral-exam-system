@@ -442,7 +442,7 @@ describe('AppealRegradeEvidenceDrawer (Single-Ticket BOLA Evidence + Follow-ups)
 
     render(<AppealRegradeEvidenceDrawer appealId="appeal-pa-status" open onClose={vi.fn()} />)
 
-    expect(await screen.findByText(/Dịch vụ chấm phát âm gặp lỗi/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Chưa có kết quả chấm phát âm/i)).toBeInTheDocument()
     expect(screen.getByText(/Azure đang chấm phát âm/i)).toBeInTheDocument()
   })
 
@@ -604,7 +604,7 @@ describe('AppealRegradeEvidenceDrawer (Single-Ticket BOLA Evidence + Follow-ups)
 
     // Switch to MISSING item -> pronunciation panel must not render even if status is SERVICE_ERROR
     fireEvent.click(screen.getByRole('tab', { name: /Ý 2/i }))
-    expect(screen.queryByText(/Dịch vụ chấm phát âm gặp lỗi/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Chưa có kết quả chấm phát âm/i)).not.toBeInTheDocument()
 
     // Switch to NOT_ENABLED recorded item -> banner must remain hidden
     fireEvent.click(screen.getByRole('tab', { name: /Ý 3/i }))

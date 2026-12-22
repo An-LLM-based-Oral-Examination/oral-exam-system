@@ -53,7 +53,7 @@ import { ReviewTabs, ReviewAnswer, ReviewPoints, ReviewScopeHeader, CONFIDENCE_T
 import { isAbsentOverrideReason } from '@/components/examination-officer/eoFormatters'
 import { ExamReviewDetailSurface, ReviewNavigation } from './ExamReviewDetailSurface'
 import { WaveformPlayer, type WaveformSeekRequest } from '@/components/audio/WaveformPlayer'
-import { PronunciationAssessmentCard } from '@/components/audio/PronunciationAssessmentCard'
+import { PronunciationAssessmentPanel } from '@/components/audio/PronunciationAssessmentPanel'
 import { HighlightedTranscript } from '@/components/audio/HighlightedTranscript'
 import {
   resolveTranscriptHighlightTone,
@@ -1204,13 +1204,13 @@ function AppealManagementPageContent({
           </div>
           <h2 className={eoUi.pageTitle}>
             {canManageAppeals
-              ? 'Điều phối & Phê duyệt Phúc khảo'
+              ? 'Điều phối Phúc khảo (3 bước)'
               : 'Chấm lại đơn Phúc khảo được phân công'}
           </h2>
           <p className={eoUi.pageSubtitle}>
             {canManageAppeals
-              ? 'Phân công giảng viên đúng môn (≤ 12 SV/môn/kỳ & ≤ 24 đơn đang xử lý, loại trừ Giám khảo đầu) và phê duyệt bảng điểm.'
-              : 'Đối chiếu bản ghi âm, nhận xét AI và gửi biên bản chấm lại phúc khảo.'}
+              ? 'Phân công giảng viên độc lập đúng môn học & học kỳ (≤ 12 SV/môn/kỳ & ≤ 24 đơn đang xử lý toàn hệ thống, loại trừ Giám khảo đầu); giảng viên chấm lại sẽ chốt điểm trực tiếp.'
+              : 'Đối chiếu bản ghi âm, nhận xét AI và chấm & chốt điểm phúc khảo.'}
           </p>
         </div>
         <button
@@ -1249,9 +1249,9 @@ function AppealManagementPageContent({
             <div>
               <h3 className={eoUi.cardTitle}>Phân bổ tự động Giảng viên chấm phúc khảo theo môn</h3>
               <p className={eoUi.cardHint}>
-                Hệ thống tự động lọc giảng viên đúng môn học, cân bằng tải (tối đa{' '}
-                {MAX_APPEALS_PER_LECTURER} bài/GV) và loại trừ 100% Giám khảo đã chấm ca thi ban
-                đầu.
+                Hệ thống tự động lọc giảng viên đúng môn học & học kỳ, cân bằng tải (tối đa 12
+                SV/môn/kỳ & {MAX_APPEALS_PER_LECTURER} đơn đang xử lý/GV) và loại trừ 100% Giám khảo
+                đã chấm ca thi ban đầu.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1726,7 +1726,7 @@ function AppealManagementPageContent({
                       {scopedAppeal ? 'Điểm gốc (thang 10 câu):' : 'Điểm gốc (tổng bài):'}
                     </strong>{' '}
                     {selected.originalScore ?? '—'} ·{' '}
-                    <strong className="font-semibold text-[#0F2854]">Điểm đề xuất chấm lại:</strong>{' '}
+                    <strong className="font-semibold text-[#0F2854]">Điểm chấm lại:</strong>{' '}
                     <span
                       className={cn(
                         selected.proposedScore != null && 'font-bold text-[#126E57]',
@@ -1936,6 +1936,16 @@ function AppealManagementPageContent({
                       const handleInlineSeekHandled = (handledNonce: number) => {
                         setWaveformSeekState((prev) => (prev?.nonce === handledNonce ? null : prev))
                       }
+                      const activePaStatus = activeSub
+                        ? activeSub.pronunciationAssessmentStatus
+                        : !mainSubs.length
+                          ? evidence.pronunciationAssessmentStatus
+                          : null
+                      const activePaEvidence = activeSub
+                        ? activeSub.pronunciationAssessment
+                        : !mainSubs.length
+                          ? evidence.pronunciationAssessment
+                          : null
                       if (embedded) {
                         const confidence = activeSub ? activeSub.confidenceScore : evidence.confidenceScore
                         const scopedEvidence = appealedMainSub ? {
@@ -2144,10 +2154,13 @@ function AppealManagementPageContent({
                                 }
                                 onSeekHandled={handleInlineSeekHandled}
                               />
-                              {(activeSub?.pronunciationAssessment ?? (!mainSubs.length ? evidence.pronunciationAssessment : null)) && (
-                                <PronunciationAssessmentCard
+                              {(activePaEvidence ||
+                                (activePaStatus && activePaStatus !== 'NOT_ENABLED')) && (
+                                <PronunciationAssessmentPanel
                                   compact
-                                  assessment={(activeSub?.pronunciationAssessment ?? evidence.pronunciationAssessment)!}
+                                  assessment={activePaEvidence}
+                                  status={activePaStatus}
+                                  maxWordPoints={activeMaxPoints}
                                   onSeekToMs={
                                     activeAudioUrl
                                       ? (offsetMs) => {
@@ -2298,10 +2311,14 @@ function AppealManagementPageContent({
                                         />
                                       </div>
                                     ) : null}
-                                    {fu.pronunciationAssessment ? (
-                                      <PronunciationAssessmentCard
+                                    {fu.pronunciationAssessment ||
+                                    (fu.pronunciationAssessmentStatus &&
+                                      fu.pronunciationAssessmentStatus !== 'NOT_ENABLED') ? (
+                                      <PronunciationAssessmentPanel
                                         compact
                                         assessment={fu.pronunciationAssessment}
+                                        status={fu.pronunciationAssessmentStatus}
+                                        maxWordPoints={activeMaxPoints}
                                         onSeekToMs={
                                           fu.audioR2Url
                                             ? (offsetMs) => {
@@ -2366,9 +2383,9 @@ function AppealManagementPageContent({
                         <label className={fieldLabelClass(Boolean(scoreError))}>
                           {scopedAppeal
                             ? appealedItemLabel != null
-                              ? `Điểm đề xuất / chấm lại (${appealedItemLabel} — thang 10)`
-                              : 'Điểm đề xuất / chấm lại (riêng câu phúc khảo — thang 10)'
-                            : 'Điểm đề xuất / chấm lại (tổng điểm quy đổi 10.00)'}
+                              ? `Điểm chấm lại (${appealedItemLabel} — thang 10)`
+                              : 'Điểm chấm lại (riêng câu phúc khảo — thang 10)'
+                            : 'Điểm chấm lại (tổng điểm quy đổi 10.00)'}
                           <input
                             type="number"
                             min="0"
@@ -2615,7 +2632,7 @@ function AppealManagementPageContent({
         <ConfirmDialog
           variant="calm"
           tone="info"
-          eyebrow="BƯỚC 3 · PHÂN CÔNG ĐỒNG LOẠT"
+          eyebrow="BƯỚC 2 · PHÂN CÔNG ĐỒNG LOẠT"
           title={`Phân công ${resolvedProposalAssignments.length} đơn phúc khảo cho giảng viên chấm lại?`}
           message={`Các giảng viên được chọn đều tuân thủ định mức kép (≤ 12 SV/môn/kỳ & ≤ ${MAX_APPEALS_PER_LECTURER} đơn đang xử lý) và loại trừ Giám khảo chấm ca ban đầu.`}
           confirmLabel="Xác nhận phân công hàng loạt"

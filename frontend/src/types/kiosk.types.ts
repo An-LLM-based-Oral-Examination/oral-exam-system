@@ -357,7 +357,6 @@ export interface SubmitOfficialQuestionAnswerRequest {
   timestampsWhisper?: string | null
   timeSpentSeconds: number
   isManuallyEdited?: boolean
-  enableTakeSelection?: boolean
   localRecordingCount?: number | null
   confirmedTakeNumber?: number | null
 }
@@ -375,21 +374,6 @@ export interface SubmitOfficialQuestionAnswerResponse {
   canRequestFollowUp: boolean
   recordingCount?: number
   playbackUrl?: string | null
-}
-
-export interface RecordingSelectionRequest {
-  questionId: string
-  questionItemId?: string | null
-  expectedRecordingCount: number
-  takeNumber: number
-  finalize: boolean
-}
-
-export interface RecordingSelectionResult {
-  selectedTakeNumber: number
-  isFinalized: boolean
-  recordingCount: number
-  submissionId: string
 }
 
 export interface NextOfficialFollowUpResponse {

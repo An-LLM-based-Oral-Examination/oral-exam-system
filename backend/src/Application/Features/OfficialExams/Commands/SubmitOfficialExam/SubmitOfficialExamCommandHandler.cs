@@ -56,6 +56,9 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(deviceError);
         }
 
+        if (ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") && !request.FinalizePerTurn)
+            return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
+
         if (ticket.IsLocked)
         {
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketLocked);
@@ -91,7 +94,7 @@ public sealed class SubmitOfficialExamCommandHandler(IApplicationDbContext conte
             return Result<SubmitOfficialExamResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
 
-        var recoveries = await context.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id).ToListAsync(cancellationToken);
+        var recoveries = await context.OperationalIncidents().Where(i => i.TicketId == ticket.Id).ToListAsync(cancellationToken);
         if (ticket.PendingAnswerCount > 0)
             return Result<SubmitOfficialExamResponse>.Failure("CONFLICT: PENDING_ANSWER_SYNC");
         if (recoveries.Any(i => i.Status == "OPEN" || (i.Status == "LATE_ALLOWED" && i.QuestionId != null)))

@@ -13,4 +13,5 @@ public sealed record RecordProctorViolationCommand(
     string EventType,
     string Severity,
     string Details,
-    string? ClientEventId = null) : IRequest<Result<ExamAntiCheatLogDto>>;
+    string? ClientEventId = null,
+    bool RequestSuspension = false) : IRequest<Result<ExamAntiCheatLogDto>>;

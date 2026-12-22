@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PracticeLiveSessionPage } from '../PracticeLiveSessionPage'
 import { courseService } from '@/services/course.service'
@@ -174,17 +174,20 @@ const COMPLETE_RESPONSE = {
 }
 
 function renderLivePage(harness: FakeLiveHarness, path = `/practice/live?courseId=${COURSE_ID}`) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route
-          path="/practice/live"
-          element={<PracticeLiveSessionPage createLiveController={() => harness.controller} />}
-        />
-        <Route path="/practice" element={<div data-testid="classic-practice-page">Classic MF-01</div>} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/practice/live',
+        element: <PracticeLiveSessionPage createLiveController={() => harness.controller} />,
+      },
+      {
+        path: '/practice',
+        element: <div data-testid="classic-practice-page">Classic MF-01</div>,
+      },
+    ],
+    { initialEntries: [path] },
   )
+  return render(<RouterProvider router={router} />)
 }
 
 async function enterActiveDiscussion(harness: FakeLiveHarness) {

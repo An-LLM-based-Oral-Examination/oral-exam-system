@@ -54,7 +54,12 @@ public sealed class GetInClassShiftCurrentPasswordQueryHandler(
             await context.SaveChangesAsync(cancellationToken);
         }
 
-        if (shift.Status is "CLOSED" or "ENDED")
+        if (shift.IsLocked || shift.Status is "FINALIZED")
+        {
+            return Result<ActiveShiftPasswordResponse>.Failure(InClassShiftErrors.ShiftLocked);
+        }
+
+        if (shift.Status is "CLOSED" or "ENDED" or "AUDITED")
         {
             return Result<ActiveShiftPasswordResponse>.Failure(InClassShiftErrors.ShiftClosed);
         }

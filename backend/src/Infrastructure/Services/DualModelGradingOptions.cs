@@ -21,6 +21,7 @@ public sealed class DualModelGradingOptions
     public string[] GeminiFallbackModels { get; set; } = [];
     public string SynthesizerGeminiModel { get; set; } = "gemini-3.5-flash-lite";
     public string SynthesizerOpenAiModel { get; set; } = "gpt-4.1-mini";
+    public string? FeedbackModel { get; set; }
     public bool PreferOpenAiSynthesizer { get; set; } = false;
     public int SynthesizerTimeoutSeconds { get; set; } = 15;
     public int AttemptTimeoutSeconds { get; set; } = 35;

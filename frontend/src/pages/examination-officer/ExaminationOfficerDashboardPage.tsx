@@ -218,7 +218,9 @@ export function ExaminationOfficerDashboardPage() {
       shifts
         .filter(
           (shift) =>
-            (shift.status.toLowerCase() === 'completed' && shift.gradingFinalizedAt && !shift.isGradesPublished) ||
+            (shift.status.trim().toLowerCase() === 'completed' &&
+              Boolean(shift.gradingFinalizedAt) &&
+              !shift.isGradesPublished) ||
             isExpiredInProgressShift(shift, referenceNowMs),
         )
         .sort((a, b) => {
@@ -518,7 +520,9 @@ export function ExaminationOfficerDashboardPage() {
                       <FileBarChart2 className="size-3.5" aria-hidden="true" />
                     </span>
                     <h3 className="truncate text-xs font-bold tracking-[0.02em] text-[#0F2854] uppercase">
-                      Ca chờ công bố điểm ({shiftsAwaitingPublish.length})
+                      {shiftsAwaitingPublish.some((s) => isExpiredInProgressShift(s, referenceNowMs))
+                        ? `Ca chờ chốt / công bố điểm (${shiftsAwaitingPublish.length})`
+                        : `Ca chờ công bố điểm (${shiftsAwaitingPublish.length})`}
                     </h3>
                   </div>
                   {shiftsAwaitingPublish.length > 5 ? (

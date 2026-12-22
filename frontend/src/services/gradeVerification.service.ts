@@ -28,6 +28,7 @@ export interface GradeCertificateVerification {
   totalStudents: number
   lockedTicketsCount: number
   isFullyLocked: boolean
+  isPiiRedacted?: boolean
   verifiedAtUtc: string
   studentScores: VerifiedStudentScoreSummary[]
 }
@@ -53,6 +54,15 @@ function resolveBaseApiUrl(): string {
   return configured || '/api/v1'
 }
 
+function readOptionalAccessToken(): string | null {
+  try {
+    const token = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('access_token') : null
+    return token && token.trim() ? token.trim() : null
+  } catch {
+    return null
+  }
+}
+
 export async function verifyGradeCertificate(
   certificateHash: string,
   signal?: AbortSignal,
@@ -65,11 +75,17 @@ export async function verifyGradeCertificate(
     )
   }
 
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const accessToken = readOptionalAccessToken()
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`
+  }
+
   const response = await fetch(
     `${resolveBaseApiUrl()}/verification/grades/${encodeURIComponent(normalized)}`,
     {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers,
       signal,
     },
   )
@@ -137,6 +153,7 @@ export async function verifyGradeCertificate(
     lockedTicketsCount:
       typeof payload.lockedTicketsCount === 'number' ? payload.lockedTicketsCount : 0,
     isFullyLocked: payload.isFullyLocked === true,
+    isPiiRedacted: payload.isPiiRedacted === true,
     verifiedAtUtc: typeof payload.verifiedAtUtc === 'string' ? payload.verifiedAtUtc : '',
     studentScores,
   }

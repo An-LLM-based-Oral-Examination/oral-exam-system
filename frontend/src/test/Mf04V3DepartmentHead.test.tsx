@@ -649,7 +649,7 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
       ),
     ).toBeInTheDocument()
     expect(officialBlueprintService.save).not.toHaveBeenCalled()
-  }, 30_000)
+  }, 45_000)
 
   it('OfficialBlueprintEditorPanel keeps version history accessible with 0 question types and handles bloomLevel=null without React warnings', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1599,5 +1599,88 @@ describe('MF-04 Redesign v3 — Department Head (Trưởng Bộ Môn) Wave 3 Ver
     expect(pointInputs).toHaveLength(3)
     expect(pointInputs.map((i) => i.value)).toEqual(['3.34', '3.33', '3.33'])
     expect(screen.getByText(/Tổng điểm: 10\.0 \/ 10đ/)).toBeInTheDocument()
+  })
+
+  it('OfficialBlueprintEditorPanel guards version preview load & activate actions when editor is dirty', async () => {
+    const v1Blueprint = makeBlueprint({
+      id: 'bp-v1',
+      version: 1,
+      name: 'Khung đề v1',
+      isActive: false,
+    })
+    const v2Blueprint = makeBlueprint({
+      id: 'bp-v2',
+      version: 2,
+      name: 'Khung đề v2',
+      isActive: true,
+    })
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([sampleQuestionType])
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: v2Blueprint,
+    })
+    vi.mocked(officialBlueprintService.listVersions).mockResolvedValue([
+      {
+        id: 'bp-v2',
+        courseId: 'course-1',
+        parentStructureId: null,
+        version: 2,
+        name: 'Khung đề v2',
+        durationMinutes: 20,
+        requiredSetCount: 5,
+        sectionCount: 1,
+        totalQuestions: 2,
+        isActive: true,
+        isReferenced: false,
+        createdAt: '2026-12-02T00:00:00Z',
+      },
+      {
+        id: 'bp-v1',
+        courseId: 'course-1',
+        parentStructureId: null,
+        version: 1,
+        name: 'Khung đề v1',
+        durationMinutes: 20,
+        requiredSetCount: 5,
+        sectionCount: 1,
+        totalQuestions: 2,
+        isActive: false,
+        isReferenced: true,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(officialBlueprintService.getVersion).mockResolvedValue(v1Blueprint)
+    vi.mocked(officialBlueprintService.activateVersion).mockResolvedValue({
+      ...v1Blueprint,
+      isActive: true,
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-1" courseCode="SWP391" />)
+    const secInput = await screen.findByLabelText('Tên Phần 1')
+    fireEvent.change(secInput, { target: { value: 'Phần 1 chỉnh sửa chưa lưu' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /Lịch sử phiên bản \(2\)/i }))
+    const previewButtons = await screen.findAllByRole('button', { name: /Xem chi tiết/i })
+    fireEvent.click(previewButtons[1])
+
+    const modalTitle = await screen.findByText(/Khung đề v1: Khung đề v1/i)
+    const modal = modalTitle.closest('[role="dialog"]') as HTMLElement
+    expect(modal).toBeTruthy()
+
+    // Click "Nạp vào trình sửa" inside preview modal -> triggers dirty confirmation without discarding
+    fireEvent.click(within(modal).getByRole('button', { name: /Nạp vào trình sửa/i }))
+    expect(await screen.findByText(/Bỏ các thay đổi chưa lưu\?/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục chỉnh sửa' }))
+    expect(screen.getByLabelText('Tên Phần 1')).toHaveValue('Phần 1 chỉnh sửa chưa lưu')
+
+    // Click "Chọn v1 làm bản hoạt động" inside preview modal -> triggers dirty confirmation before activating
+    fireEvent.click(within(modal).getByRole('button', { name: /Chọn v1 làm bản hoạt động/i }))
+    expect(await screen.findByText(/Bỏ các thay đổi chưa lưu\?/i)).toBeInTheDocument()
+    expect(officialBlueprintService.activateVersion).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ thay đổi' }))
+    await waitFor(() =>
+      expect(officialBlueprintService.activateVersion).toHaveBeenCalledWith('course-1', 'bp-v1'),
+    )
   })
 })

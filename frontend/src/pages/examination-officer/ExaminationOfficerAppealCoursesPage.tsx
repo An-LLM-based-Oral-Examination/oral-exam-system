@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, BookOpenCheck, RefreshCw, Search, TriangleAlert } from 'lucide-react'
+import { ArrowRight, BookOpenCheck, ChevronDown, ChevronUp, RefreshCw, Search, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ExamCardsSkeleton } from '@/components/examination-officer/PortalVipPrimitives'
@@ -15,7 +15,27 @@ import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { groupAppealsByCourse, isCancelledAppeal, normalizeAppealStatus } from './eoAppealHelpers'
 
-type CourseStatusFilter = 'ALL' | 'ASSIGNMENT' | 'LEGACY' | 'DONE'
+type CourseStatusFilter = 'ALL' | 'ASSIGNMENT' | 'IN_GRADING' | 'LEGACY' | 'DONE'
+
+const APPEAL_STATUS_LABELS: Record<string, string> = {
+  SUBMITTED_TO_EXAM_OFFICE: 'Chờ phân công',
+  ASSIGNED_TO_LECTURER: 'Đang chấm lại',
+  REGRADED_BY_LECTURER: 'Chờ cập nhật điểm',
+  APPROVED: 'Đã chấp nhận',
+  REJECTED: 'Từ chối',
+  CANCELLED: 'Đã hủy',
+}
+
+function formatAppealStatusLabel(status: string): string {
+  const normalized = normalizeAppealStatus(status)
+  return APPEAL_STATUS_LABELS[normalized] ?? (status || 'Chưa rõ')
+}
+
+function formatAppealCreatedAt(value: string): string {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('vi-VN')
+}
 
 function getAppealCounts(appeals: Appeal[]) {
   const activeAppeals = appeals.filter((appeal) => !isCancelledAppeal(appeal))
@@ -30,12 +50,16 @@ function getAppealCounts(appeals: Appeal[]) {
       normalizeAppealStatus(appeal.status),
     ),
   ).length
+  const inGrading = activeAppeals.filter(
+    (appeal) => normalizeAppealStatus(appeal.status) === 'ASSIGNED_TO_LECTURER',
+  ).length
   return {
     activeCount: activeAppeals.length,
     cancelledCount: appeals.length - activeAppeals.length,
     waitingAssignment,
     waitingUpdate,
     assigned,
+    inGrading,
   }
 }
 
@@ -46,10 +70,12 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
     counts.waitingAssignment > 0
       ? { label: `Chờ phân: ${counts.waitingAssignment}`, className: eoUi.pillWarning }
       : counts.waitingUpdate > 0
-        ? { label: `Chờ cập nhật: ${counts.waitingUpdate}`, className: eoUi.pillBrand }
+        ? { label: `Đơn cũ chờ cập nhật: ${counts.waitingUpdate}`, className: eoUi.pillBrand }
         : counts.activeCount === 0
           ? { label: `Đã hủy: ${counts.cancelledCount}`, className: eoUi.pillDanger }
-          : { label: 'Đã xong', className: eoUi.pillSuccess }
+          : counts.inGrading > 0
+            ? { label: `Đang chấm lại: ${counts.inGrading}`, className: eoUi.pillBrand }
+            : { label: 'Đã xong', className: eoUi.pillSuccess }
 
   return (
     <Link
@@ -100,6 +126,7 @@ export function ExaminationOfficerAppealCoursesPage() {
   const [search, setSearch] = useState('')
   const [semesterFilter, setSemesterFilter] = useState('ALL')
   const [statusFilter, setStatusFilter] = useState<CourseStatusFilter>('ALL')
+  const [showUnmatchedDetails, setShowUnmatchedDetails] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const loadVersion = useRef(0)
@@ -147,8 +174,19 @@ export function ExaminationOfficerAppealCoursesPage() {
       if (semesterFilter !== 'ALL' && group.semesterId !== semesterFilter) return false
       const counts = getAppealCounts(group.appeals)
       if (statusFilter === 'ASSIGNMENT' && counts.waitingAssignment === 0) return false
+      if (
+        statusFilter === 'IN_GRADING' &&
+        (counts.waitingAssignment > 0 || counts.waitingUpdate > 0 || counts.inGrading === 0)
+      ) {
+        return false
+      }
       if (statusFilter === 'LEGACY' && counts.waitingUpdate === 0) return false
-      if (statusFilter === 'DONE' && (counts.waitingAssignment > 0 || counts.waitingUpdate > 0)) return false
+      if (
+        statusFilter === 'DONE' &&
+        (counts.waitingAssignment > 0 || counts.waitingUpdate > 0 || counts.inGrading > 0)
+      ) {
+        return false
+      }
       if (!normalizedSearch) return true
       const haystack = stripVietnameseDiacritics(`${group.courseCode} ${group.courseName} ${group.semesterCode}`)
       return haystack.includes(normalizedSearch)
@@ -199,10 +237,75 @@ export function ExaminationOfficerAppealCoursesPage() {
       ) : null}
 
       {grouped.unmatchedAppeals.length > 0 ? (
-        <div role="status" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span>Có {grouped.unmatchedAppeals.length} đơn chưa đối chiếu được môn hoặc học kỳ. Các đơn này được tách riêng để tránh phân công nhầm.</span>
-        </div>
+        <section
+          role="status"
+          aria-label="Đơn phúc khảo chưa đối chiếu được môn hoặc học kỳ"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>
+                Có {grouped.unmatchedAppeals.length} đơn chưa đối chiếu được môn hoặc học kỳ. Các
+                đơn này được tách riêng để tránh phân công nhầm.
+              </span>
+            </div>
+            {grouped.groups.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowUnmatchedDetails((prev) => !prev)}
+                aria-expanded={showUnmatchedDetails}
+                className="inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-amber-400/80 bg-white/80 px-2.5 py-1 text-xs font-semibold text-amber-950 transition-colors hover:bg-white sm:self-auto"
+              >
+                {showUnmatchedDetails ? (
+                  <>
+                    Thu gọn <ChevronUp className="size-3.5" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    Xem danh sách ({grouped.unmatchedAppeals.length}){' '}
+                    <ChevronDown className="size-3.5" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            ) : null}
+          </div>
+          {showUnmatchedDetails || grouped.groups.length === 0 ? (
+            <div className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-amber-200/80 bg-amber-50/70 text-[#5C3A06]">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Sinh viên</th>
+                    <th className="px-3 py-2 font-semibold">Đợt thi</th>
+                    <th className="px-3 py-2 font-semibold">Trạng thái</th>
+                    <th className="px-3 py-2 font-semibold">Ngày gửi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-amber-100 text-[#0F2854]">
+                  {grouped.unmatchedAppeals.map((appeal) => (
+                    <tr key={appeal.id}>
+                      <td className="px-3 py-2 font-semibold">
+                        {[appeal.studentCode, appeal.studentName].filter(Boolean).join(' · ') ||
+                          appeal.studentId}
+                      </td>
+                      <td className="px-3 py-2 text-[#314D70]">
+                        {appeal.sessionTitle || appeal.sessionId || 'Không xác định'}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <span className={eoUi.pillWarning}>
+                          {formatAppealStatusLabel(appeal.status)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-[#526D8F] tabular-nums">
+                        {formatAppealCreatedAt(appeal.createdAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-[#6392C4] bg-white p-3.5 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:flex-row sm:items-center sm:p-4">
@@ -227,8 +330,9 @@ export function ExaminationOfficerAppealCoursesPage() {
           {([
             ['ALL', 'Tất cả'],
             ['ASSIGNMENT', 'Chờ phân'],
+            ['IN_GRADING', 'Đang chấm lại'],
             ...(totalWaitingUpdate > 0 || statusFilter === 'LEGACY'
-              ? ([['LEGACY', 'Chờ cập nhật']] as const)
+              ? ([['LEGACY', 'Đơn cũ chờ cập nhật']] as const)
               : []),
             ['DONE', 'Đã xong'],
           ] as const).map(([value, label]) => (
@@ -254,8 +358,20 @@ export function ExaminationOfficerAppealCoursesPage() {
       {!loading && !error && filteredGroups.length === 0 ? (
         <EmptyState
           icon={BookOpenCheck}
-          title={grouped.groups.length === 0 ? 'Chưa có đơn phúc khảo' : 'Không tìm thấy môn phù hợp'}
-          description={grouped.groups.length === 0 ? 'Các môn có đơn mới sẽ xuất hiện tại đây.' : 'Thử đổi từ khóa hoặc bộ lọc để xem thêm môn học.'}
+          title={
+            grouped.groups.length === 0
+              ? grouped.unmatchedAppeals.length > 0
+                ? 'Chưa có môn học nào khớp với đơn phúc khảo'
+                : 'Chưa có đơn phúc khảo'
+              : 'Không tìm thấy môn phù hợp'
+          }
+          description={
+            grouped.groups.length === 0
+              ? grouped.unmatchedAppeals.length > 0
+                ? 'Toàn bộ đơn hiện có đang nằm trong danh sách chưa đối chiếu môn hoặc học kỳ phía trên.'
+                : 'Các môn có đơn mới sẽ xuất hiện tại đây.'
+              : 'Thử đổi từ khóa hoặc bộ lọc để xem thêm môn học.'
+          }
           compact
         />
       ) : null}

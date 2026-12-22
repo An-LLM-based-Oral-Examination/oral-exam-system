@@ -202,7 +202,9 @@ public class PostgresSchemaReconcilerTests
             "20261218160050_ShiftExamDistribution",
             "20261219061907_ExamRecovery",
             "20261219063721_IndependentOfficialBlueprints",
-            "20261219083237_TicketResumeApproval");
+            "20261219083237_TicketResumeApproval",
+            "20261221065317_DropUniqueOfficialExamSessionSemesterCourseAttempt",
+            "20261221065440_AddBlueprintRubricsAndBandDescriptors");
         postSql.Should().Contain("INSERT INTO question_review_request_items");
         postSql.Should().Contain("ON CONFLICT DO NOTHING;");
         postSql.Should().NotContain("__EFMigrationsHistory");

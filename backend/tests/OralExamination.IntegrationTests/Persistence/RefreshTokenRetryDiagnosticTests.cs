@@ -295,7 +295,7 @@ public sealed class RefreshTokenRetryDiagnosticTests(PostgresFixture fixture)
     private sealed class CountingIssuer(Action? onIssue = null) : IAccessTokenIssuer
     {
         public int Calls { get; private set; }
-        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1)
+        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1, bool desktopKiosk = false)
         {
             onIssue?.Invoke();
             Calls++;

@@ -1,3 +1,5 @@
+using System;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using API.Common;
@@ -31,7 +33,24 @@ public class VerificationController(ISender sender) : ControllerBase
         [FromRoute] string certificateHash,
         CancellationToken cancellationToken = default)
     {
-        var result = await _sender.Send(new VerifyGradeCertificateQuery(certificateHash), cancellationToken);
+        Guid? viewerUserId = null;
+        string? viewerRole = null;
+        if (User?.Identity?.IsAuthenticated == true)
+        {
+            var rawSub = User.FindFirst("sub")?.Value ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (Guid.TryParse(rawSub, out var parsedViewerId) && parsedViewerId != Guid.Empty)
+            {
+                viewerUserId = parsedViewerId;
+                viewerRole = User.FindFirst(ClaimTypes.Role)?.Value ?? User.FindFirst("role")?.Value;
+            }
+        }
+
+        var result = await _sender.Send(
+            VerifyGradeCertificateQuery.ForPublicEndpoint(
+                certificateHash,
+                viewerUserId: viewerUserId,
+                viewerRole: viewerRole),
+            cancellationToken);
 
         if (!result.IsSuccess)
         {

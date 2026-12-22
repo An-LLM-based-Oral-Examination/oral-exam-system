@@ -15,4 +15,5 @@ public sealed record SaveWritingDraftCommand(
     int TimeSpentSeconds = 0,
     string? ContentHash = null,
     string? DeviceId = null,
-    string? KioskSessionToken = null) : IRequest<Result<SaveWritingDraftResponse>>;
+    string? KioskSessionToken = null,
+    OfflineSeal? Seal = null) : IRequest<Result<SaveWritingDraftResponse>>;

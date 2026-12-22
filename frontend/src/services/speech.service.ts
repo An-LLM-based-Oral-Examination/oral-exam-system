@@ -1,4 +1,5 @@
 import apiClient from './api.client'
+import { isEnglishCourseCode } from '@/lib/mf04V4Archetypes'
 
 export const DEFAULT_TTS_VOICE = 'vi-VN-HoaiMyNeural'
 export const DEFAULT_ENGLISH_TTS_VOICE = 'en-US-JennyNeural'
@@ -21,6 +22,8 @@ export interface SpeakSpeechOptions {
   speakingRate?: number
   stylePrompt?: string
   preferExpressive?: boolean
+  courseCode?: string | null
+  academicProgramCode?: string | null
 }
 
 export function hasExpressiveTtsMarkup(text?: string | null): boolean {
@@ -66,10 +69,13 @@ export function containsVietnameseCharacters(text?: string | null): boolean {
   return Boolean(text && VIETNAMESE_CHAR_REGEX.test(text))
 }
 
-export function isEnglishCourse(courseCode?: string | null, courseName?: string | null): boolean {
-  const code = courseCode?.trim().toUpperCase() ?? ''
+export function isEnglishCourse(
+  courseCode?: string | null,
+  courseName?: string | null,
+  academicProgramCode?: string | null,
+): boolean {
   const name = courseName?.trim().toLowerCase() ?? ''
-  return /^(?:ENT|PEN|ENG)\d{3}$/.test(code) || /\benglish\b/.test(name)
+  return isEnglishCourseCode(courseCode, academicProgramCode) || /\benglish\b/.test(name)
 }
 
 const TTS_REQUIREMENT_MARKER_REGEX =
@@ -83,10 +89,22 @@ export function sanitizeTextForTts(text?: string | null): string {
     .trim()
 }
 
+function hasSpeakableTtsContent(text: string): boolean {
+  const stripped = text
+    .replace(/<short\s+pause>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\|\|/g, ' ')
+    .replace(/[*_`#~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return /[\p{L}\p{N}]/u.test(stripped)
+}
+
 export function getTtsVoiceForCourse(
   courseCode?: string | null,
   courseName?: string | null,
   text?: string | null,
+  academicProgramCode?: string | null,
 ): string {
   const normalizedText = sanitizeTextForTts(text)
   if (normalizedText) {
@@ -97,7 +115,9 @@ export function getTtsVoiceForCourse(
       return DEFAULT_ENGLISH_TTS_VOICE
     }
   }
-  return isEnglishCourse(courseCode, courseName) ? DEFAULT_ENGLISH_TTS_VOICE : DEFAULT_TTS_VOICE
+  return isEnglishCourse(courseCode, courseName, academicProgramCode)
+    ? DEFAULT_ENGLISH_TTS_VOICE
+    : DEFAULT_TTS_VOICE
 }
 
 export function getSpeechRecognitionLangForCourse(
@@ -250,8 +270,12 @@ export async function synthesizeSpeech(
   signal?: AbortSignal,
 ): Promise<Blob> {
   const normalizedText = sanitizeTextForTts(request.text)
-  if (!normalizedText) {
-    throw new Error('TTS text is empty after sanitization.')
+  if (!normalizedText || !hasSpeakableTtsContent(normalizedText)) {
+    throw {
+      status: 400,
+      title: 'Nội dung đọc trống',
+      detail: 'Nội dung không có văn bản hợp lệ để phát âm thanh TTS.',
+    }
   }
 
   const voiceName = request.voiceName ?? DEFAULT_TTS_VOICE
@@ -265,7 +289,7 @@ export async function synthesizeSpeech(
   try {
     const response = await apiClient.post<Blob>('/speech/tts', payload, {
       responseType: 'blob',
-      timeout: 30000,
+      timeout: 120_000,
       ...(signal ? { signal } : {}),
     })
     responseData = response.data
@@ -327,6 +351,13 @@ export async function playNaturalSpeech(
 ): Promise<void> {
   const normalizedText = sanitizeTextForTts(text)
   if (!normalizedText) return
+  if (!hasSpeakableTtsContent(normalizedText)) {
+    throw {
+      status: 400,
+      title: 'Nội dung đọc trống',
+      detail: 'Nội dung không có văn bản hợp lệ để phát âm thanh TTS.',
+    }
+  }
 
   playbackGeneration += 1
   const requestGeneration = playbackGeneration
@@ -398,9 +429,11 @@ export async function speak(text: string, options?: SpeakSpeechOptions): Promise
   const resolvedVoice =
     options?.voiceName ??
     getTtsVoiceForCourse(
-      options?.stylePrompt?.trim() === 'ent_natural_stress' ? 'ENT101' : undefined,
+      options?.courseCode ??
+        (options?.stylePrompt?.trim() === 'ent_natural_stress' ? 'ENT101' : undefined),
       undefined,
       text,
+      options?.academicProgramCode,
     )
   await playNaturalSpeech(text, resolvedVoice, options?.speakingRate ?? 1, {
     stylePrompt: options?.stylePrompt,

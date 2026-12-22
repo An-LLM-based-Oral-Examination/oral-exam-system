@@ -34,7 +34,10 @@ import type {
   PaperSimilarityReport,
   UpdateExamAssignmentInput,
 } from '@/types/examPreparation.types'
-import type { RevokeHandedOverSetResponse } from '@/types/mf04V3.types'
+import type {
+  RevokeHandedOverSetResponse,
+  RubricBandDescriptor,
+} from '@/types/mf04V3.types'
 import type { CreateDraftQuestionRequest } from '@/types/rubric.types'
 
 const root = '/official-exams'
@@ -70,6 +73,62 @@ function normalizeExamQuestionItems(value: unknown): ExamQuestionItemDto[] {
     .sort((left, right) => left.orderIndex - right.orderIndex)
 }
 
+function normalizeBandDescriptors(value: unknown): RubricBandDescriptor[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const result: RubricBandDescriptor[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const band = readString(item, 'band')?.trim()
+    const descriptor = readString(item, 'descriptor')?.trim()
+    if (band && descriptor) {
+      result.push({ band, descriptor })
+    }
+  }
+  return result.length > 0 ? result : null
+}
+
+function normalizePaperCriterion(
+  value: unknown,
+  fallback: PaperQuestion['criteria'][number] | undefined,
+  index: number,
+): PaperQuestion['criteria'][number] {
+  if (!isRecord(value)) {
+    return (
+      fallback ?? {
+        name: '',
+        description: null,
+        maxScore: 0,
+        weight: 0,
+        bloomLevel: null,
+        orderIndex: index + 1,
+      }
+    )
+  }
+  let bandDescriptors = normalizeBandDescriptors(field(value, 'bandDescriptors'))
+  let bandDescriptorsJson = readTrimmedNullable(value, 'bandDescriptorsJson')
+  if (!bandDescriptors && bandDescriptorsJson) {
+    try {
+      const parsed: unknown = JSON.parse(bandDescriptorsJson)
+      bandDescriptors = normalizeBandDescriptors(parsed)
+    } catch {
+      bandDescriptors = null
+    }
+  }
+  if (bandDescriptors && !bandDescriptorsJson) {
+    bandDescriptorsJson = JSON.stringify(bandDescriptors)
+  }
+  return {
+    name: readString(value, 'name', 'criterionName') ?? fallback?.name ?? '',
+    description: readNullableString(value, 'description') ?? fallback?.description ?? null,
+    maxScore: readNumber(value, 'maxScore') ?? fallback?.maxScore ?? 0,
+    weight: readNumber(value, 'weight') ?? fallback?.weight ?? 0,
+    bloomLevel: readNullableString(value, 'bloomLevel') ?? fallback?.bloomLevel ?? null,
+    orderIndex: readNumber(value, 'orderIndex') ?? fallback?.orderIndex ?? index + 1,
+    ...(bandDescriptors ? { bandDescriptors } : {}),
+    ...(bandDescriptorsJson ? { bandDescriptorsJson } : {}),
+  }
+}
+
 function normalizePaperQuestion(question: PaperQuestion): PaperQuestion {
   const record = question as unknown as Record<string, unknown>
   const rawArchetype = field(record, 'archetypeCode')
@@ -80,8 +139,13 @@ function normalizePaperQuestion(question: PaperQuestion): PaperQuestion {
   const hasAudio = readBoolean(record, 'hasAudio') ?? (audioObjectKey !== null ? true : undefined)
   const itemCount = readNumber(record, 'itemCount') ?? (items ? items.length : undefined)
   const rawAuthoringConfig = field(record, 'authoringConfigJson')
+  const rawCriteria = field(record, 'criteria')
+  const criteria = Array.isArray(rawCriteria)
+    ? rawCriteria.map((item, idx) => normalizePaperCriterion(item, question.criteria?.[idx], idx))
+    : question.criteria
   return {
     ...question,
+    criteria,
     ...(rawArchetype !== undefined
       ? { archetypeCode: normalizeQuestionArchetype(rawArchetype) }
       : {}),
@@ -101,8 +165,11 @@ function normalizePaperQuestion(question: PaperQuestion): PaperQuestion {
 
 function normalizeExamPaper(paper: ExamPaper): ExamPaper {
   if (!paper || !Array.isArray(paper.questions)) return paper
+  const record = paper as unknown as Record<string, unknown>
+  const academicProgramCode = readTrimmedNullable(record, 'academicProgramCode')
   return {
     ...paper,
+    ...(academicProgramCode !== null ? { academicProgramCode } : {}),
     questions: paper.questions.map(normalizePaperQuestion),
   }
 }
@@ -223,12 +290,19 @@ function normalizeAvailableQuestionsResponse(
 
 export const examPreparationService = {
   async list(sessionId?: string, signal?: AbortSignal) {
-    return (
+    const data = (
       await apiClient.get<ExamPreparation[]>(`${root}/preparations`, {
         params: { sessionId: sessionId || undefined },
         ...(signal ? { signal } : {}),
       })
     ).data
+    return Array.isArray(data)
+      ? data.map((prep) => {
+          const record = prep as unknown as Record<string, unknown>
+          const academicProgramCode = readTrimmedNullable(record, 'academicProgramCode')
+          return academicProgramCode !== null ? { ...prep, academicProgramCode } : prep
+        })
+      : []
   },
   async request(
     sessionId: string,

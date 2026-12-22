@@ -1,3 +1,5 @@
+import { useIncidentCount } from '@/hooks/useIncidentCenter'
+import { IncidentCenter } from '@/components/examination-officer/IncidentCenter'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw, ScanSearch, Users } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -26,7 +28,10 @@ const SELECTOR_PAGE_SIZE = 12
 
 type MonitorTabValue = 'in_progress' | 'scheduled' | 'completed' | 'ALL'
 
-function isDateWithinSemester(isoOrDate: string | null | undefined, semester: SemesterOption): boolean {
+function isDateWithinSemester(
+  isoOrDate: string | null | undefined,
+  semester: SemesterOption,
+): boolean {
   if (!isoOrDate || !semester.startDate || !semester.endDate) return false
   const datePart = isoOrDate.slice(0, 10)
   return datePart >= semester.startDate.slice(0, 10) && datePart <= semester.endDate.slice(0, 10)
@@ -56,6 +61,36 @@ function getMonitorPriorityRank(shift: ExamShift): number {
 }
 
 export function ExaminationOfficerMonitorSelectorPage() {
+  const [params, setParams] = useSearchParams()
+  const pending = useIncidentCount()
+  const activeTab = params.get('tab') === 'incidents' ? 'incidents' : 'rooms'
+  const selectTab = (tab: string) => {
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      next.delete('incident')
+      if (tab === 'incidents') next.set('tab', tab)
+      else next.delete('tab')
+      return next
+    })
+  }
+  return (
+    <div className={eoUi.page}>
+      <StatusTabs
+        variant="pills"
+        label="Giám sát phòng thi"
+        value={activeTab}
+        onChange={selectTab}
+        options={[
+          { value: 'rooms', label: 'Phòng thi' },
+          { value: 'incidents', label: 'Xử lý sự cố', count: pending },
+        ]}
+      />
+      {activeTab === 'incidents' ? <IncidentCenter /> : <RoomSelector />}
+    </div>
+  )
+}
+
+function RoomSelector() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
@@ -102,9 +137,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
     const loadedShifts = shiftsResult.status === 'fulfilled' ? shiftsResult.value : []
     const loadedSessions = sessionsResult.status === 'fulfilled' ? sessionsResult.value : []
     const sortedSemesters =
-      semestersResult.status === 'fulfilled'
-        ? sortSemestersNewestFirst(semestersResult.value)
-        : []
+      semestersResult.status === 'fulfilled' ? sortSemestersNewestFirst(semestersResult.value) : []
 
     if (shiftsResult.status === 'fulfilled') {
       setShifts(loadedShifts)
@@ -133,8 +166,7 @@ export function ExaminationOfficerMonitorSelectorPage() {
         setSemesterFallbackNotice('')
       } else if (requested) {
         const matched = sortedSemesters.find(
-          (item) =>
-            item.id === requested || item.code.toLowerCase() === requested.toLowerCase(),
+          (item) => item.id === requested || item.code.toLowerCase() === requested.toLowerCase(),
         )
         if (matched) {
           resolvedSemesterFilter = matched.id
@@ -198,16 +230,11 @@ export function ExaminationOfficerMonitorSelectorPage() {
     }
   }, [load])
 
-  const sessionsById = useMemo(
-    () => new Map(sessions.map((item) => [item.id, item])),
-    [sessions],
-  )
+  const sessionsById = useMemo(() => new Map(sessions.map((item) => [item.id, item])), [sessions])
 
   const activeSemester = useMemo(
     () =>
-      semesterFilter === 'ALL'
-        ? undefined
-        : semesters.find((item) => item.id === semesterFilter),
+      semesterFilter === 'ALL' ? undefined : semesters.find((item) => item.id === semesterFilter),
     [semesterFilter, semesters],
   )
 
@@ -440,7 +467,10 @@ export function ExaminationOfficerMonitorSelectorPage() {
             const isLive = shift.status.trim().toLowerCase() === 'in_progress'
             const assignedCount = shift.assignedTicketsCount ?? 0
             const maxSeats = shift.maxSeats ?? 24
-            const fillRatio = Math.min(100, Math.round((assignedCount / Math.max(1, maxSeats)) * 100))
+            const fillRatio = Math.min(
+              100,
+              Math.round((assignedCount / Math.max(1, maxSeats)) * 100),
+            )
             return (
               <article
                 key={shift.id}

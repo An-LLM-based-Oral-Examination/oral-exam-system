@@ -213,7 +213,10 @@ public sealed class CheckInExamTicketCommandHandler : IRequestHandler<CheckInExa
                             {
                                 var canEnterSyncOnly = request.SealedRetry
                                     && await CanEnterSyncOnlyAsync(ticket, ct);
-                                ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : "HOLD";
+                                // Only the original bound device may recover a sealed submission after expiry.
+                                var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
+                                var expiredRetry = request.SealedRetry && deadline.HasValue && nowUtc >= deadline.Value;
+                                ticket.ResumeState = canEnterSyncOnly ? "SYNC_ONLY" : expiredRetry ? "SEALED_SYNC" : "HOLD";
                             }
                             await SaveTicketWithExamCodeAsync(ticket, ct);
 

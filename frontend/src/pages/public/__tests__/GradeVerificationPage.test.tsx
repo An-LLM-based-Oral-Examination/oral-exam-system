@@ -150,4 +150,53 @@ describe('GradeVerificationPage (Public MF-04 QR PKI Verification)', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Không tìm thấy chứng thư bảng điểm hợp lệ/)
     })
   })
+
+  it('hides student PII table and shows privacy notice when public lookup returns isPiiRedacted=true', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'VALID',
+          university: 'Trường Đại học FPT - Phân hiệu TP.HCM',
+          digitalSignatureIssuer: 'FPTU Examination Board SHA-256 Cryptographic Seal',
+          certificateHash: VALID_HASH,
+          certificateThumbprint: null,
+          certificateSignedAt: '2026-11-25T08:00:00Z',
+          isTampered: false,
+          shiftId: 'shift-1',
+          shiftName: 'Ca 1 - 402',
+          roomLab: '402',
+          sessionTitle: 'ENT001 · FA26',
+          courseCode: 'ENT001',
+          courseName: 'Entrepreneurship',
+          semesterCode: 'FA26',
+          examDate: '2026-11-25',
+          shiftStartTime: '2026-11-25T07:00:00Z',
+          shiftEndTime: '2026-11-25T08:00:00Z',
+          proctorName: '',
+          totalStudents: 24,
+          lockedTicketsCount: 24,
+          isFullyLocked: true,
+          isPiiRedacted: true,
+          verifiedAtUtc: '2026-11-25T08:10:00Z',
+          studentScores: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+
+    render(
+      <MemoryRouter initialEntries={[`/verify/grades/${VALID_HASH}`]}>
+        <Routes>
+          <Route path="/verify/grades/:certificateHash" element={<GradeVerificationPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/Đã bảo vệ PII/)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/24 \/ 24 thí sinh đã khóa cứng/)).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Đăng nhập để xem bảng điểm theo phân quyền/i })).toBeInTheDocument()
+  })
 })

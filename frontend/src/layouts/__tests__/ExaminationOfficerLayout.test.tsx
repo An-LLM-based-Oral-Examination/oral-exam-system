@@ -14,6 +14,18 @@ vi.mock('@/hooks/useStudentNotifications', () => ({
 }))
 
 const originalInnerWidth = window.innerWidth
+vi.mock('@/services/incidentCenter.service', () => ({ incidentSummary: async () => [] }))
+vi.mock('@/services/signalr.service', () => ({
+  createAntiCheatHubConnection: () => ({
+    start: async () => {},
+    stop: async () => {},
+    invoke: async () => {},
+    on: vi.fn(),
+    off: vi.fn(),
+    onreconnected: vi.fn(),
+    onclose: vi.fn(),
+  }),
+}))
 const originalMatchMedia = window.matchMedia
 
 function mockResponsiveViewport(initialWidth: number) {

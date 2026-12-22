@@ -29,6 +29,7 @@ vi.mock('@/services/officialExam.service', () => ({
     getShifts: vi.fn(),
     getExamStructures: vi.fn(),
     createSession: vi.fn(),
+    deleteSession: vi.fn(),
     createShift: vi.fn(),
     batchOpenShifts: vi.fn(),
     previewCandidateImport: vi.fn(),
@@ -56,6 +57,7 @@ const getSessions = vi.mocked(officialExamService.getSessions)
 const getShifts = vi.mocked(officialExamService.getShifts)
 const getExamStructures = vi.mocked(officialExamService.getExamStructures)
 const createSession = vi.mocked(officialExamService.createSession)
+const deleteSession = vi.mocked(officialExamService.deleteSession)
 const createShift = vi.mocked(officialExamService.createShift)
 const batchOpenShifts = vi.mocked(officialExamService.batchOpenShifts)
 const previewCandidateImport = vi.mocked(officialExamService.previewCandidateImport)
@@ -133,41 +135,60 @@ const courseLecturers = [
 ]
 
 describe('ExaminationOfficerExamManagementPage', () => {
+  const dialogName = /Thiết lập đợt thi và ca\/phòng|Thêm ca\/phòng vào đợt thi/
+  const actionName = /Thiết lập đợt thi (đầu tiên|mới)|Mở đợt thi .* tạo .* ca|Thêm .* ca vào đợt thi/i
+
   const enterFirstCourse = async () => {
-    const enterBtn = await screen.findByRole('button', { name: /Vào môn thi|Mở kỳ thi/i })
+    const enterBtn = await screen.findByRole('button', { name: /Xem môn thi/i })
     fireEvent.click(enterBtn)
   }
 
   const openCreateDialog = async () => {
-    if (!screen.queryByRole('button', { name: 'Tạo ca thi' })) {
+    const openButtonPattern = /Thiết lập đợt thi (đầu tiên|mới)/i
+    if (screen.queryAllByRole('button', { name: openButtonPattern }).length === 0) {
       await enterFirstCourse()
     }
-    fireEvent.click(await screen.findByRole('button', { name: 'Tạo ca thi' }))
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Tạo ca thi' })).toBeInTheDocument())
+    const openButtons = await screen.findAllByRole('button', { name: openButtonPattern })
+    fireEvent.click(openButtons[openButtons.length - 1])
+    await waitFor(() => expect(screen.getByRole('dialog', { name: dialogName })).toBeInTheDocument())
   }
 
   const selectCourse = async () => {
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const dialog = within(
+      screen.getByRole('dialog', {
+        name: dialogName,
+      }),
+    )
     expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     await waitFor(() =>
-      expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+      expect(
+        dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }),
+      ).toBeInTheDocument(),
     )
   }
 
+  const defaultManualCodes = Array.from({ length: 24 }, (_, idx) => `SE1800${String(idx + 1).padStart(2, '0')}`)
+
   const goToStep2 = () => {
-    fireEvent.click(
-      within(screen.getByRole('dialog', { name: 'Tạo ca thi' })).getByRole('button', {
-        name: /Tiếp tục: Cấu hình ca & phòng/i,
-      }),
-    )
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
+    const nextButton = dialog.getByRole('button', {
+      name: /Tiếp tục: Cấu hình ca & phòng/i,
+    })
+    if (nextButton.hasAttribute('disabled')) {
+      fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
+      fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
+        target: { value: defaultManualCodes.join(', ') },
+      })
+    }
+    fireEvent.click(nextButton)
   }
 
   const goToStep3AndSubmit = async () => {
-    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    const dialog = screen.getByRole('dialog', { name: dialogName })
     const reviewButton = within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i })
     await waitFor(() => expect(reviewButton).toBeEnabled())
     fireEvent.click(reviewButton)
-    const submitButton = await within(dialog).findByRole('button', { name: 'Tạo ca thi' })
+    const submitButton = await within(dialog).findByRole('button', { name: actionName })
     fireEvent.click(submitButton)
   }
 
@@ -177,9 +198,29 @@ describe('ExaminationOfficerExamManagementPage', () => {
     listSemesters.mockResolvedValue([semester])
     listSemesterCourseOfferings.mockResolvedValue([offering])
     getSessions.mockResolvedValue([existingSession])
+    createSession.mockResolvedValue(existingSession)
     getShifts.mockResolvedValue([])
     getExamStructures.mockResolvedValue([])
     getCourseLecturers.mockResolvedValue(courseLecturers)
+    addSessionCandidates.mockResolvedValue({
+      sessionId: 'session-1',
+      examAttemptType: 'FE',
+      addedCount: defaultManualCodes.length,
+      addedStudentCodes: defaultManualCodes,
+      alreadyExistsStudentCodes: [],
+      notFoundStudentCodes: [],
+      totalCandidateCount: defaultManualCodes.length,
+      recommendedTotalRooms: 1,
+      addedAt: '2026-10-01T00:00:00Z',
+    })
+    autoAllocateStudents.mockResolvedValue({
+      sessionId: 'session-1',
+      dryRun: false,
+      totalEligibleStudents: defaultManualCodes.length,
+      previouslyAllocatedCount: 0,
+      newlyAllocatedCount: defaultManualCodes.length,
+      shiftGroups: [],
+    })
     getShiftStaffCandidates.mockResolvedValue({
       proctors: [],
       examiners: [],
@@ -196,6 +237,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       isActive: true,
     })
     createSession.mockResolvedValue(existingSession)
+    deleteSession.mockResolvedValue(undefined)
     createShift.mockResolvedValue({
       id: 'shift-1',
       sessionId: 'session-1',
@@ -227,11 +269,11 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     // Level 1: Course-first list does not expose top-level Tạo ca thi before entering a course
     await waitFor(() => expect(screen.getByText('PRN231')).toBeInTheDocument())
-    expect(screen.queryByRole('button', { name: 'Tạo ca thi' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: actionName })).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Học kỳ/)).not.toBeInTheDocument()
     await openCreateDialog()
     await waitFor(() => expect(screen.getByLabelText(/Học kỳ/)).toHaveValue('semester-1'))
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
     expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     expect(dialog.getByText(/PRN231 —/)).toBeInTheDocument()
     expect(dialog.queryByText(/Sinh viên dự kiến/i)).not.toBeInTheDocument()
@@ -250,7 +292,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await openCreateDialog()
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }))
 
-    expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument()
     expect(createShift).not.toHaveBeenCalled()
   })
 
@@ -406,7 +448,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
   })
 
-  it('reuses the matching technical session before creating a shift', async () => {
+  it('opens the missing RE attempt from the course workspace CTA', async () => {
     render(
       <MemoryRouter>
         <ExaminationOfficerExamManagementPage />
@@ -450,9 +492,15 @@ describe('ExaminationOfficerExamManagementPage', () => {
         }),
       ),
     )
-    expect(screen.getByRole('dialog', { name: 'Tạo ca thi thành công' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: /Đợt thi và ca\/phòng đã tạo|Ca\/phòng đã thêm/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Đã hiểu' })).toBeInTheDocument()
-    expect(createSession).not.toHaveBeenCalled()
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courseId: 'course-1',
+        semesterId: 'semester-1',
+        examAttemptType: 'RE',
+      }),
+    )
   })
 
   it('creates a technical session from the backend course configuration when no matching session exists', async () => {
@@ -532,7 +580,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     for (const invalidValue of ['0', '-5', '12.5', '41']) {
       fireEvent.change(maxSeatsInput, { target: { value: invalidValue } })
       fireEvent.click(
-        within(screen.getByRole('dialog', { name: 'Tạo ca thi' })).getByRole('button', {
+        within(screen.getByRole('dialog', { name: dialogName })).getByRole('button', {
           name: /Tiếp tục: Xem lại/i,
         }),
       )
@@ -720,7 +768,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
 
     // Thêm Ca 2 (tự nối giờ sau Ca 1 + 15 phút) và copy phòng/nhân sự từ Ca 1
-    fireEvent.click(screen.getByRole('button', { name: /Thêm ca/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm ca' }))
     expect(screen.getByLabelText(/Tên ca/)).toHaveValue('Ca 2')
     expect(screen.getByLabelText(/Bắt đầu/)).toHaveValue('2026-11-20T09:15')
     expect(screen.getByLabelText(/Kết thúc/)).toHaveValue('2026-11-20T10:15')
@@ -895,7 +943,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await enterFirstCourse()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: actionName })).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: /Khởi tạo đợt thi/i })).not.toBeInTheDocument()
 
     await openCreateDialog()
@@ -919,7 +967,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
 
-    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    const dialog = screen.getByRole('dialog', { name: dialogName })
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
     const assignSetsToggle = within(dialog).getByRole('checkbox', {
       name: /Phát bộ đề đã bàn giao ngay khi chia phòng/i,
@@ -928,7 +976,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(assignSetsToggle)
     expect(assignSetsToggle).not.toBeChecked()
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo ca thi' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: actionName }))
 
     await waitFor(() =>
       expect(autoAllocateStudents).toHaveBeenCalledWith('session-1', {
@@ -1046,7 +1094,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
       fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
 
-      const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+      const dialog = screen.getByRole('dialog', { name: dialogName })
       fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
 
       expect(
@@ -1063,7 +1111,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       ).toBeInTheDocument()
       expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
 
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo ca thi' }))
+      fireEvent.click(within(dialog).getByRole('button', { name: actionName }))
 
       await waitFor(() =>
         expect(autoAllocateStudents).toHaveBeenCalledWith('session-1', {
@@ -1133,12 +1181,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
 
-    fireEvent.click(screen.getByRole('button', { name: /Thêm ca/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm ca' }))
     fireEvent.click(screen.getByRole('button', { name: /Dùng lại từ Ca 1/i }))
 
-    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    const dialog = screen.getByRole('dialog', { name: dialogName })
     fireEvent.click(within(dialog).getByRole('button', { name: /Tiếp tục: Xem lại/i }))
-    const submitBtn = () => within(dialog).getByRole('button', { name: 'Tạo ca thi' })
+    const submitBtn = () => within(dialog).getByRole('button', { name: actionName })
 
     const toastErrorSpy = vi.spyOn(toast, 'error')
     try {
@@ -1189,7 +1237,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       expect(screen.getAllByRole('option', { name: /Giám thị 1/ })).not.toHaveLength(0),
     )
 
-    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    const dialog = screen.getByRole('dialog', { name: dialogName })
     const fields = within(dialog)
     fireEvent.click(fields.getByRole('button', { name: /Thêm phòng/i }))
     await waitFor(() => {
@@ -1365,7 +1413,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await openCreateDialog()
     await selectCourse()
 
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
     fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
     expect(await dialog.findByText('SE180111')).toBeInTheDocument()
 
@@ -1425,7 +1473,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await openCreateDialog()
     await selectCourse()
 
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
     fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
 
     // Locked course stays preserved without redundant #exam-course select and shows warning because SU26 does not offer PRN231
@@ -1439,7 +1487,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
 
     // Close dialog -> navigate back to Course-First list -> main grid still displays FA26 offering PRN231 (not overwritten by SU26 SWT301)
     fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /Danh sách môn/i }))
     expect(await screen.findByText('PRN231')).toBeInTheDocument()
     expect(screen.queryByText('SWT301')).not.toBeInTheDocument()
@@ -1468,7 +1516,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await openCreateDialog()
     await selectCourse()
 
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
     fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
 
     // > 200 MSSVs blocks Step 1 progression immediately
@@ -1527,17 +1575,17 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await selectCourse()
 
     // Cancel clears manual selection so it does not leak into a reopened dialog
-    let dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    let dialog = within(screen.getByRole('dialog', { name: dialogName }))
     fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
     fireEvent.change(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi'), {
       target: { value: 'SE180888' },
     })
     fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument())
 
     await openCreateDialog()
     await selectCourse()
-    dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    dialog = within(screen.getByRole('dialog', { name: dialogName }))
     fireEvent.click(dialog.getByRole('tab', { name: /Thêm thủ công/i }))
     expect(dialog.getByLabelText('Nhập nhanh MSSV khi tạo ca thi')).toHaveValue('')
 
@@ -1550,7 +1598,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     expect(await dialog.findByText(/Tạm mất kết nối máy chủ/i)).toBeInTheDocument()
     expect(addSessionCandidates).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(dialog.getByRole('button', { name: 'Tạo ca thi' }))
+    fireEvent.click(dialog.getByRole('button', { name: actionName }))
     await waitFor(() => expect(autoAllocateStudents).toHaveBeenCalledTimes(1))
     expect(addSessionCandidates).toHaveBeenCalledTimes(1)
   })
@@ -1584,7 +1632,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     await openCreateDialog()
     await selectCourse()
 
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
     fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
     // Switch right back to FA26 while SU26 request is still in-flight
     fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-1' } })
@@ -1601,8 +1649,9 @@ describe('ExaminationOfficerExamManagementPage', () => {
     ])
 
     await waitFor(() =>
-      expect(dialog.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+      expect(dialog.queryByText(/Đang tải danh sách môn/i)).not.toBeInTheDocument(),
     )
+    expect(dialog.getByText(/Danh sách thí sinh dự thi/i)).toBeInTheDocument()
     expect(dialog.queryByLabelText(/Môn thi trong học kỳ/)).not.toBeInTheDocument()
     goToStep2()
     await waitFor(() =>
@@ -1613,12 +1662,12 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(dialog.getByRole('button', { name: /Quay lại/i }))
     fireEvent.change(dialog.getByLabelText(/Học kỳ/), { target: { value: 'semester-2' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tạo ca thi' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument())
 
     await openCreateDialog()
-    const reopened = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
+    const reopened = within(screen.getByRole('dialog', { name: dialogName }))
     await waitFor(() =>
-      expect(reopened.getByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeEnabled(),
+      expect(reopened.getByText(/Danh sách thí sinh dự thi/i)).toBeInTheDocument(),
     )
     expect(reopened.queryByText(/Đang tải danh sách môn/i)).not.toBeInTheDocument()
   })
@@ -1635,7 +1684,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     goToStep2()
     await waitFor(() => expect(screen.getByLabelText(/Giám thị/)).toBeEnabled())
 
-    const dialog = screen.getByRole('dialog', { name: 'Tạo ca thi' })
+    const dialog = screen.getByRole('dialog', { name: dialogName })
     fireEvent.change(screen.getByLabelText(/Tên ca/), { target: { value: 'Ca 1' } })
     fireEvent.change(screen.getByLabelText(/Tên phòng/), { target: { value: 'Phòng 101' } })
     fireEvent.change(screen.getByLabelText(/Bắt đầu/), { target: { value: '2026-11-20T08:00' } })
@@ -1648,29 +1697,47 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.click(reviewButton)
 
     expect(await within(dialog).findByText(/Xác nhận thông tin trước khi tạo/i)).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Tạo ca thi' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: actionName })).toBeInTheDocument()
     expect(createShift).not.toHaveBeenCalled()
     expect(batchOpenShifts).not.toHaveBeenCalled()
   })
 
-  it('blocks creating duplicate FE shifts from the outer modal and directs officer into the existing FE session', async () => {
-    getShifts.mockResolvedValue([
-      {
-        id: 'existing-fe-shift',
-        sessionId: 'session-1',
-        shiftName: 'Ca 1',
-        roomLab: 'Phòng 101',
-        startTime: '2026-11-20T08:00:00.000Z',
-        endTime: '2026-11-20T09:00:00.000Z',
-        proctorUserId: 'proctor-1',
-        examinerUserId: 'examiner-1',
-        proctorName: 'Nguyễn Giám thị',
-        examinerName: 'Nguyễn Giám khảo',
-        status: 'scheduled',
-        maxSeats: 24,
-        assignedTicketsCount: 3,
-      },
-    ])
+  it('exposes a contextual add-shift entry for an existing attempt', async () => {
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await enterFirstCourse()
+    const addShiftLink = await screen.findByRole('link', { name: /Thêm ca\/phòng/i })
+    expect(addShiftLink).toHaveAttribute('href', '/examination-officer/exams/session-1?step=2')
+  })
+
+  it('hides and deletes a provisional Excel preview session when the user cancels Step 1 without creating', async () => {
+    getSessions.mockResolvedValue([])
+    const provisionalSession = {
+      ...existingSession,
+      id: 'session-provisional-1',
+      title: 'PRN231 · FA26 · Thi thật 2026-10-01',
+    }
+    createSession.mockResolvedValueOnce(provisionalSession)
+    previewCandidateImport.mockResolvedValueOnce({
+      sessionId: provisionalSession.id,
+      examAttemptType: 'FE',
+      mode: 'REPLACE',
+      totalRows: 2,
+      validCount: 2,
+      invalidCount: 0,
+      duplicateCount: 0,
+      canCommit: true,
+      existingCandidateCount: 0,
+      projectedTotalCandidates: 2,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 1,
+      issues: [],
+      rows: [],
+    })
 
     render(
       <MemoryRouter>
@@ -1679,19 +1746,55 @@ describe('ExaminationOfficerExamManagementPage', () => {
     )
 
     await openCreateDialog()
-    const dialog = within(screen.getByRole('dialog', { name: 'Tạo ca thi' }))
-    expect(
-      await dialog.findByText(/Môn PRN231 đã có đợt Thi lần 1 đang mở/i),
-    ).toBeInTheDocument()
-    expect(
-      dialog.getAllByRole('button', { name: /Vào chi tiết Thi lần 1 để thêm ca/i }).length,
-    ).toBeGreaterThanOrEqual(1)
-    expect(dialog.queryByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i })).toBeNull()
+    await selectCourse()
 
-    // Bấm chuyển nhanh sang Thi lại (RE) -> mở khóa lại Bước 1 -> Bước 2
-    fireEvent.click(dialog.getByRole('button', { name: /Mở đợt Thi lại/i }))
-    expect(
-      await dialog.findByRole('button', { name: /Tiếp tục: Cấu hình ca & phòng/i }),
-    ).toBeEnabled()
+    const dialog = within(screen.getByRole('dialog', { name: dialogName }))
+    const excelFile = new File(['student_code\nSE180001\nSE180002'], 'roster.csv', {
+      type: 'text/csv',
+    })
+    fireEvent.change(dialog.getByLabelText('Chọn tệp Excel danh sách thí sinh'), {
+      target: { files: [excelFile] },
+    })
+
+    expect(await dialog.findByText(/Hợp lệ: 2 thí sinh/)).toBeInTheDocument()
+    // Provisional session must NOT appear on the page before submit
+    expect(screen.queryByText(provisionalSession.title)).not.toBeInTheDocument()
+
+    // Cancelling the dialog deletes the provisional session and leaves no orphan session on screen
+    fireEvent.click(dialog.getByRole('button', { name: 'Hủy' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: dialogName })).not.toBeInTheDocument(),
+    )
+    expect(deleteSession).toHaveBeenCalledWith(provisionalSession.id)
+    expect(screen.queryByText(provisionalSession.title)).not.toBeInTheDocument()
+  })
+
+  it('automatically hides and cleans up an abandoned provisional session after a hard reload (Ctrl+F5)', async () => {
+    const abandonedSession = {
+      ...existingSession,
+      id: 'session-abandoned-reload',
+      title: 'PRN231 · FA26 · Thi thật 2026-10-01',
+      candidateCount: 0,
+      allocatedCandidateCount: 0,
+      activeShiftCount: 0,
+    }
+    window.localStorage.setItem(
+      'eo_provisional_exam_session_ids',
+      JSON.stringify([abandonedSession.id]),
+    )
+    getSessions.mockResolvedValue([abandonedSession])
+    getShifts.mockResolvedValue([])
+
+    render(
+      <MemoryRouter>
+        <ExaminationOfficerExamManagementPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(deleteSession).toHaveBeenCalledWith(abandonedSession.id))
+    expect(screen.queryByText(abandonedSession.title)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(window.localStorage.getItem('eo_provisional_exam_session_ids')).toBeNull(),
+    )
   })
 })

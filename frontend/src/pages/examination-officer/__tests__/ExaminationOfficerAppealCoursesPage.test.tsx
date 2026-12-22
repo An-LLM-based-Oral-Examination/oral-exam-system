@@ -169,4 +169,55 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     fireEvent.change(screen.getByLabelText('Tìm mã môn hoặc tên môn'), { target: { value: 'Do an' } })
     expect(courseCard).toBeInTheDocument()
   })
+
+  it('distinguishes ASSIGNED_TO_LECTURER as Đang chấm lại and reserves Đã xong for fully finalized courses', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([
+      makeAppeal('assigned-1', 'session-fa-1', 'ASSIGNED_TO_LECTURER'),
+      makeAppeal('done-1', 'session-done', 'APPROVED'),
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      makeSession('session-fa-1', 'course-swd', 'SWD392', 'Software Architecture', 'semester-fa'),
+      makeSession('session-done', 'course-prn', 'PRN231', '.NET Backend', 'semester-fa'),
+    ])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('link', { name: /SWD392.*Đang chấm lại: 1/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /PRN231.*Đã xong/ })).toBeInTheDocument()
+
+    const filterGroup = screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })
+    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Đang chấm lại' }))
+    expect(screen.getByRole('link', { name: /SWD392/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
+
+    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Đã xong' }))
+    expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /SWD392/ })).not.toBeInTheDocument()
+  })
+
+  it('lists unmatched appeals cleanly without showing contradictory empty copy or confidential reasons', async () => {
+    vi.mocked(appealsService.list).mockResolvedValue([
+      makeAppeal('unmatched-1', 'session-missing', 'SUBMITTED_TO_EXAM_OFFICE'),
+    ])
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([])
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/appeals']}>
+        <ExaminationOfficerAppealCoursesPage />
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByText(/Có 1 đơn chưa đối chiếu được môn hoặc học kỳ/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/SE-unmatched-1 · Student unmatched-1/)).toBeInTheDocument()
+    expect(screen.getByText('Legacy title unmatched-1')).toBeInTheDocument()
+    expect(screen.queryByText(/Confidential reason/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Chưa có đơn phúc khảo')).not.toBeInTheDocument()
+    expect(screen.getByText('Chưa có môn học nào khớp với đơn phúc khảo')).toBeInTheDocument()
+  })
 })

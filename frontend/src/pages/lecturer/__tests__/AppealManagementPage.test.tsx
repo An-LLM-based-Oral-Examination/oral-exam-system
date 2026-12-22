@@ -221,7 +221,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(screen.queryByRole('button', { name: 'Đề xuất phân bổ tự động' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Phê duyệt quyết định cuối' })).not.toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText(/Điểm đề xuất/i), { target: { value: '8.5' } })
+    fireEvent.change(screen.getByLabelText(/Điểm chấm lại/i), { target: { value: '8.5' } })
     fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
       target: { value: 'Nghe lại bản ghi xác nhận câu trả lời đạt chuẩn CLO2.' },
     })
@@ -934,7 +934,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     expect(await screen.findByText('Phúc khảo riêng Câu 2 — thang 10')).toBeInTheDocument()
     expect(screen.getByText('Lời nói câu 2 bị phúc khảo')).toBeInTheDocument()
     expect(screen.getByText(/Giải thích thêm cơ chế Outbox\?/)).toBeInTheDocument()
-    expect(screen.getByLabelText(/Điểm đề xuất \/ chấm lại \(Câu 2 — thang 10\)/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Điểm chấm lại \(Câu 2 — thang 10\)/i)).toBeInTheDocument()
     unmount()
 
     // Kiểm tra phía EO khi chọn REJECTED: ConfirmDialog không hiện "Điểm đề xuất:"
@@ -1553,7 +1553,7 @@ describe('AppealManagementPage (Unified 5-step MF-04 Appeals)', () => {
     )
 
     expect(await screen.findByText('SE170002')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText(/Điểm đề xuất/i), { target: { value: '11' } })
+    fireEvent.change(screen.getByLabelText(/Điểm chấm lại/i), { target: { value: '11' } })
     fireEvent.change(screen.getByLabelText('Ghi chú xử lý'), {
       target: { value: 'Kiểm tra giới hạn điểm tối đa theo quy chế chấm lại.' },
     })

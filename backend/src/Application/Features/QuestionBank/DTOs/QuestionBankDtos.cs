@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using OralExamination.Application.Common;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.QuestionBank.DTOs;
@@ -58,7 +59,8 @@ public sealed record RubricCriterionDraftDto(
     decimal Weight,
     string BloomLevel,
     string Description,
-    int OrderIndex = 1
+    int OrderIndex = 1,
+    string? BandDescriptorsJson = null
 );
 
 public sealed record RubricDraftDto(
@@ -177,7 +179,8 @@ public sealed record QuestionDetailDto(
     bool HasAudio = false,
     string? AuthoringConfigJson = null,
     int ItemCount = 0,
-    List<ExamQuestionItemDto>? Items = null
+    List<ExamQuestionItemDto>? Items = null,
+    string? AcademicProgramCode = null
 );
 
 public sealed record RubricDetailDto(
@@ -195,7 +198,8 @@ public sealed record RubricCriterionDetailDto(
     decimal MaxScore,
     decimal Weight,
     string? BloomLevel,
-    int OrderIndex
+    int OrderIndex,
+    IReadOnlyList<RubricBandDescriptorDto>? BandDescriptors = null
 );
 
 public sealed record PagedResult<T>(

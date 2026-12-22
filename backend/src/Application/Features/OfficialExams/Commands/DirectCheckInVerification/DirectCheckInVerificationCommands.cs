@@ -112,7 +112,8 @@ public sealed class ConfirmDirectCheckInVerificationCommandHandler(IApplicationD
             if (ticket is null) return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.TicketNotFound);
 
             var actorIsAssignedProctor = await context.Users.AsNoTracking().AnyAsync(user =>
-                user.Id == request.ActorUserId && user.IsActive && user.Role == UserRole.Proctor
+                user.Id == request.ActorUserId && user.IsActive
+                && (user.Role == UserRole.Proctor || user.Role == UserRole.Lecturer)
                 && ticket.Shift.ProctorUserId == user.Id, ct);
             if (!actorIsAssignedProctor)
                 return Result<DirectCheckInVerificationResponse>.Failure(OfficialExamErrors.Forbidden);

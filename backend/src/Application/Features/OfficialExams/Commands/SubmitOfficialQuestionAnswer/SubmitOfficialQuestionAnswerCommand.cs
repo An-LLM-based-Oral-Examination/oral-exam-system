@@ -26,4 +26,6 @@ public sealed record SubmitOfficialQuestionAnswerCommand(
     string? RecordingLeaseToken = null,
     bool EnableTakeSelection = false,
     int? LocalRecordingCount = null,
-    int? ConfirmedTakeNumber = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;
+    int? ConfirmedTakeNumber = null,
+    IReadOnlyList<DateTimeOffset?>? LocalTakeTimesUtc = null,
+    OfflineSeal? Seal = null) : IRequest<Result<SubmitOfficialQuestionAnswerResponse>>;

@@ -13,6 +13,7 @@ public partial class RubricCriterion
     public decimal Weight { get; set; }
     public string? BloomLevel { get; set; }
     public int OrderIndex { get; set; } = 1;
+    public string? BandDescriptorsJson { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public virtual Rubric Rubric { get; set; } = null!;

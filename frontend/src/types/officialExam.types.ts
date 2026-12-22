@@ -4,6 +4,7 @@ import type {
   KioskQuestionItemDto,
   KioskWritingDraftStateDto,
   QuestionArchetype,
+  RubricBandDescriptor,
   SlotGradingMode,
 } from '@/types/mf04V3.types'
 
@@ -70,6 +71,7 @@ export interface AuditCriterionEvidenceItem {
   aiScore: number | null
   auditedScore: number | null
   comment: string | null
+  bandDescriptors?: RubricBandDescriptor[] | null
 }
 
 export interface PronunciationPhonemeIssueEvidence {
@@ -154,6 +156,8 @@ export interface AuditMainSubmissionItem {
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
   pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
+  clozeMissingEndingScorePercent?: number | null
+  clozeFullCreditAccuracyThreshold?: number | null
 }
 
 export interface AuditFollowUpEvidenceItem {
@@ -170,6 +174,7 @@ export interface AuditFollowUpEvidenceItem {
   finalScore: number | null
   cotTrace: string | null
   dualModelGrading?: DualModelGradingSummary | null
+  criterionDetails?: AuditCriterionEvidenceItem[] | null
   timelineMarkers?: EvidenceTimelineMarker[]
   pronunciationAssessment?: PronunciationAssessmentEvidence | null
   pronunciationAssessmentStatus?: PronunciationAssessmentStatus | null
@@ -266,6 +271,7 @@ export interface ExamSet {
   structureId: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   sessionId: string | null
   createdBy: string | null
   setCode: string
@@ -420,6 +426,7 @@ export interface ExamShift {
   roomLab: string
   startTime: string
   endTime: string
+  extendedEndTime?: string | null
   proctorUserId: string | null
   examinerUserId: string | null
   examinerName: string | null
@@ -575,18 +582,12 @@ export interface BulkExamTicketImportCommitResult {
   tickets: ExamTicket[]
 }
 
-export interface KioskRecordingTakeDto {
-  takeNumber: number
-  playbackUrl: string | null
-}
-
 export interface KioskRecordingStateDto {
   questionItemId: string | null
   recordingCount: number
   playbackUrl: string | null
   selectedTakeNumber: number
   isFinalized: boolean
-  takes?: KioskRecordingTakeDto[] | null
 }
 
 export interface WorkstationExamQuestion {

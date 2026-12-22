@@ -81,8 +81,6 @@ public interface IApplicationDbContext
     /// </summary>
     Task<IAsyncDisposable?> BeginShiftAllocationLockScopeAsync(Guid shiftId, CancellationToken cancellationToken = default);
 
-    Task LockRecordingQuotaAsync(Guid sessionId, Guid studentId, CancellationToken ct) => Task.CompletedTask;
-
     Task<T> ExecuteTicketDecisionAsync<T>(Guid ticketId, Func<CancellationToken, Task<T>> decision, CancellationToken cancellationToken = default);
     /// <summary>Serialize and atomically persist a mock start for one student/course/Vietnam day.</summary>
     Task<T> ExecuteMockExamStartAsync<T>(Guid studentId, Guid courseId, DateOnly quotaDate, Func<CancellationToken, Task<T>> start, CancellationToken cancellationToken = default);

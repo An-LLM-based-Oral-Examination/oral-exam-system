@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.QuestionBank.DTOs;
@@ -37,6 +38,7 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
         var question = await _context.ExamQuestions
             .AsNoTracking()
             .Include(q => q.Course)
+                .ThenInclude(c => c.AcademicProgram)
             .Include(q => q.Clo)
             .Include(q => q.Rubric)
                 .ThenInclude(r => r.Criteria)
@@ -52,6 +54,7 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             practiceQuestion = await _context.PracticeQuestions
                 .AsNoTracking()
                 .Include(q => q.Course)
+                    .ThenInclude(c => c.AcademicProgram)
                 .Include(q => q.Clo)
                 .Include(q => q.Rubric)
                     .ThenInclude(r => r.Criteria)
@@ -186,7 +189,8 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             HasAudio: !string.IsNullOrWhiteSpace(question.AudioObjectKey),
             AuthoringConfigJson: question.AuthoringConfigJson,
             ItemCount: itemDtos.Count,
-            Items: itemDtos
+            Items: itemDtos,
+            AcademicProgramCode: question.Course?.AcademicProgram?.Code
         );
     }
 
@@ -228,7 +232,8 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
             HasAudio: false,
             AuthoringConfigJson: null,
             ItemCount: 0,
-            Items: []
+            Items: [],
+            AcademicProgramCode: question.Course?.AcademicProgram?.Code
         );
     }
 
@@ -260,7 +265,8 @@ public sealed class GetQuestionByIdQueryHandler : IRequestHandler<GetQuestionByI
                 c.MaxScore,
                 c.Weight,
                 c.BloomLevel,
-                c.OrderIndex
+                c.OrderIndex,
+                RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)
             ))
             .ToList() ?? new List<RubricCriterionDetailDto>();
 

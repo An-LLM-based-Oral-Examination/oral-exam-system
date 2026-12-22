@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.QuestionBank.DTOs;
@@ -108,18 +109,26 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 if (await HasQuestionUsageAsync(request.QuestionId, exam is not null, cancellationToken))
                     return Result<Guid>.Failure("CONFLICT: Câu hỏi đã được sử dụng nên không thể sửa.");
                 var questionSource = exam is not null ? exam.Source : practice!.Source;
-                var (error, existingRubric) = await ValidateDraftAsync(
+                var validation = await ValidateDraftAsync(
                     request.Draft,
                     courseId,
                     questionSource,
                     exam is not null,
+                    exam?.QuestionTypeId,
+                    exam?.Items,
+                    exam?.RubricId,
                     cancellationToken);
-                if (error is not null) return Result<Guid>.Failure($"VALIDATION: {error}");
+                if (validation.Error is not null) return Result<Guid>.Failure($"VALIDATION: {validation.Error}");
                 var draft = request.Draft!;
                 Rubric rubric;
-                if (existingRubric is not null)
+                if (validation.ExistingRubric is not null)
                 {
-                    rubric = existingRubric;
+                    rubric = validation.ExistingRubric;
+                }
+                else if (validation.AutoSynthesizedRubric is not null)
+                {
+                    rubric = validation.AutoSynthesizedRubric;
+                    _context.Rubrics.Add(rubric);
                 }
                 else
                 {
@@ -131,11 +140,11 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 {
                     exam.Title = draft.Title.Trim();
                     exam.Content = draft.Content.Trim();
-                    exam.SampleAnswer = draft.SampleAnswer.Trim();
+                    exam.SampleAnswer = validation.SampleAnswer;
                     exam.KeyPoints = JsonSerializer.Serialize(draft.KeyPoints);
-                    exam.Difficulty = draft.Difficulty;
-                    exam.BloomLevel = draft.BloomLevel;
-                    exam.CloId = draft.CloId;
+                    exam.Difficulty = validation.Difficulty;
+                    exam.BloomLevel = validation.BloomLevel;
+                    exam.CloId = validation.CloId;
                     if (draft.QuestionTypeId.HasValue && draft.QuestionTypeId.Value != Guid.Empty)
                     {
                         exam.QuestionTypeId = draft.QuestionTypeId.Value;
@@ -196,9 +205,9 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     practice.Content = draft.Content.Trim();
                     practice.SampleAnswer = draft.SampleAnswer.Trim();
                     practice.KeyPoints = JsonSerializer.Serialize(draft.KeyPoints);
-                    practice.Difficulty = draft.Difficulty;
-                    practice.BloomLevel = draft.BloomLevel;
-                    practice.CloId = draft.CloId;
+                    practice.Difficulty = validation.Difficulty;
+                    practice.BloomLevel = validation.BloomLevel;
+                    practice.CloId = validation.CloId;
                     if (draft.HasFollowUp.HasValue)
                     {
                         practice.HasFollowUp = draft.HasFollowUp.Value;
@@ -319,31 +328,101 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         }
     }
 
-    private async Task<(string? Error, Rubric? ExistingRubric)> ValidateDraftAsync(
+    private sealed record ValidatedDraftResult(
+        string? Error,
+        Rubric? ExistingRubric,
+        string Difficulty = "",
+        string BloomLevel = "",
+        Guid? CloId = null,
+        string SampleAnswer = "",
+        Rubric? AutoSynthesizedRubric = null);
+
+    private async Task<ValidatedDraftResult> ValidateDraftAsync(
         UpdateQuestionDraftDto? draft,
         Guid courseId,
         string? questionSource,
         bool isExamQuestion,
+        Guid? currentQuestionTypeId,
+        ICollection<ExamQuestionItem>? currentItems,
+        Guid? currentRubricId,
         CancellationToken cancellationToken)
     {
-        if (draft is null) return ("Thiếu nội dung câu hỏi.", null);
+        if (draft is null) return new("Thiếu nội dung câu hỏi.", null);
         if (string.IsNullOrWhiteSpace(draft.Title) || draft.Title.Trim().Length > 300 ||
-            string.IsNullOrWhiteSpace(draft.Content)) return ("Tiêu đề hoặc nội dung câu hỏi không hợp lệ.", null);
-        if (string.IsNullOrWhiteSpace(draft.SampleAnswer) || draft.SampleAnswer.Trim().Length < 50)
-            return ("Câu trả lời mẫu phải có ít nhất 50 ký tự.", null);
-        if (draft.Difficulty is not (QuestionDifficulty.Easy or QuestionDifficulty.Medium or QuestionDifficulty.Hard))
-            return ("Độ khó không hợp lệ.", null);
-        if (draft.BloomLevel is not (BloomLevel.Remember or BloomLevel.Understand or BloomLevel.Apply or
-            BloomLevel.Analyze or BloomLevel.Evaluate or BloomLevel.Create)) return ("Mức Bloom không hợp lệ.", null);
+            string.IsNullOrWhiteSpace(draft.Content)) return new("Tiêu đề hoặc nội dung câu hỏi không hợp lệ.", null);
+
+        var resolvedSampleAnswer = draft.SampleAnswer?.Trim() ?? string.Empty;
+        var isClozeType = false;
+        var wasAlreadyClozeType = false;
+        if (isExamQuestion)
+        {
+            var effectiveTypeId = draft.QuestionTypeId.HasValue && draft.QuestionTypeId.Value != Guid.Empty
+                ? draft.QuestionTypeId.Value
+                : currentQuestionTypeId;
+            if (effectiveTypeId.HasValue && effectiveTypeId.Value != Guid.Empty)
+            {
+                isClozeType = await _context.CourseQuestionTypes.AsNoTracking()
+                    .AnyAsync(qt => qt.Id == effectiveTypeId.Value
+                        && qt.CourseId == courseId
+                        && qt.IsActive
+                        && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud, cancellationToken);
+                if (isClozeType)
+                {
+                    wasAlreadyClozeType = currentQuestionTypeId.HasValue
+                        && currentQuestionTypeId.Value != Guid.Empty
+                        && (currentQuestionTypeId.Value == effectiveTypeId.Value
+                            || await _context.CourseQuestionTypes.AsNoTracking()
+                                .AnyAsync(qt => qt.Id == currentQuestionTypeId.Value
+                                    && qt.CourseId == courseId
+                                    && qt.ArchetypeCode == QuestionArchetype.OralClozeReadAloud, cancellationToken));
+                    var itemWords = draft.Items is not null
+                        ? draft.Items.Where(sub => sub is not null).Select(sub => !string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? sub.ExpectedAnswer : sub.PromptText)
+                        : currentItems?.OrderBy(i => i.OrderIndex).Select(sub => !string.IsNullOrWhiteSpace(sub.ExpectedAnswer) ? sub.ExpectedAnswer : sub.PromptText);
+                    resolvedSampleAnswer = ClozeSampleAnswerHelper.EnsureValidClozeSampleAnswer(draft.SampleAnswer, itemWords)?.Trim() ?? string.Empty;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(resolvedSampleAnswer) || resolvedSampleAnswer.Length < 50)
+            return new("Câu trả lời mẫu phải có ít nhất 50 ký tự.", null);
+
+        var courseInfo = await _context.Courses
+            .AsNoTracking()
+            .Where(c => c.Id == courseId)
+            .Select(c => new
+            {
+                c.Code,
+                AcademicProgramCode = c.AcademicProgram != null ? c.AcademicProgram.Code : null
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var isEnglishCourse = SpeechCourseLanguage.IsEnglishAcademicCourse(
+            courseInfo?.AcademicProgramCode,
+            courseInfo?.Code);
+
+        var normalizedDifficulty = string.IsNullOrWhiteSpace(draft.Difficulty)
+            ? (isEnglishCourse ? QuestionDifficulty.Medium : string.Empty)
+            : draft.Difficulty.Trim().ToLowerInvariant();
+        if (normalizedDifficulty is not (QuestionDifficulty.Easy or QuestionDifficulty.Medium or QuestionDifficulty.Hard))
+            return new("Độ khó không hợp lệ.", null);
+
+        var rawBloom = string.IsNullOrWhiteSpace(draft.BloomLevel)
+            ? (isEnglishCourse ? BloomLevel.Understand : string.Empty)
+            : draft.BloomLevel.Trim();
+        var normalizedBloom = BloomLevel.All.FirstOrDefault(b =>
+            string.Equals(b, rawBloom, StringComparison.OrdinalIgnoreCase));
+        if (normalizedBloom is null)
+            return new("Mức Bloom không hợp lệ.", null);
+
         if (draft.KeyPoints is null)
-            return ("Danh sách ý chính (KeyPoints) không được để trống.", null);
+            return new("Danh sách ý chính (KeyPoints) không được để trống.", null);
 
         var normalizedSource = (questionSource ?? QuestionSource.Manual).Trim().ToLowerInvariant();
         if (!draft.ClearImage && (!string.IsNullOrWhiteSpace(draft.ImageUrl) || !string.IsNullOrWhiteSpace(draft.ImageDescription)))
         {
             if (normalizedSource != QuestionSource.Manual)
             {
-                return ("Chỉ câu hỏi do giảng viên tạo thủ công (manual) mới được phép đính kèm hình ảnh hoặc mô tả hình ảnh.", null);
+                return new("Chỉ câu hỏi do giảng viên tạo thủ công (manual) mới được phép đính kèm hình ảnh hoặc mô tả hình ảnh.", null);
             }
         }
 
@@ -351,16 +430,16 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
         {
             if (!QuestionImageUrlValidator.IsSafeImageUrl(draft.ImageUrl.Trim()))
             {
-                return (QuestionImageUrlValidator.InvalidImageUrlError, null);
+                return new(QuestionImageUrlValidator.InvalidImageUrlError, null);
             }
         }
 
         if (draft.ImageDescription is not null && draft.ImageDescription.Trim().Length > 2000)
-            return ("Mô tả hình ảnh câu hỏi không được vượt quá 2000 ký tự.", null);
+            return new("Mô tả hình ảnh câu hỏi không được vượt quá 2000 ký tự.", null);
 
         if (draft.StructureId == Guid.Empty)
         {
-            return ("StructureId không được là Guid.Empty.", null);
+            return new("StructureId không được là Guid.Empty.", null);
         }
 
         if (isExamQuestion && draft.StructureId.HasValue &&
@@ -371,30 +450,38 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     && s.StructureKind == ExamStructureKind.Official,
                 cancellationToken))
         {
-            return ("Cấu trúc đề (ExamStructure) gắn cho câu hỏi thi thật phải là Khung đề thi thật (OFFICIAL) đang hoạt động và thuộc môn học của câu hỏi.", null);
+            return new("Cấu trúc đề (ExamStructure) gắn cho câu hỏi thi thật phải là Khung đề thi thật (OFFICIAL) đang hoạt động và thuộc môn học của câu hỏi.", null);
         }
 
+        Guid? resolvedCloId = null;
         if (!draft.CloId.HasValue || draft.CloId.Value == Guid.Empty)
-            return ("Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.", null);
+        {
+            if (!isEnglishCourse)
+                return new("Câu hỏi bắt buộc phải gắn với một CLO đang hoạt động của môn học.", null);
+        }
+        else
+        {
+            if (!await _context.CourseClos.AsNoTracking().AnyAsync(
+                    c => c.Id == draft.CloId.Value && c.CourseId == courseId && c.IsActive, cancellationToken))
+                return new("CLO không hoạt động hoặc không thuộc môn học.", null);
 
-        if (!await _context.CourseClos.AnyAsync(
-                c => c.Id == draft.CloId.Value && c.CourseId == courseId && c.IsActive, cancellationToken))
-            return ("CLO không hoạt động hoặc không thuộc môn học.", null);
+            resolvedCloId = draft.CloId.Value;
+        }
 
         if (isExamQuestion)
         {
             if (draft.QuestionTypeId == Guid.Empty)
-                return ("QUESTION_TYPE_REQUIRED: QuestionTypeId không được là Guid.Empty.", null);
+                return new("QUESTION_TYPE_REQUIRED: QuestionTypeId không được là Guid.Empty.", null);
             if (draft.QuestionTypeId.HasValue && !await _context.CourseQuestionTypes.AsNoTracking().AnyAsync(
                     qt => qt.Id == draft.QuestionTypeId.Value && qt.CourseId == courseId && qt.IsActive, cancellationToken))
-                return ("Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học.", null);
+                return new("Loại câu hỏi không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học.", null);
 
             if (!draft.ClearAudio && !string.IsNullOrWhiteSpace(draft.AudioObjectKey))
             {
                 var (_, audioErrCode, audioErrMsg) = QuestionAuthoringV4Validator.ValidateAudioObjectKey(draft.AudioObjectKey, courseId);
                 if (audioErrCode is not null)
                 {
-                    return ($"{audioErrCode}: {audioErrMsg}", null);
+                    return new($"{audioErrCode}: {audioErrMsg}", null);
                 }
             }
 
@@ -403,7 +490,7 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 var (_, configErrCode, configErrMsg) = QuestionAuthoringV4Validator.ValidateAuthoringConfigJson(draft.AuthoringConfigJson);
                 if (configErrCode is not null)
                 {
-                    return ($"{configErrCode}: {configErrMsg}", null);
+                    return new($"{configErrCode}: {configErrMsg}", null);
                 }
             }
 
@@ -412,12 +499,14 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 var (_, itemsErrCode, itemsErrMsg) = QuestionAuthoringV4Validator.ValidateAndBuildItems(Guid.Empty, courseId, draft.Items);
                 if (itemsErrCode is not null)
                 {
-                    return ($"{itemsErrCode}: {itemsErrMsg}", null);
+                    return new($"{itemsErrCode}: {itemsErrMsg}", null);
                 }
             }
         }
 
-        if (draft.Rubric is null && draft.RubricId.HasValue && draft.RubricId.Value != Guid.Empty)
+        var shouldReplaceStaleNonClozeRubric =
+            isClozeType && !wasAlreadyClozeType && currentRubricId.HasValue && draft.RubricId == currentRubricId;
+        if (!shouldReplaceStaleNonClozeRubric && draft.Rubric is null && draft.RubricId.HasValue && draft.RubricId.Value != Guid.Empty)
         {
             var existingRubric = await _context.Rubrics
                 .Include(r => r.Criteria)
@@ -429,18 +518,37 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                     cancellationToken);
 
             if (existingRubric is null)
-                return ("Barem Rubric không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.", null);
+                return new("Barem Rubric không tồn tại, đã ngừng hoạt động hoặc không thuộc môn học này.", null);
 
-            if (existingRubric.Criteria is null || existingRubric.Criteria.Count < 2 ||
-                existingRubric.Criteria.Any(c => c is null || string.IsNullOrWhiteSpace(c.CriterionName) || c.CriterionName.Trim().Length > RubricNormalization.MaxNameLength) ||
-                existingRubric.Criteria.Any(c => c.MaxScore <= 0) ||
-                existingRubric.Criteria.Any(c => !RubricNormalization.HasValidScorePrecision(c.MaxScore)) ||
-                existingRubric.Criteria.Sum(c => c.MaxScore) != 10.00m)
+            if (!IsValidExistingRubric(existingRubric))
             {
-                return ("Barem Rubric được chọn không đạt chuẩn 10.00 điểm (tối thiểu 2 tiêu chí dương, tối đa 2 chữ số thập phân).", null);
+                return new("Barem Rubric được chọn không đạt chuẩn 10.00 điểm (tối thiểu 2 tiêu chí dương, tối đa 2 chữ số thập phân).", null);
             }
 
-            return (null, existingRubric);
+            return new(null, existingRubric, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer);
+        }
+
+        if (isClozeType && draft.Rubric is null)
+        {
+            if (wasAlreadyClozeType && currentRubricId.HasValue && currentRubricId.Value != Guid.Empty)
+            {
+                var currentRubric = await _context.Rubrics
+                    .Include(r => r.Criteria)
+                    .FirstOrDefaultAsync(
+                        r => r.Id == currentRubricId.Value
+                            && r.CourseId == courseId
+                            && r.IsActive
+                            && !_context.ExamQuestions.Any(q => q.IsPaperCopy && q.RubricId == r.Id),
+                        cancellationToken);
+
+                if (currentRubric is not null && IsValidExistingRubric(currentRubric))
+                {
+                    return new(null, currentRubric, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer);
+                }
+            }
+
+            var autoClozeRubric = BuildAutoClozeRubric(draft.Title.Trim(), courseId);
+            return new(null, null, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer, autoClozeRubric);
         }
 
         if (draft.Rubric?.Criteria is null || draft.Rubric.Criteria.Count < 2 ||
@@ -451,10 +559,16 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             draft.Rubric.Criteria.Any(c => c.MaxScore <= 0) ||
             draft.Rubric.Criteria.Any(c => !RubricNormalization.HasValidScorePrecision(c.MaxScore)) ||
             draft.Rubric.Criteria.Sum(c => c.MaxScore) != 10.00m)
-            return ("Barem phải có ít nhất 2 tiêu chí dương (tên <= 200 ký tự, tối đa 2 chữ số thập phân) và tổng đúng 10.00 điểm.", null);
+            return new("Barem phải có ít nhất 2 tiêu chí dương (tên <= 200 ký tự, tối đa 2 chữ số thập phân) và tổng đúng 10.00 điểm.", null);
 
         foreach (var criterion in draft.Rubric.Criteria)
         {
+            var (_, bandErr) = RubricBandDescriptorHelper.NormalizeRawJson(criterion.BandDescriptorsJson);
+            if (bandErr is not null)
+            {
+                return new(bandErr, null);
+            }
+
             if (string.IsNullOrWhiteSpace(criterion.BloomLevel))
             {
                 continue;
@@ -464,11 +578,11 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
             if (trimmedBloom.Length > 20 ||
                 !BloomLevel.All.Any(b => string.Equals(b, trimmedBloom, StringComparison.OrdinalIgnoreCase)))
             {
-                return ($"Mức độ nhận thức Bloom '{trimmedBloom}' của tiêu chí không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.", null);
+                return new($"Mức độ nhận thức Bloom '{trimmedBloom}' của tiêu chí không hợp lệ. Chỉ chấp nhận: {string.Join(", ", BloomLevel.All)}.", null);
             }
         }
 
-        return (null, null);
+        return new(null, null, normalizedDifficulty, normalizedBloom, resolvedCloId, resolvedSampleAnswer);
     }
 
     private static Rubric BuildRubric(RubricDraftDto draft, Guid courseId)
@@ -486,13 +600,63 @@ public sealed class MutateQuestionCommandHandler : IRequestHandler<MutateQuestio
                 ? null
                 : BloomLevel.All.FirstOrDefault(b =>
                     string.Equals(b, criterion.BloomLevel.Trim(), StringComparison.OrdinalIgnoreCase));
+            var (normalizedBandsJson, _) = RubricBandDescriptorHelper.NormalizeRawJson(criterion.BandDescriptorsJson);
             rubric.Criteria.Add(new RubricCriterion
             {
                 CriterionName = criterion.CriterionName.Trim(), Description = criterion.Description,
                 MaxScore = criterion.MaxScore, Weight = normalizedWeight,
-                BloomLevel = normalizedBloom, OrderIndex = order++, CreatedAt = DateTime.UtcNow
+                BloomLevel = normalizedBloom, OrderIndex = order++,
+                BandDescriptorsJson = normalizedBandsJson, CreatedAt = DateTime.UtcNow
             });
         }
+        return rubric;
+    }
+
+    private static bool IsValidExistingRubric(Rubric rubric) =>
+        rubric.Criteria is { Count: >= 2 }
+        && !rubric.Criteria.Any(c => c is null || string.IsNullOrWhiteSpace(c.CriterionName) || c.CriterionName.Trim().Length > RubricNormalization.MaxNameLength)
+        && !rubric.Criteria.Any(c => c.MaxScore <= 0)
+        && !rubric.Criteria.Any(c => !RubricNormalization.HasValidScorePrecision(c.MaxScore))
+        && rubric.Criteria.Sum(c => c.MaxScore) == 10.00m;
+
+    private static Rubric BuildAutoClozeRubric(string trimmedTitle, Guid courseId)
+    {
+        var now = DateTime.UtcNow;
+        var autoClozeName = $"Cloze Pronunciation - {trimmedTitle}";
+        var rubric = new Rubric
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Name = autoClozeName.Length > RubricNormalization.MaxNameLength
+                ? autoClozeName[..RubricNormalization.MaxNameLength]
+                : autoClozeName,
+            Description = "Rubric mặc định cho Part 1 đọc từ điền khuyết (chấm theo từng từ mục tiêu).",
+            TotalMaxScore = 10.00m,
+            IsActive = true,
+            CreatedAt = now
+        };
+        rubric.Criteria.Add(new RubricCriterion
+        {
+            Id = Guid.NewGuid(),
+            RubricId = rubric.Id,
+            CriterionName = "Target Word Accuracy",
+            Description = "Đọc đúng từ mục tiêu theo chỗ trống.",
+            MaxScore = 6.00m,
+            Weight = 0.60m,
+            OrderIndex = 1,
+            CreatedAt = now
+        });
+        rubric.Criteria.Add(new RubricCriterion
+        {
+            Id = Guid.NewGuid(),
+            RubricId = rubric.Id,
+            CriterionName = "Pronunciation & Final Endings",
+            Description = "Phát âm rõ ràng và đầy đủ âm cuối (-s/-es/-ed).",
+            MaxScore = 4.00m,
+            Weight = 0.40m,
+            OrderIndex = 2,
+            CreatedAt = now
+        });
         return rubric;
     }
 }

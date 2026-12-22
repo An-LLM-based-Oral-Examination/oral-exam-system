@@ -118,8 +118,14 @@ function buildAttendance(
     shiftName,
     roomLab: `LAB-${shiftId}`,
     shiftStatus,
-    startTime: '2026-11-20T08:00:00.000Z',
-    endTime: '2026-11-20T09:30:00.000Z',
+    startTime:
+      shiftStatus === 'completed'
+        ? '2026-11-20T08:00:00.000Z'
+        : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    endTime:
+      shiftStatus === 'completed'
+        ? '2026-11-20T09:30:00.000Z'
+        : new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
     totalSeats: 24,
     assignedTicketsCount: seatCount,
     checkedInCount: seatCount,
@@ -590,7 +596,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       expect(await screen.findByText('Ca 1 Đang Thi')).toBeInTheDocument()
       expect(mockGetAuditEvidence).not.toHaveBeenCalled()
       expect(
-        screen.getByText('Kết quả chấm và hậu kiểm sẽ được tải sau khi ca thi kết thúc.'),
+        screen.getByRole('button', { name: /Hồ sơ ca thi/ }),
       ).toBeInTheDocument()
 
       // Non-lock alert should NOT reload attendance
@@ -637,7 +643,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       })
 
       // Apply seat filter & open Unlock dialog, then switch route to shift-2
-      fireEvent.click(screen.getByRole('button', { name: 'Đang thi' }))
+      fireEvent.click(screen.getByRole('button', { name: /^Đang thi/ }))
       const unlock = screen.getByRole('button', { name: 'Mở khóa máy' })
       await waitFor(() => expect(unlock).toBeEnabled())
       fireEvent.click(unlock)
@@ -650,9 +656,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       expect(
         screen.queryByRole('button', { name: 'Xác nhận mở khóa thiết bị' }),
       ).not.toBeInTheDocument()
-      await waitFor(() => {
-        expect(mockGetAuditEvidence).toHaveBeenCalledWith('shift-2', expect.any(AbortSignal))
-      })
+      expect(mockGetAuditEvidence).not.toHaveBeenCalled()
       expect(screen.queryByText('Ca 1 Đang Thi')).not.toBeInTheDocument()
     })
   })
@@ -900,7 +904,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       const feedSection = await screen.findByRole('complementary', { name: 'Chi tiết thí sinh' })
       for (const expectedLabel of [
         'Phát hiện nhiều màn hình',
-        'Chuyển tab trình duyệt',
+        'Chuyển cửa sổ / tab',
         'Phát hiện điều khiển từ xa',
         'Phát hiện ứng dụng bị cấm',
         'Nghi vấn can thiệp âm thanh',
@@ -909,7 +913,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
         'Phát hiện nhiều khuôn mặt',
         'Phát hiện giọng nói lạ',
       ]) {
-        expect(within(feedSection).getByText(expectedLabel)).toBeInTheDocument()
+        expect(within(feedSection).getByText((text, node) => node?.tagName === 'SUMMARY' && text.includes(expectedLabel))).toBeInTheDocument()
       }
 
       // Lock-triggering SignalR alert reloads shift attendance
@@ -937,7 +941,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
       // Select seat #01, open popup, double-submit -> sends clientEventId once
       fireEvent.click(screen.getByRole('button', { name: /#01/i }))
-      fireEvent.click(screen.getByRole('button', { name: 'Báo cáo vi phạm' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Lập biên bản' }))
       fireEvent.change(screen.getByPlaceholderText('Mô tả hành vi vi phạm trong phòng thi...'), {
         target: { value: 'Mở điện thoại trong phòng thi' },
       })
@@ -1112,7 +1116,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeEnabled()
     })
 
-    it('disables Bắt đầu ca thi on ShiftMonitor when shift has 0 tickets or missing exam sets, handles 422 SHIFT_DURATION_SHORTER_THAN_BLUEPRINT, and formats confidence as % & score as .toFixed(2)', async () => {
+    it('disables Bắt đầu ca thi on ShiftMonitor when shift has 0 tickets or missing exam sets, handles 422 SHIFT_DURATION_SHORTER_THAN_BLUEPRINT, and keeps scores out of room monitoring', async () => {
       mockGetAntiCheatLogs.mockResolvedValue([])
       mockGetAuditEvidence.mockResolvedValue([
         {
@@ -1196,7 +1200,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       ).toBeInTheDocument()
       unmountReady()
 
-      // Completed shift renders confidenceScore as 91% and score as 8.50
+      // Completed shifts also keep grading data in the grading module
       mockGetShiftAttendance.mockResolvedValueOnce(
         buildAttendance('shift-done', 'Ca Đã Xong', 'completed', 1),
       )
@@ -1211,8 +1215,10 @@ describe('ProductionHardeningEoProctor (#76)', () => {
         </MemoryRouter>,
       )
 
-      expect(await screen.findByText('8.50')).toBeInTheDocument()
-      expect(screen.getByText('91%')).toBeInTheDocument()
+      expect(await screen.findByText('Ca Đã Xong')).toBeInTheDocument()
+      expect(mockGetAuditEvidence).not.toHaveBeenCalled()
+      expect(screen.queryByText('8.50')).not.toBeInTheDocument()
+      expect(screen.queryByText('91%')).not.toBeInTheDocument()
       expect(screen.queryByText('0.91')).not.toBeInTheDocument()
     })
 
@@ -1252,8 +1258,8 @@ describe('ProductionHardeningEoProctor (#76)', () => {
 
       fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
       const details = within(screen.getByRole('complementary', { name: 'Chi tiết thí sinh' }))
-      expect(details.getByText('Đang làm bài')).toBeInTheDocument()
-      expect(details.getByRole('button', { name: 'Báo cáo vi phạm' })).toBeEnabled()
+      expect(details.getByText('Đang thi')).toBeInTheDocument()
+      expect(details.getByRole('button', { name: 'Lập biên bản' })).toBeEnabled()
       expect(screen.queryByRole('button', { name: /Đổi ghế/i })).not.toBeInTheDocument()
 
       // SignalR emits lock-triggering alert -> refreshAttendanceQuietly updates monitor & derived selectedSeat immediately
@@ -1277,7 +1283,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
       })
 
       await waitFor(() => {
-        expect(details.getByText('Đã khóa')).toBeInTheDocument()
+        expect(details.getByText('Kiosk tự khóa')).toBeInTheDocument()
       })
       expect(details.queryByRole('button', { name: 'Có mặt' })).not.toBeInTheDocument()
       expect(details.queryByRole('button', { name: 'Báo vắng' })).not.toBeInTheDocument()

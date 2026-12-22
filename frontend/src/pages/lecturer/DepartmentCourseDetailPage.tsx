@@ -4,7 +4,7 @@ import type { ExamPreparation } from '@/types/examPreparation.types'
 import { distributionDescription } from '@/lib/examDistribution'
 import { DialogScope } from '@/design/DialogContext'
 import { BackLink } from '@/components/common/BackLink'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import {
   BookOpen,
   BookOpenCheck,
@@ -16,7 +16,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { EXAM_PREPARATION_PATH } from '@/lib/examPreparation'
-import { Navigate, useNavigate, useParams, useSearchParams, useLocation } from 'react-router-dom'
+import { UNSAFE_DataRouterContext, useBlocker, Navigate, useNavigate, useParams, useSearchParams, useLocation } from 'react-router-dom'
 import { classService } from '@/services/class.service'
 import { courseCodeTone } from '@/lib/courseCodeTone'
 import { pickCurrentSemester } from '@/lib/semester'
@@ -49,6 +49,47 @@ function resolveCourseTab(value: string | null): DepartmentCourseTabId {
   return tabs.some((item) => item.id === value) ? (value as DepartmentCourseTabId) : 'lecturers'
 }
 
+function BlueprintLeaveBlocker({
+  when,
+  bypassRef,
+  onLeaveConfirmed,
+}: {
+  when: boolean
+  bypassRef: MutableRefObject<boolean>
+  onLeaveConfirmed: () => void
+}) {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (bypassRef.current) {
+      bypassRef.current = false
+      return false
+    }
+    return (
+      when &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search)
+    )
+  })
+
+  if (blocker.state !== 'blocked') return null
+
+  return (
+    <ConfirmDialog
+      variant="calm"
+      tone="warning"
+      eyebrow="Cảnh báo thay đổi chưa lưu"
+      title="Rời khỏi trình sửa Khung đề?"
+      message="Khung đề có thay đổi chưa lưu. Bạn có chắc muốn chuyển trang và bỏ các thay đổi này?"
+      confirmLabel="Bỏ thay đổi"
+      cancelLabel="Ở lại chỉnh sửa"
+      onConfirm={() => {
+        onLeaveConfirmed()
+        blocker.proceed()
+      }}
+      onCancel={() => blocker.reset()}
+    />
+  )
+}
+
 export default function DepartmentCourseDetailPage() {
   const { courseId } = useParams()
   const [params] = useSearchParams()
@@ -62,7 +103,9 @@ export default function DepartmentCourseDetailPage() {
 function CourseDetail() {
   const { courseId = '' } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
+  const hasDataRouter = Boolean(useContext(UNSAFE_DataRouterContext))
   const tab = resolveCourseTab(searchParams.get('tab'))
+  const bypassLeaveBlockRef = useRef(false)
   const sessionId = tab === 'blueprint' ? searchParams.get('sessionId') : null
   const [request, setRequest] = useState<ExamPreparation>()
   useEffect(() => {
@@ -229,6 +272,7 @@ function CourseDetail() {
       setDestination(target)
       return
     }
+    bypassLeaveBlockRef.current = discard
     setDirty(false)
     setDestination(undefined)
     if (target === 'back') {
@@ -489,7 +533,8 @@ function CourseDetail() {
             onClose={() => setConfigurationOpen(false)}
           />
         )}
-      </div>
+{hasDataRouter && <BlueprintLeaveBlocker when={tab === "blueprint" && dirty} bypassRef={bypassLeaveBlockRef} onLeaveConfirmed={()=>setDirty(false)} />}
+</div>
     </DialogScope>
   )
 }

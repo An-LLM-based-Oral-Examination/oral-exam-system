@@ -182,12 +182,18 @@ public class ProctorController(ISender sender) : ControllerBase
                 request.EventType,
                 request.Severity,
                 request.Details,
-                request.ClientEventId),
+                request.ClientEventId,
+                request.RequestSuspension),
             cancellationToken);
 
         if (!result.IsSuccess)
         {
             return ProctorProblem(result.Error);
+        }
+
+        if (request.RequestSuspension && HttpContext is not null)
+        {
+            HttpContext.Items["IncidentReported"] = true;
         }
 
         return StatusCode(StatusCodes.Status201Created, result.Value);
@@ -283,4 +289,5 @@ public sealed record RecordProctorViolationRequest
     public string Severity { get; init; } = string.Empty;
     public string Details { get; init; } = string.Empty;
     public string? ClientEventId { get; init; }
+    public bool RequestSuspension { get; init; }
 }

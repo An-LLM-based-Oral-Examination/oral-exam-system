@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using OralExamination.Application.Common.Models;
 using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
+using OralExamination.Application.Features.Proctor.Commands.SuspendExamTicket;
 
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
@@ -11,21 +12,34 @@ public sealed partial class RecoveryHandler
     private static ExamRecoveryIncident? PendingSession(IEnumerable<ExamRecoveryIncident> incidents) =>
         incidents.SingleOrDefault(i => i.Kind == "SESSION_INTERRUPTED" && i.Status is "OPEN" or "FORWARDED" or "APPROVED");
 
-    private ExamRecoveryIncident OpenSession(StudentExamTicket ticket, Guid id, DateTime now, IncidentReport? signal)
+    private const string InvalidCaptureTime = "INVALID_CAPTURE_TIME";
+
+    private void AttachSessionEvidence(StudentExamTicket ticket, ExamRecoveryIncident item, IncidentReport signal, DateTime now)
     {
-        // Bound untrusted device time by the latest server contact. A long offline period
-        // alone is not evidence that the student was unable to work.
-        var last = TicketSectionClockHelper.AsUtc(ticket.LastSyncAt ?? now);
-        var startedAt = ticket.ExamStartedAt.HasValue ? TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt.Value) : now;
-        var floor = now.AddSeconds(-OfficialExamRules.MaxRecoveryDetectedRollbackSeconds);
-        var detected = signal?.CaptureId is not null ? signal.DetectedAt.UtcDateTime : last;
-        if (detected < last || detected > now) detected = last;
-        if (last < floor && signal?.CaptureId == null) detected = now;
-        if (detected < floor) detected = floor;
-        if (detected < startedAt || detected > now) detected = now;
+        if (item.Status != "OPEN" || item.CaptureId != null || string.IsNullOrWhiteSpace(signal.CaptureId)
+            || signal.QuestionId == null) return;
+
+        // A bad clock does not invalidate the interrupted recording itself.
+        item.CaptureId = signal.CaptureId;
+        item.QuestionId = signal.QuestionId;
+        item.QuestionItemId = signal.QuestionItemId;
+        var detected = signal.DetectedAt.UtcDateTime;
+        if (detected < TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt!.Value) ||
+            (ticket.LastSyncAt.HasValue && detected < TicketSectionClockHelper.AsUtc(ticket.LastSyncAt.Value)) ||
+            detected > now)
+        {
+            AuditSession(item.Id, ticket.StudentId,
+                new RecoveryDecision(InvalidCaptureTime, "Thời điểm ghi âm không hợp lệ. Tính từ lúc giám thị chuyển yêu cầu."), now);
+            return;
+        }
+        item.DetectedAt = detected;
+    }
+
+    private ExamRecoveryIncident OpenSession(StudentExamTicket ticket, Guid id, DateTime now)
+    {
         var item = new ExamRecoveryIncident {
             Id = id, TicketId = ticket.Id, Kind = "SESSION_INTERRUPTED",
-            DetectedAt = detected, ReportedAt = now
+            DetectedAt = now, ReportedAt = now
         };
         db.ExamRecoveryIncidents.Add(item);
         ticket.ResumeState = "HOLD";
@@ -44,7 +58,7 @@ public sealed partial class RecoveryHandler
             return Fail("INCIDENT_NOT_OPEN");
         var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         var items = await db.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id).ToListAsync(ct);
-        var item = PendingSession(items) ?? OpenSession(ticket, Guid.NewGuid(), now, null);
+        var item = PendingSession(items) ?? OpenSession(ticket, Guid.NewGuid(), now);
         return await DecideSession(ticket, item, req.ActorId, req.Decision, false, now, ct);
     }
 
@@ -56,9 +70,22 @@ public sealed partial class RecoveryHandler
             return Fail("INCIDENT_NOT_OPEN");
         if (ticket.ResumeState == "RESUME_READY" && action.Action != "DENY_RESUME")
             return Fail("INCIDENT_NOT_OPEN");
+        if (action.BatchId.HasValue && officer)
+        {
+            if (action.Action != "APPROVE_RESUME" ||
+                !await db.AuditLogs.AnyAsync(a => a.EntityName == ReviewEntity && a.EntityId == item.Id && a.Action == GroupReport, ct))
+                return Fail("INDIVIDUAL_ONLY");
+            if (await DisciplineReview.Pending(db).AnyAsync(l => l.TicketId == ticket.Id, ct)
+                || await RiskTickets().ContainsAsync(ticket.Id, ct))
+                return Fail("REVIEW_REQUIRED");
+        }
         switch (action.Action)
         {
             case "FORWARD" when !officer && ticket.Shift.ProctorUserId == actor && item.Status == "OPEN":
+                if (string.IsNullOrWhiteSpace(item.CaptureId) || item.QuestionId == null ||
+                    await db.AuditLogs.AnyAsync(l => l.EntityName == Entity && l.EntityId == item.Id &&
+                        l.Action == InvalidCaptureTime, ct))
+                    item.DetectedAt = now;
                 item.Status = "FORWARDED";
                 break;
             case "APPROVE_RESUME" when officer && item.Status == "FORWARDED" && ticket.ResumeState == "HOLD":
@@ -69,7 +96,7 @@ public sealed partial class RecoveryHandler
                 ticket.ResumeState = "RESUME_READY";
                 item.ResolvedAt = now;
                 item.ResolvedBy = actor;
-                item.Reason = action.Reason.Trim();
+                item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
                 break;
             case "DENY_RESUME" when officer && ((item.Status == "FORWARDED" && ticket.ResumeState == "HOLD")
                 || (item.Status == "APPROVED" && ticket.ResumeState == "RESUME_READY")):
@@ -78,11 +105,13 @@ public sealed partial class RecoveryHandler
                 ticket.Status = ExamTicketStatus.Locked;
                 item.ResolvedAt = now;
                 item.ResolvedBy = actor;
-                item.Reason = action.Reason.Trim();
+                item.Reason = string.IsNullOrWhiteSpace(action.Reason) ? null : action.Reason.Trim();
                 break;
             default: return Fail("FORBIDDEN");
         }
         AuditSession(item.Id, actor, action, now);
+        if (action.BatchId.HasValue)
+            RecordReview(item.Id, actor, officer ? GroupApproval : GroupReport, action.BatchId, now);
         await db.SaveChangesAsync(ct);
         return Result<object>.Success(item.Id);
     }
@@ -103,10 +132,8 @@ public sealed partial class RecoveryHandler
         var detectedAt = TicketSectionClockHelper.AsUtc(item.DetectedAt);
         var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
         if (deadline == null || deadline <= detectedAt) return "EXAM_ENDED";
-        // At most two minutes of hand-off after approval. Waiting longer does not add exam time.
-        var end = TicketSectionClockHelper.MinUtc(now, TicketSectionClockHelper.AsUtc(item.ResolvedAt.Value).AddMinutes(2));
-        var rawSeconds = Math.Max(0, (int)(end - detectedAt).TotalSeconds);
-        var maxByCap = Math.Max(0, OfficialExamRules.MaxRecoveryCompensatedSeconds - ticket.CompensatedSeconds);
+        // Approval alone does not restore access. Compensate until the device resumes.
+        var rawSeconds = Math.Max(0, (int)(now - detectedAt).TotalSeconds);
 
         DateTime? nextShiftStartUtc = null;
         if (ticket.Shift.EndTime != default)
@@ -148,7 +175,7 @@ public sealed partial class RecoveryHandler
         var maxByNextShift = nextShiftStartUtc.HasValue
             ? Math.Max(0, (int)Math.Floor((nextShiftStartUtc.Value - ExamShiftWindow.SubmissionGracePeriod - deadline.Value).TotalSeconds))
             : int.MaxValue;
-        var seconds = Math.Min(rawSeconds, Math.Min(maxByCap, maxByNextShift));
+        var seconds = Math.Min(rawSeconds, maxByNextShift);
 
         var newTicketDeadline = deadline.Value.AddSeconds(seconds);
         ticket.CompensatedSeconds += seconds;

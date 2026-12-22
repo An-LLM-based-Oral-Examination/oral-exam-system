@@ -76,6 +76,18 @@ function getSubmissionGradingProgress(item: AuditEvidenceItem): {
   return { graded, total: subs.length }
 }
 
+function getPendingPronunciationReviewCount(item: AuditEvidenceItem): number {
+  if (
+    isSuspendedOverrideReason(item.overrideReason) ||
+    isAbsentOverrideReason(item.overrideReason)
+  ) {
+    return 0
+  }
+  const subs = item.mainSubmissions
+  if (!subs || subs.length === 0) return 0
+  return subs.filter((sub) => Boolean(sub.requiresPronunciationReview)).length
+}
+
 function hasCompleteTicketScore(item: AuditEvidenceItem): boolean {
   const effectiveAi = item.ticketTotalAiScore ?? item.aiScore
   const effectiveFinal = item.ticketTotalFinalScore ?? item.finalScore
@@ -283,6 +295,11 @@ export function ExaminationOfficerGradePublicationPage() {
     [evidence],
   )
 
+  const pendingPronunciationTicketsCount = useMemo(
+    () => evidence.filter((item) => getPendingPronunciationReviewCount(item) > 0).length,
+    [evidence],
+  )
+
   const pendingAiGradingCount = useMemo(
     () =>
       evidence.filter(
@@ -381,6 +398,11 @@ export function ExaminationOfficerGradePublicationPage() {
     if (pendingAiGradingCount > 0) {
       reasons.push(`Còn ${pendingAiGradingCount} bài thi chưa hoàn tất chấm AI.`)
     }
+    if (pendingPronunciationTicketsCount > 0) {
+      reasons.push(
+        `Còn ${pendingPronunciationTicketsCount} bài thi chờ Giảng viên duyệt phát âm từng từ trước khi công bố điểm.`,
+      )
+    }
     if (kioskAutoLockedPendingCount > 0) {
       reasons.push(
         `Còn ${kioskAutoLockedPendingCount} vé bị Kiosk tự khóa do vi phạm chưa được đình chỉ hoặc hậu kiểm.`,
@@ -404,6 +426,7 @@ export function ExaminationOfficerGradePublicationPage() {
     kioskAutoLockedPendingCount,
     lockedCount,
     pendingAiGradingCount,
+    pendingPronunciationTicketsCount,
     shiftStatusBlockReason,
     unmarkedScheduledCount,
     unlockedCount,
@@ -417,6 +440,7 @@ export function ExaminationOfficerGradePublicationPage() {
     gradingFinalized &&
     evidence.length > 0 &&
     ungradedCount === 0 &&
+    pendingPronunciationTicketsCount === 0 &&
     unlockedCount === 0 &&
     publishBlockedReasons.length === 0
 
@@ -458,17 +482,23 @@ export function ExaminationOfficerGradePublicationPage() {
         key: 'examiner-lock',
         title: '3. Hoàn tất hậu kiểm toàn ca',
         ready:
-          gradingFinalized && evidence.length > 0 && unlockedCount === 0 && unresolvedSuspiciousCount === 0,
+          gradingFinalized &&
+          evidence.length > 0 &&
+          unlockedCount === 0 &&
+          unresolvedSuspiciousCount === 0 &&
+          pendingPronunciationTicketsCount === 0,
         detail:
           evidence.length === 0
             ? 'Chưa có bài chấm'
-            : unresolvedSuspiciousCount > 0
-              ? `Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa hậu kiểm`
-              : unlockedCount > 0
-                ? `Đã chốt ${lockedCount}/${evidence.length} thí sinh`
-                : gradingFinalized
-                  ? 'Giảng viên đã hoàn tất hậu kiểm toàn ca'
-                  : 'Chờ giảng viên hoàn tất hậu kiểm toàn ca',
+            : pendingPronunciationTicketsCount > 0
+              ? `Còn ${pendingPronunciationTicketsCount} bài chờ GV duyệt phát âm từng từ`
+              : unresolvedSuspiciousCount > 0
+                ? `Còn ${unresolvedSuspiciousCount} bài nghi ngờ chưa hậu kiểm`
+                : unlockedCount > 0
+                  ? `Đã chốt ${lockedCount}/${evidence.length} thí sinh`
+                  : gradingFinalized
+                    ? 'Giảng viên đã hoàn tất hậu kiểm toàn ca'
+                    : 'Chờ giảng viên hoàn tất hậu kiểm toàn ca',
       },
     ],
     [
@@ -478,6 +508,7 @@ export function ExaminationOfficerGradePublicationPage() {
       kioskAutoLockedPendingCount,
       lockedCount,
       pendingAiGradingCount,
+      pendingPronunciationTicketsCount,
       shiftStatusBlockReason,
       unlockedCount,
       unmarkedScheduledCount,
@@ -877,6 +908,7 @@ export function ExaminationOfficerGradePublicationPage() {
                 const isNoAnswers = Boolean(item.hasNoAnswers) && !isSuspended && !isAbsent && !isAutoLocked
                 const ticketStatusMeta = getTicketStatusMeta(item.status)
                 const progress = getSubmissionGradingProgress(item)
+                const pendingPronunciationCount = getPendingPronunciationReviewCount(item)
                 const displayedAiScore = item.ticketTotalAiScore ?? item.aiScore
                 const displayedFinalScore = item.ticketTotalFinalScore ?? item.finalScore
                 const canUnsuspendRow = Boolean(
@@ -893,7 +925,9 @@ export function ExaminationOfficerGradePublicationPage() {
                       ? formatAbsentReason(item.overrideReason)
                       : isNoAnswers
                         ? 'Đã vào thi nhưng không trả lời câu hỏi nào (0.00đ)'
-                        : '')
+                        : pendingPronunciationCount > 0
+                          ? `Còn ${pendingPronunciationCount} câu đọc từ chờ Giảng viên duyệt phát âm`
+                          : '')
                 return (
                   <tr
                     key={`${item.ticketId}-${item.questionId ?? 'summary'}`}
@@ -912,6 +946,11 @@ export function ExaminationOfficerGradePublicationPage() {
                           }
                         >
                           {progress.graded}/{progress.total} câu đã chấm
+                        </span>
+                      ) : null}
+                      {pendingPronunciationCount > 0 ? (
+                        <span className="mt-0.5 block text-[11px] font-semibold text-[#8A5307]">
+                          Chờ GV duyệt phát âm ({pendingPronunciationCount} câu)
                         </span>
                       ) : null}
                     </td>
@@ -952,6 +991,8 @@ export function ExaminationOfficerGradePublicationPage() {
                         <span className={eoUi.pillWarning}>Không làm bài</span>
                       ) : item.isSuspicious ? (
                         <span className={eoUi.pillDanger}>Nghi ngờ</span>
+                      ) : pendingPronunciationCount > 0 ? (
+                        <span className={eoUi.pillWarning}>Chờ duyệt phát âm</span>
                       ) : (
                         <span className={eoUi.pillSuccess}>Bình thường</span>
                       )}

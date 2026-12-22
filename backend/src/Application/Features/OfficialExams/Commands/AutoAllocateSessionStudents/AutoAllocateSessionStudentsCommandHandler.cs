@@ -200,11 +200,14 @@ public sealed class AutoAllocateSessionStudentsCommandHandler(
         OfficialExamSchedulingHelper.ShuffleInPlace(unallocatedStudents, _randomGenerator);
         var groupPlans = OfficialExamSchedulingHelper.AllocateAcrossShiftGroups(roomSlots, unallocatedStudents.Count);
 
-        var shortage = await ExamSetAllocationPlan.CheckDemandAsync(context, session.Id,
-            session.ExamDistributionMode, session.RequiredSetCount,
-            groupPlans.SelectMany(group => group.Rooms).ToDictionary(room => room.ShiftId, room => room.AssignedNow),
-            cancellationToken);
-        if (shortage != null) return Result<AutoAllocateSessionStudentsResponse>.Failure(shortage);
+        if (request.AssignHandedOverExamSets)
+        {
+            var shortage = await ExamSetAllocationPlan.CheckDemandAsync(context, session.Id,
+                session.ExamDistributionMode, session.RequiredSetCount,
+                groupPlans.SelectMany(group => group.Rooms).ToDictionary(room => room.ShiftId, room => room.AssignedNow),
+                cancellationToken);
+            if (shortage != null) return Result<AutoAllocateSessionStudentsResponse>.Failure(shortage);
+        }
 
         var plannedByRoom = new Dictionary<Guid, List<Guid>>();
         if (request.AssignHandedOverExamSets)

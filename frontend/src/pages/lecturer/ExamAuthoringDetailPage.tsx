@@ -81,7 +81,8 @@ export function ExamAuthoringDetailPage() {
     scopeKey: string
     officialBlueprint: OfficialBlueprintDto | null
     questionTypes: CourseQuestionTypeDto[]
-  }>({ scopeKey: '', officialBlueprint: null, questionTypes: [] })
+    blueprintError: string
+  }>({ scopeKey: '', officialBlueprint: null, questionTypes: [], blueprintError: '' })
   const pending = useRef(false)
   const loadedCourseId = data?.preparation?.courseId
   const loadedAssignment = data?.preparation
@@ -93,16 +94,24 @@ export function ExamAuthoringDetailPage() {
   const metaLoading = Boolean(metaScopeKey) && metaState.scopeKey !== metaScopeKey
   const officialBlueprint =
     metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.officialBlueprint : null
+  const blueprintFetchError =
+    metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.blueprintError : ''
   const questionTypes =
     metaScopeKey && metaState.scopeKey === metaScopeKey ? metaState.questionTypes : []
   useEffect(() => {
     if (!loadedCourseId || !loadedStructureId || !metaScopeKey) return
     const controller = new AbortController()
+    let blueprintError = ''
     void Promise.all([
       typeof officialBlueprintService.getVersion === 'function'
         ? officialBlueprintService
             .getVersion(loadedCourseId, loadedStructureId, controller.signal)
-            .catch(() => null)
+            .catch((err: unknown) => {
+              if (!controller.signal.aborted) {
+                blueprintError = preparationError(err)
+              }
+              return null
+            })
         : Promise.resolve(null),
       typeof courseQuestionTypeService.list === 'function'
         ? courseQuestionTypeService.list(loadedCourseId, false, controller.signal).catch(() => [])
@@ -113,6 +122,7 @@ export function ExamAuthoringDetailPage() {
           scopeKey: metaScopeKey,
           officialBlueprint: bp,
           questionTypes: qts.filter((qt) => qt.isActive),
+          blueprintError,
         })
       }
     })
@@ -223,7 +233,10 @@ export function ExamAuthoringDetailPage() {
       ['OFFICIAL', 'SUBMITTED_FOR_REVIEW'].includes(p.status) ||
       isPaperHandedOver(p, handedOverSetIds),
   ).length
-  const isEnglishCourse = isEnglishCourseCode(officialBlueprint?.courseCode ?? prep.courseCode)
+  const isEnglishCourse = isEnglishCourseCode(
+    officialBlueprint?.courseCode ?? prep.courseCode,
+    officialBlueprint?.academicProgramCode ?? prep.academicProgramCode,
+  )
   const ready = papers.filter(
     (p) => p.status === 'DRAFT' && paperReady(p, blueprint, clos, officialBlueprint, prep.courseCode),
   )
@@ -569,6 +582,19 @@ export function ExamAuthoringDetailPage() {
           </div>
         )}
         {!loading && error && <SectionListError title="Không tải được danh sách bộ đề" onRetry={refresh} />}
+
+        {!loading && !metaLoading && blueprintFetchError && (
+          <div
+            role="status"
+            className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl border border-[#efd092] bg-[#fff7e6] px-4 py-3 text-xs leading-relaxed text-[#94600e]"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <div>
+              <strong>Không tải được chi tiết Khung đề thi thật theo Phần/Slot:</strong>{' '}
+              {blueprintFetchError}
+            </div>
+          </div>
+        )}
         {loading ? (
           <SectionListLoading label="Đang tải bộ đề…" />
         ) : !filtered.length ? (
@@ -811,6 +837,16 @@ export function ExamAuthoringDetailPage() {
               </div>
             </div>
           </FormDialog>
+        ) : blueprintFetchError ? (
+          <FormDialog
+            title={`Khung đề: ${blueprint.name}`}
+            eyebrow={prep.courseCode}
+            icon={Layers}
+            size="lg"
+            onClose={() => setShowBlueprint(false)}
+          >
+            <ExamLoadError message={`Không tải được chi tiết Khung đề: ${blueprintFetchError}`} />
+          </FormDialog>
         ) : (
           <ExamBlueprintDialog
             sessionId={sessionId}
@@ -832,6 +868,18 @@ export function ExamAuthoringDetailPage() {
             onClose={() => setEditing(undefined)}
           >
             <LoadingState label="Đang tải Khung đề thi và danh sách loại câu hỏi…" />
+          </FormDialog>
+        ) : blueprintFetchError ? (
+          <FormDialog
+            title={editing ? 'Chỉnh sửa bộ đề' : 'Tạo bộ đề mới'}
+            eyebrow={prep.courseCode}
+            icon={FilePenLine}
+            size="md"
+            onClose={() => setEditing(undefined)}
+          >
+            <ExamLoadError
+              message={`Không tải được chi tiết Khung đề thi thật: ${blueprintFetchError}`}
+            />
           </FormDialog>
         ) : (
           <ExamPaperAuthoringDialog

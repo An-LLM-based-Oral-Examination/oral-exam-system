@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common;
 using OralExamination.Application.Common.Authorization;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
@@ -16,6 +17,23 @@ using OralExamination.Domain.Entities;
 using OralExamination.Domain.Enums;
 
 namespace OralExamination.Application.Features.OfficialExams.OfficialBlueprints;
+
+public sealed record BlueprintRubricCriterionDto(
+    Guid? Id,
+    string CriterionName,
+    string? Description,
+    decimal MaxScore,
+    decimal Weight,
+    string? BloomLevel,
+    int OrderIndex,
+    IReadOnlyList<RubricBandDescriptorDto>? BandDescriptors = null);
+
+public sealed record BlueprintRubricDto(
+    Guid? Id,
+    string Name,
+    string? Description,
+    decimal TotalMaxScore,
+    List<BlueprintRubricCriterionDto> Criteria);
 
 public sealed record OfficialBlueprintSlotDto(
     Guid Id,
@@ -50,7 +68,8 @@ public sealed record OfficialBlueprintSlotDto(
     string? ScoringRuleNotes = null,
     string? AuthoringGuidelineNotes = null,
     int MaxReRecordings = 1,
-    bool AllowRecordingPlayback = true);
+    bool AllowRecordingPlayback = true,
+    BlueprintRubricDto? Rubric = null);
 
 public sealed record OfficialBlueprintSectionDto(
     Guid Id,
@@ -62,7 +81,8 @@ public sealed record OfficialBlueprintSectionDto(
     bool HasStrictSlotTimers = false,
     bool AllowSlotCarryOver = false,
     string? ScoringRuleNotes = null,
-    string? AuthoringGuidelineNotes = null);
+    string? AuthoringGuidelineNotes = null,
+    BlueprintRubricDto? Rubric = null);
 
 public sealed record OfficialBlueprintDto(
     Guid Id,
@@ -82,7 +102,8 @@ public sealed record OfficialBlueprintDto(
     bool IsReferenced,
     Guid CreatedBy,
     DateTime CreatedAt,
-    List<OfficialBlueprintSectionDto> Sections);
+    List<OfficialBlueprintSectionDto> Sections,
+    string? AcademicProgramCode = null);
 
 public sealed record ActiveOfficialBlueprintResponse(
     bool HasBlueprint,
@@ -137,6 +158,25 @@ public sealed class SaveOfficialBlueprintSlotInput
     public bool KeepStimulusVisible { get; set; } = true;
     public string? ScoringRuleNotes { get; set; }
     public string? AuthoringGuidelineNotes { get; set; }
+    public SaveBlueprintRubricInput? Rubric { get; set; }
+}
+
+public sealed class SaveBlueprintRubricCriterionInput
+{
+    public string CriterionName { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public decimal MaxScore { get; set; }
+    public decimal Weight { get; set; }
+    public string? BloomLevel { get; set; }
+    public int OrderIndex { get; set; }
+    public List<RubricBandDescriptorDto>? BandDescriptors { get; set; }
+}
+
+public sealed class SaveBlueprintRubricInput
+{
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public List<SaveBlueprintRubricCriterionInput> Criteria { get; set; } = [];
 }
 
 public sealed class SaveOfficialBlueprintSectionInput
@@ -149,6 +189,7 @@ public sealed class SaveOfficialBlueprintSectionInput
     public bool AllowSlotCarryOver { get; set; }
     public string? ScoringRuleNotes { get; set; }
     public string? AuthoringGuidelineNotes { get; set; }
+    public SaveBlueprintRubricInput? Rubric { get; set; }
     public List<SaveOfficialBlueprintSlotInput> Slots { get; set; } = [];
 }
 
@@ -189,6 +230,13 @@ public sealed record ActivateOfficialBlueprintVersionCommand(
     Guid StructureId,
     Guid ActorUserId,
     string? ActorRole, bool Disable = false) : IRequest<Result<OfficialBlueprintDto>>;
+
+public sealed record ParseOfficialBlueprintRubricXlsxCommand(
+    Guid CourseId,
+    string FileName,
+    byte[] FileBytes,
+    Guid ActorUserId,
+    string? ActorRole) : IRequest<Result<BlueprintRubricDto>>;
 
 internal static class OfficialBlueprintHelpers
 {
@@ -320,9 +368,12 @@ internal static class OfficialBlueprintHelpers
         IApplicationDbContext db,
         ExamStructure structure,
         string courseCode,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? academicProgramCode = null)
     {
         var sections = await db.ExamStructureSections.AsNoTracking()
+            .Include(s => s.Rubric)
+                .ThenInclude(r => r!.Criteria)
             .Where(s => s.StructureId == structure.Id)
             .OrderBy(s => s.OrderIndex)
             .ToListAsync(ct);
@@ -330,6 +381,8 @@ internal static class OfficialBlueprintHelpers
         var slots = await db.ExamStructureSlots.AsNoTracking()
             .Include(sl => sl.QuestionType)
             .Include(sl => sl.Clo)
+            .Include(sl => sl.Rubric)
+                .ThenInclude(r => r!.Criteria)
             .Where(sl => sl.StructureId == structure.Id)
             .OrderBy(sl => sl.GlobalOrderIndex)
             .ToListAsync(ct);
@@ -399,12 +452,146 @@ internal static class OfficialBlueprintHelpers
                         ItemGroups: SlotPresentationRules.ReadGroups(sl.ItemGroupsJson),
                         RoleplayRules: SlotPresentationRules.ReadRoleplay(sl.RoleplayRulesJson),
                         ScoringRuleNotes: sl.ScoringRuleNotes,
-                        AuthoringGuidelineNotes: sl.AuthoringGuidelineNotes))
+                        AuthoringGuidelineNotes: sl.AuthoringGuidelineNotes,
+                        Rubric: MapBlueprintRubric(sl.Rubric)))
                     .ToList(),
                 HasStrictSlotTimers: sec.HasStrictSlotTimers,
                 AllowSlotCarryOver: sec.AllowSlotCarryOver,
                 ScoringRuleNotes: sec.ScoringRuleNotes,
-                AuthoringGuidelineNotes: sec.AuthoringGuidelineNotes)).ToList());
+                AuthoringGuidelineNotes: sec.AuthoringGuidelineNotes,
+                Rubric: MapBlueprintRubric(sec.Rubric))).ToList(),
+            AcademicProgramCode: academicProgramCode);
+    }
+
+    public static BlueprintRubricDto? MapBlueprintRubric(Rubric? rubric)
+    {
+        if (rubric is null)
+        {
+            return null;
+        }
+
+        var criteria = (rubric.Criteria ?? [])
+            .OrderBy(c => c.OrderIndex)
+            .ThenBy(c => c.CriterionName, StringComparer.Ordinal)
+            .Select(c => new BlueprintRubricCriterionDto(
+                c.Id,
+                c.CriterionName,
+                c.Description,
+                c.MaxScore,
+                c.Weight,
+                c.BloomLevel,
+                c.OrderIndex,
+                RubricBandDescriptorHelper.Parse(c.BandDescriptorsJson)))
+            .ToList();
+
+        return new BlueprintRubricDto(
+            rubric.Id,
+            rubric.Name,
+            rubric.Description,
+            rubric.TotalMaxScore,
+            criteria);
+    }
+
+    public static (Rubric? Entity, string? Error) ValidateAndBuildBlueprintRubric(
+        SaveBlueprintRubricInput? input,
+        Guid courseId,
+        string scopeLabel,
+        DateTime now)
+    {
+        if (input is null)
+        {
+            return (null, null);
+        }
+
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > RubricNormalization.MaxNameLength)
+        {
+            return (null, $"UNPROCESSABLE: Tên Barem Rubric của {scopeLabel} không được trống và tối đa {RubricNormalization.MaxNameLength} ký tự.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.Description) && input.Description.Trim().Length > 500)
+        {
+            return (null, $"UNPROCESSABLE: Mô tả Barem Rubric của {scopeLabel} tối đa 500 ký tự.");
+        }
+
+        if (input.Criteria is null || input.Criteria.Count < 2)
+        {
+            return (null, $"UNPROCESSABLE: Barem Rubric của {scopeLabel} phải có tối thiểu 2 tiêu chí đánh giá.");
+        }
+
+        if (input.Criteria.Count > 10)
+        {
+            return (null, $"UNPROCESSABLE: Barem Rubric của {scopeLabel} tối đa 10 tiêu chí đánh giá.");
+        }
+
+        if (input.Criteria.Any(c =>
+                c is null
+                || string.IsNullOrWhiteSpace(c.CriterionName)
+                || c.CriterionName.Trim().Length > RubricNormalization.MaxNameLength
+                || (!string.IsNullOrWhiteSpace(c.Description) && c.Description.Trim().Length > 500)
+                || c.MaxScore <= 0m))
+        {
+            return (null, $"UNPROCESSABLE: Mỗi tiêu chí trong Barem Rubric của {scopeLabel} phải có tên hợp lệ (<= 200 ký tự), mô tả <= 500 ký tự và điểm tối đa > 0.");
+        }
+
+        if (input.Criteria.Any(c => !RubricNormalization.HasValidScorePrecision(c.MaxScore)))
+        {
+            return (null, $"UNPROCESSABLE: Điểm tối đa từng tiêu chí của {scopeLabel} chỉ chấp nhận tối đa 2 chữ số thập phân.");
+        }
+
+        var sum = Math.Round(input.Criteria.Sum(c => c.MaxScore), 2, MidpointRounding.AwayFromZero);
+        if (sum != 10.00m)
+        {
+            return (null, $"UNPROCESSABLE: Tổng điểm các tiêu chí Rubric của {scopeLabel} hiện là {sum:0.00}, bắt buộc phải bằng chính xác 10.00 điểm.");
+        }
+
+        var rubric = new Rubric
+        {
+            Id = Guid.NewGuid(),
+            CourseId = courseId,
+            Name = input.Name.Trim(),
+            Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim(),
+            TotalMaxScore = 10.00m,
+            IsActive = true,
+            CreatedAt = now
+        };
+
+        for (var i = 0; i < input.Criteria.Count; i++)
+        {
+            var c = input.Criteria[i];
+            string? canonicalBloom = null;
+            if (!string.IsNullOrWhiteSpace(c.BloomLevel))
+            {
+                var trimmedBloom = c.BloomLevel.Trim();
+                canonicalBloom = BloomLevel.All.FirstOrDefault(b =>
+                    string.Equals(b, trimmedBloom, StringComparison.OrdinalIgnoreCase));
+                if (canonicalBloom is null || trimmedBloom.Length > 20)
+                {
+                    return (null, $"UNPROCESSABLE: Mức Bloom '{trimmedBloom}' trên tiêu chí Rubric của {scopeLabel} không hợp lệ.");
+                }
+            }
+
+            var (bandsJson, bandErr) = RubricBandDescriptorHelper.ValidateAndNormalize(c.BandDescriptors);
+            if (bandErr is not null)
+            {
+                return (null, $"UNPROCESSABLE: {scopeLabel}: {bandErr}");
+            }
+
+            rubric.Criteria.Add(new RubricCriterion
+            {
+                Id = Guid.NewGuid(),
+                RubricId = rubric.Id,
+                CriterionName = c.CriterionName.Trim(),
+                Description = string.IsNullOrWhiteSpace(c.Description) ? null : c.Description.Trim(),
+                MaxScore = Math.Round(c.MaxScore, 2, MidpointRounding.AwayFromZero),
+                Weight = RubricNormalization.NormalizeWeight(c.Weight, c.MaxScore),
+                BloomLevel = canonicalBloom,
+                OrderIndex = c.OrderIndex > 0 ? c.OrderIndex : i + 1,
+                BandDescriptorsJson = bandsJson,
+                CreatedAt = now
+            });
+        }
+
+        return (rubric, null);
     }
 }
 
@@ -426,7 +613,7 @@ public sealed class GetActiveOfficialBlueprintQueryHandler(IApplicationDbContext
             return Result<ActiveOfficialBlueprintResponse>.Success(new ActiveOfficialBlueprintResponse(false, null));
         }
 
-        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, active, auth.Value!.Code, ct);
+        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, active, auth.Value!.Code, ct, auth.Value.AcademicProgram?.Code);
         return Result<ActiveOfficialBlueprintResponse>.Success(new ActiveOfficialBlueprintResponse(true, dto));
     }
 }
@@ -491,7 +678,7 @@ public sealed class GetOfficialBlueprintVersionByIdQueryHandler(IApplicationDbCo
             return Result<OfficialBlueprintDto>.Failure("NOT_FOUND: Không tìm thấy phiên bản Khung đề thi thật.");
         }
 
-        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, structure, auth.Value!.Code, ct);
+        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, structure, auth.Value!.Code, ct, auth.Value.AcademicProgram?.Code);
         return Result<OfficialBlueprintDto>.Success(dto);
     }
 }
@@ -982,6 +1169,49 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         var isReferenced = currentActive is not null && await OfficialBlueprintHelpers.IsReferencedAsync(db, currentActive.Id, ct);
         var now = DateTime.UtcNow;
 
+        // Xác thực & chuẩn bị toàn bộ Rubric cấp Phần / cấp Slot trước khi chạm CSDL
+        var preparedSectionRubrics = new Dictionary<int, Rubric>();
+        var preparedSlotRubrics = new Dictionary<int, Rubric>();
+        for (var sIdx = 0; sIdx < preparedSections.Count; sIdx++)
+        {
+            var (secIn, preparedSlots) = preparedSections[sIdx];
+            if (secIn.Rubric is not null)
+            {
+                var (secRubric, secRubricErr) = OfficialBlueprintHelpers.ValidateAndBuildBlueprintRubric(
+                    secIn.Rubric, course.Id, $"Phần \"{secIn.Title.Trim()}\"", now);
+                if (secRubricErr is not null)
+                {
+                    return Result<SaveOfficialBlueprintResponse>.Failure(secRubricErr);
+                }
+
+                if (secRubric is not null)
+                {
+                    preparedSectionRubrics[sIdx] = secRubric;
+                }
+            }
+
+            foreach (var slotPlan in preparedSlots)
+            {
+                var slIn = slotPlan.Input;
+                var slotArchetype = activeTypesById[slIn.QuestionTypeId].ArchetypeCode;
+                // Part 1 Cloze đọc từ điền khuyết chấm theo từ mục tiêu, bỏ qua Rubric cấp Slot nếu client có gửi kèm
+                if (slIn.Rubric is not null && !string.Equals(slotArchetype, QuestionArchetype.OralClozeReadAloud, StringComparison.OrdinalIgnoreCase))
+                {
+                    var (slotRubric, slotRubricErr) = OfficialBlueprintHelpers.ValidateAndBuildBlueprintRubric(
+                        slIn.Rubric, course.Id, $"Vị trí #{slotPlan.GlobalOrderIndex}", now);
+                    if (slotRubricErr is not null)
+                    {
+                        return Result<SaveOfficialBlueprintResponse>.Failure(slotRubricErr);
+                    }
+
+                    if (slotRubric is not null)
+                    {
+                        preparedSlotRubrics[slotPlan.GlobalOrderIndex] = slotRubric;
+                    }
+                }
+            }
+        }
+
         ExamStructure targetStructure;
         bool createdNewVersion = false;
         Guid? previousStructureId = null;
@@ -991,10 +1221,19 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         {
             targetStructure = currentActive;
 
+            var oldBlueprintRubricIds = new HashSet<Guid>();
+
             var oldSlots = await db.ExamStructureSlots
                 .Where(sl => sl.StructureId == targetStructure.Id)
                 .OrderByDescending(sl => sl.GlobalOrderIndex)
                 .ToListAsync(ct);
+            foreach (var sl in oldSlots)
+            {
+                if (sl.RubricId.HasValue)
+                {
+                    oldBlueprintRubricIds.Add(sl.RubricId.Value);
+                }
+            }
             if (oldSlots.Count > 0)
             {
                 db.ExamStructureSlots.RemoveRange(oldSlots);
@@ -1004,6 +1243,13 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             var oldSections = await db.ExamStructureSections
                 .Where(sec => sec.StructureId == targetStructure.Id)
                 .ToListAsync(ct);
+            foreach (var sec in oldSections)
+            {
+                if (sec.RubricId.HasValue)
+                {
+                    oldBlueprintRubricIds.Add(sec.RubricId.Value);
+                }
+            }
             if (oldSections.Count > 0)
             {
                 foreach (var sec in oldSections)
@@ -1012,6 +1258,29 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 }
                 db.ExamStructureSections.RemoveRange(oldSections);
                 await db.SaveChangesAsync(ct);
+            }
+
+            if (oldBlueprintRubricIds.Count > 0)
+            {
+                var orphanRubrics = await db.Rubrics
+                    .Include(r => r.Criteria)
+                    .Where(r => oldBlueprintRubricIds.Contains(r.Id)
+                        && r.CourseId == course.Id
+                        && !db.ExamQuestions.Any(q => q.RubricId == r.Id)
+                        && !db.PracticeQuestions.Any(q => q.RubricId == r.Id)
+                        && !db.ExamStructureSections.Any(sec => sec.RubricId == r.Id)
+                        && !db.ExamStructureSlots.Any(sl => sl.RubricId == r.Id))
+                    .ToListAsync(ct);
+                if (orphanRubrics.Count > 0)
+                {
+                    var orphanCriteria = orphanRubrics.SelectMany(r => r.Criteria).ToList();
+                    if (orphanCriteria.Count > 0)
+                    {
+                        db.RubricCriteria.RemoveRange(orphanCriteria);
+                    }
+                    db.Rubrics.RemoveRange(orphanRubrics);
+                    await db.SaveChangesAsync(ct);
+                }
             }
 
             targetStructure.Slots.Clear();
@@ -1075,6 +1344,12 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
         for (var sIdx = 0; sIdx < preparedSections.Count; sIdx++)
         {
             var (secIn, preparedSlots) = preparedSections[sIdx];
+            preparedSectionRubrics.TryGetValue(sIdx, out var secRubricEntity);
+            if (secRubricEntity is not null)
+            {
+                db.Rubrics.Add(secRubricEntity);
+            }
+
             var secEntity = new ExamStructureSection
             {
                 Id = Guid.NewGuid(),
@@ -1086,7 +1361,9 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 HasStrictSlotTimers = secIn.HasStrictSlotTimers,
                 AllowSlotCarryOver = secIn.HasStrictSlotTimers && secIn.AllowSlotCarryOver,
                 ScoringRuleNotes = string.IsNullOrWhiteSpace(secIn.ScoringRuleNotes) ? null : secIn.ScoringRuleNotes.Trim(),
-                AuthoringGuidelineNotes = string.IsNullOrWhiteSpace(secIn.AuthoringGuidelineNotes) ? null : secIn.AuthoringGuidelineNotes.Trim()
+                AuthoringGuidelineNotes = string.IsNullOrWhiteSpace(secIn.AuthoringGuidelineNotes) ? null : secIn.AuthoringGuidelineNotes.Trim(),
+                RubricId = secRubricEntity?.Id,
+                Rubric = secRubricEntity
             };
             db.ExamStructureSections.Add(secEntity);
 
@@ -1099,6 +1376,16 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                 {
                     contextSourceEntity = resolvedSource;
                 }
+
+                preparedSlotRubrics.TryGetValue(slotPlan.GlobalOrderIndex, out var slotRubricEntity);
+                if (slotRubricEntity is not null)
+                {
+                    db.Rubrics.Add(slotRubricEntity);
+                }
+
+                var slotArchetypeCode = activeTypesById[slIn.QuestionTypeId].ArchetypeCode;
+                var isTextWritingSlot = string.Equals(slotArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase);
+                var isAiRoleplaySlot = string.Equals(slotArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase);
 
                 var slotEntity = new ExamStructureSlot
                 {
@@ -1126,12 +1413,14 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     ContextSourceSlot = contextSourceEntity,
                     GradingMode = slotPlan.ResolvedGradingMode,
                     MaxAudioPlays = slIn.MaxAudioPlays,
-                    MaxReRecordings = slIn.MaxReRecordings,
-                    AllowRecordingPlayback = slIn.AllowRecordingPlayback,
+                    MaxReRecordings = isTextWritingSlot || isAiRoleplaySlot ? 0 : slIn.MaxReRecordings,
+                    AllowRecordingPlayback = !isTextWritingSlot && slIn.AllowRecordingPlayback,
                     AllowNotepad = slIn.AllowNotepad,
                     KeepStimulusVisible = slIn.KeepStimulusVisible,
                     ScoringRuleNotes = string.IsNullOrWhiteSpace(slIn.ScoringRuleNotes) ? null : slIn.ScoringRuleNotes.Trim(),
-                    AuthoringGuidelineNotes = string.IsNullOrWhiteSpace(slIn.AuthoringGuidelineNotes) ? null : slIn.AuthoringGuidelineNotes.Trim()
+                    AuthoringGuidelineNotes = string.IsNullOrWhiteSpace(slIn.AuthoringGuidelineNotes) ? null : slIn.AuthoringGuidelineNotes.Trim(),
+                    RubricId = slotRubricEntity?.Id,
+                    Rubric = slotRubricEntity
                 };
                 createdSlotByGlobalOrder[slotEntity.GlobalOrderIndex] = slotEntity;
                 db.ExamStructureSlots.Add(slotEntity);
@@ -1165,7 +1454,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
             targetStructure.IsActive = true;
         }
 
-        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, targetStructure, course.Code, ct);
+        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, targetStructure, course.Code, ct, course.AcademicProgram?.Code);
         return Result<SaveOfficialBlueprintResponse>.Success(new SaveOfficialBlueprintResponse(
             dto,
             createdNewVersion,
@@ -1220,7 +1509,7 @@ public sealed class ActivateOfficialBlueprintVersionCommandHandler(IApplicationD
 
         if (target.IsActive)
         {
-            var currentDto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct);
+            var currentDto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, target, course.Code, ct, course.AcademicProgram?.Code);
             return Result<OfficialBlueprintDto>.Success(currentDto);
         }
 
@@ -1284,7 +1573,31 @@ public sealed class ActivateOfficialBlueprintVersionCommandHandler(IApplicationD
 
         var reloadedTarget = await db.ExamStructures.AsNoTracking()
             .FirstAsync(s => s.Id == target.Id, ct);
-        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, reloadedTarget, course.Code, ct);
+        var dto = await OfficialBlueprintHelpers.LoadBlueprintDtoAsync(db, reloadedTarget, course.Code, ct, course.AcademicProgram?.Code);
         return Result<OfficialBlueprintDto>.Success(dto);
+    }
+}
+
+public sealed class ParseOfficialBlueprintRubricXlsxCommandHandler(IApplicationDbContext db)
+    : IRequestHandler<ParseOfficialBlueprintRubricXlsxCommand, Result<BlueprintRubricDto>>
+{
+    public async Task<Result<BlueprintRubricDto>> Handle(ParseOfficialBlueprintRubricXlsxCommand command, CancellationToken ct)
+    {
+        if (command.ActorUserId == Guid.Empty
+            || string.IsNullOrWhiteSpace(command.ActorRole)
+            || !command.ActorRole.Trim().Equals(UserRole.DepartmentHead, StringComparison.OrdinalIgnoreCase)
+            && !command.ActorRole.Trim().Equals(UserRole.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<BlueprintRubricDto>.Failure(OfficialExamErrors.Forbidden);
+        }
+
+        var auth = await OfficialBlueprintHelpers.AuthorizeReadCourseAsync(
+            db, command.CourseId, command.ActorUserId, command.ActorRole, ct);
+        if (!auth.IsSuccess)
+        {
+            return Result<BlueprintRubricDto>.Failure(auth.Error);
+        }
+
+        return SpeakingRubricExcelParser.Parse(command.FileBytes, command.FileName);
     }
 }

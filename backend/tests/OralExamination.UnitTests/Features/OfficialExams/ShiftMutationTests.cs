@@ -575,31 +575,12 @@ public class ShiftMutationTests
 
         var handler = new DeleteExamShiftCommandHandler(context);
 
-        // 1. Khi đã bàn giao (HandedOverAt != null), xóa phòng 2 khiến 24 thí sinh dồn vào 1 phòng (requiredMinimum = 24 > 12) -> UNPROCESSABLE
-        var blockedAfterHandover = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room2.Id), default);
-        blockedAfterHandover.IsSuccess.Should().BeFalse();
-        blockedAfterHandover.Error.Should().StartWith("UNPROCESSABLE:");
-        (await context.RealExamSessionShifts.CountAsync(s => s.SessionId == session.Id)).Should().Be(2);
-
-        // 2. Khi chưa bàn giao (HandedOverAt == null) nhưng đã có RequiredSetCount = 12 -> vẫn phải chặn UNPROCESSABLE
-        session.HandedOverAt = null;
-        await context.SaveChangesAsync();
-
-        var blockedBeforeHandover = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room2.Id), default);
-        blockedBeforeHandover.IsSuccess.Should().BeFalse();
-        blockedBeforeHandover.Error.Should().StartWith("UNPROCESSABLE:");
-        (await context.RealExamSessionShifts.CountAsync(s => s.SessionId == session.Id)).Should().Be(2);
-
-        // 3. Khi RequiredSetCount = 24 đủ sức chứa cho 24 thí sinh trên 1 phòng -> xóa phòng 2 thành công
-        session.RequiredSetCount = 24;
-        session.HandedOverAt = DateTime.UtcNow.AddMinutes(-5);
-        await context.SaveChangesAsync();
-
+        // 1. Xóa phòng 2 không còn bị chặn cứng theo RequiredSetCount -> thành công, còn lại room1
         var allowedDeleteRoom2 = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room2.Id), default);
         allowedDeleteRoom2.IsSuccess.Should().BeTrue(allowedDeleteRoom2.Error);
         (await context.RealExamSessionShifts.Select(s => s.Id).ToListAsync()).Should().Equal(room1.Id);
 
-        // 4. Xóa phòng cuối cùng sau khi đã bàn giao -> vẫn trả CONFLICT
+        // 2. Xóa phòng cuối cùng sau khi đã bàn giao -> vẫn trả CONFLICT
         var blockedLastRoom = await handler.Handle(new DeleteExamShiftCommand(actor.Id, UserRole.ExaminationOfficer, room1.Id), default);
         blockedLastRoom.IsSuccess.Should().BeFalse();
         blockedLastRoom.Error.Should().StartWith("CONFLICT:");

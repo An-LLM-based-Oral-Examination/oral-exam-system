@@ -492,6 +492,7 @@ export function DeadLetterQueuePage() {
                       type="button"
                       disabled={!isActionAllowed}
                       onClick={() => {
+                        if (busyId || actionPendingRef.current) return
                         setResolvingTask(task)
                         setResolutionNotes('')
                         setResolveNotesError('')
@@ -513,7 +514,7 @@ export function DeadLetterQueuePage() {
       <FormDialog
         open={Boolean(resolvingTask)}
         onClose={() => {
-          if (!busyId) {
+          if (!busyId && !actionPendingRef.current) {
             setResolvingTask(null)
             setResolveProblem(null)
           }
@@ -528,6 +529,7 @@ export function DeadLetterQueuePage() {
           <SubmitDialogFooter
             form="dlq-resolve-form"
             onCancel={() => {
+              if (busyId || actionPendingRef.current) return
               setResolvingTask(null)
               setResolveProblem(null)
             }}

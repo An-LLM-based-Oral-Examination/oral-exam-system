@@ -56,6 +56,7 @@ const SUBMISSION_TABS: Array<{
   value: SubmissionFilter
   label: string
   dotClass: string
+  countIdleClass?: string
 }> = [
   {
     value: 'ALL',
@@ -81,6 +82,12 @@ const SUBMISSION_TABS: Array<{
     value: 'OVERRIDE',
     label: 'Đã hậu kiểm',
     dotClass: 'bg-[#16836a]',
+  },
+  {
+    value: 'LOCKED',
+    label: 'Đã chốt',
+    countIdleClass: 'bg-[#eef3f8] text-[#42556f]',
+    dotClass: 'bg-[#1C4D8D]',
   },
   {
     value: 'ABSENT',
@@ -1706,7 +1713,7 @@ export function InClassShiftResultsPage() {
         <ConfirmDialog
           tone="warning"
           icon={Lock}
-          title="Chốt One-Way Lock?"
+          title="Khóa bảng điểm vĩnh viễn?"
           message="Sau khi chốt, bảng điểm thành phần của ca này không thể chỉnh sửa. Hành động không hoàn tác."
           confirmLabel="Xác nhận chốt"
           cancelLabel="Hủy"

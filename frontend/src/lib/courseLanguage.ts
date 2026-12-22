@@ -1,6 +1,12 @@
-const LANGUAGE_COURSE_CODE_REGEX = /^ENT\d{3}$/i
+const LANGUAGE_CODE_REGEX = /^(?:ENT|PEN|ENG)(?:$|[_-]|\d{3}(?!\d))/i
 
-export function isLanguageCourse(courseCode?: string | null): boolean {
+export function isLanguageCourse(
+  courseCode?: string | null,
+  academicProgramCode?: string | null,
+): boolean {
+  if (academicProgramCode && LANGUAGE_CODE_REGEX.test(academicProgramCode.trim())) {
+    return true
+  }
   if (!courseCode) return false
-  return LANGUAGE_COURSE_CODE_REGEX.test(courseCode.trim())
+  return LANGUAGE_CODE_REGEX.test(courseCode.trim())
 }

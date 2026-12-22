@@ -467,7 +467,7 @@ public class GoogleLoginCommandHandlerTests
         public bool MustChangePassword { get; private set; }
         public string? Role { get; private set; }
 
-        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1)
+        public IssuedAccessToken Issue(Guid userId, string email, string fullName, string role, bool mustChangePassword = false, int authVersion = 1, bool desktopKiosk = false)
         {
             Calls++;
             MustChangePassword = mustChangePassword;

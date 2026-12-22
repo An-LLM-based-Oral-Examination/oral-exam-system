@@ -63,6 +63,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
     private readonly User _lecturer;
     private readonly User _proctor;
     private readonly User _admin;
+    private readonly DateTime _retakeStart = DateTime.UtcNow.Date.AddDays(2).AddHours(1);
     private readonly Semester _semester;
     private readonly Course _course;
     private readonly ExamStructure _structure;
@@ -122,7 +123,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             Code = "FA26",
             Name = "Fall 2026",
             StartDate = new DateOnly(2026, 9, 1),
-            EndDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(60)),
+            EndDate = DateOnly.FromDateTime(_retakeStart.AddDays(60)),
             IsActive = true
         };
 
@@ -154,6 +155,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             CourseId = _course.Id,
             CreatedBy = _owningDeptHead.Id,
             Name = "PRN231 Official Structure",
+            StructureKind = ExamStructureKind.Official,
             IsActive = true
         };
 
@@ -305,7 +307,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         });
         feRes.StatusCode.Should().Be(HttpStatusCode.Created);
 
-        // 2. Tạo trùng FE với skipExisting = false -> 409 Conflict
+        // 2. Tạo thêm đợt FE với skipExisting = false -> 201 Created (không giới hạn tối đa 2 đợt FE/RE)
         var dupFeRes = await SendJsonAsync("POST", $"/api/v1/official-exams/semesters/{_semester.Id}/sessions/batch", _officer, new
         {
             examDate = "2026-12-11",
@@ -315,7 +317,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             skipExisting = false,
             courses = new[] { new { courseId = _course.Id } }
         });
-        dupFeRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        dupFeRes.StatusCode.Should().Be(HttpStatusCode.Created);
 
         // 3. Tạo đợt RE trên cùng (Semester, Course) -> 201 Created độc lập với FE!
         var reRes = await SendJsonAsync("POST", $"/api/v1/official-exams/semesters/{_semester.Id}/sessions/batch", _officer, new
@@ -329,12 +331,13 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
         });
         reRes.StatusCode.Should().Be(HttpStatusCode.Created);
 
-        // 4. CreateOfficialExamSession đơn lẻ trùng (Semester, Course, RE) -> 409 Conflict
+        // 4. CreateOfficialExamSession đơn lẻ tạo thêm đợt RE thứ 2 -> 201 Created
         var dupSingleRe = await SendJsonAsync("POST", "/api/v1/official-exams/sessions", _officer, new
         {
+            semesterId = _semester.Id,
             courseId = _course.Id,
             examStructureId = _structure.Id,
-            title = "Duplicate RE",
+            title = "Second RE",
             examDate = "2026-12-21",
             hasFollowUp = false,
             maxFollowUpQuestions = 2,
@@ -342,7 +345,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             transcriptBufferSeconds = 60,
             examAttemptType = "RE"
         });
-        dupSingleRe.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        dupSingleRe.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // 5. GET eligible-courses trả về cả feSession lẫn reSession
         var eligibleRes = await SendJsonAsync("GET", $"/api/v1/official-exams/semesters/{_semester.Id}/eligible-courses", _officer);
@@ -354,14 +357,14 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             courseObj.GetProperty("reSession").GetProperty("examAttemptType").GetString().Should().Be("RE");
         }
 
-        // 6. GET sessions lọc theo semesterId & examAttemptType=RE chỉ trả đúng 1 đợt RE
+        // 6. GET sessions lọc theo semesterId & examAttemptType=RE trả cả 2 đợt RE
         var reOnlyRes = await SendJsonAsync("GET", $"/api/v1/official-exams/sessions?semesterId={_semester.Id}&examAttemptType=RE", _officer);
         reOnlyRes.StatusCode.Should().Be(HttpStatusCode.OK);
         using (var doc = JsonDocument.Parse(await reOnlyRes.Content.ReadAsStringAsync()))
         {
             var arr = doc.RootElement.EnumerateArray().ToList();
-            arr.Should().ContainSingle();
-            arr[0].GetProperty("examAttemptType").GetString().Should().Be("RE");
+            arr.Should().HaveCount(2);
+            arr.All(x => x.GetProperty("examAttemptType").GetString() == "RE").Should().BeTrue();
             arr[0].GetProperty("courseCode").GetString().Should().Be("PRN231");
         }
 
@@ -518,7 +521,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
             l3Id = l3.Id;
         }
 
-        var futureShiftStart = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(2).AddHours(1), DateTimeKind.Utc);
+        var futureShiftStart = _retakeStart;
         var openShiftsRes = await SendJsonAsync("POST", $"/api/v1/official-exams/sessions/{sessionId}/shifts/batch", _officer, new
         {
             shiftGroupName = "Ca 1",
@@ -1064,7 +1067,7 @@ public sealed class OfficialExamCandidatesAndAllocationTests : IDisposable
     {
         var res = await SendJsonAsync("POST", $"/api/v1/official-exams/semesters/{_semester.Id}/sessions/batch", _officer, new
         {
-            examDate = attemptType == OfficialExamAttemptType.RetakeExam ? "2026-12-20" : "2026-12-10",
+            examDate = attemptType == OfficialExamAttemptType.RetakeExam ? _retakeStart.ToString("yyyy-MM-dd") : "2026-12-10",
             examAttemptType = attemptType,
             examInputMode = ExamInputMode.VoiceWithTranscriptEdit,
             transcriptBufferSeconds = 60,

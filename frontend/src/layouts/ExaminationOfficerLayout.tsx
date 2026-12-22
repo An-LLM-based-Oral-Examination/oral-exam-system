@@ -1,4 +1,9 @@
-import { PortalHeader, PortalSidebar, PortalSidebarBrand, PortalSidebarFooter } from '@/components/layout/PortalChrome'
+import {
+  PortalHeader,
+  PortalSidebar,
+  PortalSidebarBrand,
+  PortalSidebarFooter,
+} from '@/components/layout/PortalChrome'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogScope } from '@/design/DialogContext'
 import { StudentNotificationDrawer } from '@/components/student/StudentNotificationDrawer'
@@ -28,6 +33,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { lockBodyScroll, resetBodyScrollLock } from '@/design/bodyScrollLock'
 import { cn } from '@/lib/utils'
 import { resolveNotificationRoute } from '@/utils/notificationDeepLink'
+import { IncidentCount, useOfficerInbox } from '@/hooks/useIncidentCenter'
 import {
   CommandPaletteTrigger,
   PortalCommandPalette,
@@ -68,7 +74,12 @@ const navigationGroups: OfficerNavGroup[] = [
     id: 'operations',
     label: 'Điều hành',
     items: [
-      { label: 'Tổng quan', path: '/examination-officer/dashboard', icon: LayoutDashboard, end: true },
+      {
+        label: 'Tổng quan',
+        path: '/examination-officer/dashboard',
+        icon: LayoutDashboard,
+        end: true,
+      },
     ],
   },
   {
@@ -91,9 +102,7 @@ const navigationGroups: OfficerNavGroup[] = [
   {
     id: 'account',
     label: 'Tài khoản',
-    items: [
-      { label: 'Hồ sơ & Đổi mật khẩu', path: '/profile', icon: UserRound, end: true },
-    ],
+    items: [{ label: 'Hồ sơ & Đổi mật khẩu', path: '/profile', icon: UserRound, end: true }],
   },
 ]
 
@@ -230,79 +239,76 @@ function OfficerNavbar({
         </>
       }
     >
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-          <button
-            type="button"
-            onClick={onOpenSidebar}
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-[#E7F3FB] text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#D7F1F8] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
-            aria-label="Mở menu Khảo thí"
-          >
-            <Menu className="size-5" aria-hidden="true" />
-          </button>
-          <div key={page.label} className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.22)] sm:flex">
-              <PageIcon className="size-5" strokeWidth={1.9} aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <p className="hidden text-xs font-bold tracking-[0.08em] uppercase text-[#1C4D8D] sm:block">
-                Cổng Khảo thí
-              </p>
-              <h1 className="truncate text-sm font-bold tracking-[-0.02em] text-[#0F2854] sm:text-lg">
-                {page.label}
-              </h1>
-            </div>
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#4988C4] bg-[#E7F3FB] text-[#0F2854] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#D7F1F8] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none md:hidden"
+          aria-label="Mở menu Khảo thí"
+        >
+          <Menu className="size-5" aria-hidden="true" />
+        </button>
+        <div key={page.label} className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-[#1C4D8D] text-white shadow-[0_6px_14px_rgba(28,77,141,0.22)] sm:flex">
+            <PageIcon className="size-5" strokeWidth={1.9} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="hidden text-xs font-bold tracking-[0.08em] text-[#1C4D8D] uppercase sm:block">
+              Cổng Khảo thí
+            </p>
+            <h1 className="truncate text-sm font-bold tracking-[-0.02em] text-[#0F2854] sm:text-lg">
+              {page.label}
+            </h1>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <CommandPaletteTrigger
-            onClick={onOpenPalette}
-            label="Tìm nhanh phân hệ Khảo thí"
-          />
-          {hasNotifications && (
-            <button
-              type="button"
-              onClick={() => setIsNotificationOpen(true)}
-              className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#9EB7D2] bg-white text-[#1C4D8D] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
-              aria-label="Thông báo"
-              aria-expanded={isNotificationOpen}
-              aria-controls="officer-notification-drawer"
-            >
-              <Bell className="size-[17px]" strokeWidth={1.9} />
-              {notifications.unreadCount > 0 ? (
-                <span className="absolute -top-1 -right-1 flex min-h-4.5 min-w-4.5 items-center justify-center rounded-full bg-[#B8344B] px-1 text-[11px] leading-none font-bold text-white tabular-nums ring-2 ring-white">
-                  {notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}
-                </span>
-              ) : null}
-            </button>
-          )}
-          <Link
-            to="/profile"
-            aria-label="Mở hồ sơ tài khoản"
-            title={`${user?.fullName ?? 'Cán bộ Khảo thí'} (${user?.email || 'Cán bộ Khảo thí'})`}
-            className="flex size-11 shrink-0 items-center justify-center gap-2.5 rounded-full border border-[#9EB7D2] bg-white p-0.5 text-left transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
-          >
-            <div className="hidden text-right sm:block">
-              <p className="max-w-[168px] truncate text-xs font-bold text-[#0F2854]">
-                {user?.fullName ?? 'Cán bộ Khảo thí'}
-              </p>
-              <p className="max-w-[168px] truncate text-xs font-medium text-[#1C4D8D]">
-                {user?.email || 'Cán bộ Khảo thí'}
-              </p>
-            </div>
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#1C4D8D] text-xs font-bold text-white">
-              {initials || 'KT'}
-            </div>
-          </Link>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <CommandPaletteTrigger onClick={onOpenPalette} label="Tìm nhanh phân hệ Khảo thí" />
+        {hasNotifications && (
           <button
             type="button"
-            onClick={() => setIsLogoutConfirmOpen(true)}
-            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/75 bg-[#FDECEC] text-[#9F1239] transition-[border-color,background-color,color,transform] duration-150 hover:border-rose-700 hover:bg-[#F8D5D8] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-rose-600 motion-reduce:transform-none motion-reduce:transition-none"
-            aria-label="Đăng xuất"
-            title="Đăng xuất"
+            onClick={() => setIsNotificationOpen(true)}
+            className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#9EB7D2] bg-white text-[#1C4D8D] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none"
+            aria-label="Thông báo"
+            aria-expanded={isNotificationOpen}
+            aria-controls="officer-notification-drawer"
           >
-            <LogOut className="size-4" strokeWidth={1.9} aria-hidden="true" />
+            <Bell className="size-[17px]" strokeWidth={1.9} />
+            {notifications.unreadCount > 0 ? (
+              <span className="absolute -top-1 -right-1 flex min-h-4.5 min-w-4.5 items-center justify-center rounded-full bg-[#B8344B] px-1 text-[11px] leading-none font-bold text-white tabular-nums ring-2 ring-white">
+                {notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}
+              </span>
+            ) : null}
           </button>
-        </div>
+        )}
+        <Link
+          to="/profile"
+          aria-label="Mở hồ sơ tài khoản"
+          title={`${user?.fullName ?? 'Cán bộ Khảo thí'} (${user?.email || 'Cán bộ Khảo thí'})`}
+          className="flex size-11 shrink-0 items-center justify-center gap-2.5 rounded-full border border-[#9EB7D2] bg-white p-0.5 text-left transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none sm:size-auto sm:min-h-11 sm:py-1 sm:pr-1 sm:pl-3"
+        >
+          <div className="hidden text-right sm:block">
+            <p className="max-w-[168px] truncate text-xs font-bold text-[#0F2854]">
+              {user?.fullName ?? 'Cán bộ Khảo thí'}
+            </p>
+            <p className="max-w-[168px] truncate text-xs font-medium text-[#1C4D8D]">
+              {user?.email || 'Cán bộ Khảo thí'}
+            </p>
+          </div>
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#1C4D8D] text-xs font-bold text-white">
+            {initials || 'KT'}
+          </div>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setIsLogoutConfirmOpen(true)}
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-rose-500/75 bg-[#FDECEC] text-[#9F1239] transition-[border-color,background-color,color,transform] duration-150 hover:border-rose-700 hover:bg-[#F8D5D8] focus-visible:outline-2 focus-visible:outline-rose-600 active:scale-[0.96] motion-reduce:transform-none motion-reduce:transition-none"
+          aria-label="Đăng xuất"
+          title="Đăng xuất"
+        >
+          <LogOut className="size-4" strokeWidth={1.9} aria-hidden="true" />
+        </button>
+      </div>
     </PortalHeader>
   )
 }
@@ -329,7 +335,21 @@ function renderOfficerNavBadge(
     )
   }
 
-  if (path === '/examination-officer/monitor' && (badges.monitor > 0 || badges.hasLiveShifts)) {
+  if (path === '/examination-officer/monitor' && badges.monitor > 0) {
+    return (
+      <span
+        title="Yêu cầu chờ xử lý"
+        aria-label={badges.monitor + ' yêu cầu chờ xử lý'}
+        className={cn(
+          'ml-auto rounded-full bg-rose-700 px-2 py-0.5 text-xs font-bold text-white',
+          collapsed && 'md:absolute md:top-0 md:right-0',
+        )}
+      >
+        {badges.monitor > 99 ? '99+' : badges.monitor}
+      </span>
+    )
+  }
+  if (path === '/examination-officer/monitor' && badges.hasLiveShifts) {
     return (
       <>
         <span
@@ -354,7 +374,7 @@ function renderOfficerNavBadge(
                   : 'bg-emerald-600',
             )}
           />
-          {badges.monitor > 0 ? (badges.monitor > 99 ? '99+' : badges.monitor) : 'LIVE'}
+          LIVE
         </span>
         {collapsed && badges.hasLiveShifts ? (
           <span
@@ -457,19 +477,15 @@ function OfficerSidebar({
 
   const isSidebarHidden = !isDesktop && !mobileOpen
   const activeNavKey = `${location.pathname}|${collapsed ? '1' : '0'}|${badges.exams}-${badges.monitor}-${badges.grades}-${badges.appeals}-${badges.dlq}`
-  const {
-    activePillRef,
-    hoverPillRef,
-    handleItemPointerEnter,
-    handleContainerPointerLeave,
-  } = useGlidingPill({
-    containerRef: navRef,
-    activeKey: activeNavKey,
-    activeSelector: 'a[aria-current="page"]',
-    disabled: !isOfficer || isSidebarHidden,
-    activeDurationMs: 280,
-    hoverDurationMs: 200,
-  })
+  const { activePillRef, hoverPillRef, handleItemPointerEnter, handleContainerPointerLeave } =
+    useGlidingPill({
+      containerRef: navRef,
+      activeKey: activeNavKey,
+      activeSelector: 'a[aria-current="page"]',
+      disabled: !isOfficer || isSidebarHidden,
+      activeDurationMs: 280,
+      hoverDurationMs: 200,
+    })
 
   return (
     <>
@@ -505,7 +521,7 @@ function OfficerSidebar({
             />
           </div>
           <div className={cn('min-w-0', collapsed && 'md:hidden')}>
-            <p className="text-[11px] font-bold tracking-[0.06em] uppercase text-[#1C4D8D]">
+            <p className="text-[11px] font-bold tracking-[0.06em] text-[#1C4D8D] uppercase">
               Cổng Khảo thí
             </p>
             <p className="truncate text-[15px] font-bold tracking-[-0.02em] text-[#0F2854]">
@@ -554,7 +570,7 @@ function OfficerSidebar({
                     ) : null}
                     <p
                       className={cn(
-                        'px-2.5 pb-1 text-[11px] font-bold tracking-[0.06em] uppercase text-[#1C4D8D]',
+                        'px-2.5 pb-1 text-[11px] font-bold tracking-[0.06em] text-[#1C4D8D] uppercase',
                         collapsed && 'md:hidden',
                       )}
                     >
@@ -590,7 +606,9 @@ function OfficerSidebar({
                               strokeWidth={isActive ? 2.1 : 1.85}
                               aria-hidden="true"
                             />
-                            <span className={cn('min-w-0 flex-1 truncate', collapsed && 'md:hidden')}>
+                            <span
+                              className={cn('min-w-0 flex-1 truncate', collapsed && 'md:hidden')}
+                            >
                               {label}
                             </span>
                             {renderOfficerNavBadge(path, badges, isActive, collapsed)}
@@ -640,6 +658,8 @@ export function ExaminationOfficerLayout({ children }: { children?: ReactNode })
   const [mobileOpen, setMobileOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const badges = useOfficerSidebarBadges(isOfficer, location.pathname)
+  const { count, notice } = useOfficerInbox(isOfficer)
+  const openInbox = useNavigate()
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(min-width: 768px)').matches
@@ -762,16 +782,32 @@ export function ExaminationOfficerLayout({ children }: { children?: ReactNode })
     <div className="min-h-dvh bg-[#EFF4F9] text-[#0F2854]">
       <a
         href="#examination-officer-main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-[#0F2854] focus:px-4 focus:py-2.5 focus:text-sm font-medium focus:text-white focus:shadow-lg"
+        className="sr-only font-medium focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-[#0F2854] focus:px-4 focus:py-2.5 focus:text-sm focus:text-white focus:shadow-lg"
       >
         Chuyển đến nội dung chính
       </a>
 
+      {notice && (
+        <div
+          role="status"
+          className="fixed top-20 right-5 z-[60] max-w-sm rounded-xl border border-amber-300 bg-white p-4 text-sm shadow-lg"
+        >
+          <strong>Yêu cầu xử lý mới</strong>
+          <p>{notice.text}</p>
+          <button
+            type="button"
+            className="mt-2 font-semibold text-blue-800 underline"
+            onClick={() => openInbox(notice.to)}
+          >
+            Xem yêu cầu
+          </button>
+        </div>
+      )}
       <OfficerSidebar
         collapsed={collapsed}
         mobileOpen={mobileOpen}
         isDesktop={isDesktop}
-        badges={badges}
+        badges={{ ...badges, monitor: count }}
         onCollapse={() => setCollapsed((value) => !value)}
         onMobileClose={() => setMobileOpen(false)}
       />
@@ -797,7 +833,9 @@ export function ExaminationOfficerLayout({ children }: { children?: ReactNode })
           className="px-4 py-5 focus:outline-none sm:px-6 xl:px-7"
         >
           <div key={viewTransitionKey} className="mx-auto w-full max-w-[1380px]">
-            <DialogScope name={currentPageLabel}>{children ?? <Outlet />}</DialogScope>
+            <IncidentCount.Provider value={count}>
+              <DialogScope name={currentPageLabel}>{children ?? <Outlet />}</DialogScope>
+            </IncidentCount.Provider>
           </div>
         </main>
       </div>

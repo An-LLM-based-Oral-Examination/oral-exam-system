@@ -18,8 +18,10 @@ public sealed class ExamStructureSection
     public bool AllowSlotCarryOver { get; set; }
     public string? ScoringRuleNotes { get; set; }
     public string? AuthoringGuidelineNotes { get; set; }
+    public Guid? RubricId { get; set; }
 
     public ExamStructure Structure { get; set; } = null!;
+    public Rubric? Rubric { get; set; }
     public ICollection<ExamStructureSlot> Slots { get; set; } = new List<ExamStructureSlot>();
     public ICollection<TicketSectionState> TicketSectionStates { get; set; } = new List<TicketSectionState>();
 }

@@ -1,5 +1,6 @@
 import { groupRows, paperConfig, roleError } from './paperPresentation'
-import type { ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
+import { blueprintRubricToDraft } from './speakingRubricTemplates'
+import type { BlueprintRubricDto, ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
 import type { ExamQuestionItemDraft } from '@/components/official-exams/QuestionSubItemsEditor'
 import { isEnglishCourseCode, normalizeQuestionArchetype } from '@/lib/mf04V4Archetypes'
 import {
@@ -46,6 +47,7 @@ export interface SlotQuestionConstraints extends PresentationConstraints {
   maxReRecordings?: number
   allowRecordingPlayback?: boolean
   durationSeconds?: number | null
+  blueprintRubric?: BlueprintRubricDto | null
 }
 
 export interface PaperQuestionDraft {
@@ -69,6 +71,7 @@ export interface PaperQuestionDraft {
   items?: ExamQuestionItemDraft[]
   bloomLevel: BloomLevel
   rubric: RubricDraft
+  hasBlueprintRubric?: boolean
 }
 export interface QuestionSlot extends PresentationConstraints {
   difficulty: QuestionDifficulty
@@ -104,6 +107,7 @@ export interface QuestionSlot extends PresentationConstraints {
   sectionAuthoringGuidelineNotes?: string | null
   slotScoringRuleNotes?: string | null
   slotAuthoringGuidelineNotes?: string | null
+  blueprintRubric?: BlueprintRubricDto | null
 }
 export const difficulties: QuestionDifficulty[] = ['easy', 'medium', 'hard']
 export const bloomOptions: BloomLevel[] = [
@@ -253,6 +257,7 @@ export function slotToConstraints(
     | 'maxSubItems'
     | 'maxAudioPlays'
     | 'durationSeconds'
+    | 'blueprintRubric'
   > | null,
 ): SlotQuestionConstraints | undefined {
   if (!slot) return undefined
@@ -265,7 +270,8 @@ export function slotToConstraints(
     slot.minSubItems === undefined &&
     slot.maxSubItems === undefined &&
     slot.maxAudioPlays == null &&
-    slot.durationSeconds == null
+    slot.durationSeconds == null &&
+    slot.blueprintRubric == null
   ) {
     return undefined
   }
@@ -279,6 +285,7 @@ export function slotToConstraints(
     maxSubItems: slot.maxSubItems,
     maxAudioPlays: slot.maxAudioPlays,
     durationSeconds: slot.durationSeconds ?? null,
+    blueprintRubric: slot.blueprintRubric ?? null,
   }
 }
 
@@ -326,14 +333,92 @@ export function slotMatchesAudio(
   return Boolean(hasAudio)
 }
 
+export function isUnconfiguredLegacyClozeSlot(
+  slot?: Pick<QuestionSlot, 'minSubItems' | 'maxSubItems' | 'itemGroups' | 'archetypeCode' | 'questionTypeCode'> | null,
+): boolean {
+  if (!slot) return false
+  const isCloze =
+    slot.archetypeCode === 'ORAL_CLOZE_READ_ALOUD' || slot.questionTypeCode === 'READ_ALOUD_CLOZE'
+  return (
+    isCloze &&
+    (slot.minSubItems ?? 0) === 0 &&
+    (slot.maxSubItems ?? 0) === 0 &&
+    (!slot.itemGroups || slot.itemGroups.length === 0)
+  )
+}
+
+const CLOZE_AUTO_PREFIX = 'Part 1 Cloze read-aloud target words answer key:'
+const CLOZE_AUTO_PADDING = ' (Target word pronunciation evaluated per blank item.)'
+const CLOZE_KEY_BLOCK_REGEX = /\[\s*(?:[A-Za-z0-9_-]+\s+)?Keys?\s*:[^\]]*\]/gi
+
+export function synthesizeClozeSampleAnswer(
+  rawSampleAnswer: string,
+  items?: readonly ExamQuestionItemDraft[] | null,
+): string {
+  const trimmed = rawSampleAnswer.trim()
+  const words = (items ?? [])
+    .map((item) => item.expectedAnswer.trim() || item.promptText.trim())
+    .filter(Boolean)
+  if (words.length === 0) {
+    if (!trimmed) return ''
+    const withoutPadding = trimmed.endsWith(CLOZE_AUTO_PADDING)
+      ? trimmed.slice(0, -CLOZE_AUTO_PADDING.length).trimEnd()
+      : trimmed
+    CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
+    const stripped = withoutPadding
+      .replace(CLOZE_KEY_BLOCK_REGEX, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
+    CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
+    if (!stripped || stripped.toLowerCase() === CLOZE_AUTO_PREFIX.toLowerCase()) {
+      return ''
+    }
+    return stripped
+  }
+
+  const numbered = words.map((w, i) => `(${i + 1}) ${w}`).join(', ')
+  const keyBlock = `[Key: ${numbered}]`
+
+  const trimmedCore = trimmed.endsWith(CLOZE_AUTO_PADDING)
+    ? trimmed.slice(0, -CLOZE_AUTO_PADDING.length).trimEnd()
+    : trimmed
+
+  let candidate: string
+  if (!trimmedCore || trimmedCore.toLowerCase().startsWith(CLOZE_AUTO_PREFIX.toLowerCase())) {
+    candidate = `${CLOZE_AUTO_PREFIX} ${keyBlock}`
+  } else if (CLOZE_KEY_BLOCK_REGEX.test(trimmedCore)) {
+    CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
+    let replacedFirst = false
+    candidate = trimmedCore
+      .replace(CLOZE_KEY_BLOCK_REGEX, () => {
+        if (!replacedFirst) {
+          replacedFirst = true
+          return keyBlock
+        }
+        return ''
+      })
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
+  } else {
+    candidate = `${trimmedCore} ${keyBlock}`
+  }
+  CLOZE_KEY_BLOCK_REGEX.lastIndex = 0
+
+  if (candidate.length < 50) {
+    candidate = `${candidate}${CLOZE_AUTO_PADDING}`
+  }
+  return candidate
+}
+
 export function slotMatchesSubItems(
-  slot: Pick<QuestionSlot, 'minSubItems' | 'maxSubItems'>,
+  slot: Pick<QuestionSlot, 'minSubItems' | 'maxSubItems' | 'itemGroups' | 'archetypeCode' | 'questionTypeCode'>,
   itemCount?: number,
 ): boolean {
-  if (!slotHasSubItemBounds(slot)) return true
+  if (!slotHasSubItemBounds(slot) && !isUnconfiguredLegacyClozeSlot(slot)) return true
   const count = typeof itemCount === 'number' && Number.isFinite(itemCount) ? itemCount : 0
-  const min = slot.minSubItems ?? 0
-  const max = slot.maxSubItems ?? 0
+  const legacy = isUnconfiguredLegacyClozeSlot(slot)
+  const min = legacy ? 1 : (slot.minSubItems ?? 0)
+  const max = legacy ? 20 : (slot.maxSubItems ?? 0)
   return count >= min && count <= max
 }
 
@@ -548,6 +633,7 @@ function isPristineDefaultEnglishRubric(
 
 export function touched(q: PaperQuestionDraft) {
   const hasCustomRubric =
+    !q.hasBlueprintRubric &&
     !isPristineDefaultEnglishRubric(q.rubric, q.archetypeCode) &&
     Boolean(q.rubric.name || q.rubric.criteria.some((c) => c.criterionName || c.description))
   return Boolean(
@@ -582,7 +668,9 @@ export function questionErrors(
   if (!trimmedTitle || trimmedTitle.length > MAX_QUESTION_TITLE_LENGTH)
     errors.title = 'Nhập tiêu đề, tối đa 300 ký tự.'
   if (!q.content.trim()) errors.content = 'Vui lòng nhập nội dung câu hỏi.'
-  if (!isReadOnlyBankQuestion && q.sampleAnswer.trim().length < 50)
+  const isClozeArchetype = slotRules?.archetypeCode === 'ORAL_CLOZE_READ_ALOUD'
+  const clozeHasItems = isClozeArchetype && (q.items?.length ?? 0) > 0
+  if (!isReadOnlyBankQuestion && !clozeHasItems && q.sampleAnswer.trim().length < 50)
     errors.sampleAnswer = 'Đáp án mẫu cần ít nhất 50 ký tự.'
   const trimmedCloId = q.cloId.trim()
   if (targetCloId) {
@@ -627,7 +715,9 @@ export function questionErrors(
   const items = q.items ?? []
   const hasExplicitBounds = slotHasSubItemBounds(slotRules)
   const minSubItems = slotRules?.minSubItems ?? 0
-  const maxSubItems = slotRules?.maxSubItems ?? (hasExplicitBounds ? 0 : 20)
+  const maxSubItems = isUnconfiguredLegacyClozeSlot(slotRules)
+    ? 20
+    : (slotRules?.maxSubItems ?? (hasExplicitBounds ? 0 : 20))
   if (hasExplicitBounds) {
     if (maxSubItems === 0 && items.length > 0) {
       errors.items = 'Vị trí này không hỗ trợ câu hỏi con.'
@@ -682,13 +772,15 @@ export function questionErrors(
       blanks.length !== cloze.count ||
       blanks.some(([, number, hint], i) => {
         const target = items[i]?.promptText.trim()
+        const expectedAnswer = items[i]?.expectedAnswer.trim() ?? ''
+        const hintPrefix = hint.replace(/_+$/, '')
         return (
           Number(number) !== i + 1 ||
           !target ||
           !/^[A-Za-z'-]+$/.test(target) ||
-          !target.startsWith(hint.replace(/_+$/, '')) ||
+          !target.toLowerCase().startsWith(hintPrefix.toLowerCase()) ||
           target.length !== hint.length ||
-          target !== items[i]?.expectedAnswer.trim()
+          target.toLowerCase() !== expectedAnswer.toLowerCase()
         )
       })
     ) {
@@ -701,24 +793,28 @@ export function questionErrors(
   if (configError) {
     errors.authoringConfig = configError
   }
-  const trimmedRubricName = q.rubric.name.trim()
-  if (!trimmedRubricName) errors.rubricName = 'Vui lòng nhập tên rubric.'
-  else if (trimmedRubricName.length > MAX_RUBRIC_NAME_LENGTH)
-    errors.rubricName = 'Tên rubric tối đa 200 ký tự.'
-  if (q.rubric.criteria.length < 2) errors.criteria = 'Barem Rubric phải có ít nhất hai tiêu chí.'
-  q.rubric.criteria.forEach((c, i) => {
-    const trimmedCriterionName = c.criterionName.trim()
-    if (!trimmedCriterionName) errors[`criterion-${i}-name`] = 'Nhập tên tiêu chí.'
-    else if (trimmedCriterionName.length > MAX_RUBRIC_NAME_LENGTH)
-      errors[`criterion-${i}-name`] = 'Tên tiêu chí tối đa 200 ký tự.'
-    if (!Number.isFinite(c.maxScore) || c.maxScore < 0.01 || c.maxScore > 10)
-      errors[`criterion-${i}-score`] = 'Điểm phải từ 0.01 đến 10.'
-    else if (!hasValidScorePrecision(c.maxScore))
-      errors[`criterion-${i}-score`] = 'Điểm chỉ hỗ trợ tối đa 2 chữ số thập phân.'
-  })
-  const total = q.rubric.criteria.reduce((sum, c) => sum + c.maxScore, 0)
-  if (!Number.isFinite(total) || Math.abs(total - 10) > 0.001)
-    errors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.0.'
+  const skipManualRubricValidation =
+    isClozeArchetype || Boolean(slotRules?.blueprintRubric && slotRules.blueprintRubric.criteria.length >= 2)
+  if (!skipManualRubricValidation) {
+    const trimmedRubricName = q.rubric.name.trim()
+    if (!trimmedRubricName) errors.rubricName = 'Vui lòng nhập tên rubric.'
+    else if (trimmedRubricName.length > MAX_RUBRIC_NAME_LENGTH)
+      errors.rubricName = 'Tên rubric tối đa 200 ký tự.'
+    if (q.rubric.criteria.length < 2) errors.criteria = 'Barem Rubric phải có ít nhất hai tiêu chí.'
+    q.rubric.criteria.forEach((c, i) => {
+      const trimmedCriterionName = c.criterionName.trim()
+      if (!trimmedCriterionName) errors[`criterion-${i}-name`] = 'Nhập tên tiêu chí.'
+      else if (trimmedCriterionName.length > MAX_RUBRIC_NAME_LENGTH)
+        errors[`criterion-${i}-name`] = 'Tên tiêu chí tối đa 200 ký tự.'
+      if (!Number.isFinite(c.maxScore) || c.maxScore < 0.01 || c.maxScore > 10)
+        errors[`criterion-${i}-score`] = 'Điểm phải từ 0.01 đến 10.'
+      else if (!hasValidScorePrecision(c.maxScore))
+        errors[`criterion-${i}-score`] = 'Điểm chỉ hỗ trợ tối đa 2 chữ số thập phân.'
+    })
+    const total = q.rubric.criteria.reduce((sum, c) => sum + c.maxScore, 0)
+    if (!Number.isFinite(total) || Math.abs(total - 10) > 0.001)
+      errors.rubricTotal = 'Tổng điểm các tiêu chí phải bằng chính xác 10.0.'
+  }
   return errors
 }
 export function parsePaperKeyPoints(raw?: string) {
@@ -754,14 +850,22 @@ export function savedQuestion(q: PaperQuestion): PaperQuestionDraft {
       name: q.rubricName ?? '',
       description: q.rubricDescription ?? '',
       totalMaxScore: q.totalMaxScore,
-      criteria: q.criteria.map((c) => ({
-        criterionName: c.name,
-        description: c.description ?? '',
-        maxScore: c.maxScore,
-        weight: c.weight,
-        bloomLevel: (c.bloomLevel ?? q.bloomLevel) as BloomLevel,
-        orderIndex: c.orderIndex,
-      })),
+      criteria: q.criteria.map((c) => {
+        const bandDescriptors = c.bandDescriptors?.length ? c.bandDescriptors : undefined
+        const bandDescriptorsJson =
+          c.bandDescriptorsJson?.trim() ||
+          (bandDescriptors ? JSON.stringify(bandDescriptors) : null)
+        return {
+          criterionName: c.name,
+          description: c.description ?? '',
+          maxScore: c.maxScore,
+          weight: c.weight,
+          bloomLevel: (c.bloomLevel ?? q.bloomLevel) as BloomLevel,
+          orderIndex: c.orderIndex,
+          ...(bandDescriptors ? { bandDescriptors } : {}),
+          ...(bandDescriptorsJson ? { bandDescriptorsJson } : {}),
+        }
+      }),
     },
   }
 }
@@ -790,11 +894,19 @@ export function bankQuestion(q: QuestionDetail): PaperQuestionDraft {
       name: q.rubric.name,
       description: q.rubric.description,
       totalMaxScore: q.rubric.totalMaxScore,
-      criteria: q.rubric.criteria.map((c) => ({
-        ...c,
-        description: c.description ?? '',
-        bloomLevel: c.bloomLevel ?? q.bloomLevel,
-      })),
+      criteria: q.rubric.criteria.map((c) => {
+        const bandDescriptors = c.bandDescriptors?.length ? c.bandDescriptors : undefined
+        const bandDescriptorsJson =
+          c.bandDescriptorsJson?.trim() ||
+          (bandDescriptors ? JSON.stringify(bandDescriptors) : null)
+        return {
+          ...c,
+          description: c.description ?? '',
+          bloomLevel: c.bloomLevel ?? q.bloomLevel,
+          ...(bandDescriptors ? { bandDescriptors } : {}),
+          ...(bandDescriptorsJson ? { bandDescriptorsJson } : {}),
+        }
+      }),
     },
   }
 }
@@ -894,7 +1006,10 @@ export function initialSlots(
       }
     })
 
-    const isEnglish = isEnglishCourseCode(officialBlueprint.courseCode)
+    const isEnglish = isEnglishCourseCode(
+      officialBlueprint.courseCode,
+      officialBlueprint.academicProgramCode,
+    )
     return slotEntries.map(({ section, bpSlot }, entryIndex) => {
       const matched = matchedByIndex[entryIndex]
       const fallbackCloId = bpSlot.cloId ?? clos[0]?.id ?? ''
@@ -903,19 +1018,30 @@ export function initialSlots(
         ? normalizeQuestionArchetype(bpSlot.archetypeCode)
         : undefined
       const seededItems = (bpSlot.minSubItems ?? 0) > 0 ? initialSlotItems(bpSlot) : []
+      const effectiveBlueprintRubric =
+        slotArchetype !== 'ORAL_CLOZE_READ_ALOUD'
+          ? (bpSlot.rubric ?? section.rubric ?? null)
+          : null
+      const seededEmpty = emptyQuestion(fallbackCloId, {
+        isEnglishCourse: isEnglish,
+        archetypeCode: slotArchetype,
+      })
       return {
         difficulty: bpSlot.difficulty,
         question: matched
           ? savedQuestion(matched)
           : {
-              ...emptyQuestion(fallbackCloId, {
-                isEnglishCourse: isEnglish,
-                archetypeCode: slotArchetype,
-              }),
+              ...seededEmpty,
               bloomLevel: resolveSlotBloomLevel(slotBloomLevel),
               questionTypeId: bpSlot.questionTypeId,
               archetypeCode: slotArchetype,
               items: seededItems,
+              ...(effectiveBlueprintRubric
+                ? {
+                    rubric: blueprintRubricToDraft(effectiveBlueprintRubric, resolveSlotBloomLevel(slotBloomLevel)),
+                    hasBlueprintRubric: true,
+                  }
+                : {}),
             },
         step: 1 as const,
         structureSlotId: bpSlot.id,
@@ -951,16 +1077,22 @@ export function initialSlots(
         sectionAuthoringGuidelineNotes: section.authoringGuidelineNotes ?? null,
         slotScoringRuleNotes: bpSlot.scoringRuleNotes ?? null,
         slotAuthoringGuidelineNotes: bpSlot.authoringGuidelineNotes ?? null,
+        blueprintRubric: effectiveBlueprintRubric,
       }
     })
   }
   return difficulties.flatMap((d) =>
     Array.from({ length: blueprint[`${d === 'medium' ? 'medium' : d}Count`] }, () => {
       const index = pool.findIndex((q) => q.difficulty === d)
+      const matched = index < 0 ? undefined : pool.splice(index, 1)[0]
+      const saved = matched ? savedQuestion(matched) : undefined
       return {
         difficulty: d,
-        question: index < 0 ? emptyQuestion(clos[0]?.id) : savedQuestion(pool.splice(index, 1)[0]),
+        question: saved ?? emptyQuestion(clos[0]?.id),
         step: 1 as const,
+        ...(saved?.archetypeCode ? { archetypeCode: saved.archetypeCode } : {}),
+        ...(saved?.questionTypeId ? { questionTypeId: saved.questionTypeId } : {}),
+        ...(matched?.questionTypeName ? { questionTypeName: matched.questionTypeName } : {}),
       }
     }),
   )
@@ -972,11 +1104,22 @@ export function paperReady(
   officialBlueprint?: OfficialBlueprintDto | null,
   courseCode?: string | null,
 ) {
-  const isEnglish = isEnglishCourseCode(officialBlueprint?.courseCode ?? courseCode)
+  const isEnglish = isEnglishCourseCode(
+    officialBlueprint?.courseCode ?? courseCode,
+    officialBlueprint?.academicProgramCode ?? paper.academicProgramCode,
+  )
   const effectiveClos = resolveBlueprintActiveClos(clos, blueprint, officialBlueprint)
   const bpSlots =
     officialBlueprint?.sections && officialBlueprint.sections.length > 0
-      ? officialBlueprint.sections.flatMap((sec) => sec.slots)
+      ? officialBlueprint.sections.flatMap((sec) =>
+          sec.slots.map((slot) => ({
+            ...slot,
+            blueprintRubric:
+              slot.archetypeCode !== 'ORAL_CLOZE_READ_ALOUD'
+                ? (slot.rubric ?? sec.rubric ?? null)
+                : null,
+          })),
+        )
       : []
   const expectedTotal = bpSlots.length > 0 ? bpSlots.length : blueprint.totalQuestions
   if (
@@ -1181,6 +1324,7 @@ export function placementPlan(
     'ORAL_REPRODUCTION',
     'ORAL_CLOZE_READ_ALOUD',
     'AI_ROLEPLAY',
+    'AUDIO_PROMPT_ORAL',
   ])
   const getCandidates = (
     item: { difficulty: QuestionDifficulty; question: PaperQuestionDraft },

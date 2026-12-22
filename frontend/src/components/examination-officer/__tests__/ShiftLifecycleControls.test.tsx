@@ -660,8 +660,13 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: /Hồ sơ & Nhật ký ca/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Hồ sơ ca thi' }))
+    const profile = screen.getByRole('dialog', { name: 'Hồ sơ ca thi' })
+    expect(within(profile).getByRole('region', { name: 'Cấu hình chung phòng thi' })).toBeInTheDocument()
     expect(await screen.findByText('Hồ sơ Tổng hợp Ca thi')).toBeInTheDocument()
+    expect(within(profile).queryByText(/danh sách sinh viên/i)).not.toBeInTheDocument()
+    expect(within(profile).queryByText(/Đã chốt điểm/i)).not.toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
     fireEvent.click(screen.getAllByRole('button', { name: /Gỡ đình chỉ/i })[0])
 
     const dialog = await screen.findByRole('dialog')
@@ -789,7 +794,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
     })
 
     render(
-      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=4']}>
         <Routes>
           <Route
             path="/examination-officer/exams/:sessionId"

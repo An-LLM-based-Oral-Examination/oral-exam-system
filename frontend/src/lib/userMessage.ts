@@ -20,13 +20,10 @@ export const SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE =
   'Không thể giảm sức chứa thấp hơn số vé hoặc số ghế cao nhất đã cấp.'
 
 export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
+  NOT_FOUND: 'Không tìm thấy vé thi hoặc dữ liệu yêu cầu.',
   INCIDENT_NOT_OPEN: 'Sự cố này đã được xử lý hoặc không còn ở trạng thái mở.',
-  RECORDING_GRANT_LIMIT_EXCEEDED:
-    'Vượt giới hạn cấp lại lượt ghi âm (tối đa 2 lượt/sinh viên/kỳ thi và 1 lượt/câu hỏi). Chuyển Khảo thí xử lý.',
   SYNC_WINDOW_ACTIVE: 'Máy thi vẫn đang trong thời gian đồng bộ hợp lệ, chưa thể cho phép gửi trễ.',
-  ANSWER_FINALIZED: 'Câu trả lời này đã được chốt và nộp hoàn tất, không thể cấp lại lượt ghi âm.',
-  SESSION_WORKFLOW_REQUIRED:
-    'Phiên thi đang cần xử lý gián đoạn phiên trước khi thao tác lượt ghi âm.',
   SESSION_RESUME_REQUIRED: 'Phiên thi đang tạm giữ chờ xác nhận vào lại phòng thi.',
   SESSION_SYNC_ONLY: 'Phiên thi đang ở chế độ chỉ đồng bộ bài đã làm, không thể thao tác thêm.',
   EXAM_ENDED: 'Thời gian làm bài của ca thi hoặc vé thi đã kết thúc.',
@@ -51,6 +48,36 @@ export const RECOVERY_AND_LOCK_ERROR_MESSAGES: Readonly<Record<string, string>> 
 export const NETWORK_ERROR_TOAST =
   'Không thể kết nối với máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.'
 
+const AXIOS_TIMEOUT_MESSAGE_REGEX = /timeout of \d+\s*ms exceeded/i
+export const TIMEOUT_ERROR_MESSAGE =
+  'Yêu cầu xử lý quá lâu (hết thời gian chờ). Vui lòng thử lại sau.'
+
+export function isTimeoutError(error: unknown): boolean {
+  const code = extractProblemErrorCode(error)?.toUpperCase()
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') return true
+  if (typeof error === 'string') return AXIOS_TIMEOUT_MESSAGE_REGEX.test(error)
+  if (typeof error === 'object' && error !== null) {
+    if (
+      'detail' in error &&
+      typeof error.detail === 'string' &&
+      AXIOS_TIMEOUT_MESSAGE_REGEX.test(error.detail)
+    ) {
+      return true
+    }
+    if (error instanceof Error && AXIOS_TIMEOUT_MESSAGE_REGEX.test(error.message)) {
+      return true
+    }
+    if (
+      'message' in error &&
+      typeof error.message === 'string' &&
+      AXIOS_TIMEOUT_MESSAGE_REGEX.test(error.message)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export function extractProblemErrorCode(error: unknown): string | null {
   if (typeof error === 'object' && error !== null) {
     if ('code' in error && typeof error.code === 'string' && error.code.trim()) {
@@ -70,8 +97,9 @@ export function extractProblemErrorCode(error: unknown): string | null {
 
 function mapKnownErrorCode(code: string | null): string | null {
   if (!code) return null
-  if (code === 'SHIFT_CAPACITY_BELOW_ALLOCATION') return SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE
-  return RECOVERY_AND_LOCK_ERROR_MESSAGES[code] ?? null
+  const normalized = code.trim().toUpperCase()
+  if (normalized === 'SHIFT_CAPACITY_BELOW_ALLOCATION') return SHIFT_CAPACITY_BELOW_ALLOCATION_MESSAGE
+  return RECOVERY_AND_LOCK_ERROR_MESSAGES[normalized] ?? RECOVERY_AND_LOCK_ERROR_MESSAGES[code] ?? null
 }
 
 function readDetail(error: unknown) {
@@ -136,6 +164,7 @@ function humanizeTechnicalTerms(detail: string): string {
 
 /** Câu người dùng đọc được. Lỗi mạng và chi tiết nội bộ được thay bằng fallback. */
 export function userMessage(error: unknown, fallback: string) {
+  if (isTimeoutError(error)) return TIMEOUT_ERROR_MESSAGE
   if (isNetworkError(error)) return fallback
   const detail = stripLeadingErrorPrefixes(readDetail(error))
   const mappedDetail = mapKnownErrorCode(detail)
@@ -149,6 +178,7 @@ export function userMessage(error: unknown, fallback: string) {
 }
 
 export function clarifyToastText(message: string) {
+  if (isTimeoutError(message)) return TIMEOUT_ERROR_MESSAGE
   if (isNetworkError(message)) return NETWORK_ERROR_TOAST
   const detail = stripLeadingErrorPrefixes(message)
   const mappedDetail = mapKnownErrorCode(detail)

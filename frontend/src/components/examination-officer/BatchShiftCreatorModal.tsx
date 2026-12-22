@@ -35,6 +35,7 @@ interface RoomDraftRow {
 interface BatchShiftCreatorModalProps {
   open: boolean
   sessionId: string
+  contextLabel?: string
   defaultExamDate?: string
   recommendedRooms: number
   blueprintDurationMinutes?: number | null
@@ -136,6 +137,7 @@ export function BatchShiftCreatorModal(props: BatchShiftCreatorModalProps) {
 function BatchShiftCreatorModalContent({
   open,
   sessionId,
+  contextLabel,
   defaultExamDate,
   recommendedRooms,
   blueprintDurationMinutes = null,
@@ -508,8 +510,9 @@ function BatchShiftCreatorModalContent({
       size="2xl"
       variant="calm"
       icon={Building2}
-      eyebrow="TẠO THÊM PHÒNG THI"
-      title="Tạo ca với nhiều phòng thi"
+      contextName={contextLabel || 'BỔ SUNG CA/PHÒNG'}
+      eyebrow={contextLabel ? `${contextLabel} · BỔ SUNG CA/PHÒNG` : 'BỔ SUNG CA/PHÒNG'}
+      title="Thêm ca/phòng vào đợt thi"
       busy={busy}
       onClose={() => !busy && onClose()}
       footer={
@@ -529,7 +532,7 @@ function BatchShiftCreatorModalContent({
             className={eoUi.btnPrimary}
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
-            {busy ? 'Đang mở phòng…' : `Mở ${rooms.length} phòng thi`}
+            {busy ? 'Đang thêm ca/phòng…' : `Thêm ca và ${rooms.length} phòng`}
           </button>
         </DialogFooter>
       }

@@ -42,11 +42,8 @@ public static class ExamPaperRules
     }
 
     private static bool IsEnglishCourse(Course? course) =>
-        course is not null && (
-            SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code)
-            || (!string.IsNullOrWhiteSpace(course.Code)
-                && (course.Code.StartsWith("ENT", StringComparison.OrdinalIgnoreCase)
-                    || course.Code.StartsWith("PEN", StringComparison.OrdinalIgnoreCase))));
+        course is not null
+        && SpeechCourseLanguage.IsEnglishAcademicCourse(course.AcademicProgram?.Code, course.Code);
 
     public static async Task<string?> Validate(IApplicationDbContext db, ExamSet set, CancellationToken ct)
     {
@@ -320,8 +317,19 @@ public static class ExamPaperRules
             .AsNoTracking()
             .Include(s => s.Course)
                 .ThenInclude(c => c.AcademicProgram)
+            .Include(s => s.Sections)
+                .ThenInclude(sec => sec.Rubric)
+                    .ThenInclude(r => r!.Criteria)
             .Include(s => s.Slots)
                 .ThenInclude(sl => sl.QuestionType)
+            .Include(s => s.Slots)
+                .ThenInclude(sl => sl.Rubric)
+                    .ThenInclude(r => r!.Criteria)
+            .Include(s => s.Slots)
+                .ThenInclude(sl => sl.Section)
+                    .ThenInclude(sec => sec!.Rubric)
+                        .ThenInclude(r => r!.Criteria)
+            .AsSplitQuery()
             .FirstOrDefaultAsync(s => s.Id == set.StructureId, ct);
         var isEnglishCourse = IsEnglishCourse(structure?.Course);
         var structureSlots = (structure?.Slots ?? [])
@@ -671,10 +679,17 @@ public static class ExamPaperRules
                 ? prevById.SourceQuestionId ?? q.OriginQuestionId ?? q.Id
                 : q.OriginQuestionId ?? q.Id;
 
+            var targetSlotForReuse = slotId.HasValue && structureSlotById.TryGetValue(slotId.Value, out var matchedReuseSlot)
+                ? matchedReuseSlot
+                : null;
+            var expectedRubricForSlot = ResolveEffectiveSlotRubric(targetSlotForReuse, q.Rubric);
+
             // Tái sử dụng Paper Copy hiện hữu khi client truyền trực tiếp ID Paper Copy (và nguồn DRAFT/NEEDS_REVISION chưa đổi)
             // hoặc nguồn không đổi nội dung/Items/Audio/Rubric
             ExamSetQuestion? existingMatch = null;
-            if (refreshedSource is null && oldByQuestionId.TryGetValue(questionId, out var directPrev))
+            if (refreshedSource is null
+                && oldByQuestionId.TryGetValue(questionId, out var directPrev)
+                && IsRubricMatching(directPrev.ExamQuestion?.Rubric, expectedRubricForSlot))
             {
                 existingMatch = directPrev;
             }
@@ -684,7 +699,8 @@ public static class ExamPaperRules
                 && IsPaperCopyMatchingSource(
                     sourcePrev.ExamQuestion,
                     reusablePaperItemsByQuestionId.GetValueOrDefault(sourcePrev.ExamQuestionId),
-                    q))
+                    q,
+                    expectedRubricForSlot))
             {
                 existingMatch = sourcePrev;
             }
@@ -742,20 +758,25 @@ public static class ExamPaperRules
 
         foreach (var (targetSlotId, q, targetOrderIndex, resolvedSourceId) in newPlan)
         {
+            var targetSlotForCopy = targetSlotId.HasValue && structureSlotById.TryGetValue(targetSlotId.Value, out var matchedSlot)
+                ? matchedSlot
+                : null;
+            var sourceRubric = ResolveEffectiveSlotRubric(targetSlotForCopy, q.Rubric);
             var rubric = new Rubric
             {
                 CourseId = q.CourseId,
-                Name = q.Rubric.Name,
-                Description = q.Rubric.Description,
-                TotalMaxScore = q.Rubric.TotalMaxScore,
-                Criteria = q.Rubric.Criteria.Select(x => new RubricCriterion
+                Name = sourceRubric.Name,
+                Description = sourceRubric.Description,
+                TotalMaxScore = sourceRubric.TotalMaxScore,
+                Criteria = sourceRubric.Criteria.Select(x => new RubricCriterion
                 {
                     CriterionName = x.CriterionName,
                     Description = x.Description,
                     MaxScore = x.MaxScore,
                     Weight = x.Weight,
                     BloomLevel = x.BloomLevel,
-                    OrderIndex = x.OrderIndex
+                    OrderIndex = x.OrderIndex,
+                    BandDescriptorsJson = x.BandDescriptorsJson
                 }).ToList()
             };
             var copyId = Guid.NewGuid();
@@ -824,10 +845,73 @@ public static class ExamPaperRules
         return null;
     }
 
+    private static Rubric ResolveEffectiveSlotRubric(ExamStructureSlot? slot, Rubric fallbackRubric)
+    {
+        if (slot is null)
+        {
+            return fallbackRubric;
+        }
+
+        var isCloze = string.Equals(
+            slot.QuestionType?.ArchetypeCode,
+            QuestionArchetype.OralClozeReadAloud,
+            StringComparison.OrdinalIgnoreCase);
+        if (isCloze)
+        {
+            return fallbackRubric;
+        }
+
+        var blueprintRubric = slot.Rubric ?? slot.Section?.Rubric;
+        return blueprintRubric is { Criteria.Count: >= 2 } ? blueprintRubric : fallbackRubric;
+    }
+
+    private static bool IsRubricMatching(Rubric? left, Rubric? right)
+    {
+        if (left is null || right is null
+            || !string.Equals(left.Name, right.Name, StringComparison.Ordinal)
+            || !string.Equals(left.Description, right.Description, StringComparison.Ordinal)
+            || left.TotalMaxScore != right.TotalMaxScore)
+        {
+            return false;
+        }
+
+        var leftCriteria = (left.Criteria ?? [])
+            .OrderBy(c => c.OrderIndex)
+            .ThenBy(c => c.CriterionName, StringComparer.Ordinal)
+            .ToList();
+        var rightCriteria = (right.Criteria ?? [])
+            .OrderBy(c => c.OrderIndex)
+            .ThenBy(c => c.CriterionName, StringComparer.Ordinal)
+            .ToList();
+        if (leftCriteria.Count != rightCriteria.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < leftCriteria.Count; i++)
+        {
+            var lc = leftCriteria[i];
+            var rc = rightCriteria[i];
+            if (lc.OrderIndex != rc.OrderIndex
+                || !string.Equals(lc.CriterionName, rc.CriterionName, StringComparison.Ordinal)
+                || !string.Equals(lc.Description, rc.Description, StringComparison.Ordinal)
+                || lc.MaxScore != rc.MaxScore
+                || lc.Weight != rc.Weight
+                || !string.Equals(lc.BloomLevel, rc.BloomLevel, StringComparison.Ordinal)
+                || !string.Equals(lc.BandDescriptorsJson, rc.BandDescriptorsJson, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool IsPaperCopyMatchingSource(
         ExamQuestion? paperCopy,
         IReadOnlyList<ExamQuestionItem>? persistedPaperItems,
-        ExamQuestion source)
+        ExamQuestion source,
+        Rubric? expectedRubricOverride = null)
     {
         if (paperCopy is null || !paperCopy.IsPaperCopy)
         {
@@ -852,40 +936,9 @@ public static class ExamPaperRules
             return false;
         }
 
-        if (paperCopy.Rubric is null || source.Rubric is null
-            || !string.Equals(paperCopy.Rubric.Name, source.Rubric.Name, StringComparison.Ordinal)
-            || !string.Equals(paperCopy.Rubric.Description, source.Rubric.Description, StringComparison.Ordinal)
-            || paperCopy.Rubric.TotalMaxScore != source.Rubric.TotalMaxScore)
+        if (!IsRubricMatching(paperCopy.Rubric, expectedRubricOverride ?? source.Rubric))
         {
             return false;
-        }
-
-        var paperCriteria = (paperCopy.Rubric.Criteria ?? [])
-            .OrderBy(c => c.OrderIndex)
-            .ThenBy(c => c.CriterionName, StringComparer.Ordinal)
-            .ToList();
-        var sourceCriteria = (source.Rubric.Criteria ?? [])
-            .OrderBy(c => c.OrderIndex)
-            .ThenBy(c => c.CriterionName, StringComparer.Ordinal)
-            .ToList();
-        if (paperCriteria.Count != sourceCriteria.Count)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < paperCriteria.Count; i++)
-        {
-            var pc = paperCriteria[i];
-            var sc = sourceCriteria[i];
-            if (pc.OrderIndex != sc.OrderIndex
-                || !string.Equals(pc.CriterionName, sc.CriterionName, StringComparison.Ordinal)
-                || !string.Equals(pc.Description, sc.Description, StringComparison.Ordinal)
-                || pc.MaxScore != sc.MaxScore
-                || pc.Weight != sc.Weight
-                || !string.Equals(pc.BloomLevel, sc.BloomLevel, StringComparison.Ordinal))
-            {
-                return false;
-            }
         }
 
         var paperItems = persistedPaperItems is not null
@@ -1069,60 +1122,53 @@ public static class ExamPaperRules
     internal static (int Minimum, int Suggested, bool IsEstimate) SetDemand(
         string mode, List<RoomDemand> rooms, int candidateCount)
     {
-        var groups = rooms.GroupBy(r => (r.OriginalStart, r.OriginalEnd))
-            .OrderBy(g => g.Key.OriginalStart).ThenBy(g => g.Key.OriginalEnd).ToList();
-        if (mode == ExamDistributionModes.SharedPerShift) return (groups.Count, groups.Count, false);
+        if (mode == ExamDistributionModes.SharedPerShift)
+            return (OfficialExamRules.MinSeat, OfficialExamRules.MinSeat, false);
 
-        var assigned = rooms.Sum(r => r.Assigned);
-        var remaining = Math.Max(0, candidateCount - assigned);
-        var useCapacity = candidateCount == 0 && assigned == 0;
-        var minimum = 0;
-        var suggested = 0;
-        foreach (var group in groups)
+        var hasKnownStudents = candidateCount > 0;
+        if (rooms.Count > 0)
         {
-            var peak = group.Max(r => r.Assigned);
-            var planned = peak;
-            var capacities = group.Select(r => Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat))).ToArray();
-            if (useCapacity) planned = capacities.Max();
-            else if (remaining > 0)
+            var orderedRooms = rooms
+                .OrderBy(r => r.OriginalStart)
+                .ThenBy(r => r.OriginalEnd)
+                .ToList();
+            if (hasKnownStudents)
             {
-                // Fill earlier groups first, balancing new seats without moving existing tickets.
-                var occupied = group.Sum(r => r.Assigned);
-                var extra = Math.Min(remaining, capacities.Sum() - occupied);
-                remaining -= extra;
-                var high = capacities.Max();
-                while (planned < high)
+                var totalAssigned = orderedRooms.Sum(r => Math.Max(0, r.Assigned));
+                var remaining = Math.Max(0, candidateCount - totalAssigned);
+                var largestRoomStudents = 0;
+                foreach (var room in orderedRooms)
                 {
-                    var mid = (planned + high) / 2;
-                    if (capacities.Sum(cap => Math.Min(cap, mid)) >= occupied + extra) high = mid;
-                    else planned = mid + 1;
+                    var assigned = Math.Max(0, room.Assigned);
+                    var capacity = Math.Max(assigned, Math.Clamp(room.MaxSeats, OfficialExamRules.MinSeat, OfficialExamRules.MaxSeat));
+                    var extra = Math.Min(remaining, Math.Max(0, capacity - assigned));
+                    remaining -= extra;
+                    largestRoomStudents = Math.Max(largestRoomStudents, assigned + extra);
                 }
+                return (OfficialExamRules.MinSeat, Math.Max(OfficialExamRules.MinSeat, largestRoomStudents), candidateCount > totalAssigned);
             }
 
-            minimum = mode == ExamDistributionModes.Legacy ? Math.Max(minimum, peak) : minimum + peak;
-            suggested = mode == ExamDistributionModes.Legacy ? Math.Max(suggested, planned) : suggested + planned;
+            var largestCapacity = orderedRooms.Max(r =>
+                Math.Max(Math.Max(0, r.Assigned), Math.Clamp(r.MaxSeats, OfficialExamRules.MinSeat, OfficialExamRules.MaxSeat)));
+            return (OfficialExamRules.MinSeat, Math.Max(OfficialExamRules.MinSeat, largestCapacity), true);
         }
-        return (minimum, suggested, rooms.Count == 0 || useCapacity || candidateCount > assigned);
+
+        if (hasKnownStudents)
+        {
+            var suggestedFromCandidates = Math.Max(
+                OfficialExamRules.MinSeat,
+                Math.Min(OfficialExamRules.DefaultShiftCapacity, candidateCount));
+            return (OfficialExamRules.MinSeat, suggestedFromCandidates, true);
+        }
+
+        return (OfficialExamRules.MinSeat, OfficialExamRules.DefaultShiftCapacity, true);
     }
 
     internal static int? MaxAllowedSets(string mode, List<RoomDemand> rooms, int candidateCount)
     {
-        if (mode == ExamDistributionModes.Legacy)
-            return null;
-
-        var groups = rooms.GroupBy(r => (r.OriginalStart, r.OriginalEnd)).ToList();
-        if (mode == ExamDistributionModes.SharedPerShift)
-            return groups.Count > 0 ? groups.Count : 20;
-
-        if (groups.Count == 0)
-            return Math.Max(OfficialExamRules.MaxSeat, candidateCount);
-
-        var slotPeakCapacitySum = groups.Sum(g =>
-            g.Max(r => Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat))));
-        var totalRoomSeats = rooms.Sum(r =>
-            Math.Max(r.Assigned, Math.Clamp(r.MaxSeats, 1, OfficialExamRules.MaxSeat)));
-        return candidateCount > totalRoomSeats
-            ? slotPeakCapacitySum + (candidateCount - totalRoomSeats)
-            : slotPeakCapacitySum;
+        _ = mode;
+        _ = rooms;
+        _ = candidateCount;
+        return null;
     }
 }

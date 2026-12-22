@@ -80,14 +80,15 @@ public sealed class ChangePasswordCommandHandler : IRequestHandler<ChangePasswor
             token.RevokedAt = DateTime.UtcNow;
         }
 
+        var desktop = request.RequiredRole == OralExamination.Domain.Enums.UserRole.Student;
         var accessToken = _accessTokenIssuer.Issue(
             user.Id,
             user.Email,
             user.FullName,
             user.Role,
             mustChangePassword: false,
-            authVersion: user.AuthVersion);
-        var rawRefreshToken = GenerateRawToken();
+            authVersion: user.AuthVersion, desktopKiosk: desktop);
+        var rawRefreshToken = (desktop ? AuthTokenDefaults.DesktopRefreshPrefix : "") + GenerateRawToken();
         _context.RefreshTokens.Add(new Domain.Entities.RefreshToken
         {
             UserId = user.Id,

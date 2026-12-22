@@ -31,6 +31,7 @@ import { officialTicketStatus, readOfficialTickets, SUBMITTED_OR_FINISHED_TICKET
 import {
   resolveSubItemMaxPointsFromGroup,
 } from '@/lib/mf04V4Archetypes'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
 import { CompactPagination } from '@/components/common/CompactPagination'
 import { ListPagination } from '@/components/common/ListPagination'
@@ -1221,6 +1222,7 @@ export function StudentOfficialExamsPage() {
   const [appealScope, setAppealScope] = useState<string>('whole')
   const [appealReason, setAppealReason] = useState('')
   const [actionBusy, setActionBusy] = useState(false)
+  const [acknowledgeConfirmTicketId, setAcknowledgeConfirmTicketId] = useState<string | null>(null)
   const historyEpochRef = useRef(0)
   const modalEpochRef = useRef(0)
   const actionBusyRef = useRef(false)
@@ -1296,6 +1298,16 @@ export function StudentOfficialExamsPage() {
     const timer = window.setTimeout(() => void openDetailFromSearch(id), 0)
     return () => window.clearTimeout(timer)
   }, [searchParams])
+
+  const closeAppealsDialog = () => {
+    setAppealsDialogOpen(false)
+    if (searchParams.get('section') === 'appeal') {
+      const next = new URLSearchParams(searchParams)
+      next.delete('section')
+      next.delete('id')
+      setSearchParams(next, { replace: true })
+    }
+  }
 
   const closeDetailModal = () => {
     modalEpochRef.current += 1
@@ -1447,7 +1459,7 @@ export function StudentOfficialExamsPage() {
           size="3xl"
           align="center"
           maxHeight="max-h-[min(88vh,720px)]"
-          onClose={() => setAppealsDialogOpen(false)}
+          onClose={closeAppealsDialog}
           footer={!loading && !appealsUnavailable && appeals.length > 0 ? (
             <DialogFooter className="justify-center bg-white sm:justify-center">
               <CompactPagination
@@ -1516,7 +1528,7 @@ export function StudentOfficialExamsPage() {
                 {!appeals.some((item) => item.ticketId === activeModal.id && item.status.trim().toUpperCase() !== 'CANCELLED') && <OfficialGradeConfirmButton
                   grade={officialGrades[activeModal.id]}
                   busy={actionBusy}
-                  onClick={() => void acknowledgeOfficialGrade(activeModal.id)}
+                  onClick={() => setAcknowledgeConfirmTicketId(activeModal.id)}
                 />}
               </DialogFooter>
             ) : undefined}
@@ -1576,6 +1588,26 @@ export function StudentOfficialExamsPage() {
             />
           ) : null}
         </FormDialog>
+      )}
+
+      {acknowledgeConfirmTicketId && (
+        <ConfirmDialog
+          tone="warning"
+          icon={CheckCircle2}
+          title="Xác nhận đồng ý điểm thi chính thức?"
+          message="Sau khi xác nhận đồng ý điểm, bạn sẽ không thể gửi đơn phúc khảo cho bài thi này nữa. Hành động này không thể hoàn tác."
+          confirmLabel="Xác nhận đồng ý điểm"
+          cancelLabel="Quay lại"
+          pending={actionBusy}
+          onCancel={() => {
+            if (!actionBusy) setAcknowledgeConfirmTicketId(null)
+          }}
+          onConfirm={() => {
+            const targetId = acknowledgeConfirmTicketId
+            setAcknowledgeConfirmTicketId(null)
+            void acknowledgeOfficialGrade(targetId)
+          }}
+        />
       )}
     </div>
   )

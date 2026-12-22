@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -24,6 +24,7 @@ import {
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/userMessage'
 import { ds } from '@/design/system'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { LoadingState } from '@/components/common/LoadingState'
 import { fieldLabelClass } from '@/components/common/formFieldClasses'
@@ -1090,6 +1091,35 @@ export function PracticeLiveSessionPage({
       abortActiveSessionOnLeave('spa_navigation')
     }
   }, [])
+
+  const isLivePhase =
+    Boolean(tokenSession) &&
+    (fsmState === 'CONNECTING_WS' || fsmState === 'DISCUSSING' || fsmState === 'WARNING_OFF_TOPIC')
+
+  const blocker = useBlocker(() => {
+    const state = fsmStateRef.current
+    const active = tokenSessionRef.current
+    const isLiveActive =
+      Boolean(active) &&
+      (state === 'CONNECTING_WS' || state === 'DISCUSSING' || state === 'WARNING_OFF_TOPIC')
+    return isLiveActive && !finalizedOrAbortedRef.current && !finalizingRef.current
+  })
+
+  useEffect(() => {
+    if (!isLivePhase) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const state = fsmStateRef.current
+      const active = tokenSessionRef.current
+      const isLiveActive =
+        Boolean(active) &&
+        (state === 'CONNECTING_WS' || state === 'DISCUSSING' || state === 'WARNING_OFF_TOPIC')
+      if (!isLiveActive || finalizedOrAbortedRef.current || finalizingRef.current) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [isLivePhase])
 
   const handleTogglePushToTalk = (nextEnabled: boolean) => {
     setPushToTalkMode(nextEnabled)
@@ -2557,6 +2587,19 @@ export function PracticeLiveSessionPage({
             </Link>
           </div>
         </section>
+      ) : null}
+
+      {blocker.state === 'blocked' ? (
+        <ConfirmDialog
+          tone="warning"
+          icon={AlertTriangle}
+          title="Rời phiên luyện nói trực tiếp?"
+          message="Phiên luyện nói Live đang diễn ra. Nếu rời trang lúc này, cuộc hội thoại hiện tại sẽ bị hủy."
+          confirmLabel="Rời trang & Hủy phiên"
+          cancelLabel="Tiếp tục luyện tập"
+          onCancel={() => blocker.reset()}
+          onConfirm={() => blocker.proceed()}
+        />
       ) : null}
     </div>
   )

@@ -127,6 +127,30 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
     expect(screen.getByText('2 từ chờ duyệt')).toBeInTheDocument()
   })
 
+  it('allows playback but blocks scoring and locking during the submission grace period', async () => {
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([{
+      id: 'grace', shiftName: 'PEN401', status: 'in_progress',
+      startTime: new Date(Date.now() - 3600000).toISOString(),
+      endTime: new Date(Date.now() - 30000).toISOString(),
+    } as Awaited<ReturnType<typeof officialExamService.getShifts>>[number]])
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([normalizeAuditEvidence({
+      ticketId: 'grace-ticket', studentCode: 'SE180123', fullName: 'Sinh viên PEN401', seatNumber: 1,
+      status: 'AI_GRADED', ticketTotalAiScore: 10,
+      mainSubmissions: [{
+        submissionId: 'word', examQuestionId: 'q', orderIndex: 1, questionItemId: 'item',
+        questionItemOrderIndex: 1, questionItemPrompt: 'customs', transcriptWhisper: 'customs',
+        archetypeCode: 'ORAL_CLOZE_READ_ALOUD', answerStatus: 'RECORDED',
+        aiScore: 10, maxPoints: 1, effectiveMaxPoints: 1, requiresPronunciationReview: true,
+      }],
+    })])
+    render(<MemoryRouter><AuditEvidencePage detailShiftId="grace" /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: /Xem bài/i }))
+    expect(await screen.findByText(/Chỉ có thể chấm và chốt điểm/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Nhận dạng: customs/ })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Chấm điểm customs/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Chốt điểm' })).toBeDisabled()
+  })
+
   it('preserves confirmation notice across reloadKey refreshes on the same shift and clears it when shift changes', async () => {
     const candidate = normalizeAuditEvidence({
       ticketId: 't-toast-1',
@@ -202,5 +226,98 @@ describe('AuditEvidencePage word pronunciation review blocking', () => {
         getToasts().some((item) => item.message === 'Đã lưu điểm hậu kiểm và lý do giải trình.'),
       ).toBe(false),
     )
+  })
+
+  it('does not expose whole-ticket override on the MISSING tab when ticket also has a RECORDED submission, and allows it for 0-submission tickets', async () => {
+    const mixedCandidate = normalizeAuditEvidence({
+      ticketId: 't-mixed-1',
+      studentCode: 'SE180777',
+      fullName: 'Lê Minh Hỗn Hợp',
+      seatNumber: 1,
+      status: 'AI_GRADED',
+      isLocked: false,
+      ticketTotalAiScore: 4.0,
+      ticketTotalFinalScore: null,
+      mainSubmissions: [
+        {
+          submissionId: 'sub-rec-1',
+          examQuestionId: 'q-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1',
+          questionContent: 'Giải thích SOLID.',
+          archetypeCode: 'ORAL_STANDARD',
+          maxPoints: 5,
+          aiScore: 8.0,
+          finalScore: null,
+          confidenceScore: 0.55,
+          answerStatus: 'RECORDED',
+          transcriptWhisper: 'Single Responsibility Principle.',
+        },
+        {
+          submissionId: 'missing:q-2',
+          examQuestionId: 'q-2',
+          orderIndex: 2,
+          questionTitle: 'Câu 2',
+          questionContent: 'Giải thích CQRS.',
+          archetypeCode: 'ORAL_STANDARD',
+          maxPoints: 5,
+          aiScore: 0,
+          finalScore: null,
+          answerStatus: 'MISSING',
+          transcriptWhisper: null,
+        },
+      ],
+    })
+    const zeroSubCandidate = normalizeAuditEvidence({
+      ticketId: 't-empty-1',
+      studentCode: 'SE180778',
+      fullName: 'Phạm Trống Bài',
+      seatNumber: 2,
+      status: 'LOCKED',
+      isLocked: false,
+      ticketTotalAiScore: 0,
+      ticketTotalFinalScore: null,
+      mainSubmissions: [
+        {
+          submissionId: 'missing:q-1',
+          examQuestionId: 'q-1',
+          orderIndex: 1,
+          questionTitle: 'Câu 1',
+          questionContent: 'Giải thích SOLID.',
+          archetypeCode: 'ORAL_STANDARD',
+          maxPoints: 10,
+          aiScore: 0,
+          finalScore: null,
+          answerStatus: 'MISSING',
+          transcriptWhisper: null,
+        },
+      ],
+    })
+
+    vi.mocked(officialExamService.getAuditEvidence).mockResolvedValue([
+      mixedCandidate,
+      zeroSubCandidate,
+    ])
+
+    render(
+      <MemoryRouter>
+        <AuditEvidencePage detailShiftId="shift-mixed-1" />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByText(/Lê Minh Hỗn Hợp/i))
+    const missingTab = await screen.findByRole('tab', { name: /Câu 2/i })
+    fireEvent.click(missingTab)
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Chấm điểm toàn vé/i })).not.toBeInTheDocument(),
+    )
+
+    // Switch to the 0-submission ticket via next navigation
+    fireEvent.click(screen.getByRole('button', { name: 'Mục tiếp theo' }))
+    const wholeTicketButtons = await screen.findAllByRole('button', {
+      name: /Chấm điểm toàn vé/i,
+    })
+    expect(wholeTicketButtons.length).toBeGreaterThan(0)
   })
 })

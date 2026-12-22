@@ -1,10 +1,12 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using OralExamination.API.Configuration;
 using OralExamination.Application.Features.OfficialExams;
@@ -65,6 +67,35 @@ public sealed class OfficialBlueprintsController(ISender sender) : ControllerBas
     public async Task<IActionResult> DeactivateVersion(Guid courseId, Guid structureId, CancellationToken ct = default)
     {
         var result = await sender.Send(new ActivateOfficialBlueprintVersionCommand(courseId, structureId, ActorId, ActorRole, Disable: true), ct);
+        return result.IsSuccess ? Ok(result.Value) : ToProblem(result.Error);
+    }
+
+    [HttpPost("parse-rubric-xlsx")]
+    [Authorize(Roles = "department_head,admin")]
+    [RequestSizeLimit(SpeakingRubricExcelParser.MaxFileSizeBytes + 64 * 1024)]
+    public async Task<IActionResult> ParseRubricXlsx(Guid courseId, IFormFile? file, CancellationToken ct = default)
+    {
+        if (file is null || file.Length == 0)
+        {
+            return ToProblem("UNPROCESSABLE: Vui lòng chọn tệp Excel (.xlsx) chứa bảng Rubric.");
+        }
+
+        if (file.Length > SpeakingRubricExcelParser.MaxFileSizeBytes)
+        {
+            return ToProblem("UNPROCESSABLE: Tệp Excel Rubric vượt quá giới hạn 2 MB.");
+        }
+
+        var ext = Path.GetExtension(file.FileName ?? string.Empty);
+        if (!string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            return ToProblem("UNPROCESSABLE: Chỉ hỗ trợ định dạng tệp Excel .xlsx.");
+        }
+
+        await using var ms = new MemoryStream((int)file.Length);
+        await file.CopyToAsync(ms, ct);
+        var result = await sender.Send(
+            new ParseOfficialBlueprintRubricXlsxCommand(courseId, file.FileName ?? "rubric.xlsx", ms.ToArray(), ActorId, ActorRole),
+            ct);
         return result.IsSuccess ? Ok(result.Value) : ToProblem(result.Error);
     }
 

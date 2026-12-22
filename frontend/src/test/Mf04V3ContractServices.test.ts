@@ -890,7 +890,7 @@ describe('MF-04 v3 Wave 1 Foundation: response helpers, services, libs & formatt
       expect(sameDay).toBe('20/11/2026 · 08:00–09:30')
 
       const crossMidnight = formatEoTimeRange('2026-11-20T23:30:00', '2026-11-21T00:30:00')
-      expect(crossMidnight).toBe('20/11/2026 23:30 – 21/11/2026 00:30')
+      expect(crossMidnight).toBe('20/11/2026 · 23:30 – 21/11/2026 · 00:30')
     })
   })
 })

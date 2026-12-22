@@ -27,7 +27,7 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
 
         var proctors = await context.Users
             .AsNoTracking()
-            .Where(user => user.IsActive && user.Role == UserRole.Proctor)
+            .Where(user => user.IsActive && (user.Role == UserRole.Proctor || user.Role == UserRole.Lecturer))
             .OrderBy(user => user.FullName)
             .ThenBy(user => user.Email)
             .Select(user => new OfficialExamShiftStaffMemberDto(
@@ -36,7 +36,9 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
                 user.Email,
                 user.Username,
                 user.Role,
-                string.IsNullOrWhiteSpace(user.Email) ? "Giám thị coi thi" : user.Email,
+                string.IsNullOrWhiteSpace(user.Email)
+                    ? (user.Role == UserRole.Lecturer ? "Giảng viên coi thi" : "Giám thị coi thi")
+                    : user.Email,
                 false))
             .ToListAsync(cancellationToken);
 
@@ -234,48 +236,11 @@ public sealed class GetOfficialExamShiftStaffQueryHandler(IApplicationDbContext 
         // Nhóm 1: Giảng viên được phân công hoặc đang đứng lớp đúng môn học.
         AddGroup(courseAssignedIds, isCourseAssigned: true, $"GV môn {course.Code}");
 
-        // Nhóm 2: Giảng viên cùng chương trình đào tạo (dự phòng khi cần chấm song song nhiều phòng).
+        // Nhóm 2: Giảng viên cùng chương trình đào tạo / bộ môn.
         var programLabel = !string.IsNullOrWhiteSpace(course.ProgramCode)
             ? $"GV ngành {course.ProgramCode}"
             : "GV cùng ngành";
         AddGroup(sameProgramLecturerIds, isCourseAssigned: false, programLabel);
-
-        // Nhóm 3 (Fallback cuối): Chỉ bổ sung Giảng viên (lecturer) đang hoạt động khác nếu môn hiện chưa có >= 2 giám khảo,
-        // giúp Khảo thí vẫn phân công được khi môn mới tạo chưa gán đủ giảng viên; tuyệt đối không kéo Trưởng BM.
-        if (result.Count < 2)
-        {
-            var excludedIds = addedIds.ToList();
-            var fallbackQuery = context.Users
-                .AsNoTracking()
-                .Where(user => user.IsActive && user.Role == UserRole.Lecturer);
-
-            if (excludedIds.Count > 0)
-            {
-                fallbackQuery = fallbackQuery.Where(user => !excludedIds.Contains(user.Id));
-            }
-
-            var fallbackLecturers = await fallbackQuery
-                .OrderBy(user => user.FullName)
-                .ThenBy(user => user.Email)
-                .Select(user => new { user.Id, user.FullName, user.Email, user.Username, user.Role })
-                .ToListAsync(cancellationToken);
-
-            foreach (var user in fallbackLecturers)
-            {
-                addedIds.Add(user.Id);
-                var detail = string.IsNullOrWhiteSpace(user.Email)
-                    ? "GV dự phòng"
-                    : $"GV dự phòng · {user.Email}";
-                result.Add(new OfficialExamShiftStaffMemberDto(
-                    user.Id,
-                    user.FullName,
-                    user.Email,
-                    user.Username,
-                    user.Role,
-                    detail,
-                    false));
-            }
-        }
 
         return Result<IReadOnlyList<OfficialExamShiftStaffMemberDto>>.Success(result);
     }

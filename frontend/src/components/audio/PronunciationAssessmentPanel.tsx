@@ -14,6 +14,8 @@ interface PronunciationAssessmentPanelProps {
   compact?: boolean
   className?: string
   maxWordPoints?: number | null
+  missingEndingScorePercent?: number | null
+  fullCreditAccuracyThreshold?: number | null
 }
 
 interface StatusNotice {
@@ -32,8 +34,8 @@ const NOTICE_BY_STATUS: Record<Exclude<PronunciationAssessmentStatus, 'AVAILABLE
   },
   SERVICE_ERROR: {
     tone: 'warning',
-    title: 'Dịch vụ chấm phát âm gặp lỗi',
-    detail: 'Bản ghi vẫn nghe được. Hãy nghe trực tiếp và duyệt thủ công; lỗi dịch vụ không phải điểm 0.',
+    title: 'Chưa có kết quả chấm phát âm',
+    detail: 'Hãy nghe bản ghi và chấm thủ công. Hệ thống không quy đổi kết quả thiếu thành điểm 0.',
     icon: <AlertTriangle className="size-4" aria-hidden="true" />,
   },
   NO_SPEECH: {
@@ -73,6 +75,8 @@ export function PronunciationAssessmentPanel({
   compact = false,
   className,
   maxWordPoints,
+  missingEndingScorePercent,
+  fullCreditAccuracyThreshold,
 }: PronunciationAssessmentPanelProps) {
   if (assessment) {
     return (
@@ -82,6 +86,8 @@ export function PronunciationAssessmentPanel({
         compact={compact}
         className={className}
         maxWordPoints={maxWordPoints}
+        missingEndingScorePercent={missingEndingScorePercent}
+        fullCreditAccuracyThreshold={fullCreditAccuracyThreshold}
       />
     )
   }

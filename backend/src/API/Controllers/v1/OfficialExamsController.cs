@@ -1523,6 +1523,7 @@ public class OfficialExamsController : ControllerBase
     /// ip_address chỉ dùng cho kiểm toán.
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/check-in")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     public async Task<IActionResult> CheckInTicket(
         [FromRoute] Guid ticketId,
@@ -1553,6 +1554,7 @@ public class OfficialExamsController : ControllerBase
     /// Khởi chạy đồng hồ bài thi sau khi Giám thị đã điểm danh và Kiosk đã gắn thiết bị.
     /// </summary>
     [HttpPost("tickets/{ticketId:guid}/start")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     public async Task<IActionResult> StartTicket(
         [FromRoute] Guid ticketId,
@@ -1574,6 +1576,7 @@ public class OfficialExamsController : ControllerBase
     }
 
     [HttpPost("tickets/{ticketId:guid}/direct-check-in-verification/request")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     [ProducesResponseType(typeof(DirectCheckInVerificationResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestDirectCheckInVerification(
@@ -1720,11 +1723,12 @@ public class OfficialExamsController : ControllerBase
     /// <summary>
     /// Sinh viên tại máy trạm/BYOD Kiosk lấy thông tin vé thi hiện tại (xác thực X-Device-Id & X-Kiosk-Session-Token; ip_address chỉ ghi kiểm toán).
     /// </summary>
+    [DesktopExam]
     [HttpGet("tickets/current")]
     [HttpGet("my-workstation-ticket")]
     [HttpGet("tickets/my-workstation")]
     [HttpGet("workstation/ticket")]
-    [Authorize(Roles = "student,proctor,lecturer,department_head")]
+    [Authorize(Roles = "student")]
     public async Task<IActionResult> GetMyWorkstationTicket(CancellationToken cancellationToken)
     {
         var actorId = GetActorId();
@@ -1749,6 +1753,7 @@ public class OfficialExamsController : ControllerBase
     /// </summary>
     [HttpGet("tickets/{ticketId:guid}")]
     [HttpGet("tickets/{ticketId:guid}/state")]
+    [DesktopExam]
     [Authorize(Roles = "student")]
     [ProducesResponseType(typeof(OfficialExamTicketStateResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -1858,6 +1863,12 @@ public class OfficialExamsController : ControllerBase
         if (actorId is null)
         {
             return Unauthorized();
+        }
+
+        if (User.IsInRole(UserRole.Student)
+            && !User.HasClaim(OralExamination.Application.Common.Auth.AuthTokenDefaults.DesktopClaim, "true"))
+        {
+            return Forbid();
         }
 
         var resolvedStudentId = request.StudentId is { } requestedStudentId && requestedStudentId != Guid.Empty

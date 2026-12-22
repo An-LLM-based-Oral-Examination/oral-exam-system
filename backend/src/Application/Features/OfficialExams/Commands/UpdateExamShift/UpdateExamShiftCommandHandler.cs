@@ -73,11 +73,26 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 }
             }
             var proctorValid = await context.Users.AnyAsync(u => u.Id == request.ProctorUserId && u.IsActive
-                && u.Role == UserRole.Proctor, ct);
+                && (u.Role == UserRole.Proctor || u.Role == UserRole.Lecturer), ct);
             if (!proctorValid) return Result.Failure(OfficialExamErrors.ProctorInvalid);
             var examinerValid = await context.Users.AnyAsync(u => u.Id == request.ExaminerUserId && u.IsActive
                 && u.Role == UserRole.Lecturer, ct);
             if (!examinerValid) return Result.Failure("Giảng viên chấm thi phải là giảng viên đang hoạt động.");
+            var sessionScope = await context.OfficialExamSessions.AsNoTracking()
+                .Where(s => s.Id == shift.SessionId)
+                .Select(s => new { s.CourseId, s.SemesterId })
+                .FirstOrDefaultAsync(ct);
+            if (sessionScope is not null
+                && !await OfficialExamStaffRules.IsExaminerEligibleForCourseAsync(
+                    context,
+                    sessionScope.CourseId,
+                    sessionScope.SemesterId != Guid.Empty ? sessionScope.SemesterId : null,
+                    request.ExaminerUserId,
+                    ct))
+            {
+                return Result.Failure(
+                    "UNPROCESSABLE: Giám khảo chấm thi phải là Giảng viên thuộc bộ môn của môn thi này.");
+            }
             var scheduleConflict = await OfficialExamSchedulingHelper.FindShiftScheduleConflictAsync(
                 context,
                 request.RoomLab!,
@@ -121,51 +136,6 @@ public sealed class UpdateExamShiftCommandHandler(IApplicationDbContext context)
                 && effectiveEndTime > oldEndUtc;
             if (scheduleChanged && hasPapers && !isExtendingEndOnlyWithPapers)
                 return Result.Failure("CONFLICT: Phòng đã cấp đề, không thể thay đổi khung giờ thi.");
-
-            if ((scheduleChanged || capacityChanged) && sessionInfo?.RequiredSetCount is int required)
-            {
-                var rooms = await ExamPaperRules.ActiveRooms(context, [shift.SessionId]).ToListAsync(ct);
-                var index = rooms.FindIndex(room => room.ShiftId == shift.Id);
-                if (index < 0)
-                    return Result.Failure(OfficialExamErrors.ShiftNotFound);
-                rooms[index] = scheduleChanged
-                    ? (hasPapers
-                        ? rooms[index] with
-                        {
-                            MaxSeats = maxSeats,
-                            StartTime = effectiveStartTime,
-                            EndTime = effectiveEndTime
-                        }
-                        : rooms[index] with
-                        {
-                            MaxSeats = maxSeats,
-                            StartTime = effectiveStartTime,
-                            EndTime = effectiveEndTime,
-                            OriginalStart = effectiveStartTime,
-                            OriginalEnd = effectiveEndTime
-                        })
-                    : rooms[index] with { MaxSeats = maxSeats };
-                var candidateCount = sessionInfo.ExamDistributionMode == ExamDistributionModes.UniquePerStudent
-                    ? await context.OfficialExamCandidates.AsNoTracking()
-                        .CountAsync(c => c.SessionId == shift.SessionId, ct)
-                    : 0;
-                var demand = ExamPaperRules.SetDemand(sessionInfo.ExamDistributionMode, rooms, candidateCount);
-                var minimum = sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                    ? demand.Minimum
-                    : (candidateCount > 0 ? Math.Max(demand.Minimum, demand.Suggested) : demand.Minimum);
-                if (minimum > required)
-                    return Result.Failure(scheduleChanged
-                        ? $"UNPROCESSABLE: Lịch thi mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề."
-                        : $"UNPROCESSABLE: Sức chứa phòng mới cần ít nhất {minimum} bộ đề, vượt yêu cầu {required} bộ đề.");
-
-                var maxAllowed = ExamPaperRules.MaxAllowedSets(sessionInfo.ExamDistributionMode, rooms, candidateCount);
-                if (maxAllowed.HasValue && required > maxAllowed.Value)
-                {
-                    return Result.Failure(sessionInfo.ExamDistributionMode == ExamDistributionModes.SharedPerShift
-                        ? $"UNPROCESSABLE: Lịch thi mới làm số ca thi (SHARED_PER_SHIFT) giảm xuống {maxAllowed.Value}, thấp hơn số bộ đề đã yêu cầu ({required})."
-                        : $"UNPROCESSABLE: Trần sức chứa ca/phòng mới ({maxAllowed.Value} bộ đề) thấp hơn số bộ đề đã yêu cầu ({required}).");
-                }
-            }
 
             if (scheduleChanged && !hasPapers)
             {

@@ -6,6 +6,7 @@ import type {
   ExamQuestionItemInput,
   QuestionArchetype,
   QuestionAudioPreviewUrlResponse,
+  RubricBandDescriptor,
   UploadQuestionAudioResponse,
 } from '@/types/mf04V3.types'
 
@@ -41,6 +42,8 @@ export interface RubricCriterionDraft {
   bloomLevel: BloomLevel
   description: string
   orderIndex?: number
+  bandDescriptors?: RubricBandDescriptor[] | null
+  bandDescriptorsJson?: string | null
 }
 
 export interface RubricDraft {
@@ -58,6 +61,8 @@ export interface RubricCriterionDetail {
   weight: number
   bloomLevel: BloomLevel | null
   orderIndex: number
+  bandDescriptors?: RubricBandDescriptor[] | null
+  bandDescriptorsJson?: string | null
 }
 
 export interface RubricDetail {
@@ -105,6 +110,7 @@ export interface QuestionDetail {
   id: string
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   rubricId: string
   structureId?: string | null
   title: string
@@ -177,7 +183,7 @@ export interface CreateDraftQuestionRequest {
   usageScope?: UsageScope
   hasFollowUp: boolean
   followUpPrompt?: string | null
-  rubric: RubricDraft
+  rubric?: RubricDraft | null
   lecturerId?: string
   imageUrl?: string | null
   imageDescription?: string | null
@@ -202,7 +208,7 @@ export interface UpdateQuestionDraftRequest {
   keyPoints: string[]
   difficulty: QuestionDifficulty
   bloomLevel: BloomLevel
-  rubric: RubricDraft
+  rubric?: RubricDraft | null
   cloId?: string | null
   questionTypeId?: string | null
   imageUrl?: string | null

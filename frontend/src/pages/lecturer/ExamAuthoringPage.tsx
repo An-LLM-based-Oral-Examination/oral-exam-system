@@ -551,7 +551,7 @@ export function ExamAuthoringPage() {
   }
   const authoredByRequest = new Map<string, number>()
   for (const paper of assignedPapers) {
-    if (!paper.assignmentId || !hasCompleteQuestionCount(paper)) continue
+    if (!paper.assignmentId || paper.status === 'REJECTED' || !hasCompleteQuestionCount(paper)) continue
     authoredByRequest.set(paper.assignmentId, (authoredByRequest.get(paper.assignmentId) ?? 0) + 1)
   }
   const authoringProgressLabel = (request: CourseAuthoringAssignmentDto) => {

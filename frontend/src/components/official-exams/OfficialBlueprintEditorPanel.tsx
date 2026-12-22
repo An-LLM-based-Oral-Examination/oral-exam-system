@@ -4,9 +4,15 @@ import { FieldError } from '@/components/common/formField'
 import { FilterSwitch } from '@/components/common/FilterSwitch'
 import { FilterDropMenu } from '@/components/common/FilterDropMenu'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
+import {
+  buildInteractiveSpeakingBlueprintRubric,
+  buildMonologueSpeakingBlueprintRubric,
+  buildPenWritingBlueprintRubric,
+} from '@/lib/speakingRubricTemplates'
 import { rulesError } from '@/lib/paperPresentation'
+import { BlueprintSectionRubricEditor } from './BlueprintSectionRubricEditor'
 import { SlotRulesEditor } from './SlotRulesEditor'
-import type { ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
+import type { BlueprintRubricDto, ItemGroupRule, RoleplayRules } from '@/types/mf04V3.types'
 import { RefreshButton } from '@/components/common/RefreshButton'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { BlueprintSections } from './BlueprintSections'
@@ -30,6 +36,7 @@ import {
   PenLine,
   Plus,
   Save,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -77,11 +84,12 @@ interface OfficialBlueprintEditorPanelProps {
   onSavingChange?: (saving: boolean) => void
   courseId: string
   courseCode: string
+  academicProgramCode?: string | null
   startInOverview?: boolean
   onOpenClosTab?: () => void
-  onDirtyChange?: (dirty: boolean) => void
   onOpenQuestionTypesTab?: () => void
   onChanged?: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 interface EditableSlot {
@@ -111,6 +119,7 @@ interface EditableSlot {
   keepStimulusVisible: boolean
   scoringRuleNotes: string
   authoringGuidelineNotes: string
+  rubric: BlueprintRubricDto | null
 }
 
 interface EditableSection {
@@ -119,6 +128,7 @@ interface EditableSection {
   description: string
   scoringRuleNotes: string
   authoringGuidelineNotes: string
+  rubric: BlueprintRubricDto | null
   durationMinutes: string
   hasStrictSlotTimers: boolean
   allowSlotCarryOver: boolean
@@ -305,13 +315,14 @@ function createEmptySlot(
     contextSourceLocalId: '',
     gradingMode,
     useAudioStimulus: normalizedCode === 'LISTENING_SPEAKING',
-    maxReRecordings: '1',
-    allowRecordingPlayback: true,
+    maxReRecordings: archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY' ? '0' : '1',
+    allowRecordingPlayback: archetype !== 'TEXT_WRITING',
     maxAudioPlays: '2',
     allowNotepad: normalizedCode === 'LISTENING_SPEAKING',
     keepStimulusVisible: meta.defaultKeepStimulusVisible,
     scoringRuleNotes: '',
     authoringGuidelineNotes: '',
+    rubric: null,
   }
 }
 
@@ -328,6 +339,7 @@ function createEmptySection(
     description: '',
     scoringRuleNotes: '',
     authoringGuidelineNotes: '',
+    rubric: null,
     durationMinutes: '10',
     hasStrictSlotTimers: false,
     allowSlotCarryOver: false,
@@ -390,9 +402,10 @@ function mapBlueprintToSections(
         description: sec.description ?? '',
         scoringRuleNotes: sec.scoringRuleNotes ?? '',
         authoringGuidelineNotes: sec.authoringGuidelineNotes ?? '',
+        rubric: sec.rubric ? structuredClone(sec.rubric) : null,
         durationMinutes: String(sec.durationMinutes),
-        hasStrictSlotTimers: false,
-        allowSlotCarryOver: false,
+        hasStrictSlotTimers: Boolean(sec.hasStrictSlotTimers),
+        allowSlotCarryOver: Boolean(sec.hasStrictSlotTimers && sec.allowSlotCarryOver),
         slots: [...sec.slots]
           .sort((a, b) => a.slotOrderInSection - b.slotOrderInSection)
           .map((slot) => {
@@ -432,7 +445,10 @@ function mapBlueprintToSections(
                 : slot.hasFollowUp
                   ? String(slot.maxFollowUpQuestions || 2)
                   : '2',
-              durationSeconds: '',
+              durationSeconds:
+                sec.hasStrictSlotTimers && slot.durationSeconds != null
+                  ? String(slot.durationSeconds)
+                  : '',
               prepSeconds: '',
               itemGroups: slot.itemGroups ?? [],
               roleplayRules: slot.roleplayRules,
@@ -441,8 +457,12 @@ function mapBlueprintToSections(
               contextSourceLocalId: meta.requiresContextSource ? resolvedSourceLocalId : '',
               gradingMode: resolvedGradingMode,
               useAudioStimulus: meta.supportsAudioStimulus && slot.maxAudioPlays != null,
-              maxReRecordings: String(slot.maxReRecordings ?? 1),
-              allowRecordingPlayback: slot.allowRecordingPlayback ?? true,
+              maxReRecordings:
+                archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY'
+                  ? '0'
+                  : String(slot.maxReRecordings ?? 1),
+              allowRecordingPlayback:
+                archetype === 'TEXT_WRITING' ? false : (slot.allowRecordingPlayback ?? true),
               maxAudioPlays: slot.maxAudioPlays != null ? String(slot.maxAudioPlays) : '2',
               allowNotepad: meta.supportsNotepad && Boolean(slot.allowNotepad),
               keepStimulusVisible: meta.supportsKeepStimulusVisible
@@ -450,6 +470,7 @@ function mapBlueprintToSections(
                 : meta.defaultKeepStimulusVisible,
               scoringRuleNotes: slot.scoringRuleNotes ?? '',
               authoringGuidelineNotes: slot.authoringGuidelineNotes ?? '',
+              rubric: slot.rubric ? structuredClone(slot.rubric) : null,
             }
           }),
       }
@@ -591,7 +612,7 @@ function BlueprintSummary({
             <span className="font-bold text-[#0F2854]">
               {previewVersion.sections.length} Phần · {previewVersion.totalQuestions} câu hỏi
             </span>
-            {!isEnglishCourseCode(previewVersion.courseCode) && (
+            {!isEnglishCourseCode(previewVersion.courseCode, previewVersion.academicProgramCode) && (
               <>
                 <span className="text-[#9EB7D2]">·</span>
                 <span>
@@ -686,19 +707,23 @@ function BlueprintSummary({
 export function OfficialBlueprintEditorPanel({
   courseId,
   courseCode,
+  academicProgramCode,
   selectedVersion,
   onDismiss,
   onSavingChange,
   startInOverview = false,
   onOpenClosTab,
-  onDirtyChange,
   onOpenQuestionTypesTab,
   onChanged,
+  onDirtyChange,
 }: OfficialBlueprintEditorPanelProps) {
-  const isEnglishCourse = isEnglishCourseCode(courseCode)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeBlueprint, setActiveBlueprint] = useState<OfficialBlueprintDto | null>(null)
+  const isEnglishCourse = isEnglishCourseCode(
+    courseCode,
+    activeBlueprint?.academicProgramCode ?? academicProgramCode,
+  )
   const [versions, setVersions] = useState<OfficialBlueprintVersionSummaryDto[]>([])
   const [questionTypes, setQuestionTypes] = useState<CourseQuestionTypeDto[]>([])
   const [clos, setClos] = useState<CourseClo[]>([])
@@ -729,6 +754,10 @@ export function OfficialBlueprintEditorPanel({
   useEffect(() => {
     onSavingChange?.(saving)
   }, [saving, onSavingChange])
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<(() => void) | null>(null)
+  const [clozeDrafts, setClozeDrafts] = useState<
+    Record<string, { passageCount?: string; count?: string }>
+  >({})
   const savePendingRef = useRef(false)
   const sectionNodeRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const focusTimerRef = useRef<number | null>(null)
@@ -809,6 +838,7 @@ export function OfficialBlueprintEditorPanel({
         setHistoryOpen(false)
         setActiveBlueprint(bpRes.hasBlueprint ? bpRes.blueprint : null)
         setPercentDrafts({})
+        setClozeDrafts({})
         setHasEditedPoints(false)
 
         setValidationIssue(null)
@@ -860,6 +890,14 @@ export function OfficialBlueprintEditorPanel({
     },
     [courseCode, courseId, selectedVersion],
   )
+
+  function runWithDirtyGuard(action: () => void) {
+    if (!dirty) {
+      action()
+      return
+    }
+    setPendingDiscardAction(() => action)
+  }
 
   useEffect(() => {
     isMountedRef.current = true
@@ -1224,6 +1262,7 @@ export function OfficialBlueprintEditorPanel({
           const cloned: EditableSlot = {
             ...source,
             localId: cloneId,
+            rubric: source.rubric ? structuredClone(source.rubric) : null,
           }
           const nextSlots = [...sec.slots.slice(0, idx + 1), cloned, ...sec.slots.slice(idx + 1)]
           return { ...sec, slots: nextSlots }
@@ -1363,6 +1402,26 @@ export function OfficialBlueprintEditorPanel({
             }
             if (!meta.supportsNotepad) {
               next.allowNotepad = false
+            }
+            const prevArchetype = normalizeQuestionArchetype(allQuestionTypesMap.get(slot.questionTypeId)?.archetypeCode)
+            if (archetype === 'TEXT_WRITING') {
+              next.maxReRecordings = '0'
+              next.allowRecordingPlayback = false
+            } else if (archetype === 'AI_ROLEPLAY') {
+              next.maxReRecordings = '0'
+              if (prevArchetype === 'TEXT_WRITING') {
+                next.allowRecordingPlayback = true
+              }
+            } else {
+              if (prevArchetype === 'TEXT_WRITING' || prevArchetype === 'AI_ROLEPLAY') {
+                next.maxReRecordings = '1'
+              }
+              if (prevArchetype === 'TEXT_WRITING') {
+                next.allowRecordingPlayback = true
+              }
+            }
+            if (archetype === 'ORAL_CLOZE_READ_ALOUD') {
+              next.rubric = null
             }
             next.keepStimulusVisible = meta.defaultKeepStimulusVisible
           }
@@ -1543,16 +1602,17 @@ export function OfficialBlueprintEditorPanel({
       }
     }
 
-    const maxReRecordings = archetype === 'TEXT_WRITING' ? 0 : Number(slot.maxReRecordings)
+    const fixedRecording = archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY'
+    const maxReRecordings = fixedRecording ? 0 : Number(slot.maxReRecordings)
     if (
-      archetype !== 'TEXT_WRITING' &&
+      !fixedRecording &&
       (!slot.maxReRecordings.trim() ||
         !Number.isInteger(maxReRecordings) ||
         maxReRecordings < 0 ||
-        maxReRecordings > 2147483647)
+        maxReRecordings > 2)
     ) {
       return {
-        message: 'Số lần ghi âm lại phải là số nguyên không âm.',
+        message: 'Số lần ghi âm lại phải là số nguyên từ 0 đến 2.',
         sectionId: sec.localId,
         slotId: slot.localId,
         fieldId: 'slot-re-recordings-' + slot.localId,
@@ -1674,6 +1734,166 @@ export function OfficialBlueprintEditorPanel({
       return
     }
 
+    function validateAndSanitizeBlueprintRubric(
+      rubric: BlueprintRubricDto,
+      scopeLabel: string,
+      sectionId: string,
+      fieldId: string,
+      slotId?: string,
+    ): BlueprintRubricDto | null {
+      const trimmedRubricName = rubric.name.trim()
+      if (!trimmedRubricName || trimmedRubricName.length > 200) {
+        reportValidationIssue({
+          message: `${scopeLabel}: Tên Barem Rubric không được trống và tối đa 200 ký tự.`,
+          sectionId,
+          slotId,
+          fieldId,
+        })
+        return null
+      }
+      const trimmedRubricDescription = rubric.description?.trim() || ''
+      if (trimmedRubricDescription.length > 500) {
+        reportValidationIssue({
+          message: `${scopeLabel}: Mô tả Barem Rubric tối đa 500 ký tự.`,
+          sectionId,
+          slotId,
+          fieldId,
+        })
+        return null
+      }
+      if (rubric.criteria.length < 2 || rubric.criteria.length > 10) {
+        reportValidationIssue({
+          message: `${scopeLabel}: Barem Rubric phải có từ 2 đến 10 tiêu chí.`,
+          sectionId,
+          slotId,
+          fieldId,
+        })
+        return null
+      }
+      let rubricCents = 0
+      const sanitizedCriteria: BlueprintRubricDto['criteria'] = []
+      for (let cIdx = 0; cIdx < rubric.criteria.length; cIdx += 1) {
+        const c = rubric.criteria[cIdx]
+        const trimmedCritName = c.criterionName.trim()
+        if (!trimmedCritName || trimmedCritName.length > 200) {
+          reportValidationIssue({
+            message: `${scopeLabel}: Tiêu chí Rubric #${cIdx + 1} chưa có tên hợp lệ.`,
+            sectionId,
+            slotId,
+            fieldId,
+          })
+          return null
+        }
+        const trimmedCritDesc = c.description?.trim() || ''
+        if (trimmedCritDesc.length > 500) {
+          reportValidationIssue({
+            message: `${scopeLabel}: Mô tả tiêu chí "${trimmedCritName}" tối đa 500 ký tự.`,
+            sectionId,
+            slotId,
+            fieldId,
+          })
+          return null
+        }
+        const scoreCents = Math.round(Number(c.maxScore) * 100)
+        if (!Number.isFinite(scoreCents) || scoreCents <= 0 || scoreCents > 1000) {
+          reportValidationIssue({
+            message: `${scopeLabel}: Điểm tối đa tiêu chí "${trimmedCritName}" phải lớn hơn 0 và ≤ 10.00.`,
+            sectionId,
+            slotId,
+            fieldId,
+          })
+          return null
+        }
+
+        const rawBands = c.bandDescriptors ?? []
+        const cleanedBands: Array<{ band: string; descriptor: string }> = []
+        const seenBandLabels = new Set<string>()
+        for (let bIdx = 0; bIdx < rawBands.length; bIdx += 1) {
+          const bandLabel = rawBands[bIdx].band.trim()
+          const bandDesc = rawBands[bIdx].descriptor.trim()
+          if (!bandLabel && !bandDesc) {
+            continue
+          }
+          if (!bandLabel || !bandDesc) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Tiêu chí "${trimmedCritName}" có dòng Band #${bIdx + 1} chưa nhập đủ nhãn Band và mô tả.`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          if (bandLabel.length > 20) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Nhãn Band "${bandLabel}" của tiêu chí "${trimmedCritName}" tối đa 20 ký tự.`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          if (bandDesc.length > 1500) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Mô tả Band "${bandLabel}" của tiêu chí "${trimmedCritName}" tối đa 1500 ký tự.`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          const normalizedLabelKey = bandLabel.toLowerCase()
+          if (seenBandLabels.has(normalizedLabelKey)) {
+            reportValidationIssue({
+              message: `${scopeLabel}: Tiêu chí "${trimmedCritName}" bị trùng nhãn Band "${bandLabel}".`,
+              sectionId,
+              slotId,
+              fieldId,
+            })
+            return null
+          }
+          seenBandLabels.add(normalizedLabelKey)
+          cleanedBands.push({ band: bandLabel, descriptor: bandDesc })
+        }
+        if (cleanedBands.length > 15) {
+          reportValidationIssue({
+            message: `${scopeLabel}: Tiêu chí "${trimmedCritName}" chỉ hỗ trợ tối đa 15 mức Band.`,
+            sectionId,
+            slotId,
+            fieldId,
+          })
+          return null
+        }
+
+        rubricCents += scoreCents
+        sanitizedCriteria.push({
+          id: null,
+          criterionName: trimmedCritName,
+          description: trimmedCritDesc || null,
+          maxScore: Math.round(Number(c.maxScore) * 100) / 100,
+          weight: Math.round((Number(c.maxScore) / 10) * 10000) / 10000,
+          bloomLevel: c.bloomLevel ?? null,
+          orderIndex: cIdx + 1,
+          bandDescriptors: cleanedBands.length > 0 ? cleanedBands : null,
+        })
+      }
+      if (rubricCents !== 1000) {
+        reportValidationIssue({
+          message: `${scopeLabel}: Tổng điểm các tiêu chí Barem Rubric hiện là ${(rubricCents / 100).toFixed(2)}, phải bằng đúng 10.00.`,
+          sectionId,
+          slotId,
+          fieldId,
+        })
+        return null
+      }
+      return {
+        id: null,
+        name: trimmedRubricName,
+        description: trimmedRubricDescription || null,
+        totalMaxScore: 10,
+        criteria: sanitizedCriteria,
+      }
+    }
+
     const payloadSections: OfficialBlueprintSectionInput[] = []
     let sumPoints = 0
     let totalSlots = 0
@@ -1704,7 +1924,37 @@ export function OfficialBlueprintEditorPanel({
         const result = readSlot(sec, qIdx)
         if ('message' in result) return reportValidationIssue(result)
         sumPoints += Math.round(result.maxPoints * 100)
-        payloadSlots.push(result)
+        const slot = sec.slots[qIdx]
+ const archetype=normalizeQuestionArchetype(allQuestionTypesMap.get(slot.questionTypeId)?.archetypeCode)
+        let sanitizedSlotRubric: BlueprintRubricDto | null = null
+        if (archetype !== 'ORAL_CLOZE_READ_ALOUD' && slot.rubric) {
+          sanitizedSlotRubric = validateAndSanitizeBlueprintRubric(
+            slot.rubric,
+            `Phần ${sIdx + 1} · Câu ${qIdx + 1}`,
+            sec.localId,
+            `sec-rubric-name-${slot.localId}`,
+            slot.localId,
+          )
+          if (!sanitizedSlotRubric) return
+        }
+payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubric}: {})})
+      }
+
+      const sectionHasNonClozeSlot = sec.slots.some(
+        (s) =>
+          normalizeQuestionArchetype(allQuestionTypesMap.get(s.questionTypeId)?.archetypeCode) !==
+          'ORAL_CLOZE_READ_ALOUD',
+      )
+
+      let sanitizedSectionRubric: BlueprintRubricDto | null = null
+      if (sectionHasNonClozeSlot && sec.rubric) {
+        sanitizedSectionRubric = validateAndSanitizeBlueprintRubric(
+          sec.rubric,
+          `Phần ${sIdx + 1}`,
+          sec.localId,
+          `sec-rubric-name-${sec.localId}`,
+        )
+        if (!sanitizedSectionRubric) return
       }
 
       payloadSections.push({
@@ -1713,6 +1963,7 @@ export function OfficialBlueprintEditorPanel({
         description: sec.description.trim() || null,
         scoringRuleNotes: sec.scoringRuleNotes.trim() || null,
         authoringGuidelineNotes: sec.authoringGuidelineNotes.trim() || null,
+        rubric: sanitizedSectionRubric,
         durationMinutes: secDur,
         hasStrictSlotTimers,
         allowSlotCarryOver,
@@ -1814,6 +2065,7 @@ export function OfficialBlueprintEditorPanel({
     setFocusedSlot('')
     setExpandedSection(null)
     setPercentDrafts({})
+    setClozeDrafts({})
     setHasEditedPoints(false)
     clearValidation()
     setPreviewVersion(null)
@@ -1893,6 +2145,242 @@ export function OfficialBlueprintEditorPanel({
     }
   }
 
+  const penQuestionTypeMap = useMemo(() => {
+    const byCode = new Map<string, CourseQuestionTypeDto>()
+    for (const qt of questionTypes) {
+      if (!qt.isActive) continue
+      const code = qt.code?.trim().toUpperCase()
+      if (code) byCode.set(code, qt)
+    }
+    const requiredCodes = [
+      'READ_ALOUD_CLOZE',
+      'READING_MULTI_ORAL',
+      'LISTENING_SPEAKING',
+      'ENGLISH_WRITING',
+      'ORAL_REPRODUCTION',
+      'AI_ROLEPLAY',
+      'AUDIO_QA',
+    ] as const
+    if (!isEnglishCourse || requiredCodes.some((code) => !byCode.has(code))) {
+      return null
+    }
+    return {
+      cloze: byCode.get('READ_ALOUD_CLOZE')!,
+      reading: byCode.get('READING_MULTI_ORAL')!,
+      listening: byCode.get('LISTENING_SPEAKING')!,
+      writing: byCode.get('ENGLISH_WRITING')!,
+      repro: byCode.get('ORAL_REPRODUCTION')!,
+      roleplay: byCode.get('AI_ROLEPLAY')!,
+      audioQa: byCode.get('AUDIO_QA')!,
+    }
+  }, [isEnglishCourse, questionTypes])
+
+  function applyStandardPenBlueprintPreset() {
+    if (!penQuestionTypeMap) return
+    const writingSlotId = makeId('slot')
+    const presetSections: EditableSection[] = [
+      {
+        localId: makeId('sec'),
+        title: 'Part 1: Vocabulary and Grammar (Cloze Read Aloud)',
+        description:
+          'Chọn lần lượt từng từ khuyết (1)–(5) trong mỗi đoạn văn (2 đoạn) và bấm Micro đọc to từng từ hoàn chỉnh. Tổng trọng số 20% (2.00đ).',
+        scoringRuleNotes:
+          'Chấm phát âm từng từ khuyết độc lập theo ngưỡng rõ >= 70/100: 100% khi đọc đúng nguyên từ và rõ âm cuối; 50% khi đúng gốc từ nhưng thiếu âm cuối -s/-es/-ed; 0% khi sai từ hoặc không có giọng nói.',
+        authoringGuidelineNotes:
+          'Mỗi đoạn văn có đúng 5 từ khuyết [1:gợi_ý]...[5:gợi_ý] (trọng số bằng nhau), gồm danh từ số nhiều/động từ chia thì để kiểm tra âm cuối.',
+        rubric: null,
+        durationMinutes: '5',
+        hasStrictSlotTimers: false,
+        allowSlotCarryOver: false,
+        slots: [
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.cloze.id,
+              1.0,
+              'ORAL_CLOZE_READ_ALOUD',
+              penQuestionTypeMap.cloze.code,
+              courseCode,
+            ),
+            difficulty: 'easy',
+            minSubItems: '5',
+            maxSubItems: '5',
+            itemGroups: [clozeGroup(1, 5)],
+            maxReRecordings: '1',
+            allowRecordingPlayback: true,
+          },
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.cloze.id,
+              1.0,
+              'ORAL_CLOZE_READ_ALOUD',
+              penQuestionTypeMap.cloze.code,
+              courseCode,
+            ),
+            difficulty: 'medium',
+            minSubItems: '5',
+            maxSubItems: '5',
+            itemGroups: [clozeGroup(1, 5)],
+            maxReRecordings: '1',
+            allowRecordingPlayback: true,
+          },
+        ],
+      },
+      {
+        localId: makeId('sec'),
+        title: 'Part 2: Read, Listen and Answer',
+        description:
+          'Bài 2.1: Đọc hiểu và trả lời miệng 3 câu hỏi (1.20đ). Bài 2.2: Đọc thông báo, nghe hội thoại tối đa 2 lượt kèm bảng nháp và trả lời miệng 5 câu hỏi (2.80đ). Tổng trọng số 40% (4.00đ).',
+        scoringRuleNotes:
+          'Chấm theo Barem Speaking độc thoại 4 tiêu chí chuẩn CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ/tiêu chí) kết hợp độ chính xác thông tin từ bài đọc/bài nghe.',
+        authoringGuidelineNotes:
+          'Bài 2.1 gồm 3 câu hỏi đọc hiểu (trọng số đều); Bài 2.2 gồm file nghe R2 private (tối đa 2 lượt) + 3 câu Listening (trọng số 1) + 2 câu Reading & Listening (trọng số 2).',
+        rubric: buildMonologueSpeakingBlueprintRubric(),
+        durationMinutes: '17',
+        hasStrictSlotTimers: false,
+        allowSlotCarryOver: false,
+        slots: [
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.reading.id,
+              1.2,
+              'STIMULUS_MULTI_ORAL',
+              penQuestionTypeMap.reading.code,
+              courseCode,
+            ),
+            difficulty: 'medium',
+            minSubItems: '3',
+            maxSubItems: '3',
+            maxReRecordings: '1',
+            allowRecordingPlayback: true,
+          },
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.listening.id,
+              2.8,
+              'STIMULUS_MULTI_ORAL',
+              penQuestionTypeMap.listening.code,
+              courseCode,
+            ),
+            difficulty: 'medium',
+            minSubItems: '5',
+            maxSubItems: '5',
+            useAudioStimulus: true,
+            maxAudioPlays: '2',
+            allowNotepad: true,
+            maxReRecordings: '1',
+            allowRecordingPlayback: true,
+            itemGroups: [
+              { code: 'LISTEN', label: 'Listening', count: 3, weight: 1 },
+              { code: 'BOTH', label: 'Reading and Listening', count: 2, weight: 2 },
+            ],
+          },
+        ],
+      },
+      {
+        localId: makeId('sec'),
+        title: 'Part 3: Writing (2 Paragraphs — Advantages & Disadvantages)',
+        description:
+          'Viết 2 đoạn văn khoảng 150–180 từ phân tích ưu điểm và nhược điểm theo chủ đề bài đọc, chấm trực tiếp theo PEN Writing Rubric (không ghi âm). Tổng trọng số 20% (2.00đ).',
+        scoringRuleNotes:
+          'Chấm theo PEN Writing Rubric 4 tiêu chí (Task Response, Coherence & Cohesion, Lexical Resource, Grammatical Range & Accuracy — 2.50đ/tiêu chí). Không chấm phát âm.',
+        authoringGuidelineNotes:
+          'Yêu cầu rõ 2 đoạn phân tích ưu và nhược điểm, dải từ khuyến nghị 150–220 từ.',
+        rubric: buildPenWritingBlueprintRubric(),
+        durationMinutes: '30',
+        hasStrictSlotTimers: false,
+        allowSlotCarryOver: false,
+        slots: [
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.writing.id,
+              2.0,
+              'TEXT_WRITING',
+              penQuestionTypeMap.writing.code,
+              courseCode,
+            ),
+            localId: writingSlotId,
+            difficulty: 'medium',
+            maxReRecordings: '0',
+            allowRecordingPlayback: false,
+          },
+        ],
+      },
+      {
+        localId: makeId('sec'),
+        title: 'Part 4: Speaking (Reproduction, Role-play & Follow-up)',
+        description:
+          'Bài 4A (0.40đ): Ẩn bài viết Part 3 và trình bày miệng 1 ý đã viết. Bài 4B (0.80đ): Đóng vai theo Cue Card với AI Follow-up. Bài 4C (0.80đ): Trả lời miệng 2 câu hỏi mở rộng. Tổng trọng số 20% (2.00đ).',
+        scoringRuleNotes:
+          'Bài 4A & 4C chấm theo Barem Speaking độc thoại 4 tiêu chí CEFR (Range, Accuracy, Fluency, Coherence — 2.50đ/tiêu chí; riêng 4A đối chiếu chéo nội dung Part 3). Bài 4B chấm theo Barem Speaking tương tác 5 tiêu chí CEFR có Interaction (2.00đ/tiêu chí).',
+        authoringGuidelineNotes:
+          '4A tự động ẩn bài viết nguồn Part 3; 4B bắt buộc ghi rõ vai sinh viên, vai giám khảo AI và 2–5 gợi ý; 4C gồm 2 câu hỏi mở rộng chỉ phát âm thanh.',
+        rubric: buildMonologueSpeakingBlueprintRubric(),
+        durationMinutes: '8',
+        hasStrictSlotTimers: false,
+        allowSlotCarryOver: false,
+        slots: [
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.repro.id,
+              0.4,
+              'ORAL_REPRODUCTION',
+              penQuestionTypeMap.repro.code,
+              courseCode,
+            ),
+            difficulty: 'medium',
+            contextSourceLocalId: writingSlotId,
+            gradingMode: 'CROSS_BLOCK_CHECK',
+            keepStimulusVisible: false,
+            maxReRecordings: '1',
+            allowRecordingPlayback: true,
+          },
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.roleplay.id,
+              0.8,
+              'AI_ROLEPLAY',
+              penQuestionTypeMap.roleplay.code,
+              courseCode,
+            ),
+            difficulty: 'hard',
+            hasFollowUp: true,
+            maxFollowUpQuestions: '2',
+            roleplayRules: { minCues: 2, maxCues: 5 },
+            maxReRecordings: '0',
+            allowRecordingPlayback: true,
+            rubric: buildInteractiveSpeakingBlueprintRubric(),
+          },
+          {
+            ...createEmptySlot(
+              penQuestionTypeMap.audioQa.id,
+              0.8,
+              'AUDIO_PROMPT_ORAL',
+              penQuestionTypeMap.audioQa.code,
+              courseCode,
+            ),
+            difficulty: 'hard',
+            minSubItems: '2',
+            maxSubItems: '2',
+            keepStimulusVisible: false,
+            maxReRecordings: '1',
+            allowRecordingPlayback: true,
+          },
+        ],
+      },
+    ]
+    clearValidation()
+    setSaveNotice('')
+    setPercentDrafts({})
+    setClozeDrafts({})
+    setHasEditedPoints(true)
+    setName(`Khung đề PEN Chuẩn Tích Hợp (4 Phần · 8 Vị trí) — ${courseCode}`)
+    setSections(presetSections)
+    setActiveSectionId(presetSections[0].localId)
+    setFocusedSlot('')
+    setExpandedSection(null)
+    toast.success('Đã nạp mẫu Khung đề PEN chuẩn (4 Phần · 8 Vị trí · 60 phút · 10.00đ).')
+  }
+
   const overview =
     startInOverview && activeBlueprint?.sections.length && !editing ? activeBlueprint : null
   function cancelEditing() {
@@ -1912,8 +2400,46 @@ export function OfficialBlueprintEditorPanel({
   }
   return (
     <section
+
       className={onDismiss ? 'flex min-h-0 flex-1 flex-col' : cn(ds.section, 'overflow-clip')}
     >
+      {pendingDiscardAction && (
+        <FormDialog
+          title="Bỏ các thay đổi chưa lưu?"
+          eyebrow="Cảnh báo mất dữ liệu"
+          icon={AlertTriangle}
+          size="md"
+          nested={Boolean(previewVersion)}
+          onClose={() => setPendingDiscardAction(null)}
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                className={ds.outlineButton}
+                onClick={() => setPendingDiscardAction(null)}
+              >
+                Tiếp tục chỉnh sửa
+              </button>
+              <button
+                type="button"
+                className={ds.primaryButton}
+                onClick={() => {
+                  const action = pendingDiscardAction
+                  setPendingDiscardAction(null)
+                  action()
+                }}
+              >
+                Bỏ thay đổi
+              </button>
+            </div>
+          }
+        >
+          <p className="text-sm text-[#1E3A5F]">
+            Khung đề hiện tại đang có chỉnh sửa chưa lưu. Nếu tiếp tục, các thay đổi vừa nhập sẽ bị
+            xóa.
+          </p>
+        </FormDialog>
+      )}
       {!onDismiss && (
         <SectionHeader
           icon={Layers}
@@ -1922,7 +2448,7 @@ export function OfficialBlueprintEditorPanel({
           badge={activeBlueprint ? `Phiên bản v${activeBlueprint.version}` : 'Chưa cấu hình'}
           action={
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-              {!editing && !dirty && (
+              {!editing && (
                 <>
                   <button
                     type="button"
@@ -1932,7 +2458,7 @@ export function OfficialBlueprintEditorPanel({
                     <History className="size-4 shrink-0" aria-hidden="true" />
                     Lịch sử phiên bản ({versions.length})
                   </button>
-                  <RefreshButton onClick={() => void load()} busy={loading} />
+                  {!dirty && <RefreshButton onClick={() => void load()} busy={loading} />}
                 </>
               )}
             </div>
@@ -1954,7 +2480,7 @@ export function OfficialBlueprintEditorPanel({
         </div>
       )}
 
-      {historyOpen && !editing && !dirty && (
+      {historyOpen && !editing && (
         <div className="px-4 pt-4 sm:px-5">
           <div className="rounded-2xl border border-[#9EB7D2] bg-white p-3.5">
             <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -2001,7 +2527,9 @@ export function OfficialBlueprintEditorPanel({
                           type="button"
                           disabled={activatingVersionId !== null || saving}
                           className={cn(ds.primaryButton, 'h-8 px-3 text-xs')}
-                          onClick={() => void handleActivateVersion(ver.id, ver.version)}
+                          onClick={() =>
+                            runWithDirtyGuard(() => void handleActivateVersion(ver.id, ver.version))
+                          }
                         >
                           <CheckCircle2 className="size-3.5" aria-hidden="true" />
                           {activatingVersionId === ver.id ? 'Đang chọn…' : 'Chọn làm bản hoạt động'}
@@ -2011,7 +2539,7 @@ export function OfficialBlueprintEditorPanel({
                         type="button"
                         disabled={loadingIntoEditorId !== null || activatingVersionId !== null}
                         className={cn(ds.outlineButton, 'h-8 px-3 text-xs')}
-                        onClick={() => void handleLoadVersionIntoEditor(ver.id)}
+                        onClick={() => runWithDirtyGuard(() => void handleLoadVersionIntoEditor(ver.id))}
                       >
                         <Copy className="size-3.5" aria-hidden="true" />
                         {loadingIntoEditorId === ver.id ? 'Đang nạp…' : 'Nạp vào trình sửa'}
@@ -2226,6 +2754,17 @@ export function OfficialBlueprintEditorPanel({
                 <FieldError message={validationIssue.message} />
               </div>
             )}
+                {penQuestionTypeMap && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className={cn(ds.outlineButton, 'h-7 shrink-0 px-2.5 text-xs whitespace-nowrap')}
+                    onClick={() => runWithDirtyGuard(applyStandardPenBlueprintPreset)}
+                  >
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                    Áp mẫu PEN chuẩn (4 Phần · 8 Vị trí · 60p)
+                  </button>
+                )}
           </div>
           <div className="grid flex-1 bg-white lg:min-h-0 lg:grid-cols-[minmax(264px,25%)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] [@media(max-height:560px)]:min-h-[360px]">
             <aside className="min-w-0 space-y-3 border-b border-[#CBD8E6] bg-[#F4F8FC] p-3.5 lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-b-0">
@@ -2577,6 +3116,28 @@ export function OfficialBlueprintEditorPanel({
                         </div>
                       </div>
 
+                      {isVisible && section.slots.some(
+                        (s) =>
+                          normalizeQuestionArchetype(allQuestionTypesMap.get(s.questionTypeId)?.archetypeCode) !==
+                          'ORAL_CLOZE_READ_ALOUD',
+                      ) && (
+                        <div className="border-t border-[#DCE8F2] pt-2.5">
+                          <BlueprintSectionRubricEditor
+                            courseId={courseId}
+                            sectionLocalId={section.localId}
+                            sectionTitle={section.title}
+                            isEnglishCourse={isEnglishCourse}
+                            rubric={section.rubric}
+                            disabled={saving}
+                            onChange={(nextRubric) =>
+                              updateSection(section.localId, (prev) => ({
+                                ...prev,
+                                rubric: nextRubric,
+                              }))
+                            }
+                          />
+                        </div>
+                      )}
                       <div>
                         <label
                           htmlFor={`sec-desc-${section.localId}`}
@@ -2694,6 +3255,17 @@ export function OfficialBlueprintEditorPanel({
                         />
                         {renderFieldError(`sec-scoring-rule-${section.localId}`)}
                       </div>
+                      {section.hasStrictSlotTimers ? (
+                        <div className="rounded-lg border border-[#E5C989] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#7A4F01]">
+                          Phần này trước đây có cấu hình <strong>đồng hồ riêng từng câu</strong> (từ khung đề cũ). Theo quy chế mới tính giờ chung theo Phần ({section.durationMinutes || '—'} phút), khi bấm Lưu hệ thống sẽ chuẩn hóa sang đồng hồ chung theo Phần để sinh viên tự do chuyển qua lại giữa các câu trong Phần.
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#49698C]">
+                          Thời lượng tính chung theo Phần ({section.durationMinutes || '—'} phút): sinh
+                          viên được tự do chuyển qua lại giữa các câu trong Phần này và bắt đầu ghi âm
+                          ngay, không khóa thời gian chuẩn bị.
+                        </p>
+                      )}
                     </div>
 
                     {/* Slots inside active Section */}
@@ -2782,10 +3354,10 @@ export function OfficialBlueprintEditorPanel({
                           archMeta.supportsSubItems || parsedMaxSubLive > 0 || slotSubItemsInvalid
                         const guidanceError =
                           validationIssue?.slotId === slot.localId &&
-                          (validationIssue.fieldId === 'slot-scoring-rule-' + slot.localId ||
+                          (validationIssue.fieldId === 'sec-rubric-name-' + slot.localId || validationIssue.fieldId === 'slot-scoring-rule-' + slot.localId ||
                             validationIssue.fieldId === 'slot-authoring-guide-' + slot.localId)
                         const hasGuidance = Boolean(
-                          slot.scoringRuleNotes.trim() || slot.authoringGuidelineNotes.trim(),
+                          slot.rubric || slot.scoringRuleNotes.trim() || slot.authoringGuidelineNotes.trim(),
                         )
 
                         return (
@@ -3140,85 +3712,186 @@ export function OfficialBlueprintEditorPanel({
                                       : 'Sinh viên chỉ nghe câu hỏi, không xem nội dung văn bản.'}
                                   </span>
                                 )}{' '}
-                                {archetype === 'ORAL_CLOZE_READ_ALOUD' && (
-                                  <div className="mt-3 grid gap-3 border-t border-[#DCE8F2] pt-3 sm:grid-cols-2">
-                                    {(['passageCount', 'count'] as const).map((key) => {
-                                      const currentGroup = slot.itemGroups?.[0]
-                                      const currentPassages = Math.max(
-                                        1,
-                                        currentGroup?.passageCount ?? 1,
-                                      )
-                                      const currentCount = Math.max(
-                                        currentPassages,
-                                        currentGroup?.count ??
-                                          (Number(slot.minSubItems) || currentPassages),
-                                      )
-                                      return (
-                                        <label
-                                          key={key}
-                                          className={cn(
-                                            fieldLabelClass(),
-                                            'flex items-center justify-between gap-2',
-                                          )}
-                                        >
-                                          {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
-                                          <input
-                                            id={`slot-cloze-${key}-${slot.localId}`}
-                                            type="number"
-                                            min={key === 'count' ? currentPassages : 1}
-                                            max={20}
-                                            className={cn(ds.field, compactNumberClass)}
-                                            value={
-                                              currentGroup?.[key] ??
-                                              (key === 'count' ? slot.minSubItems : '')
-                                            }
-                                            placeholder="Đề cũ"
-                                            onChange={(event) => {
-                                              const parsed = Math.trunc(Number(event.target.value))
-                                              if (key === 'passageCount') {
-                                                const nextPassageCount = Math.max(
-                                                  1,
-                                                  Math.min(
-                                                    20,
-                                                    Number.isFinite(parsed) && parsed > 0
-                                                      ? parsed
-                                                      : 1,
-                                                  ),
-                                                )
-                                                const nextCount = Math.max(
-                                                  nextPassageCount,
-                                                  Math.min(20, currentCount),
-                                                )
-                                                updateSlot(
-                                                  section.localId,
-                                                  slot.localId,
-                                                  'itemGroups',
-                                                  [clozeGroup(nextPassageCount, nextCount)],
-                                                )
-                                              } else {
-                                                const nextCount = Math.max(
-                                                  currentPassages,
-                                                  Math.min(
-                                                    20,
-                                                    Number.isFinite(parsed) && parsed > 0
-                                                      ? parsed
-                                                      : currentPassages,
-                                                  ),
-                                                )
-                                                updateSlot(
-                                                  section.localId,
-                                                  slot.localId,
-                                                  'itemGroups',
-                                                  [clozeGroup(currentPassages, nextCount)],
-                                                )
-                                              }
-                                            }}
-                                          />
-                                        </label>
-                                      )
-                                    })}
-                                  </div>
+                            {archetype === 'ORAL_CLOZE_READ_ALOUD' && (
+                              <div className="mt-3 space-y-3 rounded-xl bg-blue-50 p-3">
+                                <div className="flex flex-wrap items-end gap-4">
+                                {(['passageCount', 'count'] as const).map((key) => {
+                                  const currentGroup = slot.itemGroups?.[0]
+                                  const currentPassages = Math.max(1, currentGroup?.passageCount ?? 1)
+                                  const currentCount = Math.max(
+                                    currentPassages,
+                                    currentGroup?.count ?? (Number(slot.minSubItems) || currentPassages),
+                                  )
+                                  const draftValue = clozeDrafts[slot.localId]?.[key]
+                                  const inputValue =
+                                    draftValue !== undefined
+                                      ? draftValue
+                                      : String(
+                                          currentGroup?.[key] ??
+                                            (key === 'count' ? slot.minSubItems : ''),
+                                        )
+                                  return (
+                                    <label
+                                      key={key}
+                                      className="grid gap-1 text-xs font-semibold text-blue-950"
+                                    >
+                                      {key === 'count' ? 'Tổng số từ khuyết' : 'Số đoạn văn'}
+                                      <input
+                                        id={`slot-cloze-${key}-${slot.localId}`}
+                                        type="number"
+                                        min={key === 'count' ? currentPassages : 1}
+                                        max={20}
+                                        className="w-32 rounded-lg border bg-white p-2"
+                                        value={inputValue}
+                                        placeholder="Đề cũ"
+                                        onChange={(event) => {
+                                          const raw = event.target.value
+                                          setClozeDrafts((prev) => ({
+                                            ...prev,
+                                            [slot.localId]: { ...prev[slot.localId], [key]: raw },
+                                          }))
+                                          if (!raw.trim()) return
+                                          const parsed = Number(raw)
+                                          if (!Number.isInteger(parsed)) return
+                                          if (key === 'passageCount') {
+                                            if (parsed < 1 || parsed > 20) return
+                                            const nextCount = Math.max(
+                                              parsed,
+                                              Math.min(20, currentCount),
+                                            )
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(parsed, nextCount, currentGroup),
+                                            ])
+                                          } else {
+                                            if (parsed < currentPassages || parsed > 20) return
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(currentPassages, parsed, currentGroup),
+                                            ])
+                                          }
+                                        }}
+                                        onBlur={() => {
+                                          const raw = clozeDrafts[slot.localId]?.[key]
+                                          setClozeDrafts((prev) => {
+                                            const nextSlot = { ...prev[slot.localId] }
+                                            delete nextSlot[key]
+                                            return { ...prev, [slot.localId]: nextSlot }
+                                          })
+                                          if (raw === undefined) return
+                                          const parsed = Math.trunc(Number(raw))
+                                          if (key === 'passageCount') {
+                                            const nextPassageCount = Math.max(
+                                              1,
+                                              Math.min(
+                                                20,
+                                                Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
+                                              ),
+                                            )
+                                            const nextCount = Math.max(
+                                              nextPassageCount,
+                                              Math.min(20, currentCount),
+                                            )
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(nextPassageCount, nextCount, currentGroup),
+                                            ])
+                                          } else {
+                                            const nextCount = Math.max(
+                                              currentPassages,
+                                              Math.min(
+                                                20,
+                                                Number.isFinite(parsed) && parsed > 0
+                                                  ? parsed
+                                                  : currentPassages,
+                                              ),
+                                            )
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              clozeGroup(currentPassages, nextCount, currentGroup),
+                                            ])
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  )
+                                })}
+                                {!slot.itemGroups?.length && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                        clozeGroup(1, 5),
+                                      ])
+                                    }}
+                                    className="inline-flex h-10 items-center rounded-lg border border-[#4988C4] bg-white px-3 text-xs font-bold text-[#1C4D8D] hover:bg-[#E7F3FB]"
+                                  >
+                                    Bật tách từ khuyết chuẩn (1 đoạn · 5 từ)
+                                  </button>
                                 )}
+                                </div>
+                                {slot.itemGroups?.[0]?.passageCount != null && (() => {
+                                  const cg = slot.itemGroups[0]
+                                  return (
+                                    <div className="flex flex-wrap items-center gap-3 border-t border-blue-200/80 pt-2.5 text-xs">
+                                      <label className="flex items-center gap-1.5 font-semibold text-blue-950">
+                                        Thiếu âm cuối (-s/-es/-ed)
+                                        <select
+                                          aria-label="Tỷ lệ điểm khi thiếu âm cuối"
+                                          value={String(cg.missingEndingScorePercent ?? 50)}
+                                          onChange={(e) =>
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              {
+                                                ...cg,
+                                                missingEndingScorePercent: Number(e.target.value),
+                                              },
+                                            ])
+                                          }
+                                          className="h-8 rounded-lg border border-[#9EB7D2] bg-white px-2 text-xs font-bold text-[#0F2854]"
+                                        >
+                                          <option value="50">50% điểm (mặc định)</option>
+                                          <option value="0">0% điểm</option>
+                                          <option value="25">25% điểm</option>
+                                          <option value="75">75% điểm</option>
+                                        </select>
+                                      </label>
+                                      <label className="flex items-center gap-1.5 font-semibold text-blue-950">
+                                        Ngưỡng phát âm rõ
+                                        <select
+                                          aria-label="Ngưỡng phát âm đạt điểm tối đa"
+                                          value={String(cg.fullCreditAccuracyThreshold ?? 70)}
+                                          onChange={(e) =>
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              {
+                                                ...cg,
+                                                fullCreditAccuracyThreshold: Number(e.target.value),
+                                              },
+                                            ])
+                                          }
+                                          className="h-8 rounded-lg border border-[#9EB7D2] bg-white px-2 text-xs font-bold text-[#0F2854]"
+                                        >
+                                          <option value="60">≥ 60/100</option>
+                                          <option value="70">≥ 70/100 (mặc định)</option>
+                                          <option value="80">≥ 80/100</option>
+                                        </select>
+                                      </label>
+                                      <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-blue-950">
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(cg.autoApproveClearMatches)}
+                                          onChange={(e) =>
+                                            updateSlot(section.localId, slot.localId, 'itemGroups', [
+                                              {
+                                                ...cg,
+                                                autoApproveClearMatches: e.target.checked,
+                                              },
+                                            ])
+                                          }
+                                          className="size-4 rounded border-[#4988C4] accent-[#1C4D8D]"
+                                        />
+                                        Tự duyệt từ đọc rõ khớp ngưỡng
+                                      </label>
+                                    </div>
+                                  )
+                                })()}
+                              </div>
+                            )}
                                 {renderFieldError('slot-cloze-passageCount-' + slot.localId)}
                                 <SlotRulesEditor
                                   showRequiredErrors={
@@ -3631,7 +4304,7 @@ export function OfficialBlueprintEditorPanel({
                                               type="number"
                                               min={0}
                                               step={1}
-                                              value={slot.maxReRecordings}
+                                              max={2} disabled={archetype === 'AI_ROLEPLAY'} value={archetype === 'AI_ROLEPLAY' ? '0' : slot.maxReRecordings}
                                               onChange={(event) =>
                                                 updateSlot(
                                                   section.localId,
@@ -3857,6 +4530,22 @@ export function OfficialBlueprintEditorPanel({
                                   />
                                 </summary>
                                 <div className="border-t border-[#c4d8ec] p-3">
+                                  {isVisible && archetype !== 'ORAL_CLOZE_READ_ALOUD' && (
+                                    <div className="mt-2">
+                                      <BlueprintSectionRubricEditor
+                                        courseId={courseId}
+                                        sectionLocalId={slot.localId}
+                                        sectionTitle={qt?.name ?? `Vị trí ${slotIndex + 1}`}
+                                        isEnglishCourse={isEnglishCourse}
+                                        rubric={slot.rubric}
+                                        disabled={saving}
+                                        scope="slot"
+                                        onChange={(nextRubric) =>
+                                          updateSlot(section.localId, slot.localId, 'rubric', nextRubric)
+                                        }
+                                      />
+                                    </div>
+                                  )}
                                   <div className="grid gap-3 sm:grid-cols-2">
                                     {' '}
                                     <div className="min-w-0 sm:row-span-3 sm:grid sm:grid-rows-subgrid sm:items-start sm:gap-y-0">
@@ -4070,7 +4759,7 @@ export function OfficialBlueprintEditorPanel({
               <button
                 type="button"
                 className={ds.outlineButton}
-                onClick={() => applyVersionToEditor(previewVersion)}
+                onClick={() => runWithDirtyGuard(() => applyVersionToEditor(previewVersion))}
               >
                 <Copy className="size-4" aria-hidden="true" />
                 Nạp vào trình sửa
@@ -4081,7 +4770,9 @@ export function OfficialBlueprintEditorPanel({
                   disabled={activatingVersionId !== null || saving}
                   className={ds.primaryButton}
                   onClick={() =>
-                    void handleActivateVersion(previewVersion.id, previewVersion.version)
+                    runWithDirtyGuard(
+                      () => void handleActivateVersion(previewVersion.id, previewVersion.version),
+                    )
                   }
                 >
                   <CheckCircle2 className="size-4" aria-hidden="true" />
@@ -4548,6 +5239,19 @@ function groupSummary(g: ItemGroupRule) {
     ? g.label + ' · ' + g.passageCount + ' đoạn · ' + g.count + ' từ'
     : g.label + ' · ' + g.count + ' câu × ' + g.weight
 }
-function clozeGroup(passageCount: number, count: number): ItemGroupRule {
-  return { code: 'CLOZE', label: 'Đọc từ khuyết', passageCount, count, weight: 1 }
+function clozeGroup(
+  passageCount: number,
+  count: number,
+  existing?: ItemGroupRule,
+): ItemGroupRule {
+  return {
+    code: 'CLOZE',
+    label: 'Đọc từ khuyết',
+    passageCount,
+    count,
+    weight: 1,
+    missingEndingScorePercent: existing?.missingEndingScorePercent ?? 50,
+    fullCreditAccuracyThreshold: existing?.fullCreditAccuracyThreshold ?? 70,
+    autoApproveClearMatches: existing?.autoApproveClearMatches ?? false,
+  }
 }

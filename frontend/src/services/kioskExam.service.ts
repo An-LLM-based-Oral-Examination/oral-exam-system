@@ -1079,28 +1079,6 @@ export const kioskExamService = {
     return normalizeQuestionAnswerResponse(response.data)
   },
 
-  async selectRecording(
-    ticketId: string,
-    payload: import('@/types/kiosk.types').RecordingSelectionRequest,
-    headers?: KioskRequestHeaders,
-  ): Promise<import('@/types/kiosk.types').RecordingSelectionResult> {
-    const response = await apiClient.post<unknown>(
-      `/official-exams/tickets/${encodeURIComponent(ticketId)}/recording-selection`,
-      payload,
-      { headers: buildKioskHeaders(headers) },
-    )
-    const record = requireRecord(
-      unwrapPayload(response.data),
-      'Phản hồi chọn lượt ghi âm không hợp lệ.',
-    )
-    return {
-      selectedTakeNumber: readNumber(record, 'selectedTakeNumber') ?? payload.takeNumber,
-      isFinalized: readBoolean(record, 'isFinalized') ?? payload.finalize,
-      recordingCount: readNumber(record, 'recordingCount') ?? payload.expectedRecordingCount,
-      submissionId: requiredString(record, 'submissionId', 'Thiếu mã bài nộp khi chọn lượt ghi âm.'),
-    }
-  },
-
   async requestNextFollowUp(
     ticketId: string,
     submissionId: string,

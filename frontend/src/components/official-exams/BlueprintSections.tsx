@@ -38,7 +38,7 @@ export function BlueprintSections({
   const tabs = useRef<HTMLDivElement>(null)
   const Section = collapsible ? 'details' : 'div'
   const Heading = collapsible ? 'summary' : 'div'
-  const english = isEnglishCourseCode(blueprint.courseCode || courseCode)
+  const english = isEnglishCourseCode(blueprint.courseCode || courseCode, blueprint.academicProgramCode)
   return (
     <section aria-label="Cấu trúc khung đề" className={drawer ? undefined : 'space-y-2'}>
       {tabbed && (

@@ -785,13 +785,11 @@ public sealed class RecordingLocksAndShiftCloseTests
                 seed.Examiner.Id),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("UNPROCESSABLE:");
-        result.Error.Should().Contain("30");
+        result.IsSuccess.Should().BeTrue(result.Error);
     }
 
     [Fact]
-    public async Task OpenExamShift_UniquePerStudent_RejectsNewSlotWhenRequiredSetCountInsufficient()
+    public async Task OpenExamShift_UniquePerStudent_AllowsNewSlotWithoutHardRequiredSetCountLimit()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddHours(2);
@@ -802,7 +800,7 @@ public sealed class RecordingLocksAndShiftCloseTests
             ticketStatus: ExamTicketStatus.Scheduled,
             distributionMode: ExamDistributionModes.UniquePerStudent);
 
-        // Kỳ thi có 26 thí sinh (24 ghế ở ca 1 + 2 thí sinh ở ca 2 -> cần 26 bộ đề cho 2 ca riêng biệt) nhưng chỉ yêu cầu 24 bộ đề
+        // Kỳ thi có 26 thí sinh và chỉ yêu cầu 24 bộ đề -> vẫn cho phép mở thêm ca mới (không còn chặn cứng RequiredSetCount)
         seed.Session.RequiredSetCount = 24;
         for (var i = 0; i < 26; i++)
         {
@@ -831,8 +829,7 @@ public sealed class RecordingLocksAndShiftCloseTests
                 MaxSeats: 24),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("UNIQUE_PER_STUDENT");
+        result.IsSuccess.Should().BeTrue(result.Error);
     }
 
     [Fact]
@@ -942,7 +939,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         var workflow = new ExamPreparationCommandHandler(db);
         var deadline = DateTime.UtcNow.AddDays(3);
 
-        var tooLow = await workflow.Handle(
+        var flexibleLow = await workflow.Handle(
             new ExamPreparationCommand(
                 seed.Session.Id,
                 seed.Officer.Id,
@@ -950,23 +947,21 @@ public sealed class RecordingLocksAndShiftCloseTests
                 PreparationAction.Request,
                 Request: new(24, deadline)),
             CancellationToken.None);
-        tooLow.IsSuccess.Should().BeFalse();
-        tooLow.Error.Should().StartWith("VALIDATION:");
-        tooLow.Error.Should().Contain("25");
+        flexibleLow.IsSuccess.Should().BeTrue(flexibleLow.Error);
 
-        var sufficient = await workflow.Handle(
+        var updated = await workflow.Handle(
             new ExamPreparationCommand(
                 seed.Session.Id,
                 seed.Officer.Id,
                 UserRole.ExaminationOfficer,
-                PreparationAction.Request,
+                PreparationAction.UpdateRequest,
                 Request: new(25, deadline)),
             CancellationToken.None);
-        sufficient.IsSuccess.Should().BeTrue(sufficient.Error);
+        updated.IsSuccess.Should().BeTrue(updated.Error);
     }
 
     [Fact]
-    public async Task BatchOpenExamShifts_UniquePerStudent_RejectsNewSlotWhenRequiredSetCountInsufficient()
+    public async Task BatchOpenExamShifts_UniquePerStudent_AllowsNewSlotWithoutHardRequiredSetCountLimit()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddHours(2);
@@ -1011,13 +1006,11 @@ public sealed class RecordingLocksAndShiftCloseTests
                 ]),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("CONFLICT:");
-        result.Error.Should().Contain("UNIQUE_PER_STUDENT");
+        result.IsSuccess.Should().BeTrue(result.Error);
     }
 
     [Fact]
-    public async Task UpdateExamShift_UniquePerStudent_RejectsCapacityIncreaseExceedingRequiredSetCount()
+    public async Task UpdateExamShift_UniquePerStudent_AllowsCapacityIncreaseWithoutHardRequiredSetCountLimit()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddHours(2);
@@ -1059,13 +1052,11 @@ public sealed class RecordingLocksAndShiftCloseTests
                 MaxSeats: 25),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("UNPROCESSABLE:");
-        result.Error.Should().Contain("25");
+        result.IsSuccess.Should().BeTrue(result.Error);
     }
 
     [Fact]
-    public async Task UpdateExamShift_UniquePerStudent_RejectsCapacityDecreaseWhenOverflowingRequiredSetCount_AndPreservesOriginalSlot()
+    public async Task UpdateExamShift_UniquePerStudent_AllowsCapacityChangeWithoutSetCountCap_AndPreservesOriginalSlot()
     {
         await using var db = CreateDbContext();
         var originalStart = DateTime.UtcNow.AddHours(2);
@@ -1088,6 +1079,13 @@ public sealed class RecordingLocksAndShiftCloseTests
         var proctor2 = new User { Id = Guid.NewGuid(), Email = "proctor2@test.local", FullName = "Giám thị 2", Role = UserRole.Proctor, IsActive = true };
         var examiner2 = new User { Id = Guid.NewGuid(), Email = "examiner2@test.local", FullName = "Giám khảo 2", Role = UserRole.Lecturer, IsActive = true };
         db.Users.AddRange(proctor2, examiner2);
+        db.CourseLecturers.Add(new CourseLecturer
+        {
+            Id = Guid.NewGuid(),
+            CourseId = seed.Session.CourseId,
+            LecturerUserId = examiner2.Id,
+            IsActive = true
+        });
         var room2 = new RealExamSessionShift
         {
             Id = Guid.NewGuid(),
@@ -1119,8 +1117,8 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         var updateHandler = new UpdateExamShiftCommandHandler(db);
 
-        // Shrinking room2 from 24 -> 4 pushes 20 students into room1 -> needs 20 > 12 sets -> rejected 422
-        var shrunkTooMuch = await updateHandler.Handle(
+        // Shrinking room2 from 24 -> 4 is now allowed without hard set-count cap, and preserves OriginalEndTime
+        var shrunk = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
                 UserRole.ExaminationOfficer,
@@ -1134,11 +1132,12 @@ public sealed class RecordingLocksAndShiftCloseTests
                 MaxSeats: 4),
             CancellationToken.None);
 
-        shrunkTooMuch.IsSuccess.Should().BeFalse();
-        shrunkTooMuch.Error.Should().StartWith("UNPROCESSABLE:");
-        shrunkTooMuch.Error.Should().Contain("20");
+        shrunk.IsSuccess.Should().BeTrue(shrunk.Error);
+        room2.MaxSeats.Should().Be(4);
+        room2.OriginalStartTime.Should().Be(originalStart);
+        room2.OriginalEndTime.Should().Be(originalEnd);
 
-        // Shrinking room2 from 24 -> 12 still balances 12 + 12 <= 12 sets -> allowed, and preserves OriginalEndTime
+        // Adjusting room2 to 12 also succeeds and preserves OriginalEndTime
         var validShrink = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
@@ -1160,7 +1159,7 @@ public sealed class RecordingLocksAndShiftCloseTests
     }
 
     [Fact]
-    public async Task RequestAndUpdatePreparation_EnforcesUpperBound_SharedPerShiftLockedToShiftCount_AndUniquePerStudentCappedBySlotPeakCapacity()
+    public async Task RequestAndUpdatePreparation_AllowsAnyPositiveRequiredSetCount_WithoutHardMinMaxCap()
     {
         await using var db = CreateDbContext();
         var start1 = DateTime.UtcNow.AddDays(5);
@@ -1180,29 +1179,28 @@ public sealed class RecordingLocksAndShiftCloseTests
         var workflow = new ExamPreparationCommandHandler(db);
         var deadline = DateTime.UtcNow.AddDays(3);
 
-        // ENT104 (SHARED_PER_SHIFT, 1 shift): requesting 25 sets must be rejected, only 1 allowed
-        var entOver = await workflow.Handle(
+        // RequiredSetCount <= 0 is still rejected
+        var invalidZero = await workflow.Handle(
+            new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
+                PreparationAction.Request, Request: new(0, deadline)),
+            CancellationToken.None);
+        invalidZero.IsSuccess.Should().BeFalse();
+        invalidZero.Error.Should().StartWith("VALIDATION:");
+
+        // ENT104 (SHARED_PER_SHIFT): EO can freely request any count >= 1 (e.g. 25 or 1)
+        var entFlexible = await workflow.Handle(
             new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
                 PreparationAction.Request, Request: new(25, deadline)),
             CancellationToken.None);
-        entOver.IsSuccess.Should().BeFalse();
-        entOver.Error.Should().StartWith("VALIDATION:");
-        entOver.Error.Should().Contain("SHARED_PER_SHIFT");
+        entFlexible.IsSuccess.Should().BeTrue(entFlexible.Error);
 
-        var entExact = await workflow.Handle(
+        var entUpdate = await workflow.Handle(
             new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
-                PreparationAction.Request, Request: new(1, deadline)),
+                PreparationAction.UpdateRequest, Request: new(3, deadline)),
             CancellationToken.None);
-        entExact.IsSuccess.Should().BeTrue(entExact.Error);
+        entUpdate.IsSuccess.Should().BeTrue(entUpdate.Error);
 
-        var entUpdateOver = await workflow.Handle(
-            new ExamPreparationCommand(entSeed.Session.Id, entSeed.Officer.Id, UserRole.ExaminationOfficer,
-                PreparationAction.UpdateRequest, Request: new(25, deadline)),
-            CancellationToken.None);
-        entUpdateOver.IsSuccess.Should().BeFalse();
-        entUpdateOver.Error.Should().StartWith("VALIDATION:");
-
-        // SE (UNIQUE_PER_STUDENT): 1 shift with 2 rooms x 24 seats, 30 candidates -> min = 15, max = 24
+        // SE (UNIQUE_PER_STUDENT): EO can freely request any count >= 1 (e.g. 25 or 10)
         var seSeed = await SeedOfficialTicketAsync(
             db, start1.AddDays(1), end1.AddDays(1),
             shiftStatus: ExamShiftWindow.Scheduled,
@@ -1242,19 +1240,17 @@ public sealed class RecordingLocksAndShiftCloseTests
         }
         await db.SaveChangesAsync();
 
-        var seOver = await workflow.Handle(
+        var seHigh = await workflow.Handle(
             new ExamPreparationCommand(seSeed.Session.Id, seSeed.Officer.Id, UserRole.ExaminationOfficer,
                 PreparationAction.Request, Request: new(25, deadline)),
             CancellationToken.None);
-        seOver.IsSuccess.Should().BeFalse();
-        seOver.Error.Should().StartWith("VALIDATION:");
-        seOver.Error.Should().Contain("24");
+        seHigh.IsSuccess.Should().BeTrue(seHigh.Error);
 
-        var seValid = await workflow.Handle(
+        var seLow = await workflow.Handle(
             new ExamPreparationCommand(seSeed.Session.Id, seSeed.Officer.Id, UserRole.ExaminationOfficer,
-                PreparationAction.Request, Request: new(24, deadline)),
+                PreparationAction.UpdateRequest, Request: new(10, deadline)),
             CancellationToken.None);
-        seValid.IsSuccess.Should().BeTrue(seValid.Error);
+        seLow.IsSuccess.Should().BeTrue(seLow.Error);
     }
 
     [Fact]
@@ -1333,100 +1329,35 @@ public sealed class RecordingLocksAndShiftCloseTests
         (await RecoveryGate.BlocksClose(db, seed.Shift.Id, CancellationToken.None)).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task Recovery_GrantRecording_AllowsActiveResumeState_UsesCompensatedEndFor_AndGuardsNullSessionSet()
+    [Theory]
+    [InlineData("RECORDING_REFUND", "OPEN")]
+    [InlineData("RECORDING_INTERRUPTED", "RECORDING_GRANTED")]
+    public async Task ArchivedRecordingRequestsCannotGrantOrBlockTickets(string kind, string status)
     {
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
-        var startUtc = now.AddMinutes(-30);
-        var shiftEndUtc = now.AddMinutes(-2); // Đã qua Shift.EndTime!
-        var seed = await SeedOfficialTicketAsync(
-            db, startUtc, shiftEndUtc,
-            shiftStatus: ExamShiftWindow.InProgress,
-            ticketStatus: ExamTicketStatus.InProgress,
-            isLocked: false);
-
-        var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = seed.Course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = seed.Officer.Id };
-        var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = seed.Course.Id, CreatedBy = seed.Officer.Id, Name = "S", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
-        var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 30 };
-        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = section.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = "medium", MaxPoints = 10m };
-        var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = seed.Course.Id, StructureId = structure.Id, SetCode = "SET-REC", Status = ExamSetStatus.Official, IsActive = true };
-        var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = seed.Session.Id, SemesterId = seed.Semester.Id, CourseId = seed.Course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = seed.Officer.Id, HandedOverAt = now.AddDays(-1) };
-        var esq = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = seed.Question.Id, StructureSlotId = slot.Id, OrderIndex = 1 };
-
-        const string deviceId = "BYOD-GRANT-ACTIVE-0001";
-        var token = OfficialExamDeviceGuard.GenerateSessionToken();
-        seed.Ticket.SessionSetId = sessionSet.Id;
-        seed.Ticket.ResumeState = "ACTIVE";
-        seed.Ticket.CompensatedSeconds = 300;
-        seed.Ticket.ExamStartedAt = startUtc;
-        seed.Ticket.ExamDeadlineUtc = shiftEndUtc.AddSeconds(300); // Còn 3 phút bù giờ hợp lệ
-        seed.Ticket.DeviceId = deviceId;
-        seed.Ticket.DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(token);
-        seed.Ticket.LastSyncAt = now.AddSeconds(-5);
-
-        db.CourseQuestionTypes.Add(qType);
-        db.ExamStructures.Add(structure);
-        db.ExamStructureSections.Add(section);
-        db.ExamStructureSlots.Add(slot);
-        db.ExamSets.Add(examSet);
-        db.OfficialExamSessionSets.Add(sessionSet);
-        db.ExamSetQuestions.Add(esq);
-        db.TicketSectionStates.Add(new TicketSectionState
+        var seed = await SeedOfficialTicketAsync(db, now.AddMinutes(-10), now.AddMinutes(10),
+            shiftStatus: ExamShiftWindow.InProgress, ticketStatus: ExamTicketStatus.InProgress, isLocked: false);
+        var legacy = new ExamRecoveryIncident
         {
-            Id = Guid.NewGuid(),
-            TicketId = seed.Ticket.Id,
-            SectionId = section.Id,
-            SectionOrderIndex = 1,
-            Status = TicketSectionStatus.InProgress,
-            AllocatedSeconds = 1800,
-            StartedAt = startUtc,
-            DeadlineUtc = seed.Ticket.ExamDeadlineUtc
-        });
+            Id = Guid.NewGuid(), TicketId = seed.Ticket.Id, Kind = kind, Status = status,
+            DetectedAt = now, ReportedAt = now, QuestionId = seed.Question.Id
+        };
+        db.ExamRecoveryIncidents.Add(legacy);
         await db.SaveChangesAsync();
-
-        var handler = new RecoveryHandler(db, new FixedTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
-        var incId = Guid.NewGuid();
-        var reportRes = await handler.Handle(
-            new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
-                new SyncReport(0, new IncidentReport(incId, "RECORDING_INTERRUPTED", new DateTimeOffset(now, TimeSpan.Zero), seed.Question.Id, null, "cap-active-1")),
-                DeviceId: deviceId, SessionToken: token),
-            CancellationToken.None);
-        reportRes.IsSuccess.Should().BeTrue(reportRes.Error);
-
-        // Proctor cấp lượt thành công dù ResumeState == "ACTIVE" và now > Shift.EndTime (vì nằm trong ExamShiftWindow.EndFor(ticket))
-        var grantRes = await handler.Handle(
-            new RecoveryRequest(seed.Proctor.Id, incId, Decision: new("GRANT_RECORDING", "Mic bị ngắt giữa chừng")),
-            CancellationToken.None);
-        grantRes.IsSuccess.Should().BeTrue(grantRes.Error);
-
-        // Vượt giới hạn proctor (>1 lần cùng câu) phải trả mã RECORDING_GRANT_LIMIT_EXCEEDED
-        var inc2Id = Guid.NewGuid();
-        (await handler.Handle(
-            new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
-                new SyncReport(0, new IncidentReport(inc2Id, "RECORDING_REFUND", new DateTimeOffset(now, TimeSpan.Zero), seed.Question.Id, null, "cap-active-2")),
-                DeviceId: deviceId, SessionToken: token),
-            CancellationToken.None)).IsSuccess.Should().BeTrue();
-        var overQuotaRes = await handler.Handle(
-            new RecoveryRequest(seed.Proctor.Id, inc2Id, Decision: new("GRANT_RECORDING", "Thử cấp lần 2")),
-            CancellationToken.None);
-        overQuotaRes.IsSuccess.Should().BeFalse();
-        overQuotaRes.Error.Should().StartWith("RECORDING_GRANT_LIMIT_EXCEEDED:");
-
-        // ResumeState == HOLD phải chặn report và grant recording
-        seed.Ticket.ResumeState = "HOLD";
-        await db.SaveChangesAsync();
-        var blockedReport = await handler.Handle(
-            new RecoveryRequest(seed.Student.Id, seed.Ticket.Id,
-                new SyncReport(0, new IncidentReport(Guid.NewGuid(), "RECORDING_INTERRUPTED", new DateTimeOffset(now, TimeSpan.Zero), seed.Question.Id, null, "cap-hold")),
-                DeviceId: deviceId, SessionToken: token),
-            CancellationToken.None);
-        blockedReport.Error.Should().Be("SESSION_WORKFLOW_REQUIRED");
-
-        var blockedGrant = await handler.Handle(
-            new RecoveryRequest(seed.Proctor.Id, inc2Id, Decision: new("GRANT_RECORDING", "Hold")),
-            CancellationToken.None);
-        blockedGrant.Error.Should().Be("FORBIDDEN");
+        var handler = new RecoveryHandler(db);
+        var grant = new RecoveryRequest(seed.Officer.Id, legacy.Id, Decision: new("GRANT_RECORDING", "retired"));
+        (await handler.Handle(grant, default)).Error.Should().Be("NOT_FOUND");
+        (await RecoveryGate.BlocksClose(db, seed.Shift.Id, default)).Should().BeFalse();
+        (await RecoveryGate.BlocksTransfer(db, seed.Ticket.Id, default)).Should().BeFalse();
+        (await db.ExamRecoveryIncidents.SingleAsync()).Status.Should().Be(status);
+        var live = await handler.Handle(new IncidentInbox(seed.Officer.Id), default);
+        live.IsSuccess.Should().BeTrue(live.Error);
+        System.Text.Json.JsonSerializer.Serialize(live.Value).Should().NotContain(legacy.Id.ToString());
+        var archive = await handler.Handle(new IncidentInbox(seed.Officer.Id, History: true), default);
+        archive.IsSuccess.Should().BeTrue(archive.Error);
+        System.Text.Json.JsonSerializer.Serialize(archive.Value).Should().Contain(legacy.Id.ToString())
+            .And.Contain("\"bucket\":\"done\"");
     }
 
     [Fact]
@@ -1515,7 +1446,6 @@ public sealed class RecordingLocksAndShiftCloseTests
     [InlineData("INVALID_ITEM", 400)]
     [InlineData("INVALID_DECISION", 400)]
     [InlineData("REASON_REQUIRED", 400)]
-    [InlineData("RECORDING_GRANT_LIMIT_EXCEEDED: Vượt giới hạn", 422)]
     [InlineData("UNPROCESSABLE: Không hợp lệ", 422)]
     [InlineData("INCIDENT_NOT_OPEN", 409)]
     [InlineData("EXAM_ENDED", 409)]
@@ -1658,7 +1588,7 @@ public sealed class RecordingLocksAndShiftCloseTests
     }
 
     [Fact]
-    public async Task Phase2_RecordingPolicy_UnconsumedGrantAllowsExtraUploadAndSubmit_AndLateAllowedAnchorsDeletionAfterRequestTime()
+    public async Task Phase2_RecordingPolicy_ArchivedGrantCannotExceedLimit_AndLateAllowedAnchorsDeletionAfterRequestTime()
     {
         await using var db = CreateDbContext();
         var now = DateTime.UtcNow;
@@ -1672,7 +1602,7 @@ public sealed class RecordingLocksAndShiftCloseTests
         var qType = new CourseQuestionType { Id = Guid.NewGuid(), CourseId = seed.Course.Id, Code = "ORAL", Name = "Oral", ArchetypeCode = QuestionArchetype.OralStandard, DisplayOrder = 1, IsActive = true, CreatedBy = seed.Officer.Id };
         var structure = new ExamStructure { Id = Guid.NewGuid(), CourseId = seed.Course.Id, CreatedBy = seed.Officer.Id, Name = "S", StructureKind = ExamStructureKind.Official, TotalQuestions = 1, DurationMinutes = 30, IsActive = true };
         var section = new ExamStructureSection { Id = Guid.NewGuid(), StructureId = structure.Id, OrderIndex = 1, Title = "Part 1", DurationMinutes = 30 };
-        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = section.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = "medium", MaxPoints = 10m, MaxReRecordings = 1, InputMode = ExamInputMode.VoiceOnly };
+        var slot = new ExamStructureSlot { Id = Guid.NewGuid(), SectionId = section.Id, StructureId = structure.Id, SlotOrderInSection = 1, GlobalOrderIndex = 1, QuestionTypeId = qType.Id, Difficulty = "medium", MaxPoints = 10m, MaxReRecordings = 2, InputMode = ExamInputMode.VoiceOnly };
         var examSet = new ExamSet { Id = Guid.NewGuid(), CourseId = seed.Course.Id, StructureId = structure.Id, SetCode = "SET-GRANT", Status = ExamSetStatus.Official, IsActive = true };
         var sessionSet = new OfficialExamSessionSet { Id = Guid.NewGuid(), SessionId = seed.Session.Id, SemesterId = seed.Semester.Id, CourseId = seed.Course.Id, ExamSetId = examSet.Id, StructureId = structure.Id, SourceType = SessionSetSourceType.FromBank, HandedOverBy = seed.Officer.Id, HandedOverAt = now.AddDays(-1) };
         var esq = new ExamSetQuestion { Id = Guid.NewGuid(), ExamSetId = examSet.Id, ExamQuestionId = seed.Question.Id, StructureSlotId = slot.Id, OrderIndex = 1 };
@@ -1696,7 +1626,6 @@ public sealed class RecordingLocksAndShiftCloseTests
             StartedAt = startUtc,
             DeadlineUtc = endUtc
         };
-        // Đã dùng hết MaxReRecordings (RecordingCount == 2 == 1 + 1)
         var oldKey = $"official-exams/{seed.Shift.Id:D}/{seed.Ticket.Id:D}/01_SE180001_Q01_F0_R2.webm";
         var sub = new ExamQuestionSubmission
         {
@@ -1773,7 +1702,6 @@ public sealed class RecordingLocksAndShiftCloseTests
         submitRes.IsSuccess.Should().BeTrue(submitRes.Error);
         submitRes.Value.RecordingCount.Should().Be(3);
 
-        // Sau khi đã tiêu thụ grant -> thử xin lại thêm lượt (ExpectedRecordingCount = 3) phải bị chặn
         var blockedNext = await authHandler.Handle(
             new CreateQuestionAudioUploadAuthorizationCommand(seed.Student.Id, seed.Ticket.Id, seed.Question.Id, 0, hashBase64, deviceId, token, now, ExpectedRecordingCount: 3),
             CancellationToken.None);

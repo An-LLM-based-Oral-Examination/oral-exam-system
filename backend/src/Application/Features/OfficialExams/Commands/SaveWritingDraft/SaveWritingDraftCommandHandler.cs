@@ -92,7 +92,7 @@ public sealed class SaveWritingDraftCommandHandler(
             request.KioskSessionToken,
             requireSessionToken: true,
             requireBoundDevice: true,
-            requiresExamAccess: true);
+            requiresExamAccess: true, allowSealedDelivery: true);
         if (deviceError is not null)
         {
             return Result<SaveWritingDraftResponse>.Failure(deviceError);
@@ -117,9 +117,11 @@ public sealed class SaveWritingDraftCommandHandler(
         var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         // Only a verified deletion may clear an old essay after the writing window.
         var emptyApproval = normalizedText.Length == 0 && ExamShiftWindow.IsOpenStatus(ticket.Shift.Status)
-            ? await RecoveryGate.Approval(context, ticket.Id, request.QuestionId, request.QuestionItemId,
-                RecoveryGate.WritingHash(string.Empty), cancellationToken)
+            ? await OfflineDelivery.Check(context, ticket, request.QuestionId, request.QuestionItemId,
+                RecoveryGate.WritingHash(string.Empty), request.Seal, nowUtc, cancellationToken)
             : null;
+        if (ticket.ResumeState == "SEALED_SYNC" && emptyApproval == null)
+            return Result<SaveWritingDraftResponse>.Failure(OfficialExamErrors.SectionLocked);
         if (shiftWindowError is not null && emptyApproval == null)
         {
             return Result<SaveWritingDraftResponse>.Failure(shiftWindowError);
@@ -238,7 +240,7 @@ public sealed class SaveWritingDraftCommandHandler(
             };
 
             context.ExamQuestionSubmissions.Add(created);
-            RecoveryGate.Consume(emptyApproval, nowUtc);
+            RecoveryGate.Consume(emptyApproval?.Manual, nowUtc);
             await context.SaveChangesAsync(cancellationToken);
 
             return Result<SaveWritingDraftResponse>.Success(new SaveWritingDraftResponse(
@@ -269,7 +271,7 @@ public sealed class SaveWritingDraftCommandHandler(
                 return Result<SaveWritingDraftResponse>.Failure("CONFLICT: DRAFT_CONTENT_CONFLICT");
             if (emptyApproval != null)
             {
-                RecoveryGate.Consume(emptyApproval, nowUtc);
+                RecoveryGate.Consume(emptyApproval?.Manual, nowUtc);
                 await context.SaveChangesAsync(cancellationToken);
             }
             return Result<SaveWritingDraftResponse>.Success(new SaveWritingDraftResponse(
@@ -323,7 +325,7 @@ public sealed class SaveWritingDraftCommandHandler(
 
             if (emptyApproval != null)
             {
-                RecoveryGate.Consume(emptyApproval, nowUtc);
+                RecoveryGate.Consume(emptyApproval?.Manual, nowUtc);
                 await context.SaveChangesAsync(cancellationToken);
             }
             return Result<SaveWritingDraftResponse>.Success(new SaveWritingDraftResponse(
@@ -338,7 +340,7 @@ public sealed class SaveWritingDraftCommandHandler(
         }
 
         // Nhánh InMemory fallback
-        RecoveryGate.Consume(emptyApproval, nowUtc);
+        RecoveryGate.Consume(emptyApproval?.Manual, nowUtc);
         existing.WrittenAnswerText = normalizedText;
         existing.DraftVersion = request.DraftVersion;
         existing.TimeSpentSeconds = Math.Max(existing.TimeSpentSeconds, request.TimeSpentSeconds);

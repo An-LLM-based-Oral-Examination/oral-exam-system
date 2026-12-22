@@ -1566,7 +1566,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
     )
 
     await screen.findByText('Phân nhóm hậu kiểm')
-    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     expect((await screen.findAllByText('Nguyễn Chưa Công Bố')).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByRole('button', { name: /Xuất Excel|Xuất PDF/i })).toBeNull()
     expect(screen.queryByText(/Phần 1:\s*Phần 1/)).toBeNull()
@@ -1584,7 +1584,7 @@ describe('MF-04 Redesign v3 — Wave 3: Giảng viên & Hậu kiểm đa câu', 
       </MemoryRouter>,
     )
     await screen.findByText('Phân nhóm hậu kiểm')
-    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/ }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Tất cả/ }))
     expect((await screen.findAllByText('Nguyễn Chưa Công Bố')).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByRole('button', { name: /Xuất Excel/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Xuất PDF/i })).toBeNull()

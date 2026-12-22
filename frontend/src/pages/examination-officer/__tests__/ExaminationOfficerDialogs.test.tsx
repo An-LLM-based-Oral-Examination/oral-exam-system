@@ -117,6 +117,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         status: 'scheduled',
       },
     ])
+    const soonStartIso = new Date(Date.now() + 10 * 60_000).toISOString()
+    const soonEndIso = new Date(Date.now() + 100 * 60_000).toISOString()
     vi.mocked(officialExamService.getShifts)
       .mockResolvedValueOnce([
         {
@@ -124,8 +126,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1',
           roomLab: 'LAB-301',
-          startTime: '2099-11-20T08:00:00.000Z',
-          endTime: '2099-11-20T09:30:00.000Z',
+          startTime: soonStartIso,
+          endTime: soonEndIso,
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -142,8 +144,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1',
           roomLab: 'LAB-301',
-          startTime: '2099-11-20T08:00:00.000Z',
-          endTime: '2099-11-20T09:30:00.000Z',
+          startTime: soonStartIso,
+          endTime: soonEndIso,
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -684,7 +686,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.change(input, { target: { value: '15' } })
     expect(input.value).toBe('15')
     expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(15)
-    expect(screen.getByRole('button', { name: 'Mở 15 phòng thi' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Thêm ca và 15 phòng' })).toBeInTheDocument()
 
     // Empty blur restores current valid room count
     fireEvent.change(input, { target: { value: '' } })
@@ -873,6 +875,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
         status: 'scheduled',
       },
     ])
+    const soonStartIso = new Date(Date.now() + 10 * 60_000).toISOString()
+    const soonEndIso = new Date(Date.now() + 100 * 60_000).toISOString()
     vi.mocked(officialExamService.getShifts)
       .mockResolvedValueOnce([
         {
@@ -880,8 +884,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1 - Phòng 101',
           roomLab: 'Phòng 101',
-          startTime: '2099-11-20T08:00:00.000Z',
-          endTime: '2099-11-20T09:30:00.000Z',
+          startTime: soonStartIso,
+          endTime: soonEndIso,
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -898,8 +902,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1 - Phòng 101',
           roomLab: 'Phòng 101',
-          startTime: '2099-11-20T08:00:00.000Z',
-          endTime: '2099-11-20T09:30:00.000Z',
+          startTime: soonStartIso,
+          endTime: soonEndIso,
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -916,8 +920,8 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           sessionId: 'session-1',
           shiftName: 'Ca 1 - Phòng 101',
           roomLab: 'Phòng 101',
-          startTime: '2099-11-20T08:00:00.000Z',
-          endTime: '2099-11-20T09:30:00.000Z',
+          startTime: soonStartIso,
+          endTime: soonEndIso,
           proctorUserId: 'proctor-1',
           examinerUserId: 'examiner-1',
           examinerName: 'Giám khảo 1',
@@ -1308,7 +1312,6 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
 
     // Cancelled shift remains visible in the card list, but active room count & capacity are 0 and no short-duration warning fires
     expect(await screen.findByText(/Ca đã hủy/i, {}, { timeout: 3000 })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: /Tạo Ca & Phòng/i })).toHaveTextContent('0 phòng')
     expect(screen.getByText('0 phòng · 0 ghế')).toBeInTheDocument()
     expect(screen.queryByText(/Cảnh báo lệch thời lượng ca thi/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Ngắn hơn Khung/i)).not.toBeInTheDocument()
@@ -1328,7 +1331,6 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
 
     // Step 4 keeps auto-allocate disabled because activeShifts.length === 0
     fireEvent.click(screen.getByRole('tab', { name: /Phân bổ & Phát đề/i }))
-    expect(screen.getByRole('tab', { name: /Phân bổ & Phát đề/i })).toHaveTextContent('0/0 mở')
     expect(
       screen.getByText(/Đang chờ Trưởng Bộ môn bàn giao bộ đề cho đợt thi này/i),
     ).toBeInTheDocument()

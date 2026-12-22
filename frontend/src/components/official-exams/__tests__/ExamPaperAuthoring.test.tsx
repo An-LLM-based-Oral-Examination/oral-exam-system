@@ -1997,6 +1997,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
           question: {
             ...slots[0].question,
             id: 'bank-easy-1',
+            items: [{ orderIndex: 1, promptText: 'Blank', expectedAnswer: 'word', scoringNotes: '', internalWeight: 1 }],
             originId: 'bank-easy-1',
             origin: 'bank',
             questionTypeId: 'qt-cloze',
@@ -2011,6 +2012,7 @@ describe('Soạn bộ đề với các tab cố định', () => {
       items: [
         {
           ...summary('ent-easy-bank', 'easy'),
+          itemCount: 1,
           courseId: 'course-ent',
           questionTypeId: 'qt-cloze',
           questionTypeName: 'Đọc điền khuyết',

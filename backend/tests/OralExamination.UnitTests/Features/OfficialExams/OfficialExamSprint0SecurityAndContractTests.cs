@@ -393,7 +393,7 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         AuthVersion = 1
     };
 
-    private string CreateJwt(User user)
+    private string CreateJwt(User user, bool desktop = false)
     {
         var token = new JwtSecurityTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
@@ -405,7 +405,8 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
                 new Claim(ClaimTypes.Name, user.FullName),
                 new Claim(ClaimTypes.Role, user.Role),
                 new Claim("role", user.Role),
-                new Claim("auth_version", user.AuthVersion.ToString())
+                new Claim("auth_version", user.AuthVersion.ToString()),
+                new Claim("desktop_kiosk", desktop ? "true" : "false")
             }),
             Expires = DateTime.UtcNow.AddMinutes(30),
             Issuer = Issuer,
@@ -438,7 +439,7 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
 
         if (actor is not null)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateJwt(actor));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateJwt(actor, actor.Role == UserRole.Student && deviceId != null));
         }
 
         if (!string.IsNullOrWhiteSpace(forwardedIp))
@@ -490,6 +491,13 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
     [Fact(DisplayName = "S0-RBAC-02: Student qua HTTP pipeline thực tế không bị 403 class-level trên tickets/current, tickets/{id}, check-in, anti-cheat/log nhưng bị 403 trên EO/Proctor/Examiner actions")]
     public async Task StudentHttpPipeline_SucceedsOnStudentRoutes_AndIsForbiddenOnStaffRoutes()
     {
+        using var webRequest = new HttpRequestMessage(HttpMethod.Get, "/api/v1/official-exams/tickets/current");
+        webRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateJwt(_student1));
+        webRequest.Headers.Add("X-Device-Id", "dev-byod-student1-123456");
+        webRequest.Headers.Add("X-Kiosk-Version", "desktop-kiosk-1.0.0");
+        using var webResponse = await _client.SendAsync(webRequest);
+        webResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
         // 1. GET tickets/current -> 200 OK (not 403!)
         using (var currentResp = await SendAsync("GET", "/api/v1/official-exams/tickets/current", _student1, forwardedIp: "10.24.0.10", deviceId: "dev-byod-student1-123456"))
         {
@@ -898,8 +906,8 @@ public sealed class OfficialExamSprint0SecurityAndContractTests : IDisposable
         sessionEntity.FindProperty(nameof(OfficialExamSession.ExamAttemptType))!.GetDefaultValue().Should().Be(OfficialExamAttemptType.FinalExam);
         sessionEntity.FindProperty(nameof(OfficialExamSession.ReusePercent))!.GetDefaultValue().Should().Be(30);
         sessionEntity.GetIndexes().Should().Contain(i =>
-            i.GetDatabaseName() == "uq_official_exam_sessions_semester_course_attempt"
-            && i.IsUnique
+            i.GetDatabaseName() == "ix_official_exam_sessions_semester_course_attempt"
+            && !i.IsUnique
             && i.GetFilter() == null);
 
         var slotEntity = db.Model.FindEntityType(typeof(ExamStructureSlot))!;

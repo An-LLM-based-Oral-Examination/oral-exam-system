@@ -145,15 +145,16 @@ public sealed class PasswordLoginCommandHandler : IRequestHandler<PasswordLoginC
 
         _loginAttempts.RecordSuccess(user.Id);
 
+        var desktop = request.RequiredRole == OralExamination.Domain.Enums.UserRole.Student;
         var accessToken = _accessTokenIssuer.Issue(
             user.Id,
             user.Email,
             user.FullName,
             user.Role,
             user.MustChangePassword,
-            user.AuthVersion);
+            user.AuthVersion, desktopKiosk: desktop);
 
-        var rawRefreshToken = GenerateRawToken();
+        var rawRefreshToken = (desktop ? AuthTokenDefaults.DesktopRefreshPrefix : "") + GenerateRawToken();
         _context.RefreshTokens.Add(new Domain.Entities.RefreshToken
         {
             UserId = user.Id,

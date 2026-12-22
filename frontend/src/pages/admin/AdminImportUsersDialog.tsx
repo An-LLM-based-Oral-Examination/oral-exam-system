@@ -15,6 +15,7 @@ import { FieldError } from '@/components/common/formField'
 import { fieldInvalidClass } from '@/components/common/formFieldClasses'
 import { ListPagination } from '@/components/common/ListPagination'
 import { toast } from '@/components/common/toastStore'
+import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { FormDialog } from '@/design/overlays'
 import { ds } from '@/design/system'
 import { extractProblemDetails, type NormalizedProblem } from '@/lib/problemDetails'
@@ -108,6 +109,7 @@ export function AdminImportUsersDialog({
   const [resultPage, setResultPage] = useState(1)
   const [hasDownloadedResult, setHasDownloadedResult] = useState(false)
   const [showCreatedPasswords, setShowCreatedPasswords] = useState(false)
+  const [confirmDiscardAction, setConfirmDiscardAction] = useState<'close' | 'reset' | null>(null)
   const actionPendingRef = useRef(false)
 
   const busy = isPreviewing || isCommitting
@@ -127,15 +129,33 @@ export function AdminImportUsersDialog({
     setResultPage(1)
     setHasDownloadedResult(false)
     setShowCreatedPasswords(false)
+    setConfirmDiscardAction(null)
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
+  const hasUnsavedResultPasswords = Boolean(
+    commitResult && !hasDownloadedResult && commitResult.createdRows.length > 0,
+  )
+
   const handleClose = () => {
     if (busy || actionPendingRef.current) return
+    if (hasUnsavedResultPasswords) {
+      setConfirmDiscardAction('close')
+      return
+    }
     resetAllState()
     onClose()
+  }
+
+  const handleResetImport = () => {
+    if (busy || actionPendingRef.current) return
+    if (hasUnsavedResultPasswords) {
+      setConfirmDiscardAction('reset')
+      return
+    }
+    resetAllState()
   }
 
   const handleDownloadTemplate = async (format: 'xlsx' | 'csv') => {
@@ -330,7 +350,7 @@ export function AdminImportUsersDialog({
         <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
           <button
             type="button"
-            onClick={resetAllState}
+            onClick={handleResetImport}
             className={adminUi.btnSecondary}
           >
             <RotateCcw className="size-4" strokeWidth={1.9} aria-hidden="true" />
@@ -428,6 +448,7 @@ export function AdminImportUsersDialog({
   }
 
   return (
+    <>
     <FormDialog
       open={open}
       onClose={handleClose}
@@ -963,5 +984,25 @@ export function AdminImportUsersDialog({
         )}
       </div>
     </FormDialog>
+    {confirmDiscardAction ? (
+      <ConfirmDialog
+        tone="warning"
+        icon={AlertTriangle}
+        title="Chưa tải file mật khẩu tạm thời?"
+        message="Bạn chưa tải file kết quả (.xlsx) chứa mật khẩu tạm thời của các tài khoản vừa tạo. Nếu tiếp tục, bảng mật khẩu này sẽ bị đóng."
+        confirmLabel="Vẫn tiếp tục"
+        cancelLabel="Quay lại để tải"
+        onCancel={() => setConfirmDiscardAction(null)}
+        onConfirm={() => {
+          const action = confirmDiscardAction
+          setConfirmDiscardAction(null)
+          resetAllState()
+          if (action === 'close') {
+            onClose()
+          }
+        }}
+      />
+    ) : null}
+    </>
   )
 }

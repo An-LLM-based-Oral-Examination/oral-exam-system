@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, LoaderCircle, RefreshCw, Search, Sparkles, UserRound, Users } from 'lucide-react'
+import { ArrowLeft, Check, LoaderCircle, RefreshCw, Search, Sparkles, Users } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '@/components/common/EmptyState'
 import { toast } from '@/components/common/toastStore'
@@ -44,7 +44,7 @@ function appealStatusLabel(appeal: Appeal): { text: string; className: string } 
   const status = normalizeAppealStatus(appeal.status)
   if (status === 'SUBMITTED_TO_EXAM_OFFICE') return { text: 'Chờ phân công', className: eoUi.pillWarning }
   if (status === 'ASSIGNED_TO_LECTURER') return { text: 'Đã giao chấm lại', className: eoUi.pillBrand }
-  if (status === 'REGRADED_BY_LECTURER') return { text: 'Chờ cập nhật điểm', className: eoUi.pillBrand }
+  if (status === 'REGRADED_BY_LECTURER') return { text: 'Đơn cũ chờ cập nhật', className: eoUi.pillBrand }
   if (status === 'APPROVED') return { text: 'Đã chốt điểm', className: eoUi.pillSuccess }
   if (status === 'REJECTED') return { text: 'Đã từ chối', className: eoUi.pillDanger }
   if (status === 'CANCELLED') return { text: 'Đã hủy', className: eoUi.pillDanger }
@@ -440,11 +440,6 @@ export function ExaminationOfficerCourseAppealsPage() {
   const validDraftEntries = Object.entries(draftAssignments)
     .filter(([appealId, lecturerId]) => pendingIds.has(appealId) && Boolean(lecturerId))
   const draftCount = validDraftEntries.length
-  const lecturerChips = data.lecturers.map((lecturer) => ({
-    ...lecturer,
-    courseStudentCount: loads.get(lecturer.lecturerId)?.size ?? 0,
-    globalDraftCount: draftCounts.get(lecturer.lecturerId) ?? 0,
-  }))
 
   const displaySession = data.sessions.find((session) => session.semesterId === semesterId) ?? data.sessions[0]
   const pageTitle = courseGroup
@@ -552,31 +547,6 @@ export function ExaminationOfficerCourseAppealsPage() {
             </div>
           ) : null}
 
-          <section aria-label="Tải giảng viên trong môn" className={cn(eoUi.card, 'p-4')}>
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#0F2854]">
-              <Users className="size-4 text-[#1C4D8D]" aria-hidden="true" />
-              Tải giảng viên · {courseGroup?.semesterCode || getReadableSemester(semesterId, data.semesters)} · tối đa 12 SV/GV
-            </div>
-            {lecturerChips.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-              {lecturerChips.map((lecturer) => {
-                  const tone = lecturer.courseStudentCount >= 12 ? 'border-rose-300 bg-rose-50 text-rose-800' : lecturer.courseStudentCount >= 10 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-[#7EAAD6] bg-[#EEF6FD] text-[#153A6B]'
-                  const globalActiveCount = (lecturer.existingActiveCount
-                    ?? MAX_ACTIVE_APPEALS_PER_LECTURER - remainingGlobalQuota(lecturer)) + lecturer.globalDraftCount
-                  return (
-                    <span key={lecturer.lecturerId} className={cn('inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums', tone)}>
-                      <UserRound className="size-3.5" aria-hidden="true" />
-                      {lecturer.lecturerName} · {lecturer.courseStudentCount}/12 SV
-                      {globalActiveCount >= 18 ? <span className="font-normal">· toàn hệ thống {globalActiveCount}/24</span> : null}
-                    </span>
-                  )
-                })}
-              </div>
-            ) : (
-              <p className="text-sm text-[#314D70]">Chưa có giảng viên trong danh sách môn học.</p>
-            )}
-          </section>
-
           <section aria-label="Tìm và lọc đơn phúc khảo" className={cn(eoUi.card, 'flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between sm:p-4')}>
             <label className="relative min-w-0 flex-1 lg:max-w-sm">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
@@ -589,7 +559,7 @@ export function ExaminationOfficerCourseAppealsPage() {
                 ['UNASSIGNED', 'Chờ phân', waitingAssignmentCount],
                 ['ASSIGNED', 'Đã giao', assignedCount],
                 ...(waitingUpdateCount > 0 || filter === 'LEGACY'
-                  ? ([['LEGACY', 'Chờ cập nhật', waitingUpdateCount]] as const)
+                  ? ([['LEGACY', 'Đơn cũ chờ cập nhật', waitingUpdateCount]] as const)
                   : []),
                 ['DONE', 'Hoàn tất', data.appeals.filter((appeal) => ['APPROVED', 'REJECTED', 'CANCELLED'].includes(normalizeAppealStatus(appeal.status))).length],
               ] as const).map(([value, label, count]) => (

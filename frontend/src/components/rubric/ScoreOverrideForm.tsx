@@ -34,7 +34,9 @@ export function ScoreOverrideForm({
   const maximum = dialogFormId && maxPoints != null && maxPoints > 0 ? maxPoints : 10
   const initialPoints = !dialogFormId ? initialScore : weightedScore ??
     (initialScore == null ? null : Math.round(initialScore * maximum * 10) / 100)
-  const [scoreInput, setScoreInput] = useState(() => String(initialPoints ?? 0))
+  const [scoreInput, setScoreInput] = useState(() =>
+    initialPoints === null || initialPoints === undefined ? '' : String(initialPoints),
+  )
   const [reason, setReason] = useState('')
   const [scoreError, setScoreError] = useState('')
   const [reasonError, setReasonError] = useState('')
@@ -55,9 +57,11 @@ export function ScoreOverrideForm({
     if (isReadOnly || !onSaveOverride) return
 
     const nextScoreError =
-      !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > maximum
-        ? 'Điểm phải từ 0 đến ' + maximum + '.'
-        : ''
+      scoreInput.trim() === ''
+        ? 'Vui lòng nhập điểm từ 0 đến ' + maximum + '.'
+        : !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > maximum
+          ? 'Điểm phải từ 0 đến ' + maximum + '.'
+          : ''
     const nextReasonError =
       reason.trim().length < 10 ? 'Bắt buộc nhập lý do giải trình khi điều chỉnh điểm (tối thiểu 10 ký tự).' : ''
     setScoreError(nextScoreError)

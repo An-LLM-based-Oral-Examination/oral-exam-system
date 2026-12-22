@@ -1122,6 +1122,13 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 ? Math.Clamp(trackedSession.Course is { MaxFollowUpQuestions: > 0 } ? trackedSession.Course.MaxFollowUpQuestions : 2, 1, 5)
                 : 0;
 
+            var summaryCloCode = string.Join(
+                " · ",
+                mainResults
+                    .Select(r => r.score.CloCode?.Trim())
+                    .Where(c => !string.IsNullOrWhiteSpace(c))
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
+
             var scorecard = new MockExamScorecardDto(
                 SessionId: trackedSession.Id,
                 CourseId: trackedSession.CourseId,
@@ -1136,6 +1143,7 @@ public sealed class SubmitMockExamSessionCommandHandler(
                 StartedAt: trackedSession.StartedAt,
                 SubmittedAt: submittedAt,
                 Questions: results.Select(r => r.score).ToList(),
+                CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
                 TranscriptBufferSeconds: transcriptBufferSeconds,
                 MaxFollowUps: maxFollowUps
             );

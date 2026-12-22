@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createElement, createContext, useContext, useState, type ReactNode } from 'react'
 import type { QuestionFilters } from '@/types/rubric.types'
 
 interface BankView {
@@ -23,7 +23,7 @@ const Navigation = createContext<ReturnType<typeof useNavigationState> | null>(n
 
 export function WorkspaceNavigation({ children }: { children: ReactNode }) {
   const state = useNavigationState()
-  return <Navigation.Provider value={state}>{children}</Navigation.Provider>
+  return createElement(Navigation.Provider, { value: state }, children)
 }
 
 export const useWorkspaceNavigation = () => useContext(Navigation)

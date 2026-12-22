@@ -374,8 +374,26 @@ public partial class OralExamDbContext
             }
 
             var rubricIds = rubricIdSet.ToList();
-            if (rubricIds.Count > 0 && await ExamQuestions.AsNoTracking().AnyAsync(q => q.IsPaperCopy && rubricIds.Contains(q.RubricId), ct))
-                throw Locked();
+            if (rubricIds.Count > 0)
+            {
+                if (await ExamQuestions.AsNoTracking().AnyAsync(q => q.IsPaperCopy && rubricIds.Contains(q.RubricId), ct))
+                    throw Locked();
+
+                var referencedBlueprintIds = await ExamStructureSections.AsNoTracking()
+                    .Where(sec => sec.RubricId.HasValue && rubricIds.Contains(sec.RubricId.Value))
+                    .Select(sec => sec.StructureId)
+                    .Union(ExamStructureSlots.AsNoTracking()
+                        .Where(sl => sl.RubricId.HasValue && rubricIds.Contains(sl.RubricId.Value))
+                        .Select(sl => sl.StructureId))
+                    .Distinct()
+                    .ToListAsync(ct);
+
+                foreach (var blueprintId in referencedBlueprintIds)
+                {
+                    if (await IsOfficialBlueprintReferencedAsync(blueprintId, ct))
+                        throw Locked();
+                }
+            }
 
             // 3. Bảo vệ Khung đề OFFICIAL (cho phép hạ v1.IsActive = false khi sinh đúng 1 v2 kế nhiệm trong cùng transaction — chống detached stub)
             var addedOfficialStructures = ChangeTracker.Entries<ExamStructure>()
@@ -803,20 +821,30 @@ public partial class OralExamDbContext
 
     private async Task ValidateCrossTableIntegrityAsync(CancellationToken ct)
     {
-        // 7a. ExamStructureSlot.QuestionTypeId và CloId phải cùng CourseId với ExamStructure
+        // 7a. ExamStructureSlot.QuestionTypeId, CloId và RubricId phải cùng CourseId với ExamStructure
         var mutatedSlots = ChangeTracker.Entries<ExamStructureSlot>()
             .Where(e => e.State is EntityState.Added
                 || (e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && p.Metadata.Name is
-                    nameof(ExamStructureSlot.StructureId) or nameof(ExamStructureSlot.QuestionTypeId) or nameof(ExamStructureSlot.CloId))))
+                    nameof(ExamStructureSlot.StructureId) or nameof(ExamStructureSlot.QuestionTypeId) or nameof(ExamStructureSlot.CloId) or nameof(ExamStructureSlot.RubricId))))
             .Select(e => e.Entity)
             .ToList();
 
-        if (mutatedSlots.Count > 0)
+        var mutatedSectionsWithRubric = ChangeTracker.Entries<ExamStructureSection>()
+            .Where(e => e.Entity.RubricId.HasValue
+                && (e.State is EntityState.Added
+                    || (e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified && p.Metadata.Name is
+                        nameof(ExamStructureSection.StructureId) or nameof(ExamStructureSection.RubricId)))))
+            .Select(e => e.Entity)
+            .ToList();
+
+        if (mutatedSlots.Count > 0 || mutatedSectionsWithRubric.Count > 0)
         {
             var trackedStructureCourseMap = ChangeTracker.Entries<ExamStructure>()
                 .Where(e => e.State != EntityState.Deleted)
                 .ToDictionary(e => e.Entity.Id, e => e.Entity.CourseId);
-            var missingStructureIds = mutatedSlots.Select(s => s.StructureId).Distinct()
+            var missingStructureIds = mutatedSlots.Select(s => s.StructureId)
+                .Concat(mutatedSectionsWithRubric.Select(s => s.StructureId))
+                .Distinct()
                 .Where(id => !trackedStructureCourseMap.ContainsKey(id)).ToList();
             if (missingStructureIds.Count > 0)
             {
@@ -855,6 +883,22 @@ public partial class OralExamDbContext
                 foreach (var item in dbClos) trackedCloCourseMap[item.Id] = item.CourseId;
             }
 
+            var trackedRubricCourseMap = ChangeTracker.Entries<Rubric>()
+                .Where(e => e.State != EntityState.Deleted)
+                .ToDictionary(e => e.Entity.Id, e => e.Entity.CourseId);
+            var missingRubricIds = mutatedSlots.Where(s => s.RubricId.HasValue).Select(s => s.RubricId!.Value)
+                .Concat(mutatedSectionsWithRubric.Select(s => s.RubricId!.Value))
+                .Distinct()
+                .Where(id => !trackedRubricCourseMap.ContainsKey(id)).ToList();
+            if (missingRubricIds.Count > 0)
+            {
+                var dbRubrics = await Rubrics.AsNoTracking()
+                    .Where(r => missingRubricIds.Contains(r.Id))
+                    .Select(r => new { r.Id, r.CourseId })
+                    .ToListAsync(ct);
+                foreach (var item in dbRubrics) trackedRubricCourseMap[item.Id] = item.CourseId;
+            }
+
             foreach (var slot in mutatedSlots)
             {
                 if (!trackedStructureCourseMap.TryGetValue(slot.StructureId, out var structureCourseId))
@@ -868,6 +912,22 @@ public partial class OralExamDbContext
                 {
                     throw new InvalidOperationException(
                         "CROSS_COURSE_SLOT_CLO: CLO của Slot không thuộc cùng môn học với Khung đề.");
+                }
+                if (slot.RubricId.HasValue && trackedRubricCourseMap.TryGetValue(slot.RubricId.Value, out var slotRubricCourseId) && slotRubricCourseId != structureCourseId)
+                {
+                    throw new InvalidOperationException(
+                        "CROSS_COURSE_SLOT_RUBRIC: Barem Rubric của Slot không thuộc cùng môn học với Khung đề.");
+                }
+            }
+
+            foreach (var section in mutatedSectionsWithRubric)
+            {
+                if (!trackedStructureCourseMap.TryGetValue(section.StructureId, out var structureCourseId))
+                    continue;
+                if (section.RubricId.HasValue && trackedRubricCourseMap.TryGetValue(section.RubricId.Value, out var secRubricCourseId) && secRubricCourseId != structureCourseId)
+                {
+                    throw new InvalidOperationException(
+                        "CROSS_COURSE_SECTION_RUBRIC: Barem Rubric của Phần thi không thuộc cùng môn học với Khung đề.");
                 }
             }
         }

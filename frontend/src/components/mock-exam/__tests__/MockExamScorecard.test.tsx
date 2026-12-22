@@ -227,5 +227,7 @@ describe('MockExamScorecard deferred grading UI', () => {
     expect(screen.getByText('CLO-TONG')).toBeInTheDocument()
     expect(screen.getByText(/Câu 1 · CLO2 · Understand/i)).toBeInTheDocument()
     expect(screen.getByText('CLO2-CRIT')).toBeInTheDocument()
+    expect(screen.getByText('Tổng hợp điểm theo chuẩn đầu ra (CLO)')).toBeInTheDocument()
+    expect(screen.getByText('CLO2 · 1 câu')).toBeInTheDocument()
   })
 })
