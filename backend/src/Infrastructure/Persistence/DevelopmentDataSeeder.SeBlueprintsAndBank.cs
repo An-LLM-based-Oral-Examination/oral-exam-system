@@ -234,6 +234,8 @@ public static partial class DevelopmentDataSeeder
                         OrderIndex = 1,
                         Title = spec.Section1Title,
                         Description = spec.Section1Description,
+                        ScoringRuleNotes = SeSection1ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSection1AuthoringGuidelineNotes,
                         DurationMinutes = 8,
                         HasStrictSlotTimers = false,
                         AllowSlotCarryOver = false
@@ -245,6 +247,8 @@ public static partial class DevelopmentDataSeeder
                         OrderIndex = 2,
                         Title = spec.Section2Title,
                         Description = spec.Section2Description,
+                        ScoringRuleNotes = SeSection2ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSection2AuthoringGuidelineNotes,
                         DurationMinutes = 12,
                         HasStrictSlotTimers = false,
                         AllowSlotCarryOver = false
@@ -270,7 +274,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TranscriptRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot1ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot1AuthoringGuidelineNotes
                     },
                     new ExamStructureSlot
                     {
@@ -291,7 +297,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TranscriptRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot2ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot2AuthoringGuidelineNotes
                     },
                     new ExamStructureSlot
                     {
@@ -312,7 +320,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TranscriptRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot3ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot3AuthoringGuidelineNotes
                     },
                     new ExamStructureSlot
                     {
@@ -333,7 +343,9 @@ public static partial class DevelopmentDataSeeder
                         MinSubItems = 0,
                         MaxSubItems = 0,
                         GradingMode = SlotGradingMode.TextRubric,
-                        KeepStimulusVisible = true
+                        KeepStimulusVisible = true,
+                        ScoringRuleNotes = SeSlot4ScoringRuleNotes,
+                        AuthoringGuidelineNotes = SeSlot4AuthoringGuidelineNotes
                     });
             }
 

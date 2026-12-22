@@ -1,0 +1,11 @@
+# Local Development Override — Bật tự động migrate + seed đủ dữ liệu mẫu (KHÔNG dùng cho VPS Production)
+# Cách chạy:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+
+services:
+  web-api:
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Development"
+      DATABASE_ENABLE_DEVELOPMENT_SEED: "true"
+      DATABASE_ENABLE_ACADEMIC_IMPORT: "true"
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost}
