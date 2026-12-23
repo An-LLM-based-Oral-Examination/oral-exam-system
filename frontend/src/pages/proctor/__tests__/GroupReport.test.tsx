@@ -99,6 +99,41 @@ describe('Room reporting', () => {
     expect(screen.getByText('Phiên đã thay đổi').closest('li')).toHaveTextContent('SV 2')
     expect(onSent).toHaveBeenCalledOnce()
   })
+  it('guides proctor to use individual seat recovery when fewer than 2 seats are eligible or selected', () => {
+    const { rerender } = render(
+      <GroupReport
+        room="Lab"
+        shiftId="room"
+        seats={seats.slice(0, 1)}
+        tickets={tickets}
+        onSent={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Báo cáo sự cố chung' }))
+    expect(
+      screen.getByText(
+        /Báo cáo sự cố chung yêu cầu ít nhất 2 sinh viên đủ điều kiện.*báo cáo riêng tại từng ghế/i,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chuyển Khảo thí (0)' })).toBeDisabled()
+
+    rerender(
+      <GroupReport room="Lab" shiftId="room" seats={seats} tickets={tickets} onSent={vi.fn()} />,
+    )
+    const boxes = screen.getAllByRole('checkbox')
+    fireEvent.click(boxes[0])
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mất điện cục bộ' } })
+    expect(
+      screen.getByText(/Báo cáo sự cố chung cần chọn ít nhất 2 sinh viên.*báo cáo riêng tại từng ghế/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chuyển Khảo thí (1)' })).toBeDisabled()
+
+    fireEvent.click(boxes[1])
+    expect(
+      screen.queryByText(/Báo cáo sự cố chung cần chọn ít nhất 2 sinh viên/i),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chuyển Khảo thí (2)' })).toBeEnabled()
+  })
   it.each([
     ['FORWARDED', null, 'Đã chuyển Khảo thí'],
     ['FORWARDED', '2026-12-01', 'Khảo thí đã xem'],
