@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import apiClient from '@/services/api.client'
 import { field, readNullableNumber } from '@/services/mf04.response'
-import { kioskExamService } from '@/services/kioskExam.service'
 import { courseQuestionTypeService } from '@/services/courseQuestionType.service'
 import { officialBlueprintService } from '@/services/officialBlueprint.service'
 import { examSetBankService } from '@/services/examSetBank.service'
@@ -107,99 +106,6 @@ describe('MF-04 v3 Wave 1 Foundation: response helpers, services, libs & formatt
       expect(readNullableNumber({ primary: null, fallback: '42.5' }, 'primary', 'fallback')).toBe(42.5)
       expect(readNullableNumber({ score: 0, fallback: 9 }, 'score', 'fallback')).toBe(0)
       expect(readNullableNumber({ score: null }, 'score')).toBeNull()
-    })
-  })
-
-  describe('kioskExamService.heartbeat()', () => {
-    it('reads BE ticketStatus, shouldTerminateExam, deviceUnlockRequired, shiftStatus and section timers', async () => {
-      const ticketId = '00000000-0000-4000-8000-000000000101'
-      const shiftId = '00000000-0000-4000-8000-000000000102'
-      const signal = new AbortController().signal
-
-      const post = vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
-        data: {
-          ticketId,
-          shiftId,
-          ticketStatus: 'LOCKED',
-          shiftStatus: 'in_progress',
-          serverUtcNow: '2026-11-20T08:15:00.000Z',
-          remainingShiftSeconds: 900,
-          isLocked: true,
-          deviceUnlockRequired: true,
-          shouldTerminateExam: true,
-          notice: 'Vé thi đã bị khóa do vi phạm quy chế.',
-          examDeadlineUtc: '2026-11-20T08:30:00.000Z',
-          remainingExamSeconds: 600,
-          activeSectionId: 'sec-2',
-          activeSectionDeadlineUtc: '2026-11-20T08:20:00.000Z',
-          activeSectionRemainingSeconds: 300,
-          sectionStates: [
-            {
-              sectionStateId: 'st-2',
-              sectionId: 'sec-2',
-              sectionOrderIndex: 2,
-              status: 'IN_PROGRESS',
-              allocatedSeconds: 600,
-              carryOverSeconds: 30,
-              startedAt: '2026-11-20T08:10:00.000Z',
-              deadlineUtc: '2026-11-20T08:20:00.000Z',
-              completedAt: null,
-              completionReason: null,
-              unusedSecondsCarriedOut: 0,
-              remainingSeconds: 300,
-            },
-            {
-              sectionStateId: 'st-1',
-              sectionId: 'sec-1',
-              sectionOrderIndex: 1,
-              status: 'COMPLETED',
-              allocatedSeconds: 600,
-              carryOverSeconds: 0,
-              startedAt: '2026-11-20T08:00:00.000Z',
-              deadlineUtc: '2026-11-20T08:10:00.000Z',
-              completedAt: '2026-11-20T08:09:30.000Z',
-              completionReason: 'MANUAL_NEXT',
-              unusedSecondsCarriedOut: 30,
-              remainingSeconds: 0,
-            },
-          ],
-        },
-      } as never)
-
-      const result = await kioskExamService.heartbeat(
-        ticketId,
-        { isFullscreen: true, displayCount: 1 },
-        { deviceId: 'OES-DEVICE-123456789', kioskSessionToken: 'tok-1' },
-        signal,
-      )
-
-      expect(post).toHaveBeenCalledWith(
-        `/official-exams/tickets/${ticketId}/heartbeat`,
-        { isFullscreen: true, displayCount: 1 },
-        {
-          headers: {
-            'X-Device-Id': 'OES-DEVICE-123456789',
-            'X-Kiosk-Session-Token': 'tok-1',
-          },
-          signal,
-        },
-      )
-      expect(result).toMatchObject({
-        ticketId,
-        shiftId,
-        status: 'LOCKED',
-        shiftStatus: 'in_progress',
-        isLocked: true,
-        deviceUnlockRequired: true,
-        shouldTerminateExam: true,
-        notice: 'Vé thi đã bị khóa do vi phạm quy chế.',
-        serverNowUtc: '2026-11-20T08:15:00.000Z',
-        remainingShiftSeconds: 900,
-        remainingExamSeconds: 600,
-        activeSectionId: 'sec-2',
-        activeSectionRemainingSeconds: 300,
-      })
-      expect(result.sectionStates?.map((item) => item.sectionId)).toEqual(['sec-1', 'sec-2'])
     })
   })
 

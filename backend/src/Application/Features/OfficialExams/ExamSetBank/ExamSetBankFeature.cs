@@ -527,18 +527,17 @@ public sealed class GetExamSetBankQueryHandler(IApplicationDbContext db)
 
         if (isExamOfficer)
         {
-            query = query.Where(es => !es.IsSampleSet && es.Status == ExamSetStatus.Official
+            query = query.Where(es => es.Status == ExamSetStatus.Official
                 && es.SessionSets.Any(ss => ss.RevokedAt == null));
         }
         else if (isLecturer)
         {
-            // GV xem được mọi bộ đề do mình tạo (cả chủ động assignmentId == null lẫn phân công) + Đề mẫu đang hoạt động
-            query = query.Where(es => es.CreatedBy == actor.Id || (es.IsSampleSet && es.Status != ExamSetStatus.Rejected));
+            // GV xem được mọi bộ đề do mình tạo (cả chủ động assignmentId == null lẫn phân công); đề mẫu đã loại ở bộ lọc gốc
+            query = query.Where(es => es.CreatedBy == actor.Id);
         }
         else if (isDeptHead)
         {
-            query = query.Where(es => (es.IsSampleSet && es.Status != ExamSetStatus.Rejected)
-                || (!es.IsSampleSet && (es.Status != ExamSetStatus.Draft || es.CreatedBy == actor.Id)));
+            query = query.Where(es => es.Status != ExamSetStatus.Draft || es.CreatedBy == actor.Id);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Status))
