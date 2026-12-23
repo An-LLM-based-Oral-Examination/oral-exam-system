@@ -856,7 +856,7 @@ public sealed class OfficialExamGradingWorker : BackgroundService
                     transcriptTamperReason,
                     pronunciationServiceErrorReason,
                     oversizedAudioMarkerReason,
-                    !reading.ContentScore.HasValue && pronunciationExplicitNoSpeech
+                    pronunciationExplicitNoSpeech
                         ? PronunciationAssessmentStatuses.NoSpeechMarker
                         : null),
                 detailSpecs: [],

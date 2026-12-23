@@ -137,8 +137,7 @@ public static partial class OfficialExamDeviceGuard
             }
         }
 
-        if (requiresExamAccess && (ticket.ResumeState == "SYNC_ONLY" ||
-            (ticket.ResumeState == "SEALED_SYNC" && !allowSealedDelivery)))
+        if (requiresExamAccess && ticket.ResumeState is ("SYNC_ONLY" or "SEALED_SYNC") && !allowSealedDelivery)
             return "CONFLICT: SESSION_SYNC_ONLY";
         if (!allowRecovery && ticket.ResumeState is ("HOLD" or "BLOCKED" or "RESUME_READY"))
             return "CONFLICT: SESSION_RESUME_REQUIRED";

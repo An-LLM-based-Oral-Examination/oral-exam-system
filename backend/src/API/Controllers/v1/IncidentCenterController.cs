@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -63,7 +64,17 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
         if (Actor == Guid.Empty) return Unauthorized();
         var result = await sender.Send(query, ct);
         if (result.IsSuccess) return Ok(result.Value);
-        return Problem(statusCode: result.Error switch { "FORBIDDEN" => 403, "NOT_FOUND" => 404, _ => 409 }, detail: result.Error);
+        var statusCode = result.Error switch
+        {
+            "FORBIDDEN" => StatusCodes.Status403Forbidden,
+            "NOT_FOUND" => StatusCodes.Status404NotFound,
+            _ when result.Error?.StartsWith("FORBIDDEN:", StringComparison.Ordinal) == true => StatusCodes.Status403Forbidden,
+            _ when result.Error?.StartsWith("NOT_FOUND:", StringComparison.Ordinal) == true => StatusCodes.Status404NotFound,
+            _ when result.Error?.StartsWith("UNPROCESSABLE:", StringComparison.Ordinal) == true => StatusCodes.Status422UnprocessableEntity,
+            _ when result.Error?.StartsWith("VALIDATION:", StringComparison.Ordinal) == true => StatusCodes.Status400BadRequest,
+            _ => StatusCodes.Status409Conflict
+        };
+        return StatusCode(statusCode, OfficialExamProblemHelper.CreateRecoveryProblemDetails(result.Error, statusCode, Request?.Path.Value));
     }
 
     private async Task<IActionResult> Process(Batch request, Guid? shiftId, CancellationToken ct)
@@ -71,16 +82,24 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
         if (Actor == Guid.Empty) return Unauthorized();
         if (request is null || request.Ids is not { Length: >= 1 and <= 500 } || request.Ids.Contains(Guid.Empty) ||
             string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 500)
-            return Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "Yêu cầu không hợp lệ",
-                detail: "Danh sách sự cố (1–500 mục hợp lệ) và lý do (1–500 ký tự) không hợp lệ.");
+            return StatusCode(
+                StatusCodes.Status400BadRequest,
+                OfficialExamProblemHelper.CreateRecoveryProblemDetails(
+                    rawError: null,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    instancePath: Request?.Path.Value,
+                    explicitErrorCode: "INVALID_INCIDENT_BATCH",
+                    explicitDetail: "Danh sách sự cố (1–500 mục hợp lệ) và lý do (1–500 ký tự) không hợp lệ."));
         var ids = request.Ids.Distinct().ToArray();
         if (shiftId.HasValue && ids.Length < 2)
-            return Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "Yêu cầu không hợp lệ",
-                detail: "Báo cáo sự cố theo nhóm phòng thi cần chọn ít nhất 2 thí sinh. Với sự cố đơn lẻ 1 thí sinh, vui lòng báo cáo trực tiếp tại thẻ ghế thí sinh.");
+            return StatusCode(
+                StatusCodes.Status400BadRequest,
+                OfficialExamProblemHelper.CreateRecoveryProblemDetails(
+                    rawError: null,
+                    statusCode: StatusCodes.Status400BadRequest,
+                    instancePath: Request?.Path.Value,
+                    explicitErrorCode: "GROUP_REPORT_MIN_TWO_TICKETS",
+                    explicitDetail: "Báo cáo sự cố theo nhóm phòng thi cần chọn ít nhất 2 thí sinh. Với sự cố đơn lẻ 1 thí sinh, vui lòng báo cáo trực tiếp tại thẻ ghế thí sinh."));
         var action = new RecoveryDecision(shiftId.HasValue ? "FORWARD" : "APPROVE_RESUME", request.Reason.Trim())
             { BatchId = Guid.NewGuid() };
         var actor = Actor;

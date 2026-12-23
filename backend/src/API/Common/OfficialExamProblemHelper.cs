@@ -107,4 +107,106 @@ public static class OfficialExamProblemHelper
             problem.Extensions["currentDraftVersion"] = currentDraftVersion.Value;
         }
     }
+
+    public static ProblemDetails CreateRecoveryProblemDetails(
+        string? rawError,
+        int statusCode,
+        string? instancePath = null,
+        string? explicitErrorCode = null,
+        string? explicitDetail = null)
+    {
+        var raw = rawError ?? string.Empty;
+        var (parsedCode, currentDraftVersion, _) = ParseMachineCodeAndMetadata(raw);
+        var machineCode = explicitErrorCode ?? parsedCode ?? ResolveBareRecoveryErrorCode(raw, statusCode);
+
+        var title = statusCode switch
+        {
+            StatusCodes.Status400BadRequest => "Yêu cầu không hợp lệ",
+            StatusCodes.Status403Forbidden => "Không đủ quyền truy cập",
+            StatusCodes.Status404NotFound => "Không tìm thấy tài nguyên",
+            StatusCodes.Status422UnprocessableEntity => "Vi phạm quy tắc nghiệp vụ",
+            _ => "Xung đột trạng thái phiên thi"
+        };
+
+        var problem = new ProblemDetails
+        {
+            Type = BuildErrorTypeUri(machineCode, $"https://httpstatuses.io/{statusCode}"),
+            Title = title,
+            Status = statusCode,
+            Detail = explicitDetail ?? raw,
+            Instance = instancePath
+        };
+        ApplyExtensions(problem, machineCode, currentDraftVersion);
+        return problem;
+    }
+
+    private static string? ResolveBareRecoveryErrorCode(string raw, int statusCode)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        if (trimmed.StartsWith("FORBIDDEN", StringComparison.Ordinal))
+        {
+            return "FORBIDDEN";
+        }
+
+        if (trimmed.StartsWith("NOT_FOUND", StringComparison.Ordinal))
+        {
+            return "NOT_FOUND";
+        }
+
+        if (trimmed.StartsWith("UNPROCESSABLE:", StringComparison.Ordinal))
+        {
+            return "UNPROCESSABLE_ENTITY";
+        }
+
+        if (trimmed.StartsWith("VALIDATION:", StringComparison.Ordinal))
+        {
+            return "VALIDATION_ERROR";
+        }
+
+        if (trimmed.StartsWith("CONFLICT:", StringComparison.Ordinal))
+        {
+            var suffix = trimmed["CONFLICT:".Length..].Trim();
+            var (suffixCode, _, _) = ParseMachineCodeAndMetadata(suffix);
+            if (suffixCode is not null)
+            {
+                return suffixCode;
+            }
+        }
+
+        var colonIndex = trimmed.IndexOf(':');
+        var token = (colonIndex >= 0 ? trimmed[..colonIndex] : trimmed).Trim();
+        if (token.Length >= 3
+            && char.IsAsciiLetterUpper(token[0])
+            && IsUppercaseErrorToken(token))
+        {
+            return token;
+        }
+
+        return statusCode switch
+        {
+            StatusCodes.Status400BadRequest => "BAD_REQUEST",
+            StatusCodes.Status403Forbidden => "FORBIDDEN",
+            StatusCodes.Status404NotFound => "NOT_FOUND",
+            StatusCodes.Status422UnprocessableEntity => "UNPROCESSABLE_ENTITY",
+            _ => "CONFLICT"
+        };
+    }
+
+    private static bool IsUppercaseErrorToken(string token)
+    {
+        foreach (var ch in token)
+        {
+            if (!char.IsAsciiLetterUpper(ch) && !char.IsAsciiDigit(ch) && ch != '_')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
