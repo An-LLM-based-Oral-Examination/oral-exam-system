@@ -69,11 +69,18 @@ public sealed class IncidentCenterController(ISender sender, IServiceScopeFactor
     private async Task<IActionResult> Process(Batch request, Guid? shiftId, CancellationToken ct)
     {
         if (Actor == Guid.Empty) return Unauthorized();
-        if (request.Ids is not {Length: >= 1 and <= 500} || request.Ids.Contains(Guid.Empty) ||
+        if (request is null || request.Ids is not { Length: >= 1 and <= 500 } || request.Ids.Contains(Guid.Empty) ||
             string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 500)
-            return BadRequest();
+            return Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "Yêu cầu không hợp lệ",
+                detail: "Danh sách sự cố (1–500 mục hợp lệ) và lý do (1–500 ký tự) không hợp lệ.");
         var ids = request.Ids.Distinct().ToArray();
-        if (shiftId.HasValue && ids.Length < 2) return BadRequest();
+        if (shiftId.HasValue && ids.Length < 2)
+            return Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "Yêu cầu không hợp lệ",
+                detail: "Báo cáo sự cố theo nhóm phòng thi cần chọn ít nhất 2 thí sinh. Với sự cố đơn lẻ 1 thí sinh, vui lòng báo cáo trực tiếp tại thẻ ghế thí sinh.");
         var action = new RecoveryDecision(shiftId.HasValue ? "FORWARD" : "APPROVE_RESUME", request.Reason.Trim())
             { BatchId = Guid.NewGuid() };
         var actor = Actor;
