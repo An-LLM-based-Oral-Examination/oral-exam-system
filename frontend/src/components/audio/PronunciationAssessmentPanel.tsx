@@ -16,6 +16,7 @@ interface PronunciationAssessmentPanelProps {
   maxWordPoints?: number | null
   missingEndingScorePercent?: number | null
   fullCreditAccuracyThreshold?: number | null
+  singleWordMode?: boolean
 }
 
 interface StatusNotice {
@@ -77,6 +78,7 @@ export function PronunciationAssessmentPanel({
   maxWordPoints,
   missingEndingScorePercent,
   fullCreditAccuracyThreshold,
+  singleWordMode = false,
 }: PronunciationAssessmentPanelProps) {
   if (assessment) {
     return (
@@ -88,6 +90,7 @@ export function PronunciationAssessmentPanel({
         maxWordPoints={maxWordPoints}
         missingEndingScorePercent={missingEndingScorePercent}
         fullCreditAccuracyThreshold={fullCreditAccuracyThreshold}
+        singleWordMode={singleWordMode}
       />
     )
   }

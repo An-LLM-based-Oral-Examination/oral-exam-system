@@ -355,6 +355,8 @@ export const appRoutes = createRoutesFromElements(
             <Route path={ROUTE_PATHS.departmentHead.dashboard} element={<DepartmentHeadDashboardPage />} />
             <Route path={ROUTE_PATHS.departmentHead.questionReview} element={<QuestionReviewRequestsPage />} />
             <Route path={ROUTE_PATHS.departmentHead.questionBank} element={<QuestionStudioPage />} />
+            <Route path={ROUTE_PATHS.departmentHead.audit} element={<LecturerExamReviewPage />} />
+            <Route path={`${ROUTE_PATHS.departmentHead.audit}/:shiftId`} element={<LecturerExamReviewPage />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/bank`} element={<Navigate to={ROUTE_PATHS.departmentHead.questionBank} replace />} />
             <Route path={`${ROUTE_PATHS.departmentHead.questionReview}/:requestId`} element={<QuestionReviewRequestsPage />} />
             <Route

@@ -12,6 +12,7 @@ import { ds, SECTION_LIST_PAGE_SIZE } from '@/design/system'
 import { SectionHeader } from '@/design/ui'
 import { useAuth } from '@/hooks/useAuth'
 import { cn } from '@/lib/utils'
+import { canonicalRole } from '@/routes/routeAccess'
 import { ROUTE_PATHS } from '@/routes/routePaths'
 import { officialExamService } from '@/services/officialExam.service'
 import type { ExamShift, OfficialExamSession } from '@/types/officialExam.types'
@@ -27,6 +28,8 @@ const needsAttention = (shift: ExamShift) => !published(shift) && !shift.grading
 
 export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: OfficialExamSession[]; active: boolean; onWorkCount: (count: number | undefined) => void }) {
   const { user } = useAuth()
+  const isDepartmentHead = canonicalRole(user?.role) === 'DepartmentHead'
+  const auditBasePath = isDepartmentHead ? ROUTE_PATHS.departmentHead.audit : ROUTE_PATHS.lecturer.audit
   const [shifts, setShifts] = useState<ExamShift[]>([])
   const [course, setCourse] = useState('ALL')
   const [allLockedIds, setAllLockedIds] = useState<Set<string>>(new Set())
@@ -48,7 +51,10 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
       setAllLockedIds(new Set())
       onWorkCount(undefined)
       try {
-        const assigned = await officialExamService.getShifts({ examinerUserId: user?.id }, signal)
+        const assigned = await officialExamService.getShifts(
+          isDepartmentHead ? {} : { examinerUserId: user?.id },
+          signal,
+        )
         if (signal.aborted) return
         const list = assigned.filter((shift) => endedStatuses.has(shift.status.trim().toLowerCase()))
         setShifts(list)
@@ -82,7 +88,7 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
     }
     void load()
     return () => controller.abort()
-  }, [onWorkCount, reload, user?.id])
+  }, [isDepartmentHead, onWorkCount, reload, user?.id])
 
   if (!active) return null
   const sessionsById = new Map(sessions.map((session) => [session.id, session]))
@@ -105,7 +111,7 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
 
   return (
     <section className={ds.section}>
-      <SectionHeader icon={ClipboardCheck} title="Ca thi được phân công" badge={`${filtered.length} ca`}
+      <SectionHeader icon={ClipboardCheck} title={isDepartmentHead ? 'Ca thi thuộc môn phụ trách' : 'Ca thi được phân công'} badge={`${filtered.length} ca`}
         hint="Chọn ca thi đã kết thúc để xem bài làm và thực hiện hậu kiểm."
         action={<ReviewHeaderFilters options={courseOptions} course={selectedCourse}
           onCourse={(value) => { setCourse(value); setPage(1) }}
@@ -131,7 +137,7 @@ export function AuditShiftList({ active, onWorkCount, sessions }: { sessions: Of
             const shiftWindow = formatAuditShiftWindow(shift)
             const count = counts[shift.id]
             return (
-              <Link key={shift.id} to={`${ROUTE_PATHS.lecturer.audit}/${encodeURIComponent(shift.id)}`}
+              <Link key={shift.id} to={`${auditBasePath}/${encodeURIComponent(shift.id)}`}
                 className={cn(ds.dividedListRow, ds.listRowHover, 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 lg:grid-cols-[minmax(0,4.5fr)_minmax(0,3fr)_minmax(10rem,2fr)_auto] lg:gap-5')}>
                 <div className="col-span-2 flex min-w-0 items-center gap-3 lg:col-span-1">
                   <span className={cn(ds.listRowIcon, 'shrink-0')}><ClipboardCheck className="size-5" aria-hidden="true" /></span>

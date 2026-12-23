@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using API.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -43,8 +44,20 @@ public sealed class ExamRecoveryController(
         if (!Guid.TryParse(User.FindFirst("sub")?.Value ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var actor))
             return Unauthorized();
         var result = await sender.Send(new RecordingHistoryQuery(actor, shiftId, ticketId), ct);
-        return result.IsSuccess ? Ok(result.Value) : Problem(detail: result.Error,
-            statusCode: result.Error switch { "FORBIDDEN" => 403, "NOT_FOUND" => 404, _ => 409 });
+        if (result.IsSuccess)
+        {
+            return Ok(result.Value);
+        }
+
+        var historyStatus = result.Error switch
+        {
+            "FORBIDDEN" => StatusCodes.Status403Forbidden,
+            "NOT_FOUND" => StatusCodes.Status404NotFound,
+            _ when result.Error?.StartsWith("FORBIDDEN:", StringComparison.Ordinal) == true => StatusCodes.Status403Forbidden,
+            _ when result.Error?.StartsWith("NOT_FOUND:", StringComparison.Ordinal) == true => StatusCodes.Status404NotFound,
+            _ => StatusCodes.Status409Conflict
+        };
+        return StatusCode(historyStatus, OfficialExamProblemHelper.CreateRecoveryProblemDetails(result.Error, historyStatus, Request?.Path.Value));
     }
 
     public sealed record ForwardRequest(Guid TicketId, string Reason);
@@ -120,9 +133,8 @@ public sealed class ExamRecoveryController(
                 _ when error.StartsWith("NOT_FOUND:", StringComparison.Ordinal) => StatusCodes.Status404NotFound,
                 _ => StatusCodes.Status409Conflict
             };
-            if (ProblemDetailsFactory is not null)
-                return Problem(detail: error, statusCode: statusCode);
-            return StatusCode(statusCode, new ProblemDetails { Status = statusCode, Detail = error });
+            var problem = OfficialExamProblemHelper.CreateRecoveryProblemDetails(error, statusCode, Request?.Path.Value);
+            return StatusCode(statusCode, problem);
         }
         return decision == null ? Ok(result.Value) : NoContent();
     }

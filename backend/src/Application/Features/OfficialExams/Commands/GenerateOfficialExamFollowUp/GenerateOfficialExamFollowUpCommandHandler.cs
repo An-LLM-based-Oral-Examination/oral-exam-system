@@ -21,9 +21,12 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
     IAiGradingService? aiGradingService = null,
     IStorageService? storageService = null,
     ISpeechToTextService? speechToTextService = null,
-    ILogger<GenerateOfficialExamFollowUpCommandHandler>? logger = null)
+    ILogger<GenerateOfficialExamFollowUpCommandHandler>? logger = null,
+    TimeProvider? clock = null)
     : IRequestHandler<GenerateOfficialExamFollowUpCommand, Result<OfficialExamNextFollowUpResponse>>
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private DateTime UtcNow() => _clock.GetUtcNow().UtcDateTime;
     /// <summary>Ngân sách riêng cho bước tải R2 + Whisper STT khi VoiceOnly chưa có transcript.</summary>
     public const int VoiceOnlySttBudgetSeconds = 12;
     /// <summary>Ngân sách riêng cho bước gọi LLM sinh câu hỏi follow-up.</summary>
@@ -79,7 +82,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             return Result<OfficialExamNextFollowUpResponse>.Failure("CONFLICT: Ca thi không tồn tại hoặc chưa mở phát đề.");
         }
 
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = UtcNow();
         var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
         if (shiftWindowError is not null)
         {
@@ -158,6 +161,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 sttTimestampsJson: null,
                 markTranscribed: false,
                 releaseOnRevalidationFailure: false,
+                _clock,
                 cancellationToken);
             if (releaseError is not null)
             {
@@ -279,7 +283,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         false);
                 }
 
-                var nowLockUtc = DateTime.UtcNow;
+                var nowLockUtc = UtcNow();
                 var job = await context.GradingJobs
                     .FirstOrDefaultAsync(j => j.SubmissionId == currentSub.Id, ct);
 
@@ -354,6 +358,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             slotConfig.SectionId,
             slotConfig.StructureSlotId,
             effectiveTotalBudgetSeconds,
+            _clock,
             cancellationToken);
         if (attemptClaim.TerminalSkipped)
         {
@@ -401,8 +406,8 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         if (preClaim.JobInFlight && !hasExistingEval)
         {
             // Worker đang xử lý submission này: chờ ngắn có giới hạn để tái sử dụng kết quả worker, tuyệt đối không gọi STT/LLM song song.
-            var deadlineUtc = DateTime.UtcNow.AddSeconds(10);
-            while (DateTime.UtcNow < deadlineUtc)
+            var deadlineUtc = UtcNow().AddSeconds(10);
+            while (UtcNow() < deadlineUtc)
             {
                 await Task.Delay(250, cancellationToken);
 
@@ -448,7 +453,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
                 if (!string.IsNullOrWhiteSpace(subSnap?.GeneratedFollowUpPrompt))
                 {
-                    var pollNowUtc = DateTime.UtcNow;
+                    var pollNowUtc = UtcNow();
                     var pollSectionStates = await context.TicketSectionStates
                         .AsNoTracking()
                         .Where(s => s.TicketId == request.TicketId)
@@ -519,7 +524,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
                 if (jobSnap is null
                     || !string.Equals(jobSnap.Status, "processing", StringComparison.OrdinalIgnoreCase)
-                    || (jobSnap.LockedUntil.HasValue && jobSnap.LockedUntil.Value <= DateTime.UtcNow))
+                    || (jobSnap.LockedUntil.HasValue && jobSnap.LockedUntil.Value <= UtcNow()))
                 {
                     break;
                 }
@@ -527,12 +532,13 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
 
             if (!hasExistingEval)
             {
+                var checkNowUtc = UtcNow();
                 var stillProcessing = await context.GradingJobs
                     .AsNoTracking()
                     .AnyAsync(
                         j => j.SubmissionId == submission.Id
                             && j.Status == "processing"
-                            && (j.LockedUntil == null || j.LockedUntil > DateTime.UtcNow),
+                            && (j.LockedUntil == null || j.LockedUntil > checkNowUtc),
                         cancellationToken);
                 if (stillProcessing)
                 {
@@ -667,6 +673,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 sttTimestampsJson,
                 markTranscribed: sttRanFromR2 && audioShaVerified && isVoiceOnly && !string.IsNullOrWhiteSpace(transcript),
                 releaseOnRevalidationFailure: preClaim.ExtendedJobLease,
+                _clock,
                 cancellationToken);
             if (releaseError is not null)
             {
@@ -683,6 +690,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     ? OfficialExamRules.FollowUpStatusSkippedSystemError
                     : OfficialExamRules.FollowUpStatusSkippedNoFollowUp,
                 effectiveTotalBudgetSeconds,
+                _clock,
                 CancellationToken.None);
 
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -873,6 +881,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 sttTimestampsJson,
                 markTranscribed: sttRanFromR2 && audioShaVerified && isVoiceOnly && !string.IsNullOrWhiteSpace(transcript),
                 releaseOnRevalidationFailure: preClaim.ExtendedJobLease,
+                _clock,
                 cancellationToken);
             if (releaseError is not null)
             {
@@ -889,6 +898,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                     ? OfficialExamRules.FollowUpStatusSkippedNoFollowUp
                     : OfficialExamRules.FollowUpStatusSkippedSystemError,
                 effectiveTotalBudgetSeconds,
+                _clock,
                 CancellationToken.None);
 
             return Result<OfficialExamNextFollowUpResponse>.Success(new OfficialExamNextFollowUpResponse(
@@ -907,7 +917,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
             request.TicketId,
             async ct =>
             {
-                var nowUtc = DateTime.UtcNow;
+                var nowUtc = UtcNow();
                 var (revalidationError, lockedEffectiveExamDeadline) = await ValidateTrackedTicketForFollowUpAsync(context, request, nowUtc, ct);
                 if (revalidationError is not null)
                 {
@@ -1036,7 +1046,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         {
             if (preClaim.ExtendedJobLease)
             {
-                await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, logger);
+                await TryReleaseOwnJobLeaseOnCancelAsync(context, request.TicketId, submission.Id, _clock, logger);
             }
 
             await CompleteFollowUpAttemptAsync(
@@ -1047,6 +1057,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 slotConfig.StructureSlotId,
                 OfficialExamRules.FollowUpStatusSkippedSystemError,
                 effectiveTotalBudgetSeconds,
+                _clock,
                 CancellationToken.None);
 
             // A disconnected kiosk must not leave this turn in PROCESSING forever.
@@ -1073,6 +1084,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         Guid? sectionId,
         Guid? slotId,
         int cutoffSeconds,
+        TimeProvider clock,
         CancellationToken cancellationToken)
     {
         return await context.ExecuteTicketDecisionAsync(
@@ -1096,7 +1108,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                         : OfficialExamFollowUpOutcome.SystemError);
                 }
 
-                var nowUtc = DateTime.UtcNow;
+                var nowUtc = clock.GetUtcNow().UtcDateTime;
                 if (string.Equals(tracked.FollowUpGenerationStatus, OfficialExamRules.FollowUpStatusProcessing, StringComparison.Ordinal))
                 {
                     var elapsedSeconds = tracked.FollowUpGenerationStartedAt.HasValue
@@ -1139,6 +1151,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         Guid? slotId,
         string terminalStatus,
         int maxCompensatedSeconds,
+        TimeProvider clock,
         CancellationToken cancellationToken)
     {
         await context.ExecuteTicketDecisionAsync(
@@ -1150,7 +1163,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 if (tracked is not null)
                 {
                     await CompleteFollowUpAttemptInCurrentLockAsync(
-                        context, ticketId, tracked, sectionId, slotId, terminalStatus, DateTime.UtcNow, maxCompensatedSeconds, ct);
+                        context, ticketId, tracked, sectionId, slotId, terminalStatus, clock.GetUtcNow().UtcDateTime, maxCompensatedSeconds, ct);
                 }
 
                 return true;
@@ -1262,6 +1275,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         IApplicationDbContext context,
         Guid ticketId,
         Guid submissionId,
+        TimeProvider clock,
         ILogger<GenerateOfficialExamFollowUpCommandHandler>? logger)
     {
         try
@@ -1270,7 +1284,7 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
                 ticketId,
                 async ct =>
                 {
-                    await ReleaseOwnPendingJobInCurrentLockAsync(context, submissionId, DateTime.UtcNow, ct);
+                    await ReleaseOwnPendingJobInCurrentLockAsync(context, submissionId, clock.GetUtcNow().UtcDateTime, ct);
                     return true;
                 },
                 CancellationToken.None);
@@ -1311,13 +1325,14 @@ public sealed class GenerateOfficialExamFollowUpCommandHandler(
         string? sttTimestampsJson,
         bool markTranscribed,
         bool releaseOnRevalidationFailure,
+        TimeProvider clock,
         CancellationToken cancellationToken)
     {
         return await context.ExecuteTicketDecisionAsync(
             request.TicketId,
             async ct =>
             {
-                var nowUtc = DateTime.UtcNow;
+                var nowUtc = clock.GetUtcNow().UtcDateTime;
                 var (revalidationError, _) = await ValidateTrackedTicketForFollowUpAsync(context, request, nowUtc, ct);
                 if (revalidationError is not null)
                 {

@@ -173,6 +173,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
         }
         else if (questionItems.Count > 0)
         {
+            if (preTicket.ResumeState == "SYNC_ONLY" && approval == null)
+            {
+                return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
+            }
+
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.QuestionItemRequired);
         }
 
@@ -183,6 +188,42 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
 
         if (preShiftWindowError != null && approval == null && string.IsNullOrWhiteSpace(request.RecordingLeaseToken))
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(preShiftWindowError);
+
+        // In SYNC_ONLY without an offline delivery permit, allow only an exact idempotent replay of an already-saved receipt.
+        if (preTicket.ResumeState == "SYNC_ONLY" && approval == null)
+        {
+            var syncOnlyKey = request.AudioObjectKey?.Trim();
+            var syncOnlySha = request.AudioHashSha256?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(syncOnlyKey) && !string.IsNullOrWhiteSpace(syncOnlySha))
+            {
+                var syncExisting = await context.ExamQuestionSubmissions
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        s => s.TicketId == preTicket.Id
+                            && s.ExamQuestionId == request.QuestionId
+                            && s.QuestionItemId == request.QuestionItemId
+                            && s.FollowUpIndex == request.FollowUpIndex,
+                        cancellationToken);
+                if (syncExisting is not null
+                    && string.Equals(syncExisting.AudioObjectKey ?? syncExisting.AudioR2Url, syncOnlyKey, StringComparison.Ordinal)
+                    && string.Equals(syncExisting.AudioHashSha256, syncOnlySha, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Success(new SubmitOfficialQuestionAnswerResponse(
+                        syncExisting.Id,
+                        preTicket.Id,
+                        request.QuestionId,
+                        syncExisting.FollowUpIndex,
+                        syncOnlyKey,
+                        syncOnlySha,
+                        "RECORDED",
+                        CanRequestFollowUp: false,
+                        QuestionItemId: syncExisting.QuestionItemId,
+                        RecordingCount: syncExisting.RecordingCount));
+                }
+            }
+
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
+        }
 
         // Nhánh Oral: bắt buộc AudioObjectKey & AudioHashSha256 hợp lệ
         if (string.IsNullOrWhiteSpace(request.AudioObjectKey))
@@ -275,7 +316,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                 var preEffectiveExamDeadline = preTicket.ExamDeadlineUtc.HasValue
                     ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(preTicket, preTicket.Shift)
                     : null;
-                var preCanRequestFollowUp = preTicket.ResumeState != "SEALED_SYNC" && slotConfig.HasFollowUp
+                var preCanRequestFollowUp = preTicket.ResumeState is not ("SEALED_SYNC" or "SYNC_ONLY") && slotConfig.HasFollowUp
                     && preExisting.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                     && TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(
                         preReplaySectionStates,
@@ -316,6 +357,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
             slotConfig.StructureSlotId,
             preNowUtc,
             cancellationToken);
+        if (preTicket.ResumeState == "SYNC_ONLY" && approval == null)
+            return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
         if (preTicket.ResumeState == "SEALED_SYNC" && approval == null)
             return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SectionLocked);
         if (preClockError is not null && !recordingLeaseIsValid && approval == null)
@@ -482,7 +525,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         var replayExamDeadline = ticket.ExamDeadlineUtc.HasValue
                             ? TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift)
                             : null;
-                        var replayCanRequestFollowUp = ticket.ResumeState != "SEALED_SYNC" && slotConfig.HasFollowUp
+                        var replayCanRequestFollowUp = ticket.ResumeState is not ("SEALED_SYNC" or "SYNC_ONLY") && slotConfig.HasFollowUp
                             && existing.FollowUpIndex < slotConfig.MaxFollowUpQuestions
                             && TicketSectionClockHelper.IsFollowUpAllowedBySectionClock(
                                 replaySectionStates,
@@ -510,6 +553,8 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                         return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
                 }
 
+                if (ticket.ResumeState == "SYNC_ONLY" && allowed == null)
+                    return Result<SubmitOfficialQuestionAnswerResponse>.Failure("CONFLICT: SESSION_SYNC_ONLY");
                 if (ticket.ResumeState == "SEALED_SYNC" && allowed == null)
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SectionLocked);
 
@@ -834,7 +879,7 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                             "RECORDED",
                             CanRequestFollowUp: false,
                             QuestionItemId: existing.QuestionItemId,
-                            WrittenAnswerText: ticket.ResumeState == "SEALED_SYNC" ? null : existing.WrittenAnswerText));
+                            WrittenAnswerText: ticket.ResumeState is ("SEALED_SYNC" or "SYNC_ONLY") ? null : existing.WrittenAnswerText));
                     }
 
                     return Result<SubmitOfficialQuestionAnswerResponse>.Failure(OfficialExamErrors.SubmissionAlreadyExists);
@@ -847,7 +892,11 @@ public sealed partial class SubmitOfficialQuestionAnswerCommandHandler(
                     nowUtc,
                     ct);
                 var deliveryError = shiftWindowError ?? clockError ??
-                    (ticket.ResumeState == "SEALED_SYNC" ? OfficialExamErrors.SectionLocked : null);
+                    (ticket.ResumeState == "SYNC_ONLY"
+                        ? "CONFLICT: SESSION_SYNC_ONLY"
+                        : ticket.ResumeState == "SEALED_SYNC"
+                            ? OfficialExamErrors.SectionLocked
+                            : null);
                 if (deliveryError is { } failure && allowed == null &&
                     !RecoveryGate.CanFinalizeSavedDraft(ticket, existing, request.WrittenAnswerText, request.DraftVersion,
                         writingSections.FirstOrDefault(s => s.SectionId == slotConfig.SectionId),

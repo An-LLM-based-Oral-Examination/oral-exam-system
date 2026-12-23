@@ -54,7 +54,7 @@ internal static class OfflineDelivery
         var manual = await RecoveryGate.Approval(db, ticket.Id, question, item, hash, ct);
         if (manual != null) return new Permit(manual);
         if (seal == null || hash is not { Length: 64 } || ticket.ExamStartedAt == null ||
-            ticket.ResumeState is not ("ACTIVE" or "SEALED_SYNC") || !Verify(seal, ticket.Id, question, item, hash))
+            ticket.ResumeState is not ("ACTIVE" or "SEALED_SYNC" or "SYNC_ONLY") || !Verify(seal, ticket.Id, question, item, hash))
             return null;
         var slot = await db.ExamSetQuestions.Where(q => db.OfficialExamSessionSets.Any(s => s.Id == ticket.SessionSetId && s.ExamSetId == q.ExamSetId) &&
             q.ExamQuestionId == question && q.StructureSlot != null)

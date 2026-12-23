@@ -3258,7 +3258,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                       </div>
                       {section.hasStrictSlotTimers ? (
                         <div className="rounded-lg border border-[#E5C989] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#7A4F01]">
-                          Phần này trước đây có cấu hình <strong>đồng hồ riêng từng câu</strong> (từ khung đề cũ). Theo quy chế mới tính giờ chung theo Phần ({section.durationMinutes || '—'} phút), khi bấm Lưu hệ thống sẽ chuẩn hóa sang đồng hồ chung theo Phần để sinh viên tự do chuyển qua lại giữa các câu trong Phần.
+                          Phần này có cấu hình <strong>đồng hồ riêng từng câu</strong> từ khung đề cũ. Theo quy chế mới tính giờ chung theo Phần ({section.durationMinutes || '—'} phút), mọi vé thi mới đều chạy theo đồng hồ chung của Phần và khi bấm Lưu hệ thống sẽ chuẩn hóa cấu hình này để sinh viên tự do chuyển qua lại giữa các câu trong Phần.
                         </div>
                       ) : (
                         <p className="text-[11px] text-[#49698C]">

@@ -204,6 +204,9 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         10m);
 
                     var itemWeight = item.InternalWeight > 0m ? item.InternalWeight : 1.00m;
+                    decimal? itemEffectiveMaxPoints = questionPoints is > 0m && totalWeight > 0m
+                        ? Math.Round(questionPoints.Value * itemWeight / totalWeight, 2, MidpointRounding.AwayFromZero)
+                        : null;
                     decimal? itemWeightedScore = questionPoints is > 0m && totalWeight > 0m
                         ? OfficialExamScoreAggregator.ComputeWeightedQuestionScore(rawItemScore, questionPoints * itemWeight / totalWeight)
                         : null;
@@ -235,7 +238,8 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                         item.PromptText,
                         item.InternalWeight,
                         primarySub?.WrittenAnswerText,
-                        itemMain?.Id == Guid.Empty ? null : itemMain?.Id));
+                        itemMain?.Id == Guid.Empty ? null : itemMain?.Id,
+                        itemEffectiveMaxPoints));
                 }
 
                 return;
@@ -298,7 +302,8 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                     sub.QuestionItem?.PromptText,
                     sub.QuestionItem?.InternalWeight,
                     sub.WrittenAnswerText,
-                    main?.Id == Guid.Empty ? null : main?.Id));
+                    main?.Id == Guid.Empty ? null : main?.Id,
+                    questionPoints.HasValue ? Math.Round(questionPoints.Value, 2, MidpointRounding.AwayFromZero) : null));
                 return;
             }
 
@@ -331,7 +336,8 @@ public sealed class GetOfficialExamGradeQueryHandler(IApplicationDbContext conte
                 null,
                 null,
                 null,
-                null));
+                null,
+                questionPoints.HasValue ? Math.Round(questionPoints.Value, 2, MidpointRounding.AwayFromZero) : null));
         }
 
         if (orderedExamSetQuestions.Count > 0)

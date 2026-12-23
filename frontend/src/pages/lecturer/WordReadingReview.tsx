@@ -327,7 +327,7 @@ export function WordReadingReview({
                     </div>
                   )}
                   {!processing && (
-                    <PronunciationAssessmentPanel compact assessment={word.pronunciationAssessment}
+                    <PronunciationAssessmentPanel compact singleWordMode assessment={word.pronunciationAssessment}
                       status={word.pronunciationAssessmentStatus === 'NOT_ENABLED' ? null : word.pronunciationAssessmentStatus}
                       maxWordPoints={max}
                       missingEndingScorePercent={word.clozeMissingEndingScorePercent}

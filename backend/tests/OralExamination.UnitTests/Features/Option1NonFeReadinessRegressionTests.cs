@@ -648,7 +648,12 @@ public sealed class Option1NonFeReadinessRegressionTests
         var appealEvidence = await new GetAppealEvidenceQueryHandler(context, unconfiguredR2.Object)
             .Handle(new GetAppealEvidenceQuery(appeal.Id, appealLecturer.Id), CancellationToken.None);
         appealEvidence.IsSuccess.Should().BeTrue(appealEvidence.Error);
-        appealEvidence.Value.MainSubmissions.Should().HaveCount(2);
+        appealEvidence.Value.MainSubmissions.Should().ContainSingle(m => m.SubmissionId == sub1.Id);
+
+        var eoAppealEvidence = await new GetAppealEvidenceQueryHandler(context, unconfiguredR2.Object)
+            .Handle(new GetAppealEvidenceQuery(appeal.Id, officer.Id), CancellationToken.None);
+        eoAppealEvidence.IsSuccess.Should().BeTrue(eoAppealEvidence.Error);
+        eoAppealEvidence.Value.MainSubmissions.Should().HaveCount(2);
 
         // 2. Refresh Audio Playback URL: ủy quyền chặt và trả đúng URL cho từng submissionId
         var workingR2 = new Mock<IStorageService>();

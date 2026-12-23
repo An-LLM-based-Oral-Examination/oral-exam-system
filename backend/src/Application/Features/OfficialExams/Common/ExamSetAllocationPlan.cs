@@ -59,7 +59,8 @@ internal sealed class ExamSetAllocationPlan
     {
         var mode = await db.OfficialExamSessions.AsNoTracking().Where(s => s.Id == sessionId)
             .Select(s => s.ExamDistributionMode).SingleAsync(ct);
-        var slots = await db.RealExamSessionShifts.AsNoTracking().Where(s => s.SessionId == sessionId)
+        var slots = await db.RealExamSessionShifts.AsNoTracking()
+            .Where(s => s.SessionId == sessionId && s.Status != "cancelled")
             .Select(s => new { s.Id, Start = s.OriginalStartTime ?? s.StartTime, End = s.OriginalEndTime ?? s.EndTime })
             .ToDictionaryAsync(s => s.Id, s => new Slot(s.Start, s.End), ct);
         var sets = await OfficialExamHandedOverSetResolver.GetActiveSessionSetsAsync(db, sessionId, ct);

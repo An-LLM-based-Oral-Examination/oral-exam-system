@@ -1406,6 +1406,8 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
 
                 var slotArchetypeCode = activeTypesById[slIn.QuestionTypeId].ArchetypeCode;
                 var isTextWritingSlot = string.Equals(slotArchetypeCode, QuestionArchetype.TextWriting, StringComparison.OrdinalIgnoreCase);
+                var isFixedSingleRecordingSlot = isTextWritingSlot
+                    || string.Equals(slotArchetypeCode, QuestionArchetype.AiRoleplay, StringComparison.OrdinalIgnoreCase);
 
                 var slotEntity = new ExamStructureSlot
                 {
@@ -1433,7 +1435,7 @@ public sealed class SaveOfficialBlueprintCommandHandler(IApplicationDbContext db
                     ContextSourceSlot = contextSourceEntity,
                     GradingMode = slotPlan.ResolvedGradingMode,
                     MaxAudioPlays = slIn.MaxAudioPlays,
-                    MaxReRecordings = isTextWritingSlot ? 0 : slIn.MaxReRecordings,
+                    MaxReRecordings = isFixedSingleRecordingSlot ? 0 : slIn.MaxReRecordings,
                     AllowRecordingPlayback = !isTextWritingSlot && slIn.AllowRecordingPlayback,
                     AllowNotepad = slIn.AllowNotepad,
                     KeepStimulusVisible = slIn.KeepStimulusVisible,

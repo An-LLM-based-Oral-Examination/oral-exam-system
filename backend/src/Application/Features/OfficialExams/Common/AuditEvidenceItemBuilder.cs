@@ -14,6 +14,20 @@ namespace OralExamination.Application.Features.OfficialExams.Common;
 
 internal static class AuditEvidenceItemBuilder
 {
+    internal static string? SanitizeDisplayedSuspiciousReason(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var cleaned = raw
+            .Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(part => !string.Equals(part, PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        return cleaned.Length == 0 ? null : string.Join(" | ", cleaned);
+    }
+
     // Suppress only the old, synthetic blank flag. Preserve real evidence and combined reasons.
     internal static bool IsLegacyBlank(ExamQuestionSubmission submission) =>
         submission.SuspiciousReason == "Sinh viên bỏ trống không trả lời câu hỏi này (0.0/10.0 điểm)."
@@ -420,6 +434,9 @@ internal static class AuditEvidenceItemBuilder
                 || (!string.IsNullOrWhiteSpace(sub.SuspiciousReason)
                     && sub.SuspiciousReason.Contains(PronunciationAssessmentStatuses.NoSpeechMarker, StringComparison.OrdinalIgnoreCase));
 
+            var isOversizedAudio = !string.IsNullOrWhiteSpace(sub.SuspiciousReason)
+                && sub.SuspiciousReason.Contains(PronunciationAssessmentStatuses.OversizedAudioMarker, StringComparison.OrdinalIgnoreCase);
+
             var status = PronunciationAssessmentStatuses.Resolve(
                 hasAssessment: sub.PronunciationAssessment is not null,
                 serviceEnabledForCourse: pronunciationServiceEnabled,
@@ -430,6 +447,7 @@ internal static class AuditEvidenceItemBuilder
                 gradingStatus: sub.GradingStatus,
                 transcript: sub.TranscriptWhisper,
                 suspiciousReason: sub.SuspiciousReason,
+                isOversizedAudio: isOversizedAudio,
                 isExplicitNoSpeech: isExplicitNoSpeech);
             pronunciationStatusBySubmissionId[sub.Id] = status;
             return status;
@@ -693,7 +711,9 @@ internal static class AuditEvidenceItemBuilder
                 ConfidenceScore = mainEval?.ConfidenceScore,
                 RequiresPronunciationReview = main.RequiresPronunciationReview,
                 IsSuspicious = !legacyBlank && main.IsSuspicious,
-                SuspiciousReason = legacyBlank ? null : main.SuspiciousReason,
+                SuspiciousReason = legacyBlank
+                    ? null
+                    : SanitizeDisplayedSuspiciousReason(main.SuspiciousReason),
                 FinalScore = rawMainFinal,
                 CotTrace = mainEval?.CotTrace,
                 DualModelGrading = DualModelGradingTraceParser.TryParse(mainEval?.CotTrace),
@@ -847,7 +867,7 @@ internal static class AuditEvidenceItemBuilder
             isSuspicious = true;
             suspiciousReason = orderedSubmissions
                 .Where(s => s.IsSuspicious && !IsLegacyBlank(s))
-                .Select(s => s.SuspiciousReason)
+                .Select(s => SanitizeDisplayedSuspiciousReason(s.SuspiciousReason))
                 .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
                 ?? "Bài nộp bị đánh dấu nghi ngờ trong quá trình chấm.";
         }
