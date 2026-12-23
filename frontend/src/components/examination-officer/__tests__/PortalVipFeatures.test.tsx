@@ -147,7 +147,7 @@ describe('PortalCommandPalette & VIP Primitives', () => {
         isGradesPublished
       />,
     )
-    expect(screen.getByText('5/5 bước')).toBeInTheDocument()
+    expect(screen.getByText('✓ Hoàn tất 5/5')).toBeInTheDocument()
   })
 
   it('renders RoleAvatar with Vietnamese initials and distinct role styling', () => {

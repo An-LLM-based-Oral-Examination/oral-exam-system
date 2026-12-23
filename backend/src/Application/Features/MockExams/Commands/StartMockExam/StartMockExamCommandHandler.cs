@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.AcademicHierarchy;
@@ -317,11 +318,9 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             .Select(c => c.Value)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-            ? Math.Clamp(parsedBuffer, 10, 300)
-            : (course.TranscriptBufferSeconds > 0
-                ? Math.Clamp(course.TranscriptBufferSeconds, 10, 300)
-                : 60);
+        var transcriptBufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+            course.TranscriptBufferSeconds,
+            sysBufferStr);
 
         var maxFollowUps = request.HasFollowUp
             ? Math.Clamp(course.MaxFollowUpQuestions > 0 ? course.MaxFollowUpQuestions : 2, 1, 5)
@@ -346,7 +345,8 @@ public sealed class StartMockExamCommandHandler : IRequestHandler<StartMockExamC
             MaxFollowUps: maxFollowUps,
             ServerNowUtc: now,
             RemainingSeconds: remainingSeconds,
-            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code, course.Code)
+            EnglishStt: SpeechCourseLanguage.UsesEnglishStt(course.AcademicProgram?.Code, course.Code),
+            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(course.ExamInputMode)
         );
 
         return Result<StartMockExamResponse>.Success(response);

@@ -3,13 +3,11 @@ import { drawerButtons } from '@/design/drawerButtons'
 import { StatusTabs } from '@/components/common/StatusTabs'
 import { ds } from '@/design/system'
 import { RefreshButton } from '@/components/common/RefreshButton'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Award,
   Bell,
-  ChevronDown,
-  ChevronUp,
   CheckCheck,
   FileText,
   LoaderCircle,
@@ -134,6 +132,23 @@ export function StudentNotificationDrawer(props: StudentNotificationDrawerProps)
   return <NotificationCenterContent {...props} />
 }
 
+function summarizeNotificationMessage(notification: StudentNotification): string | null {
+  const message = notification.message.trim()
+  if (!message) return null
+
+  const normalizedType = notification.type.trim().toUpperCase()
+  const withoutDetailedReason = normalizedType.startsWith('APPEAL_')
+    ? message.replace(/\s+(?:Lý do|Nội dung|Chi tiết)\s*:[\s\S]*$/i, '')
+    : message
+  const withoutFollowUpInstructions = withoutDetailedReason.replace(
+    /\s+(?:Bạn có thể|Vui lòng|Hãy)\b[\s\S]*$/iu,
+    '',
+  )
+  const firstSentence = withoutFollowUpInstructions.match(/^.*?[.!?](?=\s|$)/u)?.[0]
+
+  return (firstSentence ?? withoutFollowUpInstructions).trim()
+}
+
 interface NotificationCardProps {
   notification: StudentNotification
   nowMs: number
@@ -149,83 +164,36 @@ function NotificationCard({
   onSelect,
   onMarkRead,
 }: NotificationCardProps) {
-  const [isExpanded, setIsExpanded] = useState(false)
-  const [hasOverflow, setHasOverflow] = useState(false)
-  const titleRef = useRef<HTMLSpanElement>(null)
-  const messageRef = useRef<HTMLSpanElement>(null)
-  const contentId = useId()
   const displayedTitle = formatReadableMessage(notification.title)
-  const displayedMessage = notification.message
-    ? formatReadableMessage(notification.message)
-    : null
-
-  useLayoutEffect(() => {
-    if (isExpanded) return
-
-    const measureOverflow = () => {
-      const hasOverflowingText = [titleRef.current, messageRef.current].some((element) => {
-        if (!element) return false
-
-        const range = document.createRange()
-        if (typeof range.getClientRects !== 'function') return false
-        range.selectNodeContents(element)
-        const linePositions = new Set(
-          Array.from(range.getClientRects()).map((rectangle) => Math.round(rectangle.top)),
-        )
-        return linePositions.size > 2
-      })
-      setHasOverflow((current) => (current === hasOverflowingText ? current : hasOverflowingText))
-    }
-
-    measureOverflow()
-
-    const resizeObserver =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureOverflow)
-    if (resizeObserver) {
-      if (titleRef.current) resizeObserver.observe(titleRef.current)
-      if (messageRef.current) resizeObserver.observe(messageRef.current)
-    }
-    window.addEventListener('resize', measureOverflow)
-
-    return () => {
-      resizeObserver?.disconnect()
-      window.removeEventListener('resize', measureOverflow)
-    }
-  }, [displayedMessage, displayedTitle, isExpanded])
-
+  const conciseMessage = summarizeNotificationMessage(notification)
+  const displayedMessage = conciseMessage ? formatReadableMessage(conciseMessage) : null
   const { Icon, iconWrapClass } = resolveNotificationCategoryVisual(notification.type)
   const fullTime = formatFullCreatedAt(notification.createdAt)
   const relativeTime = formatRelativeCreatedAt(notification.createdAt, nowMs)
   const cardToneClass = notification.isRead
     ? 'border-transparent bg-white hover:bg-[#F7FAFD]'
     : 'border-[#D6E6F7] bg-[#EEF5FC] hover:bg-[#E4F0FB]'
-  const titleClassName = `min-w-0 flex-1 text-left text-[13px] leading-5 font-bold text-[#0F2854] text-wrap [overflow-wrap:anywhere] ${isExpanded ? '' : 'line-clamp-2'}`
-  const messageClassName = `mt-2 block w-full text-left text-xs leading-[18px] text-[#334155] text-wrap [overflow-wrap:anywhere] ${isExpanded ? '' : 'line-clamp-2'}`
 
-  const titleAndMessage = (
+  const notificationContent = (
     <>
-      <span className={`flex w-full items-center gap-2.5 ${notification.isRead ? '' : 'pr-4'}`}>
+      <span className={'flex w-full items-center gap-2.5 ' + (notification.isRead ? '' : 'pr-4')}>
         <span
-          className={`grid size-9 shrink-0 place-items-center rounded-full ${iconWrapClass}`}
+          className={'grid size-9 shrink-0 place-items-center rounded-full ' + iconWrapClass}
           aria-hidden="true"
         >
           <Icon className="size-[17px]" strokeWidth={1.9} />
         </span>
-        <span ref={titleRef} className={titleClassName}>
+        <span className="line-clamp-2 min-w-0 flex-1 text-left text-[13px] leading-5 font-bold text-[#0F2854] text-wrap [overflow-wrap:anywhere]">
           {displayedTitle}
         </span>
       </span>
 
       {displayedMessage ? (
-        <span ref={messageRef} className={messageClassName}>
+        <span className="mt-2 block w-full text-left text-xs leading-[18px] text-[#334155] text-wrap [overflow-wrap:anywhere]">
           {displayedMessage}
         </span>
       ) : null}
-    </>
-  )
-  const notificationContent = (
-    <>
-      {titleAndMessage}
+
       <span className="mt-2 flex w-full flex-wrap items-center gap-2 text-xs text-[#64748B]">
         <time dateTime={notification.createdAt} title={fullTime}>
           {relativeTime}
@@ -240,49 +208,24 @@ function NotificationCard({
   )
 
   return (
-    <article className={`relative rounded-2xl border px-3.5 py-3 text-left transition ${cardToneClass}`}>
-      <div id={contentId}>
-        {navigable ? (
-          <button
-            type="button"
-            onClick={() => onSelect(notification)}
-            className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
-          >
-            {notificationContent}
-          </button>
-        ) : (
-          <div>{notificationContent}</div>
-        )}
-      </div>
+    <article className={'relative rounded-2xl border px-3.5 py-3 text-left transition ' + cardToneClass}>
+      {navigable ? (
+        <button
+          type="button"
+          onClick={() => onSelect(notification)}
+          className="block w-full text-left focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
+        >
+          {notificationContent}
+        </button>
+      ) : (
+        <div>{notificationContent}</div>
+      )}
 
       {!notification.isRead ? (
         <span
           className="pointer-events-none absolute top-3.5 right-3.5 size-2.5 rounded-full bg-[#1C4D8D] ring-2 ring-[#EEF5FC]"
           aria-hidden="true"
         />
-      ) : null}
-
-      {hasOverflow ? (
-        <div className="mt-1 flex w-full justify-end">
-          <button
-            type="button"
-            aria-expanded={isExpanded}
-            aria-controls={contentId}
-            aria-label={`${isExpanded ? 'Thu gọn' : 'Xem thêm'} nội dung thông báo: ${notification.title}`}
-            onClick={() => setIsExpanded((current) => !current)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-1 text-[11px] font-bold text-[#1C4D8D] transition hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-[#1C4D8D]"
-          >
-            {isExpanded ? (
-              <>
-                Thu gọn <ChevronUp className="size-3.5" aria-hidden="true" />
-              </>
-            ) : (
-              <>
-                Xem thêm <ChevronDown className="size-3.5" aria-hidden="true" />
-              </>
-            )}
-          </button>
-        </div>
       ) : null}
 
       {!navigable && !notification.isRead && onMarkRead ? (

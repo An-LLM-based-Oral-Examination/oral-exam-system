@@ -84,7 +84,7 @@ it('shows archived recording cases as read-only history and excludes them from f
     { ...blocked, kind: 'RECORDING_REFUND', status: 'RECORDING_GRANTED', bucket: 'done' },
   ])
   open()
-  await screen.findByText('Không có yêu cầu phù hợp.')
+  await screen.findByText('Không có sự cố chờ xử lý')
   fireEvent.click(screen.getByRole('tab', { name: /Lịch sử/ }))
   await screen.findByText('SV2')
   fireEvent.click(screen.getByText('Tất cả loại'))
@@ -140,7 +140,7 @@ it('retains live search when events arrive and opens history including closed sh
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'sv2' } })
   vi.mocked(listIncidents).mockResolvedValue([{ ...blocked, bucket: 'done', status: 'RESUMED' }])
   window.dispatchEvent(new Event('oes:incidents'))
-  await screen.findByText('Không có yêu cầu phù hợp.')
+  await screen.findByText('Không tìm thấy yêu cầu phù hợp')
   fireEvent.click(screen.getByRole('tab', { name: /Lịch sử/ }))
   await screen.findByText('SV2')
   expect(listIncidents).toHaveBeenLastCalledWith(true)

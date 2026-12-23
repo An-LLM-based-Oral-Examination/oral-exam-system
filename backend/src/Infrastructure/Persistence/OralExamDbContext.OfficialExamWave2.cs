@@ -191,7 +191,7 @@ public partial class OralExamDbContext
                     "follow_up_generation_status IS NULL OR follow_up_generation_status IN ('PROCESSING', 'GENERATED', 'SKIPPED_SYSTEM_ERROR', 'SKIPPED_NO_FOLLOWUP')");
                 t.HasCheckConstraint(
                     "ck_exam_question_submissions_follow_up_compensated_seconds",
-                    "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 15");
+                    "follow_up_compensated_seconds >= 0 AND follow_up_compensated_seconds <= 27");
             });
 
             entity.Property(e => e.IsFollowUp).HasColumnName("is_follow_up").HasDefaultValue(false).IsRequired();

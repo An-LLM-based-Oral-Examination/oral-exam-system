@@ -47,7 +47,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
     }
 
     private static async Task<(User Officer, User Examiner, User Student, RealExamSessionShift Shift, StudentExamTicket Ticket, ExamQuestion Q1, ExamQuestion Q2, RubricCriterion C1)> SeedTwoQuestionExamAsync(
-        OralExamDbContext context)
+        OralExamDbContext context, int? roleplayTakes = null)
     {
         var officer = new User { Id = Guid.NewGuid(), Email = "eo.fu@fpt.edu.vn", FullName = "Khảo thí", Role = UserRole.ExaminationOfficer, IsActive = true };
         var examiner = new User { Id = Guid.NewGuid(), Email = "examiner.fu@fpt.edu.vn", FullName = "Giám khảo", Role = UserRole.Lecturer, IsActive = true };
@@ -59,6 +59,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
+            ArchetypeCode = roleplayTakes.HasValue ? QuestionArchetype.AiRoleplay : QuestionArchetype.OralStandard,
             Code = "CONCEPT",
             Name = "Lý thuyết trọng tâm",
             DisplayOrder = 1,
@@ -92,6 +93,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
             StructureId = structure.Id,
             SlotOrderInSection = 1,
             GlobalOrderIndex = 1,
+            MaxReRecordings = (roleplayTakes ?? 2) - 1,
             QuestionTypeId = questionType.Id,
             Difficulty = "medium",
             MaxPoints = 5.00m,
@@ -171,6 +173,7 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
             SeatNumber = 7,
             Status = ExamTicketStatus.InProgress,
             DeviceId = DeviceId,
+            ExamDeadlineUtc = roleplayTakes.HasValue ? DateTime.UtcNow.AddMinutes(10) : null,
             DeviceLockedAt = DateTime.UtcNow.AddMinutes(-15),
             DeviceSessionTokenHash = OfficialExamDeviceGuard.HashSessionToken(SessionToken)
         };
@@ -255,6 +258,54 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         replay.Value.Outcome.Should().Be(outcome);
         ai.Verify(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()),
             serviceAvailable ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    public async Task Roleplay_RetriesSameChosenTurn_ThenReviewsOrContinues(int takes, bool succeeds)
+    {
+        await using var db = CreateDbContext();
+        var (_, _, student, _, ticket, question, _, _) = await SeedTwoQuestionExamAsync(db, takes);
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = question.Id,
+            TranscriptWhisper = "I need to repair my laptop before Monday, can you help me?",
+            GradingStatus = "pending", RecordingFinalized = true, RecordingCount = takes, SelectedTakeNumber = 1
+        };
+        db.ExamQuestionSubmissions.Add(submission);
+        var job = new GradingJob { Id = Guid.NewGuid(), SubmissionId = submission.Id, Status = "pending" };
+        db.GradingJobs.Add(job);
+        await db.SaveChangesAsync();
+        var ai = new Mock<IAiGradingService>();
+        var attempts = 0;
+        ai.Setup(a => a.GradeAnswerAsync(It.IsAny<AiGradingRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() => ++attempts < 3 || !succeeds
+                ? Task.FromException<AiGradingResult>(new System.Net.Http.HttpRequestException("temporary failure"))
+                : Task.FromResult(new AiGradingResult { Score = 8m, FollowUpPrompt = "What is the exact model of your laptop?" }));
+        var handler = new GenerateOfficialExamFollowUpCommandHandler(db, ai.Object);
+        var command = new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken);
+        var result = await handler.Handle(command, default);
+        result.IsSuccess.Should().BeTrue(result.Error);
+        result.Value.HasMoreFollowUp.Should().Be(succeeds);
+        var deadline = ticket.ExamDeadlineUtc;
+        var replay = await handler.Handle(command, default);
+        replay.Value.HasMoreFollowUp.Should().Be(succeeds);
+        attempts.Should().Be(3);
+        ticket.ExamDeadlineUtc.Should().Be(deadline);
+        submission.SelectedTakeNumber.Should().Be(1);
+        submission.RecordingCount.Should().Be(takes);
+        submission.FollowUpCompensatedSeconds.Should().BePositive();
+        if (!succeeds)
+        {
+            submission.GradingStatus.Should().Be("failed");
+            submission.AiScore.Should().BeNull();
+            submission.FinalScore.Should().BeNull();
+            job.Status.Should().Be("completed");
+            job.LastError.Should().Contain("FOLLOW_UP_UNAVAILABLE");
+        }
     }
 
     [Fact]

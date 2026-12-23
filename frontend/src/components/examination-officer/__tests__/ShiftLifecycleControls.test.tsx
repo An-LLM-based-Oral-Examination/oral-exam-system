@@ -934,10 +934,10 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       </MemoryRouter>,
     )
 
-    const reassignBtn = await screen.findByRole('button', { name: /Đổi Giám thị \/ Giám khảo/i })
+    const reassignBtn = await screen.findByRole('button', { name: /Đổi giám khảo hậu kiểm/i })
     fireEvent.click(reassignBtn)
 
-    const dialog = await screen.findByRole('dialog', { name: /Đổi Giám thị \/ Giám khảo/i })
+    const dialog = await screen.findByRole('dialog', { name: /Đổi giám khảo hậu kiểm/i })
     expect(dialog.querySelector('#reassign-shift-proctor')).toBeDisabled()
     expect(dialog.querySelector('#reassign-shift-examiner')).toBeEnabled()
   })

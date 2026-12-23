@@ -250,31 +250,29 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     render(<ExaminationOfficerDlqPage />)
 
     const tabsNav = await screen.findByRole(
-      'tablist',
+      'group',
       { name: 'Lọc trạng thái bài chấm' },
       { timeout: 3000 },
     )
-    const tabs = within(tabsNav).getAllByRole('tab')
+    const tabs = within(tabsNav).getAllByRole('button')
     expect(tabs.map((tab) => tab.textContent?.replace(/\d+/g, '').trim())).toEqual([
       'Chờ xử lý',
       'Đã xử lý',
-      'Đã bỏ qua',
+      'Cần can thiệp',
       'Tất cả',
     ])
 
     await waitFor(() =>
-      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith('pending'),
+      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith(),
     )
 
-    fireEvent.click(within(tabsNav).getByRole('tab', { name: /Đã bỏ qua/ }))
-    await waitFor(() =>
-      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith('abandoned'),
-    )
+    const abandonedBtn = within(tabsNav).getByRole('button', { name: /Cần can thiệp/ })
+    fireEvent.click(abandonedBtn)
+    expect(abandonedBtn).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(within(tabsNav).getByRole('tab', { name: /Tất cả/ }))
-    await waitFor(() =>
-      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith(undefined),
-    )
+    const allBtn = within(tabsNav).getByRole('button', { name: /Tất cả/ })
+    fireEvent.click(allBtn)
+    expect(allBtn).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('wires CandidateRosterImportPanel and lets EO submit RequestExamPreparation from ExaminationOfficerExamDetailPage', async () => {
@@ -1065,27 +1063,27 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </StrictMode>,
     )
 
-    // Auto-filled on mount: prioritizes non-busy proctor-2 first and avoids busy Phòng 101
+    // Auto-filled on mount: prioritizes non-busy proctor-2 first and avoids busy Phòng 101 & busy proctor-1
     expect((screen.getByLabelText('Tên phòng 1') as HTMLSelectElement).value).toBe('Phòng 102')
     expect((screen.getByLabelText('Tên phòng 2') as HTMLSelectElement).value).toBe('Phòng 103')
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
-    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('proctor-1')
+    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
     expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
     expect(screen.getAllByRole('option', { name: /Giám thị 1.*Bận ca khác cùng giờ/i }).length).toBeGreaterThan(0)
 
-    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 3 slots & reports 1 shortage
+    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 2 non-busy slots & reports 2 shortages
     fireEvent.change(screen.getByLabelText('Giám thị phòng 1'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i }))
 
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
-    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('proctor-1')
+    expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
     expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
     expect(
-      screen.getByText(/Đã tự điền 3 vị trí\. Còn 1 vị trí chưa đủ Giám thị\/Giám khảo/i),
+      screen.getByText(/Đã tự điền 2 vị trí\. Còn 2 vị trí chưa đủ Giám thị\/Giám khảo/i),
     ).toBeInTheDocument()
 
     // Verify capacity upper bound is 40 seats (not 24)

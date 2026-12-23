@@ -25,6 +25,7 @@ import { examPreparationService } from '@/services/examPreparation.service'
 import type { SemesterCourseOffering, SemesterOption } from '@/types/class.types'
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type {
+  BusyScheduleShift,
   CandidateImportPreviewResponse,
   CreateOfficialExamSessionRequest,
   ExamAttemptType,
@@ -71,7 +72,10 @@ import {
   getDefaultShiftWindow,
   getLocalTodayDate,
   INITIAL_CREATE_SHIFT_FORM,
+  isShiftWindowInsideSemester,
   resolveShiftStaffPools,
+  suggestNextShiftGroupName,
+  suggestNextShiftWindowFromExisting,
   toUtcIso,
   type CreateShiftFormState,
   type CreatedShiftNotice,
@@ -200,6 +204,92 @@ interface CourseWorkspaceSummary {
   labList: string[]
 }
 
+type CourseSortMode = 'PRIORITY' | 'NEXT_EXAM' | 'CODE_ASC' | 'CODE_DESC'
+
+function getCourseExamActivity(course: CourseWorkspaceSummary, shiftsBySessionId: Map<string, ExamShift[]>, now: number) {
+  const courseShifts = course.sessions.flatMap((session) => shiftsBySessionId.get(session.id) ?? [])
+  const hasLiveShift =
+    courseShifts.some((shift) => shift.status.trim().toLowerCase() === 'in_progress') ||
+    course.sessions.some((session) =>
+      ['in_progress', 'grading', 'auditing'].includes(session.status.trim().toLowerCase()),
+    )
+  const hasUpcomingSessionNeedingSets = course.sessions.some((session) => {
+    const startsAt = Date.parse(session.examDate)
+    return (
+      session.status.trim().toLowerCase() === 'scheduled' &&
+      Number.isFinite(startsAt) &&
+      startsAt >= now &&
+      typeof session.requiredSetCount === 'number' &&
+      (session.handedOverSetCount ?? 0) < session.requiredSetCount
+    )
+  })
+  const nextScheduledShift = courseShifts.reduce((nextTimestamp, shift) => {
+    if (shift.status.trim().toLowerCase() !== 'scheduled') return nextTimestamp
+    const startsAt = Date.parse(shift.startTime)
+    return Number.isFinite(startsAt) && startsAt >= now
+      ? Math.min(nextTimestamp, startsAt)
+      : nextTimestamp
+  }, Number.POSITIVE_INFINITY)
+  const nextScheduledSession = course.sessions.reduce((nextTimestamp, session) => {
+    if (session.status.trim().toLowerCase() !== 'scheduled') return nextTimestamp
+    const startsAt = Date.parse(session.examDate)
+    return Number.isFinite(startsAt) && startsAt >= now
+      ? Math.min(nextTimestamp, startsAt)
+      : nextTimestamp
+  }, Number.POSITIVE_INFINITY)
+
+  return {
+    priority: hasLiveShift
+      ? 0
+      : hasUpcomingSessionNeedingSets
+        ? 1
+        : Number.isFinite(nextScheduledShift)
+          ? 2
+          : Number.isFinite(nextScheduledSession)
+            ? 3
+            : course.activeRoomCount > 0
+              ? 4
+              : course.sessions.length > 0
+                ? 5
+                : course.handedOverSets > 0
+                  ? 6
+                  : 7,
+    nextExamAt: Math.min(nextScheduledShift, nextScheduledSession),
+  }
+}
+
+function getEffectiveSessionStatus(
+  session: OfficialExamSession,
+  sessionShifts: ExamShift[],
+  now: number,
+): string {
+  const sessionStatus = session.status.trim().toLowerCase()
+  if (sessionStatus !== 'scheduled' || sessionShifts.length === 0) return sessionStatus
+
+  if (sessionShifts.some((shift) => shift.status.trim().toLowerCase() === 'in_progress')) {
+    return 'in_progress'
+  }
+  if (sessionShifts.every((shift) => shift.status.trim().toLowerCase() === 'completed')) {
+    return 'completed'
+  }
+
+  const scheduledShifts = sessionShifts.filter(
+    (shift) => shift.status.trim().toLowerCase() === 'scheduled',
+  )
+  const containsOtherShiftStates = sessionShifts.some((shift) => {
+    const shiftStatus = shift.status.trim().toLowerCase()
+    return shiftStatus !== 'scheduled' && shiftStatus !== 'completed'
+  })
+  const scheduledShiftsArePastDue =
+    scheduledShifts.length > 0 &&
+    !containsOtherShiftStates &&
+    scheduledShifts.every((shift) => {
+      const endTimestamp = Date.parse(shift.extendedEndTime || shift.endTime)
+      return Number.isFinite(endTimestamp) && endTimestamp < now
+    })
+  return scheduledShiftsArePastDue ? 'overdue' : sessionStatus
+}
+
 function deriveCourseCodeFromTitle(title: string | null | undefined, fallbackId: string): string {
   const trimmed = (title ?? '').trim()
   if (!trimmed) return fallbackId
@@ -230,6 +320,7 @@ export function ExaminationOfficerExamManagementPage() {
   const [isSemesterPrepOpen, setIsSemesterPrepOpen] = useState(false)
   const [courseSearch, setCourseSearch] = useState('')
   const [courseStatusFilter, setCourseStatusFilter] = useState<'ALL' | 'WITH_SESSIONS' | 'NO_SESSIONS'>('ALL')
+  const [courseSortMode, setCourseSortMode] = useState<CourseSortMode>('PRIORITY')
   const [sessionSearch, setSessionSearch] = useState('')
   const [attemptFilter, setAttemptFilter] = useState<'ALL' | 'FE' | 'RE'>('ALL')
   const selectedCourseWorkspaceId = searchParams.get('course')?.trim() ?? ''
@@ -255,6 +346,11 @@ export function ExaminationOfficerExamManagementPage() {
     offerings: SemesterCourseOffering[]
     eligibleCourses: SemesterEligibleExamCourse[]
   } | null>(null)
+  const [busySchedulesState, setBusySchedulesState] = useState<{
+    semesterId: string
+    items: BusyScheduleShift[]
+  } | null>(null)
+  const busySchedulesEpochRef = useRef(0)
   const lecturerRequestVersion = useRef(0)
   const offeringsEpochRef = useRef(0)
   const modalOfferingsEpochRef = useRef(0)
@@ -381,6 +477,105 @@ export function ExaminationOfficerExamManagementPage() {
       : 0
   }, [activeShiftsBySessionId, selectedAttemptSession])
 
+  const effectiveBusySchedules = useMemo(
+    () =>
+      isCreateShiftOpen &&
+      shiftForm.semesterId &&
+      busySchedulesState?.semesterId === shiftForm.semesterId
+        ? busySchedulesState.items
+        : [],
+    [busySchedulesState, isCreateShiftOpen, shiftForm.semesterId],
+  )
+
+  useEffect(() => {
+    if (
+      !isCreateShiftOpen ||
+      !shiftForm.semesterId ||
+      typeof officialExamService.getBusySchedules !== 'function'
+    ) {
+      return
+    }
+    const targetSemesterId = shiftForm.semesterId
+    const epoch = ++busySchedulesEpochRef.current
+    const controller = new AbortController()
+    void Promise.resolve(
+      officialExamService.getBusySchedules({ semesterId: targetSemesterId }, controller.signal),
+    )
+      .then((items) => {
+        if (epoch !== busySchedulesEpochRef.current || controller.signal.aborted) return
+        setBusySchedulesState({
+          semesterId: targetSemesterId,
+          items: Array.isArray(items) ? items : [],
+        })
+      })
+      .catch(() => {
+        if (epoch !== busySchedulesEpochRef.current || controller.signal.aborted) return
+        setBusySchedulesState({ semesterId: targetSemesterId, items: [] })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [isCreateShiftOpen, shiftForm.semesterId])
+
+  const buildInitialFormForAttempt = useCallback(
+    (
+      semester: SemesterOption | undefined,
+      courseId: string,
+      attemptType: ExamAttemptType,
+      preferredDurationMinutes?: number | null,
+    ): CreateShiftFormState => {
+      const baseForm = withDefaultRoomNames(createInitialShiftForm(semester))
+      const matchingSession =
+        courseId
+          ? sessions.find(
+              (session) =>
+                session.courseId === courseId &&
+                (!semester?.id || !session.semesterId || session.semesterId === semester.id) &&
+                (session.examAttemptType ?? 'FE') === attemptType &&
+                session.status.trim().toLowerCase() === 'scheduled',
+            ) ?? null
+          : null
+      const existingSessionShifts = matchingSession
+        ? activeShiftsBySessionId.get(matchingSession.id) ?? []
+        : []
+      if (existingSessionShifts.length === 0) {
+        return {
+          ...baseForm,
+          semesterId: semester?.id ?? '',
+          courseId,
+          examAttemptType: attemptType,
+          sessionId: matchingSession?.id ?? '',
+        }
+      }
+      const nextShiftName = suggestNextShiftGroupName(existingSessionShifts)
+      const durationMinutes =
+        preferredDurationMinutes ?? matchingSession?.blueprintDurationMinutes ?? 60
+      const nextWindow = suggestNextShiftWindowFromExisting(
+        existingSessionShifts,
+        durationMinutes,
+        semester,
+      )
+      return {
+        ...baseForm,
+        semesterId: semester?.id ?? '',
+        courseId,
+        examAttemptType: attemptType,
+        sessionId: matchingSession?.id ?? '',
+        shifts: baseForm.shifts.map((shift, idx) =>
+          idx === 0
+            ? {
+                ...shift,
+                shiftName: nextShiftName,
+                startTime: nextWindow.startTime,
+                endTime: nextWindow.endTime,
+              }
+            : shift,
+        ),
+      }
+    },
+    [activeShiftsBySessionId, sessions],
+  )
+
   const selectedAttemptPreparation = useMemo(() => {
     const matching = selectedCourseSessions.filter(
       (session) => (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType,
@@ -506,9 +701,7 @@ export function ExaminationOfficerExamManagementPage() {
       }
     }
 
-    return Array.from(map.values()).sort((a, b) =>
-      a.courseCode.localeCompare(b.courseCode, 'vi', { sensitivity: 'base' }),
-    )
+    return Array.from(map.values())
   }, [
     activeShiftsBySessionId,
     eligibleCourses,
@@ -528,7 +721,7 @@ export function ExaminationOfficerExamManagementPage() {
 
   const visibleCourseWorkspaces = useMemo(() => {
     const normalizedSearch = courseSearch.trim().toLowerCase()
-    return courseWorkspaces.filter((course) => {
+    const filteredCourses = courseWorkspaces.filter((course) => {
       if (courseStatusFilter === 'WITH_SESSIONS' && course.sessions.length === 0) return false
       if (courseStatusFilter === 'NO_SESSIONS' && course.sessions.length > 0) return false
       if (!normalizedSearch) return true
@@ -543,7 +736,26 @@ export function ExaminationOfficerExamManagementPage() {
         .toLowerCase()
       return searchable.includes(normalizedSearch)
     })
-  }, [courseSearch, courseStatusFilter, courseWorkspaces])
+    const compareCourseCodes = (first: CourseWorkspaceSummary, second: CourseWorkspaceSummary) =>
+      first.courseCode.localeCompare(second.courseCode, 'vi', { sensitivity: 'base' })
+
+    return [...filteredCourses].sort((first, second) => {
+      if (courseSortMode === 'CODE_ASC') return compareCourseCodes(first, second)
+      if (courseSortMode === 'CODE_DESC') return compareCourseCodes(second, first)
+
+      const firstActivity = getCourseExamActivity(first, shiftsBySessionId, referenceTimestamp)
+      const secondActivity = getCourseExamActivity(second, shiftsBySessionId, referenceTimestamp)
+      if (courseSortMode === 'NEXT_EXAM') {
+        const nextExamDifference = firstActivity.nextExamAt - secondActivity.nextExamAt
+        return nextExamDifference || compareCourseCodes(first, second)
+      }
+
+      const priorityDifference = firstActivity.priority - secondActivity.priority
+      if (priorityDifference !== 0) return priorityDifference
+      const nextExamDifference = firstActivity.nextExamAt - secondActivity.nextExamAt
+      return nextExamDifference || compareCourseCodes(first, second)
+    })
+  }, [courseSearch, courseSortMode, courseStatusFilter, courseWorkspaces, referenceTimestamp, shiftsBySessionId])
 
   const scopedCourseSessions = useMemo(
     () =>
@@ -586,10 +798,13 @@ export function ExaminationOfficerExamManagementPage() {
       totalCourses: courseWorkspaces.length,
       totalSessions: baseSessions.length,
       totalRooms: scopedActiveShifts.length,
-      upcoming: scopedActiveShifts.filter((shift) => {
-        const timestamp = new Date(shift.startTime).getTime()
-        return Number.isFinite(timestamp) && timestamp > referenceTimestamp
-      }).length,
+      inProgressSessions: baseSessions.filter((session) =>
+        getEffectiveSessionStatus(
+          session,
+          activeShiftsBySessionId.get(session.id) ?? [],
+          referenceTimestamp,
+        ) === 'in_progress',
+      ).length,
       published: scopedActiveShifts.filter(
         (shift) => shift.isExamPublished || shift.status.toUpperCase() === 'PUBLISHED',
       ).length,
@@ -597,6 +812,7 @@ export function ExaminationOfficerExamManagementPage() {
   }, [
     activeFilterSemester,
     activeShifts,
+    activeShiftsBySessionId,
     courseWorkspaces.length,
     referenceTimestamp,
     scopedCourseSessions,
@@ -1028,11 +1244,7 @@ export function ExaminationOfficerExamManagementPage() {
     void cleanupOrphanInlineSession()
     const nextSemester = semesters.find((item) => item.id === semesterId)
     const lockedId = selectedCourseWorkspaceId || ''
-    setShiftForm({
-      ...withDefaultRoomNames(createInitialShiftForm(nextSemester)),
-      semesterId,
-      courseId: lockedId,
-    })
+    setShiftForm(buildInitialFormForAttempt(nextSemester, lockedId, shiftForm.examAttemptType))
     setModalOfferingsError('')
     setError('')
     resetCandidateImport()
@@ -1073,22 +1285,30 @@ export function ExaminationOfficerExamManagementPage() {
   const handleCourseChange = useCallback(
     (courseId: string) => {
       const chosenOffering = activeModalOfferings.find((item) => item.courseId === courseId)
+      const chosenEligible = activeModalEligibleCourses.find((item) => item.courseId === courseId)
       const activeSem = semesters.find((item) => item.id === shiftForm.semesterId)
-      const freshForm = withDefaultRoomNames(createInitialShiftForm(activeSem))
       void cleanupOrphanInlineSession()
       resetCandidateImport()
       resetCreationProgress()
-      setShiftForm((current) => ({
-        ...freshForm,
-        semesterId: current.semesterId,
-        courseId,
-        examAttemptType: current.examAttemptType,
-        sessionId: '',
-      }))
+      setShiftForm((current) => {
+        const nextForm = buildInitialFormForAttempt(
+          activeSem,
+          courseId,
+          current.examAttemptType,
+          chosenEligible?.activeExamStructureDurationMinutes,
+        )
+        return {
+          ...nextForm,
+          semesterId: current.semesterId,
+          examBlock: current.examBlock,
+        }
+      })
       void loadCourseLecturers(courseId, shiftForm.semesterId, chosenOffering?.academicProgramId)
     },
     [
+      activeModalEligibleCourses,
       activeModalOfferings,
+      buildInitialFormForAttempt,
       cleanupOrphanInlineSession,
       loadCourseLecturers,
       resetCandidateImport,
@@ -1101,16 +1321,37 @@ export function ExaminationOfficerExamManagementPage() {
   const handleShiftFormFieldChange = useCallback(
     <K extends keyof CreateShiftFormState>(key: K, value: CreateShiftFormState[K]) => {
       if (key === 'examAttemptType' && value !== shiftForm.examAttemptType) {
+        const nextAttempt = value as ExamAttemptType
         void cleanupOrphanInlineSession()
         resetCandidateImport()
         resetCreationProgress()
+        setShiftForm((current) => {
+          const activeSem = semesters.find((item) => item.id === current.semesterId)
+          const rebuilt = buildInitialFormForAttempt(
+            activeSem,
+            current.courseId,
+            nextAttempt,
+            selectedEligibleCourse?.activeExamStructureDurationMinutes,
+          )
+          return {
+            ...current,
+            examAttemptType: nextAttempt,
+            sessionId: rebuilt.sessionId,
+            activeShiftId: rebuilt.activeShiftId,
+            shifts: rebuilt.shifts,
+          }
+        })
+        return
       }
       setShiftForm((current) => ({ ...current, [key]: value }))
     },
     [
+      buildInitialFormForAttempt,
       cleanupOrphanInlineSession,
       resetCandidateImport,
       resetCreationProgress,
+      selectedEligibleCourse?.activeExamStructureDurationMinutes,
+      semesters,
       shiftForm.examAttemptType,
     ],
   )
@@ -1184,13 +1425,19 @@ export function ExaminationOfficerExamManagementPage() {
     )
 
     const nextSemester = semesters.find((item) => item.id === preferredSemesterId)
-    const nextForm = withDefaultRoomNames(createInitialShiftForm(nextSemester))
+    const nextAttempt: ExamAttemptType = targetAttemptType ?? 'FE'
+    const eligibleMatch = (
+      preferredSemesterId === semesterFilter ? eligibleCourses : activeModalEligibleCourses
+    ).find((item) => item.courseId === lockedId)
+    const nextForm = buildInitialFormForAttempt(
+      nextSemester,
+      lockedId,
+      nextAttempt,
+      eligibleMatch?.activeExamStructureDurationMinutes,
+    )
     setShiftForm({
       ...nextForm,
       semesterId: preferredSemesterId,
-      courseId: lockedId,
-      examAttemptType: targetAttemptType ?? nextForm.examAttemptType,
-      sessionId: '',
     })
     resetCandidateImport()
 
@@ -1284,6 +1531,18 @@ export function ExaminationOfficerExamManagementPage() {
           promoteProvisionalSession(provisional)
         }
         return provisional
+      }
+
+      const existingScheduledSession = sessions.find(
+        (session) =>
+          session.courseId === selectedCourse.courseId &&
+          (!session.semesterId || session.semesterId === selectedSemester.id) &&
+          (session.examAttemptType ?? 'FE') === shiftForm.examAttemptType &&
+          session.status.trim().toLowerCase() === 'scheduled',
+      )
+      if (existingScheduledSession) {
+        sessionCreatedInFlowRef.current = false
+        return existingScheduledSession
       }
 
       const structures = await officialExamService.getExamStructures({
@@ -1557,10 +1816,17 @@ export function ExaminationOfficerExamManagementPage() {
         failAtShift(group.id, `${prefix}Giờ kết thúc phải sau giờ bắt đầu.`)
         return
       }
-      if (!isDateInsideSemester(group.startTime, selectedSemester)) {
+      const semesterCheck = isShiftWindowInsideSemester(
+        group.startTime,
+        group.endTime,
+        selectedSemester,
+      )
+      if (!semesterCheck.valid) {
         failAtShift(
           group.id,
-          `${prefix}Ngày bắt đầu ca phải nằm trong thời gian của học kỳ đã chọn.`,
+          semesterCheck.reason === 'end'
+            ? `${prefix}Ngày kết thúc ca phải nằm trong thời gian của học kỳ đã chọn.`
+            : `${prefix}Ngày bắt đầu ca phải nằm trong thời gian của học kỳ đã chọn.`,
         )
         return
       }
@@ -1732,6 +1998,9 @@ export function ExaminationOfficerExamManagementPage() {
     setBusy(true)
     setError('')
     let currentProcessingGroupId: string | null = null
+    let currentProcessingGroupLabel = ''
+    const succeededShiftLabels: string[] = []
+    let resolvedSessionId: string | null = null
     let createdAnyRoomInThisAttempt = false
     try {
       const session = candidateSessionId
@@ -1741,6 +2010,7 @@ export function ExaminationOfficerExamManagementPage() {
             : null) ??
           (await resolveSession(validatedShifts[0].startTimeLocal))
         : await resolveSession(validatedShifts[0].startTimeLocal)
+      resolvedSessionId = session.id
       promoteProvisionalSession(session)
 
       let shouldAutoAllocateManualCandidates = false
@@ -1798,6 +2068,7 @@ export function ExaminationOfficerExamManagementPage() {
 
       for (const shiftItem of validatedShifts) {
         currentProcessingGroupId = shiftItem.groupId
+        currentProcessingGroupLabel = shiftItem.shiftName
 
         // Bỏ qua các phòng đã tạo thành công ở lần bấm trước để tuyệt đối không tạo lặp khi retry
         const pendingRooms = shiftItem.rooms.filter((room) => {
@@ -1810,6 +2081,7 @@ export function ExaminationOfficerExamManagementPage() {
         })
 
         if (pendingRooms.length === 0) {
+          succeededShiftLabels.push(shiftItem.shiftName)
           continue
         }
 
@@ -1910,6 +2182,7 @@ export function ExaminationOfficerExamManagementPage() {
             }
           }
         }
+        succeededShiftLabels.push(shiftItem.shiftName)
       }
 
       let allocatedCount = 0
@@ -2027,6 +2300,9 @@ export function ExaminationOfficerExamManagementPage() {
       if (currentProcessingGroupId) {
         setShiftForm((current) => ({ ...current, activeShiftId: currentProcessingGroupId! }))
       }
+      if (resolvedSessionId && createdAnyRoomInThisAttempt) {
+        setCandidateSessionId(resolvedSessionId)
+      }
       if (createdAnyRoomInThisAttempt) {
         void Promise.all([officialExamService.getSessions(), officialExamService.getShifts()])
           .then(([sessionResult, shiftResult]) => {
@@ -2037,8 +2313,16 @@ export function ExaminationOfficerExamManagementPage() {
             // Bỏ qua lỗi refresh phụ sau lỗi chính.
           })
       }
-      const message = userMessage(submitError, 'Không tạo được ca thi.')
-      setError(message)
+      const baseMessage = userMessage(submitError, 'Không tạo được ca thi.')
+      if (validatedShifts.length > 1 && succeededShiftLabels.length > 0) {
+        setError(
+          `Đã tạo thành công ${succeededShiftLabels.join(', ')}. Lỗi tại ${currentProcessingGroupLabel || 'ca tiếp theo'}: ${baseMessage} (Các phòng đã tạo được giữ nguyên — bạn có thể chỉnh lại và bấm thử lại mà không bị tạo trùng).`,
+        )
+      } else if (validatedShifts.length > 1 && currentProcessingGroupLabel) {
+        setError(`Lỗi tại ${currentProcessingGroupLabel}: ${baseMessage}`)
+      } else {
+        setError(baseMessage)
+      }
     } finally {
       submitShiftPendingRef.current = false
       setBusy(false)
@@ -2180,7 +2464,7 @@ export function ExaminationOfficerExamManagementPage() {
                   valueClass: 'text-[#0F2854]',
                 },
             {
-              label: 'Phòng đã mở',
+              label: 'Tổng phòng thi',
               value: examSummary.totalRooms,
               icon: CalendarDays,
               cardClass: 'border-[#9EB7D2] bg-white',
@@ -2188,27 +2472,28 @@ export function ExaminationOfficerExamManagementPage() {
               valueClass: examSummary.totalRooms > 0 ? 'text-[#1C4D8D]' : 'text-[#0F2854]',
             },
             {
-              label: selectedCourseWorkspaceId ? 'Sắp diễn ra' : 'Đợt thi đã mở',
-              value: selectedCourseWorkspaceId ? examSummary.upcoming : examSummary.totalSessions,
+              label: selectedCourseWorkspaceId ? 'Đợt thi đang diễn ra' : 'Đợt thi đã mở',
+              value: selectedCourseWorkspaceId ? examSummary.inProgressSessions : examSummary.totalSessions,
               icon: CalendarClock,
               cardClass: 'border-[#D69628] bg-[linear-gradient(135deg,#FFFFFF_0%,#FEF5DF_100%)]',
               iconClass:
                 'bg-[linear-gradient(135deg,#D97706_0%,#F59E0B_100%)] text-white shadow-[0_6px_14px_-4px_rgba(217,119,6,0.42)]',
               valueClass:
-                (selectedCourseWorkspaceId ? examSummary.upcoming : examSummary.totalSessions) > 0
+                (selectedCourseWorkspaceId ? examSummary.inProgressSessions : examSummary.totalSessions) > 0
                   ? 'text-[#8B4B03]'
                   : 'text-[#0F2854]',
             },
             {
-              label: 'Đã mở đề',
+              label: 'Phòng đã mở đề',
               value: examSummary.published,
+              total: examSummary.totalRooms,
               icon: CheckCircle2,
               cardClass: 'border-[#42AA80] bg-[linear-gradient(135deg,#FFFFFF_0%,#E4F9F0_100%)]',
               iconClass:
                 'bg-[linear-gradient(135deg,#059669_0%,#10B981_100%)] text-white shadow-[0_6px_14px_-4px_rgba(5,150,105,0.42)]',
               valueClass: examSummary.published > 0 ? 'text-[#0A5E44]' : 'text-[#0F2854]',
             },
-          ].map(({ label, value, icon: Icon, cardClass, iconClass, valueClass }) => (
+          ].map(({ label, value, total, icon: Icon, cardClass, iconClass, valueClass }) => (
             <div
               key={label}
               className={cn(
@@ -2218,9 +2503,16 @@ export function ExaminationOfficerExamManagementPage() {
             >
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold text-[#33537A]">{label}</p>
-                <p className={cn('mt-0.5 text-2xl leading-tight font-bold tabular-nums', valueClass)}>
-                  {value}
-                </p>
+                <div className="mt-0.5 flex items-baseline gap-2">
+                  <p className={cn('text-2xl leading-tight font-bold tabular-nums', valueClass)}>
+                    {value}
+                  </p>
+                  {total !== undefined ? (
+                    <span className="text-sm font-medium tabular-nums text-[#33537A]">
+                      / {total} phòng
+                    </span>
+                  ) : null}
+                </div>
               </div>
               <span className={cn('grid size-9 shrink-0 place-items-center rounded-xl', iconClass)}>
                 <Icon className="size-4" strokeWidth={2} aria-hidden="true" />
@@ -2275,6 +2567,27 @@ export function ExaminationOfficerExamManagementPage() {
                   wrapOptions
                   buttonClassName={eoUi.filterButton}
                 />
+                <FilterDropMenu
+                  label="Sắp xếp môn học"
+                  value={courseSortMode}
+                  options={[
+                    { value: 'PRIORITY', label: 'Ưu tiên xử lý' },
+                    { value: 'NEXT_EXAM', label: 'Lịch thi gần nhất' },
+                    { value: 'CODE_ASC', label: 'Mã môn A–Z' },
+                    { value: 'CODE_DESC', label: 'Mã môn Z–A' },
+                  ]}
+                  onChange={(nextValue) =>
+                    setCourseSortMode(
+                      nextValue === 'NEXT_EXAM' || nextValue === 'CODE_ASC' || nextValue === 'CODE_DESC'
+                        ? nextValue
+                        : 'PRIORITY',
+                    )
+                  }
+                  className="w-full shrink-0 sm:w-48"
+                  menuMinWidth={192}
+                  wrapOptions
+                  buttonClassName={eoUi.filterButton}
+                />
                 <RefreshButton onClick={() => void loadPage()} busy={isLoading} />
               </div>
             </div>
@@ -2319,7 +2632,7 @@ export function ExaminationOfficerExamManagementPage() {
                 />
               ) : (
                 <div
-                  key={`courses-${semesterFilter}-${courseStatusFilter}`}
+                  key={`courses-${semesterFilter}-${courseStatusFilter}-${courseSortMode}`}
                   className="grid gap-3.5 md:grid-cols-2"
                 >
                   {visibleCourseWorkspaces.map((course) => {
@@ -2337,28 +2650,29 @@ export function ExaminationOfficerExamManagementPage() {
                           'group flex cursor-pointer flex-col justify-between overflow-hidden',
                         )}
                       >
-                        <div className="space-y-3 px-4 pt-3.5 pb-3">
-                          <div className="flex items-start gap-3">
+                        <div className="space-y-2.5 px-3.5 pt-3 pb-2.5">
+                          <div className="flex min-w-0 items-center gap-2.5">
                             <span
-                              className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]"
+                              className="grid size-8 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,#1C4D8D_0%,#2563EB_100%)] text-white shadow-[0_5px_12px_-3px_rgba(37,99,235,0.45)]"
                               aria-hidden="true"
                             >
-                              <BookOpen className="size-4" strokeWidth={2} />
+                              <BookOpen className="size-3.5" strokeWidth={2} />
                             </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className={eoUi.pillBrand}>{course.courseCode}</span>
-                                {course.sessions.length > 0 ? (
-                                  <span className={eoUi.pillSuccess}>
-                                    {course.sessions.length} đợt thi
-                                  </span>
-                                ) : (
-                                  <span className={eoUi.pillNeutral}>Chưa có đợt thi</span>
-                                )}
-                              </div>
-                              <strong className="mt-1 block truncate text-[15px] font-bold text-[#0F2854]">
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className={cn(eoUi.pillBrand, 'shrink-0')}>{course.courseCode}</span>
+                              <strong
+                                title={course.courseName}
+                                className="min-w-0 flex-1 truncate text-sm font-bold text-[#0F2854]"
+                              >
                                 {course.courseName}
                               </strong>
+                              {course.sessions.length > 0 ? (
+                                <span className={cn(eoUi.pillSuccess, 'shrink-0')}>
+                                  {course.sessions.length} đợt thi
+                                </span>
+                              ) : (
+                                <span className={cn(eoUi.pillNeutral, 'shrink-0')}>Chưa có đợt</span>
+                              )}
                             </div>
                           </div>
 
@@ -2372,18 +2686,22 @@ export function ExaminationOfficerExamManagementPage() {
                               {course.activeRoomCount} phòng
                             </span>
                             <span
-                              className={
-                                course.handedOverSets > 0 ? eoUi.pillSuccess : eoUi.pillWarning
-                              }
+                              className={cn(
+                                course.handedOverSets > 0
+                                  ? eoUi.pillSuccess
+                                  : course.sessions.length > 0
+                                    ? 'inline-flex items-center gap-1 rounded-full border border-[#C47C00] bg-[#FCE8B2] px-2.5 py-1 text-xs font-bold text-[#6F3B00] tabular-nums'
+                                    : eoUi.pillNeutral,
+                              )}
                             >
                               <FileCheck2 className="size-3" aria-hidden="true" />
                               {course.handedOverSets} bộ đề
                             </span>
                           </div>
 
-                          <div className="grid grid-cols-2 gap-2 text-xs">
-                            <div className="rounded-xl border border-[#8AB3DA] bg-[#EBF4FD] px-3 py-2">
-                              <span className="block text-[11px] font-semibold text-[#244369]">
+                          <div className="grid grid-cols-2 gap-1.5 text-xs">
+                            <div className="rounded-xl border border-[#8AB3DA] bg-[#EBF4FD] px-2.5 py-1.5">
+                              <span className="block text-[10.5px] font-semibold text-[#244369]">
                                 Thi lần 1 (FE)
                               </span>
                               {feSession ? (
@@ -2397,8 +2715,8 @@ export function ExaminationOfficerExamManagementPage() {
                                 </span>
                               )}
                             </div>
-                            <div className="rounded-xl border border-[#8AB3DA] bg-[#EBF4FD] px-3 py-2">
-                              <span className="block text-[11px] font-semibold text-[#244369]">
+                            <div className="rounded-xl border border-[#8AB3DA] bg-[#EBF4FD] px-2.5 py-1.5">
+                              <span className="block text-[10.5px] font-semibold text-[#244369]">
                                 Thi lại (RE)
                               </span>
                               {reSession ? (
@@ -2415,19 +2733,25 @@ export function ExaminationOfficerExamManagementPage() {
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-4 py-2.5">
-                          <p className="min-w-0 truncate text-xs font-medium text-[#3B597C]">
-                            {course.labList.length > 0
-                              ? `Phòng thi: ${course.labList.slice(0, 4).join(', ')}${course.labList.length > 4 ? ` (+${course.labList.length - 4})` : ''}`
-                              : ''}
-                          </p>
+                        <div
+                          className={cn(
+                            'flex items-center gap-3 border-t-[1.5px] border-[#8AB4DC] bg-[#ECF4FD] px-3.5 py-2',
+                            course.labList.length > 0 ? 'justify-between' : 'justify-end',
+                          )}
+                        >
+                          {course.labList.length > 0 ? (
+                            <p className="min-w-0 truncate text-xs font-medium text-[#3B597C]">
+                              Phòng thi: {course.labList.slice(0, 4).join(', ')}
+                              {course.labList.length > 4 ? ` (+${course.labList.length - 4})` : ''}
+                            </p>
+                          ) : null}
                           <button
                             type="button"
                             data-row-click-ignore="true"
                             onClick={() => enterCourseWorkspace(course.courseId)}
                             className={cn(
                               eoUi.btnOutline,
-                              'h-8 shrink-0 px-3 text-xs group-hover:border-[#1C4D8D] group-hover:bg-[#1C4D8D] group-hover:text-white',
+                              'h-7 shrink-0 px-2.5 text-xs group-hover:border-[#1C4D8D] group-hover:bg-[#1C4D8D] group-hover:text-white',
                             )}
                           >
                             Xem môn thi{' '}
@@ -2526,14 +2850,11 @@ export function ExaminationOfficerExamManagementPage() {
                     const attemptLabel = formatAttemptTypeLabel(attemptType)
                     const sessionShifts = activeShiftsBySessionId.get(session.id) ?? []
                     const prep = preparationBySessionId.get(session.id)
-                    const effectiveStatus =
-                      session.status.trim().toLowerCase() === 'scheduled' && sessionShifts.length > 0
-                        ? sessionShifts.some((item) => item.status.trim().toLowerCase() === 'in_progress')
-                          ? 'in_progress'
-                          : sessionShifts.every((item) => item.status.trim().toLowerCase() === 'completed')
-                            ? 'completed'
-                            : session.status
-                        : session.status
+                    const effectiveStatus = getEffectiveSessionStatus(
+                      session,
+                      sessionShifts,
+                      referenceTimestamp,
+                    )
                     const statusMeta = getSessionStatusMeta(effectiveStatus)
                     const labList = Array.from(
                       new Set(sessionShifts.map((item) => item.roomLab).filter(Boolean)),
@@ -2609,9 +2930,15 @@ export function ExaminationOfficerExamManagementPage() {
                             hasCandidates={(session.candidateCount ?? 0) > 0}
                             hasShifts={sessionShifts.length > 0}
                             isPrepHandedOver={prep?.status === 'HANDED_OVER'}
-                            hasAllocatedTickets={sessionShifts.some(
-                              (item) => (item.assignedTicketsCount ?? 0) > 0,
-                            )}
+                            hasAllocatedTickets={
+                              (session.candidateCount ?? 0) > 0 &&
+                              (session.allocatedCandidateCount ??
+                                sessionShifts.reduce(
+                                  (total, item) => total + (item.assignedTicketsCount ?? 0),
+                                  0,
+                                )) >=
+                                (session.candidateCount ?? 0)
+                            }
                             isGradesPublished={
                               sessionShifts.length > 0 &&
                               sessionShifts.every((item) => Boolean(item.isGradesPublished))
@@ -2703,6 +3030,7 @@ export function ExaminationOfficerExamManagementPage() {
         existingAttemptActiveShiftCount={selectedAttemptActiveShiftCount}
         existingPreparation={selectedAttemptPreparation}
         existingShifts={shifts}
+        busySchedules={effectiveBusySchedules}
         proctorOptions={proctorOptions}
         examinerOptions={examinerOptions}
         shiftForm={shiftForm}

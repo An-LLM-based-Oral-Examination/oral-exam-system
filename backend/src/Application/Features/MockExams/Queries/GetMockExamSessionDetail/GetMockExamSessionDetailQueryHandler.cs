@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.Commands.SubmitMockExamSession;
@@ -318,11 +319,9 @@ public sealed class GetMockExamSessionDetailQueryHandler
             .Select(c => c.Value)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var transcriptBufferSeconds = int.TryParse(sysBufferStr, out var parsedBuffer)
-            ? Math.Clamp(parsedBuffer, 10, 300)
-            : (session.Course is { TranscriptBufferSeconds: > 0 }
-                ? Math.Clamp(session.Course.TranscriptBufferSeconds, 10, 300)
-                : 60);
+        var transcriptBufferSeconds = CourseLearningPolicyHelper.ResolveTranscriptBufferSeconds(
+            session.Course?.TranscriptBufferSeconds,
+            sysBufferStr);
 
         var maxFollowUps = session.HasFollowUp
             ? Math.Clamp(session.Course is { MaxFollowUpQuestions: > 0 } ? session.Course.MaxFollowUpQuestions : 2, 1, 5)
@@ -352,7 +351,8 @@ public sealed class GetMockExamSessionDetailQueryHandler
             CloCode: string.IsNullOrWhiteSpace(summaryCloCode) ? null : summaryCloCode,
             IsGradingPending: isGradingPending,
             TranscriptBufferSeconds: transcriptBufferSeconds,
-            MaxFollowUps: maxFollowUps
+            MaxFollowUps: maxFollowUps,
+            ExamInputMode: CourseLearningPolicyHelper.NormalizeExamInputMode(session.Course?.ExamInputMode)
         );
 
         return Result<MockExamScorecardDto>.Success(scorecard);

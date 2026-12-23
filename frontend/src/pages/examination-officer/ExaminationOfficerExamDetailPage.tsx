@@ -1,4 +1,6 @@
-import { distributionDescription } from '@/lib/examDistribution'
+import { classService } from '@/services/class.service'
+import type { SemesterDateBounds } from '@/components/examination-officer/shiftStaffHelpers'
+import { distributionDescription, distributionModeBadgeLabel } from '@/lib/examDistribution'
 import { ShiftKioskPolicyFields } from '@/components/examination-officer/ShiftKioskPolicyFields'
 import { DialogScope } from '@/design/DialogContext'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -12,7 +14,9 @@ import {
   CheckCircle2,
   FileBarChart2,
   FileCheck2,
+  GitFork,
   LoaderCircle,
+  Merge,
   Pencil,
   Play,
   RefreshCw,
@@ -25,19 +29,23 @@ import {
   UserPlus,
   UsersRound,
 } from 'lucide-react'
+import { deadLetterQueueService } from '@/services/deadLetterQueue.service'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import { getShiftCloseBlockReason, readRecovery } from '@/services/examRecovery.service'
 import { examPreparationService } from '@/services/examPreparation.service'
+import type { DeadLetterQueueTask } from '@/types/deadLetterQueue.types'
 import type { ExamPreparation } from '@/types/examPreparation.types'
 import type { ShiftStaffCandidate } from '@/services/course.service'
 import type {
   ExamAttemptType,
   ExamSet,
+  BusyScheduleShift,
   ExamShift,
   OfficialExamEnrollmentEstimate,
   OfficialExamSession,
   OfficialShiftStatusValue,
+  ReorganizeShiftOperation,
 } from '@/types/officialExam.types'
 import { ConfirmDialog } from '@/design/ConfirmDialog'
 import { DialogFooter, FormDialog } from '@/design/overlays'
@@ -59,6 +67,7 @@ import {
 import { CandidateRosterImportPanel } from '@/components/examination-officer/CandidateRosterImportPanel'
 import { RequestExamPreparationDialog } from '@/components/examination-officer/RequestExamPreparationDialog'
 import { BatchShiftCreatorModal } from '@/components/examination-officer/BatchShiftCreatorModal'
+import { ReorganizeShiftDialog } from '@/components/examination-officer/ReorganizeShiftDialog'
 import { getShiftGroupName, groupExamShifts } from '@/components/examination-officer/shiftGroups'
 import { AutoAllocateWizardDialog } from '@/components/examination-officer/AutoAllocateWizardDialog'
 import { RoomStudentsModal } from '@/components/examination-officer/RoomStudentsModal'
@@ -85,6 +94,7 @@ import {
   getExamSetStatusLabel,
   getSessionStatusMeta,
   getShiftStatusMeta,
+  RECOMMENDED_MAX_ROOMS_PER_SHIFT,
 } from '@/components/examination-officer/eoFormatters'
 
 const SHIFT_STATUS_OPTIONS_BY_CURRENT: Record<
@@ -326,13 +336,23 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const [showRequestPrepModal, setShowRequestPrepModal] = useState(false)
   const [proctors, setProctors] = useState<ShiftStaffCandidate[]>([])
   const [examiners, setExaminers] = useState<ShiftStaffCandidate[]>([])
+  const [busySchedules, setBusySchedules] = useState<BusyScheduleShift[]>([])
+  const [semesterBounds, setSemesterBounds] = useState<
+    (SemesterDateBounds & { code?: string }) | undefined
+  >(undefined)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
   const [showBatchShiftModal, setShowBatchShiftModal] = useState(false)
+  const [reorganizeTarget, setReorganizeTarget] = useState<{
+    operation: ReorganizeShiftOperation
+    sourceShiftIds: string[]
+  } | null>(null)
   const [roomTargetGroupName, setRoomTargetGroupName] = useState<string | null>(null)
   const [selectedGroupName, setSelectedGroupName] = useState<string | null>(null)
   const previousGroupActiveStatesRef = useRef(new Map<string, boolean>())
+  const [unresolvedDlqTasks, setUnresolvedDlqTasks] = useState<DeadLetterQueueTask[]>([])
+  const dlqEpochRef = useRef(0)
   const [showAutoAllocateModal, setShowAutoAllocateModal] = useState(false)
   const [roomStudentsShiftId, setRoomStudentsShiftId] = useState<string | null>(null)
   const [reassignStaffTarget, setReassignStaffTarget] = useState<ReassignShiftStaffTarget | null>(
@@ -341,6 +361,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
 
   const [editingShift, setEditingShift] = useState<ExamShift | null>(null)
   const [editMaxSeats, setEditMaxSeats] = useState(String(DEFAULT_SHIFT_CAPACITY))
+  const [editEvictOverflow, setEditEvictOverflow] = useState(false)
   const [editRoomLab, setEditRoomLab] = useState('')
   const [editStartTime, setEditStartTime] = useState('')
   const [editEndTime, setEditEndTime] = useState('')
@@ -490,6 +511,51 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       loadEpochRef.current += 1
     }
   }, [load])
+
+  useEffect(() => {
+    if (!session) return
+    const controller = new AbortController()
+    if (typeof officialExamService.getBusySchedules === 'function') {
+      void Promise.resolve(
+        officialExamService.getBusySchedules(
+          {
+            semesterId: session.semesterId ?? undefined,
+            excludeSessionId: sessionId,
+          },
+          controller.signal,
+        ),
+      )
+        .then((items) => {
+          if (controller.signal.aborted) return
+          setBusySchedules(Array.isArray(items) ? items : [])
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setBusySchedules([])
+        })
+    }
+    if (session.semesterId && typeof classService.listSemesters === 'function') {
+      void Promise.resolve(classService.listSemesters())
+        .then((semesters) => {
+          if (controller.signal.aborted || !Array.isArray(semesters)) return
+          const matchedSem = semesters.find((item) => item.id === session.semesterId)
+          setSemesterBounds(
+            matchedSem
+              ? {
+                  startDate: matchedSem.startDate,
+                  endDate: matchedSem.endDate,
+                  code: matchedSem.code,
+                }
+              : undefined,
+          )
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSemesterBounds(undefined)
+        })
+    }
+    return () => {
+      controller.abort()
+    }
+  }, [session, sessionId])
 
   useEffect(() => {
     if (activeStep !== 4 || typeof proctorService.getShiftAttendance !== 'function') {
@@ -826,6 +892,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   const openEditShift = (shift: ExamShift) => {
     const epoch = ++editPapersCheckEpochRef.current
     setEditingShift(shift)
+    setEditEvictOverflow(false)
     setEditRoomLab(shift.roomLab || '')
     setEditStartTime(toDateTimeLocalValue(shift.startTime))
     setEditEndTime(toDateTimeLocalValue(shift.endTime))
@@ -843,8 +910,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
       (shift.assignedTicketsCount ?? 0) > 0 &&
       typeof proctorService.getShiftAttendance === 'function'
     ) {
-      void proctorService
-        .getShiftAttendance(shift.id)
+      void Promise.resolve(proctorService.getShiftAttendance(shift.id))
         .then((attendance) => {
           if (epoch !== editPapersCheckEpochRef.current) return
           const hasAnyPaper = (attendance?.seats ?? []).some((seat) =>
@@ -985,12 +1051,21 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         return
       }
     }
+    const currentAssignedCount = editingShift.assignedTicketsCount ?? 0
+    const overflowCount = Math.max(0, currentAssignedCount - capacityCheck.value)
+    if (overflowCount > 0 && !editEvictOverflow) {
+      setEditError(
+        `Phòng đang có ${currentAssignedCount} thí sinh, lớn hơn sức chứa mới (${capacityCheck.value}). Hãy tích chọn trả ${overflowCount} sinh viên dư về danh sách chờ hoặc tăng sức chứa.`,
+      )
+      return
+    }
     editSubmitPendingRef.current = true
     setEditBusy(true)
     setEditError('')
     try {
       await officialExamService.updateShift(editingShift.id, {
         shiftName: getShiftGroupName(editingShift),
+        ...(overflowCount > 0 && editEvictOverflow ? { evictOverflowToWaitingList: true } : {}),
         roomLab: trimmedRoomLab,
         startTime: editStartTime === originalStartLocal ? editingShift.startTime : startDate.toISOString(),
         endTime: editEndTime === originalEndLocal ? editingShift.endTime : endDate.toISOString(),
@@ -1140,6 +1215,48 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
   )
 
   const distributionMode = session?.examDistributionMode ?? preparation?.examDistributionMode
+  const distributionBadge = distributionMode ? distributionModeBadgeLabel(distributionMode) : null
+  const unallocatedCount = Math.max(
+    0,
+    estimate?.unallocatedStudentCount ?? stepStats.candidateCount - stepStats.allocatedCount,
+  )
+
+  useEffect(() => {
+    if (
+      activeStep !== 5 ||
+      typeof deadLetterQueueService?.listForExaminationOfficer !== 'function'
+    ) {
+      return
+    }
+    const controller = new AbortController()
+    const epoch = ++dlqEpochRef.current
+    const shiftIdsLower = shifts.map((item) => item.id.toLowerCase()).filter(Boolean)
+    const sessionIdLower = sessionId.toLowerCase()
+
+    void Promise.resolve(
+      deadLetterQueueService.listForExaminationOfficer('pending', controller.signal),
+    )
+      .then((tasks) => {
+        if (epoch !== dlqEpochRef.current || controller.signal.aborted) return
+        const matched = (Array.isArray(tasks) ? tasks : []).filter((task) => {
+          const flow = (task.flowType ?? '').trim().toUpperCase()
+          const taskType = (task.taskType ?? '').trim()
+          const isOfficial = flow === 'OFFICIAL_EXAM' || taskType === 'OfficialExamGrading'
+          if (!isOfficial) return false
+          const payloadLower = (task.payloadJson ?? '').toLowerCase()
+          if (sessionIdLower && payloadLower.includes(sessionIdLower)) return true
+          return shiftIdsLower.some((id) => payloadLower.includes(id))
+        })
+        setUnresolvedDlqTasks(matched)
+      })
+      .catch(() => {
+        if (epoch !== dlqEpochRef.current || controller.signal.aborted) return
+        setUnresolvedDlqTasks([])
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [activeStep, sessionId, shifts])
   const requiredSetsAcrossShifts = useMemo(() => {
     const slotDemandByKey = new Map<string, number>()
     for (const activeShift of activeShifts) {
@@ -1623,7 +1740,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               )}
             >
               <div className="min-w-0">
-                <h2 className={eoUi.cardTitle}>Bước 2 · Ca &amp; Phòng thi</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className={eoUi.cardTitle}>Bước 2 · Ca &amp; Phòng thi</h2>
+                  {distributionBadge ? (
+                    <span className={eoUi.pillTeal}>{distributionBadge}</span>
+                  ) : null}
+                </div>
                 <p className={eoUi.cardHint}>
                   Chọn ca để xem phòng, thêm phòng vào ca hiện có hoặc tạo ca mới. Lịch thi được đặt theo từng ca.
                 </p>
@@ -1736,13 +1858,44 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
               </div>
             ) : null}
 
-            {selectedShiftGroup ? (
+            {selectedShiftGroup ? (() => {
+              const preOpenRoomsInGroup = selectedGroupActiveRooms.filter(
+                (room) =>
+                  (room.status ?? '').trim().toLowerCase() === 'scheduled' &&
+                  !room.isExamPublished,
+              )
+              const hasPreOpenRoom = preOpenRoomsInGroup.length > 0
+              const canReorganize =
+                hasPreOpenRoom &&
+                typeof officialExamService.reorganizeSessionShifts === 'function'
+              const overflowPreOpenIds = selectedGroupActiveRooms
+                .slice(RECOMMENDED_MAX_ROOMS_PER_SHIFT)
+                .filter(
+                  (room) =>
+                    (room.status ?? '').trim().toLowerCase() === 'scheduled' &&
+                    !room.isExamPublished,
+                )
+                .map((room) => room.id)
+              const defaultSplitIds =
+                overflowPreOpenIds.length > 0
+                  ? overflowPreOpenIds
+                  : preOpenRoomsInGroup.length > 1
+                    ? preOpenRoomsInGroup.slice(-1).map((room) => room.id)
+                    : preOpenRoomsInGroup.map((room) => room.id)
+              const preOpenGroupCount = shiftGroups.filter((g) =>
+                g.shifts.some(
+                  (s) =>
+                    (s.status ?? '').trim().toLowerCase() === 'scheduled' && !s.isExamPublished,
+                ),
+              ).length
+              return (
+              <>
               <div className="border-b border-[#BBD3EC] bg-[#F4F9FD] px-5 py-3">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div className="min-w-0">
                     <h3 className="font-semibold text-[#0F2854]">
                       {selectedShiftGroupLabel} · {selectedGroupActiveRooms.length} phòng ·{' '}
-                      {selectedGroupSeats} ghế
+                      {selectedGroupAssignedStudents}/{selectedGroupSeats} ghế
                     </h3>
                     <p className="mt-1 text-xs text-[#526D8F]">
                       {selectedShiftGroup.hasMixedSchedule
@@ -1754,7 +1907,7 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                           }`}
                     </p>
                   </div>
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <div className="flex flex-wrap items-end gap-2">
                     {shiftGroups.length > 1 ? (
                       <label
                         className="grid min-w-32 gap-1 text-xs font-semibold text-[#416084]"
@@ -1776,6 +1929,52 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                           })}
                         </select>
                       </label>
+                    ) : null}
+                    {canReorganize ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReorganizeTarget({
+                              operation: 'SPLIT_TO_NEW_SHIFT',
+                              sourceShiftIds: defaultSplitIds,
+                            })
+                          }
+                          className={cn(eoUi.btnOutline, 'h-10 px-3 text-xs whitespace-nowrap')}
+                        >
+                          <GitFork className="size-3.5" aria-hidden="true" /> Tách sang ca mới
+                        </button>
+                        <button
+                          type="button"
+                          disabled={preOpenGroupCount < 2}
+                          title={
+                            preOpenGroupCount < 2
+                              ? 'Cần ít nhất 2 ca chưa mở đề để dồn phòng sang ca khác.'
+                              : undefined
+                          }
+                          onClick={() =>
+                            setReorganizeTarget({
+                              operation: 'MERGE_INTO_SHIFT',
+                              sourceShiftIds: preOpenRoomsInGroup.map((room) => room.id),
+                            })
+                          }
+                          className={cn(eoUi.btnOutline, 'h-10 px-3 text-xs whitespace-nowrap')}
+                        >
+                          <Merge className="size-3.5" aria-hidden="true" /> Dồn về ca khác
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReorganizeTarget({
+                              operation: 'DISSOLVE_SHIFTS',
+                              sourceShiftIds: preOpenRoomsInGroup.map((room) => room.id),
+                            })
+                          }
+                          className={cn(eoUi.btnDangerSoft, 'h-10 px-3 text-xs whitespace-nowrap')}
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" /> Giải tán / Xóa ca
+                        </button>
+                      </>
                     ) : null}
                     <button
                       type="button"
@@ -1799,7 +1998,41 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   </div>
                 </div>
               </div>
-            ) : null}
+              {hasPreOpenRoom && selectedGroupActiveRooms.length > RECOMMENDED_MAX_ROOMS_PER_SHIFT ? (
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center justify-between gap-2.5 border-b border-amber-300/70 bg-[#FFF7E6] px-5 py-2.5 text-xs font-medium text-[#8A5307]"
+                >
+                  <span className="inline-flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {selectedShiftGroupLabel} đang có{' '}
+                      <strong>{selectedGroupActiveRooms.length} phòng</strong> (khuyến nghị tối đa{' '}
+                      {RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng/ca). Gợi ý tách phần vượt{' '}
+                      {RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng sang Ca kế tiếp để dễ điều phối Giám
+                      thị.
+                    </span>
+                  </span>
+                  {canReorganize && overflowPreOpenIds.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReorganizeTarget({
+                          operation: 'SPLIT_TO_NEW_SHIFT',
+                          sourceShiftIds: overflowPreOpenIds,
+                        })
+                      }
+                      className={cn(eoUi.btnOutline, 'h-8 shrink-0 px-3 text-xs')}
+                    >
+                      <GitFork className="size-3.5" aria-hidden="true" />
+                      Tách phần vượt {RECOMMENDED_MAX_ROOMS_PER_SHIFT} phòng sang Ca kế tiếp
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              </>
+              )
+            })() : null}
 
             <div
               className="grid grid-cols-1 gap-3 bg-[#DFECF9]/80 p-5 md:grid-cols-2"
@@ -1869,6 +2102,16 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           <span className={statusMeta.chipClass}>{statusMeta.label}</span>
+                          {isPublished ? <span className={eoUi.pillSuccess}>Đề đã mở</span> : null}
+                          {normalizedShiftStatusForDelete === 'completed' ? (
+                            <span
+                              className={
+                                shift.isGradesPublished ? eoUi.pillSuccess : eoUi.pillNeutral
+                              }
+                            >
+                              {shift.isGradesPublished ? 'Đã công bố điểm' : 'Chưa công bố điểm'}
+                            </span>
+                          ) : null}
                           {isTooShort && (
                             <span className={eoUi.pillDanger}>
                               Ngắn hơn Khung ({blueprintDurationMinutes}p)
@@ -1957,7 +2200,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                                 }
                                 className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
                               >
-                                <UserCog className="size-4" /> Đổi Giám thị / Giám khảo
+                                <UserCog className="size-4" />{' '}
+                                {normalizedShiftStatus === 'completed'
+                                  ? 'Đổi giám khảo hậu kiểm'
+                                  : 'Đổi Giám thị / Giám khảo'}
                               </button>
                             ) : null}
                           </>
@@ -2406,6 +2652,15 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           <span className={statusMeta.chipClass}>{statusMeta.label}</span>
                           {isPublished ? <span className={eoUi.pillSuccess}>Đề đã mở</span> : null}
+                          {normalizedStatus === 'completed' ? (
+                            <span
+                              className={
+                                shift.isGradesPublished ? eoUi.pillSuccess : eoUi.pillNeutral
+                              }
+                            >
+                              {shift.isGradesPublished ? 'Đã công bố điểm' : 'Chưa công bố điểm'}
+                            </span>
+                          ) : null}
                           {!isPublished && hasAllPapersDistributed && paperStatus ? (
                             <span className={eoUi.pillSuccess}>
                               Đã phát đủ đề ({paperStatus.assignedPapers}/{paperStatus.totalSeats})
@@ -2519,7 +2774,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             }
                             className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
                           >
-                            <UserCog className="size-4" /> Đổi Giám thị / Giám khảo
+                            <UserCog className="size-4" />{' '}
+                            {normalizedStatus === 'completed'
+                              ? 'Đổi giám khảo hậu kiểm'
+                              : 'Đổi Giám thị / Giám khảo'}
                           </button>
                         ) : null}
                       </div>
@@ -2553,6 +2811,69 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
 
         {activeStep === 5 ? (
           <div className="space-y-5">
+            {unallocatedCount > 0 ? (
+              <div
+                role="status"
+                className={cn(
+                  eoUi.focusWarn,
+                  'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#8A5307]',
+                )}
+              >
+                <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Còn <strong>{unallocatedCount} thí sinh chưa được xếp phòng</strong> — đợt thi
+                    sẽ giữ trạng thái mở cho đến khi xếp phòng bổ sung ở Bước 4 hoặc gỡ khỏi danh
+                    sách chờ ở Bước 1.
+                  </span>
+                </span>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveStep(4)}
+                    className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+                  >
+                    Về Bước 4 · Phân bổ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveStep(1)}
+                    className={cn(eoUi.btnOutline, 'h-8 px-3 text-xs')}
+                  >
+                    Về Bước 1 · DSSV
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {unresolvedDlqTasks.length > 0 ? (
+              <div
+                role="alert"
+                className={cn(
+                  eoUi.focusDanger,
+                  'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium text-[#B8344B]',
+                )}
+              >
+                <span className="inline-flex min-w-0 flex-1 items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Phát hiện{' '}
+                    <strong>
+                      {unresolvedDlqTasks.length} tác vụ chấm điểm lỗi (DLQ · OFFICIAL_EXAM)
+                    </strong>{' '}
+                    chưa được xử lý trong đợt thi này — cần chạy lại hoặc xử lý tại hàng đợi DLQ
+                    trước khi công bố điểm.
+                  </span>
+                </span>
+                <Link
+                  to="/examination-officer/dlq"
+                  className={cn(eoUi.btnDangerSoft, 'h-8 shrink-0 px-3 text-xs')}
+                >
+                  Mở hàng đợi DLQ
+                </Link>
+              </div>
+            ) : null}
+
             <section className={eoUi.card}>
               <div className={eoUi.cardHeader}>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2642,6 +2963,15 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                         <div className="flex shrink-0 flex-col items-end gap-1">
                           <span className={statusMeta.chipClass}>{statusMeta.label}</span>
                           {isPublished ? <span className={eoUi.pillSuccess}>Đề đã mở</span> : null}
+                          {normalizedStatus === 'completed' ? (
+                            <span
+                              className={
+                                shift.isGradesPublished ? eoUi.pillSuccess : eoUi.pillNeutral
+                              }
+                            >
+                              {shift.isGradesPublished ? 'Đã công bố điểm' : 'Chưa công bố điểm'}
+                            </span>
+                          ) : null}
                         </div>
                       </div>
 
@@ -2728,7 +3058,10 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             }
                             className={cn(eoUi.btnOutline, 'h-9 px-3 text-xs')}
                           >
-                            <UserCog className="size-4" /> Đổi Giám thị / Giám khảo
+                            <UserCog className="size-4" />{' '}
+                            {normalizedStatus === 'completed'
+                              ? 'Đổi giám khảo hậu kiểm'
+                              : 'Đổi Giám thị / Giám khảo'}
                           </button>
                         ) : null}
                         <Link
@@ -2738,7 +3071,12 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                             'h-9 px-3 text-xs',
                           )}
                         >
-                          <ScanSearch className="size-4" /> Giám sát trực tiếp
+                          <ScanSearch className="size-4" />{' '}
+                          {normalizedStatus === 'in_progress'
+                            ? 'Giám sát trực tiếp'
+                            : normalizedStatus === 'scheduled'
+                              ? 'Xem phòng thi'
+                              : 'Xem chi tiết phòng thi'}
                         </Link>
                         </div>
                         {autoStartHint ? (
@@ -2904,6 +3242,27 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
         ) : null}
         </div>
 
+        {reorganizeTarget ? (
+          <ReorganizeShiftDialog
+            key={`${reorganizeTarget.operation}-${reorganizeTarget.sourceShiftIds.join(',')}`}
+            open
+            sessionId={sessionId}
+            shifts={shifts}
+            initialOperation={reorganizeTarget.operation}
+            initialSourceShiftIds={reorganizeTarget.sourceShiftIds}
+            blueprintDurationMinutes={blueprintDurationMinutes}
+            semesterBounds={semesterBounds}
+            proctors={proctors}
+            examiners={examiners}
+            busySchedules={busySchedules}
+            onClose={() => setReorganizeTarget(null)}
+            onCompleted={async () => {
+              setRosterRefreshKey((current) => current + 1)
+              await load()
+            }}
+          />
+        ) : null}
+
         <RoomStudentsModal
           open={Boolean(roomStudentsShiftId && shifts.some((s) => s.id === roomStudentsShiftId))}
           sessionId={sessionId}
@@ -2942,6 +3301,9 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
             proctors={proctors}
             examiners={examiners}
             existingShifts={shifts}
+            handedOverExamSetCount={handedOverCount}
+            semesterBounds={semesterBounds}
+            busySchedules={busySchedules}
             selectedGroup={roomTargetGroupName && selectedShiftGroup?.name === roomTargetGroupName
               ? {
                   name: selectedShiftGroup.name,
@@ -3549,6 +3911,26 @@ function ExaminationOfficerExamDetailContent({ sessionId }: { sessionId: string 
                   </span>
                 ) : null}
               </label>
+              {editCapacityValidation.value !== null &&
+              (editingShift.assignedTicketsCount ?? 0) > editCapacityValidation.value ? (
+                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-amber-300 bg-[#FFF7E6] px-3 py-2.5 text-xs font-semibold text-[#8A5307]">
+                  <input
+                    type="checkbox"
+                    checked={editEvictOverflow}
+                    disabled={editBusy}
+                    onChange={(event) => {
+                      setEditEvictOverflow(event.target.checked)
+                      if (editError) setEditError('')
+                    }}
+                    className="mt-0.5 size-4 rounded border-amber-500 text-[#1C4D8D]"
+                  />
+                  <span>
+                    Trả{' '}
+                    {(editingShift.assignedTicketsCount ?? 0) - editCapacityValidation.value} sinh
+                    viên dư về danh sách chờ khi giảm sức chứa
+                  </span>
+                </label>
+              ) : null}
               <label
                 className="grid gap-1.5 text-xs font-bold text-[#1E3A5F]"
                 htmlFor="detail-edit-check-in-photo-policy"

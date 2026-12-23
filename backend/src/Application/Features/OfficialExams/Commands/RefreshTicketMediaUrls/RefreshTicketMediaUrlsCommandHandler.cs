@@ -71,8 +71,7 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.TicketLocked);
         }
 
-        var isLobbyScheduledTicket = string.Equals(ticket.Status, ExamTicketStatus.Scheduled, StringComparison.Ordinal);
-        if (!isLobbyScheduledTicket && !string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
+        if (!string.Equals(ticket.Status, ExamTicketStatus.InProgress, StringComparison.Ordinal))
         {
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.TicketNotInProgress);
         }
@@ -88,31 +87,16 @@ public sealed class RefreshTicketMediaUrlsCommandHandler(
             return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
 
-        if (isLobbyScheduledTicket)
+        if (!ticket.Shift.IsExamPublished
+            || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
         {
-            if (!ticket.Shift.IsExamPublished || !ExamShiftWindow.IsOpenStatus(ticket.Shift.Status))
-            {
-                return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
-            }
-
-            if (ticket.Shift.EndTime != default && nowUtc >= TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime))
-            {
-                return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftClosed);
-            }
+            return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
         }
-        else
-        {
-            var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
-            if (shiftWindowError is not null)
-            {
-                return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
-            }
 
-            if (!ticket.Shift.IsExamPublished
-                || !string.Equals(ticket.Shift.Status, ExamShiftWindow.InProgress, StringComparison.OrdinalIgnoreCase))
-            {
-                return Result<RefreshTicketMediaUrlsResponse>.Failure(OfficialExamErrors.ShiftNotOpen);
-            }
+        var shiftWindowError = ExamShiftWindow.ValidateActiveSubmissionWindow(ticket.Shift, nowUtc, ticket);
+        if (shiftWindowError is not null)
+        {
+            return Result<RefreshTicketMediaUrlsResponse>.Failure(shiftWindowError);
         }
 
         if (!ticket.SessionSetId.HasValue || ticket.SessionSet is null)

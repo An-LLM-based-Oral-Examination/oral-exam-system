@@ -772,7 +772,9 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         var updateHandler = new UpdateExamShiftCommandHandler(db);
         var start2 = end1.AddHours(1);
-        var result = await updateHandler.Handle(
+        var end2 = start2.AddHours(1);
+        // Wave 2 spec: dời lịch trước khi mở đề (scheduleChanged = true) cho phép tách ca mà không khóa chết Bước 2
+        var scheduleMoveResult = await updateHandler.Handle(
             new UpdateExamShiftCommand(
                 seed.Officer.Id,
                 UserRole.ExaminationOfficer,
@@ -780,13 +782,32 @@ public sealed class RecordingLocksAndShiftCloseTests
                 shift2.ShiftName,
                 shift2.RoomLab,
                 start2,
-                start2.AddHours(1),
+                end2,
                 seed.Proctor.Id,
                 seed.Examiner.Id),
             CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().StartWith("UNPROCESSABLE:");
+        scheduleMoveResult.IsSuccess.Should().BeTrue(scheduleMoveResult.Error);
+        shift2.OriginalStartTime.Should().Be(start2);
+        shift2.OriginalEndTime.Should().Be(end2);
+
+        // Đổi sức chứa không đổi lịch (!scheduleChanged) khi nhu cầu tối thiểu dựa trên 30 OfficialExamCandidates vượt RequiredSetCount = 24 -> vẫn chặn 422 UNPROCESSABLE
+        var capacityChangeResult = await updateHandler.Handle(
+            new UpdateExamShiftCommand(
+                seed.Officer.Id,
+                UserRole.ExaminationOfficer,
+                shift2.Id,
+                shift2.ShiftName,
+                shift2.RoomLab,
+                start2,
+                end2,
+                seed.Proctor.Id,
+                seed.Examiner.Id,
+                MaxSeats: 20),
+            CancellationToken.None);
+
+        capacityChangeResult.IsSuccess.Should().BeFalse();
+        capacityChangeResult.Error.Should().StartWith("UNPROCESSABLE:");
     }
 
     [Fact]
@@ -1802,7 +1823,7 @@ public sealed class RecordingLocksAndShiftCloseTests
 
         // 3. UnlockExamTicketDevice & SubmitOfficialExam phải thành công trong thời gian bù giờ của vé
         var unlockRes = await new UnlockExamTicketDeviceCommandHandler(db, clock).Handle(
-            new UnlockExamTicketDeviceCommand(seed.Officer.Id, seed.Ticket.Id, "Laptop bị tắt nguồn đột ngột trong thời gian bù giờ."),
+            new UnlockExamTicketDeviceCommand(seed.Officer.Id, seed.Ticket.Id, "Laptop bị tắt nguồn đột ngột trong thời gian bù giờ.", ReconciliationConfirmed: true),
             CancellationToken.None);
         unlockRes.IsSuccess.Should().BeTrue(unlockRes.Error);
 

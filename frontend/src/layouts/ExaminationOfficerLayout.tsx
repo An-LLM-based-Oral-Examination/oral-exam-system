@@ -353,31 +353,19 @@ function renderOfficerNavBadge(
     return (
       <>
         <span
+          title="Có ca thi đang diễn ra"
+          aria-hidden="true"
           className={cn(
-            'ml-auto inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-none font-bold tabular-nums',
+            'ml-auto inline-flex size-2.5 shrink-0 rounded-full ring-2',
             isActive
-              ? 'bg-white/22 text-white'
-              : 'border border-emerald-500/70 bg-emerald-50 text-emerald-800',
+              ? 'eo-live-ring bg-emerald-300 text-emerald-300 ring-emerald-300/25'
+              : 'eo-live-ring bg-emerald-600 text-emerald-600 ring-emerald-500/20',
             collapsed && 'md:hidden',
           )}
-        >
-          <span
-            aria-hidden="true"
-            className={cn(
-              'size-2 shrink-0 rounded-full',
-              isActive
-                ? badges.hasLiveShifts
-                  ? 'eo-live-ring bg-emerald-300 text-emerald-300'
-                  : 'bg-emerald-300'
-                : badges.hasLiveShifts
-                  ? 'eo-live-ring bg-emerald-600 text-emerald-600'
-                  : 'bg-emerald-600',
-            )}
-          />
-          LIVE
-        </span>
+        />
         {collapsed && badges.hasLiveShifts ? (
           <span
+            title="Có ca thi đang diễn ra"
             aria-hidden="true"
             className="eo-live-ring hidden size-2 rounded-full bg-emerald-500 text-emerald-500 ring-2 ring-[#D7F1F8] md:absolute md:top-2 md:right-2 md:block"
           />

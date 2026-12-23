@@ -437,7 +437,7 @@ describe('Examination Officer 6-Step MF-04 Flow & FE-3 Monitor/Audit Picker', ()
 
 
     expect(await screen.findByText('BYOD-MAC-001')).toBeInTheDocument()
-    expect(screen.getByText('VP: 2')).toBeInTheDocument()
+    expect(screen.getByText('Vi phạm: 2 lần')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Cảnh báo \(/ })).not.toBeInTheDocument()
     const eventDetails = screen.getByText('Rời cửa sổ thi lần 2').closest('details')!
     expect(eventDetails.open).toBe(true)

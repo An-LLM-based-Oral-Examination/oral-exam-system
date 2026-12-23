@@ -8,7 +8,10 @@ import type { ProctorSeatItem } from '@/types/proctor.types'
 import { useAuth } from '@/hooks/useAuth'
 import { useAntiCheatHub } from '@/hooks/useAntiCheatHub'
 
-vi.mock('@/services/examRecovery.service', () => ({ readRecovery: async () => [] }))
+import { toast } from '@/components/common/toastStore'
+import { readRecovery } from '@/services/examRecovery.service'
+
+vi.mock('@/services/examRecovery.service', () => ({ readRecovery: vi.fn(async () => []) }))
 vi.mock('@/services/incidentCenter.service', () => ({ roomReviews: async () => [] }))
 
 vi.mock('@/services/proctor.service', () => ({
@@ -38,6 +41,7 @@ vi.mock('@/hooks/useAntiCheatHub', () => ({
 const getShiftAttendance = vi.mocked(proctorService.getShiftAttendance)
 const updateTicketAttendance = vi.mocked(proctorService.updateTicketAttendance)
 const getShifts = vi.mocked(officialExamService.getShifts)
+const mockReadRecovery = vi.mocked(readRecovery)
 const mockUseAuth = vi.mocked(useAuth)
 const mockUseAntiCheatHub = vi.mocked(useAntiCheatHub)
 
@@ -90,6 +94,7 @@ function createSeats(totalSeats: number) {
 describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockReadRecovery.mockResolvedValue([])
     window.history.replaceState({}, '', '/')
     mockUseAuth.mockReturnValue({
       user: {
@@ -774,4 +779,85 @@ describe('ProctorAttendancePage — Room layout, BYOD device & realtime alerts',
     fireEvent.click(await screen.findByRole('button', { name: /#01/i }))
     expect(screen.getByRole('button', { name: /Xác nhận đã đối chiếu/i })).toBeDisabled()
   })
+
+  it.each([
+    { role: 'examination_officer', expectOfficer: true },
+    { role: 'ExaminationOfficer', expectOfficer: true },
+    { role: 'proctor', expectOfficer: false },
+  ])(
+    'B7: passes normalized officer=$expectOfficer to ExamRecoveryPanel when user.role is "$role"',
+    async ({ role, expectOfficer }) => {
+      const toastInfoSpy = vi.spyOn(toast, 'info')
+      window.history.replaceState({}, '', '/proctor/attendance?shiftId=shift-b7')
+      mockUseAuth.mockReturnValue({
+        user: {
+          id: 'actor-b7',
+          email: 'actor@fpt.edu.vn',
+          fullName: 'Người dùng kiểm thử',
+          role,
+        },
+        isAuthenticated: true,
+      } as never)
+      getShiftAttendance.mockResolvedValue({
+        shiftId: 'shift-b7',
+        shiftName: 'Ca kiểm thử B7',
+        roomLab: 'Lab 205',
+        shiftStatus: 'IN_PROGRESS',
+        startTime: '2026-11-20T08:00:00.000Z',
+        endTime: '2026-11-20T09:30:00.000Z',
+        totalSeats: 1,
+        assignedTicketsCount: 1,
+        checkedInCount: 1,
+        inProgressCount: 1,
+        submittedCount: 0,
+        suspendedCount: 0,
+        seats: [{ ...createSeats(1)[0], status: 'IN_PROGRESS', isCheckedIn: true }],
+      })
+      mockReadRecovery
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          {
+            ticketId: 'ticket-1',
+            seatNumber: 1,
+            studentId: 'student-1',
+            status: 'IN_PROGRESS',
+            resumeState: 'HOLD',
+            pendingCount: 0,
+            lastSyncAt: '2026-11-20T08:15:00.000Z',
+            incidents: [
+              {
+                id: 'inc-forwarded-1',
+                kind: 'SESSION_INTERRUPTED',
+                detectedAt: '2026-11-20T08:14:00.000Z',
+                reportedAt: '2026-11-20T08:14:10.000Z',
+                status: 'FORWARDED',
+                history: [
+                  {
+                    actorId: 'proctor-1',
+                    at: '2026-11-20T08:14:20.000Z',
+                    reason: 'Mất kết nối mạng phòng thi',
+                    action: 'FORWARD',
+                  },
+                ],
+              },
+            ],
+          },
+        ])
+
+      render(<ProctorAttendancePage />, { wrapper: BrowserRouter })
+      await waitFor(() => expect(mockReadRecovery).toHaveBeenCalledTimes(1))
+
+      fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
+      await waitFor(() => expect(mockReadRecovery).toHaveBeenCalledTimes(2))
+
+      if (expectOfficer) {
+        await waitFor(() =>
+          expect(toastInfoSpy).toHaveBeenCalledWith('Có yêu cầu mới từ Giám thị.'),
+        )
+      } else {
+        expect(toastInfoSpy).not.toHaveBeenCalledWith('Có yêu cầu mới từ Giám thị.')
+      }
+      toastInfoSpy.mockRestore()
+    },
+  )
 })

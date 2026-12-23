@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using OralExamination.Application.Common.Helpers;
 using OralExamination.Application.Common.Interfaces;
 using OralExamination.Application.Common.Models;
 using OralExamination.Application.Features.MockExams.DTOs;
@@ -98,6 +99,9 @@ public sealed class SubmitMockExamAnswerCommandHandler
             string.Equals(answerSnapshot.Status, "answered", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(answerSnapshot.AnswerText);
 
+        var isDirectTranscriptOnly = request.AudioStream == null
+            || (request.AudioStream.CanSeek && request.AudioStream.Length == 0);
+
         var transcriptResult = await ResolveTranscriptAsync(
             request,
             answerSnapshot,
@@ -105,6 +109,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
             sessionSnapshot.Course?.AcademicProgram?.Code,
             sessionSnapshot.Course?.Code,
             sessionSnapshot.Course?.Name,
+            sessionSnapshot.Course?.ExamInputMode,
             cancellationToken);
         if (!transcriptResult.IsSuccess)
         {
@@ -169,6 +174,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
             if (DateTime.UtcNow > freshSession.ExpiresAt.AddSeconds(10))
             {
                 return Result<SubmitMockExamAnswerResponse>.Failure("Ca thi đã hết thời gian làm bài.");
+            }
+
+            if (isDirectTranscriptOnly && CourseLearningPolicyHelper.IsVoiceOnly(freshSession.Course?.ExamInputMode))
+            {
+                return Result<SubmitMockExamAnswerResponse>.Failure(
+                    "VOICE_ONLY_MODE: Môn học này chỉ cho phép trả lời trực tiếp bằng giọng nói, không cho phép chỉnh sửa văn bản bóc băng.");
             }
 
             var freshAnswer = ResolveTargetAnswer(freshSession, request.QuestionId, request.AnswerId);
@@ -345,8 +356,10 @@ public sealed class SubmitMockExamAnswerCommandHandler
         string? academicProgramCode,
         string? courseCode,
         string? courseName,
+        string? examInputMode,
         CancellationToken cancellationToken)
     {
+        var isVoiceOnly = CourseLearningPolicyHelper.IsVoiceOnly(examInputMode);
         if (request.AudioStream != null && (!request.AudioStream.CanSeek || request.AudioStream.Length > 0))
         {
             var normalizedClient = !string.IsNullOrWhiteSpace(request.DirectTranscript)
@@ -419,7 +432,7 @@ public sealed class SubmitMockExamAnswerCommandHandler
                 transcript = detailed?.Text ?? string.Empty;
                 serverConfidence = detailed?.ConfidenceScore;
 
-                if (detailed is null && string.IsNullOrWhiteSpace(transcript) && string.IsNullOrWhiteSpace(normalizedClient))
+                if (detailed is null && string.IsNullOrWhiteSpace(transcript) && (isVoiceOnly || string.IsNullOrWhiteSpace(normalizedClient)))
                 {
                     if (streamToTranscribe.CanSeek)
                     {
@@ -480,7 +493,8 @@ public sealed class SubmitMockExamAnswerCommandHandler
                     "Không nhận diện được giọng nói rõ ràng (hoặc chỉ có tiếng ồn nền). Vui lòng nói gần microphone hơn và thử lại.");
             }
 
-            if (!string.IsNullOrWhiteSpace(normalizedClient))
+            if (!string.IsNullOrWhiteSpace(normalizedClient) &&
+                (!isVoiceOnly || TranscriptHelper.IsVerifiedServerTranscript(normalizedClient, request.StudentId)))
             {
                 if (!hasRealAudioHeader)
                 {
@@ -512,6 +526,12 @@ public sealed class SubmitMockExamAnswerCommandHandler
 
         if (!string.IsNullOrWhiteSpace(request.DirectTranscript))
         {
+            if (isVoiceOnly)
+            {
+                return Result<string>.Failure(
+                    "VOICE_ONLY_MODE: Môn học này chỉ cho phép trả lời trực tiếp bằng giọng nói, không cho phép chỉnh sửa văn bản bóc băng.");
+            }
+
             var normalized = TranscriptHelper.NormalizeOrFallback(
                 request.DirectTranscript,
                 _speechToTextService.NormalizeTranscript(request.DirectTranscript));

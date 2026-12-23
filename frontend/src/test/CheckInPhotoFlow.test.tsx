@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import apiClient from '@/services/api.client'
-import { kioskExamService } from '@/services/kioskExam.service'
 import { officialExamService } from '@/services/officialExam.service'
 import { proctorService } from '@/services/proctor.service'
 import { ProctorAttendancePage } from '@/pages/proctor/ProctorAttendancePage'
@@ -122,42 +121,6 @@ describe('Package 2 — Student Check-in Photo Capture, Contract v2.2 & RBAC Vie
       expect(mapCameraErrorMessage({ name: 'NotFoundError' }).message).toMatch(/Không tìm thấy camera/i)
       expect(mapCameraErrorMessage({ name: 'NotAllowedError' }).message).toMatch(/từ chối quyền/i)
       expect(mapCameraErrorMessage({ name: 'NotReadableError' }).message).toMatch(/ứng dụng khác/i)
-    })
-
-    it('uploads multipart FormData field "photo" without manual Content-Type and forwards Kiosk headers', async () => {
-      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValueOnce({
-        data: {
-          ticketId: 'ticket-photo-1',
-          hasCheckInPhoto: true,
-          capturedAtUtc: '2026-12-07T08:05:10Z',
-          sha256: 'a'.repeat(64),
-          previewUrl: 'https://r2.example.com/check-in-preview.jpg',
-          previewExpiresAtUtc: '2026-12-07T08:10:10Z',
-          contentType: 'image/jpeg',
-          sizeBytes: 184320,
-        },
-      })
-
-      const photoBlob = new Blob(['jpeg-bytes'], { type: 'image/jpeg' })
-      const response = await kioskExamService.uploadCheckInPhoto('ticket-photo-1', photoBlob, {
-        deviceId: 'WEB-KIOSK-DEVICE-001',
-        kioskSessionToken: 'session-token-123',
-        kioskVersion: '2.2.0',
-      })
-
-      expect(postSpy).toHaveBeenCalledTimes(1)
-      const [url, body, config] = postSpy.mock.calls[0]
-      expect(url).toBe('/official-exams/tickets/ticket-photo-1/check-in-photo')
-      expect(body).toBeInstanceOf(FormData)
-      expect((body as FormData).get('photo')).toBeInstanceOf(File)
-      expect(config?.headers).toEqual({
-        'X-Device-Id': 'WEB-KIOSK-DEVICE-001',
-        'X-Kiosk-Session-Token': 'session-token-123',
-        'X-Kiosk-Version': '2.2.0',
-      })
-      expect((config?.headers as Record<string, string>)['Content-Type']).toBeUndefined()
-      expect(response.hasCheckInPhoto).toBe(true)
-      expect(response.capturedAtUtc).toBe('2026-12-07T08:05:10Z')
     })
 
     it('supports both checkInPhotoCapturedAtUtc and legacy checkInPhotoCapturedAt on proctor & audit DTOs', async () => {

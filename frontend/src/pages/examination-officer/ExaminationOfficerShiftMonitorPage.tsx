@@ -82,12 +82,13 @@ const NON_SUSPENDABLE_TICKET_STATUSES = new Set([
 const EO_MONITOR_POLL_INTERVAL_MS = 15_000
 const filters = {
   all: 'Tất cả',
+  not_checked_in: 'Chưa điểm danh',
+  in_progress: 'Đang thi',
+  received: 'Đã nộp bài',
   review: 'Sự cố chờ xử lý',
   flagged: 'SV có cảnh báo',
   locked: 'Máy tự khóa',
   suspended: 'Đình chỉ',
-  in_progress: 'Đang thi',
-  received: 'Đã nộp bài',
 } as const
 type SeatFilter = keyof typeof filters
 import { RoomMonitorHeader, RoomStatusFilter } from '@/components/official-exams/room/RoomMonitor'
@@ -370,12 +371,13 @@ export function ExaminationOfficerShiftMonitorPage() {
       const meta = resolveSeatStatus(seat, deliverySnapshot)
       const flags: Record<SeatFilter, boolean> = {
         all: true,
-        locked:
-          seat.status?.toUpperCase() === 'LOCKED' && !isSeatHardLocked(seat) && !seat.isSuspended,
+        not_checked_in: meta.label === 'Chưa điểm danh',
         in_progress: Boolean(meta.active),
         received: meta.received,
-        flagged: Boolean((seat.violationCount ?? 0) > 0 || (id && alertTickets.has(id))),
         review: Boolean(id && deliverySnapshot?.forwarded?.has(id)),
+        flagged: Boolean((seat.violationCount ?? 0) > 0 || (id && alertTickets.has(id))),
+        locked:
+          seat.status?.toUpperCase() === 'LOCKED' && !isSeatHardLocked(seat) && !seat.isSuspended,
         suspended: meta.suspended,
       }
       return { seat, flags }
@@ -548,6 +550,8 @@ export function ExaminationOfficerShiftMonitorPage() {
           end={attendance?.endTime}
           status={normalizedShiftStatus}
           interrupted={['offline', 'reconnecting'].includes(antiCheatHub.status)}
+          expandStaff
+          readableCountdown
           back={
             <Link
               to="/examination-officer/monitor"
@@ -587,24 +591,26 @@ export function ExaminationOfficerShiftMonitorPage() {
                 </button>
               ) : null}
               {canUpdateShiftStatus && normalizedShiftStatus === 'in_progress' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const rawEnd = attendance?.endTime ?? overview?.endTime
-                    const endMs = rawEnd ? Date.parse(rawEnd) : Number.NaN
-                    const remaining =
-                      Number.isFinite(endMs) && endMs > Date.now()
-                        ? Math.ceil((endMs - Date.now()) / 60_000)
-                        : 0
-                    setEarlyCloseRemainingMinutes(remaining)
-                    setConfirmShiftAction('completed')
-                  }}
-                  disabled={statusBusy || Boolean(closeBlock)}
-                  title={closeBlock || undefined}
-                  className={cn(eoUi.btnPrimary, 'h-9 px-3 text-xs')}
-                >
-                  <CheckCircle2 className="size-3.5" /> Kết thúc ca thi
-                </button>
+                <span className="ml-1 border-l border-slate-300 pl-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rawEnd = attendance?.endTime ?? overview?.endTime
+                      const endMs = rawEnd ? Date.parse(rawEnd) : Number.NaN
+                      const remaining =
+                        Number.isFinite(endMs) && endMs > Date.now()
+                          ? Math.ceil((endMs - Date.now()) / 60_000)
+                          : 0
+                      setEarlyCloseRemainingMinutes(remaining)
+                      setConfirmShiftAction('completed')
+                    }}
+                    disabled={statusBusy || Boolean(closeBlock)}
+                    title={closeBlock || undefined}
+                    className={cn(eoUi.btnDangerSoft, 'h-9 px-3 text-xs')}
+                  >
+                    <CheckCircle2 className="size-3.5" /> Kết thúc ca thi
+                  </button>
+                </span>
               ) : null}
               {canMarkAbsent ? (
                 <button
@@ -628,8 +634,12 @@ export function ExaminationOfficerShiftMonitorPage() {
           }
           staff={
             <>
-              {overview?.proctorName && <> · GT: {overview.proctorName}</>}
-              {overview?.examinerName && <> · GK: {overview.examinerName}</>}
+              {overview?.proctorName && (
+                <span>Giám thị: <strong>{overview.proctorName}</strong></span>
+              )}
+              {overview?.examinerName && (
+                <span>Giám khảo: <strong>{overview.examinerName}</strong></span>
+              )}
             </>
           }
         >
@@ -821,6 +831,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               }
               setSelectedSeatNumber(seat.seatNumber)
             }}
+
             indicator={(seat) => {
               const n = alertTickets.get(seat.ticketId ?? '') ?? 0
               return {
@@ -834,7 +845,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               }
             }}
           />
-          <StudentInspector label="Chi tiết ghế đang chọn">
+          <StudentInspector label="Chi tiết ghế đang chọn" fitContent>
             {selectedSeat ? (
               (() => {
                 const liveViolations = Math.max(
@@ -971,7 +982,7 @@ export function ExaminationOfficerShiftMonitorPage() {
                         </div>
                       ) : null}
                       <span className={liveViolations > 0 ? eoUi.pillDanger : eoUi.pillNeutral}>
-                        VP: {liveViolations}
+                        Vi phạm: {liveViolations} lần
                       </span>
                       <MonitoringEventList logs={selectedSeatLogs} />
                       {canUnlock || canIssueEmergencyExit ? (
@@ -995,6 +1006,12 @@ export function ExaminationOfficerShiftMonitorPage() {
                                   seatNumber: selectedSeat.seatNumber,
                                   deviceId: selectedSeat.deviceId,
                                   deviceUnlockCount: selectedSeat.deviceUnlockCount,
+                                  hasStartedExam: Boolean(selectedSeat.examStartedAt),
+                                  examStartedAt: selectedSeat.examStartedAt ?? null,
+                                  ticketStatus: selectedSeat.status ?? null,
+                                  resumeState:
+                                    deliverySnapshot?.tickets?.get(selectedSeat.ticketId!)
+                                      ?.resumeState ?? null,
                                 })
                               }
                               className={cn(eoUi.btnOutline, 'w-full justify-start text-xs')}
@@ -1152,13 +1169,7 @@ export function ExaminationOfficerShiftMonitorPage() {
               return (
                 <ConfirmDialog
                   variant="calm"
-                  tone={
-                    confirmShiftAction === 'in_progress'
-                      ? 'info'
-                      : isEarlyClose
-                        ? 'danger'
-                        : 'warning'
-                  }
+                  tone={confirmShiftAction === 'in_progress' ? 'info' : 'danger'}
                   eyebrow={isEarlyClose ? 'CẢNH BÁO KẾT THÚC CA SỚM' : 'ĐIỀU KHIỂN CA THI'}
                   title={
                     confirmShiftAction === 'in_progress'

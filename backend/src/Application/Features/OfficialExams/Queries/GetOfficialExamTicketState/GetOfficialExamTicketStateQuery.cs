@@ -12,5 +12,6 @@ public sealed record GetOfficialExamTicketStateQuery(
     Guid ActorUserId,
     Guid TicketId,
     string? DeviceId = null,
-    string? KioskSessionToken = null)
+    string? KioskSessionToken = null,
+    string? KioskVersion = null)
     : IRequest<Result<OfficialExamTicketStateResponse>>;

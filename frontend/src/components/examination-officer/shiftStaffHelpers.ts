@@ -1,6 +1,6 @@
 import { courseService, type ShiftStaffCandidate } from '@/services/course.service'
 import { officialExamService } from '@/services/officialExam.service'
-import type { ExamAttemptType, ExamShift } from '@/types/officialExam.types'
+import type { BusyScheduleShift, ExamAttemptType, ExamShift } from '@/types/officialExam.types'
 import { DEFAULT_SHIFT_KIOSK_POLICY, type ShiftKioskPolicy } from './shiftKioskPolicy'
 import { DEFAULT_SHIFT_CAPACITY } from '@/lib/shiftCapacity'
 
@@ -393,6 +393,243 @@ export function doTimeRangesOverlap(
   return a0 < b1 && b0 < a1
 }
 
+export interface BusyScheduleSourceShift {
+  id: string
+  status?: string | null
+  shiftName?: string | null
+  roomLab?: string | null
+  startTime: string
+  endTime: string
+  proctorUserId?: string | null
+  examinerUserId?: string | null
+  courseCode?: string | null
+}
+
+export function mergeBusyScheduleSources(
+  localShifts: readonly (ExamShift & { courseCode?: string | null })[] = [],
+  crossCourseBusySchedules: readonly BusyScheduleShift[] = [],
+): BusyScheduleSourceShift[] {
+  const byId = new Map<string, BusyScheduleSourceShift>()
+  for (const shift of crossCourseBusySchedules) {
+    if (!shift.shiftId) continue
+    byId.set(shift.shiftId, {
+      id: shift.shiftId,
+      status: 'scheduled',
+      shiftName: shift.shiftName,
+      roomLab: shift.roomLab,
+      startTime: shift.startTime,
+      endTime: shift.endTime,
+      proctorUserId: shift.proctorUserId,
+      examinerUserId: shift.examinerUserId,
+      courseCode: shift.courseCode || null,
+    })
+  }
+  for (const shift of localShifts) {
+    if (!shift.id) continue
+    const existing = byId.get(shift.id)
+    byId.set(shift.id, {
+      id: shift.id,
+      status: shift.status,
+      shiftName: shift.shiftName,
+      roomLab: shift.roomLab,
+      startTime: shift.startTime,
+      endTime: shift.endTime,
+      proctorUserId: shift.proctorUserId,
+      examinerUserId: shift.examinerUserId,
+      courseCode: shift.courseCode ?? existing?.courseCode ?? null,
+    })
+  }
+  return Array.from(byId.values())
+}
+
+export function isShiftWindowInsideSemester(
+  startTime: string,
+  endTime: string,
+  semester?: SemesterDateBounds | null,
+): { valid: boolean; reason: 'start' | 'end' | null } {
+  if (!semester || !semester.startDate || !semester.endDate) {
+    return { valid: true, reason: null }
+  }
+  const semStart = semester.startDate.slice(0, 10)
+  const semEnd = semester.endDate.slice(0, 10)
+  if (startTime) {
+    const startYmd = startTime.slice(0, 10)
+    if (startYmd < semStart || startYmd > semEnd) {
+      return { valid: false, reason: 'start' }
+    }
+  }
+  if (endTime) {
+    const endYmd = endTime.slice(0, 10)
+    if (endYmd < semStart || endYmd > semEnd) {
+      return { valid: false, reason: 'end' }
+    }
+  }
+  return { valid: true, reason: null }
+}
+
+export function extractShiftGroupBaseName(shiftName?: string | null, roomLab?: string | null): string {
+  const trimmed = (shiftName ?? '').trim()
+  if (!trimmed) return ''
+  const lab = (roomLab ?? '').trim()
+  if (lab) {
+    const escapedLab = lab.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const stripped = trimmed.replace(new RegExp(`\\s*[-–—·]\\s*${escapedLab}$`, 'i'), '').trim()
+    if (stripped) return stripped
+  }
+  return trimmed
+}
+
+export function suggestNextShiftGroupName(
+  existingShifts: readonly Pick<
+    ExamShift,
+    'shiftName' | 'status' | 'startTime' | 'endTime' | 'originalStartTime' | 'originalEndTime'
+  >[],
+  extraNames: readonly string[] = [],
+): string {
+  const activeShifts = existingShifts.filter(
+    (item) => (item.status ?? '').trim().toLowerCase() !== 'cancelled',
+  )
+  let maxNumber = 0
+  const inspectName = (name?: string | null) => {
+    const match = /\bCa\s*(\d+)/i.exec(name ?? '')
+    if (match) {
+      const num = Number(match[1])
+      if (Number.isFinite(num) && num > maxNumber) maxNumber = num
+    }
+  }
+  for (const shift of activeShifts) {
+    inspectName(shift.shiftName)
+  }
+  for (const name of extraNames) {
+    inspectName(name)
+  }
+  if (maxNumber > 0) {
+    return `Ca ${maxNumber + 1}`
+  }
+  const distinctWindows = new Set<string>()
+  for (const shift of activeShifts) {
+    const start = shift.originalStartTime ?? shift.startTime
+    const end = shift.originalEndTime ?? shift.endTime
+    if (start && end) {
+      distinctWindows.add(`${Date.parse(start) || start}/${Date.parse(end) || end}`)
+    }
+  }
+  const nextNumber = Math.max(distinctWindows.size, extraNames.filter((n) => n.trim().length > 0).length) + 1
+  return `Ca ${nextNumber}`
+}
+
+export function suggestNextShiftWindowFromExisting(
+  existingShifts: readonly Pick<ExamShift, 'status' | 'startTime' | 'endTime'>[],
+  durationMinutes = 60,
+  semester?: SemesterDateBounds | null,
+  fallbackExamDate?: string | null,
+  now: Date = new Date(),
+): { startTime: string; endTime: string } {
+  const safeDuration = Math.max(45, Math.round(durationMinutes || 60))
+  let latestEndMs = Number.NEGATIVE_INFINITY
+  for (const shift of existingShifts) {
+    if ((shift.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const endMs = Date.parse(shift.endTime)
+    if (Number.isFinite(endMs) && endMs > latestEndMs) {
+      latestEndMs = endMs
+    }
+  }
+  if (Number.isFinite(latestEndMs)) {
+    const nextStart = new Date(latestEndMs + MIN_SHIFT_GAP_MINUTES * 60_000)
+    const nextEnd = new Date(nextStart.getTime() + safeDuration * 60_000)
+    return {
+      startTime: formatLocalDateTimeInput(nextStart),
+      endTime: formatLocalDateTimeInput(nextEnd),
+    }
+  }
+
+  const todayLocal = getLocalTodayDate(now)
+  const rawDate = fallbackExamDate?.slice(0, 10)
+  if (rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && rawDate !== todayLocal) {
+    const semStart = semester?.startDate?.slice(0, 10)
+    const semEnd = semester?.endDate?.slice(0, 10)
+    let clampedDate = rawDate
+    if (semStart && clampedDate < semStart) clampedDate = semStart
+    if (semEnd && clampedDate > semEnd) clampedDate = semEnd
+    const startTime = `${clampedDate}T08:00`
+    return {
+      startTime,
+      endTime: addMinutesToLocalDateTime(startTime, safeDuration),
+    }
+  }
+
+  return getDefaultShiftWindow(semester ?? undefined, safeDuration, now)
+}
+
+export interface ShiftGroupContainer {
+  key: string
+  groupName: string
+  startTime: string
+  endTime: string
+  startSort: number
+  endSort: number
+  rooms: ExamShift[]
+  totalSeats: number
+  assignedStudents: number
+  hasPreOpenRoom: boolean
+  preOpenRoomIds: string[]
+}
+
+export function groupShiftsIntoShiftGroups(shifts: readonly ExamShift[]): ShiftGroupContainer[] {
+  const groups = new Map<string, ShiftGroupContainer>()
+  for (const shift of shifts) {
+    if ((shift.status ?? '').trim().toLowerCase() === 'cancelled') continue
+    const start = shift.originalStartTime ?? shift.startTime
+    const end = shift.originalEndTime ?? shift.endTime
+    const startMs = Date.parse(start)
+    const endMs = Date.parse(end)
+    const key =
+      Number.isFinite(startMs) && Number.isFinite(endMs)
+        ? `${startMs}/${endMs}`
+        : `${start}/${end}`
+    const baseName = extractShiftGroupBaseName(shift.shiftName, shift.roomLab)
+    const isPreOpen =
+      (shift.status ?? '').trim().toLowerCase() === 'scheduled' && !shift.isExamPublished
+    const seats = shift.maxSeats ?? DEFAULT_SHIFT_CAPACITY
+    const assigned = shift.assignedTicketsCount ?? 0
+
+    const existing = groups.get(key)
+    if (existing) {
+      existing.rooms.push(shift)
+      existing.totalSeats += seats
+      existing.assignedStudents += assigned
+      if (isPreOpen) {
+        existing.hasPreOpenRoom = true
+        existing.preOpenRoomIds.push(shift.id)
+      }
+    } else {
+      groups.set(key, {
+        key,
+        groupName: baseName || shift.shiftName || 'Ca thi',
+        startTime: shift.startTime,
+        endTime: shift.endTime,
+        startSort: Number.isFinite(startMs) ? startMs : Number.MAX_SAFE_INTEGER,
+        endSort: Number.isFinite(endMs) ? endMs : Number.MAX_SAFE_INTEGER,
+        rooms: [shift],
+        totalSeats: seats,
+        assignedStudents: assigned,
+        hasPreOpenRoom: isPreOpen,
+        preOpenRoomIds: isPreOpen ? [shift.id] : [],
+      })
+    }
+  }
+
+  return Array.from(groups.values())
+    .sort((a, b) => a.startSort - b.startSort || a.endSort - b.endSort)
+    .map((group, idx) => ({
+      ...group,
+      groupName: group.groupName || `Ca ${idx + 1}`,
+      rooms: [...group.rooms].sort((a, b) =>
+        (a.roomLab || '').localeCompare(b.roomLab || '', 'vi', { numeric: true }),
+      ),
+    }))
+}
+
 export interface BusyScheduleSnapshot {
   /** Key phòng đã chuẩn hóa (lowercase) đang bận trong khung giờ */
   busyRoomKeys: Set<string>
@@ -405,7 +642,7 @@ export interface BusyScheduleSnapshot {
 }
 
 export function collectBusyScheduleForWindow(
-  existingShifts: readonly (ExamShift & { courseCode?: string | null })[],
+  existingShifts: readonly BusyScheduleSourceShift[],
   startTime: string,
   endTime: string,
   excludeShiftId?: string,

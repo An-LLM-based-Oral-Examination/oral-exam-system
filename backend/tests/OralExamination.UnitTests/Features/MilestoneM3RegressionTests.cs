@@ -382,10 +382,18 @@ public sealed class MilestoneM3RegressionTests
         var mockRes = await new GetMockExamSessionDetailQueryHandler(context).Handle(
             new GetMockExamSessionDetailQuery(mockSession.Id, studentId, AttemptLazyGrading: false), CancellationToken.None);
         mockRes.IsSuccess.Should().BeTrue();
-        mockRes.Value.TranscriptBufferSeconds.Should().Be(120);
+        mockRes.Value.TranscriptBufferSeconds.Should().Be(95);
         mockRes.Value.MaxFollowUps.Should().Be(3);
         mockRes.Value.Questions.Single().CloCode.Should().Be("CLO2");
         mockRes.Value.Questions.Single().CriteriaScores.Single().CloCode.Should().Be("CLO2");
+
+        course.TranscriptBufferSeconds = 0;
+        await context.SaveChangesAsync();
+
+        var mockFallbackRes = await new GetMockExamSessionDetailQueryHandler(context).Handle(
+            new GetMockExamSessionDetailQuery(mockSession.Id, studentId, AttemptLazyGrading: false), CancellationToken.None);
+        mockFallbackRes.IsSuccess.Should().BeTrue();
+        mockFallbackRes.Value.TranscriptBufferSeconds.Should().Be(120);
     }
 
     // ── M3-1: Lecturer assignment queries require IsActive && Role == Lecturer ──

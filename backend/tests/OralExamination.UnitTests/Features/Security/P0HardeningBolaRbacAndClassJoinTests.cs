@@ -336,14 +336,14 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             SubmittedBy = head.Id,
             IsActive = false
         };
-        var qByHeadInLecturerReq = new PracticeQuestion
+        var qByHeadInLecturerReq = new ExamQuestion
         {
             Id = Guid.NewGuid(),
             CourseId = course.Id,
             RubricId = rubric.Id,
             Rubric = rubric,
-            Title = "Câu hỏi TBM soạn nằm trong yêu cầu của GV",
-            Content = "Nội dung câu hỏi của TBM được gửi qua yêu cầu khác.",
+            Title = "Câu hỏi thi thật TBM soạn nằm trong yêu cầu của GV",
+            Content = "Nội dung câu hỏi thi thật của TBM được gửi qua yêu cầu khác.",
             SampleAnswer = new string('P', 70),
             ApprovalStatus = ApprovalStatus.SubmittedForReview,
             SubmittedBy = head.Id,
@@ -360,7 +360,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
             Version = 1,
             Items = [req1Item]
         };
-        var req2Item = new QuestionReviewRequestItem { Id = Guid.NewGuid(), QuestionId = qByHeadInLecturerReq.Id, UsageScope = "practice", Decision = "PENDING" };
+        var req2Item = new QuestionReviewRequestItem { Id = Guid.NewGuid(), QuestionId = qByHeadInLecturerReq.Id, UsageScope = "exam", Decision = "PENDING" };
         var req2 = new QuestionReviewRequest
         {
             Id = Guid.NewGuid(),
@@ -374,14 +374,13 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
         db.Users.AddRange(head, lecturer);
         db.Courses.Add(course);
         db.Rubrics.Add(rubric);
-        db.ExamQuestions.Add(qByHeadInOwnReq);
-        db.PracticeQuestions.Add(qByHeadInLecturerReq);
+        db.ExamQuestions.AddRange(qByHeadInOwnReq, qByHeadInLecturerReq);
         db.QuestionReviewRequests.AddRange(req1, req2);
         await db.SaveChangesAsync();
 
         var service = new QuestionReviewRequestService(db);
 
-        // Case 1: request.SubmittedBy == actorId
+        // Case 1: request.SubmittedBy == actorId (exam) -> FORBIDDEN
         var selfReqResult = await service.Decide(
             head.Id,
             req1.Id,
@@ -391,7 +390,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
         selfReqResult.IsSuccess.Should().BeFalse();
         selfReqResult.Error.Should().StartWith("FORBIDDEN:");
 
-        // Case 2: question.SubmittedBy == actorId dù request.SubmittedBy là giảng viên khác
+        // Case 2: examQuestion.SubmittedBy == actorId dù request.SubmittedBy là giảng viên khác -> FORBIDDEN
         var selfQuestionResult = await service.Decide(
             head.Id,
             req2.Id,
@@ -403,7 +402,7 @@ public sealed class P0HardeningBolaRbacAndClassJoinTests
 
         (await db.ExamQuestions.AsNoTracking().FirstAsync(q => q.Id == qByHeadInOwnReq.Id))
             .ApprovalStatus.Should().Be(ApprovalStatus.SubmittedForReview);
-        (await db.PracticeQuestions.AsNoTracking().FirstAsync(q => q.Id == qByHeadInLecturerReq.Id))
+        (await db.ExamQuestions.AsNoTracking().FirstAsync(q => q.Id == qByHeadInLecturerReq.Id))
             .ApprovalStatus.Should().Be(ApprovalStatus.SubmittedForReview);
 
         // Case 3: QuestionReviewRequestsController ánh xạ FORBIDDEN -> HTTP 403

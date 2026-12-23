@@ -57,7 +57,8 @@ public record StartMockExamResponse(
     int MaxFollowUps = 0,
     DateTime ServerNowUtc = default,
     int RemainingSeconds = 0,
-    bool EnglishStt = false
+    bool EnglishStt = false,
+    string ExamInputMode = "VoiceWithTranscriptEdit"
 );
 
 /// <summary>
@@ -109,5 +110,6 @@ public record ResumeMockExamResponse(
     int MaxFollowUps = 0,
     DateTime ServerNowUtc = default,
     int RemainingSeconds = 0,
-    bool EnglishStt = false
+    bool EnglishStt = false,
+    string ExamInputMode = "VoiceWithTranscriptEdit"
 );

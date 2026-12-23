@@ -132,7 +132,10 @@ export function GroupReport({ shiftId, room, seats, tickets, onSent }: Props) {
               {!tickets ? (
                 <p>Chưa có thông tin phiên thi. Hãy làm mới phòng thi.</p>
               ) : eligible.length < 2 ? (
-                <p>Chưa đủ hai ghế để báo cáo chung. Có thể báo cáo riêng tại từng ghế.</p>
+                <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-700">
+                  Báo cáo sự cố chung yêu cầu ít nhất 2 sinh viên đủ điều kiện. Nếu chỉ có 1 sinh
+                  viên gặp sự cố, hãy báo cáo riêng tại từng ghế.
+                </p>
               ) : (
                 <>
                   <div className="flex items-center justify-between">
@@ -180,6 +183,12 @@ export function GroupReport({ shiftId, room, seats, tickets, onSent }: Props) {
                       </label>
                     ))}
                   </div>
+                  {selected.length < 2 && (
+                    <p className="text-xs text-slate-600">
+                      Báo cáo sự cố chung cần chọn ít nhất 2 sinh viên. Nếu chỉ có 1 sinh viên gặp
+                      sự cố, hãy báo cáo riêng tại từng ghế.
+                    </p>
+                  )}
                   {changed && (
                     <p role="alert">
                       Danh sách ghế đã thay đổi.{' '}
