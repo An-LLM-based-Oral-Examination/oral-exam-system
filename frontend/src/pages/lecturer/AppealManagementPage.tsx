@@ -771,10 +771,11 @@ function AppealManagementPageContent({
   useEffect(() => {
     if (!selected || selected.status !== 'SUBMITTED_TO_EXAM_OFFICE') return
     const suggested = selectedProposalItem?.proposedLecturerId ?? ''
-    const initialExaminerId = selectedProposalItem?.initialExaminerUserId ?? null
+    const initialExaminerId = selectedProposalItem?.initialExaminerUserId ?? selected.initialExaminerUserId ?? null
+    const initialAuditorId = selected.initialAuditorUserId ?? null
     const timer = window.setTimeout(() => {
       setLecturerId((current) => {
-        if (current && current !== initialExaminerId) return current
+        if (current && current !== initialExaminerId && current !== initialAuditorId) return current
         return suggested
       })
     }, 0)
@@ -1380,9 +1381,14 @@ function AppealManagementPageContent({
                                 summary,
                                 getLecturerOverrideDelta(summary.lecturerId),
                               )
+                              const matchedAppeal = appeals.find((a) => a.id === item.appealId)
                               const isInitialExaminer =
                                 Boolean(item.initialExaminerUserId) &&
                                 summary.lecturerId === item.initialExaminerUserId
+                              const isInitialAuditor =
+                                !isInitialExaminer &&
+                                Boolean(matchedAppeal?.initialAuditorUserId) &&
+                                summary.lecturerId === matchedAppeal?.initialAuditorUserId
                               const isAtQuota =
                                 summary.lecturerId !== chosenId &&
                                 (quota.isAtExistingCap || quota.isFullWithBatch)
@@ -1390,16 +1396,18 @@ function AppealManagementPageContent({
                                 <option
                                   key={summary.lecturerId}
                                   value={summary.lecturerId}
-                                  disabled={isInitialExaminer || isAtQuota}
+                                  disabled={isInitialExaminer || isInitialAuditor || isAtQuota}
                                 >
                                   {summary.lecturerName} (Đang giữ {quota.existingActive}/
                                   {MAX_APPEALS_PER_LECTURER}, còn {quota.remainingBeforeBatch} ·{' '}
                                   {quota.totalLoad}/{MAX_APPEALS_PER_LECTURER})
                                   {isInitialExaminer
                                     ? ' · Giám khảo đầu'
-                                    : isAtQuota
-                                      ? ' · Đủ định mức'
-                                      : ''}
+                                    : isInitialAuditor
+                                      ? ' · Giảng viên hậu kiểm đầu'
+                                      : isAtQuota
+                                        ? ' · Đủ định mức'
+                                        : ''}
                                 </option>
                               )
                             })}
@@ -2472,9 +2480,17 @@ function AppealManagementPageContent({
                               </option>
                               {singleLecturerPool.map((summary) => {
                                 const quota = getLecturerQuotaInfo(summary)
+                                const initialExaminerId =
+                                  selectedProposalItem?.initialExaminerUserId ??
+                                  selected?.initialExaminerUserId ??
+                                  null
                                 const isInitialExaminer =
-                                  Boolean(selectedProposalItem?.initialExaminerUserId) &&
-                                  summary.lecturerId === selectedProposalItem?.initialExaminerUserId
+                                  Boolean(initialExaminerId) &&
+                                  summary.lecturerId === initialExaminerId
+                                const isInitialAuditor =
+                                  !isInitialExaminer &&
+                                  Boolean(selected?.initialAuditorUserId) &&
+                                  summary.lecturerId === selected?.initialAuditorUserId
                                 const isCourseStudentCapReached = summary.remainingCourseStudentQuota === 0
                                 const isAtQuota =
                                   isCourseStudentCapReached ||
@@ -2486,7 +2502,7 @@ function AppealManagementPageContent({
                                   <option
                                     key={summary.lecturerId}
                                     value={summary.lecturerId}
-                                    disabled={isInitialExaminer || isAtQuota}
+                                    disabled={isInitialExaminer || isInitialAuditor || isAtQuota}
                                   >
                                     {summary.lecturerName}
                                     {summary.email ? ` (${summary.email})` : ''}
@@ -2497,11 +2513,13 @@ function AppealManagementPageContent({
                                     {quota.remainingBeforeBatch})
                                     {isInitialExaminer
                                       ? ' · Giám khảo đầu'
-                                      : isCourseStudentCapReached
-                                        ? ' · Đủ 12/12 SV môn'
-                                        : isAtQuota
-                                          ? ' · Đủ định mức'
-                                          : ''}
+                                      : isInitialAuditor
+                                        ? ' · Giảng viên hậu kiểm đầu'
+                                        : isCourseStudentCapReached
+                                          ? ' · Đủ 12/12 SV môn'
+                                          : isAtQuota
+                                            ? ' · Đủ định mức'
+                                            : ''}
                                   </option>
                                 )
                               })}

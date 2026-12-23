@@ -115,6 +115,11 @@ describe('Word reading review', () => {
     expect(screen.getByText('Nghi thiếu âm cuối -s')).toBeInTheDocument()
 
     const paSection = screen.getByRole('region', { name: /Phân tích phát âm/i })
+    expect(within(paSection).getByText(/Độ chính xác \(Accuracy\)/i)).toBeInTheDocument()
+    expect(within(paSection).queryByText(/Độ trôi chảy \(Fluency\)/i)).not.toBeInTheDocument()
+    expect(within(paSection).queryByText(/WPM/i)).not.toBeInTheDocument()
+    expect(within(paSection).queryByText(/khoảng lặng/i)).not.toBeInTheDocument()
+
     const wordChipBtn = within(paSection).getByRole('button', { name: /customs/i })
     fireEvent.click(wordChipBtn)
     expect(screen.getByTestId('waveform-w-customs')).toHaveTextContent('@1.2s')
