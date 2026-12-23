@@ -130,7 +130,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     const firstRender = renderGradePage()
 
     expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
-    expect(screen.getByText('CHƯA CÔNG BỐ')).toBeInTheDocument()
+    expect(screen.getByText('Chưa công bố')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Xuất Excel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Xuất PDF' })).toBeDisabled()
 
@@ -149,8 +149,8 @@ describe('ExaminationOfficerGradePublicationPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận công bố điểm' }))
     await waitFor(() => expect(publishGrades).toHaveBeenCalledWith('shift-grade-1'))
-    expect(await screen.findByText('ĐÃ CÔNG BỐ')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Đã công bố' })).toBeDisabled()
+    expect((await screen.findAllByText('Đã công bố')).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Công bố điểm' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Xuất Excel' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Xuất PDF' })).toBeEnabled()
 
@@ -159,8 +159,8 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     // Simulate F5 full reload where local React state resets to initial values
     renderGradePage()
     expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
-    expect(screen.getByText('ĐÃ CÔNG BỐ')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Đã công bố' })).toBeDisabled()
+    expect(screen.getAllByText('Đã công bố').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Công bố điểm' })).not.toBeInTheDocument()
 
     confirmSpy.mockRestore()
   })
@@ -197,7 +197,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
     const { unmount } = renderGradePage()
 
     expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
-    expect(screen.getByText('CHƯA CÔNG BỐ')).toBeInTheDocument()
+    expect(screen.getByText('Chưa công bố')).toBeInTheDocument()
     expect(
       screen.getByText(
         'Còn 1 vé bị Kiosk tự khóa do vi phạm chưa được đình chỉ hoặc hậu kiểm.',
@@ -233,7 +233,7 @@ describe('ExaminationOfficerGradePublicationPage', () => {
 
     const { unmount } = renderGradePage()
     expect(await screen.findByText('SE170001 · Nguyen Van A')).toBeInTheDocument()
-    expect(screen.getByText('CHƯA CÔNG BỐ')).toBeInTheDocument()
+    expect(screen.getByText('Chưa công bố')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Công bố điểm' })).toBeEnabled()
     unmount()
 

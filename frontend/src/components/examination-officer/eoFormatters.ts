@@ -71,7 +71,7 @@ export function getShiftStatusMeta(status?: string | null): StatusMeta {
         chipClass: eoUi.pillSuccess,
       }
     case 'completed':
-      return { label: 'Đã kết thúc', chipClass: eoUi.pillDanger }
+      return { label: 'Đã kết thúc', chipClass: eoUi.pillNeutral }
     case 'cancelled':
       return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
     case 'scheduled':
@@ -102,6 +102,8 @@ export function getSessionStatusMeta(status?: string | null): StatusMeta {
       return { label: 'Đã kết thúc', chipClass: eoUi.pillDanger }
     case 'cancelled':
       return { label: 'Đã hủy', chipClass: eoUi.pillDanger }
+    case 'overdue':
+      return { label: 'Quá lịch thi', chipClass: eoUi.pillWarning }
     case 'scheduled':
       return { label: 'Đã lên lịch', chipClass: eoUi.pillBrand }
     default:

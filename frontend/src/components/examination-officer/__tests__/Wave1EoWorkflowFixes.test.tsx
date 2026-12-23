@@ -220,9 +220,9 @@ describe('Wave 1 EO workflow fixes', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Phòng Lab 101 · Ca 1 Chưa Mở/)).toBeInTheDocument()
+    expect(await screen.findByText(/Lab 101/)).toBeInTheDocument()
     const deleteButtons = screen.getAllByRole('button', { name: /Xóa phòng/i })
-    // Only the scheduled unpublished room has Xóa phòng (NOT the cancelled room!)
+    // Only the scheduled unpublished shift has Xóa phòng (NOT the cancelled shift!)
     expect(deleteButtons).toHaveLength(1)
 
     fireEvent.click(deleteButtons[0])
@@ -302,7 +302,6 @@ describe('Wave 1 EO workflow fixes', () => {
     await waitFor(() =>
       expect(officialExamService.deleteSession).toHaveBeenCalledWith('session-empty', {
         clearUnallocatedCandidates: true,
-        forceCleanDraftSession: true,
       }),
     )
     unmount()
@@ -343,21 +342,18 @@ describe('Wave 1 EO workflow fixes', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByText(/Phòng 101 · Ca Quá Giờ/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Xóa phòng$/i })).not.toBeInTheDocument()
-    const cancelBtn = screen.getByRole('button', { name: /Hủy phòng lưu vết/i })
+    expect(await screen.findByText(/Phòng 101/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xóa phòng/i })).toBeDisabled()
+    const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
     expect(cancelBtn).toBeEnabled()
     fireEvent.click(cancelBtn)
-    const cancelDialog = await screen.findByRole('dialog', { name: /Hủy phòng/i })
-    const reasonField = within(cancelDialog).getByLabelText(/Lý do hủy phòng/i)
-    fireEvent.change(reasonField, { target: { value: 'Quá giờ bắt đầu nên hủy lưu vết' } })
-    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy phòng lưu vết/i }))
+    const cancelDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy phòng thi/i }))
 
     await waitFor(() =>
       expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
         'shift-past-start',
         'cancelled',
-        'Quá giờ bắt đầu nên hủy lưu vết',
       ),
     )
 

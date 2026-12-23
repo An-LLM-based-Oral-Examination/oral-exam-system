@@ -993,16 +993,16 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     ).toBeInTheDocument()
 
     // Edit Room modal -> shrink maxSeats below assignedTicketsCount (20 -> 15) shows evictOverflowToWaitingList checkbox
-    const editButtons = screen.getAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
+    const editButtons = screen.getAllByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
     fireEvent.click(editButtons[0])
-    const editDialog = await screen.findByRole('dialog', { name: /Cập nhật ca thi/i })
+    const editDialog = await screen.findByRole('dialog', { name: /Chỉnh sửa phòng và lịch/i })
     const maxSeatsInput = within(editDialog).getByLabelText(/Sức chứa tối đa/i)
     fireEvent.change(maxSeatsInput, { target: { value: '15' } })
     const evictCheckbox = await within(editDialog).findByRole('checkbox', {
       name: /Trả 5 sinh viên dư về danh sách chờ khi giảm sức chứa/i,
     })
     fireEvent.click(evictCheckbox)
-    fireEvent.click(within(editDialog).getByRole('button', { name: /Lưu cập nhật ca thi/i }))
+    fireEvent.click(within(editDialog).getByRole('button', { name: /Lưu cập nhật phòng/i }))
 
     await waitFor(() =>
       expect(officialExamService.updateShift).toHaveBeenCalledWith(

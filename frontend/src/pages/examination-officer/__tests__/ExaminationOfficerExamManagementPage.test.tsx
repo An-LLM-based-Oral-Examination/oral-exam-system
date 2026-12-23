@@ -470,6 +470,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Kết thúc/), { target: { value: '2026-11-20T09:30' } })
     fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
+    fireEvent.click(screen.getByRole('button', { name: /Tùy chỉnh/i }))
     fireEvent.change(screen.getByLabelText('Ảnh điểm danh'), { target: { value: 'DISABLED' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị/ }))
@@ -704,6 +705,7 @@ describe('ExaminationOfficerExamManagementPage', () => {
       enableKeyboardLockdown: false,
       enableFocusMonitoring: false,
     }
+    fireEvent.click(screen.getByRole('button', { name: /Tùy chỉnh/i }))
     fireEvent.change(screen.getByLabelText('Ảnh điểm danh'), { target: { value: 'DISABLED' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /Cho phép nhiều màn hình/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Kiểm tra trùng thiết bị/ }))
