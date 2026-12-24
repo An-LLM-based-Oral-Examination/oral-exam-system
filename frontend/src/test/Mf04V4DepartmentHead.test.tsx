@@ -1870,7 +1870,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
 
     render(<OfficialBlueprintEditorPanel courseId="course-pen" courseCode="PEN401" />)
 
-    const reRecordInput = await screen.findByLabelText(/Số lần ghi âm lại mỗi câu/i)
+    const reRecordInput = await screen.findByLabelText('Số lần ghi âm lại mỗi lượt hội thoại')
     expect(reRecordInput).not.toBeDisabled()
     expect(reRecordInput).toHaveValue(2)
 
