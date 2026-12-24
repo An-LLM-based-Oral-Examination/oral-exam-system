@@ -406,7 +406,7 @@ public sealed class OfficialExamFourStepSchedulingTests
         sp27Result.Value.Sessions.Single().SemesterId.Should().Be(semSp27.Id);
     }
 
-    [Fact(DisplayName = "MF04-STEP3: Tạo Ca K Phòng chặn maxSeats > 40, trùng phòng/cán bộ giao thoa giờ, sai vai trò và cho phép ca nối tiếp liền kề")]
+    [Fact(DisplayName = "MF04-STEP3: Tạo Ca K Phòng chặn maxSeats > 40, trùng phòng/Giám thị giao thoa giờ, sai vai trò, chặn ca nối tiếp < 15 phút và cho phép khi cách >= 15 phút")]
     public async Task BatchOpenShifts_ValidatesCapacity40_StaffRoles_AndTimeOverlapConflicts()
     {
         await using var context = CreateContext();
@@ -521,12 +521,21 @@ public sealed class OfficialExamFourStepSchedulingTests
         overlapProctor.IsSuccess.Should().BeFalse();
         overlapProctor.Error.Should().StartWith("CONFLICT:");
 
-        // 8. Ca nối tiếp liền kề (02:30 - 04:30, StartTime == Shift1.EndTime) dùng lại LAB-301 & proctor1 -> Thành công
-        var contiguousShift = await handler.Handle(new BatchOpenExamShiftsCommand(
-            officer.Id, session.Id, "Ca 2 - Nối tiếp",
+        // 8. Ca nối tiếp liền kề (02:30 - 04:30, cách 0 phút) dùng lại LAB-301 & proctor1 -> 409 Conflict (yêu cầu cách >= 15 phút)
+        var zeroGapShift = await handler.Handle(new BatchOpenExamShiftsCommand(
+            officer.Id, session.Id, "Ca 2 - Sát giờ",
             shift1End, shift1End.AddHours(2),
             new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = proctor1.Id, ExaminerUserId = examiner1.Id } }), CancellationToken.None);
-        contiguousShift.IsSuccess.Should().BeTrue();
+        zeroGapShift.IsSuccess.Should().BeFalse();
+        zeroGapShift.Error.Should().StartWith("CONFLICT:").And.Contain("15 phút");
+
+        // 9. Ca nối tiếp cách đủ 15 phút dùng lại LAB-301 & proctor1 -> Thành công
+        var contiguousShift = await handler.Handle(new BatchOpenExamShiftsCommand(
+            officer.Id, session.Id, "Ca 2 - Nối tiếp",
+            shift1End.AddMinutes(OfficialExamRules.MinShiftTurnaroundMinutes),
+            shift1End.AddMinutes(OfficialExamRules.MinShiftTurnaroundMinutes).AddHours(2),
+            new[] { new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 24, ProctorUserId = proctor1.Id, ExaminerUserId = examiner1.Id } }), CancellationToken.None);
+        contiguousShift.IsSuccess.Should().BeTrue(because: contiguousShift.Error);
         (await context.RealExamSessionShifts.CountAsync()).Should().Be(4);
     }
 

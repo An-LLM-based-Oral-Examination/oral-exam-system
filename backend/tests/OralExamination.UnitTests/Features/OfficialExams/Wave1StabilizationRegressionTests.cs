@@ -595,13 +595,12 @@ public sealed class Wave1StabilizationRegressionTests
     }
 
     // =========================================================================
-    // B1: SessionRecovery cumulative 600s cap across multiple incidents + FollowUpCompensatedSeconds isolation + 45s rollback
+    // B1: SessionRecovery compensates full verified downtime across multiple incidents + FollowUpCompensatedSeconds stacking + 45s rollback
     // =========================================================================
 
-    [Fact(DisplayName = "B1: SessionRecovery kẹp tổng bù nhiều sự cố SESSION_INTERRUPTED tối đa 600s, tách biệt FollowUpCompensatedSeconds và chặn lùi > 45s")]
-    public async Task B1_SessionRecovery_Cumulative600sCapAcrossMultipleIncidents_PreservesFollowUpBudget_AndRejectsRollbackOver45s()
+    [Fact(DisplayName = "B1: SessionRecovery bù đủ toàn bộ thời gian gián đoạn đã xác minh qua nhiều sự cố (không kẹp 600s), cộng tách biệt FollowUp và chặn lùi > 45s")]
+    public async Task B1_SessionRecovery_MultipleIncidentsCompensateFullVerifiedDowntime_PreservesFollowUpBudget_AndRejectsRollbackOver45s()
     {
-        OfficialExamRules.MaxRecoveryCompensatedSeconds.Should().Be(600);
         OfficialExamRules.MaxRecoveryDetectedRollbackSeconds.Should().Be(45);
 
         await using var db = CreateDb();
@@ -609,7 +608,7 @@ public sealed class Wave1StabilizationRegressionTests
         var end = start.AddMinutes(40);
         var seed = await SeedBasicTicketAsync(db, start, end, resumeState: "HOLD");
 
-        // Pre-existing 120s from follow-up wait compensation on the ticket must NOT eat into the 600s incident cap
+        // Pre-existing 120s from follow-up wait compensation on the ticket stacks cleanly with verified incident downtime
         seed.Ticket.CompensatedSeconds = 120;
         seed.Ticket.ExamDeadlineUtc = end.AddSeconds(120);
         seed.Ticket.LastSyncAt = start.AddMinutes(5);
@@ -645,7 +644,7 @@ public sealed class Wave1StabilizationRegressionTests
         savedInc1.CompensationSeconds.Should().Be(420);
         seed.Ticket.CompensatedSeconds.Should().Be(120 + 420);
 
-        // Incident 2: 300s downtime -> remaining recovery cap is 600 - 420 = 180s (independent of 120s follow-up!)
+        // Incident 2: 300s downtime -> compensated in full when no next shift blocks (120 + 420 + 300 = 840s)
         seed.Ticket.ResumeState = "HOLD";
         seed.Ticket.LastSyncAt = clock.GetUtcNow().UtcDateTime;
         await db.SaveChangesAsync();
@@ -664,11 +663,11 @@ public sealed class Wave1StabilizationRegressionTests
         (await handler.Handle(req2 with { ResumeId = inc2Id, Report = new SyncReport(0) }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         var savedInc2 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc2Id);
-        savedInc2.CompensationSeconds.Should().Be(180);
-        seed.Ticket.CompensatedSeconds.Should().Be(120 + 600);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(720));
+        savedInc2.CompensationSeconds.Should().Be(300);
+        seed.Ticket.CompensatedSeconds.Should().Be(120 + 420 + 300);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(840));
 
-        // Incident 3: another 120s downtime -> cap exhausted -> 0s added, still resumes cleanly
+        // Incident 3: another 120s downtime -> compensated in full (840 + 120 = 960s) and resumes cleanly
         seed.Ticket.ResumeState = "HOLD";
         seed.Ticket.LastSyncAt = clock.GetUtcNow().UtcDateTime;
         await db.SaveChangesAsync();
@@ -687,8 +686,9 @@ public sealed class Wave1StabilizationRegressionTests
         (await handler.Handle(req3 with { ResumeId = inc3Id, Report = new SyncReport(0) }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         var savedInc3 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc3Id);
-        savedInc3.CompensationSeconds.Should().Be(0);
-        seed.Ticket.CompensatedSeconds.Should().Be(720);
+        savedInc3.CompensationSeconds.Should().Be(120);
+        seed.Ticket.CompensatedSeconds.Should().Be(960);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(960));
         seed.Ticket.ResumeState.Should().Be("ACTIVE");
     }
 

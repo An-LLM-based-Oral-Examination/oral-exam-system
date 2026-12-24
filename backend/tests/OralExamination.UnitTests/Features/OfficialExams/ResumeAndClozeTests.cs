@@ -315,13 +315,13 @@ public partial class ResumeAndClozeTests
     }
 
     [Fact]
-    public async Task SessionRecovery_CapsSingleAndCumulativeIncidentCompensationAt600Seconds_IndependentlyOfFollowUp()
+    public async Task SessionRecovery_CompensatesFullVerifiedIncidentDowntimeBeyond600Seconds_IndependentlyOfFollowUp()
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
         var end = start.AddMinutes(30);
         var seed = await SeedSessionTicketAsync(db, start, end, end, resumeState: "HOLD");
-        // Follow-up compensation (e.g. 90s) lives on ticket.CompensatedSeconds and must NOT consume the 600s incident cap.
+        // Follow-up compensation (e.g. 90s) lives on ticket.CompensatedSeconds and stacks with verified incident downtime.
         seed.Ticket.CompensatedSeconds = 90;
         seed.Ticket.ExamDeadlineUtc = end.AddSeconds(90);
         seed.Ticket.LastSyncAt = start.AddMinutes(3);
@@ -337,20 +337,20 @@ public partial class ResumeAndClozeTests
         (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
         clock.Advance(TimeSpan.FromSeconds(30)); // 09:05
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Sự cố kéo dài")), default)).IsSuccess.Should().BeTrue();
-        clock.Advance(TimeSpan.FromMinutes(15)); // 09:20 (960s raw downtime -> must clamp to 600s)
+        clock.Advance(TimeSpan.FromMinutes(15)); // 09:20 (960s verified downtime -> compensated in full when no next shift blocks)
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new("APPROVE_RESUME", "Duyệt")), default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(report with { ResumeId = id, Report = new SyncReport(0) }, default)).IsSuccess.Should().BeTrue();
 
         var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
-        incident.CompensationSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
-        seed.Ticket.CompensatedSeconds.Should().Be(90 + OfficialExamRules.MaxRecoveryCompensatedSeconds);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(90 + OfficialExamRules.MaxRecoveryCompensatedSeconds));
+        incident.CompensationSeconds.Should().Be(960);
+        seed.Ticket.CompensatedSeconds.Should().Be(90 + 960);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(90 + 960));
     }
 
     [Fact]
     public async Task SessionRecovery_Resume_AccumulatesDowntime_NextShiftOverlapGuard_AllowsParallelRooms_AndClampsSectionSlots()
     {
-        // Phần A: Trần bù tích lũy 600s trên các sự cố SESSION_INTERRUPTED trước và cập nhật hạn phần, bài.
+        // Phần A: Cộng dồn toàn bộ thời gian gián đoạn đã xác minh (> 600s) khi không có ca sau và cập nhật hạn phần, bài.
         await using (var db = CreateDb())
         {
             var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -415,9 +415,9 @@ public partial class ResumeAndClozeTests
                 report with { ResumeId = incId, Report = new SyncReport(0) },
                 CancellationToken.None);
             resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
-            // Đã dùng 550s ở sự cố trước -> sự cố mới 100s bị kẹp còn 50s để chạm trần tích lũy 600s.
-            seed.Ticket.CompensatedSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
-            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(50));
+            // Đã dùng 550s ở sự cố trước -> sự cố mới 100s vẫn được bù đủ 100s (tổng 650s) khi không có ca sau chặn đầu.
+            seed.Ticket.CompensatedSeconds.Should().Be(650);
+            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(100));
             secState.DeadlineUtc.Should().Be(seed.Ticket.ExamDeadlineUtc);
             slotState.DeadlineUtc.Should().Be(secState.DeadlineUtc);
         }

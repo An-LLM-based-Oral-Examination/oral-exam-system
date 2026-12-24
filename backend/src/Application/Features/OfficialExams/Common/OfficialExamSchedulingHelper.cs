@@ -93,6 +93,103 @@ internal static class OfficialExamSchedulingHelper
         return null;
     }
 
+    internal sealed record NearbyShiftSchedule(
+        Guid Id,
+        Guid SessionId,
+        string ShiftName,
+        string RoomLab,
+        DateTime StartTime,
+        DateTime EndTime,
+        DateTime EffectiveOccupiedEndUtc,
+        Guid? ProctorUserId,
+        Guid? ExaminerUserId,
+        string Status);
+
+    public static async Task<List<NearbyShiftSchedule>> LoadNearbyShiftsAsync(
+        IApplicationDbContext context,
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        IReadOnlyCollection<Guid>? excludeShiftIds,
+        CancellationToken cancellationToken)
+    {
+        var compensatedCutoffUtc = windowStartUtc - ExamShiftWindow.SubmissionGracePeriod;
+
+        var shiftsQuery = context.RealExamSessionShifts
+            .AsNoTracking()
+            .Where(existing =>
+                existing.Status.ToLower() != ExamShiftWindow.Cancelled &&
+                existing.StartTime < windowEndUtc &&
+                (existing.EndTime > windowStartUtc ||
+                    (existing.Status.ToLower() != ExamShiftWindow.Completed &&
+                     context.StudentExamTickets.Any(t =>
+                         t.ShiftId == existing.Id &&
+                         t.CompensatedSeconds > 0 &&
+                         t.ExamDeadlineUtc != null &&
+                         t.ExamDeadlineUtc.Value > compensatedCutoffUtc))));
+
+        if (excludeShiftIds is { Count: > 0 })
+        {
+            shiftsQuery = shiftsQuery.Where(existing => !excludeShiftIds.Contains(existing.Id));
+        }
+
+        var raw = await shiftsQuery
+            .Select(existing => new
+            {
+                existing.Id,
+                existing.SessionId,
+                existing.ShiftName,
+                existing.RoomLab,
+                existing.StartTime,
+                existing.EndTime,
+                existing.ProctorUserId,
+                existing.ExaminerUserId,
+                existing.Status
+            })
+            .ToListAsync(cancellationToken);
+
+        var activeIds = raw
+            .Where(item => !string.Equals(item.Status, ExamShiftWindow.Completed, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Id)
+            .ToArray();
+
+        var maxCompensatedByShiftId = activeIds.Length == 0
+            ? new Dictionary<Guid, DateTime>()
+            : (await context.StudentExamTickets
+                .AsNoTracking()
+                .Where(t => activeIds.Contains(t.ShiftId) && t.CompensatedSeconds > 0 && t.ExamDeadlineUtc != null)
+                .GroupBy(t => t.ShiftId)
+                .Select(g => new { ShiftId = g.Key, MaxDeadline = g.Max(x => x.ExamDeadlineUtc!.Value) })
+                .ToListAsync(cancellationToken))
+                .ToDictionary(x => x.ShiftId, x => NormalizeUtc(x.MaxDeadline));
+
+        return raw.Select(item =>
+        {
+            var startUtc = NormalizeUtc(item.StartTime);
+            var endUtc = NormalizeUtc(item.EndTime);
+            var effectiveEndUtc = endUtc;
+            if (maxCompensatedByShiftId.TryGetValue(item.Id, out var maxDeadline) && maxDeadline > endUtc)
+            {
+                var occupiedWithGrace = maxDeadline + ExamShiftWindow.SubmissionGracePeriod;
+                if (occupiedWithGrace > effectiveEndUtc)
+                {
+                    effectiveEndUtc = occupiedWithGrace;
+                }
+            }
+
+            return new NearbyShiftSchedule(
+                item.Id,
+                item.SessionId,
+                item.ShiftName,
+                item.RoomLab,
+                startUtc,
+                endUtc,
+                effectiveEndUtc,
+                item.ProctorUserId,
+                item.ExaminerUserId,
+                item.Status);
+        }).ToList();
+    }
+
     public static async Task<string?> FindShiftScheduleConflictAsync(
         IApplicationDbContext context,
         string roomLab,
@@ -101,50 +198,76 @@ internal static class OfficialExamSchedulingHelper
         Guid? proctorUserId,
         Guid? examinerUserId,
         Guid? excludeShiftId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool enforceRoomTurnaroundGap = true,
+        bool enforceProctorTurnaroundGap = true)
     {
+        _ = examinerUserId; // Giám khảo chấm hậu kiểm sau ca thi nên không bị chặn đè giờ hay khoảng đệm với ca khác.
         var normalizedRoom = roomLab.Trim();
-        var overlappingShifts = await context.RealExamSessionShifts
-            .AsNoTracking()
-            .Where(existing =>
-                (!excludeShiftId.HasValue || existing.Id != excludeShiftId.Value) &&
-                existing.Status.ToLower() != ExamShiftWindow.Cancelled &&
-                existing.StartTime < endTimeUtc &&
-                existing.EndTime > startTimeUtc)
-            .Select(existing => new
-            {
-                existing.Id,
-                existing.ShiftName,
-                existing.RoomLab,
-                existing.StartTime,
-                existing.EndTime,
-                existing.ProctorUserId,
-                existing.ExaminerUserId
-            })
-            .ToListAsync(cancellationToken);
+        var enforceAnyTurnaroundGap = enforceRoomTurnaroundGap || enforceProctorTurnaroundGap;
+        var turnaroundBuffer = enforceAnyTurnaroundGap
+            ? TimeSpan.FromMinutes(OfficialExamRules.MinShiftTurnaroundMinutes)
+            : TimeSpan.Zero;
+        var windowStartUtc = startTimeUtc - turnaroundBuffer;
+        var windowEndUtc = endTimeUtc + turnaroundBuffer;
 
-        foreach (var existing in overlappingShifts)
+        var nearbyShifts = await LoadNearbyShiftsAsync(
+            context,
+            windowStartUtc,
+            windowEndUtc,
+            excludeShiftId.HasValue ? [excludeShiftId.Value] : null,
+            cancellationToken);
+
+        foreach (var existing in nearbyShifts)
         {
-            var window = FormatVietnamTimeRange(existing.StartTime, existing.EndTime);
+            if (!(existing.StartTime < endTimeUtc && existing.EffectiveOccupiedEndUtc > startTimeUtc))
+            {
+                continue;
+            }
+
+            var window = FormatVietnamTimeRange(existing.StartTime, existing.EffectiveOccupiedEndUtc);
             if (string.Equals(existing.RoomLab?.Trim(), normalizedRoom, StringComparison.OrdinalIgnoreCase))
             {
                 return $"CONFLICT: Phòng thi '{normalizedRoom}' đã có ca '{existing.ShiftName}' ({window}). Vui lòng chọn phòng khác hoặc đổi khung giờ.";
             }
 
-            if (proctorUserId.HasValue &&
-                (existing.ProctorUserId == proctorUserId.Value || existing.ExaminerUserId == proctorUserId.Value))
+            if (proctorUserId.HasValue && existing.ProctorUserId == proctorUserId.Value)
             {
                 var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
                 var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
-                return $"CONFLICT: {label} đang coi/chấm ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám thị khác hoặc đổi khung giờ.";
+                return $"CONFLICT: {label} đang coi ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám thị khác hoặc đổi khung giờ.";
             }
+        }
 
-            if (examinerUserId.HasValue &&
-                (existing.ExaminerUserId == examinerUserId.Value || existing.ProctorUserId == examinerUserId.Value))
+        if (enforceAnyTurnaroundGap)
+        {
+            foreach (var existing in nearbyShifts)
             {
-                var examinerName = await ResolveUserFullNameAsync(context, examinerUserId.Value, cancellationToken);
-                var label = string.IsNullOrWhiteSpace(examinerName) ? "Giám khảo được chọn" : $"Giám khảo '{examinerName}'";
-                return $"CONFLICT: {label} đang chấm/coi ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám khảo khác hoặc đổi khung giờ.";
+                if (existing.StartTime < endTimeUtc && existing.EffectiveOccupiedEndUtc > startTimeUtc)
+                {
+                    continue;
+                }
+
+                if (!(existing.StartTime < windowEndUtc && existing.EffectiveOccupiedEndUtc > windowStartUtc))
+                {
+                    continue;
+                }
+
+                var window = FormatVietnamTimeRange(existing.StartTime, existing.EffectiveOccupiedEndUtc);
+                if (enforceRoomTurnaroundGap
+                    && string.Equals(existing.RoomLab?.Trim(), normalizedRoom, StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"CONFLICT: Phòng thi '{normalizedRoom}' cần cách ca '{existing.ShiftName}' ({window}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca và điểm danh.";
+                }
+
+                if (enforceProctorTurnaroundGap
+                    && proctorUserId.HasValue
+                    && existing.ProctorUserId == proctorUserId.Value)
+                {
+                    var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
+                    var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
+                    return $"CONFLICT: {label} cần cách ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca.";
+                }
             }
         }
 
@@ -158,44 +281,65 @@ internal static class OfficialExamSchedulingHelper
         Guid? proctorUserId,
         Guid? examinerUserId,
         Guid? excludeShiftId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool enforceTurnaroundGap = true)
     {
-        var overlappingShifts = await context.RealExamSessionShifts
-            .AsNoTracking()
-            .Where(existing =>
-                (!excludeShiftId.HasValue || existing.Id != excludeShiftId.Value) &&
-                existing.Status.ToLower() != ExamShiftWindow.Cancelled &&
-                existing.StartTime < endTimeUtc &&
-                existing.EndTime > startTimeUtc)
-            .Select(existing => new
-            {
-                existing.Id,
-                existing.ShiftName,
-                existing.RoomLab,
-                existing.StartTime,
-                existing.EndTime,
-                existing.ProctorUserId,
-                existing.ExaminerUserId
-            })
-            .ToListAsync(cancellationToken);
-
-        foreach (var existing in overlappingShifts)
+        _ = examinerUserId; // Giám khảo chấm hậu kiểm sau ca thi nên không bị chặn đè giờ hay khoảng đệm với ca khác.
+        if (!proctorUserId.HasValue)
         {
-            var window = FormatVietnamTimeRange(existing.StartTime, existing.EndTime);
-            if (proctorUserId.HasValue &&
-                (existing.ProctorUserId == proctorUserId.Value || existing.ExaminerUserId == proctorUserId.Value))
+            return null;
+        }
+
+        var turnaroundBuffer = enforceTurnaroundGap
+            ? TimeSpan.FromMinutes(OfficialExamRules.MinShiftTurnaroundMinutes)
+            : TimeSpan.Zero;
+        var windowStartUtc = startTimeUtc - turnaroundBuffer;
+        var windowEndUtc = endTimeUtc + turnaroundBuffer;
+
+        var nearbyShifts = await LoadNearbyShiftsAsync(
+            context,
+            windowStartUtc,
+            windowEndUtc,
+            excludeShiftId.HasValue ? [excludeShiftId.Value] : null,
+            cancellationToken);
+
+        foreach (var existing in nearbyShifts)
+        {
+            if (!(existing.StartTime < endTimeUtc && existing.EffectiveOccupiedEndUtc > startTimeUtc))
             {
-                var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
-                var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
-                return $"CONFLICT: {label} đang coi/chấm ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám thị khác.";
+                continue;
             }
 
-            if (examinerUserId.HasValue &&
-                (existing.ExaminerUserId == examinerUserId.Value || existing.ProctorUserId == examinerUserId.Value))
+            if (existing.ProctorUserId == proctorUserId.Value)
             {
-                var examinerName = await ResolveUserFullNameAsync(context, examinerUserId.Value, cancellationToken);
-                var label = string.IsNullOrWhiteSpace(examinerName) ? "Giám khảo được chọn" : $"Giám khảo '{examinerName}'";
-                return $"CONFLICT: {label} đang chấm/coi ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám khảo khác.";
+                var window = FormatVietnamTimeRange(existing.StartTime, existing.EffectiveOccupiedEndUtc);
+                var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
+                var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
+                return $"CONFLICT: {label} đang coi ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}). Vui lòng chọn Giám thị khác.";
+            }
+        }
+
+        if (enforceTurnaroundGap)
+        {
+            foreach (var existing in nearbyShifts)
+            {
+                if (existing.StartTime < endTimeUtc && existing.EffectiveOccupiedEndUtc > startTimeUtc)
+                {
+                    continue;
+                }
+
+                if (!(existing.StartTime < windowEndUtc && existing.EffectiveOccupiedEndUtc > windowStartUtc))
+                {
+                    continue;
+                }
+
+                if (existing.ProctorUserId == proctorUserId.Value)
+                {
+                    var window = FormatVietnamTimeRange(existing.StartTime, existing.EffectiveOccupiedEndUtc);
+                    var proctorName = await ResolveUserFullNameAsync(context, proctorUserId.Value, cancellationToken);
+                    var label = string.IsNullOrWhiteSpace(proctorName) ? "Giám thị được chọn" : $"Giám thị '{proctorName}'";
+                    return $"CONFLICT: {label} cần cách ca '{existing.ShiftName}' tại {existing.RoomLab} ({window}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca.";
+                }
             }
         }
 

@@ -68,15 +68,20 @@ import {
   resolveDefaultExamDate,
 } from '@/components/examination-officer/eoFormatters'
 import {
+  collectBusyScheduleForWindow,
   createInitialShiftForm,
   getDefaultShiftWindow,
   getLocalTodayDate,
   INITIAL_CREATE_SHIFT_FORM,
   isShiftWindowInsideSemester,
+  mergeBusyScheduleSources,
+  normalizeRoomKey,
   resolveShiftStaffPools,
   suggestNextShiftGroupName,
   suggestNextShiftWindowFromExisting,
   toUtcIso,
+  toVietnamDateYmd,
+  type BusyScheduleSourceShift,
   type CreateShiftFormState,
   type CreatedShiftNotice,
 } from '@/components/examination-officer/shiftStaffHelpers'
@@ -96,7 +101,8 @@ function withDefaultRoomNames(form: CreateShiftFormState): CreateShiftFormState 
 
 function isDateInsideSemester(date: string, semester: SemesterOption | undefined) {
   if (!semester || !date || !semester.startDate || !semester.endDate) return true
-  const normalizedDate = date.slice(0, 10)
+  const normalizedDate = toVietnamDateYmd(date)
+  if (!normalizedDate) return true
   return (
     normalizedDate >= semester.startDate.slice(0, 10) &&
     normalizedDate <= semester.endDate.slice(0, 10)
@@ -1801,6 +1807,9 @@ export function ExaminationOfficerExamManagementPage() {
       setError(message)
     }
 
+    const baseBusySources = mergeBusyScheduleSources(shifts, effectiveBusySchedules)
+    const priorDraftBusySources: BusyScheduleSourceShift[] = []
+
     for (let sIdx = 0; sIdx < shiftGroups.length; sIdx += 1) {
       const group = shiftGroups[sIdx]
       const groupLabel = group.shiftName.trim() || `Ca ${sIdx + 1}`
@@ -1835,6 +1844,12 @@ export function ExaminationOfficerExamManagementPage() {
         return
       }
 
+      const groupBusy = collectBusyScheduleForWindow(
+        [...baseBusySources, ...priorDraftBusySources],
+        group.startTime,
+        group.endTime,
+      )
+
       const validatedRooms: Array<{
         rowId: string
         roomLab: string
@@ -1844,8 +1859,6 @@ export function ExaminationOfficerExamManagementPage() {
       }> = []
       const seenLabs = new Set<string>()
       const seenProctors = new Set<string>()
-      const seenExaminers = new Set<string>()
-      const seenStaff = new Set<string>()
 
       for (let rIdx = 0; rIdx < group.rooms.length; rIdx += 1) {
         const room = group.rooms[rIdx]
@@ -1861,6 +1874,15 @@ export function ExaminationOfficerExamManagementPage() {
           return
         }
         seenLabs.add(labKey)
+
+        const busyRoomLabel = groupBusy.busyRoomLabels.get(normalizeRoomKey(trimmedLab))
+        if (busyRoomLabel) {
+          failAtShift(
+            group.id,
+            `${roomLabel}: Phòng "${trimmedLab}" đang trùng hoặc chưa đủ 15 phút chuyển ca với ${busyRoomLabel}.`,
+          )
+          return
+        }
 
         const capacityCheck = validateShiftCapacityInput(room.maxSeats, {
           defaultWhenEmpty: DEFAULT_SHIFT_CAPACITY,
@@ -1888,37 +1910,30 @@ export function ExaminationOfficerExamManagementPage() {
           )
           return
         }
-        if (seenStaff.has(room.proctorUserId)) {
+        const busyProctorLabel = groupBusy.busyProctorLabels.get(room.proctorUserId)
+        if (busyProctorLabel) {
           failAtShift(
             group.id,
-            `${roomLabel}: Cán bộ này đã được phân công làm Giám khảo ở phòng khác trong cùng ca.`,
+            `${roomLabel}: Giám thị đang bận hoặc chưa đủ 15 phút chuyển ca (${busyProctorLabel}).`,
           )
           return
         }
         seenProctors.add(room.proctorUserId)
-        seenStaff.add(room.proctorUserId)
-
-        if (seenExaminers.has(room.examinerUserId)) {
-          failAtShift(
-            group.id,
-            `${roomLabel}: Giám khảo này đã được phân công chấm phòng khác trong cùng ca.`,
-          )
-          return
-        }
-        if (seenStaff.has(room.examinerUserId)) {
-          failAtShift(
-            group.id,
-            `${roomLabel}: Cán bộ này đã được phân công làm Giám thị ở phòng khác trong cùng ca.`,
-          )
-          return
-        }
-        seenExaminers.add(room.examinerUserId)
-        seenStaff.add(room.examinerUserId)
 
         validatedRooms.push({
           rowId: room.id,
           roomLab: trimmedLab,
           maxSeats: capacityCheck.value,
+          proctorUserId: room.proctorUserId,
+          examinerUserId: room.examinerUserId,
+        })
+        priorDraftBusySources.push({
+          id: `draft-${group.id}-${room.id}`,
+          status: 'scheduled',
+          shiftName: groupLabel,
+          roomLab: trimmedLab,
+          startTime: group.startTime,
+          endTime: group.endTime,
           proctorUserId: room.proctorUserId,
           examinerUserId: room.examinerUserId,
         })
@@ -2085,19 +2100,18 @@ export function ExaminationOfficerExamManagementPage() {
           continue
         }
 
-        const allBatchStaffUnique = (() => {
-          const staffSet = new Set<string>()
+        const allBatchProctorsUnique = (() => {
+          const proctorSet = new Set<string>()
           for (const room of pendingRooms) {
-            if (staffSet.has(room.proctorUserId)) return false
-            staffSet.add(room.proctorUserId)
-            if (staffSet.has(room.examinerUserId)) return false
-            staffSet.add(room.examinerUserId)
+            if (room.proctorUserId === room.examinerUserId) return false
+            if (proctorSet.has(room.proctorUserId)) return false
+            proctorSet.add(room.proctorUserId)
           }
           return true
         })()
         const canUseBatchOpen =
           pendingRooms.length > 1 &&
-          allBatchStaffUnique &&
+          allBatchProctorsUnique &&
           pendingRooms.every((room) => room.maxSeats <= MAX_SHIFT_CAPACITY) &&
           typeof officialExamService.batchOpenShifts === 'function'
 

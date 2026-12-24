@@ -769,11 +769,11 @@ describe('ExaminationOfficerExamManagementPage', () => {
     fireEvent.change(screen.getByLabelText(/Giám thị/), { target: { value: 'proctor-1' } })
     fireEvent.change(screen.getByLabelText(/Giám khảo/), { target: { value: 'examiner-1' } })
 
-    // Thêm Ca 2 (tự nối giờ sau Ca 1 + 15 phút) và copy phòng/nhân sự từ Ca 1
+    // Thêm Ca 2 (tự nối giờ sau Ca 1 + 30 phút) và copy phòng/nhân sự từ Ca 1
     fireEvent.click(screen.getByRole('button', { name: 'Thêm ca' }))
     expect(screen.getByLabelText(/Tên ca/)).toHaveValue('Ca 2')
-    expect(screen.getByLabelText(/Bắt đầu/)).toHaveValue('2026-11-20T09:15')
-    expect(screen.getByLabelText(/Kết thúc/)).toHaveValue('2026-11-20T10:15')
+    expect(screen.getByLabelText(/Bắt đầu/)).toHaveValue('2026-11-20T09:30')
+    expect(screen.getByLabelText(/Kết thúc/)).toHaveValue('2026-11-20T10:30')
 
     fireEvent.click(screen.getByRole('button', { name: /Dùng lại từ Ca 1/i }))
     expect(screen.getByLabelText(/Tên phòng/)).toHaveValue('Lab 402')
@@ -796,8 +796,8 @@ describe('ExaminationOfficerExamManagementPage', () => {
       expect.objectContaining({
         shiftName: 'Ca 2',
         roomLab: 'Lab 402',
-        startTime: new Date('2026-11-20T09:15').toISOString(),
-        endTime: new Date('2026-11-20T10:15').toISOString(),
+        startTime: new Date('2026-11-20T09:30').toISOString(),
+        endTime: new Date('2026-11-20T10:30').toISOString(),
       }),
     )
   })

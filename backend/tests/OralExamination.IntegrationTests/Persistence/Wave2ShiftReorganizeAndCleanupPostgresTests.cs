@@ -201,7 +201,7 @@ public sealed class Wave2ShiftReorganizeAndCleanupPostgresTests(PostgresFixture 
             await prepMerge.SaveChangesAsync();
         }
 
-        // 2. MERGE_INTO_SHIFT DryRun detects room/proctor/examiner collisions & returns valid free suggestions; Commit with RoomOverrides passes PG16 trigger + DistributeShiftTickets
+        // 2. MERGE_INTO_SHIFT DryRun detects room/proctor collisions (offline examiner is allowed across concurrent rooms) & returns valid free suggestions; Commit with RoomOverrides passes PG16 trigger + DistributeShiftTickets
         ReorganizeSessionShiftsResponse dryMerge;
         await using (var ctx = database.CreateContext())
         {
@@ -218,7 +218,8 @@ public sealed class Wave2ShiftReorganizeAndCleanupPostgresTests(PostgresFixture 
                 TargetEndTime: slot1End), default);
 
             dryResult.IsSuccess.Should().BeTrue(dryResult.Error);
-            dryResult.Value.Conflicts.Should().HaveCount(3);
+            dryResult.Value.Conflicts.Should().HaveCount(2);
+            dryResult.Value.Conflicts.Should().NotContain(c => c.Field == "examinerUserId");
             dryMerge = dryResult.Value;
         }
 
@@ -226,7 +227,7 @@ public sealed class Wave2ShiftReorganizeAndCleanupPostgresTests(PostgresFixture 
             room2Id,
             dryMerge.Conflicts.Single(c => c.Field == "roomLab").SuggestedRoomLab,
             dryMerge.Conflicts.Single(c => c.Field == "proctorUserId").SuggestedProctorUserId ?? pFreeId,
-            dryMerge.Conflicts.Single(c => c.Field == "examinerUserId").SuggestedExaminerUserId ?? eFreeId);
+            eFreeId);
 
         await using (var ctx = database.CreateContext())
         {

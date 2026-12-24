@@ -165,11 +165,7 @@ public sealed partial class RecoveryHandler
         var rawSeconds = Math.Max(0, (int)(now - detectedAt).TotalSeconds);
 
         var maxByNextShift = await SecondsBeforeNextShiftAsync(db, ticket, deadline.Value, ct);
-        var priorRecoverySeconds = incidents
-            .Where(i => i.Id != item.Id && i.Kind == "SESSION_INTERRUPTED" && i.CompensationSeconds > 0)
-            .Sum(i => i.CompensationSeconds);
-        var remainingRecoveryCap = Math.Max(0, OfficialExamRules.MaxRecoveryCompensatedSeconds - priorRecoverySeconds);
-        var seconds = Math.Min(rawSeconds, Math.Min(maxByNextShift, remainingRecoveryCap));
+        var seconds = Math.Min(rawSeconds, maxByNextShift);
 
         var newTicketDeadline = deadline.Value.AddSeconds(seconds);
         ticket.CompensatedSeconds += seconds;
@@ -212,33 +208,41 @@ public sealed partial class RecoveryHandler
         if (ticket.Shift.EndTime != default)
         {
             var shiftEndUtc = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
+            var shiftStartUtc = ticket.Shift.StartTime != default
+                ? TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime)
+                : shiftEndUtc;
             var minUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
-            var minStartFilter = shiftEndUtc > minUtc.AddDays(1) ? shiftEndUtc.AddDays(-1) : minUtc;
+            var minStartFilter = shiftStartUtc > minUtc.AddDays(1) ? shiftStartUtc.AddDays(-1) : minUtc;
             var shiftRoom = ticket.Shift.RoomLab?.Trim();
             var hasRoom = !string.IsNullOrWhiteSpace(shiftRoom);
+            var shiftRoomLower = hasRoom ? shiftRoom!.ToLowerInvariant() : string.Empty;
             var proctorId = ticket.Shift.ProctorUserId;
-            var examinerId = ticket.Shift.ExaminerUserId;
+            var hasProctor = proctorId.HasValue;
+            var proctorValue = proctorId.GetValueOrDefault();
 
-            if (hasRoom || proctorId.HasValue || examinerId.HasValue)
+            if (hasRoom || hasProctor)
             {
+                // Giám khảo (ExaminerUserId) chấm hậu kiểm sau ca thi nên KHÔNG giới hạn bù giờ vật lý của phòng/Giám thị.
+                // Loại trừ cả ca đã hủy (cancelled) lẫn ca đã kết thúc (completed); tránh đọc proctorId.Value trực tiếp trong cây biểu thức EF.
                 var candidateShifts = await db.RealExamSessionShifts
                     .AsNoTracking()
                     .Where(s => s.Id != ticket.ShiftId
                         && s.Status.ToLower() != ExamShiftWindow.Cancelled
+                        && s.Status.ToLower() != ExamShiftWindow.Completed
                         && s.StartTime >= minStartFilter
-                        && ((proctorId.HasValue && (s.ProctorUserId == proctorId.Value || s.ExaminerUserId == proctorId.Value))
-                            || (examinerId.HasValue && (s.ExaminerUserId == examinerId.Value || s.ProctorUserId == examinerId.Value))
-                            || (hasRoom && s.RoomLab != null)))
-                    .Select(s => new { s.StartTime, s.RoomLab, s.ProctorUserId, s.ExaminerUserId })
+                        && ((hasProctor && s.ProctorUserId == proctorValue)
+                            || (hasRoom && s.RoomLab != null && s.RoomLab.Trim().ToLower() == shiftRoomLower)))
+                    .Select(s => new { s.StartTime, s.RoomLab, s.ProctorUserId })
                     .ToListAsync(ct);
 
                 nextShiftStartUtc = candidateShifts
                     .Where(s =>
                         (hasRoom && s.RoomLab != null && s.RoomLab.Trim().Equals(shiftRoom, StringComparison.OrdinalIgnoreCase))
-                        || (proctorId.HasValue && (s.ProctorUserId == proctorId.Value || s.ExaminerUserId == proctorId.Value))
-                        || (examinerId.HasValue && (s.ExaminerUserId == examinerId.Value || s.ProctorUserId == examinerId.Value)))
+                        || (hasProctor && s.ProctorUserId == proctorValue))
                     .Select(s => TicketSectionClockHelper.AsUtc(s.StartTime))
-                    .Where(startUtc => startUtc >= shiftEndUtc)
+                    .Where(startUtc => ticket.Shift.StartTime != default
+                        ? startUtc > shiftStartUtc
+                        : startUtc >= shiftEndUtc)
                     .OrderBy(startUtc => startUtc)
                     .Cast<DateTime?>()
                     .FirstOrDefault();

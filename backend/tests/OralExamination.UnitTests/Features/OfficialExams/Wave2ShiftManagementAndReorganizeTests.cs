@@ -126,22 +126,23 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
         (await handler.Handle(new(inactiveOfficer.Id, UserRole.ExaminationOfficer), default)).Error.Should().StartWith("FORBIDDEN:");
         (await handler.Handle(new(officer.Id, UserRole.Proctor), default)).Error.Should().StartWith("FORBIDDEN:");
 
-        // Unfiltered returns active cross-course shifts only (never cancelled/completed)
+        // Unfiltered returns non-cancelled cross-course shifts (including completed for 15-min turnaround checks)
         var allBusy = await handler.Handle(new(officer.Id, UserRole.ExaminationOfficer), default);
         allBusy.IsSuccess.Should().BeTrue(allBusy.Error);
-        allBusy.Value.Select(x => x.ShiftId).Should().BeEquivalentTo([shiftAScheduled.Id, shiftBScheduled.Id, shiftBInProgress.Id, shiftOtherSem.Id]);
+        allBusy.Value.Select(x => x.ShiftId).Should().BeEquivalentTo([shiftAScheduled.Id, shiftBScheduled.Id, shiftBInProgress.Id, shiftBCompleted.Id, shiftOtherSem.Id]);
 
-        // Filtered by semesterId + excludeSessionId returns ONLY active shifts from other courses in FA26
+        // Filtered by semesterId + excludeSessionId returns non-cancelled shifts from other courses in FA26
         var fa26OtherCourses = await handler.Handle(
             new(officer.Id, UserRole.ExaminationOfficer, SemesterId: semFa26.Id, ExcludeSessionId: sessionA.Id),
             default);
         fa26OtherCourses.IsSuccess.Should().BeTrue(fa26OtherCourses.Error);
-        fa26OtherCourses.Value.Should().HaveCount(2);
-        fa26OtherCourses.Value.Select(x => x.ShiftId).Should().Equal(shiftBScheduled.Id, shiftBInProgress.Id);
-        fa26OtherCourses.Value[0].CourseCode.Should().Be("SWD392");
-        fa26OtherCourses.Value[0].RoomLab.Should().Be("Phòng 102");
-        fa26OtherCourses.Value[0].ProctorUserId.Should().Be(p2.Id);
-        fa26OtherCourses.Value[0].ExaminerUserId.Should().Be(e2.Id);
+        fa26OtherCourses.Value.Should().HaveCount(3);
+        fa26OtherCourses.Value.Select(x => x.ShiftId).Should().BeEquivalentTo([shiftBScheduled.Id, shiftBInProgress.Id, shiftBCompleted.Id]);
+        var shiftBScheduledDto = fa26OtherCourses.Value.Single(x => x.ShiftId == shiftBScheduled.Id);
+        shiftBScheduledDto.CourseCode.Should().Be("SWD392");
+        shiftBScheduledDto.RoomLab.Should().Be("Phòng 102");
+        shiftBScheduledDto.ProctorUserId.Should().Be(p2.Id);
+        shiftBScheduledDto.ExaminerUserId.Should().Be(e2.Id);
     }
 
     [Fact]
@@ -340,7 +341,7 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
 
         var handler = new ReorganizeSessionShiftsCommandHandler(db, new SeededRandomGenerator(2), new FixedTimeProvider(FixedNowUtc));
 
-        // 1. DryRun = true without overrides -> detects all 3 collisions & suggests non-busy RoomLab/Proctor/Examiner
+        // 1. DryRun = true without overrides -> detects RoomLab & Proctor collisions (offline examiner is allowed across concurrent rooms)
         var dryRun = await handler.Handle(new ReorganizeSessionShiftsCommand(
             officer.Id,
             UserRole.ExaminationOfficer,
@@ -353,7 +354,8 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
             TargetEndTime: end1), default);
 
         dryRun.IsSuccess.Should().BeTrue(dryRun.Error);
-        dryRun.Value.Conflicts.Should().HaveCount(3);
+        dryRun.Value.Conflicts.Should().HaveCount(2);
+        dryRun.Value.Conflicts.Should().NotContain(c => c.Field == "examinerUserId");
 
         var roomConflict = dryRun.Value.Conflicts.Single(c => c.Field == "roomLab");
         roomConflict.SuggestedRoomLab.Should().NotBeNullOrWhiteSpace();
@@ -362,9 +364,6 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
 
         var proctorConflict = dryRun.Value.Conflicts.Single(c => c.Field == "proctorUserId");
         proctorConflict.SuggestedProctorUserId.Should().Be(pFree.Id);
-
-        var examinerConflict = dryRun.Value.Conflicts.Single(c => c.Field == "examinerUserId");
-        examinerConflict.SuggestedExaminerUserId.Should().Be(eFree.Id);
 
         // 2. DryRun = false without resolving conflicts -> CONFLICT and zero mutations
         var blockedCommit = await handler.Handle(new ReorganizeSessionShiftsCommand(
@@ -398,7 +397,7 @@ public sealed class Wave2ShiftManagementAndReorganizeTests
                     ca2Room.Id,
                     roomConflict.SuggestedRoomLab,
                     proctorConflict.SuggestedProctorUserId,
-                    examinerConflict.SuggestedExaminerUserId)
+                    eFree.Id)
             ]), default);
 
         commit.IsSuccess.Should().BeTrue(commit.Error);

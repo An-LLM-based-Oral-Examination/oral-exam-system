@@ -870,10 +870,17 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.change(await screen.findByLabelText(/Trạng thái mới/i), {
       target: { value: 'cancelled' },
     })
+    fireEvent.change(await screen.findByLabelText(/Lý do hủy phòng/i), {
+      target: { value: 'Hủy phòng để dồn ca' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Cập nhật trạng thái' }))
 
     await waitFor(() =>
-      expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith('shift-1', 'cancelled'),
+      expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
+        'shift-1',
+        'cancelled',
+        'Hủy phòng để dồn ca',
+      ),
     )
     await waitFor(() => expect(officialExamService.getShifts).toHaveBeenCalledTimes(3))
     expect((await screen.findAllByText('Đã hủy')).length).toBeGreaterThan(0)
@@ -1063,27 +1070,28 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </StrictMode>,
     )
 
-    // Auto-filled on mount: prioritizes non-busy proctor-2 first and avoids busy Phòng 101 & busy proctor-1
+    // Auto-filled on mount: prioritizes non-busy proctor-2 first, avoids busy Phòng 101 & busy proctor-1, and shares offline examiner-1 round-robin across rooms
     expect((screen.getByLabelText('Tên phòng 1') as HTMLSelectElement).value).toBe('Phòng 102')
     expect((screen.getByLabelText('Tên phòng 2') as HTMLSelectElement).value).toBe('Phòng 103')
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
     expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
-    expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('examiner-1')
     expect(screen.getAllByRole('option', { name: /Giám thị 1.*Bận ca khác cùng giờ/i }).length).toBeGreaterThan(0)
 
-    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 2 non-busy slots & reports 2 shortages
+    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 3 slots (1 non-busy proctor + 2 round-robin examiners) & reports 1 proctor shortage
     fireEvent.change(screen.getByLabelText('Giám thị phòng 1'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Giám khảo phòng 2'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i }))
 
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
     expect((screen.getByLabelText('Giám thị phòng 2') as HTMLSelectElement).value).toBe('')
     expect((screen.getByLabelText('Giám khảo phòng 1') as HTMLSelectElement).value).toBe('examiner-1')
-    expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('examiner-1')
     expect(
-      screen.getByText(/Đã tự điền 2 vị trí\. Còn 2 vị trí chưa đủ Giám thị\/Giám khảo/i),
+      screen.getByText(/Đã tự điền 3 vị trí\. Còn 1 vị trí chưa đủ Giám thị\/Giám khảo/i),
     ).toBeInTheDocument()
 
     // Verify capacity upper bound is 40 seats (not 24)
@@ -1433,6 +1441,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(optionValues).toEqual(['in_progress', 'cancelled'])
     expect(optionValues).not.toContain('completed')
 
+    fireEvent.change(await screen.findByLabelText(/Lý do hủy phòng/i), {
+      target: { value: 'Kiểm tra lỗi thời lượng ca' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Cập nhật trạng thái' }))
 
     expect(

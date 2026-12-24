@@ -498,13 +498,13 @@ public class Wave1WorkflowFixesTests
             examiner.Id), default);
         updateRes.IsSuccess.Should().BeTrue(updateRes.Error);
 
-        // Move StartTime back to past -> deleting a shift whose StartTime has already arrived is blocked unless AllowPastStartIfUnopened=true
+        // Move StartTime back to past -> deleting a shift whose StartTime has already arrived is always blocked (must cancel with reason instead)
         shift.StartTime = DateTime.UtcNow.AddMinutes(-30);
         shift.EndTime = DateTime.UtcNow.AddMinutes(30);
         await db.SaveChangesAsync();
 
         var blockedPastStartDelete = await new DeleteExamShiftCommandHandler(db).Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true),
             default);
         blockedPastStartDelete.IsSuccess.Should().BeFalse();
         blockedPastStartDelete.Error.Should().Be(ShiftMutationErrors.AlreadyStarted);
@@ -516,7 +516,7 @@ public class Wave1WorkflowFixesTests
         await db.SaveChangesAsync();
 
         var blockedUsed = await new DeleteExamShiftCommandHandler(db).Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true),
             default);
         blockedUsed.IsSuccess.Should().BeFalse();
 
@@ -525,7 +525,7 @@ public class Wave1WorkflowFixesTests
         await db.SaveChangesAsync();
 
         var deleted = await new DeleteExamShiftCommandHandler(db).Handle(
-            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false),
+            new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, shift.Id, RevokeUnusedTickets: true),
             default);
         deleted.IsSuccess.Should().BeTrue(deleted.Error);
         (await db.RealExamSessionShifts.CountAsync()).Should().Be(0);
@@ -675,11 +675,11 @@ public class Wave1WorkflowFixesTests
         (await addHandler.Handle(new AddSessionCandidatesCommand(officer.Id, scheduledSession.Id, ["UNKNOWN999"], null), default))
             .Error.Should().Contain("UNPROCESSABLE");
 
-        // DeleteExamShift without opt-in flags must block past start & tickets
+        // DeleteExamShift always blocks past-start shifts (must cancel with reason instead of hard-deleting)
         var deleteHandler = new DeleteExamShiftCommandHandler(db);
-        (await deleteHandler.Handle(new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, pastShift.Id, RevokeUnusedTickets: false, AllowPastStartIfUnopened: true), default))
+        (await deleteHandler.Handle(new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, pastShift.Id, RevokeUnusedTickets: false), default))
             .IsSuccess.Should().BeFalse();
-        (await deleteHandler.Handle(new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, pastShift.Id, RevokeUnusedTickets: true, AllowPastStartIfUnopened: false), default))
+        (await deleteHandler.Handle(new DeleteExamShiftCommand(officer.Id, UserRole.ExaminationOfficer, pastShift.Id, RevokeUnusedTickets: true), default))
             .IsSuccess.Should().BeFalse();
 
         // UpdateExamShift blocks reducing MaxSeats below allocated tickets (2) and blocks past new start time
