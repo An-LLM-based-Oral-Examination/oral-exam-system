@@ -11,6 +11,8 @@ import { officialExamService } from '@/services/officialExam.service'
 import type { Appeal } from '@/types/appeal.types'
 import type { SemesterOption } from '@/types/class.types'
 import type { OfficialExamSession } from '@/types/officialExam.types'
+import { FilterDropMenu, type FilterDropMenuOption } from '@/components/common/FilterDropMenu'
+import { pickCurrentSemester, sortSemestersNewestFirst } from '@/lib/semester'
 import { userMessage } from '@/lib/userMessage'
 import { cn } from '@/lib/utils'
 import { groupAppealsByCourse, isCancelledAppeal, normalizeAppealStatus } from './eoAppealHelpers'
@@ -45,37 +47,37 @@ function getAppealCounts(appeals: Appeal[]) {
   const waitingUpdate = activeAppeals.filter(
     (appeal) => normalizeAppealStatus(appeal.status) === 'REGRADED_BY_LECTURER',
   ).length
-  const assigned = activeAppeals.filter((appeal) =>
-    ['ASSIGNED_TO_LECTURER', 'REGRADED_BY_LECTURER', 'APPROVED', 'REJECTED'].includes(
-      normalizeAppealStatus(appeal.status),
-    ),
-  ).length
   const inGrading = activeAppeals.filter(
     (appeal) => normalizeAppealStatus(appeal.status) === 'ASSIGNED_TO_LECTURER',
+  ).length
+  const completed = activeAppeals.filter((appeal) =>
+    ['APPROVED', 'REJECTED'].includes(normalizeAppealStatus(appeal.status)),
   ).length
   return {
     activeCount: activeAppeals.length,
     cancelledCount: appeals.length - activeAppeals.length,
     waitingAssignment,
     waitingUpdate,
-    assigned,
     inGrading,
+    completed,
   }
 }
 
 function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>['groups'][number] }) {
   const counts = getAppealCounts(group.appeals)
-  const progress = counts.activeCount > 0 ? Math.round((counts.assigned / counts.activeCount) * 100) : 0
+  const progress = counts.activeCount > 0 ? Math.round((counts.completed / counts.activeCount) * 100) : 0
   const badge =
     counts.waitingAssignment > 0
-      ? { label: `Chờ phân: ${counts.waitingAssignment}`, className: eoUi.pillWarning }
+      ? { label: `Chờ phân công: ${counts.waitingAssignment}`, className: eoUi.pillWarning }
       : counts.waitingUpdate > 0
         ? { label: `Đơn cũ chờ cập nhật: ${counts.waitingUpdate}`, className: eoUi.pillBrand }
         : counts.activeCount === 0
           ? { label: `Đã hủy: ${counts.cancelledCount}`, className: eoUi.pillDanger }
           : counts.inGrading > 0
             ? { label: `Đang chấm lại: ${counts.inGrading}`, className: eoUi.pillBrand }
-            : { label: 'Đã xong', className: eoUi.pillSuccess }
+            : counts.completed === counts.activeCount
+              ? { label: 'Đã hoàn tất', className: eoUi.pillSuccess }
+              : { label: 'Đang xử lý', className: eoUi.pillNeutral }
 
   return (
     <Link
@@ -95,12 +97,14 @@ function CourseCard({ group }: { group: ReturnType<typeof groupAppealsByCourse>[
       </div>
       <div className="mt-auto pt-3">
         <p className="text-xs font-medium text-[#314D70]">
-          {counts.activeCount === 0 ? `${counts.cancelledCount} đơn đã hủy` : `Đã phân công ${counts.assigned} / ${counts.activeCount} đơn`}
+          {counts.activeCount === 0
+            ? `${counts.cancelledCount} đơn đã hủy`
+            : `Đã hoàn tất ${counts.completed} / ${counts.activeCount} đơn`}
         </p>
         {counts.activeCount > 0 ? <div
           className="mt-2 overflow-hidden rounded-full progress-track"
           role="progressbar"
-          aria-label={`Tiến độ phân công ${group.courseCode}`}
+          aria-label={`Tiến độ hoàn tất phúc khảo ${group.courseCode}`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress}
@@ -125,6 +129,7 @@ export function ExaminationOfficerAppealCoursesPage() {
   const [semesters, setSemesters] = useState<SemesterOption[]>([])
   const [search, setSearch] = useState('')
   const [semesterFilter, setSemesterFilter] = useState('ALL')
+  const userPickedSemesterRef = useRef(false)
   const [statusFilter, setStatusFilter] = useState<CourseStatusFilter>('ALL')
   const [showUnmatchedDetails, setShowUnmatchedDetails] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -153,9 +158,27 @@ export function ExaminationOfficerAppealCoursesPage() {
       return
     }
 
-    setAppeals(appealsResult.value)
-    setSessions(sessionsResult.value)
-    setSemesters(semestersResult.status === 'fulfilled' ? semestersResult.value : [])
+    const loadedAppeals = appealsResult.value
+    const loadedSessions = sessionsResult.value
+    const loadedSemesters =
+      semestersResult.status === 'fulfilled'
+        ? sortSemestersNewestFirst(semestersResult.value)
+        : []
+
+    setAppeals(loadedAppeals)
+    setSessions(loadedSessions)
+    setSemesters(loadedSemesters)
+    if (!userPickedSemesterRef.current) {
+      const currentSemester = pickCurrentSemester(loadedSemesters)
+      const hasAppealsInCurrentSemester = currentSemester
+        ? groupAppealsByCourse(loadedAppeals, loadedSessions, loadedSemesters).groups.some(
+            (group) => group.semesterId === currentSemester.id,
+          )
+        : false
+      setSemesterFilter(
+        currentSemester && hasAppealsInCurrentSemester ? currentSemester.id : 'ALL',
+      )
+    }
     setLoading(false)
   }, [])
 
@@ -168,22 +191,45 @@ export function ExaminationOfficerAppealCoursesPage() {
 
   const grouped = useMemo(() => groupAppealsByCourse(appeals, sessions, semesters), [appeals, sessions, semesters])
 
+  const semesterScopedGroups = useMemo(
+    () =>
+      semesterFilter === 'ALL'
+        ? grouped.groups
+        : grouped.groups.filter((group) => group.semesterId === semesterFilter),
+    [grouped.groups, semesterFilter],
+  )
+
+  const statusCounts = useMemo(
+    () =>
+      semesterScopedGroups.reduce(
+        (counts, group) => {
+          const appealCounts = getAppealCounts(group.appeals)
+          if (appealCounts.waitingAssignment > 0) counts.assignment += 1
+          if (appealCounts.inGrading > 0) counts.inGrading += 1
+          if (appealCounts.waitingUpdate > 0) counts.legacy += 1
+          if (
+            appealCounts.activeCount > 0 &&
+            appealCounts.completed === appealCounts.activeCount
+          ) {
+            counts.done += 1
+          }
+          return counts
+        },
+        { all: semesterScopedGroups.length, assignment: 0, inGrading: 0, legacy: 0, done: 0 },
+      ),
+    [semesterScopedGroups],
+  )
+
   const filteredGroups = useMemo(() => {
     const normalizedSearch = stripVietnameseDiacritics(search)
-    return grouped.groups.filter((group) => {
-      if (semesterFilter !== 'ALL' && group.semesterId !== semesterFilter) return false
+    return semesterScopedGroups.filter((group) => {
       const counts = getAppealCounts(group.appeals)
       if (statusFilter === 'ASSIGNMENT' && counts.waitingAssignment === 0) return false
-      if (
-        statusFilter === 'IN_GRADING' &&
-        (counts.waitingAssignment > 0 || counts.waitingUpdate > 0 || counts.inGrading === 0)
-      ) {
-        return false
-      }
+      if (statusFilter === 'IN_GRADING' && counts.inGrading === 0) return false
       if (statusFilter === 'LEGACY' && counts.waitingUpdate === 0) return false
       if (
         statusFilter === 'DONE' &&
-        (counts.waitingAssignment > 0 || counts.waitingUpdate > 0 || counts.inGrading > 0)
+        (counts.activeCount === 0 || counts.completed !== counts.activeCount)
       ) {
         return false
       }
@@ -191,23 +237,43 @@ export function ExaminationOfficerAppealCoursesPage() {
       const haystack = stripVietnameseDiacritics(`${group.courseCode} ${group.courseName} ${group.semesterCode}`)
       return haystack.includes(normalizedSearch)
     })
-  }, [grouped.groups, search, semesterFilter, statusFilter])
+  }, [search, semesterScopedGroups, statusFilter])
 
-  const semesterOptions = useMemo(() => {
-    const options = new Map(semesters.map((semester) => [semester.id, semester.code || semester.name]))
+  const semesterOptions = useMemo<FilterDropMenuOption[]>(() => {
+    const orderedSemesters = sortSemestersNewestFirst(semesters)
+    const knownSemesterIds = new Set(orderedSemesters.map((semester) => semester.id))
+    const fallbackSemesters = new Map<string, string>()
     for (const group of grouped.groups) {
-      if (!options.has(group.semesterId)) options.set(group.semesterId, group.semesterCode)
+      if (!knownSemesterIds.has(group.semesterId)) {
+        fallbackSemesters.set(group.semesterId, group.semesterCode)
+      }
     }
-    return [...options].sort((left, right) => left[1].localeCompare(right[1]))
+    return [
+      { value: 'ALL', label: 'Tất cả học kỳ' },
+      ...orderedSemesters.map((semester) => ({
+        value: semester.id,
+        label: `${semester.code} · ${semester.name}`,
+      })),
+      ...[...fallbackSemesters]
+        .sort((left, right) => right[1].localeCompare(left[1], 'vi', { numeric: true }))
+        .map(([id, label]) => ({ value: id, label })),
+    ]
   }, [grouped.groups, semesters])
 
-  const totalWaitingAssignment = grouped.groups.reduce(
+  const semesterWaitingAssignmentCount = semesterScopedGroups.reduce(
     (total, group) => total + getAppealCounts(group.appeals).waitingAssignment,
     0,
   )
-  const totalWaitingUpdate = grouped.groups.reduce(
-    (total, group) => total + getAppealCounts(group.appeals).waitingUpdate,
-    0,
+  const otherSemesterPendingGroups = useMemo(
+    () =>
+      semesterFilter === 'ALL'
+        ? 0
+        : grouped.groups.filter((group) => {
+            if (group.semesterId === semesterFilter) return false
+            const counts = getAppealCounts(group.appeals)
+            return counts.waitingAssignment > 0 || counts.waitingUpdate > 0 || counts.inGrading > 0
+          }).length,
+    [grouped.groups, semesterFilter],
   )
 
   return (
@@ -218,7 +284,9 @@ export function ExaminationOfficerAppealCoursesPage() {
           <p className={eoUi.pageSubtitle}>Chọn môn để xem danh sách sinh viên và phân công giảng viên chấm lại.</p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <span className={eoUi.bannerPill}>{grouped.groups.length} môn · {totalWaitingAssignment} chờ phân công</span>
+          <span className={eoUi.bannerPill}>
+            {statusCounts.all} môn · {semesterWaitingAssignmentCount} đơn chờ phân công
+          </span>
           <button type="button" className={eoUi.bannerBtnOutline} onClick={() => void load()} disabled={loading}>
             <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} aria-hidden="true" />
             <span className="hidden sm:inline">Làm mới</span>
@@ -308,34 +376,43 @@ export function ExaminationOfficerAppealCoursesPage() {
         </section>
       ) : null}
 
-      <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-[#6392C4] bg-white p-3.5 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:flex-row sm:items-center sm:p-4">
-        <label className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
-          <span className="sr-only">Tìm mã môn hoặc tên môn</span>
-          <input
-            className={cn(eoUi.inputField, 'pl-9')}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Tìm mã môn hoặc tên môn..."
+      <section aria-label="Tìm và lọc môn học" className="flex flex-col gap-3 rounded-2xl border-[1.5px] border-[#6392C4] bg-white p-3.5 shadow-[0_4px_14px_-6px_rgba(15,40,84,0.12)] sm:p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <label className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[#314D70]" aria-hidden="true" />
+            <span className="sr-only">Tìm mã môn hoặc tên môn</span>
+            <input
+              className={cn(eoUi.inputField, 'pl-9')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Tìm mã môn hoặc tên môn..."
+            />
+          </label>
+          <FilterDropMenu
+            label="Lọc theo học kỳ"
+            value={semesterFilter}
+            options={semesterOptions}
+            onChange={(nextSemester) => {
+              userPickedSemesterRef.current = true
+              setSemesterFilter(nextSemester)
+              setStatusFilter('ALL')
+            }}
+            className="w-full shrink-0 sm:w-56"
+            menuMinWidth={240}
+            wrapOptions
+            buttonClassName={eoUi.filterButton}
           />
-        </label>
-        <label className="w-full sm:w-52">
-          <span className="sr-only">Lọc theo học kỳ</span>
-          <select className={eoUi.selectField} value={semesterFilter} onChange={(event) => setSemesterFilter(event.target.value)}>
-            <option value="ALL">Tất cả học kỳ</option>
-            {semesterOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
+        </div>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Lọc trạng thái phúc khảo">
-          {([
-            ['ALL', 'Tất cả'],
-            ['ASSIGNMENT', 'Chờ phân'],
-            ['IN_GRADING', 'Đang chấm lại'],
-            ...(totalWaitingUpdate > 0 || statusFilter === 'LEGACY'
-              ? ([['LEGACY', 'Đơn cũ chờ cập nhật']] as const)
+          {[
+            { value: 'ALL' as const, label: 'Tất cả', count: statusCounts.all },
+            { value: 'ASSIGNMENT' as const, label: 'Chờ phân công', count: statusCounts.assignment },
+            { value: 'IN_GRADING' as const, label: 'Đang chấm lại', count: statusCounts.inGrading },
+            ...(statusCounts.legacy > 0 || statusFilter === 'LEGACY'
+              ? [{ value: 'LEGACY' as const, label: 'Đơn cũ chờ cập nhật', count: statusCounts.legacy }]
               : []),
-            ['DONE', 'Đã xong'],
-          ] as const).map(([value, label]) => (
+            { value: 'DONE' as const, label: 'Đã hoàn tất', count: statusCounts.done },
+          ].map(({ value, label, count }) => (
             <button
               key={value}
               type="button"
@@ -348,10 +425,30 @@ export function ExaminationOfficerAppealCoursesPage() {
                   : 'border-[#7EAAD6] bg-white text-[#2B476B] hover:border-[#1C4D8D] hover:bg-[#F3F8FD]',
               )}
             >
-              {label}
+              <span>{label}</span>
+              <span aria-hidden="true" className="rounded-full bg-[#EAF2FA] px-1.5 py-0.5 text-[11px] text-[#154580]">
+                {count}
+              </span>
             </button>
           ))}
         </div>
+        <p className="text-xs text-[#526D8F]">Số đếm là số môn; một môn có thể xuất hiện ở nhiều trạng thái.</p>
+        {otherSemesterPendingGroups > 0 ? (
+          <p role="status" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#526D8F]">
+            Còn {otherSemesterPendingGroups} môn có đơn cần xử lý ở học kỳ khác.
+            <button
+              type="button"
+              onClick={() => {
+                userPickedSemesterRef.current = true
+                setSemesterFilter('ALL')
+                setStatusFilter('ALL')
+              }}
+              className="font-semibold text-[#1C4D8D] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D]"
+            >
+              Xem tất cả học kỳ
+            </button>
+          </p>
+        ) : null}
       </section>
 
       {loading ? <ExamCardsSkeleton count={4} label="Đang tải danh sách môn học" /> : null}

@@ -159,7 +159,7 @@ export function SessionFiveStepProgress({
             completedCount === 5 ? 'text-[#14765e]' : 'text-[#1C4D8D]',
           )}
         >
-          {completedCount}/5 bước
+          {completedCount === 5 ? '✓ Hoàn tất 5/5' : completedCount + '/5 bước'}
         </span>
       </div>
       <div className="grid grid-cols-5 gap-1.5" aria-hidden="true">
@@ -172,10 +172,10 @@ export function SessionFiveStepProgress({
                 className={cn(
                   'h-1.5 rounded-full transition-colors duration-200',
                   isDone
-                    ? 'bg-[#14765e]'
+                    ? 'border border-[#14765E] bg-[#14765E]'
                     : isNext
-                      ? 'bg-[#1C4D8D]'
-                      : 'bg-[#CBD8E6]',
+                      ? 'border border-[#1C4D8D] bg-[#EAF2FC]'
+                      : 'border border-transparent bg-[#CBD8E6]',
                 )}
               />
               <span

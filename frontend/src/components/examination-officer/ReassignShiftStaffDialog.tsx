@@ -337,9 +337,10 @@ function ReassignShiftStaffDialogContent({
         examinerUserId: nextExaminer,
         reason: trimmedReason || null,
       })
-      toast.success(
-        `Đã cập nhật nhân sự ca thi: Giám thị ${result.proctorName || 'mới'} · Giám khảo ${result.examinerName || 'mới'}.`,
-      )
+      const successMessage = isCompletedShift
+        ? `Đã đổi giám khảo hậu kiểm: ${result.examinerName || 'mới'}.`
+        : `Đã cập nhật nhân sự ca thi: Giám thị ${result.proctorName || 'mới'} · Giám khảo ${result.examinerName || 'mới'}.`
+      toast.success(successMessage)
       await Promise.resolve(onReassigned(result))
       onClose()
     } catch (submitError) {
@@ -359,7 +360,7 @@ function ReassignShiftStaffDialogContent({
       variant="calm"
       icon={UserCog}
       contextName={target.shiftName || undefined}
-      title="Đổi Giám thị / Giám khảo"
+      title={isCompletedShift ? 'Đổi giám khảo hậu kiểm' : 'Đổi Giám thị / Giám khảo'}
       nested
       busy={busy}
       onClose={handleClose}

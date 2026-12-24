@@ -122,7 +122,8 @@ test('renders the two-level appeal assignment flow without mobile overflow', asy
   expect(apiMocks.getRequests(/\/appeals\/[^/]+\/evidence/)).toHaveLength(0)
 
   const studentRow = page.getByRole('row', { name: /Nguyễn Minh Sinh Viên/ })
-  await studentRow.getByLabel('Chọn giảng viên chấm lại cho Nguyễn Minh Sinh Viên').selectOption(lecturerId)
+  await studentRow.getByLabel('Chọn giảng viên chấm lại cho Nguyễn Minh Sinh Viên').click()
+  await page.getByRole('option', { name: /Trần Văn Giảng Viên/ }).click()
   await studentRow.getByRole('button', { name: 'Phân công' }).click()
   const assignmentUrl = `/api/v1/examination-officer/appeals/${appeals[0].id}/assign-lecturer`
   await expect.poll(() => apiMocks.getRequests(assignmentUrl).length).toBe(1)

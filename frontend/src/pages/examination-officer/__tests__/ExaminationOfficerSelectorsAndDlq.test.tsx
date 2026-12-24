@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExaminationOfficerGradeSelectorPage } from '../ExaminationOfficerGradeSelectorPage'
 import { ExaminationOfficerMonitorSelectorPage } from '../ExaminationOfficerMonitorSelectorPage'
@@ -146,7 +146,7 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
 
     // Auto-selects Chờ công bố tab because unpublished count = 1
     expect(await screen.findByText('Ca Chờ Công Bố')).toBeInTheDocument()
-    expect(screen.getByText('Sẵn sàng công bố')).toBeInTheDocument()
+    expect(screen.getAllByText('Chờ công bố').length).toBeGreaterThanOrEqual(2)
     expect(screen.queryByText('Ca Đã Công Bố')).not.toBeInTheDocument()
 
     const unpublishedTab = screen.getByRole('tab', { name: /Chờ công bố/i })
@@ -156,8 +156,8 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
     const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
     expect(headings).toEqual(['Ca Chờ Công Bố', 'Ca Đang Diễn Ra', 'Ca Sắp Thi', 'Ca Đã Công Bố'])
-    expect(screen.getByText('Đang thi')).toBeInTheDocument()
-    expect(screen.getByText('Đã khóa điểm')).toBeInTheDocument()
+    expect(screen.getAllByText('Đang thi').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Đã công bố').length).toBeGreaterThanOrEqual(2)
   })
 
   it('GradeSelector falls back to ALL semesters with notice when current semester has 0 shifts', async () => {
@@ -247,16 +247,20 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     render(<ExaminationOfficerDlqPage />)
 
     expect(await screen.findByText('MSSV: SE180001')).toBeInTheDocument()
-    const pendingTab = screen.getByRole('tab', { name: /Chờ xử lý/i })
-    expect(pendingTab).toHaveAttribute('aria-selected', 'true')
-    expect(pendingTab).toHaveTextContent('1')
-    expect(mockListDlq).toHaveBeenCalledWith('pending')
+    const pendingBtn = screen.getByRole('button', { name: /Chờ xử lý/i })
+    expect(pendingBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(pendingBtn).toHaveTextContent('1')
+    expect(mockListDlq).toHaveBeenCalledWith()
 
-    fireEvent.click(screen.getByRole('tab', { name: /Đã xử lý/i }))
-    await waitFor(() => expect(mockListDlq).toHaveBeenCalledWith('resolved'))
+    const resolvedBtn = screen.getByRole('button', { name: /Đã xử lý/i })
+    fireEvent.click(resolvedBtn)
+    expect(resolvedBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('MSSV: SE180001')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('tab', { name: /Tất cả/i }))
-    await waitFor(() => expect(mockListDlq).toHaveBeenCalledWith(undefined))
+    const allBtn = screen.getByRole('button', { name: /Tất cả/i })
+    fireEvent.click(allBtn)
+    expect(allBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByText('MSSV: SE180001')).toBeInTheDocument()
   })
 
   it('wraps SearchField with relative parent and applies rounded-xl eoUi.inputField in GradeSelector and MonitorSelector', async () => {
@@ -328,10 +332,10 @@ describe('EO GradeSelector, MonitorSelector & DLQ UX upgrades', () => {
     render(<ExaminationOfficerDlqPage />)
 
     expect(await screen.findByText('MSSV: SE180777')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('tab', { name: /Đã xử lý/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }))
 
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(screen.queryByText('MSSV: SE180777')).not.toBeInTheDocument()
-    expect(screen.queryByText('Không có bài chấm cần xử lý')).not.toBeInTheDocument()
+    expect(screen.queryByText('Không có bài chấm chờ xử lý')).not.toBeInTheDocument()
   })
 })

@@ -26,7 +26,7 @@ import { userMessage } from '@/lib/userMessage'
 
 const SELECTOR_PAGE_SIZE = 12
 
-type MonitorTabValue = 'in_progress' | 'scheduled' | 'completed' | 'ALL'
+type MonitorTabValue = 'in_progress' | 'scheduled' | 'completed' | 'cancelled' | 'ALL'
 
 function isDateWithinSemester(
   isoOrDate: string | null | undefined,
@@ -57,7 +57,8 @@ function getMonitorPriorityRank(shift: ExamShift): number {
   if (status === 'in_progress') return 0
   if (status === 'scheduled') return 1
   if (status === 'completed') return 2
-  return 3
+  if (status === 'cancelled') return 3
+  return 4
 }
 
 export function ExaminationOfficerMonitorSelectorPage() {
@@ -258,16 +259,19 @@ function RoomSelector() {
     let inProgress = 0
     let scheduled = 0
     let completed = 0
+    let cancelled = 0
     for (const shift of semesterScopedShifts) {
       const status = shift.status.trim().toLowerCase()
       if (status === 'in_progress') inProgress += 1
       else if (status === 'scheduled') scheduled += 1
       else if (status === 'completed') completed += 1
+      else if (status === 'cancelled') cancelled += 1
     }
     return {
       inProgress,
       scheduled,
       completed,
+      cancelled,
       all: semesterScopedShifts.length,
     }
   }, [semesterScopedShifts])
@@ -414,6 +418,12 @@ function RoomSelector() {
                 dotClass: 'bg-[#8DA6C2]',
               },
               {
+                value: 'cancelled',
+                label: 'Đã hủy',
+                count: tabCounts.cancelled,
+                dotClass: 'bg-rose-600',
+              },
+              {
                 value: 'ALL',
                 label: 'Tất cả',
                 count: tabCounts.all,
@@ -464,7 +474,14 @@ function RoomSelector() {
           {pagedShifts.map((shift) => {
             const statusMeta = getShiftStatusMeta(shift.status)
             const sessionTitle = sessionsById.get(shift.sessionId)?.title
-            const isLive = shift.status.trim().toLowerCase() === 'in_progress'
+            const normalizedStatus = shift.status.trim().toLowerCase()
+            const isLive = normalizedStatus === 'in_progress'
+            const actionLabel =
+              normalizedStatus === 'in_progress'
+                ? 'Mở giám sát'
+                : normalizedStatus === 'scheduled'
+                  ? 'Xem phòng thi'
+                  : 'Xem chi tiết'
             const assignedCount = shift.assignedTicketsCount ?? 0
             const maxSeats = shift.maxSeats ?? 24
             const fillRatio = Math.min(
@@ -540,7 +557,7 @@ function RoomSelector() {
                       'h-8.5 w-full justify-between text-xs',
                     )}
                   >
-                    <span>Mở giám sát</span>
+                    <span>{actionLabel}</span>
                     <ArrowRight className={cn('size-4', eoUi.arrowGlide)} />
                   </Link>
                 </div>

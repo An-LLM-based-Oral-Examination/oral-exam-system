@@ -32,23 +32,21 @@ export function CommandPaletteTrigger({
       <button
         type="button"
         onClick={onClick}
-        aria-label={`${label} (Ctrl+K)`}
-        title={`${label} (Ctrl+K)`}
+        aria-label={`${label}`}
+        title={`${label}`}
         className="hidden h-10 min-w-[208px] shrink-0 items-center justify-between gap-3 rounded-xl border border-[#9EB7D2] bg-white px-3 text-xs font-semibold text-[#1E3A5F] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] hover:text-[#0F2854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none lg:inline-flex"
       >
         <span className="inline-flex items-center gap-2">
           <Search className="size-3.5 text-[#1C4D8D]" strokeWidth={2.1} aria-hidden="true" />
           <span>Tìm nhanh…</span>
         </span>
-        <kbd className="inline-flex items-center rounded-md border border-[#9EB7D2] bg-[#EFF4F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1C4D8D]">
-          Ctrl K
-        </kbd>
+
       </button>
       <button
         type="button"
         onClick={onClick}
-        aria-label={`${label} (Ctrl+K)`}
-        title={`${label} (Ctrl+K)`}
+        aria-label={`${label}`}
+        title={`${label}`}
         className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#9EB7D2] bg-white text-[#1C4D8D] transition-colors duration-150 hover:border-[#1C4D8D] hover:bg-[#E7F3FB] focus-visible:outline-2 focus-visible:outline-[#1C4D8D] motion-reduce:transition-none lg:hidden"
       >
         <Search className="size-[17px]" strokeWidth={2} aria-hidden="true" />

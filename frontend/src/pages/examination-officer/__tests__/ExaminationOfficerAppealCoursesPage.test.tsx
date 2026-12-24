@@ -110,6 +110,10 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Phúc khảo theo môn học' })).toBeInTheDocument()
     expect(screen.getByText(/Có 1 đơn chưa đối chiếu được môn/)).toBeInTheDocument()
+    const semesterFilter = screen.getByRole('button', { name: 'Lọc theo học kỳ' })
+    expect(semesterFilter).toHaveTextContent('FA26 · Fall 2026')
+    fireEvent.click(semesterFilter)
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả học kỳ' }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(2)
     expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
     expect(screen.queryByText('Student 1')).not.toBeInTheDocument()
@@ -134,14 +138,16 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     )
 
     const courseLinks = await screen.findAllByRole('link', { name: /SWD392|PRN231/ })
-    expect(courseLinks[0]).toHaveAccessibleName(/SWD392.*Chờ phân: 2/)
+    expect(courseLinks[0]).toHaveAccessibleName(/SWD392.*Chờ phân công.*2/)
 
-    fireEvent.change(screen.getByLabelText('Lọc theo học kỳ'), { target: { value: 'semester-sp' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'SP26 · Spring 2026' }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
     expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Lọc theo học kỳ'), { target: { value: 'ALL' } })
-    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: /Chờ phân/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo học kỳ' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Tất cả học kỳ' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: /Chờ phân công/ }))
     expect(screen.getAllByRole('link', { name: /SWD392/ })).toHaveLength(1)
     expect(screen.getByRole('link', { name: /SWD392.*FA26/ })).toBeInTheDocument()
   })
@@ -164,16 +170,24 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
     const courseCard = await screen.findByRole('link', { name: /PRN231.*Đã hủy: 1/ })
     expect(within(courseCard).getByText('1 đơn đã hủy')).toBeInTheDocument()
     expect(within(courseCard).queryByText(/0 \/ 0/)).not.toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /Kỳ semester/ })).toHaveValue('semester-fa')
+    const semesterButton = screen.getByRole('button', { name: 'Lọc theo học kỳ' })
+    expect(semesterButton).toHaveTextContent('Tất cả học kỳ')
+    fireEvent.click(semesterButton)
+    expect(await screen.findByRole('option', { name: /Kỳ semester/ })).toBeInTheDocument()
+    fireEvent.click(semesterButton)
 
     fireEvent.change(screen.getByLabelText('Tìm mã môn hoặc tên môn'), { target: { value: 'Do an' } })
     expect(courseCard).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })).getByRole('button', { name: 'Đã hoàn tất' }))
+    expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
   })
 
-  it('distinguishes ASSIGNED_TO_LECTURER as Đang chấm lại and reserves Đã xong for fully finalized courses', async () => {
+  it('shows final decisions as completed and keeps in-progress appeals out of the completed filter', async () => {
     vi.mocked(appealsService.list).mockResolvedValue([
       makeAppeal('assigned-1', 'session-fa-1', 'ASSIGNED_TO_LECTURER'),
-      makeAppeal('done-1', 'session-done', 'APPROVED'),
+      makeAppeal('assigned-2', 'session-fa-1', 'ASSIGNED_TO_LECTURER'),
+      makeAppeal('done-1', 'session-fa-1', 'APPROVED'),
+      makeAppeal('done-2', 'session-done', 'REJECTED'),
     ])
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       makeSession('session-fa-1', 'course-swd', 'SWD392', 'Software Architecture', 'semester-fa'),
@@ -186,15 +200,17 @@ describe('ExaminationOfficerAppealCoursesPage', () => {
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole('link', { name: /SWD392.*Đang chấm lại: 1/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /PRN231.*Đã xong/ })).toBeInTheDocument()
+    const swdCard = await screen.findByRole('link', { name: /SWD392.*Đang chấm lại: 2/ })
+    expect(within(swdCard).getByText('Đã hoàn tất 1 / 3 đơn')).toBeInTheDocument()
+    expect(within(swdCard).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33')
+    expect(screen.getByRole('link', { name: /PRN231.*Đã hoàn tất/ })).toBeInTheDocument()
 
     const filterGroup = screen.getByRole('group', { name: 'Lọc trạng thái phúc khảo' })
-    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Đang chấm lại' }))
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /Đang chấm lại/ }))
     expect(screen.getByRole('link', { name: /SWD392/ })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /PRN231/ })).not.toBeInTheDocument()
 
-    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Đã xong' }))
+    fireEvent.click(within(filterGroup).getByRole('button', { name: 'Đã hoàn tất' }))
     expect(screen.getByRole('link', { name: /PRN231/ })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /SWD392/ })).not.toBeInTheDocument()
   })

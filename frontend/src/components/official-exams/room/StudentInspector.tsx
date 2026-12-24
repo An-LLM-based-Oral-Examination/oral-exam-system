@@ -54,17 +54,21 @@ export function StudentInspector({
   children,
   label,
   desktopOnly = false,
+  fitContent = false,
 }: {
   children: ReactNode
   label: string
   desktopOnly?: boolean
+  fitContent?: boolean
 }) {
   return (
     <aside
       aria-label={label}
       className={cn(
         ds.section,
-        'overflow-hidden lg:sticky lg:top-20 lg:flex lg:h-[clamp(26rem,calc(100dvh-16.5rem),44rem)] lg:flex-col',
+        fitContent
+          ? 'overflow-hidden lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto'
+          : 'overflow-hidden lg:sticky lg:top-20 lg:flex lg:h-[clamp(26rem,calc(100dvh-16.5rem),44rem)] lg:flex-col',
         desktopOnly && 'hidden',
       )}
     >

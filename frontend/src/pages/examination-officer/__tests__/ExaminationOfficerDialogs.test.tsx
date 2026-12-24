@@ -22,6 +22,7 @@ vi.mock('@/services/officialExam.service', () => ({
     publishShift: vi.fn(),
     updateShift: vi.fn(),
     updateShiftStatus: vi.fn(),
+    deleteShift: vi.fn(),
   },
 }))
 
@@ -249,31 +250,29 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     render(<ExaminationOfficerDlqPage />)
 
     const tabsNav = await screen.findByRole(
-      'tablist',
+      'group',
       { name: 'Lọc trạng thái bài chấm' },
       { timeout: 3000 },
     )
-    const tabs = within(tabsNav).getAllByRole('tab')
+    const tabs = within(tabsNav).getAllByRole('button')
     expect(tabs.map((tab) => tab.textContent?.replace(/\d+/g, '').trim())).toEqual([
       'Chờ xử lý',
       'Đã xử lý',
-      'Đã bỏ qua',
+      'Cần can thiệp',
       'Tất cả',
     ])
 
     await waitFor(() =>
-      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith('pending'),
+      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith(),
     )
 
-    fireEvent.click(within(tabsNav).getByRole('tab', { name: /Đã bỏ qua/ }))
-    await waitFor(() =>
-      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith('abandoned'),
-    )
+    const abandonedBtn = within(tabsNav).getByRole('button', { name: /Cần can thiệp/ })
+    fireEvent.click(abandonedBtn)
+    expect(abandonedBtn).toHaveAttribute('aria-pressed', 'true')
 
-    fireEvent.click(within(tabsNav).getByRole('tab', { name: /Tất cả/ }))
-    await waitFor(() =>
-      expect(deadLetterQueueService.listForExaminationOfficer).toHaveBeenCalledWith(undefined),
-    )
+    const allBtn = within(tabsNav).getByRole('button', { name: /Tất cả/ })
+    fireEvent.click(allBtn)
+    expect(allBtn).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('wires CandidateRosterImportPanel and lets EO submit RequestExamPreparation from ExaminationOfficerExamDetailPage', async () => {
@@ -407,11 +406,11 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.click(
       await screen.findByRole('tab', { name: /Tạo Ca & Phòng/i }, { timeout: 3000 }),
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' }, { timeout: 3000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
     // Attempt to save while proctor/examiner are null -> blocked client-side, never sends ""
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật phòng' }))
     expect(
       await screen.findByText('Vui lòng chọn Giám thị cho ca thi trước khi lưu.'),
     ).toBeInTheDocument()
@@ -423,7 +422,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.change(screen.getByLabelText('Giám thị *'), {
       target: { value: 'proctor-uuid-1' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật phòng' }))
     expect(
       await screen.findByText('Vui lòng chọn Giám khảo cho ca thi trước khi lưu.'),
     ).toBeInTheDocument()
@@ -439,7 +438,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.change(screen.getByLabelText('Giám khảo *'), {
       target: { value: 'examiner-uuid-1' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật phòng' }))
 
     await waitFor(() =>
       expect(officialExamService.updateShift).toHaveBeenCalledWith(
@@ -686,7 +685,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.change(input, { target: { value: '15' } })
     expect(input.value).toBe('15')
     expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(15)
-    expect(screen.getByRole('button', { name: 'Thêm ca và 15 phòng' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tạo Ca 1 và 15 phòng' })).toBeInTheDocument()
 
     // Empty blur restores current valid room count
     fireEvent.change(input, { target: { value: '' } })
@@ -699,6 +698,32 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.click(screen.getByRole('button', { name: '3' }))
     expect(input.value).toBe('3')
     expect(screen.getAllByLabelText(/^Tên phòng \d+$/)).toHaveLength(3)
+  })
+
+  it('locks the selected ca name and time when adding a room to an existing ca', async () => {
+    render(
+      <BatchShiftCreatorModal
+        open
+        sessionId="session-1"
+        recommendedRooms={4}
+        selectedGroup={{
+          name: 'Ca 3',
+          startTime: '2099-11-20T08:00:00.000Z',
+          endTime: '2099-11-20T09:00:00.000Z',
+        }}
+        proctors={[{ userId: 'proctor-1', fullName: 'Giám thị 1', detail: 'gt1@fe.edu.vn' }]}
+        examiners={[{ userId: 'examiner-1', fullName: 'Giám khảo 1', detail: 'gk1@fe.edu.vn' }]}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Thêm phòng vào Ca 3' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Tên ca thi')).toHaveValue('Ca 3')
+    expect(screen.getByLabelText('Tên ca thi')).toHaveAttribute('readonly')
+    expect(screen.getByLabelText('Giờ bắt đầu nhóm ca')).toBeDisabled()
+    expect(screen.getByLabelText('Giờ kết thúc nhóm ca')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Thêm 1 phòng vào Ca 3' })).toBeInTheDocument()
   })
 
   it.each([
@@ -1002,7 +1027,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(screen.queryByRole('link', { name: /Công bố điểm/i })).not.toBeInTheDocument()
   })
 
-  it('BatchShiftCreatorModal auto-fills available staff on mount, keeps autoFillStaff pure under React.StrictMode, avoids cross-shift busy staff without busy fallback, and accepts 1..40 seats', async () => {
+  it('BatchShiftCreatorModal auto-fills available staff on mount, keeps autoFillStaff pure under React.StrictMode, avoids cross-shift busy staff, and accepts 1..40 seats', async () => {
     render(
       <StrictMode>
         <BatchShiftCreatorModal
@@ -1017,18 +1042,19 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
           examiners={[
             { userId: 'examiner-1', fullName: 'Giám khảo 1', detail: 'gk1@fe.edu.vn' },
           ]}
-          busySchedules={[
+          existingShifts={[
             {
-              shiftId: 'other-shift-1',
+              id: 'other-shift-1',
               sessionId: 'session-other',
-              courseId: 'other-course',
-              courseCode: 'PRN231',
               shiftName: 'Ca trùng giờ',
               roomLab: 'Phòng 101',
               startTime: new Date('2026-11-20T08:00').toISOString(),
               endTime: new Date('2026-11-20T09:30').toISOString(),
               proctorUserId: 'proctor-1',
               examinerUserId: 'examiner-other',
+              proctorName: 'Giám thị 1',
+              examinerName: 'Giám khảo khác',
+              status: 'scheduled',
             },
           ]}
           onClose={vi.fn()}
@@ -1037,7 +1063,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </StrictMode>,
     )
 
-    // Auto-filled on mount: prioritizes non-busy proctor-2 first, avoids busy Phòng 101, and NEVER falls back to busy proctor-1
+    // Auto-filled on mount: prioritizes non-busy proctor-2 first and avoids busy Phòng 101 & busy proctor-1
     expect((screen.getByLabelText('Tên phòng 1') as HTMLSelectElement).value).toBe('Phòng 102')
     expect((screen.getByLabelText('Tên phòng 2') as HTMLSelectElement).value).toBe('Phòng 103')
     expect((screen.getByLabelText('Giám thị phòng 1') as HTMLSelectElement).value).toBe('proctor-2')
@@ -1046,8 +1072,9 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect((screen.getByLabelText('Giám khảo phòng 2') as HTMLSelectElement).value).toBe('')
     expect(screen.getAllByRole('option', { name: /Giám thị 1.*Bận ca khác cùng giờ/i }).length).toBeGreaterThan(0)
 
-    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 2 genuinely free slots & reports 2 shortages
+    // Clear all staff selections and verify clicking autoFillStaff under StrictMode refills 2 non-busy slots & reports 2 shortages
     fireEvent.change(screen.getByLabelText('Giám thị phòng 1'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Giám thị phòng 2'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Giám khảo phòng 1'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: /Tự điền nhanh Giám thị & Giám khảo/i }))
 
@@ -1308,9 +1335,11 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
-    // Cancelled shift remains visible in the card list, but active room count & capacity are 0 and no short-duration warning fires
-    expect(await screen.findByText(/Ca đã hủy/i, {}, { timeout: 3000 })).toBeInTheDocument()
-    expect(screen.getByText('0 phòng · 0 ghế')).toBeInTheDocument()
+    // Cancelled room remains visible, but active room count & capacity are 0 and no short-duration warning fires
+    expect(
+      await screen.findByRole('heading', { name: 'Phòng LAB-301' }, { timeout: 3000 }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('0 phòng đang hoạt động')).toBeInTheDocument()
     expect(screen.queryByText(/Cảnh báo lệch thời lượng ca thi/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Ngắn hơn Khung/i)).not.toBeInTheDocument()
 
@@ -1416,7 +1445,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
   })
 
-  it('disables Cập nhật ca once shift isExamPublished and blocks scheduled->in_progress for 0-ticket unpublished shift', async () => {
+  it('disables room editing once shift isExamPublished and blocks scheduled->in_progress for 0-ticket unpublished shift', async () => {
     vi.mocked(officialExamService.getSessions).mockResolvedValue([
       {
         id: 'session-lock-edit',
@@ -1477,10 +1506,41 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
-    const editButtons = await screen.findAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
-    expect(editButtons).toHaveLength(2)
+    const editButtons = await screen.findAllByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
+    expect(editButtons).toHaveLength(1)
     expect(editButtons[0]).toBeDisabled()
-    expect(editButtons[1]).toBeEnabled()
+    expect(screen.getByText('Khung đề & đề xuất')).toBeInTheDocument()
+    expect(screen.queryByText(/SV\/phòng/i)).not.toBeInTheDocument()
+    const shiftGroupFilter = screen.getByRole('combobox', { name: 'Ca thi cần xem' })
+    expect(shiftGroupFilter).toHaveValue('Ca Đã Mở Đề')
+    expect(
+      within(shiftGroupFilter)
+        .getAllByRole('option')
+        .map((option) => option.textContent?.trim()),
+    ).toEqual(['Ca 1', 'Ca 2'])
+    expect(
+      screen.getByRole('button', { name: /Thêm phòng vào Ca 1/ }),
+    ).toBeDisabled()
+    expect(screen.getByText('Phòng 201')).toBeInTheDocument()
+    expect(screen.queryByText('Phòng 202')).not.toBeInTheDocument()
+    fireEvent.change(shiftGroupFilter, { target: { value: 'Ca Trống Chưa Mở Đề' } })
+    expect(screen.queryByText('Phòng 201')).not.toBeInTheDocument()
+    expect(screen.getByText('Phòng 202')).toBeInTheDocument()
+    const selectedRoomEditButtons = await screen.findAllByRole('button', {
+      name: 'Chỉnh sửa phòng và lịch',
+    })
+    expect(selectedRoomEditButtons).toHaveLength(1)
+    expect(selectedRoomEditButtons[0]).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: /Danh sách thí sinh \(0\) tại Phòng 202/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Thêm phòng vào Ca 2/ }),
+    ).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa phòng thi' }))
+    expect(await screen.findByRole('heading', { name: 'Xóa phòng thi chưa mở?' })).toBeInTheDocument()
+    expect(screen.getByText(/Phòng 202 thuộc Ca Trống Chưa Mở Đề/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Hủy$/i }))
 
     fireEvent.click(screen.getByRole('tab', { name: /Giám sát & Công bố/i }))
     const changeStatusButtons = await screen.findAllByRole('button', { name: 'Đổi trạng thái' })
@@ -1585,7 +1645,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
 
     fireEvent.click(screen.getByRole('tab', { name: /Tạo Ca & Phòng/i }))
-    const editButtons = await screen.findAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
+    const editButtons = await screen.findAllByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
     fireEvent.click(editButtons[0])
 
     const roomSelect = (await screen.findByLabelText('Tên phòng *')) as HTMLSelectElement
@@ -1682,14 +1742,14 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     // Step 2: eoUi card & interactive shift edit dialog
     const step2Heading = await screen.findByRole(
       'heading',
-      { name: /Bước 2 · Tạo Ca & Phòng thi/i },
+      { name: /Bước 2 · Ca & Phòng thi/i },
       { timeout: 3000 },
     )
     const step2Section = step2Heading.closest('section')
     expect(step2Section).not.toBeNull()
     expect(step2Section).toHaveClass('rounded-2xl')
 
-    const editButtons = await screen.findAllByRole('button', { name: 'Sửa phòng / Sĩ số' })
+    const editButtons = await screen.findAllByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
     fireEvent.click(editButtons[0])
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Hủy$/i }))
@@ -1732,7 +1792,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
-  it('allows staff/name edits on an existing <45m legacy shift when keeping original schedule, but blocks submitting <45m when schedule changes', async () => {
+  it('allows room/staff edits on an existing <45m legacy shift when keeping original schedule, but blocks submitting <45m when schedule changes', async () => {
     const { courseService } = await import('@/services/course.service')
     vi.mocked(courseService.getShiftStaffCandidates).mockResolvedValue({
       proctors: [
@@ -1786,23 +1846,21 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' }, { timeout: 3000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Tên ca *')).not.toBeInTheDocument()
     expect(
       screen.queryByText(/Độ dài ca thi \(30 phút\) phải tối thiểu 45 phút\./i),
     ).not.toBeInTheDocument()
 
-    // Keeping original 30m schedule allows saving name/staff updates
-    fireEvent.change(screen.getByLabelText('Tên ca *'), {
-      target: { value: 'Ca cũ 30p - Đổi tên' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+    // Keeping original 30m schedule allows saving room/staff updates
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật phòng' }))
 
     await waitFor(() =>
       expect(officialExamService.updateShift).toHaveBeenCalledWith(
         'shift-legacy-30m',
         expect.objectContaining({
-          shiftName: 'Ca cũ 30p - Đổi tên',
+          shiftName: 'Ca cũ 30p',
           startTime: '2099-11-20T08:00:00.000Z',
           endTime: '2099-11-20T08:30:00.000Z',
         }),
@@ -1810,7 +1868,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     )
 
     // Re-open edit dialog and modify schedule to 20 minutes -> blocked client-side
-    fireEvent.click(await screen.findByRole('button', { name: 'Sửa phòng / Sĩ số' }, { timeout: 3000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' }, { timeout: 3000 }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     const startInput = screen.getByLabelText('Bắt đầu *') as HTMLInputElement
     const startMs = new Date(startInput.value).getTime()
@@ -1821,7 +1879,7 @@ describe('EO Design-System Dialogs (zero window.confirm / window.prompt)', () =>
     fireEvent.change(screen.getByLabelText('Kết thúc *'), {
       target: { value: end20Local },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật ca thi' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cập nhật phòng' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Độ dài ca thi (20 phút) phải tối thiểu 45 phút.',

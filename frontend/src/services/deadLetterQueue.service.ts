@@ -27,6 +27,16 @@ function normalizeTask(value: unknown): DeadLetterQueueTask {
     status: requiredString(record, 'status', 'DLQ task thiếu trạng thái.'),
     createdAt: requiredDateString(record, 'createdAt', 'DLQ task thiếu thời điểm tạo.'),
     resolvedAt: readNullableString(record, 'resolvedAt'),
+    jobId: readNullableString(record, 'jobId'),
+    studentName: readNullableString(record, 'studentName'),
+    studentCode: readNullableString(record, 'studentCode'),
+    courseCode: readNullableString(record, 'courseCode'),
+    courseName: readNullableString(record, 'courseName'),
+    ticketId: readNullableString(record, 'ticketId'),
+    submissionId: readNullableString(record, 'submissionId'),
+    shiftId: readNullableString(record, 'shiftId'),
+    shiftName: readNullableString(record, 'shiftName'),
+    roomLab: readNullableString(record, 'roomLab'),
   }
 }
 
@@ -128,12 +138,9 @@ export const deadLetterQueueService = {
   },
 
   async resolve(id: string, resolutionNotes?: string): Promise<ResolveDeadLetterQueueResponse> {
-    const response = await apiClient.post<unknown>(
-      `/dlq/tasks/${encodeURIComponent(id)}/resolve`,
-      {
-        resolutionNotes: resolutionNotes?.trim() || undefined,
-      },
-    )
+    const response = await apiClient.post<unknown>(`/dlq/tasks/${encodeURIComponent(id)}/resolve`, {
+      resolutionNotes: resolutionNotes?.trim() || undefined,
+    })
     const record = requireRecord(unwrapPayload(response.data), 'Phản hồi xử lý DLQ không hợp lệ.')
     return {
       id: requiredString(record, 'id', 'Phản hồi xử lý DLQ thiếu mã task.'),

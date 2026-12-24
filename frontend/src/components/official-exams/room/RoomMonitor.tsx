@@ -11,7 +11,7 @@ function formatShiftStatusLabel(status?: string | null) {
   if (normalized === 'PUBLISHED') return 'Đã công bố điểm'
   return status || 'Chưa xác định'
 }
-export function RoomCountdown({ end }: { end: string }) {
+export function RoomCountdown({ end, readable = false }: { end: string; readable?: boolean }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000)
@@ -20,9 +20,26 @@ export function RoomCountdown({ end }: { end: string }) {
   const seconds = Math.ceil((Date.parse(end) - now) / 1000)
   if (!Number.isFinite(seconds)) return null
   if (seconds <= 0) return <span>Đã hết giờ</span>
+  if (!readable) {
+    return (
+      <span className="rounded-lg border border-blue-200 bg-white px-2 py-1 text-sm font-bold text-blue-950 tabular-nums">
+        Còn {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+      </span>
+    )
+  }
+  const days = Math.floor(seconds / 86_400)
+  const hours = Math.floor((seconds % 86_400) / 3_600)
+  const minutes = Math.floor((seconds % 3_600) / 60)
+  const remainingSeconds = seconds % 60
+  const countdownLabel =
+    days > 0
+      ? 'Còn ' + days + ' ngày ' + hours + ' giờ ' + minutes + ' phút'
+      : hours > 0
+        ? 'Còn ' + hours + ' giờ ' + minutes + ' phút'
+        : 'Còn ' + minutes + ' phút ' + remainingSeconds + ' giây'
   return (
     <span className="rounded-lg border border-blue-200 bg-white px-2 py-1 text-sm font-bold text-blue-950 tabular-nums">
-      Còn {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+      {countdownLabel}
     </span>
   )
 }
@@ -38,6 +55,8 @@ export function RoomMonitorHeader({
   interrupted,
   id,
   staff,
+  expandStaff = false,
+  readableCountdown = false,
 }: {
   title: string
   room: string
@@ -50,6 +69,8 @@ export function RoomMonitorHeader({
   interrupted: boolean
   id: string
   staff?: ReactNode
+  expandStaff?: boolean
+  readableCountdown?: boolean
 }) {
   const shiftHeaderStatusUpper = shiftHeaderStatus.trim().toUpperCase()
 
@@ -69,6 +90,7 @@ export function RoomMonitorHeader({
 
   const formatHeaderTime = (iso: string) =>
     new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+  const formatHeaderDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN')
 
   return (
     <section className={cn(ds.section, 'overflow-hidden')} aria-labelledby={id}>
@@ -85,15 +107,24 @@ export function RoomMonitorHeader({
             <span>{room}</span>
             {start && end && (
               <>
-                · {new Date(start).toLocaleDateString('vi-VN')} · {formatHeaderTime(start)} –{' '}
-                {formatHeaderTime(end)}
+                · {formatHeaderDate(start)} · {formatHeaderTime(start)}
+                {readableCountdown && formatHeaderDate(start) !== formatHeaderDate(end) ? (
+                  <> – {formatHeaderDate(end)} {formatHeaderTime(end)}</>
+                ) : (
+                  <> – {formatHeaderTime(end)}</>
+                )}
                 {['ACTIVE', 'IN_PROGRESS'].includes(shiftHeaderStatusUpper) && (
-                  <RoomCountdown end={end} />
+                  <RoomCountdown end={end} readable={readableCountdown} />
                 )}
               </>
             )}
-            {staff && <span className="min-w-0 flex-1 truncate">{staff}</span>}
+            {!expandStaff && staff && <span className="min-w-0 flex-1 truncate">{staff}</span>}
           </div>
+          {expandStaff && staff && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-blue-950">
+              {staff}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {interrupted && (
