@@ -214,6 +214,7 @@ describe('ProductionHardeningEoProctor (#76)', () => {
         isConnected: true,
         alerts: [],
         latestAlert: null,
+        incidentRevision: 0,
         reconnectVersion: 0,
         lastError: null,
         isPermanentFailure: false,

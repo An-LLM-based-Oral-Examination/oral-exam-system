@@ -795,6 +795,7 @@ export function ExaminationOfficerShiftMonitorPage() {
             key={shiftId}
             shiftId={shiftId}
             shiftEndTimeUtc={attendance.endTime}
+          reloadKey={antiCheatHub.incidentRevision}
             seats={attendance.seats}
             officer
             issueMode

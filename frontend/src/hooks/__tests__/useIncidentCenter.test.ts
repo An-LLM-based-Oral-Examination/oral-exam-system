@@ -45,3 +45,17 @@ it('does not subscribe or fetch data for other roles', () => {
   expect(createAntiCheatHubConnection).not.toHaveBeenCalled()
   expect(incidentSummary).not.toHaveBeenCalled()
 })
+
+it('does not start a discarded inbox connection during StrictMode remount', async () => {
+  const start = vi.fn().mockResolvedValue(undefined)
+  const invoke = vi.fn().mockResolvedValue(undefined)
+  vi.mocked(incidentSummary).mockResolvedValue([])
+  vi.mocked(createAntiCheatHubConnection).mockImplementation(() => ({
+    start, invoke, on: vi.fn(), off: vi.fn(), onclose: vi.fn(), onreconnected: vi.fn(),
+    stop: vi.fn().mockResolvedValue(undefined),
+  }) as unknown as ReturnType<typeof createAntiCheatHubConnection>)
+  renderHook(() => useOfficerInbox(true), { reactStrictMode: true })
+  await act(async () => { await Promise.resolve() })
+  expect(start).toHaveBeenCalledTimes(1)
+  expect(invoke).toHaveBeenCalledWith('JoinIncidentInbox')
+})

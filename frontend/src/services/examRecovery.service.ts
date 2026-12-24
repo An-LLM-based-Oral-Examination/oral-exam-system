@@ -15,6 +15,8 @@ const incident = z.object({
   reportedAt: z.string(),
   consumedAt: z.string().nullish(),
   compensationSeconds: z.number().nonnegative().nullish(),
+  cause: z.enum(['SYSTEM', 'PERSONAL', 'UNKNOWN']).nullish(),
+  evidenceCode: z.string().nullish(),
   status: z.enum([
     'FORWARDED',
     'APPROVED',
