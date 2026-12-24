@@ -105,8 +105,9 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
         var ids = entries.Select(i=>i.Id).ToArray();
         var ticketIds = entries.Select(i=>i.TicketId).Distinct().ToArray();
         var events = (await db.AuditLogs.AsNoTracking().Where(a => a.EntityId.HasValue && ids.Contains(a.EntityId.Value)
-                && (a.EntityName == Entity || a.EntityName == ReviewEntity || a.EntityName == DisciplineReview.Entity))
-            .Select(a => new { a.EntityId, a.Action, a.CreatedAt, a.NewValues }).OrderBy(a=>a.CreatedAt).ToListAsync(ct))
+                && (a.EntityName == Entity || a.EntityName == ReviewEntity || a.EntityName == DisciplineReview.Entity
+                    || a.EntityName == CauseEvidence || a.EntityName == DeviceEvidence))
+            .Select(a => new { a.EntityName, a.EntityId, a.Action, a.CreatedAt, a.NewValues }).OrderBy(a=>a.CreatedAt).ToListAsync(ct))
             .ToLookup(a=>a.EntityId!.Value);
         var risks = RiskTickets();
         var requests = DisciplineReview.Pending(db).Select(l=>l.TicketId);
@@ -147,6 +148,8 @@ public sealed partial class RecoveryHandler : IRequestHandler<IncidentInbox, Res
                 t.courseCode,t.FullName,t.studentCode,t.SeatNumber,t.StartTime,t.EndTime,t.shiftStatus,t.proctorId,t.proctorName,
                 queuedAt=forwarded?.CreatedAt ?? entry.At, seenAt=trail.FirstOrDefault(a=>a.Action==Viewed)?.CreatedAt,
                 groupId, batchEligible=exclusion==null,exclusion,
+                cause = entry.Kind == "SESSION_INTERRUPTED" ? trail.FirstOrDefault(a => a.EntityName == CauseEvidence)?.Action ?? "UNKNOWN" : null,
+                evidenceCode = trail.FirstOrDefault(a => a.EntityName == DeviceEvidence)?.Action,
                 reason=entry.Kind=="SESSION_INTERRUPTED"?SafeReadReason(forwarded?.NewValues):entry.Reason,
                 decisionReason=entry.Kind=="DISCIPLINE"?decision?.NewValues:entry.Reason
             });

@@ -9,7 +9,7 @@ using OralExamination.Domain.Enums;
 namespace OralExamination.Application.Features.OfficialExams.Common;
 
 public sealed record IncidentReport(Guid Id, string Kind, DateTimeOffset DetectedAt,
-    Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null);
+    Guid? QuestionId = null, Guid? QuestionItemId = null, string? CaptureId = null, string? EvidenceCode = null);
 public sealed record SyncReport(int PendingCount, IncidentReport? Incident = null, string? SealKey = null);
 public sealed record RecoveryDecision(string Action, string? Reason = null)
 {
@@ -158,11 +158,19 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var keys = incidents.Select(i => i.Id).ToArray();
         var logs = await db.AuditLogs.AsNoTracking().Where(l => l.EntityName == Entity && l.EntityId.HasValue &&
             keys.Contains(l.EntityId.Value)).OrderBy(l => l.CreatedAt).ToListAsync(ct);
+        var evidence = await db.AuditLogs.AsNoTracking().Where(l =>
+            (l.EntityName == CauseEvidence || l.EntityName == DeviceEvidence) &&
+            l.EntityId.HasValue && keys.Contains(l.EntityId.Value))
+            .Select(l => new { l.EntityId, l.EntityName, l.Action }).ToListAsync(ct);
+        var causes = evidence.Where(l => l.EntityName == CauseEvidence).ToLookup(l => l.EntityId, l => l.Action);
+        var devices = evidence.Where(l => l.EntityName == DeviceEvidence).ToLookup(l => l.EntityId, l => l.Action);
         return Result<object>.Success(tickets.Select(t => new {
             ticketId = t.Id, t.ResumeState, t.ExamDeadlineUtc, t.SeatNumber, t.StudentId, t.Status, pendingCount = t.PendingAnswerCount, t.LastSyncAt,
             incidents = incidents.Where(i => i.TicketId == t.Id).Select(i => new {
                 i.Id, i.Kind, i.QuestionId, i.QuestionItemId, i.CaptureId, i.DetectedAt, i.ReportedAt,
                 i.Status, i.CompensationSeconds, i.ResolvedBy, i.ResolvedAt, i.Reason, i.ConsumedAt,
+                cause = i.Kind == "SESSION_INTERRUPTED" ? causes[i.Id].FirstOrDefault() ?? "UNKNOWN" : null,
+                evidenceCode = devices[i.Id].FirstOrDefault(),
                 history = logs.Where(l => l.EntityId == i.Id).Select(l => new {
                     action = l.Action, actorId = l.UserId, at = l.CreatedAt,
                     reason = SafeReadReason(l.NewValues)
@@ -239,6 +247,13 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
                     incidents.Add(current);
                 }
                 AttachSessionEvidence(ticket, current, interruption, now);
+                if (current.Status == "OPEN" &&
+                    interruption.EvidenceCode is "APP_CRASH" or "EMERGENCY_EXIT" or "DEVICE_POWER" or "NETWORK_LOSS" &&
+                    !await db.AuditLogs.AnyAsync(a => a.EntityName == DeviceEvidence && a.EntityId == current.Id, ct))
+                    db.AuditLogs.Add(new AuditLog {
+                        EntityName = DeviceEvidence, EntityId = current.Id, Action = interruption.EvidenceCode,
+                        UserId = ticket.StudentId, CreatedAt = now
+                    });
             }
         }
         else if (report.Incident is { } input)
@@ -357,7 +372,7 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         var ticket = await db.StudentExamTickets.Include(t => t.Shift).Include(t => t.SessionSet).SingleAsync(t => t.Id == ticketId, ct);
         var input = req.Decision!;
         if (!eo && (ticket.Shift.ProctorUserId != req.ActorId || input.Action != "FORWARD")) return Fail("FORBIDDEN");
-        var optionalNote = eo && input.Action is "APPROVE_RESUME" or "DENY_RESUME";
+        var optionalNote = eo && input.Action == "APPROVE_RESUME";
         var reason = input.Reason?.Trim() ?? string.Empty;
         if ((!optionalNote && reason.Length == 0) || reason.Length > 500) return Fail("REASON_REQUIRED");
         input = input with { Reason = reason };
