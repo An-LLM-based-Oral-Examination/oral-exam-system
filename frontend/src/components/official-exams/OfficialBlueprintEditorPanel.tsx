@@ -1408,7 +1408,7 @@ export function OfficialBlueprintEditorPanel({
               next.maxReRecordings = '0'
               next.allowRecordingPlayback = false
             } else if (archetype === 'AI_ROLEPLAY') {
-              next.maxReRecordings = '0'
+              if (prevArchetype !== 'AI_ROLEPLAY') next.maxReRecordings = '0'
               if (prevArchetype === 'TEXT_WRITING') {
                 next.allowRecordingPlayback = true
               }
@@ -4282,7 +4282,7 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               )}
                                             >
                                               Số lần ghi âm lại mỗi{' '}
-                                              {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : 'câu'}
+                                              {archetype === 'ORAL_CLOZE_READ_ALOUD' ? 'từ' : archetype === 'AI_ROLEPLAY' ? 'lượt hội thoại' : 'câu'}
                                             </label>
                                             <input
                                               id={`slot-re-recordings-${slot.localId}`}
@@ -4317,6 +4317,11 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               }
                                             />
                                           </div>{' '}
+                                          {archetype === 'AI_ROLEPLAY' && (
+                                            <p className="text-xs text-slate-600">
+                                              Mỗi lượt hội thoại được ghi tối đa {Number(slot.maxReRecordings || 0) + 1} lần, kể cả câu hỏi tiếp theo.
+                                            </p>
+                                          )}
                                           {renderFieldError(`slot-re-recordings-${slot.localId}`)}
                                         </div>
 

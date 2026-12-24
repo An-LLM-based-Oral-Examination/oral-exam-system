@@ -484,12 +484,14 @@ public sealed class ThanhScopeMf04AuditRemediationTests
     }
 
     // =========================================================================
-    // AI_ROLEPLAY recording policy: preserves TBM-configured MaxReRecordings (0..2),
-    // while TEXT_WRITING still forces MaxReRecordings = 0 and AllowRecordingPlayback = false
+    // P2-6: each Roleplay turn uses the blueprint limit.
     // =========================================================================
 
-    [Fact(DisplayName = "SaveOfficialBlueprint giữ nguyên MaxReRecordings (0..2) cho AI_ROLEPLAY và vẫn ép 0 cho TEXT_WRITING")]
-    public async Task SaveOfficialBlueprint_PreservesConfiguredMaxReRecordingsForAiRoleplay_AndForcesZeroForTextWriting()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task SaveOfficialBlueprint_PreservesMaxReRecordingsForAiRoleplay(int limit)
     {
         await using var db = CreateDb();
         var deptHead = new User { Id = Guid.NewGuid(), Email = "tbm.p26@fpt.edu.vn", FullName = "TBM", Role = UserRole.DepartmentHead, IsActive = true };
@@ -553,7 +555,7 @@ public sealed class ThanhScopeMf04AuditRemediationTests
                                 GradingMode = SlotGradingMode.AudioNativeRubric,
                                 AllowNotepad = false,
                                 KeepStimulusVisible = true,
-                                MaxReRecordings = 2,
+                                MaxReRecordings = limit,
                                 AllowRecordingPlayback = true
                             },
                             new SaveOfficialBlueprintSlotInput
@@ -587,7 +589,7 @@ public sealed class ThanhScopeMf04AuditRemediationTests
             .OrderBy(s => s.SlotOrderInSection)
             .ToListAsync();
         savedSlots.Should().HaveCount(2);
-        savedSlots[0].MaxReRecordings.Should().Be(2);
+        savedSlots[0].MaxReRecordings.Should().Be(limit);
         savedSlots[0].AllowRecordingPlayback.Should().BeTrue();
         savedSlots[1].MaxReRecordings.Should().Be(0);
         savedSlots[1].AllowRecordingPlayback.Should().BeFalse();

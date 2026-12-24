@@ -1765,6 +1765,10 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
 
     expect(await screen.findByText(/Tổng điểm: 10(?:\.0+)? \/ 10đ/)).toBeInTheDocument()
     for (const label of ['4 phần', '8 câu', '60 phút']) expect(screen.getAllByText(label).length).toBeGreaterThan(0)
+    const perTurn = screen.getByLabelText('Số lần ghi âm lại mỗi lượt hội thoại')
+    expect(perTurn).toHaveValue(0)
+    expect(perTurn).toBeEnabled()
+    fireEvent.change(perTurn, { target: { value: '2' } })
 
     fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
     await waitFor(() => expect(officialBlueprintService.save).toHaveBeenCalledTimes(1))
@@ -1792,11 +1796,11 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         allowRecordingPlayback: false,
       }),
     )
-    // Part 4: Monologue 4-criteria on Section; Slot 4B (AI_ROLEPLAY) defaults maxReRecordings=0 + carries 5-criteria Interactive rubric
+    // Edited Roleplay uses three takes and a five-criterion Interactive rubric.
     expect(payload.sections[3].rubric?.criteria).toHaveLength(4)
     expect(payload.sections[3].slots[1]).toEqual(
       expect.objectContaining({
-        maxReRecordings: 0,
+        maxReRecordings: 2,
         allowRecordingPlayback: true,
         hasFollowUp: true,
         maxFollowUpQuestions: 2,
