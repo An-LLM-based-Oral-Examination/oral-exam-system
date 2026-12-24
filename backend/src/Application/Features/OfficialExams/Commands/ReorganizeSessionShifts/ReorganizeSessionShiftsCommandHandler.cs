@@ -971,26 +971,15 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
         DateTime targetEndUtc,
         CancellationToken cancellationToken)
     {
-        var overlappingRaw = await context.RealExamSessionShifts
-            .AsNoTracking()
-            .Where(existing =>
-                !sourceShiftIds.Contains(existing.Id)
-                && existing.Status.ToLower() != ExamShiftWindow.Cancelled
-                && existing.Status.ToLower() != ExamShiftWindow.Completed
-                && existing.StartTime < targetEndUtc
-                && existing.EndTime > targetStartUtc)
-            .Select(existing => new
-            {
-                existing.Id,
-                existing.SessionId,
-                existing.ShiftName,
-                existing.RoomLab,
-                existing.StartTime,
-                existing.EndTime,
-                existing.ProctorUserId,
-                existing.ExaminerUserId
-            })
-            .ToListAsync(cancellationToken);
+        var turnaroundBuffer = TimeSpan.FromMinutes(OfficialExamRules.MinShiftTurnaroundMinutes);
+        var bufferedStartUtc = targetStartUtc - turnaroundBuffer;
+        var bufferedEndUtc = targetEndUtc + turnaroundBuffer;
+        var overlappingRaw = await OfficialExamSchedulingHelper.LoadNearbyShiftsAsync(
+            context,
+            bufferedStartUtc,
+            bufferedEndUtc,
+            sourceShiftIds,
+            cancellationToken);
 
         var overlapSessionIds = overlappingRaw
             .Select(item => item.SessionId)
@@ -1014,6 +1003,7 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
                 item.RoomLab,
                 item.StartTime,
                 item.EndTime,
+                item.EffectiveOccupiedEndUtc,
                 item.ProctorUserId,
                 item.ExaminerUserId,
                 CourseCode = courseCodeBySessionId.GetValueOrDefault(item.SessionId) ?? "Đợt thi khác"
@@ -1058,21 +1048,41 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             .OrderBy(room => room)
             .ToListAsync(cancellationToken);
 
+        var directOverlaps = overlappingShifts
+            .Where(item => item.StartTime < targetEndUtc && item.EffectiveOccupiedEndUtc > targetStartUtc)
+            .ToList();
+        var turnaroundOverlaps = overlappingShifts
+            .Where(item =>
+                !(item.StartTime < targetEndUtc && item.EffectiveOccupiedEndUtc > targetStartUtc)
+                && item.StartTime < bufferedEndUtc
+                && item.EffectiveOccupiedEndUtc > bufferedStartUtc)
+            .ToList();
+
         var busyRoomSet = new HashSet<string>(
-            overlappingShifts.Select(item => item.RoomLab.Trim()),
+            directOverlaps.Concat(turnaroundOverlaps).Select(item => item.RoomLab.Trim()),
             StringComparer.OrdinalIgnoreCase);
 
-        var busyStaffSet = new HashSet<Guid>();
-        foreach (var overlap in overlappingShifts)
+        var busyProctorStaffSet = new HashSet<Guid>();
+        var examinerLoadCounts = new Dictionary<Guid, int>();
+        foreach (var overlap in directOverlaps)
         {
             if (overlap.ProctorUserId.HasValue)
             {
-                busyStaffSet.Add(overlap.ProctorUserId.Value);
+                busyProctorStaffSet.Add(overlap.ProctorUserId.Value);
             }
 
             if (overlap.ExaminerUserId.HasValue)
             {
-                busyStaffSet.Add(overlap.ExaminerUserId.Value);
+                examinerLoadCounts[overlap.ExaminerUserId.Value] =
+                    examinerLoadCounts.GetValueOrDefault(overlap.ExaminerUserId.Value) + 1;
+            }
+        }
+
+        foreach (var nearby in turnaroundOverlaps)
+        {
+            if (nearby.ProctorUserId.HasValue)
+            {
+                busyProctorStaffSet.Add(nearby.ProctorUserId.Value);
             }
         }
 
@@ -1085,17 +1095,18 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             }
         }
 
-        var reservedSuggestedStaff = new HashSet<Guid>(busyStaffSet);
+        var reservedSuggestedProctors = new HashSet<Guid>(busyProctorStaffSet);
         foreach (var move in plannedMoves)
         {
-            if (move.EffectiveProctorId.HasValue && !busyStaffSet.Contains(move.EffectiveProctorId.Value))
+            if (move.EffectiveProctorId.HasValue && !busyProctorStaffSet.Contains(move.EffectiveProctorId.Value))
             {
-                reservedSuggestedStaff.Add(move.EffectiveProctorId.Value);
+                reservedSuggestedProctors.Add(move.EffectiveProctorId.Value);
             }
 
-            if (move.EffectiveExaminerId.HasValue && !busyStaffSet.Contains(move.EffectiveExaminerId.Value))
+            if (move.EffectiveExaminerId.HasValue)
             {
-                reservedSuggestedStaff.Add(move.EffectiveExaminerId.Value);
+                examinerLoadCounts[move.EffectiveExaminerId.Value] =
+                    examinerLoadCounts.GetValueOrDefault(move.EffectiveExaminerId.Value) + 1;
             }
         }
 
@@ -1103,20 +1114,26 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
         var hasUnprocessableStaffRule = false;
         var windowText = OfficialExamSchedulingHelper.FormatVietnamTimeRange(targetStartUtc, targetEndUtc);
         var seenBatchRooms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenBatchStaff = new HashSet<Guid>();
+        var seenBatchProctors = new HashSet<Guid>();
 
         foreach (var move in plannedMoves)
         {
-            var roomOverlap = overlappingShifts.FirstOrDefault(item =>
+            var roomDirectOverlap = directOverlaps.FirstOrDefault(item =>
                 string.Equals(item.RoomLab.Trim(), move.EffectiveRoomLab, StringComparison.OrdinalIgnoreCase));
+            var roomTurnaroundOverlap = roomDirectOverlap is null
+                ? turnaroundOverlaps.FirstOrDefault(item =>
+                    string.Equals(item.RoomLab.Trim(), move.EffectiveRoomLab, StringComparison.OrdinalIgnoreCase))
+                : null;
             var isDuplicateRoomInBatch = !seenBatchRooms.Add(move.EffectiveRoomLab);
 
-            if (roomOverlap is not null || isDuplicateRoomInBatch)
+            if (roomDirectOverlap is not null || roomTurnaroundOverlap is not null || isDuplicateRoomInBatch)
             {
                 var suggestedRoom = SuggestFreeRoomLab(move.EffectiveRoomLab, knownDbRooms, reservedSuggestedRooms);
-                var message = roomOverlap is not null
-                    ? $"Phòng '{move.EffectiveRoomLab}' đang bận ở ca '{roomOverlap.ShiftName}' ({roomOverlap.CourseCode}, {windowText})."
-                    : $"Phòng '{move.EffectiveRoomLab}' bị trùng lặp trong danh sách phòng chuyển.";
+                var message = roomDirectOverlap is not null
+                    ? $"Phòng '{move.EffectiveRoomLab}' đang bận ở ca '{roomDirectOverlap.ShiftName}' ({roomDirectOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomDirectOverlap.StartTime, roomDirectOverlap.EffectiveOccupiedEndUtc)})."
+                    : roomTurnaroundOverlap is not null
+                        ? $"Phòng '{move.EffectiveRoomLab}' cần cách ca '{roomTurnaroundOverlap.ShiftName}' ({roomTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(roomTurnaroundOverlap.StartTime, roomTurnaroundOverlap.EndTime)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
+                        : $"Phòng '{move.EffectiveRoomLab}' bị trùng lặp trong danh sách phòng chuyển.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,
                     "roomLab",
@@ -1128,29 +1145,33 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
             var proctorInvalid = !move.EffectiveProctorId.HasValue
                 || !activeUserMap.TryGetValue(move.EffectiveProctorId.Value, out var proctorInfo)
                 || !OfficialExamStaffRules.IsEligibleProctorRole(proctorInfo.Role);
-            var proctorOverlap = move.EffectiveProctorId.HasValue
-                ? overlappingShifts.FirstOrDefault(item =>
-                    item.ProctorUserId == move.EffectiveProctorId.Value
-                    || item.ExaminerUserId == move.EffectiveProctorId.Value)
+            var proctorDirectOverlap = move.EffectiveProctorId.HasValue
+                ? directOverlaps.FirstOrDefault(item => item.ProctorUserId == move.EffectiveProctorId.Value)
                 : null;
-            var proctorDupInBatch = move.EffectiveProctorId.HasValue && !seenBatchStaff.Add(move.EffectiveProctorId.Value);
+            var proctorTurnaroundOverlap = proctorDirectOverlap is null && move.EffectiveProctorId.HasValue
+                ? turnaroundOverlaps.FirstOrDefault(item => item.ProctorUserId == move.EffectiveProctorId.Value)
+                : null;
+            var proctorDupInBatch = move.EffectiveProctorId.HasValue && !seenBatchProctors.Add(move.EffectiveProctorId.Value);
 
-            if (proctorInvalid || proctorOverlap is not null || proctorDupInBatch)
+            if (proctorInvalid || proctorDirectOverlap is not null || proctorTurnaroundOverlap is not null || proctorDupInBatch)
             {
                 if (proctorInvalid)
                 {
                     hasUnprocessableStaffRule = true;
                 }
 
-                chosenSuggestedProctor = PickFreeStaff(eligibleProctorIds, reservedSuggestedStaff, move.EffectiveExaminerId);
+                chosenSuggestedProctor = PickFreeStaff(eligibleProctorIds, reservedSuggestedProctors, move.EffectiveExaminerId);
+
                 var proctorLabel = move.EffectiveProctorId.HasValue && activeUserMap.TryGetValue(move.EffectiveProctorId.Value, out var pUser)
                     ? $"Giám thị '{pUser.FullName}'"
                     : "Giám thị được chọn";
                 var message = proctorInvalid
                     ? $"{proctorLabel} không hợp lệ hoặc đã ngừng hoạt động."
-                    : proctorOverlap is not null
-                        ? $"{proctorLabel} đang bận ở ca '{proctorOverlap.ShiftName}' tại {proctorOverlap.RoomLab} ({proctorOverlap.CourseCode}, {windowText})."
-                        : $"{proctorLabel} đang được phân công trùng ở nhiều phòng trong cùng ca.";
+                    : proctorDirectOverlap is not null
+                        ? $"{proctorLabel} đang bận ở ca '{proctorDirectOverlap.ShiftName}' tại {proctorDirectOverlap.RoomLab} ({proctorDirectOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorDirectOverlap.StartTime, proctorDirectOverlap.EffectiveOccupiedEndUtc)})."
+                        : proctorTurnaroundOverlap is not null
+                            ? $"{proctorLabel} cần cách ca '{proctorTurnaroundOverlap.ShiftName}' tại {proctorTurnaroundOverlap.RoomLab} ({proctorTurnaroundOverlap.CourseCode}, {OfficialExamSchedulingHelper.FormatVietnamTimeRange(proctorTurnaroundOverlap.StartTime, proctorTurnaroundOverlap.EndTime)}) tối thiểu {OfficialExamRules.MinShiftTurnaroundMinutes} phút để chuyển ca."
+                            : $"{proctorLabel} đang được phân công trùng ở nhiều phòng trong cùng ca.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,
                     "proctorUserId",
@@ -1160,39 +1181,34 @@ public sealed class ReorganizeSessionShiftsCommandHandler(
 
             var effectiveProctorForSameCheck = chosenSuggestedProctor ?? move.EffectiveProctorId;
             var examinerSameAsProctor = move.EffectiveExaminerId.HasValue
-                && move.EffectiveProctorId.HasValue
-                && move.EffectiveExaminerId.Value == move.EffectiveProctorId.Value;
+                && effectiveProctorForSameCheck.HasValue
+                && move.EffectiveExaminerId.Value == effectiveProctorForSameCheck.Value;
             var examinerInvalid = !move.EffectiveExaminerId.HasValue
                 || !activeUserMap.TryGetValue(move.EffectiveExaminerId.Value, out var examinerInfo)
                 || examinerInfo.Role != UserRole.Lecturer
                 || (departmentLecturerIds.Count > 0 && !departmentLecturerIds.Contains(move.EffectiveExaminerId.Value));
-            var examinerOverlap = move.EffectiveExaminerId.HasValue
-                ? overlappingShifts.FirstOrDefault(item =>
-                    item.ExaminerUserId == move.EffectiveExaminerId.Value
-                    || item.ProctorUserId == move.EffectiveExaminerId.Value)
-                : null;
-            var examinerDupInBatch = !examinerSameAsProctor
-                && move.EffectiveExaminerId.HasValue
-                && !seenBatchStaff.Add(move.EffectiveExaminerId.Value);
 
-            if (examinerSameAsProctor || examinerInvalid || examinerOverlap is not null || examinerDupInBatch)
+            if (examinerSameAsProctor || examinerInvalid)
             {
-                if (examinerSameAsProctor || examinerInvalid)
+                hasUnprocessableStaffRule = true;
+
+                Guid? suggestedExaminer = eligibleExaminerIds
+                    .Where(id => !effectiveProctorForSameCheck.HasValue || id != effectiveProctorForSameCheck.Value)
+                    .OrderBy(id => examinerLoadCounts.GetValueOrDefault(id))
+                    .Cast<Guid?>()
+                    .FirstOrDefault();
+                if (suggestedExaminer.HasValue)
                 {
-                    hasUnprocessableStaffRule = true;
+                    examinerLoadCounts[suggestedExaminer.Value] =
+                        examinerLoadCounts.GetValueOrDefault(suggestedExaminer.Value) + 1;
                 }
 
-                var suggestedExaminer = PickFreeStaff(eligibleExaminerIds, reservedSuggestedStaff, effectiveProctorForSameCheck);
                 var examinerLabel = move.EffectiveExaminerId.HasValue && activeUserMap.TryGetValue(move.EffectiveExaminerId.Value, out var eUser)
                     ? $"Giám khảo '{eUser.FullName}'"
                     : "Giám khảo được chọn";
                 var message = examinerSameAsProctor
                     ? "Giám thị coi thi và Giám khảo chấm thi trong cùng một phòng không được trùng một người."
-                    : examinerInvalid
-                        ? $"{examinerLabel} không hợp lệ hoặc không thuộc bộ môn phụ trách môn thi."
-                        : examinerOverlap is not null
-                            ? $"{examinerLabel} đang bận ở ca '{examinerOverlap.ShiftName}' tại {examinerOverlap.RoomLab} ({examinerOverlap.CourseCode}, {windowText})."
-                            : $"{examinerLabel} đang được phân công trùng ở nhiều phòng trong cùng ca.";
+                    : $"{examinerLabel} không hợp lệ hoặc không thuộc bộ môn phụ trách môn thi.";
                 conflicts.Add(new ReorganizeShiftConflictDto(
                     move.Shift.Id,
                     "examinerUserId",
