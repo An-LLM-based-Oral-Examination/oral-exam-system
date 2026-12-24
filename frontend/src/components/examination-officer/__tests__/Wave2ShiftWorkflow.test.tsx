@@ -172,7 +172,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     })
   })
 
-  it('suggests Ca N+1, endTime + 15m window, and groups rooms into Shift Group containers cleanly', () => {
+  it('suggests Ca N+1, endTime + 30m window, and groups rooms into Shift Group containers cleanly', () => {
     const ca1Room1 = makeShift({
       id: 's1',
       shiftName: 'Ca 1 - Phòng 101',
@@ -201,10 +201,10 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(suggestNextShiftGroupName([ca1Room1, ca1Room2, cancelledCa9])).toBe('Ca 2')
     const suggestedWindow = suggestNextShiftWindowFromExisting([ca1Room1, ca1Room2, cancelledCa9], 60)
     expect(new Date(suggestedWindow.startTime).getTime()).toBe(
-      Date.parse('2099-10-10T02:15:00.000Z'),
+      Date.parse('2099-10-10T02:30:00.000Z'),
     )
     expect(new Date(suggestedWindow.endTime).getTime()).toBe(
-      Date.parse('2099-10-10T03:15:00.000Z'),
+      Date.parse('2099-10-10T03:30:00.000Z'),
     )
 
     const groups = groupShiftsIntoShiftGroups([ca1Room1, ca1Room2, cancelledCa9])
@@ -215,7 +215,7 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(groups[0].totalSeats).toBe(48)
   })
 
-  it('BatchShiftCreatorModal auto-suggests Ca N+1 + endTime+15m, shows non-blocking >5 advisory with keep-5 action, skips cross-course busy staff, and exposes assignHandedOverExamSets', async () => {
+  it('BatchShiftCreatorModal auto-suggests Ca N+1 + endTime+30m, shows non-blocking >5 advisory with keep-5 action, skips cross-course busy staff, and exposes assignHandedOverExamSets', async () => {
     const existingCa1 = makeShift({
       id: 'ca1-r1',
       shiftName: 'Ca 1',
@@ -1102,5 +1102,331 @@ describe('Wave 2 EO Shift Workflows (A1–A4, D7, D9.1, D9.2)', () => {
     expect(
       await screen.findByText(/1 tác vụ chấm điểm lỗi \(DLQ · OFFICIAL_EXAM\)/i),
     ).toBeInTheDocument()
+  })
+
+  it('ExaminationOfficerExamDetailPage enforces 15m pre-start cancel-with-reason cutoff, semester bounds + cross-course 15m turnaround in Edit Room, and shows per-room Kiosk sync & DLQ pills', async () => {
+    const soonStart = new Date(Date.now() + 10 * 60_000).toISOString()
+    const soonEnd = new Date(Date.now() + 70 * 60_000).toISOString()
+    const farStart = '2099-10-10T03:00:00.000Z'
+    const farEnd = '2099-10-10T04:00:00.000Z'
+
+    const soonRoom = makeShift({
+      id: 'shift-soon-cutoff',
+      shiftName: 'Ca 1',
+      roomLab: 'Phòng 201',
+      startTime: soonStart,
+      endTime: soonEnd,
+      proctorUserId: 'proc-1',
+      examinerUserId: 'exam-1',
+      status: 'scheduled',
+      assignedTicketsCount: 2,
+    })
+    const editableRoom = makeShift({
+      id: 'shift-editable',
+      shiftName: 'Ca 2',
+      roomLab: 'Phòng 202',
+      startTime: farStart,
+      endTime: farEnd,
+      proctorUserId: 'proc-1',
+      examinerUserId: 'exam-1',
+      status: 'scheduled',
+      assignedTicketsCount: 1,
+    })
+    const completedSyncRoom = makeShift({
+      id: 'shift-completed-sync',
+      shiftName: 'Ca 1',
+      roomLab: 'Phòng 203',
+      startTime: soonStart,
+      endTime: soonEnd,
+      proctorUserId: 'proc-2',
+      examinerUserId: 'exam-2',
+      status: 'completed',
+      isExamPublished: true,
+      assignedTicketsCount: 1,
+    })
+
+    vi.mocked(officialExamService.getSessions).mockResolvedValue([
+      {
+        id: 'session-1',
+        courseId: 'course-1',
+        courseCode: 'ENT101',
+        semesterId: 'sem-1',
+        title: 'ENT101 · FE Fall 2099',
+        examAttemptType: 'FE',
+        examDate: '2099-10-10',
+        examDistributionMode: 'SHARED_PER_SHIFT',
+        hasFollowUp: false,
+        maxFollowUpQuestions: 0,
+        examInputMode: 'VoiceOnly',
+        transcriptBufferSeconds: 60,
+        status: 'scheduled',
+        candidateCount: 4,
+        allocatedCandidateCount: 4,
+      },
+    ])
+    vi.mocked(officialExamService.getShifts).mockResolvedValue([
+      soonRoom,
+      editableRoom,
+      completedSyncRoom,
+    ])
+    vi.mocked(officialExamService.getExamSets).mockResolvedValue([])
+    vi.mocked(officialExamService.getEnrollmentEstimate).mockResolvedValue({
+      sessionId: 'session-1',
+      courseId: 'course-1',
+      courseCode: 'ENT101',
+      courseName: 'English 1',
+      semesterId: 'sem-1',
+      semesterCode: 'FA26',
+      examAttemptType: 'FE',
+      candidateSource: 'IMPORTED_CANDIDATES',
+      hasImportedCandidates: true,
+      importedCandidateCount: 4,
+      semesterEnrolledCount: 4,
+      eligibleStudentCount: 4,
+      allocatedStudentCount: 4,
+      unallocatedStudentCount: 0,
+      maxStudentsPerRoom: 24,
+      recommendedTotalRooms: 1,
+      recommendedAdditionalRooms: 0,
+      currentShiftRoomCount: 3,
+      currentTotalCapacity: 72,
+      currentAvailableSeats: 68,
+      handedOverExamSetCount: 0,
+    })
+    // Cross-course shift ending 10 minutes before editableRoom starts (01:50-02:50 UTC vs 03:00-04:00 UTC)
+    vi.mocked(officialExamService.getBusySchedules).mockResolvedValue([
+      {
+        shiftId: 'cross-course-tight',
+        sessionId: 'other-session',
+        courseId: 'other-course',
+        courseCode: 'PRN231',
+        shiftName: 'Ca 1 PRN',
+        roomLab: 'Phòng 101',
+        startTime: '2099-10-10T01:50:00.000Z',
+        endTime: '2099-10-10T02:50:00.000Z',
+        proctorUserId: 'proc-2',
+        examinerUserId: 'exam-2',
+      },
+    ])
+    vi.mocked(readRecovery).mockImplementation(async (shiftId) =>
+      shiftId === 'shift-completed-sync'
+        ? [
+            {
+              ticketId: 'tk-sync-1',
+              seatNumber: 1,
+              studentId: 'stu-1',
+              status: 'IN_PROGRESS',
+              pendingCount: 2,
+              lastSyncAt: null,
+              resumeState: 'SYNC_ONLY',
+              incidents: [],
+            },
+          ]
+        : [],
+    )
+    vi.mocked(deadLetterQueueService.listForExaminationOfficer).mockResolvedValue([
+      {
+        id: 'dlq-room-1',
+        taskType: 'OFFICIAL_GRADING',
+        flowType: 'OFFICIAL_EXAM',
+        managedByRole: 'examination_officer',
+        payloadJson: JSON.stringify({ shiftId: 'shift-soon-cutoff' }),
+        errorMessage: 'Whisper timeout',
+        retryCount: 2,
+        status: 'pending',
+        createdAt: '2099-10-10T02:10:00Z',
+        resolvedAt: null,
+      },
+    ])
+    vi.mocked(officialExamService.updateShiftStatus).mockResolvedValue({
+      id: 'shift-soon-cutoff',
+      status: 'cancelled',
+    } as never)
+
+    render(
+      <MemoryRouter initialEntries={['/examination-officer/exams/session-1?step=2']}>
+        <Routes>
+          <Route
+            path="/examination-officer/exams/:sessionId"
+            element={<ExaminationOfficerExamDetailPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    // Per-room pending Kiosk sync & DLQ badges appear on Step 2
+    expect(await screen.findByText(/1 SV chờ đồng bộ Kiosk/i)).toBeInTheDocument()
+    expect(screen.getByText(/1 lỗi chấm DLQ/i)).toBeInTheDocument()
+
+    // Within 15m pre-start cutoff: Xóa phòng thi is disabled and Hủy phòng thi requires reason
+    const deleteBtns = screen.getAllByRole('button', { name: /Xóa phòng thi/i })
+    expect(deleteBtns[0]).toBeDisabled()
+    const cancelBtn = screen.getByRole('button', { name: /Hủy phòng thi/i })
+    fireEvent.click(cancelBtn)
+    const cancelDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(cancelDialog).getByLabelText(/Lý do hủy phòng/i), {
+      target: { value: 'Sự cố điều hòa phòng 201 sát giờ thi' },
+    })
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: /Xác nhận hủy phòng thi/i }))
+    await waitFor(() =>
+      expect(officialExamService.updateShiftStatus).toHaveBeenCalledWith(
+        'shift-soon-cutoff',
+        'cancelled',
+        'Sự cố điều hòa phòng 201 sát giờ thi',
+      ),
+    )
+
+    // Switch group selector to Ca 2 -> Edit Room on editableRoom blocks cross-course < 15m turnaround and out-of-semester date
+    fireEvent.change(screen.getByLabelText(/Ca thi cần xem/i), { target: { value: 'Ca 2' } })
+    const editBtn = await screen.findByRole('button', { name: 'Chỉnh sửa phòng và lịch' })
+    fireEvent.click(editBtn)
+    const editDialog = await screen.findByRole('dialog', { name: /Chỉnh sửa phòng và lịch/i })
+
+    fireEvent.change(within(editDialog).getByLabelText(/Tên phòng/i), {
+      target: { value: 'Phòng 101' },
+    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: /Lưu cập nhật phòng/i }))
+    expect(
+      await within(editDialog).findByText(/chưa đủ 15 phút chuyển ca/i),
+    ).toBeInTheDocument()
+    expect(officialExamService.updateShift).not.toHaveBeenCalled()
+
+    // Restore valid room, then test semester date bounds guard
+    fireEvent.change(within(editDialog).getByLabelText(/Tên phòng/i), {
+      target: { value: 'Phòng 202' },
+    })
+    fireEvent.change(within(editDialog).getByLabelText(/Bắt đầu/i), {
+      target: { value: '2100-02-01T08:00' },
+    })
+    fireEvent.change(within(editDialog).getByLabelText(/^Kết thúc/i), {
+      target: { value: '2100-02-01T09:00' },
+    })
+    fireEvent.click(within(editDialog).getByRole('button', { name: /Lưu cập nhật phòng/i }))
+    expect(
+      await within(editDialog).findByText(/phải nằm trong thời gian của học kỳ đã chọn/i),
+    ).toBeInTheDocument()
+    expect(officialExamService.updateShift).not.toHaveBeenCalled()
+
+    // Close Edit Room dialog and verify Step 5 pendingSyncSummary banner
+    fireEvent.click(within(editDialog).getByRole('button', { name: /^Hủy$/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /Giám sát & Công bố/i }))
+    expect(
+      await screen.findByText(/đang còn bài thi chưa đồng bộ xong từ Kiosk/i),
+    ).toBeInTheDocument()
+  })
+
+  it('BatchShiftCreatorModal filters existingShifts by sessionId for group naming and blocks < 15m room/proctor turnaround on submit', async () => {
+    const ownSessionCa1 = makeShift({
+      id: 'own-ca1',
+      sessionId: 'session-1',
+      shiftName: 'Ca 1',
+      roomLab: 'Phòng 101',
+      startTime: '2099-10-10T01:00:00.000Z',
+      endTime: '2099-10-10T02:00:00.000Z',
+    })
+    const otherSessionCa8 = makeShift({
+      id: 'other-ca8',
+      sessionId: 'session-other',
+      shiftName: 'Ca 8',
+      roomLab: 'Phòng 808',
+      startTime: '2099-10-10T04:00:00.000Z',
+      endTime: '2099-10-10T05:00:00.000Z',
+    })
+    const tightCrossCourse: BusyScheduleShift[] = [
+      {
+        shiftId: 'tight-1',
+        sessionId: 'session-other',
+        courseId: 'other-course',
+        courseCode: 'PRN231',
+        shiftName: 'Ca 2 PRN',
+        roomLab: 'Phòng 301',
+        startTime: '2099-10-10T01:20:00.000Z',
+        endTime: '2099-10-10T02:20:00.000Z',
+        proctorUserId: 'proc-1',
+        examinerUserId: 'exam-1',
+      },
+    ]
+
+    render(
+      <BatchShiftCreatorModal
+        open
+        sessionId="session-1"
+        recommendedRooms={1}
+        blueprintDurationMinutes={60}
+        unallocatedStudentCount={15}
+        handedOverExamSetCount={0}
+        semesterBounds={{ startDate: '2099-09-01', endDate: '2099-12-31', code: 'FA26' }}
+        proctors={[
+          { userId: 'proc-1', fullName: 'Giám thị 1' },
+          { userId: 'proc-2', fullName: 'Giám thị 2' },
+        ]}
+        examiners={[
+          { userId: 'exam-1', fullName: 'Giám khảo 1' },
+          { userId: 'exam-2', fullName: 'Giám khảo 2' },
+        ]}
+        existingShifts={[ownSessionCa1, otherSessionCa8]}
+        busySchedules={tightCrossCourse}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    )
+
+    // Ignores otherSessionCa8 -> suggests Ca 2 instead of Ca 9
+    expect(screen.getByDisplayValue('Ca 2')).toBeInTheDocument()
+    // Auto-pick skips proc-1 (within < 15m turnaround of 02:20 -> 02:30), picks proc-2, while exam-1 is allowed because Examiner is not blocked by turnaround gap
+    expect((screen.getByLabelText(/Giám thị phòng 1/i) as HTMLSelectElement).value).toBe('proc-2')
+    expect((screen.getByLabelText(/Giám khảo phòng 1/i) as HTMLSelectElement).value).toBe('exam-1')
+
+    // Manually enter room Phòng 301 (ends 02:20 vs starts 02:30 -> 10m < 15m) -> blocked on submit
+    fireEvent.change(screen.getByLabelText('Tên phòng 1'), { target: { value: 'Phòng 301' } })
+    fireEvent.click(screen.getByRole('button', { name: /Tạo Ca 2 và 1 phòng/i }))
+    expect(
+      await screen.findByText(/chưa đủ 15 phút chuyển ca/i),
+    ).toBeInTheDocument()
+    expect(officialExamService.batchOpenShifts).not.toHaveBeenCalled()
+  })
+
+  it('BatchShiftCreatorModal balances offline examiners round-robin across 3 rooms with 2 lecturers and groupShiftsIntoShiftGroups keeps originalEndTime (P1 #7)', () => {
+    render(
+      <BatchShiftCreatorModal
+        open
+        sessionId="session-1"
+        recommendedRooms={3}
+        blueprintDurationMinutes={60}
+        unallocatedStudentCount={60}
+        handedOverExamSetCount={0}
+        semesterBounds={{ startDate: '2099-09-01', endDate: '2099-12-31', code: 'FA26' }}
+        proctors={[
+          { userId: 'proc-1', fullName: 'Giám thị 1' },
+          { userId: 'proc-2', fullName: 'Giám thị 2' },
+          { userId: 'proc-3', fullName: 'Giám thị 3' },
+        ]}
+        examiners={[
+          { userId: 'exam-1', fullName: 'Giám khảo 1' },
+          { userId: 'exam-2', fullName: 'Giám khảo 2' },
+        ]}
+        existingShifts={[]}
+        busySchedules={[]}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    )
+
+    expect((screen.getByLabelText(/Giám khảo phòng 1/i) as HTMLSelectElement).value).toBe('exam-1')
+    expect((screen.getByLabelText(/Giám khảo phòng 2/i) as HTMLSelectElement).value).toBe('exam-2')
+    expect((screen.getByLabelText(/Giám khảo phòng 3/i) as HTMLSelectElement).value).toBe('exam-1')
+
+    // P1 #7: groupShiftsIntoShiftGroups keeps canonical originalStartTime/originalEndTime for MERGE_INTO_SHIFT
+    const extendedRoom = makeShift({
+      id: 'ext-1',
+      shiftName: 'Ca 1',
+      originalStartTime: '2099-10-10T01:00:00.000Z',
+      originalEndTime: '2099-10-10T02:00:00.000Z',
+      startTime: '2099-10-10T01:00:00.000Z',
+      endTime: '2099-10-10T02:30:00.000Z',
+    })
+    const groups = groupShiftsIntoShiftGroups([extendedRoom])
+    expect(groups).toHaveLength(1)
+    expect(groups[0].endTime).toBe('2099-10-10T02:00:00.000Z')
   })
 })

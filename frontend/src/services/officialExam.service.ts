@@ -2013,12 +2013,9 @@ export const officialExamService = {
   },
 
   async deleteShift(shiftId: string, options?: DeleteExamShiftOptions): Promise<void> {
-    const params: Record<string, boolean> = {}
-    if (options?.revokeUnusedTickets) params.revokeUnusedTickets = true
-    if (options?.allowPastStartIfUnopened) params.allowPastStartIfUnopened = true
-    if (Object.keys(params).length > 0) {
+    if (options?.revokeUnusedTickets) {
       await apiClient.delete<unknown>(`/official-exams/shifts/${encodeURIComponent(shiftId)}`, {
-        params,
+        params: { revokeUnusedTickets: true },
       })
       return
     }

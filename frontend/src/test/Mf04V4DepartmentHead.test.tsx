@@ -1715,7 +1715,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
     expect(officialBlueprintService.save).toHaveBeenCalledTimes(1)
   })
 
-  it('applies 1-click PEN 4-Part standard preset, locks AI_ROLEPLAY maxReRecordings to 0, and preserves slot-level Interactive rubric on save', async () => {
+  it('applies 1-click PEN 4-Part standard preset, defaults AI_ROLEPLAY maxReRecordings to 0 while allowing 0..2 edits, and preserves slot-level Interactive rubric on save', async () => {
     const qtCloze = makeQuestionType('qt-cloze', 'Đọc từ khuyết (Part 1)', 'ORAL_CLOZE_READ_ALOUD', {
       code: 'READ_ALOUD_CLOZE',
     })
@@ -1792,7 +1792,7 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
         allowRecordingPlayback: false,
       }),
     )
-    // Part 4: Monologue 4-criteria on Section; Slot 4B (AI_ROLEPLAY) locks maxReRecordings=0 + carries 5-criteria Interactive rubric
+    // Part 4: Monologue 4-criteria on Section; Slot 4B (AI_ROLEPLAY) defaults maxReRecordings=0 + carries 5-criteria Interactive rubric
     expect(payload.sections[3].rubric?.criteria).toHaveLength(4)
     expect(payload.sections[3].slots[1]).toEqual(
       expect.objectContaining({
@@ -1808,5 +1808,80 @@ describe('MF-04 v4.1 — Department Head (Trưởng Bộ Môn) Multi-Discipline 
       }),
     )
     expect(payload.sections[3].slots[1].rubric?.criteria).toHaveLength(5)
+  })
+
+  it('hydrates and allows department head to edit AI_ROLEPLAY maxReRecordings between 0 and 2', async () => {
+    const qtRole = makeQuestionType('qt-role', 'Đóng vai AI (Part 4B)', 'AI_ROLEPLAY', {
+      code: 'AI_ROLEPLAY',
+    })
+    vi.mocked(courseQuestionTypeService.list).mockResolvedValue([qtRole])
+    const savedRoleplayBp = makeBlueprint({
+      id: 'bp-roleplay-2',
+      courseCode: 'PEN401',
+      name: 'Khung đề Roleplay 2 lượt',
+      totalQuestions: 1,
+      sections: [
+        {
+          id: 'sec-rp',
+          orderIndex: 1,
+          title: 'Phần 4B Đóng vai',
+          description: null,
+          durationMinutes: 8,
+          hasStrictSlotTimers: false,
+          allowSlotCarryOver: false,
+          rubric: {
+            name: 'Roleplay Rubric',
+            totalMaxScore: 10,
+            criteria: [
+              { criterionName: 'Interaction', description: 'Interactive fluency', maxScore: 5, weight: 0.5, orderIndex: 1 },
+              { criterionName: 'Task Completion', description: 'Completes cues', maxScore: 5, weight: 0.5, orderIndex: 2 },
+            ],
+          },
+          slots: [
+            makeSlot(1, {
+              id: 'slot-rp-1',
+              questionTypeId: 'qt-role',
+              questionTypeName: qtRole.name,
+              archetypeCode: 'AI_ROLEPLAY',
+              gradingMode: 'AUDIO_NATIVE_RUBRIC',
+              maxPoints: 10,
+              maxReRecordings: 2,
+              allowRecordingPlayback: true,
+              hasFollowUp: true,
+              maxFollowUpQuestions: 2,
+            }),
+          ],
+        },
+      ],
+    })
+    vi.mocked(officialBlueprintService.getActive).mockResolvedValue({
+      hasBlueprint: true,
+      blueprint: savedRoleplayBp,
+    })
+    vi.mocked(officialBlueprintService.save).mockResolvedValue({
+      createdNewVersion: false,
+      previousStructureId: null,
+      blueprint: savedRoleplayBp,
+    })
+
+    render(<OfficialBlueprintEditorPanel courseId="course-pen" courseCode="PEN401" />)
+
+    const reRecordInput = await screen.findByLabelText(/Số lần ghi âm lại mỗi câu/i)
+    expect(reRecordInput).not.toBeDisabled()
+    expect(reRecordInput).toHaveValue(2)
+
+    fireEvent.change(reRecordInput, { target: { value: '1' } })
+    expect(reRecordInput).toHaveValue(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Lưu khung đề/i }))
+    await waitFor(() => expect(officialBlueprintService.save).toHaveBeenCalledTimes(1))
+
+    const [, payload] = vi.mocked(officialBlueprintService.save).mock.calls[0]
+    expect(payload.sections[0].slots[0]).toEqual(
+      expect.objectContaining({
+        maxReRecordings: 1,
+        allowRecordingPlayback: true,
+      }),
+    )
   })
 })

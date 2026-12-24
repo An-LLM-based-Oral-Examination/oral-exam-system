@@ -458,9 +458,9 @@ function mapBlueprintToSections(
               gradingMode: resolvedGradingMode,
               useAudioStimulus: meta.supportsAudioStimulus && slot.maxAudioPlays != null,
               maxReRecordings:
-                archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY'
+                archetype === 'TEXT_WRITING'
                   ? '0'
-                  : String(slot.maxReRecordings ?? 1),
+                  : String(slot.maxReRecordings ?? (archetype === 'AI_ROLEPLAY' ? 0 : 1)),
               allowRecordingPlayback:
                 archetype === 'TEXT_WRITING' ? false : (slot.allowRecordingPlayback ?? true),
               maxAudioPlays: slot.maxAudioPlays != null ? String(slot.maxAudioPlays) : '2',
@@ -1602,7 +1602,7 @@ export function OfficialBlueprintEditorPanel({
       }
     }
 
-    const fixedRecording = archetype === 'TEXT_WRITING' || archetype === 'AI_ROLEPLAY'
+    const fixedRecording = archetype === 'TEXT_WRITING'
     const maxReRecordings = fixedRecording ? 0 : Number(slot.maxReRecordings)
     if (
       !fixedRecording &&
@@ -4305,7 +4305,8 @@ payloadSlots.push({...result,...(sanitizedSlotRubric ? {rubric:sanitizedSlotRubr
                                               type="number"
                                               min={0}
                                               step={1}
-                                              max={2} disabled={archetype === 'AI_ROLEPLAY'} value={archetype === 'AI_ROLEPLAY' ? '0' : slot.maxReRecordings}
+                                              max={2}
+                                              value={slot.maxReRecordings}
                                               onChange={(event) =>
                                                 updateSlot(
                                                   section.localId,

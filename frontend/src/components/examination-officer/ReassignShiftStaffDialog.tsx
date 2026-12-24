@@ -12,6 +12,7 @@ import { userMessage } from '@/lib/userMessage'
 import { formatEoTimeRange, formatRoomLabLabel } from './eoFormatters'
 import {
   collectBusyScheduleForWindow,
+  mergeBusyScheduleSources,
   resolveShiftStaffPools,
   type BusyScheduleSourceShift,
 } from './shiftStaffHelpers'
@@ -187,7 +188,11 @@ function StaffField({
               className="flex w-full items-center gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-amber-900"
             >
               <AlertTriangle className="size-3.5 shrink-0" />
-              <span className="truncate">Đang bận ca khác cùng giờ · {conflict}</span>
+              <span className="truncate">
+                {conflict.includes('cách <')
+                  ? `Chưa đủ 15 phút chuyển ca · ${conflict}`
+                  : `Đang bận ca khác cùng giờ · ${conflict}`}
+              </span>
             </span>
           ) : null}
         </div>
@@ -195,6 +200,8 @@ function StaffField({
     </div>
   )
 }
+
+const EMPTY_STAFF_CONFLICTS = new Map<string, string>()
 
 function ReassignShiftStaffDialogContent({
   open,
@@ -227,8 +234,11 @@ function ReassignShiftStaffDialogContent({
           existingShifts && existingShifts.length > 0
             ? Promise.resolve([...existingShifts])
             : typeof officialExamService.getShifts === 'function'
-              ? officialExamService.getShifts().catch(() => [] as ExamShift[])
-              : Promise.resolve([] as ExamShift[])
+              ? officialExamService
+                  .getShifts()
+                  .then((rows) => mergeBusyScheduleSources(rows, []))
+                  .catch(() => [] as BusyScheduleSourceShift[])
+              : Promise.resolve([] as BusyScheduleSourceShift[])
 
         const shiftsList = await shiftsPromise
         if (!active) return
@@ -427,7 +437,7 @@ function ReassignShiftStaffDialogContent({
           excludedId={examinerUserId}
           disabled={busy || isCompletedShift}
           locked={isCompletedShift}
-          conflicts={busySchedule.busyStaffLabels}
+          conflicts={busySchedule.busyProctorLabels}
           onChange={(value) => {
             setProctorUserId(value)
             setError('')
@@ -441,7 +451,7 @@ function ReassignShiftStaffDialogContent({
           value={examinerUserId}
           excludedId={proctorUserId}
           disabled={busy}
-          conflicts={busySchedule.busyStaffLabels}
+          conflicts={EMPTY_STAFF_CONFLICTS}
           onChange={(value) => {
             setExaminerUserId(value)
             setError('')

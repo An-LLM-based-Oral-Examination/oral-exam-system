@@ -415,7 +415,6 @@ export interface DeleteOfficialExamSessionOptions {
 
 export interface DeleteExamShiftOptions {
   revokeUnusedTickets?: boolean
-  allowPastStartIfUnopened?: boolean
 }
 
 export interface ExamShift {
