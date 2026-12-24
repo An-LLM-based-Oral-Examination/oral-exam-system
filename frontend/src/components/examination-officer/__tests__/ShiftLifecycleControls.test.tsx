@@ -201,6 +201,7 @@ describe('MF-04 Shift Lifecycle Controls (Staff Reassign, Unsuspend, Overview, A
       isConnected: true,
       alerts: [],
       latestAlert: null,
+      incidentRevision: 0,
       reconnectVersion: 0,
       lastError: null,
       clearAlerts: vi.fn(),

@@ -114,6 +114,10 @@ describe('useAntiCheatHub', () => {
     expect(ensureFreshAccessToken).toHaveBeenCalledWith(90)
     expect(hubMock.invoke).toHaveBeenCalledWith('JoinShift', 'shift-1')
 
+    const notify = hubMock.handlers.get('IncidentQueueChanged')
+    expect(notify).toBeDefined()
+    act(() => { notify?.(); notify?.() })
+    await waitFor(() => expect(result.current.incidentRevision).toBe(1))
     const receiveHandler = hubMock.handlers.get('ReceiveAntiCheatAlert')
     expect(receiveHandler).toBeDefined()
 

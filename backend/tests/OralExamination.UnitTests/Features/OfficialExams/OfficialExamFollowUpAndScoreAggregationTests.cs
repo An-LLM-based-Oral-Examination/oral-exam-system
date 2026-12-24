@@ -309,6 +309,35 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
     }
 
     [Fact]
+    public async Task FailedFollowUp_CannotExceedSessionBudget_AndOnlyAuditsOnce()
+    {
+        await using var db = CreateDbContext();
+        var (_, _, student, _, ticket, question, _, _) = await SeedTwoQuestionExamAsync(db, 1);
+        var submission = new ExamQuestionSubmission
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, ExamQuestionId = question.Id,
+            GradingStatus = "pending", TranscriptWhisper = "My laptop screen is broken, can you fix it?",
+            RecordingFinalized = true, RecordingCount = 1, SelectedTakeNumber = 1
+        };
+        db.ExamQuestionSubmissions.Add(submission);
+        db.ExamRecoveryIncidents.Add(new ExamRecoveryIncident
+        {
+            Id = Guid.NewGuid(), TicketId = ticket.Id, Kind = "SESSION_INTERRUPTED", Status = "RESUMED",
+            CompensationSeconds = OfficialExamRules.MaxRecoveryCompensatedSeconds
+        });
+        await db.SaveChangesAsync();
+        var deadline = ticket.ExamDeadlineUtc;
+        var handler = new GenerateOfficialExamFollowUpCommandHandler(db);
+        var command = new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken);
+        (await handler.Handle(command, default)).Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.SystemError);
+        (await handler.Handle(command, default)).Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.SystemError);
+        submission.FollowUpCompensatedSeconds.Should().Be(0);
+        ticket.ExamDeadlineUtc.Should().Be(deadline);
+        db.AuditLogs.Count(a => a.EntityName == "ExamSystemFault" && a.UserId == student.Id &&
+            a.EntityId == ticket.Id && a.Action == "AI_UNAVAILABLE").Should().Be(1);
+    }
+
+    [Fact]
     public async Task FollowUpOutcome_ClientCancellationClosesClaimAndDoesNotGenerateTwice()
     {
         await using var context = CreateDbContext();
@@ -328,6 +357,8 @@ public sealed class OfficialExamFollowUpAndScoreAggregationTests
         var handler = new GenerateOfficialExamFollowUpCommandHandler(context, ai.Object);
         var command = new GenerateOfficialExamFollowUpCommand(student.Id, ticket.Id, submission.Id, DeviceId, SessionToken);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.Handle(command, cancellation.Token));
+        submission.FollowUpCompensatedSeconds.Should().Be(0);
+        context.AuditLogs.Any(a => a.EntityName == "ExamSystemFault" && a.EntityId == ticket.Id).Should().BeFalse();
         submission.FollowUpGenerationStatus.Should().Be(OfficialExamRules.FollowUpStatusSkippedSystemError);
         var replay = await handler.Handle(command, default);
         replay.Value.Outcome.Should().Be(OfficialExamFollowUpOutcome.SystemError);

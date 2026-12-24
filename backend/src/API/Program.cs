@@ -165,6 +165,7 @@ app.UseApiAbuseProtection();
 app.UseMiddleware<MustChangePasswordMiddleware>();
 app.UseAuthorization();
 app.UseMiddleware<OralExamination.API.Hubs.IncidentQueueNotification>();
+app.UseMiddleware<ExamServiceFaultMiddleware>();
 
 app.MapControllers().Add(endpoint =>
 {

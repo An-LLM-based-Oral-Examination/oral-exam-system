@@ -241,7 +241,8 @@ public partial class ResumeAndClozeTests
     [Theory]
     [InlineData("APPROVE_RESUME", null, "RESUME_READY")]
     [InlineData("DENY_RESUME", "  ", "BLOCKED")]
-    public async Task SessionRecovery_OnlyOfficerCanDecideWithoutNote(string action, string? note, string expectedState)
+    [InlineData("DENY_RESUME", null, "BLOCKED")]
+    public async Task SessionRecovery_OnlyOfficerCanDecide_RequiresNoteForDenialOnly(string action, string? note, string expectedState)
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
@@ -257,22 +258,28 @@ public partial class ResumeAndClozeTests
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Mic")), default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeFalse();
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, new string('x', 501))), default)).IsSuccess.Should().BeFalse();
+        if (action == "DENY_RESUME")
+        {
+            (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeFalse();
+            seed.Ticket.ResumeState.Should().Be("HOLD");
+            note = "Confirmed violation";
+        }
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new(action, note)), default)).IsSuccess.Should().BeTrue();
         seed.Ticket.ResumeState.Should().Be(expectedState);
         var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
-        incident.Reason.Should().BeNull();
+        incident.Reason.Should().Be(note);
         incident.ResolvedBy.Should().Be(seed.Officer.Id);
         (await db.AuditLogs.CountAsync(l => l.EntityId == id && l.Action == action)).Should().Be(1);
     }
 
     [Theory]
-    [InlineData("capture", 4, 360, false)]
-    [InlineData(null, 4, 300, false)]
-    [InlineData("before-sync-within-45s", 2, 420, false)]
-    [InlineData("before-sync-over-45s", 2, 300, true)]
-    [InlineData("future", 5, 300, true)]
-    public async Task SessionRecovery_CompensatesToActualResume_FromValidCaptureOrForward(
-        string? captureId, int minute, int expectedSeconds, bool expectInvalidCaptureTime)
+    [InlineData("capture", 4, false)]
+    [InlineData(null, 4, false)]
+    [InlineData("before-sync-within-45s", 2, false)]
+    [InlineData("before-sync-over-45s", 2, true)]
+    [InlineData("future", 5, true)]
+    public async Task SessionRecovery_DeviceCaptureAloneCannotGrantTime(
+        string? captureId, int minute, bool expectInvalidCaptureTime)
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
@@ -287,7 +294,7 @@ public partial class ResumeAndClozeTests
             ? new DateTimeOffset(start.AddMinutes(3).AddSeconds(-30), TimeSpan.Zero)
             : new DateTimeOffset(start.AddMinutes(minute), TimeSpan.Zero);
         var signal = new IncidentReport(id, "SESSION_INTERRUPTED", detectedOffset,
-            seed.Question.Id, seed.Item.Id, captureId);
+            seed.Question.Id, seed.Item.Id, captureId, EvidenceCode: "APP_CRASH");
         var report = new RecoveryRequest(seed.Student.Id, seed.Ticket.Id, new SyncReport(0, signal),
             DeviceId: seed.DeviceId, SessionToken: seed.Token);
         (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
@@ -303,9 +310,10 @@ public partial class ResumeAndClozeTests
         (await handler.Handle(resume, default)).IsSuccess.Should().BeTrue();
         var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
         incident.CaptureId.Should().Be(captureId);
-        incident.CompensationSeconds.Should().Be(expectedSeconds);
-        seed.Ticket.CompensatedSeconds.Should().Be(expectedSeconds);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(expectedSeconds));
+        incident.CompensationSeconds.Should().Be(0);
+        seed.Ticket.CompensatedSeconds.Should().Be(0);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end);
+        (await db.AuditLogs.CountAsync(l => l.EntityId == id && l.EntityName == "ExamRecoveryCause" && l.Action == "UNKNOWN")).Should().Be(1);
         var hasInvalidCaptureAudit = await db.AuditLogs.AnyAsync(a => a.EntityId == id && a.Action == "INVALID_CAPTURE_TIME");
         hasInvalidCaptureAudit.Should().Be(expectInvalidCaptureTime);
         if (expectInvalidCaptureTime || captureId is null)
@@ -315,13 +323,14 @@ public partial class ResumeAndClozeTests
     }
 
     [Fact]
-    public async Task SessionRecovery_CompensatesFullVerifiedIncidentDowntimeBeyond600Seconds_IndependentlyOfFollowUp()
+    public async Task SessionRecovery_CapsSingleAndCumulativeIncidentCompensationAt300Seconds_IndependentlyOfFollowUp()
     {
         await using var db = CreateDb();
         var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
         var end = start.AddMinutes(30);
         var seed = await SeedSessionTicketAsync(db, start, end, end, resumeState: "HOLD");
-        // Follow-up compensation (e.g. 90s) lives on ticket.CompensatedSeconds and stacks with verified incident downtime.
+        // Follow-up compensation (e.g. 90s) lives on ticket.CompensatedSeconds and must NOT consume the 300s incident cap.
+        db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, start.AddMinutes(4)));
         seed.Ticket.CompensatedSeconds = 90;
         seed.Ticket.ExamDeadlineUtc = end.AddSeconds(90);
         seed.Ticket.LastSyncAt = start.AddMinutes(3);
@@ -337,20 +346,20 @@ public partial class ResumeAndClozeTests
         (await handler.Handle(report, default)).IsSuccess.Should().BeTrue();
         clock.Advance(TimeSpan.FromSeconds(30)); // 09:05
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, id, Decision: new("FORWARD", "Sự cố kéo dài")), default)).IsSuccess.Should().BeTrue();
-        clock.Advance(TimeSpan.FromMinutes(15)); // 09:20 (960s verified downtime -> compensated in full when no next shift blocks)
+        clock.Advance(TimeSpan.FromMinutes(15)); // 09:20 (960s raw downtime -> must clamp to 300s)
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, id, Decision: new("APPROVE_RESUME", "Duyệt")), default)).IsSuccess.Should().BeTrue();
         (await handler.Handle(report with { ResumeId = id, Report = new SyncReport(0) }, default)).IsSuccess.Should().BeTrue();
 
         var incident = await db.ExamRecoveryIncidents.SingleAsync(x => x.Id == id);
-        incident.CompensationSeconds.Should().Be(960);
-        seed.Ticket.CompensatedSeconds.Should().Be(90 + 960);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(90 + 960));
+        incident.CompensationSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
+        seed.Ticket.CompensatedSeconds.Should().Be(90 + OfficialExamRules.MaxRecoveryCompensatedSeconds);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(90 + OfficialExamRules.MaxRecoveryCompensatedSeconds));
     }
 
     [Fact]
     public async Task SessionRecovery_Resume_AccumulatesDowntime_NextShiftOverlapGuard_AllowsParallelRooms_AndClampsSectionSlots()
     {
-        // Phần A: Cộng dồn toàn bộ thời gian gián đoạn đã xác minh (> 600s) khi không có ca sau và cập nhật hạn phần, bài.
+        // Phần A: Trần bù tích lũy 300s trên các sự cố SESSION_INTERRUPTED trước và cập nhật hạn phần, bài.
         await using (var db = CreateDb())
         {
             var startUtc = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
@@ -391,10 +400,11 @@ public partial class ResumeAndClozeTests
                 DetectedAt = startUtc.AddMinutes(2),
                 ReportedAt = startUtc.AddMinutes(2),
                 ResolvedAt = startUtc.AddMinutes(5),
-                ConsumedAt = startUtc.AddMinutes(11),
-                CompensationSeconds = 550
+                ConsumedAt = startUtc.AddMinutes(6).AddSeconds(10),
+                CompensationSeconds = 250
             });
-            seed.Ticket.CompensatedSeconds = 550;
+            db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, startUtc.AddMinutes(10)));
+            seed.Ticket.CompensatedSeconds = 250;
             seed.Ticket.ExamDeadlineUtc = endUtc;
             seed.Ticket.LastSyncAt = startUtc.AddMinutes(10);
             seed.Ticket.ResumeState = "HOLD";
@@ -415,20 +425,21 @@ public partial class ResumeAndClozeTests
                 report with { ResumeId = incId, Report = new SyncReport(0) },
                 CancellationToken.None);
             resumeRes.IsSuccess.Should().BeTrue(resumeRes.Error);
-            // Đã dùng 550s ở sự cố trước -> sự cố mới 100s vẫn được bù đủ 100s (tổng 650s) khi không có ca sau chặn đầu.
-            seed.Ticket.CompensatedSeconds.Should().Be(650);
-            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(100));
+            // Đã dùng 250s ở sự cố trước -> sự cố mới 100s bị kẹp còn 50s để chạm trần tích lũy 300s.
+            seed.Ticket.CompensatedSeconds.Should().Be(OfficialExamRules.MaxRecoveryCompensatedSeconds);
+            seed.Ticket.ExamDeadlineUtc.Should().Be(endUtc.AddSeconds(50));
             secState.DeadlineUtc.Should().Be(seed.Ticket.ExamDeadlineUtc);
             slotState.DeadlineUtc.Should().Be(secState.DeadlineUtc);
         }
 
-        // Phần B: Kiểm chứng Next-Shift Overlap Guard với phòng song song cùng SessionId không chặn, còn phòng/cán bộ trùng thì chặn đúng theo grace 2p
+        // Phần B: Kiểm chứng Next-Shift Overlap Guard với phòng song song cùng SessionId không chặn, còn phòng/cán bộ trùng thì chặn đúng theo 15p điểm danh + 2p gửi bài
         await using (var db2 = CreateDb())
         {
             var startUtc = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Utc);
             var endUtc = startUtc.AddMinutes(30);
             var seed = await SeedSessionTicketAsync(db2, startUtc, endUtc, endUtc, resumeState: "HOLD", roomLab: "Lab 301");
             seed.Ticket.LastSyncAt = startUtc.AddMinutes(10);
+            db2.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, startUtc.AddMinutes(10)));
 
             // Phòng song song khác RoomLab & khác Proctor/Examiner trong CÙNG SessionId không được chặn
             var otherProctor = new User { Id = Guid.NewGuid(), Email = "p2@fpt.edu.vn", FullName = "P2", Role = UserRole.Proctor, IsActive = true };
@@ -448,7 +459,7 @@ public partial class ResumeAndClozeTests
                 Status = ExamShiftWindow.Scheduled
             });
 
-            // Ca kế tiếp dùng chung RoomLab bắt đầu sau endUtc 5 phút (trừ 2p SubmissionGracePeriod -> tối đa bù 180s)
+            // Ca kế tiếp dùng chung RoomLab bắt đầu sau endUtc 20 phút (trừ 15p điểm danh + 2p SubmissionGracePeriod -> tối đa bù 180s)
             db2.RealExamSessionShifts.Add(new RealExamSessionShift
             {
                 Id = Guid.NewGuid(),
@@ -456,7 +467,7 @@ public partial class ResumeAndClozeTests
                 ShiftName = "Ca sau cùng phòng",
                 RoomLab = "  lab 301 ",
                 MaxSeats = 24,
-                StartTime = DateTime.SpecifyKind(endUtc.AddMinutes(5), DateTimeKind.Unspecified),
+                StartTime = DateTime.SpecifyKind(endUtc.AddMinutes(20), DateTimeKind.Unspecified),
                 EndTime = DateTime.SpecifyKind(endUtc.AddMinutes(50), DateTimeKind.Unspecified),
                 ProctorUserId = null,
                 ExaminerUserId = null,

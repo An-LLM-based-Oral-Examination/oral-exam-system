@@ -14,6 +14,49 @@ public sealed partial class RecoveryHandler
         incidents.SingleOrDefault(i => i.Kind == "SESSION_INTERRUPTED" && i.Status is "OPEN" or "FORWARDED" or "APPROVED");
 
     private const string InvalidCaptureTime = "INVALID_CAPTURE_TIME";
+    private const string DeviceEvidence = "ExamDeviceEvidence";
+    private const string CauseEvidence = "ExamRecoveryCause";
+
+    // Freeze the decision at forwarding, independent of device claims and later polling.
+    // An old fault, or one already used by a previous resume, must never buy another extension.
+    private async Task<string> DetermineCause(StudentExamTicket ticket, ExamRecoveryIncident item,
+        DateTime now, CancellationToken ct)
+    {
+        var prior = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityName == CauseEvidence && a.EntityId == item.Id)
+            .Select(a => a.Action).FirstOrDefaultAsync(ct);
+        if (prior != null) return prior;
+
+        var start = TicketSectionClockHelper.AsUtc(ticket.ExamStartedAt!.Value);
+        var until = item.ReportedAt == default || item.ReportedAt > now ? now : item.ReportedAt;
+        var consumed = await db.ExamRecoveryIncidents.Where(i => i.TicketId == ticket.Id &&
+            i.Kind == "SESSION_INTERRUPTED" && i.Id != item.Id).MaxAsync(i => i.ConsumedAt, ct);
+        // A retry that succeeded ends the fault interval. A prolonged outage is still
+        // evidence even when it took longer to report than the maximum award.
+        var recovered = await db.AuditLogs.Where(a => a.EntityName == "ExamSystemFault" &&
+            a.EntityId == ticket.Id && a.UserId == ticket.StudentId && a.Action == "SERVICE_RECOVERED" &&
+            a.CreatedAt <= until).MaxAsync(a => (DateTime?)a.CreatedAt, ct);
+        var fault = await db.AuditLogs.AsNoTracking()
+            .Where(a => a.EntityName == "ExamSystemFault" && a.EntityId == ticket.Id &&
+                a.UserId == ticket.StudentId && a.Action == "SERVICE_FAILURE" &&
+                a.CreatedAt >= start && a.CreatedAt <= until && (recovered == null || a.CreatedAt > recovered) &&
+                (consumed == null || a.CreatedAt > consumed))
+            .OrderBy(a => a.CreatedAt).Select(a => (DateTime?)a.CreatedAt).FirstOrDefaultAsync(ct);
+        var cause = "UNKNOWN";
+        if (fault.HasValue)
+        {
+            cause = "SYSTEM";
+            item.DetectedAt = fault.Value;
+        }
+        else if (await db.AuditLogs.AnyAsync(a => a.EntityName == "student_exam_tickets" &&
+            a.EntityId == ticket.Id && a.Action == "KIOSK_EMERGENCY_EXIT_CHALLENGE_CONSUMED" &&
+            a.CreatedAt >= start && a.CreatedAt <= until &&
+            (consumed == null || a.CreatedAt > consumed), ct))
+            cause = "PERSONAL";
+        db.AuditLogs.Add(new AuditLog { EntityName = CauseEvidence, EntityId = item.Id,
+            Action = cause, CreatedAt = now });
+        return cause;
+    }
 
     private void AttachSessionEvidence(StudentExamTicket ticket, ExamRecoveryIncident item, IncidentReport signal, DateTime now)
     {
@@ -102,6 +145,7 @@ public sealed partial class RecoveryHandler
                     await db.AuditLogs.AnyAsync(l => l.EntityName == Entity && l.EntityId == item.Id &&
                         l.Action == InvalidCaptureTime, ct))
                     item.DetectedAt = now;
+                await DetermineCause(ticket, item, now, ct);
                 item.Status = "FORWARDED";
                 break;
             case "APPROVE_RESUME" when officer && item.Status == "FORWARDED" && ticket.ResumeState == "HOLD":
@@ -155,17 +199,19 @@ public sealed partial class RecoveryHandler
     {
         var item = incidents.SingleOrDefault(i => i.Id == id && i.Kind == "SESSION_INTERRUPTED");
         if (item == null) return "NOT_FOUND";
-        if (item.Status == "RESUMED" && ticket.ResumeState == "ACTIVE") return null;
+        if (item.Status == "RESUMED" && ticket.ResumeState is "ACTIVE" or "SEALED_SYNC" or "SYNC_ONLY") return null;
         if (ticket.ResumeState != "RESUME_READY" || item.Status != "APPROVED" || item.ResolvedAt == null)
             return "RESUME_NOT_APPROVED";
+        var cause = await DetermineCause(ticket, item, now, ct);
         var detectedAt = TicketSectionClockHelper.AsUtc(item.DetectedAt);
         var deadline = TicketSectionClockHelper.ResolveEffectiveExamDeadline(ticket, ticket.Shift);
         if (deadline == null || deadline <= detectedAt) return "EXAM_ENDED";
         // Approval alone does not restore access. Compensate until the device resumes.
-        var rawSeconds = Math.Max(0, (int)(now - detectedAt).TotalSeconds);
+        var rawSeconds = cause == "SYSTEM" ? Math.Max(0, (int)(now - detectedAt).TotalSeconds) : 0;
 
         var maxByNextShift = await SecondsBeforeNextShiftAsync(db, ticket, deadline.Value, ct);
-        var seconds = Math.Min(rawSeconds, maxByNextShift);
+        var remainingRecoveryCap = await ExamSystemFault.RemainingSecondsAsync(db, ticket.Id, ct);
+        var seconds = Math.Min(rawSeconds, Math.Min(maxByNextShift, remainingRecoveryCap));
 
         var newTicketDeadline = deadline.Value.AddSeconds(seconds);
         ticket.CompensatedSeconds += seconds;
@@ -208,11 +254,6 @@ public sealed partial class RecoveryHandler
         if (ticket.Shift.EndTime != default)
         {
             var shiftEndUtc = TicketSectionClockHelper.AsUtc(ticket.Shift.EndTime);
-            var shiftStartUtc = ticket.Shift.StartTime != default
-                ? TicketSectionClockHelper.AsUtc(ticket.Shift.StartTime)
-                : shiftEndUtc;
-            var minUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
-            var minStartFilter = shiftStartUtc > minUtc.AddDays(1) ? shiftStartUtc.AddDays(-1) : minUtc;
             var shiftRoom = ticket.Shift.RoomLab?.Trim();
             var hasRoom = !string.IsNullOrWhiteSpace(shiftRoom);
             var shiftRoomLower = hasRoom ? shiftRoom!.ToLowerInvariant() : string.Empty;
@@ -220,37 +261,22 @@ public sealed partial class RecoveryHandler
             var hasProctor = proctorId.HasValue;
             var proctorValue = proctorId.GetValueOrDefault();
 
-            if (hasRoom || hasProctor)
-            {
-                // Giám khảo (ExaminerUserId) chấm hậu kiểm sau ca thi nên KHÔNG giới hạn bù giờ vật lý của phòng/Giám thị.
-                // Loại trừ cả ca đã hủy (cancelled) lẫn ca đã kết thúc (completed); tránh đọc proctorId.Value trực tiếp trong cây biểu thức EF.
-                var candidateShifts = await db.RealExamSessionShifts
-                    .AsNoTracking()
-                    .Where(s => s.Id != ticket.ShiftId
-                        && s.Status.ToLower() != ExamShiftWindow.Cancelled
-                        && s.Status.ToLower() != ExamShiftWindow.Completed
-                        && s.StartTime >= minStartFilter
-                        && ((hasProctor && s.ProctorUserId == proctorValue)
-                            || (hasRoom && s.RoomLab != null && s.RoomLab.Trim().ToLower() == shiftRoomLower)))
-                    .Select(s => new { s.StartTime, s.RoomLab, s.ProctorUserId })
-                    .ToListAsync(ct);
-
-                nextShiftStartUtc = candidateShifts
-                    .Where(s =>
-                        (hasRoom && s.RoomLab != null && s.RoomLab.Trim().Equals(shiftRoom, StringComparison.OrdinalIgnoreCase))
-                        || (hasProctor && s.ProctorUserId == proctorValue))
-                    .Select(s => TicketSectionClockHelper.AsUtc(s.StartTime))
-                    .Where(startUtc => ticket.Shift.StartTime != default
-                        ? startUtc > shiftStartUtc
-                        : startUtc >= shiftEndUtc)
-                    .OrderBy(startUtc => startUtc)
-                    .Cast<DateTime?>()
-                    .FirstOrDefault();
-            }
+            var studentId = ticket.StudentId;
+            // Reviewers work after the exam. Only the student, proctor or room can overlap.
+            var nextStart = await db.RealExamSessionShifts
+                .AsNoTracking()
+                .Where(s => s.Id != ticket.ShiftId
+                    && s.Status.ToLower() != ExamShiftWindow.Cancelled
+                    && s.Status.ToLower() != ExamShiftWindow.Completed
+                    && (ticket.Shift.StartTime != default ? s.StartTime > ticket.Shift.StartTime : s.StartTime >= shiftEndUtc)
+                    && (s.StudentExamTickets.Any(t => t.StudentId == studentId)
+                        || (hasProctor && s.ProctorUserId == proctorValue)
+                        || (hasRoom && s.RoomLab != null && s.RoomLab.Trim().ToLower() == shiftRoomLower)))
+                .MinAsync(s => (DateTime?)s.StartTime, ct);
+            if (nextStart.HasValue) nextShiftStartUtc = TicketSectionClockHelper.AsUtc(nextStart.Value);
         }
-
         var maxByNextShift = nextShiftStartUtc.HasValue
-            ? Math.Max(0, (int)Math.Floor((nextShiftStartUtc.Value - ExamShiftWindow.SubmissionGracePeriod - deadline).TotalSeconds))
+            ? Math.Max(0, (int)Math.Floor((nextShiftStartUtc.Value - ExamShiftWindow.PreShiftCheckInLeadTime - ExamShiftWindow.SubmissionGracePeriod - deadline).TotalSeconds))
             : int.MaxValue;
         return maxByNextShift;
     }

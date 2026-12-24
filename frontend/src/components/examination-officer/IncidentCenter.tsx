@@ -1,3 +1,4 @@
+import { RecoveryCause } from '../official-exams/RecoveryCause'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -429,6 +430,7 @@ export function IncidentCenter() {
                   </td>
                   <td className="px-4 py-3">
                     {isArchivedRecording(row.kind) ? 'Sự cố ghi âm' : (kinds[row.kind] ?? row.kind)}
+                    {row.kind === 'SESSION_INTERRUPTED' && <RecoveryCause compact cause={row.cause} />}
                     {shared.includes(row) && (
                       <p className="text-xs text-slate-600">
                         {row.batchEligible ? 'Sự cố chung' : row.exclusion || 'Xem xét riêng'}

@@ -595,12 +595,13 @@ public sealed class Wave1StabilizationRegressionTests
     }
 
     // =========================================================================
-    // B1: SessionRecovery compensates full verified downtime across multiple incidents + FollowUpCompensatedSeconds stacking + 45s rollback
+    // B1: SessionRecovery cumulative 300s cap across multiple incidents + FollowUpCompensatedSeconds isolation + 45s rollback
     // =========================================================================
 
-    [Fact(DisplayName = "B1: SessionRecovery bù đủ toàn bộ thời gian gián đoạn đã xác minh qua nhiều sự cố (không kẹp 600s), cộng tách biệt FollowUp và chặn lùi > 45s")]
-    public async Task B1_SessionRecovery_MultipleIncidentsCompensateFullVerifiedDowntime_PreservesFollowUpBudget_AndRejectsRollbackOver45s()
+    [Fact(DisplayName = "B1: SessionRecovery kẹp tổng bù nhiều sự cố SESSION_INTERRUPTED tối đa 300s, tách biệt FollowUpCompensatedSeconds và chặn lùi > 45s")]
+    public async Task B1_SessionRecovery_Cumulative300sCapAcrossMultipleIncidents_PreservesFollowUpBudget_AndRejectsRollbackOver45s()
     {
+        OfficialExamRules.MaxRecoveryCompensatedSeconds.Should().Be(300);
         OfficialExamRules.MaxRecoveryDetectedRollbackSeconds.Should().Be(45);
 
         await using var db = CreateDb();
@@ -608,7 +609,8 @@ public sealed class Wave1StabilizationRegressionTests
         var end = start.AddMinutes(40);
         var seed = await SeedBasicTicketAsync(db, start, end, resumeState: "HOLD");
 
-        // Pre-existing 120s from follow-up wait compensation on the ticket stacks cleanly with verified incident downtime
+        // Pre-existing 120s from follow-up wait compensation on the ticket must NOT eat into the 300s incident cap
+        db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, start.AddMinutes(6)));
         seed.Ticket.CompensatedSeconds = 120;
         seed.Ticket.ExamDeadlineUtc = end.AddSeconds(120);
         seed.Ticket.LastSyncAt = start.AddMinutes(5);
@@ -617,7 +619,7 @@ public sealed class Wave1StabilizationRegressionTests
         var clock = new MutableTimeProvider(new DateTimeOffset(start.AddMinutes(6), TimeSpan.Zero));
         var handler = new RecoveryHandler(db, clock);
 
-        // Incident 1: rollback 46s (> 45s) -> INVALID_CAPTURE_TIME audit + FORWARD resets DetectedAt to 08:07
+        // Incident 1: rollback 46s (> 45s) -> INVALID_CAPTURE_TIME audit + server fault is authoritative at 08:06
         var inc1Id = Guid.NewGuid();
         var req1 = new RecoveryRequest(
             seed.Student.Id,
@@ -632,19 +634,20 @@ public sealed class Wave1StabilizationRegressionTests
         (await db.AuditLogs.AnyAsync(a => a.EntityId == inc1Id && a.Action == "INVALID_CAPTURE_TIME")).Should().BeTrue();
 
         clock.Advance(TimeSpan.FromMinutes(1)); // 08:07
-        var forward1At = clock.GetUtcNow().UtcDateTime;
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, inc1Id, Decision: new("FORWARD", "Sự cố lần 1")), CancellationToken.None)).IsSuccess.Should().BeTrue();
-        (await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc1Id)).DetectedAt.Should().Be(forward1At);
+        (await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc1Id)).DetectedAt.Should().Be(start.AddMinutes(6));
 
-        clock.Advance(TimeSpan.FromSeconds(420)); // 08:14 -> 420s elapsed since forward
+        clock.Advance(TimeSpan.FromSeconds(60)); // 08:08 -> 120s elapsed since server fault
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, inc1Id, Decision: new("APPROVE_RESUME", "Duyệt lần 1")), CancellationToken.None)).IsSuccess.Should().BeTrue();
         (await handler.Handle(req1 with { ResumeId = inc1Id, Report = new SyncReport(0) }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         var savedInc1 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc1Id);
-        savedInc1.CompensationSeconds.Should().Be(420);
-        seed.Ticket.CompensatedSeconds.Should().Be(120 + 420);
+        savedInc1.CompensationSeconds.Should().Be(120);
+        seed.Ticket.CompensatedSeconds.Should().Be(120 + 120);
 
-        // Incident 2: 300s downtime -> compensated in full when no next shift blocks (120 + 420 + 300 = 840s)
+        // Incident 2: 300s downtime -> remaining recovery cap is 300 - 120 = 180s (independent of 120s follow-up!)
+        clock.Advance(TimeSpan.FromSeconds(1));
+        db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, clock.GetUtcNow().UtcDateTime));
         seed.Ticket.ResumeState = "HOLD";
         seed.Ticket.LastSyncAt = clock.GetUtcNow().UtcDateTime;
         await db.SaveChangesAsync();
@@ -658,16 +661,18 @@ public sealed class Wave1StabilizationRegressionTests
             SessionToken: seed.Token);
         (await handler.Handle(req2, CancellationToken.None)).IsSuccess.Should().BeTrue();
         (await handler.Handle(new RecoveryRequest(seed.Proctor.Id, inc2Id, Decision: new("FORWARD", "Sự cố lần 2")), CancellationToken.None)).IsSuccess.Should().BeTrue();
-        clock.Advance(TimeSpan.FromSeconds(300)); // 08:19
+        clock.Advance(TimeSpan.FromSeconds(300)); // 08:13
         (await handler.Handle(new RecoveryRequest(seed.Officer.Id, inc2Id, Decision: new("APPROVE_RESUME", "Duyệt lần 2")), CancellationToken.None)).IsSuccess.Should().BeTrue();
         (await handler.Handle(req2 with { ResumeId = inc2Id, Report = new SyncReport(0) }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         var savedInc2 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc2Id);
-        savedInc2.CompensationSeconds.Should().Be(300);
-        seed.Ticket.CompensatedSeconds.Should().Be(120 + 420 + 300);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(840));
+        savedInc2.CompensationSeconds.Should().Be(180);
+        seed.Ticket.CompensatedSeconds.Should().Be(120 + 300);
+        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(420));
 
-        // Incident 3: another 120s downtime -> compensated in full (840 + 120 = 960s) and resumes cleanly
+        // Incident 3: another 120s downtime -> cap exhausted -> 0s added, still resumes cleanly
+        clock.Advance(TimeSpan.FromSeconds(1));
+        db.AuditLogs.Add(RecoveryEvidenceFixture.Fault(seed.Ticket, clock.GetUtcNow().UtcDateTime));
         seed.Ticket.ResumeState = "HOLD";
         seed.Ticket.LastSyncAt = clock.GetUtcNow().UtcDateTime;
         await db.SaveChangesAsync();
@@ -686,9 +691,8 @@ public sealed class Wave1StabilizationRegressionTests
         (await handler.Handle(req3 with { ResumeId = inc3Id, Report = new SyncReport(0) }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         var savedInc3 = await db.ExamRecoveryIncidents.AsNoTracking().SingleAsync(i => i.Id == inc3Id);
-        savedInc3.CompensationSeconds.Should().Be(120);
-        seed.Ticket.CompensatedSeconds.Should().Be(960);
-        seed.Ticket.ExamDeadlineUtc.Should().Be(end.AddSeconds(960));
+        savedInc3.CompensationSeconds.Should().Be(0);
+        seed.Ticket.CompensatedSeconds.Should().Be(420);
         seed.Ticket.ResumeState.Should().Be("ACTIVE");
     }
 
