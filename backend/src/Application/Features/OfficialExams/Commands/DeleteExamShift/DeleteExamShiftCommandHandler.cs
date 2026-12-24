@@ -54,7 +54,7 @@ public sealed class DeleteExamShiftCommandHandler(IApplicationDbContext context)
                 deleting: true,
                 ct,
                 allowRevokeUnusedTickets: request.RevokeUnusedTickets,
-                allowPastStartWhenUnopened: request.AllowPastStartIfUnopened);
+                allowPastStartWhenUnopened: false);
             if (conflict is not null) return Result.Failure(conflict);
 
             int? previousRequiredSetCount = null;

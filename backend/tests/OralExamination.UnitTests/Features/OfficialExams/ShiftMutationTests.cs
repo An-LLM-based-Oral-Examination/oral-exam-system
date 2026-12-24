@@ -462,7 +462,7 @@ public class ShiftMutationTests
 
         var handler = new UpdateExamShiftStatusCommandHandler(context);
         var blockedPending = await handler.Handle(
-            new UpdateExamShiftStatusCommand(actor.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled),
+            new UpdateExamShiftStatusCommand(actor.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled, "Hủy ca kiểm tra vé chờ xác minh"),
             default);
         blockedPending.IsSuccess.Should().BeFalse();
         blockedPending.Error.Should().StartWith("CONFLICT:");
@@ -482,7 +482,7 @@ public class ShiftMutationTests
         await context.SaveChangesAsync();
 
         var blockedChallenge = await handler.Handle(
-            new UpdateExamShiftStatusCommand(actor.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled),
+            new UpdateExamShiftStatusCommand(actor.Id, UserRole.ExaminationOfficer, shift.Id, ExamShiftWindow.Cancelled, "Hủy ca kiểm tra vé chờ xác minh"),
             default);
         blockedChallenge.IsSuccess.Should().BeFalse();
         blockedChallenge.Error.Should().StartWith("CONFLICT:");

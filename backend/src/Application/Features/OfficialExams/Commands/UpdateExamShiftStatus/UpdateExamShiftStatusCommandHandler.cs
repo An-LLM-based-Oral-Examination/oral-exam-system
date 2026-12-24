@@ -55,6 +55,11 @@ public sealed class UpdateExamShiftStatusCommandHandler(IApplicationDbContext co
             return Result<ExamShiftResponse>.Failure("VALIDATION: Lý do cập nhật trạng thái ca thi không được vượt quá 500 ký tự.");
         }
 
+        if (targetStatus == ExamShiftWindow.Cancelled && string.IsNullOrWhiteSpace(trimmedReason))
+        {
+            return Result<ExamShiftResponse>.Failure("VALIDATION: Vui lòng nhập lý do hủy phòng thi để lưu vết kiểm toán.");
+        }
+
         if (targetStatus == ExamShiftWindow.Cancelled)
         {
             var cancelSessionId = await context.RealExamSessionShifts

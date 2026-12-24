@@ -123,6 +123,12 @@ public sealed partial class RecoveryHandler(IApplicationDbContext db, TimeProvid
         if (req.Report is not null)
         {
             if (role != UserRole.Student) return Fail("FORBIDDEN");
+            if (req.ResumeId.HasValue)
+            {
+                return await db.ExecuteOfficialShiftScheduleBatchAsync(
+                    batchCt => db.ExecuteTicketDecisionAsync(req.TargetId, token => Report(req, token), batchCt),
+                    ct);
+            }
             return await db.ExecuteTicketDecisionAsync(req.TargetId, token => Report(req, token), ct);
         }
         if (role is not (UserRole.Proctor or UserRole.Lecturer or UserRole.ExaminationOfficer)) return Fail("FORBIDDEN");

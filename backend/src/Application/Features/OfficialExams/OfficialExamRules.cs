@@ -6,6 +6,7 @@ public static class OfficialExamRules
     public const int MaxSeat = 40;
     public const int DefaultShiftCapacity = 24;
     public const int MinShiftDurationMinutes = 45;
+    public const int MinShiftTurnaroundMinutes = 15;
     public const int MinFollowUpQuestions = 1;
     public const int DefaultFollowUpQuestions = 2;
     public const int MaxFollowUpQuestions = 5;
@@ -34,6 +35,5 @@ public static class OfficialExamRules
     public const string FollowUpStatusSkippedNoFollowUp = "SKIPPED_NO_FOLLOWUP";
     public const int KioskMediaPreCacheUrlLifetimeMinutes = 5;
     public const int MaxWrittenAnswerLength = 50_000;
-    public const int MaxRecoveryCompensatedSeconds = 600;
     public const int MaxRecoveryDetectedRollbackSeconds = 45;
 }

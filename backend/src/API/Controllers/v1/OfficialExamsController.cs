@@ -613,7 +613,7 @@ public class OfficialExamsController : ControllerBase
     }
 
     /// <summary>
-    /// Lấy danh sách các ca thi đang bận xuyên môn học (loại trừ ca đã hủy hoặc đã kết thúc) để cảnh báo đụng lịch phòng/Giám thị/Giám khảo.
+    /// Lấy danh sách các ca thi chưa hủy xuyên môn học (gồm cả ca đã kết thúc để giữ khoảng đệm 15 phút và cộng thời gian bù giờ + 2 phút ân hạn cho ca đang hoạt động) để cảnh báo đụng lịch phòng/Giám thị và hiển thị tải Giám khảo.
     /// </summary>
     [HttpGet("busy-schedules")]
     [Authorize(Roles = "examination_officer")]
@@ -1348,13 +1348,12 @@ public class OfficialExamsController : ControllerBase
     public async Task<IActionResult> DeleteShift(
         Guid id,
         [FromQuery] bool revokeUnusedTickets = false,
-        [FromQuery] bool allowPastStartIfUnopened = false,
         CancellationToken cancellationToken = default)
     {
         var actorId = GetActorId();
         if (actorId is null) return Unauthorized();
         var result = await _sender.Send(
-            new DeleteExamShiftCommand(actorId.Value, GetActorRole(), id, revokeUnusedTickets, allowPastStartIfUnopened),
+            new DeleteExamShiftCommand(actorId.Value, GetActorRole(), id, revokeUnusedTickets),
             cancellationToken);
         return result.IsSuccess ? NoContent() : ShiftMutationProblem.Create(result.Error);
     }

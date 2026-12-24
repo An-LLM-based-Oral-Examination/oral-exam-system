@@ -524,8 +524,9 @@ public sealed class Pr2ExamFlowsRaceAndGuardsTests
         open30.IsSuccess.Should().BeTrue(because: open30.Error);
         open30.Value.TotalCapacityCreated.Should().Be(30);
 
+        var nextStart = end.AddMinutes(OfficialExamRules.MinShiftTurnaroundMinutes);
         var open40Next = await openHandler.Handle(new BatchOpenExamShiftsCommand(
-            officer.Id, session.Id, "Ca nối tiếp 40 ghế", end, end.AddHours(2),
+            officer.Id, session.Id, "Ca nối tiếp 40 ghế", nextStart, nextStart.AddHours(2),
             [new BatchOpenExamShiftRoomDto { RoomLab = "LAB-301", MaxSeats = 40, ProctorUserId = proctor.Id, ExaminerUserId = examiner.Id }]), CancellationToken.None);
         open40Next.IsSuccess.Should().BeTrue(because: open40Next.Error);
         open40Next.Value.TotalCapacityCreated.Should().Be(40);
